@@ -68,7 +68,7 @@ with `check.sh --inside` afterwards.
 | the git host account and its tokens | the password manager, with a passkey or hardware key and no SMS | change the password and the recovery codes; revoke every personal access token, SSH key and authorised app; check the repository's deploy keys, webhooks and Actions secrets and variables hold nothing you did not add (they should hold no deploy credential at all) | whatever a token was for, until it is made again |
 | the domain registrar account | the password manager, with a passkey or hardware key and no SMS | change the password and the recovery codes; check the name servers, the DS record and the account's contact address are yours, and that the transfer lock is on | nothing, if the records are unchanged |
 | the box's SSH host keys | the box, in `/etc/ssh/` | a new box makes its own. On the same box: remove `/etc/ssh/ssh_host_*`, `sudo ssh-keygen -A`, restart `ssh`. Either way, read the new fingerprint (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) **in the provider's web console**, never over the network, and compare it before you accept it | SSH from your computer refuses the box until you replace its line in `known_hosts` |
-| the operator's admin sign-in: the passkeys for the admin pages, and the owner's device key | your authenticators and the owner's device | revoke each passkey (`admin-passkeys revoke <id>` on the host) and add a new one ([Operating](../operating-an-instance.md#admin-pages-on-the-server-machine)); if the owner's device may be compromised too, `owner-claim reset` and claim the instance again from a clean device. **`owner-claim reset` is not enough when `OYL_INSTANCE_OWNER_KEY` is set**: that key stays the owner whatever the reset clears, so change it in `.env` to the clean device's key, or unset it and claim from the setup page; `OYL_INSTANCE_DEPUTY_KEY`, if you set one, is the same kind of pinned key and is changed or unset the same way. Then recreate the instance, `sudo docker compose up -d instance`: `docker compose restart` does not read `.env` again. The reset also ends every admin and setup session (`rider-tokens revoke` ends neither) and clears the claimed owner, so the claim is made again afterwards ([Operating](../operating-an-instance.md#resetting-the-owner-from-the-host)) | the admin pages until a new passkey is added |
+| the operator's admin sign-in: the passkeys for the admin pages, and the owner's device key | your authenticators and the owner's device | revoke each passkey (`admin-passkeys revoke <id>` on the host) and add a new one ([Operating](../operating-an-instance.md#admin-pages-on-the-server-machine)); if the owner's device may be compromised too, `owner-claim reset` and claim the instance again from a clean device. **`owner-claim reset` is not enough when `OYL_INSTANCE_OWNER_KEY` is set**: that key stays the owner whatever the reset clears, so change it in `.env` to the clean device's key, or unset it and claim from the setup page; `OYL_INSTANCE_DEPUTY_KEY`, if you set one, is the same kind of pinned key and is changed or unset the same way. Then recreate the instance, `sudo docker compose up -d instance`: `docker compose restart` does not read `.env` again. That pinned-key step applies to a home install only: the VPS `compose.yaml` passes neither `OYL_INSTANCE_OWNER_KEY` nor `OYL_INSTANCE_DEPUTY_KEY` to the instance, so on the box neither key is set and the reset and a new claim are enough. The reset also ends every admin and setup session (`rider-tokens revoke` ends neither) and clears the claimed owner, so the claim is made again afterwards ([Operating](../operating-an-instance.md#resetting-the-owner-from-the-host)) | the admin pages until a new passkey is added |
 | the instance-key emergency kit | the password manager or paper, **never the box or the backups** ([Operating](../operating-an-instance.md#the-instances-secrets)) | it holds the files in `secrets/`, so it is rotated with them: after `instance-key reset`, download the new kit and destroy every copy of the old one | nothing |
 | the uptime monitor's and the alerting accounts' configuration | the monitoring providers' consoles ([vps.md 7](vps.md#7-alerting-off-the-box)) | after a compromise of an account: check every monitor, check, alert rule, contact point and notification policy still points at you, and none is paused; then run the alerting fire drill again ([vps.md 7.3](vps.md#73-set-it-up)) | an alert you have not checked may not arrive |
 
@@ -109,15 +109,34 @@ for the disk image, from another machine.
    In the same sitting, **revoke the old TLS certificates and deactivate the old ACME account**, off
    the box: their keys were in the old box's `caddy_data`, so whoever holds them passes for the
    hostname until each certificate expires. Mount the disk image read-only on a machine that is not
-   the box (step 1), and read the old account key and each certificate's key from its `caddy_data`.
-   Find every certificate issued for the hostname before the incident in the Certificate Transparency
-   logs, and revoke each with reason `keyCompromise`, signing the request with that certificate's own
-   key where the image still holds it, and otherwise with the old account key, which can revoke every
-   certificate it ordered. Do not revoke from another account, such as the new box's: Let's Encrypt
-   may record a revocation from an account that did not order the certificate as
-   `cessationOfOperation`, not `keyCompromise`. Then deactivate the old account with its key, and
+   the box (step 1), and read from its `caddy_data` the old account key (under `caddy/acme/`, in the
+   account's folder under `users/`) and each certificate and its key (under `caddy/certificates/`).
+   Find in the Certificate Transparency logs (crt.sh, for one) **every unexpired certificate for the
+   hostname**: each one issued before the incident, and any you did not order, including any the
+   attacker ordered with the stolen account key. Revoke each with reason `keyCompromise`, signing the
+   request with that certificate's own key where the image holds it, and otherwise with the old
+   account key, which can revoke every certificate it ordered, the attacker's too. Ansible's
+   `community.crypto.acme_certificate_revoke` module signs with either of Caddy's stored PEM keys as
+   they are: `private_key_src` for a certificate's key or `account_key_src` for the account key, with
+   `certificate`, `revoke_reason: 1` (`keyCompromise`) and `acme_directory` set to Let's Encrypt's
+   production directory, `https://acme-v02.api.letsencrypt.org/directory` (the module's default is
+   the staging server). With a certificate's own key,
+   `certbot revoke --cert-path <certificate> --key-path <its key> --reason keyCompromise` does the
+   same. **Revoke everything the old account key has to revoke before you deactivate it**: a
+   deactivated account revokes nothing. Then deactivate it with the same collection's `acme_account`
+   module (`state: absent`, `account_key_src` the old account key, the same `acme_directory`), and
    delete every copy you made of either key. Do it now, before step 7 takes `accounturi` off the CAA
    record.
+
+   Revoke from another account, such as the new box's, only for a certificate whose key and whose
+   ordering account's key the image does not hold: Let's Encrypt may record a revocation from an
+   account that did not order the certificate as `cessationOfOperation`, not `keyCompromise`, **but a
+   certificate revoked for either reason beats one left valid**, so do it rather than leave the
+   certificate. The new box's account can, once step 7 has named it in the CAA record and Caddy has
+   its certificate, which proves its control of the hostname: revoke with the module and
+   `account_key_src` the new account key, read from the new box's `caddy_data`. **Check the CT logs
+   again a day later**, and revoke the same way any certificate for the hostname that you did not
+   order.
 4. **Rotate every other secret** in section 1, starting with the provider accounts and the release
    key's status. A new box gets new values for every file in 1.1: none is copied from the old box. The
    restic repository is new too (the `restic-password` row).
@@ -129,35 +148,52 @@ for the disk image, from another machine.
    connect to 80 and 443 on the box's IPv4 address and on its IPv6 address
    (`nc -4 -vz -w 5 <IPv4 address> 443`, `nc -6 -vz -w 5 <IPv6 address> 443`, and the same for 80).
    All four must fail; if one connects, the rule does not cover that port or that address family, and
-   nothing is restored until it does. Then stop Caddy, `sudo docker compose stop caddy`: with DNS still
+   nothing is restored until it does. **A failure proves something only where a connection could have
+   succeeded**, so first run the same four commands from the same network against a host you know
+   answers on 80 and 443 over both IPv4 and IPv6 (any large public site): all four must connect. If
+   one does not, that network blocks the port or has no IPv6, and its failures against the box prove
+   nothing: use another network. Then stop Caddy, `sudo docker compose stop caddy`: with DNS still
    on the old box every try for a certificate fails, each failure counts against Let's Encrypt's
    failed-validation limit, and Caddy waits longer and longer between tries, so it stays stopped until
-   step 7. Restore the newest restic snapshot from before the incident (the restore drill's steps,
+   step 7. **Until step 7, start, restart or recreate only the instance**
+   (`sudo docker compose up -d instance`, `sudo docker compose restart instance`). Each of these
+   starts Caddy again: a whole-stack `sudo docker compose up -d`, a deploy (`deploy.sh` starts Caddy
+   by design), and starting or recreating Alloy, which depends on Caddy. A reboot does not:
+   `restart: unless-stopped` leaves a container you stopped stopped. Restore the newest restic
+   snapshot from before the incident (the restore drill's steps,
    [vps.md 8.5](vps.md#85-the-restore-drill-monthly)). **Do not move DNS or open the edge yet**: until
    step 6 has run, every token read on the old box works on this copy, and one stolen session can mint
    a link code and link its holder's own device key.
 6. **End every rider session, invite and link code** on the restored instance, with the edge still
    closed: a token or code read on the old box while it served still works on the restored copy (the
-   database holds only each one's hash, so the copy itself leaks none). Over the tailnet, on the new box:
+   database holds only each one's hash, so the copy itself leaks none). Over the tailnet, on the new
+   box, first check its clock: `timedatectl` must report `System clock synchronized: yes`. If it does
+   not, wait for it, or fix the box's time service, before you go on. The command's void does not
+   depend on the clock ([#3900](https://github.com/openzigs/onyourleft/issues/3900)), but the moment
+   its log entry records does, and so does every expiry the instance checks once riders are back.
+   Then:
 
    ```bash
    sudo docker compose exec instance node src/operator/cli.ts rider-tokens revoke
    sudo docker compose restart instance
+   sudo docker compose ps caddy
    ```
 
-   The command revokes every rider session and voids every unused invite and link code in one
-   transaction, and logs two counts, sessions and invites
+   The last line must show Caddy still stopped (step 5); if it is running, stop it again. The command
+   revokes every rider session and voids every unused invite and link code in one transaction,
+   whatever their expiry, and logs two counts, sessions and invites
    ([Operating](../operating-an-instance.md#after-a-restore-from-a-compromise-end-every-rider-session-and-invite),
    [#3886](https://github.com/openzigs/onyourleft/issues/3886)). The instance refuses a revoked token on
    its next HTTP request, but a room socket or event stream opened before stays open until it restarts:
    hence the restart. It ends no admin page or setup session (2 hours at most each): if the admin
    sign-in may be compromised, rotate it as its row in section 1.2 says. Nor does it void an email
-   recovery token: one the old box mailed before the snapshot works for 30 minutes from its mailing, so
-   the edge stays closed until 30 minutes after the snapshot was taken, which is almost always long
-   past by now. Riders sign in again with their device keys; mint again any invite you still want sent.
+   recovery token: one the old box mailed before the restored restic snapshot was taken works for 30
+   minutes from its mailing, so the edge stays closed until 30 minutes after the restored restic
+   snapshot was taken, which is almost always long past by now. Riders sign in again with their device keys; mint again any invite you still want sent.
    Then **tell every rider to replace their recovery codes** with the full reset once they are back in,
    and to set their hosted model key again (step 3): recovery codes survive the restore and never
-   expire, a code spent after the snapshot is unspent again in it, and a recovery code adds a device
+   expire, a code spent after the restored restic snapshot was taken is unspent again in it, and a
+   recovery code adds a device
    key with no session.
 7. **Open the edge and move DNS.** **The new box's `caddy_data` volume is a new ACME account**, and the
    CAA record's `accounturi` still names the old one, so Let's Encrypt refuses to issue: take

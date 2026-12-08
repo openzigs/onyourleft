@@ -2901,13 +2901,14 @@ export interface SqlStore {
   resetOwnerClaim(): Promise<{ readonly claimed: boolean; readonly sessionsEnded: number }>;
   /**
    * `operator rider-tokens revoke` (#3886): in ONE transaction every rider
-   * session not yet revoked revoked at `at`, and every invite neither spent
-   * nor past its life voided by ending its life at `at`, so registration
-   * refuses it as expired. A session already revoked keeps its moment, and a
-   * spent invite is left as it was. Every unused link code is spent at `at`
-   * too (#3889), as a key revocation spends one, whatever its expiry (#3894):
-   * a fast clock cannot leave one to revive. Answers how many sessions and
-   * invites it changed. Admin and setup sessions are `resetOwnerClaim`'s.
+   * session not yet revoked revoked at `at`, and every unspent invite voided
+   * by ending its life at 0, whatever its expiry (#3900), so registration
+   * refuses it as expired however fast the clock ran. A session already
+   * revoked keeps its moment, and a spent or already voided invite is left as
+   * it was. Every unused link code is spent at `at` too (#3889), as a key
+   * revocation spends one, whatever its expiry (#3894): a fast clock cannot
+   * leave one to revive. Answers how many sessions and invites it changed.
+   * Admin and setup sessions are `resetOwnerClaim`'s.
    */
   revokeRiderTokens(
     at: number,
@@ -8732,11 +8733,17 @@ function storeOver(
             .set({ revoked_at: at })
             .where('revoked_at', 'is', null)
             .executeTakeFirst();
+          // #3900: an unused invite is voided by ending its life at 0, which
+          // every clock has passed, and whatever its expiry: on a new box whose
+          // clock runs fast, `at` is later than the true time, so an end at
+          // `at`, or a skip of an invite `at` counts as expired, would leave it
+          // spendable once the clock is put right. One voided already (0) is
+          // left alone, so the count is of invites this run voided.
           const invites = await trx
             .updateTable('invite_code')
-            .set({ expires_at: at })
+            .set({ expires_at: 0 })
             .where('used_at', 'is', null)
-            .where('expires_at', '>', at)
+            .where('expires_at', '>', 0)
             .executeTakeFirst();
           // #3889: an unused link code is spent at `at`, as a key revocation
           // spends one, so a stolen session cannot have minted a way back in.
