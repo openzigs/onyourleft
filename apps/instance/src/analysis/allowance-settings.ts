@@ -174,9 +174,12 @@ export interface RawShareSettings {
  * `OYL_INSTANCE_HOSTED=true` declares this the hosted instance (D-6.7: *"the
  * setting that offers the operator's key to other riders is read only where
  * the instance's configuration declares itself the hosted instance"*).
- * Anywhere else it is a refusal to start, so a self-hoster cannot turn Share
- * mode back on by a variable (ADR 0105 Q3 is still open), and is never told it
- * is on when it is not. It also needs the allowance: a shared key with no
+ * Anywhere else it is a refusal to start (ADR 0105 Q3 is still open), and is
+ * never told it is on when it is not. No template declares it: the VPS
+ * compose reads `OYL_INSTANCE_HOSTED` from `.env`, empty unless the project's
+ * own box sets it, and the home compose does not pass it at all. A
+ * self-hoster who sets it by hand makes a deliberate false declaration, which
+ * no variable here can prevent. It also needs the allowance: a shared key with no
  * ceiling and no quota would let any rider spend the project's money.
  */
 export function readShareSettings(

@@ -26,14 +26,19 @@
  * to. Both sides are read through `hosted-key.ts` §`hostedOriginOf`, so a
  * consent stored as a full URL or with a trailing slash still matches.
  *
- * ⚠️ **A hosted job runs on the athlete's OWN key and nobody else's.** The
- * owner's ruling of 2026-10-09 withdrew D-9's Share mode: *"Operator key is
- * not shared with riders. If it is hosted they need to bring their own key."*
- * {@link SourceOptions.hostedKey} is asked for `athleteId`'s key
- * (`hosted-key.ts` §`ownHostedKeyState`: the key the rider stored, or the
- * operator's one key for the operator's own jobs), and a key held for any
- * other athlete is refused here as well, so a rider with no key of their own
- * gets `hosted_unavailable` whatever the operator holds. The operator's key
+ * ⚠️ **A hosted job runs on the athlete's OWN key, or, on the project's
+ * hosted instance in Share mode, the operator's one key, and nobody else's.**
+ * The owner's ruling of 2026-10-09 withdrew D-9's Share mode: *"Operator key
+ * is not shared with riders. If it is hosted they need to bring their own
+ * key."* Since 2026-12-08 ADR 0105 D-6 brings it back on the hosted instance
+ * only (#3512). {@link SourceOptions.hostedKey} is asked for `athleteId`'s
+ * key for this job (`hosted-key.ts` §`jobHostedKeyState`: the key the rider
+ * stored, else the operator's one key for the operator's own jobs or, in
+ * Share mode, anybody's, and the project's key only for a job holding a
+ * reservation on it, #3513). A key held for any other athlete than the rider
+ * or {@link SourceOptions.sharedOperatorKey}'s operator is refused here as
+ * well, so with Share mode off a rider with no key of their own gets
+ * `hosted_unavailable` whatever the operator holds. The operator's key
  * stays with the athlete it was set for: if `OYL_INSTANCE_OWNER_KEY`
  * changes, the operator clears it and sets it again. The job engine does not
  * re-derive Q9's operator at job time (#1199's "Also owed", decided so,
@@ -93,10 +98,11 @@ export interface SourceOptions {
    */
   readonly forJob?: (athleteId: string) => Promise<SourcesForJob>;
   /**
-   * `athleteId`'s OWN key, opened with the instance's secret if it can be
-   * (`hosted-key.ts` §`ownHostedKeyState`). Asked only after the consent.
-   * Handed the job's id (none for the test question): on an instance that
-   * meters the project's key (#3513), `hosted-key.ts` §`jobHostedKeyState`
+   * The key `athleteId`'s job runs on, opened with the instance's secret if
+   * it can be (`hosted-key.ts` §`jobHostedKeyState`: their own, else the
+   * operator's for the operator or, in Share mode, #3512, for anybody).
+   * Asked only after the consent. Handed the job's id (none for the test
+   * question): on an instance that meters the project's key (#3513), it
    * answers `unadmitted` for a job on that key holding no reservation.
    */
   readonly hostedKey: (

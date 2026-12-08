@@ -73,6 +73,7 @@ import {
   type SentRequest,
 } from './voice/discord-testing.ts';
 import { TEST_STATEMENT } from './moderation/moderation-testing.ts';
+import { base64Of, testPicture } from './camera/picture-testing.ts';
 
 const INSTANCE = fileURLToPath(new URL('..', import.meta.url));
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -2425,6 +2426,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly share?: boolean;
     /** Remove the rider's own key right after the job is queued, before it runs (#3512). */
     readonly dropOwnKeyAfterQueue?: boolean;
+    /** After the job, ask for a hosted side-camera look at the same service (#3512). */
+    readonly look?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2534,6 +2537,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           requests: [...model.requests],
           tested: undefined,
           testRequests: [],
+          looked: undefined,
+          lookSent: [],
         };
       }
       if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
@@ -2544,13 +2549,34 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       // #1251: then the test question, through the running instance's own
       // settings — which must pass the gate that job just did.
       const tested = await instance.hostedSettings()?.testQuestion(caller);
+      const testRequests = model.requests.slice(sent.requests.length);
+      // #3512: then a side-camera picture to the same service, through the
+      // running instance's own look, which must never reach the shared key.
+      const sentBefore = { bodies: bodies.length, requests: model.requests.length };
+      const looked =
+        options.look === true
+          ? await instance.sidePose()?.look(
+              caller,
+              {
+                picture: base64Of(testPicture()),
+                source: 'instance-hosted',
+                endpoint: HOSTED.origin,
+              },
+              new AbortController().signal,
+            )
+          : undefined;
       return {
         refused: undefined,
         metered: await metered(),
         events,
         ...sent,
         tested,
-        testRequests: model.requests.slice(sent.requests.length),
+        testRequests,
+        looked,
+        lookSent: [
+          ...bodies.slice(sentBefore.bodies),
+          ...model.requests.slice(sentBefore.requests),
+        ],
       };
     } finally {
       await model.close();
@@ -2740,6 +2766,21 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       expect(requests).toStrictEqual([]);
       expect(bodies).toStrictEqual([]);
       expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('never shows a side-camera picture on the shared key, though the rider’s job runs on it under the same consent (the Fable review of #3979)', async () => {
+      const { events, looked, lookSent } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+        look: true,
+      });
+      // The job did run on the shared key: the consent and the service are good.
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+      expect(looked).toEqual({ ok: false, code: 'picture_source_unavailable' });
+      expect(lookSent).toStrictEqual([]);
     });
 
     it('lets a free rider bring their own key, which is never metered (ADR 0105 D-6.3)', async () => {

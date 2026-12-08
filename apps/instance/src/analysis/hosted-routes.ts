@@ -36,7 +36,7 @@ const status: Schema = {
     key: {
       type: ['object', 'null'],
       description:
-        'Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it.',
+        'Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.',
       properties: {
         url: { type: 'string' },
         model: { type: 'string' },

@@ -507,12 +507,15 @@ transaction, and settled to what the job reported when it ends. The provider's p
 the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
 with no rider in them.
 
-**Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)). `compose.yaml`
-declares this the hosted instance (`OYL_INSTANCE_HOSTED=true`), so the operator's key, set with
-`operator model-key set`, may serve other riders. Turn it on in `.env` with
-`OYL_INSTANCE_SHARED_MODEL=on` once the provider is picked and both prices are set. Each rider's
-write-up then runs on it only under their own consent naming its service, masked, and within the
-allowance. Setting the key at another origin withdraws every rider's consent to the old one.
+**Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)) is **for the project's
+hosted instance only** (ADR 0105 D-6.7). **If you are self-hosting, leave `OYL_INSTANCE_HOSTED`
+and `OYL_INSTANCE_SHARED_MODEL` empty**: with the declaration empty, `OYL_INSTANCE_SHARED_MODEL=on`
+stops the instance starting. On the project's own box, `.env` sets `OYL_INSTANCE_HOSTED=true`. The
+operator's key, set with `operator model-key set`, may then serve other riders once
+`OYL_INSTANCE_SHARED_MODEL=on` is set, after the provider is picked and both prices are set. Each
+rider's write-up then runs on it only under their own consent naming its service, masked, and within
+the allowance. Setting the key at another origin, or clearing it, withdraws the consent to the old
+one of every rider who has no key of their own, and deletes their masking list.
 
 ## 6. Deploy a signed tag: `deploy.sh`
 

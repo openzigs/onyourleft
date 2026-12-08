@@ -70,16 +70,18 @@ export const HOSTED_KEY_NEEDS_SECRET =
 /** What a rider may read back of their own hosted settings. Never the key. */
 export interface HostedStatus {
   readonly key: {
+    /** The key's URL; for `instance-shared`, its ORIGIN only: what the consent names. */
     readonly url: string;
     readonly model: string;
-    /** Unix seconds. */
+    /** Unix seconds; `0` for `instance-shared`, whose history is the operator's. */
     readonly setAt: number;
     /** What you said a turn may spend reasoning (#1268), or null: the agent finds out. */
     readonly reasoningTokens: number | null;
     /**
      * `app` for a key the rider stored themselves; `operator-command` for the
-     * operator's one key (`operator model-key set`), which serves only the
-     * operator's own jobs and is cleared only by that command.
+     * operator's one key (`operator model-key set`) on the operator's own
+     * account, cleared only by that command; `instance-shared` for that key
+     * as another rider reads it in Share mode (#3512).
      */
     readonly setBy: 'app' | 'operator-command' | 'instance-shared';
   } | null;
@@ -269,16 +271,25 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
           }
         : operators !== undefined &&
             (operators.athleteId === athleteId || options.sharedKey === true)
-          ? {
-              url: operators.url,
-              model: operators.model,
-              setAt: operators.setAt,
-              reasoningTokens: null,
-              setBy:
-                operators.athleteId === athleteId
-                  ? ('operator-command' as const)
-                  : ('instance-shared' as const),
-            }
+          ? operators.athleteId === athleteId
+            ? {
+                url: operators.url,
+                model: operators.model,
+                setAt: operators.setAt,
+                reasoningTokens: null,
+                setBy: 'operator-command' as const,
+              }
+            : {
+                // #3512 (the Fable review of #3979): another rider reads the
+                // service, which is the origin their consent names, never the
+                // operator's full URL (a path may carry an account) or when
+                // it was set.
+                url: hostedOriginOf(operators.url) ?? '',
+                model: operators.model,
+                setAt: 0,
+                reasoningTokens: null,
+                setBy: 'instance-shared' as const,
+              }
           : null;
     return {
       key,
@@ -346,8 +357,20 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     async clearKey(caller) {
       await store.clearAthleteHostedKey(caller.athleteId);
       const now = await status(caller.athleteId);
-      // Only the operator's own key can still be held here, and its command removes it.
+      // Nothing left to use: the list goes (#1251). The operator's own key,
+      // still held, is removed only by its command.
       if (now.key === null) await forgetMasking(caller.athleteId);
+      // #3512 (the Fable review of #3979): the rider falls back to the
+      // operator's key, offered in Share mode. Their consent was given to
+      // their OWN key's service, under the own-key consent's words, and is
+      // never carried over to the shared key, whose consent says whose key it
+      // is and what the allowance is: withdrawn as a withdrawal is, list and
+      // all, so the app asks them for the shared consent.
+      if (now.key?.setBy === 'instance-shared' && now.consent !== null) {
+        await store.clearHostedConsent(caller.athleteId);
+        await forgetMasking(caller.athleteId);
+        return status(caller.athleteId);
+      }
       return now;
     },
 

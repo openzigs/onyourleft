@@ -33,19 +33,28 @@
  * `unreadable` or `no-secret` — and the instance logs
  * {@link HOSTED_KEY_UNREADABLE} and carries on with its local model, or none.
  *
- * ## Whose analysis it serves: the operator's own, and nobody else's
+ * ## Whose analysis it serves: the operator's own, and, on the hosted instance in Share mode, other riders'
  *
  * The key is held FOR the operator — ADR 0046's Q9 ruling, *"the athlete
  * whose device holds `OYL_INSTANCE_OWNER_KEY`, the key that already makes
  * them moderator"* — and `operator model-key set` looks that athlete up. The
  * owner's ruling of 2026-10-09 withdrew D-9's Share mode (*"Operator key is
  * not shared with riders. If it is hosted they need to bring their own
- * key"*), so it serves the operator's own jobs only, as their own key
- * ({@link ownHostedKeyState}); every other rider brings theirs (#1199,
- * `hosted-settings.ts`), sealed the same way. Every hosted job also needs the
- * athlete's own consent naming the origin (Q10, `source.ts`). The key stays
- * with the athlete it was set for: changing `OYL_INSTANCE_OWNER_KEY` does
- * not move it — the operator clears it and sets it again.
+ * key"*), so on any instance it serves the operator's own jobs, as their own
+ * key ({@link ownHostedKeyState}); every other rider brings theirs (#1199,
+ * `hosted-settings.ts`), sealed the same way.
+ *
+ * ⚠️ **Since 2026-12-08 (#3512, ADR 0105 D-6), one exception**: on the
+ * project's hosted instance only, with Share mode on (`allowance-settings.ts`
+ * §`readShareSettings`), a JOB of a rider with no key of their own runs on
+ * this key ({@link jobKeyHolder}, {@link jobHostedKeyState}), and only for a
+ * job admitted, and so metered, on it (#3513's reservation). A side-camera
+ * picture and the test question never do.
+ *
+ * Every hosted job also needs the athlete's own consent naming the origin
+ * (Q10, `source.ts`). The key stays with the athlete it was set for: changing
+ * `OYL_INSTANCE_OWNER_KEY` does not move it — the operator clears it and sets
+ * it again.
  */
 
 import type { HeldHostedModelKey, SqlStore } from '../store/sql-store.ts';

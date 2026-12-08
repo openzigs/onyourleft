@@ -268,6 +268,12 @@ export interface StartedInstance {
    */
   hostedSettings(): HostedSettings | undefined;
   /**
+   * The side camera's look (#1106), as the route is handed it: what
+   * `instance.test.ts` reads to show a picture never reaches the shared key
+   * (#3512). `undefined` until the store is open on an instance with accounts.
+   */
+  sidePose(): SidePose | undefined;
+  /**
    * The hosted model key (#1097), opened with `OYL_INSTANCE_SECRET_KEY` if it
    * can be — what `analysis/source.ts` §`modelForSource` is handed by the
    * job engine (#1095). `none` until the store is open.
@@ -1540,6 +1546,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     analysisModel: () => analysisModel,
     analysisJobs: () => analysisJobs,
     hostedSettings: () => hostedSettings,
+    sidePose: () => sidePose,
     jobsRecovered: opened.then(() => jobsRecovered),
     hostedModelKey: async () =>
       store === undefined ? { kind: 'none' } : hostedKeyState(store, await secretKey),

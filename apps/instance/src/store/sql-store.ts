@@ -2166,9 +2166,12 @@ export interface SqlStore {
    * Clear the held key: `true` if there was one. With `secure_delete` on, and
    * the write-ahead log checkpointed and truncated after, so the ciphertext
    * is not left in a free page or the log (`docs/operating-an-instance.md`
-   * §"A hosted model key" says what can still remain).
+   * §"A hosted model key" says what can still remain). In the same
+   * transaction (#3512), every consent naming the cleared key's origin of
+   * every rider with no key of their own is withdrawn, and their masking
+   * lists tombstoned at `at`, Unix seconds.
    */
-  clearHostedModelKey(): Promise<boolean>;
+  clearHostedModelKey(at: number): Promise<boolean>;
 
   /**
    * Hold `athleteId`'s OWN hosted model key (#1199: bring-your-own), sealed.
@@ -3540,6 +3543,67 @@ function originOf(url: string): string | undefined {
     return new URL(url).origin;
   } catch {
     return undefined;
+  }
+}
+
+/**
+ * The masking list's sync item key: `analysis/masking-item.ts`
+ * §`MASKING_ITEM_KEY`, which the store may not import
+ * (`sql-store.shared-key.test.ts` holds the two equal).
+ */
+export const MASKING_SYNC_KEY = 'guard';
+
+/**
+ * #3512 (ADR 0105 D-6.2): the operator's key is leaving `origin`. Inside
+ * `trx`, withdraw every consent naming it of every rider with no key of their
+ * own (theirs was consent to the operator's service), and tombstone each such
+ * rider's masking list, as every other withdrawal does (#1251, the owner's
+ * ruling of 2026-10-26: the instance keeps no list for a rider who cannot use
+ * it). A rider with a key of their own keeps both.
+ */
+async function withdrawOperatorOriginConsents(
+  trx: Transaction<InstanceDatabase>,
+  origin: string,
+  now: number,
+): Promise<void> {
+  const withdrawn = await trx
+    .selectFrom('athlete_hosted_consent')
+    .select('athlete_id')
+    .where('origin', '=', origin)
+    .where((eb) =>
+      eb.not(
+        eb.exists(
+          eb
+            .selectFrom('athlete_hosted_key')
+            .select('athlete_hosted_key.athlete_id')
+            .whereRef('athlete_hosted_key.athlete_id', '=', 'athlete_hosted_consent.athlete_id'),
+        ),
+      ),
+    )
+    .execute();
+  for (const { athlete_id: athleteId } of withdrawn) {
+    await trx
+      .deleteFrom('athlete_hosted_consent')
+      .where('athlete_id', '=', athleteId)
+      .where('origin', '=', origin)
+      .execute();
+    const list = await trx
+      .selectFrom('sync_item')
+      .select('deleted_at')
+      .where('athlete_id', '=', athleteId)
+      .where('kind', '=', 'masking')
+      .where('item_key', '=', MASKING_SYNC_KEY)
+      .executeTakeFirst();
+    if (list === undefined || list.deleted_at !== null) continue;
+    await replaceSyncRow(trx, {
+      athleteId,
+      kind: 'masking',
+      key: MASKING_SYNC_KEY,
+      digest: null,
+      body: null,
+      now,
+      deletedAt: now,
+    });
   }
 }
 
@@ -8784,27 +8848,11 @@ function storeOver(
             // #3512 (ADR 0105 D-6.2): the operator's key at ANOTHER endpoint
             // withdraws every consent naming the old one, of every rider who
             // has no key of their own — theirs was consent to the operator's
-            // service. Rotated at the same origin, nothing is withdrawn.
+            // service — and their masking lists. Rotated at the same origin,
+            // nothing is withdrawn.
             const was = before === undefined ? undefined : originOf(before.url);
             if (was !== undefined && was !== originOf(key.url)) {
-              await trx
-                .deleteFrom('athlete_hosted_consent')
-                .where('origin', '=', was)
-                .where((eb) =>
-                  eb.not(
-                    eb.exists(
-                      eb
-                        .selectFrom('athlete_hosted_key')
-                        .select('athlete_hosted_key.athlete_id')
-                        .whereRef(
-                          'athlete_hosted_key.athlete_id',
-                          '=',
-                          'athlete_hosted_consent.athlete_id',
-                        ),
-                    ),
-                  ),
-                )
-                .execute();
+              await withdrawOperatorOriginConsents(trx, was, key.setAt);
             }
             return { outcome: 'stored' } as const;
           }),
@@ -9498,12 +9546,23 @@ function storeOver(
             };
       }),
 
-    clearHostedModelKey: () =>
+    clearHostedModelKey: (at) =>
       exclusive(() =>
-        scrubbing(async () => {
-          const result = await db.deleteFrom('hosted_model_key').executeTakeFirst();
-          return Number(result.numDeletedRows) > 0;
-        }),
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            const before = await trx
+              .selectFrom('hosted_model_key')
+              .select('url')
+              .where('slot', '=', 1)
+              .executeTakeFirst();
+            const result = await trx.deleteFrom('hosted_model_key').executeTakeFirst();
+            // #3512: a cleared key has left its origin too, so a key set
+            // anywhere later never finds a consent given to the old one.
+            const was = before === undefined ? undefined : originOf(before.url);
+            if (was !== undefined) await withdrawOperatorOriginConsents(trx, was, at);
+            return Number(result.numDeletedRows) > 0;
+          }),
+        ),
       ),
 
     putAthleteHostedKey: (athleteId, key) =>

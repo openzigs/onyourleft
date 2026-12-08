@@ -164,11 +164,13 @@ services:
       OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
       OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
       OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
-      # #3512 (ADR 0105 D-0, D-6.7): this is the project's hosted instance, so
-      # Share mode (the operator's key offered to other riders, each under
-      # their own consent and the allowance above) may be turned on, from
-      # .env, once the provider is picked. Off until then.
-      OYL_INSTANCE_HOSTED: 'true'
+      # #3512 (ADR 0105 D-0, D-6.7): only the project's own .env, on its
+      # hosted instance, sets OYL_INSTANCE_HOSTED=true. Empty, as every other
+      # instance built from this template leaves it, Share mode (the
+      # operator's key offered to other riders, each under their own consent
+      # and the allowance above) set to on is a refusal to start. Off until
+      # the provider is picked.
+      OYL_INSTANCE_HOSTED: ${OYL_INSTANCE_HOSTED:-}
       OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-off}
     volumes:
       - data:/data

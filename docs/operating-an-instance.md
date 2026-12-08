@@ -679,10 +679,13 @@ their key is ADR 0105 Q3, still open. With it on, a rider with no key of their o
 service as `instance-shared`, and their write-up runs on it only once their **own** consent names
 that service, behind their own masking guard, and within the allowance above. Nobody holds the paid
 entitlement while checkout is closed, so that means a new account's free write-ups. A key of their
-own still takes its place, and is never metered. Setting your key at **another origin** withdraws
-every consent to the old one of every rider with no key of their own; rotating it at the same origin
-withdraws nothing. The test question never runs on the shared key, and a side-camera picture never
-goes on it.
+own still takes its place, and is never metered. Setting your key at **another origin**, or clearing
+it with `operator model-key clear`, withdraws every consent to the old one of every rider with no key
+of their own and deletes their masking lists; rotating it at the same origin withdraws nothing. A
+rider who removes a key of their own and falls back to the shared key loses the consent they gave to
+their own key's service, and is asked for the shared consent. Riders read only the shared key's
+origin and model, never its full URL. The test question never runs on the shared key, and a
+side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 
 **The secret.** The key is encrypted at rest with AES-256-GCM under `OYL_INSTANCE_SECRET_KEY`, 32
 bytes of base64. On the home deployment the instance makes it on its first start
