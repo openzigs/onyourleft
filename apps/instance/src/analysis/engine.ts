@@ -34,7 +34,7 @@ export interface AgentEngineOptions {
 export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
   return {
     async run(job, signal, emit, report) {
-      const chosen = await modelForSource(job.source, job.athleteId, options.sources);
+      const chosen = await modelForSource(job.source, job.athleteId, options.sources, job.id);
       if (!chosen.ok) return { kind: 'failed', why: chosen.failure };
       return runAnalysisAgent({
         job: {
@@ -67,7 +67,7 @@ export function replanEngine(
 ): ReplanEngine {
   return {
     async run(job, signal, emit) {
-      const chosen = await modelForSource(job.source, job.athleteId, options.sources);
+      const chosen = await modelForSource(job.source, job.athleteId, options.sources, job.id);
       if (!chosen.ok) return { kind: 'failed', why: chosen.failure };
       const outcome = await runReplanAgent({
         job: { athleteId: job.athleteId, input: job.input },

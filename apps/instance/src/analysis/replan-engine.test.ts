@@ -46,6 +46,7 @@ const READS: AnalysisReads = {
 };
 
 const job = (source: ReplanEngineJob['source'], waitedMilliseconds = 0): ReplanEngineJob => ({
+  id: 'job-1',
   athleteId: 'rider',
   input: replanInput(),
   source,

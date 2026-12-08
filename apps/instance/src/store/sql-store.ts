@@ -3064,6 +3064,12 @@ export interface SqlStore {
    * cannot be known. How many there were.
    */
   settleOpenHostedAi(): Promise<number>;
+  /**
+   * Whether `athleteId`'s job `jobId` holds an unsettled reservation: it was
+   * admitted, and so metered, on the project's key (#3513). A reservation of
+   * another athlete's, or none, is `false`.
+   */
+  hasHostedAiReservation(athleteId: string, jobId: string): Promise<boolean>;
   /** The UTC `month`'s spend, in micro-dollars: `{ reserved: 0, spent: 0 }` for a month with no row. Instance-wide. */
   hostedAiMonth(month: string): Promise<{ readonly reserved: number; readonly spent: number }>;
   /** What `athleteId` has used of their free write-ups, and of `month`'s write-ups and re-plans. */
@@ -9379,6 +9385,17 @@ function storeOver(
           return true;
         }),
       ),
+
+    hasHostedAiReservation: (athleteId, jobId) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('hosted_ai_reservation')
+          .select('job_id')
+          .where('athlete_id', '=', athleteId)
+          .where('job_id', '=', jobId)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
 
     settleOpenHostedAi: () =>
       exclusive(() =>

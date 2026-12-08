@@ -679,7 +679,12 @@ export async function startIdentityInstance(
       local: undefined,
       hostedKey: jobKey,
       ...(shareModelKey === true
-        ? { sharedOperatorKey: async () => (await store.getHostedModelKey())?.athleteId }
+        ? {
+            sharedOperatorKey: async (athleteId, jobId) =>
+              jobId !== undefined && (await store.hasHostedAiReservation(athleteId, jobId))
+                ? (await store.getHostedModelKey())?.athleteId
+                : undefined,
+          }
         : {}),
       recordedConsent: async (athleteId) => (await store.getHostedConsent(athleteId))?.origin,
       guard: (athleteId) => readMaskingGuard(store, athleteId),

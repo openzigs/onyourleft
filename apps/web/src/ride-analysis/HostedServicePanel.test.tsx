@@ -299,6 +299,19 @@ describe('agreeing', () => {
     );
   });
 
+  it('offers no test button on the instance’s own key even once agreed: the test question never runs on it', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' },
+        consent: { origin: ENDPOINT },
+      }),
+    );
+    expect(agreeBox()?.checked).toBe(true);
+    expect(queryAll(panel()!, 'button').map((each) => each.textContent)).not.toContain(
+      HOSTED_TEST_BUTTON,
+    );
+  });
+
   it('records the consent for the service the INSTANCE named, and withdraws it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);

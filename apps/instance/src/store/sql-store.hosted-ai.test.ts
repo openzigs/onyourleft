@@ -71,6 +71,19 @@ describe('hosted AI reservations (#3513)', () => {
     });
   });
 
+  it('says a job holds a reservation only for its own athlete, and only until it is settled (#3512)', async () => {
+    harness = await registered();
+    const h = harness;
+    await h.write((store) => store.reserveHostedAi(reservation('job-1')));
+    const has = (athleteId: string, jobId: string) =>
+      h.read((store) => store.hasHostedAiReservation(athleteId, jobId));
+    expect(await has(ATHLETE_A, 'job-1')).toBe(true);
+    expect(await has(ATHLETE_B, 'job-1')).toBe(false);
+    expect(await has(ATHLETE_A, 'job-2')).toBe(false);
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'job-1', { spent: 10 }));
+    expect(await has(ATHLETE_A, 'job-1')).toBe(false);
+  });
+
   it('refuses past the rider’s limit and past the budget, writing nothing', async () => {
     harness = await registered();
     const h = harness;

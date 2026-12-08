@@ -365,6 +365,32 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6.1)',
     expect(forgot).not.toHaveBeenCalled();
   });
 
+  it('refuses the shared key for a job that was not admitted on the project’s key, and for no job at all', async () => {
+    const behindMasking = vi.fn(() => LOCAL);
+    const options = {
+      local: LOCAL,
+      hostedKey: () => Promise.resolve(OPERATORS),
+      recordedConsent: consentTo(ORIGIN),
+      guard: () => Promise.resolve(PLANTED_GUARD),
+      behindMasking,
+      sharedOperatorKey: (_athleteId: string, jobId: string | undefined) =>
+        Promise.resolve(jobId === 'metered' ? 'op' : undefined),
+    };
+    expect(await modelForSource('instance-hosted', 'b', options, 'unmetered')).toEqual({
+      ok: false,
+      failure: 'hosted_unavailable',
+    });
+    expect(await modelForSource('instance-hosted', 'b', options)).toEqual({
+      ok: false,
+      failure: 'hosted_unavailable',
+    });
+    expect(behindMasking).not.toHaveBeenCalled();
+    expect(await modelForSource('instance-hosted', 'b', options, 'metered')).toEqual({
+      ok: true,
+      model: LOCAL,
+    });
+  });
+
   it('never runs on a key held for an athlete who is not the one sharing', async () => {
     expect(
       await modelForSource('instance-hosted', 'b', {

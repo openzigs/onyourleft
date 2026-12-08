@@ -384,7 +384,7 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
                 </label>
               </p>
               <p>{agreedHere ? HOSTED_AGREED_TEXT : consent.offUntilOn}</p>
-              {agreedHere ? (
+              {agreedHere && heldKey.setBy !== 'instance-shared' ? (
                 <p>
                   <Button
                     variant="secondary"

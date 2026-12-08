@@ -2423,6 +2423,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly allowance?: Config['allowance'];
     /** Share mode (#3512): the operator's key offered to other riders. Off unless said. */
     readonly share?: boolean;
+    /** Remove the rider's own key right after the job is queued, before it runs (#3512). */
+    readonly dropOwnKeyAfterQueue?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2534,6 +2536,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           testRequests: [],
         };
       }
+      if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
       await jobs.idle();
       const stream = await jobs.events(caller, started.value.jobId, null);
       const events = parseStream((await stream?.text()) ?? '').events;
@@ -2721,6 +2724,22 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
       expect(outcome.bodies).toStrictEqual([]);
       expect(outcome.requests).toStrictEqual([]);
+    });
+
+    it('refuses a job queued on the rider’s own key, unmetered, that finds the key gone when it runs: never the operator’s key (ADR 0105 D-6.3, D-6.4)', async () => {
+      const { events, requests, bodies, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+        dropOwnKeyAfterQueue: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(bodies).toStrictEqual([]);
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
     });
 
     it('lets a free rider bring their own key, which is never metered (ADR 0105 D-6.3)', async () => {
