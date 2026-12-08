@@ -623,6 +623,38 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     expect(await find()).toBeUndefined();
   });
 
+  it('opens a session the store answers while its rider awaits approval, as a sign-in is, and never once the registration is refused (#3942)', async () => {
+    const w = await start({ tlsEndsOnBox: true, registration: 'approval' });
+    const { anna, token } = await billed(w);
+    const bea = await register(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const session = spent.body as { billingSession: string };
+    const sha = createHash('sha256').update(session.billingSession).digest('hex');
+    const at = Math.floor(w.clock.ms / 1000);
+    const find = () =>
+      w.freshRead((store) => store.findBillingSession(sha, at, at - RECOVERY_ADDRESS_HOLD_SECONDS));
+    expect(await w.freshRead((store) => store.getAthlete(anna.athleteId))).toMatchObject({
+      registrationState: 'pending',
+    });
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    await w.freshRead((store) =>
+      store.moderate({
+        action: 'refuse_registration',
+        actorAthleteId: bea.athleteId,
+        targetAthleteId: anna.athleteId,
+        reportId: null,
+        reason: 'Synthetic',
+        at,
+      }),
+    );
+    expect(await w.freshRead((store) => store.getAthlete(anna.athleteId))).toMatchObject({
+      registrationState: 'refused',
+      suspendedAt: null,
+    });
+    expect(await find()).toBeUndefined();
+  });
+
   it('expires', async () => {
     const w = await start({ tlsEndsOnBox: true });
     const { token } = await billed(w);

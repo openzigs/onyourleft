@@ -2079,7 +2079,8 @@ export interface SqlStore {
    * A billing session by its SHA-256 (#3509), or `undefined`. Read by billing
    * alone (#3517). Answered only while it is good, all checked here so no
    * caller can forget one (#3918): not expired at `at`, its athlete not
-   * suspended, and the address its token was mailed to still bound to that
+   * suspended and registered `active` or `pending` as a sign-in's must be
+   * (#3942), and the address its token was mailed to still bound to that
    * athlete and established at `heldSince` (ADR 0047 D-8). A session from
    * before migration 0057 names no address, and is never answered.
    */
@@ -4867,6 +4868,7 @@ function storeOver(
           'billing_session.athlete_id',
           'billing_session.expires_at',
           'athlete.suspended_at',
+          'athlete.registration_state',
           'recovery_email.confirmed_at',
         ])
         .where('billing_session.token_sha256', '=', tokenSha256)
@@ -4875,6 +4877,9 @@ function storeOver(
         row === undefined ||
         row.expires_at <= at ||
         row.suspended_at !== null ||
+        // As `identity.ts` §`authenticate` reads a session (#3942): a refused
+        // registration has no standing, so its billing session ends with it.
+        (row.registration_state !== 'active' && row.registration_state !== 'pending') ||
         !isEstablished({ confirmedAt: row.confirmed_at }, heldSince)
       ) {
         return undefined;

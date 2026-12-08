@@ -981,19 +981,23 @@ check_security_txt_expiry() {
 # link that is meant to open the app, which is untrue until the link is
 # verified as an Android App Link (#3909, ADR 0105 D-2.3's condition), so it
 # stays off until #3909 lands and changes this line. No instance running has
-# no mail links. Read as the instance reads it: trimmed, in any case.
+# no mail links. Read as the instance reads it: trimmed, in any case. EVERY
+# container of the instance service is read (#3942), so a one-off
+# `docker compose run instance ...` beside the served one cannot hide the
+# setting on either. compose.yaml never passes it, so it comes from a compose
+# override file or a `-e` on the command line, never from .env.
 check_mail_links_off() {
   local name="inside: mail links off until the App Link is verified (#3909)"
-  local id service rest on=''
+  local id service rest value on=''
   for id in $(stack_ids); do
     IFS='|' read -r service rest <<< "$(stack_info "${id}")"
     [ "${service}" = instance ] || continue
-    on="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
+    value="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
       sed -n 's/^OYL_INSTANCE_TLS_ENDS_ON_BOX=//p' | head -n 1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
-    break
+    [ "${value}" = true ] && on=1
   done
-  if [ "${on}" = true ]; then
-    vps_fail "${name}" "the instance has OYL_INSTANCE_TLS_ENDS_ON_BOX=true; unset it in .env until #3909 lands (docs/self-hosting/vps.md, section 5.5)"
+  if [ -n "${on}" ]; then
+    vps_fail "${name}" "an instance container has OYL_INSTANCE_TLS_ENDS_ON_BOX=true; compose.yaml never passes it, so take it out of the compose override or the docker compose run -e that set it, and recreate or remove that container, until #3909 lands (docs/self-hosting/vps.md, section 5.5)"
   else
     vps_pass "${name}"
   fi
