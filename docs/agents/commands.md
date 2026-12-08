@@ -209,14 +209,15 @@ bash scripts/run-concurrently.test.sh
 # it to `ios` only when the change filter succeeded and said `ios=false`, and
 # (#3767) adds the nine Vitest and browser shards only on a pull request whose
 # filter succeeded and said `web=false`. NEVER_ACQUIRED (#3924) names the
-# shards whose `cancelled` passes: `rules.yml` sets it from never-acquired.sh.
+# shards whose `abandoned` (no runner took the job) passes: `rules.yml` sets it
+# from never-acquired.sh.
 NEEDS='{"checks":{"result":"success","outputs":{}}}' bash scripts/check-shard-results.sh
 
-# Its own suite. 43 cases, most of them a pass it must not give.
+# Its own suite. 44 cases, most of them a pass it must not give.
 bash scripts/check-shard-results.test.sh
 
 # Did GitHub ever give the `ios` shard a runner (#3924, §4c §"The iOS shard")?
-# On a merge-queue run whose `ios` was cancelled it lists the run attempt's
+# On a merge-queue run whose `ios` was abandoned it lists the run attempt's
 # jobs with `gh api` and writes `shards=ios` when that job has runner id 0 and
 # no step; on any other event or result it calls nothing and writes `shards=`.
 # Bash and `gh` only. Its suite stubs `gh`.

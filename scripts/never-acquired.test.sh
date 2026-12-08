@@ -3,12 +3,12 @@
 #
 # Tests for scripts/never-acquired.sh (#3924).
 #
-# What it names is a cancel the required check then PASSES, so the cases worth
-# spending on are the ones it must not name: a pull-request or push run, a
-# shard that failed, a job a runner took and stopped at its timeout, a record
-# it cannot read. The case it must name is the one GitHub's API returned for
+# What it names is an `abandoned` shard the required check then PASSES, so the
+# cases worth spending on are the ones it must not name: a pull-request or
+# push run, a shard that failed or was cancelled, a job a runner took, a
+# record it cannot read. The case it must name is the one GitHub's API returned for
 # merge-queue run 48170528377: `iOS simulator build`, cancelled, runner id 0,
-# zero steps.
+# zero steps, while `toJSON(needs)` gave the verdict `abandoned` for it.
 #
 # `gh` is a stub on PATH that prints GH_STUB_ROWS (the TSV the script's `--jq`
 # asks for), exits GH_STUB_EXIT, and logs its arguments, so the suite can say
@@ -89,32 +89,35 @@ UNACQUIRED="${JOB}${TAB}cancelled${TAB}0${TAB}0"
 
 # --- Named: the job no runner took, in the merge queue ------------------------
 
-assert_named 'a merge-queue job cancelled with runner id 0 and no step is named' \
-  merge_group cancelled "${OTHERS}
+assert_named 'an abandoned merge-queue job, recorded as cancelled with runner id 0 and no step, is named' \
+  merge_group abandoned "${OTHERS}
 ${UNACQUIRED}"
 
-run_case merge_group cancelled "${UNACQUIRED}"
+run_case merge_group abandoned "${UNACQUIRED}"
 check 'it reads this run attempt'"'"'s jobs, not the latest attempt'"'"'s' \
   "$([ "$(grep -c '' <<< "${calls}")" -eq 1 ] \
     && grep -qF 'repos/openzigs/onyourleft/actions/runs/48170528377/attempts/2/jobs?per_page=100' <<< "${calls}" \
     && echo 1 || echo 0)"
 check 'it says so as a warning on the run, naming the job' \
-  "$(grep -qF "::warning::ios: 'iOS simulator build' was cancelled before any runner took it" <<< "${out}" && echo 1 || echo 0)"
+  "$(grep -qF "::warning::ios: 'iOS simulator build' was abandoned before any runner took it" <<< "${out}" && echo 1 || echo 0)"
 
 assert_named 'a runner id the API left null counts as none' \
-  merge_group cancelled "${JOB}${TAB}cancelled${TAB}${TAB}0"
+  merge_group abandoned "${JOB}${TAB}cancelled${TAB}${TAB}0"
 
 # --- Not named: every other event ---------------------------------------------
 
-assert_none 'a pull-request run is never looked up' pull_request cancelled "${UNACQUIRED}"
+assert_none 'a pull-request run is never looked up' pull_request abandoned "${UNACQUIRED}"
 check 'and no API call is made for it' "$([ -z "${calls}" ] && echo 1 || echo 0)"
 
-assert_none 'a push to main is never looked up' push cancelled "${UNACQUIRED}"
-assert_none 'an empty event is never looked up' '' cancelled "${UNACQUIRED}"
+assert_none 'a push to main is never looked up' push abandoned "${UNACQUIRED}"
+assert_none 'an empty event is never looked up' '' abandoned "${UNACQUIRED}"
 
 # --- Not named: a result that is not a cancel -----------------------------------
 
 assert_none 'a shard that FAILED is not looked up' merge_group failure "${UNACQUIRED}"
+check 'and no API call is made for it' "$([ -z "${calls}" ] && echo 1 || echo 0)"
+# What the verdict sees for a build a runner took and stopped at its stop.
+assert_none 'a CANCELLED shard is not looked up: a runner took it' merge_group cancelled "${UNACQUIRED}"
 check 'and no API call is made for it' "$([ -z "${calls}" ] && echo 1 || echo 0)"
 assert_none 'a shard that succeeded is not named' merge_group success "${UNACQUIRED}"
 assert_none 'a skipped shard is not named' merge_group skipped "${UNACQUIRED}"
@@ -123,29 +126,29 @@ assert_none 'a skipped shard is not named' merge_group skipped "${UNACQUIRED}"
 
 # A build that hung and was stopped at its `timeout-minutes`.
 assert_none 'a job a runner took and cancelled at its stop is not named' \
-  merge_group cancelled "${JOB}${TAB}cancelled${TAB}1000172122${TAB}7"
+  merge_group abandoned "${JOB}${TAB}cancelled${TAB}1000172122${TAB}7"
 assert_none 'a runner id with no step is not named' \
-  merge_group cancelled "${JOB}${TAB}cancelled${TAB}1000172122${TAB}0"
+  merge_group abandoned "${JOB}${TAB}cancelled${TAB}1000172122${TAB}0"
 assert_none 'no runner id but a step is not named' \
-  merge_group cancelled "${JOB}${TAB}cancelled${TAB}0${TAB}3"
+  merge_group abandoned "${JOB}${TAB}cancelled${TAB}0${TAB}3"
 assert_none 'a record that says failure, not cancelled, is not named' \
-  merge_group cancelled "${JOB}${TAB}failure${TAB}0${TAB}0"
+  merge_group abandoned "${JOB}${TAB}failure${TAB}0${TAB}0"
 
 # --- Not named: a record it cannot read ------------------------------------------
 
 assert_none 'a failed API call names nothing, and does not fail the step' \
-  merge_group cancelled "${UNACQUIRED}" 1
+  merge_group abandoned "${UNACQUIRED}" 1
 check 'and it says the record could not be read' \
   "$(grep -qF '::warning::ios: the jobs of this run could not be read' <<< "${out}" && echo 1 || echo 0)"
-assert_none 'no job of that name names nothing' merge_group cancelled "${OTHERS}"
-assert_none 'an empty answer names nothing' merge_group cancelled ''
+assert_none 'no job of that name names nothing' merge_group abandoned "${OTHERS}"
+assert_none 'an empty answer names nothing' merge_group abandoned ''
 assert_none 'two jobs of that name name nothing' \
-  merge_group cancelled "${UNACQUIRED}
+  merge_group abandoned "${UNACQUIRED}
 ${UNACQUIRED}"
 check 'and it says it found two, not one' \
   "$(grep -qF "ios: 2 jobs named 'iOS simulator build' in this run attempt, not one" <<< "${out}" && echo 1 || echo 0)"
 assert_none 'the name matches whole, not as a prefix' \
-  merge_group cancelled "${JOB} (2)${TAB}cancelled${TAB}0${TAB}0"
+  merge_group abandoned "${JOB} (2)${TAB}cancelled${TAB}0${TAB}0"
 
 # --- Misuse ------------------------------------------------------------------------
 

@@ -352,10 +352,11 @@ jobs:
       #   a shard skipped, cancelled, or not there at all.
       #
       #   never-acquired.test.sh -- #3924. The suite of the lookup the `rules`
-      #   job runs before its verdict: it names the `ios` shard, whose cancel
-      #   then passes, only on a merge-queue run and only when GitHub's record
-      #   says no runner ever took the job. Its cases are the cancels it must
-      #   not name -- a pull request, a push, a runner that took the job.
+      #   job runs before its verdict: it names the `ios` shard, whose
+      #   `abandoned` then passes, only on a merge-queue run and only when
+      #   GitHub's record says no runner ever took the job. Its cases are the
+      #   ones it must not name -- a pull request, a push, a cancel, a runner
+      #   that took the job.
       #
       #   ios-affected.test.sh -- #3615. The suite of the filter the `changes`
       #   job runs: the rule path by path, every workspace package the app
@@ -1784,15 +1785,17 @@ jobs:
   #   a skipped test shard fails the check there whatever the filter said.
   #   Every other shard (`checks`, `lint`, `changes`) is as strict as before.
   #
-  #   And ONE cancel is a pass, since #3924: NEVER_ACQUIRED names `ios` only on
-  #   a MERGE-QUEUE run whose `ios` ended `cancelled` and whose record, read
-  #   from the API by scripts/never-acquired.sh, says no runner ever took it
-  #   (runner id 0, no step). The `macos-latest` pool gives up on a job after
-  #   about fifteen minutes when it has no capacity, and on the queue that
-  #   cancel threw passing pull requests out (#3912, #3977). None of the app
-  #   ran, and the queue only takes a pull request whose own run passed this
-  #   check, so its iOS build had run there. A failed `ios`, a cancelled one a
-  #   runner took (stopped at its `timeout-minutes`), and any cancel on a pull
+  #   And ONE `abandoned` is a pass, since #3924: NEVER_ACQUIRED names `ios`
+  #   only on a MERGE-QUEUE run whose `ios` ended `abandoned` -- the result
+  #   `needs` gives a job no runner took, which the checks page shows as
+  #   cancelled -- and whose record, read from the API by
+  #   scripts/never-acquired.sh, says no runner ever took it (runner id 0, no
+  #   step). The `macos-latest` pool gives up on a job after about fifteen
+  #   minutes when it has no capacity, and on the queue that threw passing
+  #   pull requests out (#3912, #3977). None of the app ran, and the queue
+  #   only takes a pull request whose own run passed this check, so its iOS
+  #   build had run there. A failed `ios`, a `cancelled` one (a runner took it
+  #   and it ran past its `timeout-minutes`), and an `abandoned` one on a pull
   #   request or a push still fail. No timeout is raised by it.
   #
   #   `actions: read` is the lookup's: it lists this run attempt's jobs. It is
@@ -1817,7 +1820,7 @@ jobs:
           persist-credentials: false
 
       # Writes `shards=ios` or `shards=` for the verdict below (#3924). It
-      # calls the API only on a merge-queue run whose `ios` was cancelled, and
+      # calls the API only on a merge-queue run whose `ios` was abandoned, and
       # names nothing, without failing, when it cannot read the record.
       - name: Did GitHub ever give the iOS shard a runner
         id: acquired

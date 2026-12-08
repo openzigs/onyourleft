@@ -12,10 +12,14 @@
 # that suite runs in a shard.
 #
 # ⚠️ Anything but `success` fails, and the list is not "failure". A job's result
-# is one of `success`, `failure`, `cancelled` and `skipped`:
+# is one of `success`, `failure`, `cancelled` and `skipped`, and one more that
+# GitHub does not document:
 #   failure    a step failed, or a step ran past its own `timeout-minutes`
 #   cancelled  the job ran past its `timeout-minutes`, or the run was cancelled
 #   skipped    the job's `if:` was false, or a job it `needs` did not succeed
+#   abandoned  no runner ever took the job (#3924): seen in `toJSON(needs)` for
+#              every `ios` the `macos-latest` pool gave up on, while the API
+#              and the checks page call the same job `cancelled`
 # `skipped` is the dangerous one. GitHub counts a SKIPPED required check as
 # passing, and `needs.x.result == 'failure'` is false for a skipped shard, so
 # both ordinary ways of writing this job let a shard that never ran through.
@@ -36,18 +40,18 @@
 # adds none of them, so a skipped test shard fails there. The list is
 # space-separated, and a leading or doubled space is no entry.
 #
-# And ONE cancel is a pass, since #3924: a shard named in NEVER_ACQUIRED may
-# end as `cancelled`, and passes then. The `rules` job sets it from
+# And ONE `abandoned` is a pass, since #3924: a shard named in NEVER_ACQUIRED
+# may end as `abandoned`, and passes then. The `rules` job sets it from
 # scripts/never-acquired.sh, which names `ios` only on a MERGE-QUEUE run, only
-# when `ios` ended as `cancelled`, and only when GitHub's own record of the job
+# when `ios` ended as `abandoned`, and only when GitHub's own record of the job
 # says no runner ever took it: runner id 0 and no step. That is the
 # `macos-latest` pool giving up after about fifteen minutes ("The job was not
 # acquired by Runner of type hosted even after multiple attempts"), which ran
 # no line of the app and so cannot be a failure of it; the pull request's own
-# run, which the queue requires to be green, built it. It allows `cancelled`
-# and nothing else: a named shard that failed, or was skipped without
-# SKIP_ALLOWED, still fails here, and a shard a runner took and then cancelled
-# at its stop is never named. Unset or empty, a cancel fails as before.
+# run, which the queue requires to be green, built it. It allows `abandoned`
+# and nothing else: a named shard that failed, was cancelled (a runner took it
+# and it ran past its stop, or the run was cancelled) or was skipped without
+# SKIP_ALLOWED still fails here. Unset or empty, `abandoned` fails as before.
 #
 # ⚠️ No shard at all fails as well (SHARD002). An aggregating job whose `needs:`
 # was emptied would otherwise succeed over nothing, which is the vacuous pass.
@@ -86,7 +90,7 @@ may_skip() {
   return 1
 }
 
-# The shards no runner ever took, whose `cancelled` is a pass (#3924).
+# The shards no runner ever took, whose `abandoned` is a pass (#3924).
 read -r -a never_acquired <<< "${NEVER_ACQUIRED:-}"
 never_ran() {
   local named
@@ -120,8 +124,8 @@ while IFS= read -r entry; do
     printf '%s: skipped, as allowed: the change cannot affect what it checks (SKIP_ALLOWED, #3615)\n' "${shard}"
     continue
   fi
-  if [ "${result}" = 'cancelled' ] && never_ran "${shard}"; then
-    printf '%s: cancelled before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)\n' "${shard}"
+  if [ "${result}" = 'abandoned' ] && never_ran "${shard}"; then
+    printf '%s: abandoned before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)\n' "${shard}"
     continue
   fi
   printf '%s: %s\n' "${shard}" "${result:-(empty)}"

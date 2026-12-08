@@ -12,20 +12,22 @@
 # minutes and then cancels it with the annotation "The job was not acquired by
 # Runner of type hosted even after multiple attempts". The job then has
 # runner id 0, no runner name and no step (merge-queue runs 47890008611,
-# 47895158568 and 48170528377, pull-request run 48141231989). No line of the
-# app ran, yet the verdict saw `cancelled` and failed the required check, and
-# on a merge-queue run that throws a passing pull request out of the queue.
+# 47895158568 and 48170528377, pull-request runs 48141231989 and 48181803917).
+# The API and the checks page call it `cancelled`; `toJSON(needs)` gives the
+# verdict `abandoned`, a result GitHub does not document. No line of the app
+# ran, yet the verdict failed the required check on it, and on a merge-queue
+# run that throws a passing pull request out of the queue.
 #
 # What it names: the shard, and only when ALL of these hold --
 #   * the event is `merge_group`. The queue only takes a pull request whose
 #     own run passed the required check, so that run built the app (or the
 #     filter skipped it as allowed). A pull-request run and a push to `main`
-#     are never looked up: there a cancel still fails, as before;
-#   * RESULT, the shard's `needs.<id>.result`, is `cancelled`;
+#     are never looked up: there `abandoned` still fails, as before;
+#   * RESULT, the shard's `needs.<id>.result`, is `abandoned`. A `cancelled`
+#     one is a job a runner took and stopped at its `timeout-minutes` (a hung
+#     build), or a run someone cancelled, and is never looked up: it fails;
 #   * GitHub's record of exactly one job of that name in this run attempt
 #     says `cancelled`, runner id 0 (or none) and zero steps.
-# A job a runner took and then stopped at its `timeout-minutes` has a runner
-# id and steps, so it is never named: that is a hung build, and it fails.
 # Anything it cannot read (no `gh`, a failed call, no job of that name, two)
 # names nothing, so the verdict stays strict.
 #
@@ -58,8 +60,8 @@ if [ "${EVENT:-}" != 'merge_group' ]; then
   finish
 fi
 
-if [ "${RESULT:-}" != 'cancelled' ]; then
-  printf "%s: ended as '%s', not 'cancelled': nothing to look up.\n" "${shard}" "${RESULT:-}"
+if [ "${RESULT:-}" != 'abandoned' ]; then
+  printf "%s: ended as '%s', not 'abandoned': nothing to look up.\n" "${shard}" "${RESULT:-}"
   finish
 fi
 
@@ -68,7 +70,7 @@ fi
 if ! rows="$(gh api \
   "repos/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-}/attempts/${GITHUB_RUN_ATTEMPT:-}/jobs?per_page=100" \
   --jq '.jobs[] | [.name, .conclusion, .runner_id, (.steps | length)] | @tsv')"; then
-  printf "::warning::%s: the jobs of this run could not be read, so its cancel is judged as a failure.\n" "${shard}"
+  printf "::warning::%s: the jobs of this run could not be read, so its 'abandoned' is judged as a failure.\n" "${shard}"
   finish
 fi
 
@@ -76,7 +78,7 @@ matches="$(awk -F '\t' -v name="${job}" '$1 == name' <<< "${rows}")"
 count=0
 [ -n "${matches}" ] && count="$(grep -c '' <<< "${matches}")"
 if [ "${count}" -ne 1 ]; then
-  printf "%s: %s jobs named '%s' in this run attempt, not one, so its cancel is judged as a failure.\n" \
+  printf "%s: %s jobs named '%s' in this run attempt, not one, so its 'abandoned' is judged as a failure.\n" \
     "${shard}" "${count}" "${job}"
   finish
 fi
@@ -88,11 +90,11 @@ steps="$(cut -f 4 <<< "${matches}")"
 if [ "${conclusion}" = 'cancelled' ] && { [ "${runner}" = '0' ] || [ -z "${runner}" ]; } \
    && [ "${steps}" = '0' ]; then
   named="${shard}"
-  printf "::warning::%s: '%s' was cancelled before any runner took it (runner id %s, no step), so none of it ran. A merge-queue run passes it (#3924): the pull request's own run built it, and the nightly builds it again.\n" \
+  printf "::warning::%s: '%s' was abandoned before any runner took it (runner id %s, no step), so none of it ran. A merge-queue run passes it (#3924): the pull request's own run built it, and the nightly builds it again.\n" \
     "${shard}" "${job}" "${runner:-none}"
   finish
 fi
 
-printf "%s: '%s' ended as '%s' with runner id '%s' and %s steps: not a job no runner took, so its cancel is judged as a failure.\n" \
+printf "%s: '%s' ended as '%s' with runner id '%s' and %s steps: not a job no runner took, so its 'abandoned' is judged as a failure.\n" \
   "${shard}" "${job}" "${conclusion}" "${runner}" "${steps}"
 finish

@@ -238,16 +238,16 @@ SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'a filter with two outputs is read as
 # --- #3924: the shard no runner ever took --------------------------------------
 #
 # The `rules` job sets NEVER_ACQUIRED=ios only on a merge-queue run whose `ios`
-# GitHub cancelled with no runner and no step (scripts/never-acquired.sh). It
-# passes that CANCEL and nothing else: the cases it must still fail on are the
-# `ios` that ran and went red, a skip the filter did not allow, and every other
-# shard's cancel.
+# ended `abandoned`, with no runner and no step (scripts/never-acquired.sh).
+# It passes that and nothing else: the cases it must still fail on are the
+# `ios` that ran and went red or was cancelled at its stop, a skip the filter
+# did not allow, and every other shard's `abandoned`.
 
-NEVER_ACQUIRED=ios assert_clean 'a shard no runner took, cancelled, passes (#3924)' \
-  "$(needs_json changes success checks success ios cancelled)"
+NEVER_ACQUIRED=ios assert_clean 'a shard no runner took, abandoned, passes (#3924)' \
+  "$(needs_json changes success checks success ios abandoned)"
 
-out="$(NEEDS="$(needs_json checks success ios cancelled)" NEVER_ACQUIRED=ios bash "${CHECKER}" 2>&1)"
-if grep -qxF 'ios: cancelled before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)' <<< "${out}"; then
+out="$(NEEDS="$(needs_json checks success ios abandoned)" NEVER_ACQUIRED=ios bash "${CHECKER}" 2>&1)"
+if grep -qxF 'ios: abandoned before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)' <<< "${out}"; then
   pass=$((pass + 1)); printf 'ok   %s\n' 'the log names the shard that never ran (#3924)'
 else
   fail=$((fail + 1)); printf 'FAIL %s\n%s\n' 'the log names the shard that never ran (#3924)' "${out}"
@@ -257,22 +257,26 @@ NEVER_ACQUIRED=ios assert_violation 'a named shard that ran and FAILED still fai
   "the shard 'ios' ended as 'failure'" \
   "$(needs_json changes success checks success ios failure)"
 
+NEVER_ACQUIRED=ios assert_violation 'a named shard CANCELLED (a runner took it, past its stop) still fails (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'cancelled'" \
+  "$(needs_json changes success checks success ios cancelled)"
+
 NEVER_ACQUIRED=ios assert_violation 'a named shard SKIPPED without SKIP_ALLOWED still fails (#3924)' SHARD001 \
   "the shard 'ios' ended as 'skipped'" \
   "$(needs_json changes success checks success ios skipped)"
 
-NEVER_ACQUIRED=ios assert_violation 'the allowance is for that shard alone: another cancelled fails (#3924)' SHARD001 \
-  "the shard 'browser-2' ended as 'cancelled'" \
-  "$(needs_json changes success browser-2 cancelled ios cancelled)"
+NEVER_ACQUIRED=ios assert_violation 'the allowance is for that shard alone: another abandoned fails (#3924)' SHARD001 \
+  "the shard 'browser-2' ended as 'abandoned'" \
+  "$(needs_json changes success browser-2 abandoned ios abandoned)"
 
 NEVER_ACQUIRED=ios assert_violation 'an allowance matches the whole id, not part of it (#3924)' SHARD001 \
-  "the shard 'ios-2' ended as 'cancelled'" \
-  "$(needs_json checks success ios-2 cancelled)"
+  "the shard 'ios-2' ended as 'abandoned'" \
+  "$(needs_json checks success ios-2 abandoned)"
 
 # The workflow renders an empty step output when nothing was named.
-NEVER_ACQUIRED='' assert_violation 'with nothing named, a cancelled ios fails as any shard does (#3924)' SHARD001 \
-  "the shard 'ios' ended as 'cancelled'" \
-  "$(needs_json changes success checks success ios cancelled)"
+NEVER_ACQUIRED='' assert_violation 'with nothing named, an abandoned ios fails as any shard does (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'abandoned'" \
+  "$(needs_json changes success checks success ios abandoned)"
 
 SKIP_ALLOWED=ios NEVER_ACQUIRED=ios assert_violation 'both allowances still fail a failed ios (#3924)' SHARD001 \
   "the shard 'ios' ended as 'failure'" \

@@ -1128,7 +1128,7 @@ describe('the required check is one job over every shard — #1285', () => {
   const SKIP_ALLOWED =
     "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
   /**
-   * #3924: the lookup that names `ios` when GitHub cancelled it with no runner
+   * #3924: the lookup that names `ios` when GitHub abandoned it with no runner
    * on a merge-queue run, and the allowance the verdict reads it through.
    */
   const NEVER_ACQUIRED_LOOKUP = "bash scripts/never-acquired.sh ios 'iOS simulator build'";
@@ -1219,7 +1219,7 @@ describe('the required check is one job over every shard — #1285', () => {
     // The verdict is the checker over ALL of `needs`, so a shard added to
     // `needs:` is judged without a second edit; its suite holds that failure,
     // cancelled and skipped each fail, and so does no shard at all. Before it,
-    // since #3924, the one lookup that may name a cancel it then passes.
+    // since #3924, the one lookup that may name an `abandoned` it then passes.
     expect(commandsOf(aggregate)).toEqual([
       NEVER_ACQUIRED_LOOKUP,
       'bash scripts/check-shard-results.sh',
@@ -1299,7 +1299,7 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(uncommented(workflow).match(/SKIP_ALLOWED/g)).toHaveLength(1);
   });
 
-  it('passes a cancelled iOS build only when no runner took it, in the queue — #3924', () => {
+  it('passes an abandoned iOS build only when no runner took it, in the queue — #3924', () => {
     // The lookup is a step of the required job, with no condition of its own
     // (the test above holds that), before the verdict that reads its output.
     const steps = stepsOf(aggregate);
@@ -1311,7 +1311,7 @@ describe('the required check is one job over every shard — #1285', () => {
     // Its output is read by the id it is written under.
     expect(lookup).toMatch(/^ {8}id: acquired$/m);
     // It is told the event, so a pull request or a push is never looked up,
-    // and the shard's own result, so only a cancel is.
+    // and the shard's own result, so only an `abandoned` one is.
     expect(lookup).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
     expect(lookup).toMatch(/^ {10}RESULT: \$\{\{ needs\.ios\.result \}\}$/m);
     // The job's own token, not a secret: the file holds one secret reference.

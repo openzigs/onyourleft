@@ -1593,10 +1593,10 @@ one job over every shard":
   in the `checks` shard. No `continue-on-error` anywhere in the file: on a job it reports a failure
   to `needs` as `success`. **One exception since [#3615](https://github.com/openzigs/onyourleft/issues/3615)**:
   `SKIP_ALLOWED` names `ios` when the `changes` job succeeded and said `false`, and then a skipped
-  `ios`, and only that, passes (§"The iOS shard — #1756"). **And one cancel since
-  [#3924](https://github.com/openzigs/onyourleft/issues/3924)**: `NEVER_ACQUIRED` names `ios` on a
-  merge-queue run whose `ios` GitHub cancelled before any runner took it, and then that cancel, and
-  only that, passes (§"The iOS shard — #1756").
+  `ios`, and only that, passes (§"The iOS shard — #1756"). **And one `abandoned`
+  since [#3924](https://github.com/openzigs/onyourleft/issues/3924)**: `NEVER_ACQUIRED` names `ios`
+  on a merge-queue run whose `ios` no runner ever took, and then its `abandoned`, and only that,
+  passes (§"The iOS shard — #1756").
 - **The name.** Exactly one job is named `Repository rules`, and the workflow is.
 - **No other condition can switch a gate off.** The verdict step has no `if:`, `shell:` or
   `continue-on-error`, the only `if:` lines in `rules.yml` are the aggregating job's `always()` and,
@@ -2930,7 +2930,7 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   filter that failed fails it too, being in `needs:`. `check-shard-results.test.sh` and
   `ios-affected.test.sh` run in `checks`; `nightly-split.test.ts` pins the job's `if:`, its `needs`,
   the filter's inputs and the one `SKIP_ALLOWED` line.
-- **A cancel no runner took passes in the merge queue**
+- **A job no runner took passes in the merge queue**
   ([#3924](https://github.com/openzigs/onyourleft/issues/3924), the owner's conditions of
   2026-12-08: no weaker gate for a real iOS failure, no raised timeout). The pool's fifteen-minute
   give-up recurred on changes that *can* affect the app: merge-queue runs
@@ -2938,19 +2938,22 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   [47895158568](https://github.com/openzigs/onyourleft/actions/runs/47895158568) and
   [48170528377](https://github.com/openzigs/onyourleft/actions/runs/48170528377) each threw a
   passing pull request out of the queue, every time with the same annotation, runner id 0 and no
-  step. Before its verdict the `rules` job runs
-  [`scripts/never-acquired.sh`](../../scripts/never-acquired.sh), which, **on `merge_group` only**
-  and only when `needs.ios.result` is `cancelled`, lists this run attempt's jobs from the API
+  step. **The checks page and the API call that job `cancelled`, but `toJSON(needs)` gives the
+  verdict `abandoned`**, a result GitHub does not document (every one of those runs, and this
+  pull request's own run 48181803917, logged `ios: abandoned`). Before its verdict the `rules` job
+  runs [`scripts/never-acquired.sh`](../../scripts/never-acquired.sh), which, **on `merge_group`
+  only** and only when `needs.ios.result` is `abandoned`, lists this run attempt's jobs from the API
   (`actions: read`, that job's alone) and writes `shards=ios` when `iOS simulator build` is
   `cancelled` with runner id 0 (or none) and zero steps. The verdict reads it as `NEVER_ACQUIRED`
-  and passes that cancel, printing `ios: cancelled before any runner took it, as allowed`, and the
-  lookup leaves a warning on the run. Why it holds the gate: none of the app ran, so nothing of it
+  and passes that `abandoned`, printing `ios: abandoned before any runner took it, as allowed`, and
+  the lookup leaves a warning on the run. Why it holds the gate: none of the app ran, so nothing of it
   failed; and the queue only takes a pull request whose own run passed `Repository rules`, so its
-  iOS build ran there. What still fails: a failed `ios`; a cancelled one a runner took (a build
-  stopped at its `timeout-minutes` has a runner id and steps); any cancel on a pull request or a
-  push to `main`, where a re-run is the answer; and a record the lookup cannot read, which names
-  nothing. One case it cannot tell apart: a person cancelling a queue run while `ios` is still
-  queued and every other shard has passed. `never-acquired.test.sh` runs in `checks`;
+  iOS build ran there. What still fails: a failed `ios`; a `cancelled` one (a build a runner took
+  and stopped at its `timeout-minutes`, or a run someone cancelled); an `abandoned` one on a pull
+  request or a push to `main`, where a re-run is the answer; and a record the lookup cannot read,
+  which names nothing. Not observed: whether a queue run that someone cancels while `ios` is still
+  queued reports `abandoned` too. If it does, that run passes, and the pull request's own run had
+  still built the app. `never-acquired.test.sh` runs in `checks`;
   `nightly-split.test.ts` pins the step's inputs, its place before the verdict, the one
   `NEVER_ACQUIRED` line and the job's permissions.
 - **The app is still built every night.** `nightly.yml`'s `ios` job runs these steps line for line
