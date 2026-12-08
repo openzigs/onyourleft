@@ -903,10 +903,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       ) {
         return refused([{ field: 'source', problem: 'must be instance-local or instance-hosted' }]);
       }
-      const notOffered = await refusedReplanSource(
-        caller.athleteId,
-        body.source as AnalysisSource,
-      );
+      const notOffered = await refusedReplanSource(caller.athleteId, body.source as AnalysisSource);
       if (notOffered !== undefined) return notOffered;
       const input = readReplanInput(body.input);
       if (!input.ok) return refused(input.fields);

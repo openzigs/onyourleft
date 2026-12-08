@@ -358,6 +358,8 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_PUBLIC_ROOMS')).toBe('off');
     // #3992: the privacy pages say a re-plan never goes to a hosted service.
     expect(instance.get('OYL_INSTANCE_REFUSE_HOSTED_REPLANS')).toBe('on');
+    // And `serve.ts` reads it into the setting `readServerConfig` parses.
+    expect(SERVE).toContain('refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,');
     expect(instance.get('OYL_INSTANCE_ORIGIN')).toMatch(
       /^https:\/\/\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,
     );

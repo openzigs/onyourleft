@@ -596,7 +596,11 @@ describe('an instance that refuses hosted re-plans (#3992, OYL_INSTANCE_REFUSE_H
   it('refuses one on instance-hosted, any key, before the operator’s settings or a consent are read, and queues nothing', async () => {
     const offered = vi.fn(() => Promise.resolve(true));
     const hostedConsent = vi.fn(() => Promise.resolve('https://hosted.example'));
-    const { world: w, replans, riders } = await replanWorld(1, {
+    const {
+      world: w,
+      replans,
+      riders,
+    } = await replanWorld(1, {
       analysis: { refuseHostedReplans: true, offered, hostedConsent },
     });
     const answer = await startReplan(w, riders[0]!.token, hostedReplan);
@@ -618,7 +622,12 @@ describe('an instance that refuses hosted re-plans (#3992, OYL_INSTANCE_REFUSE_H
   });
 
   it('still runs a re-plan on the instance’s own model, and a hosted write-up', async () => {
-    const { world: w, replans, writeUps, riders } = await replanWorld(1, {
+    const {
+      world: w,
+      replans,
+      writeUps,
+      riders,
+    } = await replanWorld(1, {
       analysis: { refuseHostedReplans: true },
     });
     const token = riders[0]!.token;
