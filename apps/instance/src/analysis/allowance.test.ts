@@ -19,7 +19,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { syncWorld } from '../sync/sync-testing.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
-import { monthOf, worstCaseOf, type HostedAllowanceOptions } from './allowance.ts';
+import {
+  monthOf,
+  worstCaseOf,
+  type HostedAllowanceOptions,
+  type JobAllowance,
+} from './allowance.ts';
 import type { HostedStatus } from './hosted-settings.ts';
 import { jobBody, scriptedEngine, type ScriptedEngine } from './jobs-testing.ts';
 import { replanBody, scriptedReplanEngine } from './replan-testing.ts';
@@ -258,6 +263,48 @@ describe('a job that sent nothing gives everything back (#3513)', () => {
     expect(engine.runs).toHaveLength(1);
   });
 
+  it('a cancel after the engine started refunds nothing: the count is kept and the month holds the reservation (the Fable review of #3976)', async () => {
+    const { world: w, engine, riders, month } = await meteredWorld(1);
+    const [anna] = riders;
+    const started = await start(w, anna!.token);
+    expect(started.status).toBe(202);
+    const run = await engine.next();
+    const jobId = (started.body as { jobId: string }).jobId;
+    const cancelled = await w.call('POST', `/v1/analysis/jobs/${jobId}/cancel`, {
+      token: anna!.token,
+    });
+    expect(cancelled.status).toBe(202);
+    expect(run.signal.aborted).toBe(true);
+    // The run has not returned yet: nothing was released by the cancel.
+    expect(await usage(w, anna!.athleteId, month)).toMatchObject({ freeWriteUps: 1 });
+    expect(await monthSpend(w, month)).toEqual({ reserved: WORST, spent: 0 });
+    run.finish({ kind: 'cancelled' });
+    await w.analysis?.idle();
+    expect(await usage(w, anna!.athleteId, month)).toMatchObject({ freeWriteUps: 1 });
+    expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: WORST });
+  });
+
+  it('a run cancelled mid-turn settles at its worst case, never at the tokens it got to report (the Fable review of #3976)', async () => {
+    const { world: w, engine, riders, month } = await meteredWorld(1);
+    const [anna] = riders;
+    const started = await start(w, anna!.token);
+    const run = await engine.next();
+    // One turn reported; the next was in flight, sent and billed, when the rider cancelled.
+    run.report({
+      turns: 1,
+      toolCalls: 0,
+      toolsUsed: 0,
+      tokensIn: 3_000,
+      tokensOut: 500,
+      milliseconds: 5,
+    });
+    const jobId = (started.body as { jobId: string }).jobId;
+    await w.call('POST', `/v1/analysis/jobs/${jobId}/cancel`, { token: anna!.token });
+    run.finish({ kind: 'cancelled' });
+    await w.analysis?.idle();
+    expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: WORST });
+  });
+
   it('a start refused job_running releases the reservation it took', async () => {
     const { world: w, engine, riders, month } = await meteredWorld(1);
     const [anna] = riders;
@@ -288,6 +335,20 @@ describe('what is not metered (#3513)', () => {
     expect((await start(w, anna!.token, jobBody())).status).toBe(202);
     expect(await monthSpend(w, month)).toEqual({ reserved: 0, spent: 0 });
     expect(await usage(w, anna!.athleteId, month)).toMatchObject({ freeWriteUps: 0 });
+  });
+
+  it('a rider whose jobs are not on the project’s key reads no allowance, and no ceiling (the Fable review of #3976)', async () => {
+    const onIt = new Set<string>();
+    const { world: w, riders } = await meteredWorld(2, SETTINGS, {
+      onProjectKey: (athleteId) => Promise.resolve(onIt.has(athleteId)),
+    });
+    const [anna, ben] = riders;
+    onIt.add(anna!.athleteId);
+    expect(await allowanceOf(w, anna!.token)).toMatchObject({
+      freeWriteUps: { limit: 3, used: 0 },
+      ceilingReached: false,
+    });
+    expect(await allowanceOf(w, ben!.token)).toBeNull();
   });
 
   it('an instance whose operator set no ceiling meters nothing, and the app reads no allowance', async () => {
@@ -335,6 +396,48 @@ describe('re-plans on the project’s key (#3513, the review of #3506)', () => {
 });
 
 describe('a restart (#3513: limits and counters survive one)', () => {
+  it('admits no new job until recover has settled what a stopped instance left open (the Fable review of #3976)', async () => {
+    const engine = scriptedEngine();
+    engineInUse = engine;
+    const order: string[] = [];
+    let recovered: (() => void) | undefined;
+    const allowance: JobAllowance = {
+      admit: () => {
+        order.push('admit');
+        return Promise.resolve(undefined);
+      },
+      settle: () => Promise.resolve(),
+      recover: () =>
+        new Promise((resolve) => {
+          recovered = () => {
+            order.push('recovered');
+            resolve(1);
+          };
+        }),
+    };
+    const setup = await syncWorld(1, {
+      keyless: true,
+      analysis: {
+        engine: engine.engine,
+        available: () => true,
+        hostedConsent: () => Promise.resolve(SERVICE),
+        allowance,
+      },
+    });
+    world = setup.world;
+    const w = setup.world;
+    const recovering = w.analysis?.recover();
+    const answer = start(w, setup.riders[0]!.token);
+    await expect.poll(() => recovered).toBeDefined();
+    // The start is waiting: recover is still settling, so nothing is admitted yet.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual([]);
+    recovered?.();
+    await recovering;
+    expect((await answer).status).toBe(202);
+    expect(order).toEqual(['recovered', 'admit']);
+  });
+
   it('settles a job the stop left running at its worst case, keeps its count, and admits against both after', async () => {
     const { world: w, engine, riders, month } = await meteredWorld(2);
     const [anna, ben] = riders;

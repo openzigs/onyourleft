@@ -6,7 +6,7 @@
  * will not open read as a state rather than thrown.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   hostedKeyFrom,
@@ -15,6 +15,8 @@ import {
   hostedOriginOf,
   hostedUrlFrom,
   importSecretKey,
+  jobHostedKeyState,
+  jobKeyHolder,
   MAXIMUM_HOSTED_KEY_LENGTH,
   MAXIMUM_HOSTED_MODEL_NAME,
   openHostedKey,
@@ -304,5 +306,59 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
     expect(hostedOriginOf('http://models.example')).toBeUndefined();
     expect(hostedOriginOf('models.example')).toBeUndefined();
     expect(hostedOriginOf('https://user:pass@models.example')).toBeUndefined();
+  });
+});
+
+describe('the key a job runs on, where the project’s key is metered (#3513)', () => {
+  const row = (athleteId: string) => ({
+    athleteId,
+    url: 'https://models.example/v1',
+    model: 'a-model',
+    iv: new Uint8Array(12),
+    ciphertext: new Uint8Array([1]),
+    setAt: 1,
+  });
+  /** The operator's one key, held for `op`; with no secret, a key that WOULD be opened reads `no-secret`. */
+  const store = (own: boolean) => ({
+    getAthleteHostedKey: () => Promise.resolve(own ? row('op') : undefined),
+    getHostedModelKey: () => Promise.resolve(row('op')),
+  });
+  const reserved = (jobIds: readonly string[]) => ({
+    hasHostedAiReservation: vi.fn((athleteId: string, jobId: string) =>
+      Promise.resolve(athleteId === 'op' && jobIds.includes(jobId)),
+    ),
+  });
+
+  it('decides whose key it is in one place: the rider’s own, else the project’s for its holder, else none', async () => {
+    expect((await jobKeyHolder(store(true), 'op')).on).toBe('own');
+    expect((await jobKeyHolder(store(false), 'op')).on).toBe('project');
+    expect((await jobKeyHolder(store(false), 'b')).on).toBe('none');
+  });
+
+  it('opens the project’s key only for a job holding a reservation on it, and never with no job', async () => {
+    const reservations = reserved(['job-1']);
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'op', 'job-2', reservations)).toEqual({
+      kind: 'unadmitted',
+    });
+    expect(await jobHostedKeyState(store(false), undefined, 'op', undefined, reservations)).toEqual(
+      { kind: 'unadmitted' },
+    );
+  });
+
+  it('asks no reservation of a key the rider stored, nor where nothing is metered', async () => {
+    const reservations = reserved([]);
+    expect(
+      (await jobHostedKeyState(store(true), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(reservations.hasHostedAiReservation).not.toHaveBeenCalled();
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', undefined, undefined)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'b', 'job-1', reservations)).toEqual({
+      kind: 'none',
+    });
   });
 });

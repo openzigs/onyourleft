@@ -71,6 +71,55 @@ describe('hosted AI reservations (#3513)', () => {
     });
   });
 
+  it('says a job holds a reservation only for its own athlete, and only until it is settled (#3512)', async () => {
+    harness = await registered();
+    const h = harness;
+    await h.write((store) => store.reserveHostedAi(reservation('job-1')));
+    const has = (athleteId: string, jobId: string) =>
+      h.read((store) => store.hasHostedAiReservation(athleteId, jobId));
+    expect(await has(ATHLETE_A, 'job-1')).toBe(true);
+    expect(await has(ATHLETE_B, 'job-1')).toBe(false);
+    expect(await has(ATHLETE_A, 'job-2')).toBe(false);
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'job-1', { spent: 10 }));
+    expect(await has(ATHLETE_A, 'job-1')).toBe(false);
+  });
+
+  // The Fable review of #3976: each counter read in the admission filters on
+  // the athlete. A at their limit, B under it: B is admitted and A refused,
+  // whichever rider's row was written first, so row order cannot pass it.
+  for (const counter of ['free-write-ups', 'write-ups', 're-plans'] as const) {
+    for (const first of [ATHLETE_A, ATHLETE_B]) {
+      it(`decides each rider’s admission on their own ${counter} counter, never another’s (${first === ATHLETE_A ? 'A' : 'B'}’s row first)`, async () => {
+        harness = await registered();
+        const h = harness;
+        const take = (athleteId: string, jobId: string) =>
+          h.write((store) =>
+            store.reserveHostedAi(reservation(jobId, { athleteId, counter, limit: 2 })),
+          );
+        const writes =
+          first === ATHLETE_A
+            ? [ATHLETE_A, ATHLETE_A, ATHLETE_B]
+            : [ATHLETE_B, ATHLETE_A, ATHLETE_A];
+        for (const [index, athleteId] of writes.entries()) {
+          expect(await take(athleteId, `before-${String(index)}`)).toBe('reserved');
+        }
+        expect(await take(ATHLETE_A, 'a-over')).toBe('quota');
+        expect(await take(ATHLETE_B, 'b-under')).toBe('reserved');
+        const field = {
+          'free-write-ups': 'freeWriteUps',
+          'write-ups': 'writeUps',
+          're-plans': 'rePlans',
+        }[counter];
+        expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toMatchObject({
+          [field]: 2,
+        });
+        expect(await h.read((store) => store.hostedAiUsage(ATHLETE_B, MONTH))).toMatchObject({
+          [field]: 2,
+        });
+      });
+    }
+  }
+
   it('refuses past the rider’s limit and past the budget, writing nothing', async () => {
     harness = await registered();
     const h = harness;

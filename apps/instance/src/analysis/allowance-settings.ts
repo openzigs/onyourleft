@@ -13,7 +13,7 @@
  * |---|---|
  * | `OYL_INSTANCE_AI_SPEND_CEILING` | The monthly spend ceiling, in dollars, hosting plus model: `20`. Setting it turns metering on |
  * | `OYL_INSTANCE_HOSTING_BILL` | The month's hosting bill, in dollars; hosted AI may spend what is left of the ceiling after it. Unset: `0` |
- * | `OYL_INSTANCE_AI_INPUT_PRICE`, `OYL_INSTANCE_AI_OUTPUT_PRICE` | The provider's price, in dollars a million tokens. Unset while metering is on: every metered job is refused, since its worst case cannot be priced |
+ * | `OYL_INSTANCE_AI_INPUT_PRICE`, `OYL_INSTANCE_AI_OUTPUT_PRICE` | The provider's price, in dollars a million tokens. Unset while metering is on: every metered job is refused, since its worst case cannot be priced. `0` is a refusal to start: it would make the ceiling admit everything |
  * | `OYL_INSTANCE_AI_FREE_WRITE_UPS` | The write-ups a new account is given once (ADR 0106 D-2): `3` |
  * | `OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH` | A paying rider's write-ups a month: `30` |
  * | `OYL_INSTANCE_AI_REPLANS_PER_MONTH` | Re-plans a month, any rider; still ADR 0105 Q5 |
@@ -133,6 +133,18 @@ export function readAllowanceSettings(
       );
     }
     return undefined;
+  }
+  // A price of 0 prices every worst case at nothing, and the ceiling would
+  // admit everything (the Fable review of #3976): refused, as a slip in `.env`.
+  for (const [name, price] of [
+    ['OYL_INSTANCE_AI_INPUT_PRICE', input],
+    ['OYL_INSTANCE_AI_OUTPUT_PRICE', output],
+  ] as const) {
+    if (price === 0) {
+      problems.push(
+        `${name} must be more than 0 while OYL_INSTANCE_AI_SPEND_CEILING is set: a price of 0 would let the ceiling admit everything. Leave it empty until the price is known.`,
+      );
+    }
   }
   if (problems.length > before || ceiling === undefined) return undefined;
   return {

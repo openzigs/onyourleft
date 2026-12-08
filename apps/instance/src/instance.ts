@@ -16,6 +16,8 @@ import {
   hostedKeyState,
   importSecretKey,
   ownHostedKeyState,
+  jobHostedKeyState,
+  jobKeyHolder,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
@@ -1028,6 +1030,18 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // one key for the operator's own jobs — and never anybody else's.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         ownHostedKeyState(reading, await secretKey, athleteId);
+      // #3513: a JOB's key. Where the project's key is metered, it is opened
+      // only for a job holding a reservation on it; `jobKeyHolder` decides
+      // whose key it is, here and in the admission below alike.
+      const metered = options.config.allowance !== undefined;
+      const jobKey = async (athleteId: string, jobId?: string) =>
+        jobHostedKeyState(
+          reading,
+          await secretKey,
+          athleteId,
+          jobId,
+          metered ? reading : undefined,
+        );
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
       const indexed = history;
@@ -1062,7 +1076,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       const sources: SourceOptions = {
         local,
         forJob,
-        hostedKey,
+        hostedKey: jobKey,
         // Q10 (#1199): the athlete's own recorded consent, naming an origin.
         recordedConsent: async (athleteId) => (await reading.getHostedConsent(athleteId))?.origin,
         // #1223: every hosted request masked by the athlete's own guard (#1101).
@@ -1080,8 +1094,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         settings: options.config.allowance,
         store,
         onProjectKey: async (athleteId) =>
-          (await reading.getAthleteHostedKey(athleteId)) === undefined &&
-          (await reading.getHostedModelKey())?.athleteId === athleteId,
+          (await jobKeyHolder(reading, athleteId)).on === 'project',
         now,
       });
       hostedAllowance = allowance;

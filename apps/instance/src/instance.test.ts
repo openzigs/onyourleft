@@ -2421,6 +2421,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly endpoint?: string;
     /** The hosted allowance the instance meters with (#3513): none unless said. */
     readonly allowance?: Config['allowance'];
+    /** Remove the rider's own key right after the job is queued, before it runs (#3512). */
+    readonly dropOwnKeyAfterQueue?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2529,6 +2531,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           testRequests: [],
         };
       }
+      if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
       await jobs.idle();
       const stream = await jobs.events(caller, started.value.jobId, null);
       const events = parseStream((await stream?.text()) ?? '').events;
@@ -2644,6 +2647,35 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       allowance: { ...ALLOWANCE, freeWriteUps: 0 },
     });
     expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  it('never runs a job of a rider who does not hold the operator’s key on it, on a metered instance, and sends nothing (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      athleteId: RIDER,
+      allowance: ALLOWANCE,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
+    // Not on the project's key for this rider: nothing reserved and nothing counted.
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+  });
+
+  it('never runs a job queued unmetered on a key the operator stored on the project’s key once that key is gone: no reservation, nothing sent (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'both',
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+      dropOwnKeyAfterQueue: true,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
     expect(metered.month).toEqual({ reserved: 0, spent: 0 });
   });
 
