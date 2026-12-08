@@ -38,6 +38,8 @@ async function routingWorld(
     engine?: FakeValhalla | 'none';
     keyless?: boolean;
     routeLimit?: { limit: number; windowMs: number };
+    /** Migrate on the world's own file, so the ledger carries its start's stamp (#3943). */
+    migrateHere?: boolean;
   } = {},
 ) {
   const valhalla = options.engine === 'none' ? undefined : (options.engine ?? fakeValhalla());
@@ -47,6 +49,7 @@ async function routingWorld(
       ...(options.routeLimit === undefined ? {} : { routeLimit: options.routeLimit }),
     },
     ...(options.keyless === true ? { keyless: true } : {}),
+    ...(options.migrateHere === true ? { migrateHere: true } : {}),
   });
   world = synced.world;
   return {
@@ -189,7 +192,7 @@ describe('roads between waypoints, from the instance’s routing engine (#2008)'
     // millisecond: pin that clock to a stamp that spells `0.015`, the five
     // characters the case once looked for, and the file holds them.
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-01T10:21:50.015Z') });
-    const made = await routingWorld().finally(() => vi.useRealTimers());
+    const made = await routingWorld({ migrateHere: true }).finally(() => vi.useRealTimers());
     const { world, token } = made;
     expect(
       (await world.call('POST', ROUTING_ROUTE_PATH, { token, body: PRIVATE_BODY })).status,

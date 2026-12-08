@@ -10,7 +10,7 @@
 
 import { webcrypto } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -259,6 +259,40 @@ export interface IdentityInstance {
   close(): Promise<void>;
 }
 
+/** The one {@link migratedDatabase} of this test process. */
+let migrated: Promise<Uint8Array> | undefined;
+
+/**
+ * The bytes of a database file migrated to the latest schema ONCE per test
+ * process, which each world's file starts as (#3943). A world used to run
+ * every migration on an empty file, each its own committed transaction, and a
+ * suite that starts a world per case spent more of its time on that than on
+ * the case. The copy is the same schema: the world's own `openSqlStore` still
+ * runs the migrator over it, finds nothing left to apply, and would apply
+ * anything that were. The migrations themselves are `migrations.test.ts`'s,
+ * from an empty file.
+ *
+ * Held in memory, and its file removed at once: a test process is ended
+ * without running its `exit` listeners, so a file kept for the next world
+ * would be left in the temporary directory by every one.
+ */
+export function migratedDatabase(): Promise<Uint8Array> {
+  migrated ??= (async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-migrated-'));
+    try {
+      const path = join(directory, 'migrated.sqlite');
+      await (await openSqlStore(path)).close();
+      // The last connection's close checkpoints the write-ahead log into the
+      // file and removes it; the file alone would miss what the log held.
+      if (existsSync(`${path}-wal`)) throw new Error('the migrated database kept its log');
+      return new Uint8Array(await readFile(path));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  })();
+  return migrated;
+}
+
 export async function startIdentityInstance(
   options: Partial<Omit<IdentityOptions, 'store' | 'origin' | 'now' | 'emailRecovery'>> & {
     /**
@@ -281,6 +315,12 @@ export async function startIdentityInstance(
     roomRoutesSeenBy?: (routes: BlobStore) => BlobStore;
     /** The largest request body, in bytes. 16 KiB unless a test needs files. */
     bodyLimitBytes?: number;
+    /**
+     * Run every migration on this world's own empty file, at the wall clock
+     * of its start, rather than copy {@link migratedDatabase} (#3943): for a
+     * test of what migrating writes into the file, the ledger's stamps.
+     */
+    migrateHere?: boolean;
     /** What `/ready`, `/metrics` and a room's start answer (#780). */
     probes?: InstanceProbes;
     /**
@@ -405,11 +445,11 @@ export async function startIdentityInstance(
 ): Promise<IdentityInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-identity-'));
   const path = join(directory, 'instance.sqlite');
-  const store = await openSqlStore(path);
   const mail: { address: string; token: string; subject: string; text: string }[] = [];
   const confirmations: { address: string; token: string; subject: string; text: string }[] = [];
   const notices: { address: string; subject: string; text: string }[] = [];
   const {
+    migrateHere,
     emailRecovery,
     storeSeenBy,
     probes,
@@ -441,6 +481,8 @@ export async function startIdentityInstance(
     admin: adminOptions,
     ...rest
   } = options;
+  if (migrateHere !== true) await writeFile(path, await migratedDatabase());
+  const store = await openSqlStore(path);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
