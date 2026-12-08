@@ -93,16 +93,17 @@ STANDIN
   printf 'tag=v1\ncommit=%s\nimage=onyourleft-instance:v1\n' "${COMMIT}" > "${V}/.deployed"
   printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_BACKUP_DIR=/srv/backups\n' > "${V}/.env"
   # The backup service's folder, under the test root: two complete local
-  # snapshots, one being written, and deploy.sh's pre-deploy copies.
+  # snapshots, one being written, and deploy.sh's pre-deploy copies (one,
+  # younger than the 21 days restic.sh keeps one for).
   B="${tmp}/root/srv/backups"
   OLD=snapshot-2026-12-01T00-00-00-000Z
   NEW=snapshot-2026-12-01T06-00-00-000Z
   mkdir -p "${B}/${OLD}" "${B}/${NEW}" "${B}/.partial-snapshot-2026-12-01T12-00-00-000Z" \
-    "${B}/pre-deploy/snapshot-2026-11-01T00-00-00-000Z"
+    "${B}/pre-deploy/snapshot-2026-11-25T00-00-00-000Z"
   printf 'old\n' > "${B}/${OLD}/instance.sqlite"
   printf 'new\n' > "${B}/${NEW}/instance.sqlite"
   printf 'partial\n' > "${B}/.partial-snapshot-2026-12-01T12-00-00-000Z/instance.sqlite"
-  printf 'erased rider\n' > "${B}/pre-deploy/snapshot-2026-11-01T00-00-00-000Z/instance.sqlite"
+  printf 'erased rider\n' > "${B}/pre-deploy/snapshot-2026-11-25T00-00-00-000Z/instance.sqlite"
   # "Now" is 2026-12-01T08:00:00Z: the newest local snapshot is 2 hours old.
   printf '1796112000\n' > "${F}/now"
   mkdir -p "${V}/secrets-restic"
@@ -330,6 +331,119 @@ rm "${V}/secrets-restic/b2-credentials"
 run backup
 expect "backup: a missing credential file stops before any container" 1 '^FAIL credentials -- secrets-restic/b2-credentials'
 if ! grep -q '^docker' <<< "$(calls)"; then ok "backup: no docker call without the credentials"; else bad "backup: no docker call without the credentials"; fi
+
+# --- the pre-deploy prune (#3980) ------------------------------------------------
+# "Now" is 2026-12-01T08:00:00Z, so 21 days ago is 2026-11-10T08:00:00Z.
+P_EDGE=snapshot-2026-11-10T08-00-00-000Z    # exactly 21 days: removed
+P_YOUNG=snapshot-2026-11-10T08-00-01-000Z   # a second under: kept
+P_MONTHS=snapshot-2026-09-01T00-00-00-000Z  # months old, as with rare deploys: removed
+P_PARTIAL=.partial-snapshot-2026-10-01T00-00-00-000Z
+P_RECENT=snapshot-2026-11-25T00-00-00-000Z  # the fixture's own: kept
+
+# pre_deploy_case: the fixture with old, edge, young and partial pre-deploy
+# snapshots, a folder of another name, and a symlink named as a snapshot
+# that points outside the folder.
+pre_deploy_case() {
+  new_case
+  local name
+  for name in "${P_EDGE}" "${P_YOUNG}" "${P_MONTHS}" "${P_PARTIAL}" not-a-snapshot; do
+    mkdir -p "${B}/pre-deploy/${name}"
+    printf 'erased rider\n' > "${B}/pre-deploy/${name}/instance.sqlite"
+  done
+  mkdir -p "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z"
+  printf 'not the backup folder\n' > "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f"
+  ln -s "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z" "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z"
+}
+
+pre_deploy_case
+run backup
+expect "backup: the pre-deploy prune runs, and the backup is pinged" 0 '^PASS backup -- its check pinged$'
+if [ ! -e "${B}/pre-deploy/${P_EDGE}" ] && [ ! -e "${B}/pre-deploy/${P_MONTHS}" ] &&
+  [ ! -e "${B}/pre-deploy/${P_PARTIAL}" ] &&
+  grep -qxF 'PASS pre-deploy -- 3 snapshot(s) taken 21 days ago or more removed' <<< "${out}"; then
+  ok "backup: a pre-deploy snapshot taken 21 days ago or more is removed, a partial one too"
+else
+  bad "backup: a pre-deploy snapshot taken 21 days ago or more is removed, a partial one too"
+fi
+if [ -f "${B}/pre-deploy/${P_YOUNG}/instance.sqlite" ] && [ -f "${B}/pre-deploy/${P_RECENT}/instance.sqlite" ]; then
+  ok "backup: a pre-deploy snapshot younger than 21 days is kept, a second under the bound too"
+else
+  bad "backup: a pre-deploy snapshot younger than 21 days is kept, a second under the bound too"
+fi
+if [ -f "${B}/pre-deploy/not-a-snapshot/instance.sqlite" ] && [ -L "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z" ] &&
+  [ -f "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f" ]; then
+  ok "backup: the prune leaves a name the backup command does not write, and never follows a symlink"
+else
+  bad "backup: the prune leaves a name the backup command does not write, and never follows a symlink"
+fi
+if [ "$(grep -n '^PASS pre-deploy' <<< "${out}" | cut -d : -f 1)" = 1 ]; then
+  ok "backup: the prune is the first thing it reports"
+else
+  bad "backup: the prune is the first thing it reports"
+fi
+
+# It does not wait on restic: no credentials, and the old snapshot still goes.
+pre_deploy_case
+rm "${V}/secrets-restic/b2-credentials"
+run backup
+expect "backup: with a credential missing, the prune still runs before the FAIL" 1 '^FAIL credentials -- secrets-restic/b2-credentials'
+if [ ! -e "${B}/pre-deploy/${P_MONTHS}" ] && [ -d "${B}/pre-deploy/${P_YOUNG}" ]; then
+  ok "backup: the prune does not wait on restic's credentials"
+else
+  bad "backup: the prune does not wait on restic's credentials"
+fi
+
+# Nor on a stalled backup service.
+pre_deploy_case
+rm -rf "${B:?}/${OLD}" "${B:?}/${NEW}"
+run backup
+if [ "${code}" -eq 1 ] && [ ! -e "${B}/pre-deploy/${P_MONTHS}" ]; then
+  ok "backup: the prune runs even when there is no local snapshot to copy"
+else
+  bad "backup: the prune runs even when there is no local snapshot to copy"
+fi
+
+new_case
+rm -rf "${B:?}/pre-deploy"
+run backup
+expect "backup: no pre-deploy folder yet is not a FAIL" 0 '^PASS backup -- its check pinged$'
+if grep -qxF 'PASS pre-deploy -- no pre-deploy/ folder yet: nothing to remove' <<< "${out}"; then
+  ok "backup: no pre-deploy folder yet is said"
+else
+  bad "backup: no pre-deploy folder yet is said"
+fi
+
+# pre-deploy/ a symlink: root follows nothing a uid-1000 writer could plant.
+new_case
+rm -rf "${B:?}/pre-deploy"
+mkdir -p "${tmp}/target/${P_MONTHS}"
+ln -s "${tmp}/target" "${B}/pre-deploy"
+run backup
+expect "backup: a pre-deploy symlink is a FAIL at the end, and the check is not pinged" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ -d "${tmp}/target/${P_MONTHS}" ] && grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ] &&
+  grep -qxF 'FAIL pre-deploy -- pre-deploy/ is a symlink, not a folder: nothing was removed' <<< "${out}"; then
+  ok "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
+else
+  bad "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
+fi
+
+# A snapshot that cannot be removed: read back, not taken from rm's word.
+if [ "$(id -u)" != 0 ]; then
+  pre_deploy_case
+  chmod 555 "${B}/pre-deploy"
+  run backup
+  chmod 755 "${B}/pre-deploy"
+  expect "backup: a prune that could not remove one is a FAIL at the end" 1 '^FAIL backup -- done, but pre-deploy/ was not pruned'
+  if grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+    grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+    ok "backup: a failed prune is counted, the backup still runs, nothing is pinged"
+  else
+    bad "backup: a failed prune is counted, the backup still runs, nothing is pinged"
+  fi
+else
+  printf 'SKIP backup: a failed prune (root removes a read-only folder'"'"'s entries)\n'
+fi
 
 new_case
 rm "${V}/secrets-restic/ping-backup"

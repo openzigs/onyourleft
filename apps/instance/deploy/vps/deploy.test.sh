@@ -1695,6 +1695,46 @@ for value in ../../etc 'snapshot-x/../../etc' '/srv/backups/snapshot-x'; do
     'rollback -- .deployed records a snapshot that is not a snapshot name in the pre-deploy folder'
 done
 
+# #3980: restic.sh removes a pre-deploy snapshot 21 days after it was taken.
+# A rollback that would find it gone is refused before anything stops, where
+# the pre-deploy folder can be read; where it cannot, the restore decides.
+# backups_env <folder>: .env names <folder> as OYL_BACKUP_DIR.
+backups_env() { printf 'OYL_BACKUP_DIR=%s\n' "$1" >> "${BOX}/apps/instance/deploy/vps/.env"; }
+deployed_pair
+mkdir -p "${tmp}/pruned-$((pass + fail))/pre-deploy/snapshot-2026-12-01T00-00-00-000Z"
+backups_env "${tmp}/pruned-$((pass + fail))"
+expect_rollback_refused '--rollback whose pre-deploy snapshot was pruned is refused before anything stops' \
+  'rollback -- the pre-deploy snapshot .deployed names is gone (one is removed 21 days after the deploy); nothing was changed'
+
+deployed_pair
+kept="${tmp}/kept-$((pass + fail))"
+mkdir -p "${kept}/pre-deploy/snapshot-test"
+backups_env "${kept}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && log_has 'cli.ts restore /backups/pre-deploy/snapshot-test --force' &&
+  grep -qE '^PASS rollback -- the previous image is ready' <<< "${out}"; then
+  ok '--rollback whose pre-deploy snapshot is still there restores it'
+else
+  bad '--rollback whose pre-deploy snapshot is still there restores it'
+fi
+
+if [ "$(id -u)" != 0 ]; then
+  deployed_pair
+  closed="${tmp}/closed-$((pass + fail))"
+  mkdir -p "${closed}/pre-deploy"
+  chmod 000 "${closed}/pre-deploy"
+  backups_env "${closed}"
+  FAKE_RUNNING=1 run_deploy --rollback
+  chmod 755 "${closed}/pre-deploy"
+  if [ "${code}" -eq 0 ] && clean_output && log_has 'cli.ts restore /backups/pre-deploy/snapshot-test --force'; then
+    ok '--rollback with a pre-deploy folder the ops user cannot read leaves the check to the restore'
+  else
+    bad '--rollback with a pre-deploy folder the ops user cannot read leaves the check to the restore'
+  fi
+else
+  printf 'SKIP --rollback with an unreadable pre-deploy folder (root reads every folder)\n'
+fi
+
 # The no-tag rollback is refused once the box has recorded a previous tag:
 # tagged=1 is written then and kept by every write after, a rollback's too.
 new_box
