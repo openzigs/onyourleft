@@ -760,6 +760,8 @@ function viewFor(
           analysis={props.analysis}
           // #2306: a tailored built-in to ride, from the address.
           query={match.query}
+          // #3830: the app's screen lock, the game's too, held for the ride.
+          screenLock={props.screenLock}
           // #551: the side camera's line, its Stop, and its link going said.
           {...(props.sidePairing === undefined ? {} : { sidePairing: props.sidePairing })}
         />
