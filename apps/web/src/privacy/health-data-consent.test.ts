@@ -267,12 +267,9 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('promises the processor notice the runbook sends on each deletion (owner ruling 1)', () => {
+  it('promises the processor notice on each deletion, which runbooks.test.sh holds the runbook step for (owner ruling 1)', () => {
     expect(asProse(PAGE)).toContain(
       'We also tell each processor that holds a copy (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in a notice that names no rider, and record that we did and when.',
-    );
-    expect(asProse(read('docs/self-hosting/vps-runbooks.md'))).toContain(
-      'send each processor that holds a copy a notice that names no rider',
     );
   });
 
