@@ -171,6 +171,63 @@ export GIT_NO_REPLACE_OBJECTS=1
 # does not have, which would make an off-main commit look reachable from main.
 # /dev/null is an empty graft file.
 export GIT_GRAFT_FILE=/dev/null
+# No configuration that runs code (#3898). The clone's .git/config is the
+# ops user's to write, and git reads it on every call: a gpg.program there
+# that printed GOODSIG and VALIDSIG with the pinned fingerprint passed the
+# signature check for a tag another key signed. So no system or global file,
+# and these settings over the clone's own, for every git below and every
+# script it starts: GIT_CONFIG_COUNT is the command line's scope, read after
+# every file, so it wins over them, includes too. Each pins one thing:
+#   the verifier: OpenPGP's is the gpg on PATH, and the X.509 and SSH ones
+#     are `false`, so a tag signed in either format never verifies;
+#   no hook (post-checkout, reference-transaction) and no fsmonitor;
+#   no credential helper, askpass program or ssh command from the clone's
+#     config (GIT_SSH_COMMAND and GIT_ASKPASS, from the operator's own
+#     shell, still win, as they should);
+#   no submodule recursion;
+#   no sparse checkout: an info/sparse-checkout file left the Dockerfile
+#     out of the checkout, and the build read none;
+#   no commit-graph: an edited objects/info/commit-graph gives a commit
+#     parents it does not have, as a graft would, and made an off-main
+#     commit read as on main.
+# And no pager: GIT_PAGER=cat beats a pager.<cmd> in the clone's config,
+# which git starts when stdout is a terminal (core.pager alone would not
+# beat it). GIT_CONFIG_PARAMETERS is unset: it is the command line's scope
+# too, read after the pairs below, so it would win over them. So is
+# GIT_TEST_COMMIT_GRAPH, which makes git read the commit-graph whatever
+# core.commitGraph says.
+# No transport but https, ssh and a local path: GIT_ALLOW_PROTOCOL, which
+# git reads in place of every protocol.* key. A protocol.allow pin alone
+# lost to the clone's own protocol.<name>.allow (the more specific key):
+# with protocol.ext.allow, an ext:: origin, an insteadOf to one or a
+# remote's vcs=ext ran a program at every fetch, as did a git:// origin
+# through core.gitProxy. Exported here, it also replaces the operator's own.
+# A filter, an include, a remote's upload-pack or receive-pack program,
+# core.alternateRefsCommand, gc.recentObjectsHook, any protocol.* key
+# (which GIT_ALLOW_PROTOCOL already overrides) or any alias in the clone's config (.git/config and the
+# worktree's config.worktree) is refused in the preflight (unsafe_clone_config): a
+# filter's and an include's names are the clone's own, and git takes the
+# FIRST upload-pack it reads, not the last, so no setting here can override
+# them.
+pin_git_config() {
+  local pairs=(
+    gpg.program gpg gpg.openpgp.program gpg gpg.format openpgp
+    gpg.x509.program false gpg.ssh.program false
+    core.hooksPath /dev/null core.fsmonitor false
+    credential.helper '' core.askPass false core.sshCommand ssh
+    submodule.recurse false fetch.recurseSubmodules false
+    core.commitGraph false core.sparseCheckout false
+  )
+  local i=0
+  while [ "$((i * 2))" -lt "${#pairs[@]}" ]; do
+    export "GIT_CONFIG_KEY_${i}=${pairs[$((i * 2))]}" "GIT_CONFIG_VALUE_${i}=${pairs[$((i * 2 + 1))]}"
+    i=$((i + 1))
+  done
+  unset GIT_CONFIG_PARAMETERS GIT_TEST_COMMIT_GRAPH
+  export GIT_CONFIG_COUNT="${i}" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_PAGER=cat
+  export GIT_ALLOW_PROTOCOL=https:ssh:file
+}
+pin_git_config
 
 # Everything is in functions and the last line calls main: step 3 checks a new
 # commit out, which may rewrite this very file, and bash reads a script as it
@@ -227,6 +284,26 @@ say() { printf 'deploy: %s\n' "$1" >&2; }
 # called, and the others come from rev-parse. Not `--end-of-options` on
 # `checkout`: git 2.43, Ubuntu 24.04's, reads it there as a path (#3871).
 object_id() { [[ "$1" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]]; }
+
+# unsafe_clone_config: true when the clone's own config (.git/config and, with
+# extensions.worktreeConfig, .git/config.worktree: system and global are off)
+# defines a filter
+# (whose smudge or clean program git runs at checkout for a path an attribute
+# names, from .git/info/attributes as well as the tree), includes another
+# file, or names a remote's upload-pack or receive-pack program (which runs
+# on this machine for a remote that is a local path), core.alternateRefsCommand
+# (which runs at a fetch where objects/info/alternates exists) or
+# gc.recentObjectsHook (which runs at a gc, and a fetch may start one), or
+# sets any protocol.* key (GIT_ALLOW_PROTOCOL overrides them all; refused as
+# well, so a clone that relies on one is found), or defines any alias (an
+# alias.remote-file or alias.remote-ssh is what git runs for a file:: or
+# ssh:: remote, or a remote's vcs=file or vcs=ssh, as no helper by that name
+# ships, and both schemes are allowed; no deploy needs an alias):
+# pin_git_config can override none of them (#3898).
+unsafe_clone_config() {
+  [ -n "$(git -C "${ROOT}" config --no-includes --name-only \
+    --get-regexp '^(filter|include|includeif)[.]|^remote[.].*[.](uploadpack|receivepack)$|^core[.]alternaterefscommand$|^gc[.]recentobjectshook$|^protocol[.]|^alias[.]' 2> /dev/null)" ]
+}
 
 # snapshot_name <value>: true when the value is a snapshot's name as the
 # backup command makes one (snapshot-<time>): letters, digits and hyphens, so
@@ -506,9 +583,21 @@ verify_local() {
 # --- 3. the checkout ----------------------------------------------------------
 
 check_out() {
-  local commit="$1"
-  [ -z "$(git -C "${ROOT}" status --porcelain --untracked-files=no)" ] ||
+  local commit="$1" changes flags
+  # A status that fails is not a clean clone (#3898).
+  # --ignore-submodules=all: a nested repository's status would read its own
+  # config, filters included, which the preflight never saw.
+  changes="$(git -C "${ROOT}" status --porcelain --untracked-files=no --ignore-submodules=all)" ||
+    stop 'checkout -- git status failed, so whether the clone has changes to tracked files is not known'
+  [ -z "${changes}" ] ||
     stop 'checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
+  # The status cannot see a file the index marks skip-worktree (`S`) or
+  # assume-unchanged (a lower-case tag): an edited Dockerfile with either
+  # bit was built. So neither bit may be set anywhere.
+  flags="$(git -C "${ROOT}" ls-files -v)" ||
+    stop 'checkout -- git ls-files failed, so whether the index hides a change is not known'
+  ! grep -q '^[Sa-z] ' <<< "${flags}" ||
+    stop 'checkout -- the index marks a tracked file skip-worktree or assume-unchanged, which hides a change from the status check: clear the bit (git ls-files -v names the file); nothing was changed'
   object_id "${commit}" || stop 'checkout -- the commit to check out is not a full object id'
   # `^{commit}`: a local branch named for the id would win over the bare id.
   git -C "${ROOT}" checkout --quiet --detach "${commit}^{commit}" ||
@@ -690,11 +779,10 @@ alloy_up() {
 finish() {
   local commit="$1" interrupt="$2" image
   image="$(state image)"
-  [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; deploy another tag, or --rollback'
+  [ -n "${image}" ] || stop 'deploy -- .deployed records that commit but no image; nothing was changed: check .deployed by hand (the image built from a commit is onyourleft-instance:<commit>)'
   # #3869: the image to start is the one built from the verified commit, never
-  # another name .deployed may hold.
-  [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
-    stop 'deploy -- .deployed records an image for that commit that is not the one built from it; nothing was changed: check .deployed by hand'
+  # another name .deployed may hold: way_back refused any other in the
+  # preflight (#3898), as .deployed's commit is this one.
   check_out "${commit}"
   if ready "${image}"; then
     pass 'ready -- the deployed image answers /ready'
@@ -714,33 +802,38 @@ finish() {
 # never recorded a previous tag. Once it has, a previous image with no tag did
 # not come from a deploy. The latch fails closed: only a missing key or an
 # empty value is unset, and any other value (`yes`, `1 `, anything) is set.
+# <step>: the FAIL line's step, `rollback` for --rollback and `way back` for
+# a deploy's check of where it would roll back to (#3898).
 no_tag_allowed() {
   [ -z "$(state tagged)" ] ||
-    stop 'rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before: an image from no tag is gone back to only before that; nothing was changed: check .deployed by hand'
+    stop "$1 -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before: an image from no tag is gone back to only before that; nothing was changed: check .deployed by hand"
 }
 
-# way_back <tag> <commit> <image>: a deploy's checks of what .deployed records
-# as the way back, before anything changes (#3869), so that a deploy which
-# does not come up ready never rolls back to what they would refuse: the image
-# is the one built from the commit, the tag points at the commit, and the
-# commit is on main. No signature: after a release-key change the previous
-# tag is signed by a key the running tree no longer pins, and that must not
-# stop the deploy that comes after it (--rollback checks it: verify_previous).
+# way_back <tag> <commit> <image>: a deploy's checks, in its preflight, of
+# what .deployed records as running, which is where the deploy would roll
+# back to (#3869, #3898), so that one which does not come up ready never rolls
+# back to what they would refuse: the image is the one built from the commit,
+# the tag points at the commit, and the commit is on main as last fetched.
+# Its FAIL lines say `way back`, not `rollback`: nothing is being rolled back.
+# No signature: after a release-key change the tag running is signed by a key
+# the new tag may no longer pin, and that must not stop the deploy (--rollback
+# checks it: verify_previous). Nothing recorded at all is no way back, and not
+# asked.
 way_back() {
   local tag="$1" commit="$2" image="$3"
   if [ -z "${tag}" ] && [ -z "${commit}" ]; then
-    no_tag_allowed
+    no_tag_allowed 'way back'
     return 0
   fi
   [ -n "${tag}" ] && [ -n "${commit}" ] ||
-    stop 'rollback -- .deployed records a previous commit or tag without the other; nothing was changed'
+    stop 'way back -- .deployed records a commit or a tag without the other, so a deploy that did not come up could not roll back; nothing was changed: check .deployed by hand'
   [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
-    stop 'rollback -- the previous image recorded is not the one built from the previous commit; nothing was changed'
+    stop 'way back -- the image .deployed records is not the one built from its commit, so a deploy that did not come up could not roll back to it; nothing was changed: check .deployed by hand'
   hosted_tag "${tag}" &&
     [ "$(git -C "${ROOT}" rev-parse --verify --quiet "refs/tags/${tag}^{commit}" 2> /dev/null)" = "${commit}" ] ||
-    stop 'rollback -- the previous tag recorded does not point at the previous commit recorded; nothing was changed'
+    stop 'way back -- the tag .deployed records does not point at its commit, so a deploy that did not come up could not roll back to it; nothing was changed: check .deployed by hand'
   git -C "${ROOT}" merge-base --is-ancestor "${commit}" refs/remotes/origin/main 2> /dev/null ||
-    stop 'rollback -- the previous commit recorded is not on main; nothing was changed'
+    stop 'way back -- the commit .deployed records is not on main, so a deploy that did not come up could not roll back to it; nothing was changed: check .deployed by hand'
 }
 
 # verify_previous <tag> <commit> <image>: --rollback's checks of where
@@ -750,7 +843,7 @@ verify_previous() {
   if [ -z "${tag}" ] && [ -z "${commit}" ]; then
     # Nothing recorded at all is back_to's refusal to make.
     [ -n "${image}" ] || return 0
-    no_tag_allowed
+    no_tag_allowed rollback
     pass 'rollback -- the previous image was running before deploy.sh first ran; it came from no tag, so there is no signature to check'
     return 0
   fi
@@ -774,9 +867,10 @@ verify_previous() {
 back_to() {
   local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" tagged
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
-  # #3869: what .deployed says, checked before anything uses it.
-  [ -z "${commit}" ] || [ "${image}" = "${IMAGE_REPOSITORY}:${commit}" ] ||
-    stop 'rollback -- the previous image recorded is not the one built from the previous commit; nothing was changed'
+  # #3869: what .deployed says, checked before anything uses it. Not the
+  # image against the commit (#3898): both callers have refused a mismatch
+  # already, --rollback in verify_previous and a deploy in way_back, against
+  # the same .deployed, so a check here could never fail.
   [ -z "${snapshot}" ] || snapshot_name "${snapshot}" ||
     stop 'rollback -- .deployed records a snapshot that is not a snapshot name in the pre-deploy folder; nothing was changed: check .deployed by hand'
   tagged="$(state tagged)"
@@ -844,6 +938,8 @@ main() {
   [ "${mode}" = rollback ] || security_txt_preflight
   ROOT="$(git -C "${HERE}" rev-parse --show-toplevel 2> /dev/null)" ||
     stop 'preflight -- deploy.sh runs from a clone of the repository'
+  ! unsafe_clone_config ||
+    stop "preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
   command -v flock > /dev/null 2>&1 || stop 'preflight -- flock is not installed (util-linux)'
   docker info > /dev/null 2>&1 ||
     stop 'preflight -- Docker cannot be reached: run deploy.sh as sudo -g docker bash apps/instance/deploy/vps/deploy.sh (docs/self-hosting/vps.md, section 6.2)'
@@ -862,6 +958,12 @@ main() {
 
   state_ids
   save_running_compose
+  # #3898: what .deployed records as the way back, checked before the tag is
+  # fetched, built or anything else is done, so a bad .deployed is found now
+  # and not minutes in. A rollback checks it its own way (verify_previous).
+  if [ "${mode}" != rollback ] && [ -n "$(state image)$(state tag)$(state commit)" ]; then
+    way_back "$(state tag)" "$(state commit)" "$(state image)"
+  fi
 
   if [ "${mode}" = rollback ]; then
     verify_previous "$(state previous_tag)" "$(state previous_commit)" "$(state previous)"
@@ -910,10 +1012,13 @@ main() {
   previous_commit="$(state commit)"
 
   rides_check "${interrupt}"
+  # .deployed records nothing (way_back read it in the preflight), but an
+  # instance is running: it came from no tag, and is the way back only while
+  # the box has never recorded a tag.
   if [ -z "${previous}" ] && [ -n "${RUNNING}" ]; then
     previous="$(docker inspect --format '{{.Config.Image}}' "${RUNNING}" 2> /dev/null)" || previous=''
+    [ -z "${previous}" ] || no_tag_allowed 'way back'
   fi
-  [ -z "${previous}" ] || way_back "${previous_tag}" "${previous_commit}" "${previous}"
 
   # A `ps` that failed (and --interrupt-rides) may hide a running instance,
   # and one that lists nothing may be an instance stopped by hand: snapshot

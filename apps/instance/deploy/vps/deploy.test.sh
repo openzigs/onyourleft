@@ -248,7 +248,8 @@ case "$*" in
   *'instance-key rotate'*) [ "${FAKE_ROTATE:-}" = fail ] && exit 1; exit 0 ;;
   *'cli.ts backup '*)
     [ "${FAKE_SNAPSHOT:-}" = fail ] && exit 1
-    printf '{"snapshot":"/backups/pre-deploy/snapshot-test"}\n'; exit 0 ;;
+    # FAKE_SNAPSHOT_NAME: the backup names another snapshot (#3898).
+    printf '{"snapshot":"/backups/pre-deploy/%s"}\n' "${FAKE_SNAPSHOT_NAME:-snapshot-test}"; exit 0 ;;
   'inspect --format '*) printf 'onyourleft-instance:compose-only\n'; exit 0 ;;
 esac
 exit 0
@@ -783,22 +784,42 @@ fi
 
 # --- the HEAD assertion (#3854) ----------------------------------------------
 
-# A checkout that reports success but leaves HEAD elsewhere (a post-checkout
-# hook moving it) is caught only by the assertion after it.
+# A checkout that reports success but leaves HEAD elsewhere is caught only by
+# the assertion after it. A post-checkout hook in the clone was how this was
+# made; since #3898 no hook runs (the next case), so a git that moves HEAD
+# after a checkout of the verified commit stands in for whatever might.
 new_box
-cat > "${BOX}/.git/hooks/post-checkout" << HOOK
+mkdir -p "${tmp}/move-head"
+cat > "${tmp}/move-head/git" << WRAP
 #!/usr/bin/env bash
-[ "\$2" = "${GOOD}" ] && git update-ref --no-deref HEAD "${GOOD}~1"
-exit 0
-HOOK
-chmod +x "${BOX}/.git/hooks/post-checkout"
-run_deploy hosted-v1.0.0
+"${REAL_GIT}" "\$@"
+code=\$?
+case " \$* " in *" checkout "*"${GOOD}^{commit}"*) "${REAL_GIT}" -C "${BOX}" update-ref --no-deref HEAD "${GOOD}~1" ;; esac
+exit "\${code}"
+WRAP
+chmod +x "${tmp}/move-head/git"
+# The fake git first on PATH runs REAL_GIT: here, the wrapper.
+REAL_GIT="${tmp}/move-head/git" run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
   grep -qF 'FAIL checkout -- what is checked out is not the verified commit' <<< "${out}" &&
   ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has ' up '; then
   ok 'a checkout that leaves HEAD off the verified commit is refused before the build'
 else
   bad 'a checkout that leaves HEAD off the verified commit is refused before the build'
+fi
+# #3898: a post-checkout hook in the clone's own hooks folder does not run.
+new_box
+cat > "${BOX}/.git/hooks/post-checkout" << HOOK
+#!/usr/bin/env bash
+git update-ref --no-deref HEAD "${GOOD}~1"
+exit 0
+HOOK
+chmod +x "${BOX}/.git/hooks/post-checkout"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
+  ok "a post-checkout hook in the clone does not run during a deploy"
+else
+  bad "a post-checkout hook in the clone does not run during a deploy"
 fi
 
 # --- the clone back on the running commit after a FAIL (#3854) ---------------
@@ -1509,14 +1530,15 @@ else
 fi
 
 # The same tag again starts only the image built from its commit, whatever
-# .deployed says.
+# .deployed says: refused in the preflight, as the way back (#3898), before
+# the tag is fetched.
 new_box
 run_deploy hosted-v1.0.0
 set_state image onyourleft-instance:elsewhere
 : > "${FAKE_LOG}"
 run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qxF 'FAIL deploy -- .deployed records an image for that commit that is not the one built from it; nothing was changed: check .deployed by hand' <<< "${out}" &&
+  grep -qxF 'FAIL '"way back -- the image .deployed records is not the one built from its commit, so a deploy that did not come up could not roll back to it; nothing was changed: check .deployed by hand"'' <<< "${out}" && ! grep -q '^PASS fetch' <<< "${out}" &&
   ! log_has ' up ' && ! log_has ' stop '; then
   ok 'the same tag again refuses a recorded image that is not the one built from its commit'
 else
@@ -1561,14 +1583,16 @@ $(cat "${FAKE_LOG}")"
   bad 'a first deploy that never answers /ready stops the new image and puts the clone back'
 fi
 
-# What .deployed records as the way back is checked by a deploy before
-# anything changes: the image built from the commit, the tag pointing at the
+# What .deployed records as the way back is checked by a deploy in its
+# preflight (#3898): the image built from the commit, the tag pointing at the
 # commit, and the commit on main; no signature, so a deploy after a
 # release-key change (the previous tag signed by a key no longer pinned) is
-# not stopped.
-for case in "image|onyourleft-instance:elsewhere|rollback -- the previous image recorded is not the one built from the previous commit" \
-  "tag|hosted-v1.1.0|rollback -- the previous tag recorded does not point at the previous commit recorded" \
-  "off-main||rollback -- the previous commit recorded is not on main"; do
+# not stopped. Before the fetch, the checkout and the build, and its FAIL says
+# `way back`, not `rollback`: nothing is rolled back.
+for case in "image|onyourleft-instance:elsewhere|way back -- the image .deployed records is not the one built from its commit" \
+  "tag|hosted-v1.1.0|way back -- the tag .deployed records does not point at its commit" \
+  "off-main||way back -- the commit .deployed records is not on main" \
+  "commit-only|commit|way back -- .deployed records a commit or a tag without the other"; do
   IFS='|' read -r key value said <<< "${case}"
   new_box
   run_deploy hosted-v1.0.0
@@ -1576,14 +1600,17 @@ for case in "image|onyourleft-instance:elsewhere|rollback -- the previous image 
     set_state tag hosted-v1.0.4
     set_state commit "$(commit_of hosted-v1.0.4)"
     set_state image "onyourleft-instance:$(commit_of hosted-v1.0.4)"
+  elif [ "${key}" = commit-only ]; then
+    set_state tag ''
   else
     set_state "${key}" "${value}"
   fi
   : > "${FAKE_LOG}"
   FAKE_RUNNING=1 run_deploy hosted-v1.1.0
-  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${said}; nothing was changed" <<< "${out}" &&
-    ! log_has 'cli.ts backup' && ! log_has ' up ' && ! log_has ' stop ' &&
-    [ "$(git -C "${BOX}" rev-parse HEAD)" != "${GOOD2}" ]; then
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF "FAIL ${said}, so a deploy that did not come up could not roll back" <<< "${out}" &&
+    [ "$(grep -c '^FAIL ' <<< "${out}")" -eq 1 ] && ! grep -qE '^PASS (fetch|signature|checkout)' <<< "${out}" &&
+    ! log_has '|build ' && ! log_has 'verify-dhi' && ! log_has 'cli.ts backup' && ! log_has ' up ' && ! log_has ' stop ' &&
+    [ "$(git -C "${BOX}" rev-parse HEAD)" = "${GOOD}" ]; then
     ok "a deploy refuses a way back whose ${key} does not hold, before anything changes"
   else
     out="${out}
@@ -1646,11 +1673,26 @@ set_state commit ''
 set_state image onyourleft-instance:compose-only
 FAKE_RUNNING=1 run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qF 'FAIL rollback -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
-  ! log_has 'cli.ts backup' && ! log_has ' up '; then
+  grep -qF 'FAIL way back -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
+  ! grep -q '^PASS fetch' <<< "${out}" && ! log_has 'cli.ts backup' && ! log_has ' up '; then
   ok 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
 else
   bad 'a deploy whose way back is an image from no tag is refused once a previous tag was recorded'
+fi
+
+# .deployed records no image, tag or commit, but an instance is running: it
+# came from no tag, and once the box has recorded a tag it is refused as the
+# way back, after the rooms are read (the image is found running) and before
+# the snapshot (#3898 keeps this one check where it was).
+new_box
+printf 'tagged=1\n' > "${BOX}/apps/instance/deploy/vps/.deployed"
+FAKE_RUNNING=1 run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL way back -- .deployed records a previous image with no tag, and this box has recorded a signed tag as the previous one before' <<< "${out}" &&
+  ! log_has 'cli.ts backup' && ! log_has ' up -d --wait '; then
+  ok 'a running instance from no tag, with nothing recorded but tagged, is refused as the way back'
+else
+  bad 'a running instance from no tag, with nothing recorded but tagged, is refused as the way back'
 fi
 
 # A lock file an earlier run left readable by others is made owner-only.
@@ -1662,6 +1704,411 @@ if [ "${code}" -eq 0 ] && [ -n "$(find "${BOX}/apps/instance/deploy/vps/.deploye
 else
   bad 'a lock file left with another mode is made owner-only'
 fi
+
+# The name the backup gives its snapshot is checked as it is read (#3898):
+# one that is not a snapshot's name stops the deploy there, before anything
+# is started, and .deployed never records it.
+for name in 'snapshot-a b' 'snapshot-x/../../etc' 'backup-1' "snapshot-test\$(true)"; do
+  new_box
+  run_deploy hosted-v1.0.0
+  : > "${FAKE_LOG}"
+  FAKE_RUNNING=1 FAKE_SNAPSHOT_NAME="${name}" run_deploy hosted-v1.1.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    grep -qxF 'FAIL snapshot -- the pre-deploy snapshot named no snapshot, so nothing was changed' <<< "${out}" &&
+    log_has 'cli.ts backup' && ! log_has ' up -d --wait ' && ! log_has ' stop ' &&
+    [ "$(box_state commit)" = "${GOOD}" ] && [ "$(box_state snapshot)" = '' ]; then
+    ok "a pre-deploy snapshot named '${name}' stops the deploy as it is read"
+  else
+    out="${out}
+$(cat "${FAKE_LOG}")"
+    bad "a pre-deploy snapshot named '${name}' stops the deploy as it is read"
+  fi
+done
+
+# --- the clone's configuration runs nothing (#3898) ---------------------------
+
+# A program that leaves a mark when git runs it, for each setting below.
+MARKS="${tmp}/marks"
+mkdir -p "${MARKS}"
+marker() {
+  printf '#!/usr/bin/env bash\n: > "%s/%s"\n%s\n' "${MARKS}" "$1" "${2:-exit 0}" > "${tmp}/$1"
+  chmod +x "${tmp}/$1"
+}
+marked() { [ -n "$(ls -A "${MARKS}")" ]; }
+# gpg as a liar: every --verify is a good signature by the PINNED key.
+cat > "${tmp}/gpg-liar" << FAKE
+#!/usr/bin/env bash
+: > "${MARKS}/gpg-liar"
+printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Fixture\n'
+printf '[GNUPG:] VALIDSIG %s 2026-12-07 1796600000 0 4 0 22 10 00 %s\n' "${PINNED}" "${PINNED}"
+exit 0
+FAKE
+chmod +x "${tmp}/gpg-liar"
+
+# The verifier is pinned: a gpg.program (or gpg.openpgp.program) in the
+# clone's config that reports every tag good is never asked, and a tag the
+# OTHER key signed is refused. Without the pin, the liar passed it.
+for key in gpg.program gpg.openpgp.program; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config "${key}" "${tmp}/gpg-liar"
+  expect_refused "a ${key} in the clone's config that reports every tag good is not the verifier" \
+    'signature -- the tag is not signed by the pinned release key' hosted-v1.0.3
+  if marked; then bad "the clone's ${key} was asked to verify the tag"; fi
+done
+# And a good tag still deploys with it there: the real gpg verifies it.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" config gpg.program "${tmp}/gpg-liar"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && grep -qxF 'PASS signature -- a good signature by the pinned release key' <<< "${out}" && ! marked; then
+  ok "a tag the pinned key signed deploys with a liar as the clone's gpg.program, which is never asked"
+else
+  bad "a tag the pinned key signed deploys with a liar as the clone's gpg.program, which is never asked"
+fi
+
+# Nothing else the clone's config names is run: hooks (post-checkout runs at
+# the checkout, reference-transaction at the fetch) and an fsmonitor (at the
+# status before the checkout). Each deploy still succeeds, and no mark is
+# left.
+marker post-checkout
+marker reference-transaction
+marker fsmonitor
+marker upload-pack 'exec git-upload-pack "$@"'
+mkdir -p "${tmp}/hooks"
+cp "${tmp}/post-checkout" "${tmp}/reference-transaction" "${tmp}/hooks/"
+for setting in "core.hooksPath ${tmp}/hooks" "core.fsmonitor ${tmp}/fsmonitor"; do
+  new_box
+  rm -f "${MARKS}"/*
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -eq 0 ] && clean_output && ! marked; then
+    ok "the clone's ${setting%% *} runs nothing during a deploy"
+  else
+    out="${out}
+$(ls "${MARKS}")"
+    bad "the clone's ${setting%% *} runs nothing during a deploy"
+  fi
+done
+
+# A filter, an include, or a remote's upload-pack or receive-pack in the
+# clone's config names a program or a file no pinned setting can override
+# (git takes the first upload-pack it reads): refused in the preflight, before
+# the lock, before any docker call, and before the program runs.
+for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included" \
+  "includeIf.onbranch:main.path ${tmp}/included" "remote.origin.uploadpack ${tmp}/upload-pack" \
+  "remote.origin.receivepack ${tmp}/upload-pack" "core.alternateRefsCommand ${tmp}/upload-pack" \
+  "gc.recentObjectsHook ${tmp}/upload-pack"; do
+  new_box
+  rm -f "${MARKS}"/*
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    [ "${out}" = "FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed" ] &&
+    [ ! -s "${FAKE_LOG}" ] && [ ! -e "${BOX}/apps/instance/deploy/vps/.deployed.lock" ] && ! marked; then
+    ok "a ${setting%% *} in the clone's config is refused before anything"
+  else
+    bad "a ${setting%% *} in the clone's config is refused before anything"
+  fi
+done
+
+# The same keys in the worktree's own config (.git/config.worktree, read when
+# extensions.worktreeConfig is set) are refused too: the check reads every
+# scope git reads, not only .git/config.
+for setting in "filter.x.smudge ${tmp}/fsmonitor" "include.path ${tmp}/included"; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config extensions.worktreeConfig true
+  # shellcheck disable=SC2086 # a key and a value
+  git -C "${BOX}" config --worktree ${setting}
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL preflight -- the clone' <<< "${out}" &&
+    [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "a ${setting%% *} in the clone's worktree config is refused before anything"
+  else
+    bad "a ${setting%% *} in the clone's worktree config is refused before anything"
+  fi
+done
+
+# The transport pin: an ext:: origin runs a command at the fetch, and protocol.allow
+# never refuses it, so the deploy fails at the fetch and the command never runs.
+marker ext-transport
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin "ext::${tmp}/ext-transport"
+run_deploy hosted-v1.0.9
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "an ext:: origin runs no command at the fetch"
+else
+  bad "an ext:: origin runs no command at the fetch"
+fi
+
+# No pager (#3898): git starts the pager a pager.<command> setting names when
+# stdout is a terminal, as it is when the operator runs deploy.sh, and the
+# suite's own runs have none. So these deploys run under a pseudo-terminal,
+# with the merge-base (the reachable-from-main check) and the checkout each
+# given a pager that leaves a mark. GIT_PAGER=cat beats it. Stdout and stdin
+# are the terminal; stderr stays the file the other runs write it to.
+cat > "${tmp}/ptyrun.py" << 'PTY'
+import os, pty, sys
+err = os.dup(2)
+pid, fd = pty.fork()
+if pid == 0:
+    os.dup2(err, 2)
+    os.execvp(sys.argv[1], sys.argv[1:])
+buf = b''
+while True:
+    try:
+        chunk = os.read(fd, 4096)
+    except OSError:
+        break
+    if not chunk:
+        break
+    buf += chunk
+_, status = os.waitpid(pid, 0)
+sys.stdout.write(buf.decode(errors='replace').replace('\r\n', '\n'))
+sys.exit(os.WEXITSTATUS(status) if os.WIFEXITED(status) else 99)
+PTY
+marker pager 'cat > /dev/null; exit 0'
+for key in pager.merge-base pager.checkout; do
+  new_box
+  rm -f "${MARKS}"/*
+  git -C "${BOX}" config "${key}" "${tmp}/pager"
+  out="$(PATH="${BIN}:${PATH}" GNUPGHOME="${BOX_HOME}" OYL_DEPLOY_READY_SECONDS=2 \
+    python3 "${tmp}/ptyrun.py" bash "${BOX}/apps/instance/deploy/vps/deploy.sh" hosted-v1.0.0 2> "${ERR}")"
+  code=$?
+  if [ "${code}" -eq 0 ] && clean_output && grep -qxF 'PASS checkout -- the verified commit is checked out' <<< "${out}" &&
+    ! marked; then
+    ok "the clone's ${key} runs nothing during a deploy from a terminal"
+  else
+    bad "the clone's ${key} runs nothing during a deploy from a terminal"
+  fi
+done
+
+# No commit-graph: an objects/info/commit-graph edited to give hosted-v1.0.0's
+# commit (an ancestor of main's tip) the off-main signed tag's commit as its
+# parent makes that commit read as on main to any git that reads the file.
+cat > "${tmp}/graph.py" << 'GRAPH'
+import hashlib, os, struct, sys
+path, tip, child, parent = sys.argv[1], *(bytes.fromhex(a) for a in sys.argv[2:5])
+os.chmod(path, 0o644)
+d = bytearray(open(path, 'rb').read()[:-20])
+assert d[:4] == b'CGPH'
+chunks = {}
+for i in range(d[6] + 1):
+    chunks[bytes(d[8 + 12 * i:12 + 12 * i])] = struct.unpack('>Q', d[12 + 12 * i:20 + 12 * i])[0]
+n = struct.unpack('>I', d[chunks[b'OIDF'] + 255 * 4:chunks[b'OIDF'] + 256 * 4])[0]
+oids = [bytes(d[chunks[b'OIDL'] + 20 * i:chunks[b'OIDL'] + 20 * i + 20]) for i in range(n)]
+def generation(i, level, offset):
+    e = chunks[b'CDAT'] + 36 * i
+    old = struct.unpack('>Q', d[e + 28:e + 36])[0]
+    d[e + 28:e + 36] = struct.pack('>Q', (level << 34) | (old & ((1 << 34) - 1)))
+    if b'GDA2' in chunks:
+        d[chunks[b'GDA2'] + 4 * i:chunks[b'GDA2'] + 4 * i + 4] = struct.pack('>I', offset)
+c = oids.index(child)
+e = chunks[b'CDAT'] + 36 * c
+d[e + 20:e + 24] = struct.pack('>I', oids.index(parent))
+generation(c, 500, 50000000)
+generation(oids.index(tip), 1000, 100000000)
+open(path, 'wb').write(bytes(d) + hashlib.sha1(bytes(d)).digest())
+GRAPH
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+git -C "${BOX}" -c core.commitGraph=true commit-graph write --reachable > /dev/null 2>&1
+python3 "${tmp}/graph.py" "${BOX}/.git/objects/info/commit-graph" "${main_tip}" "${GOOD}" "$(commit_of hosted-v1.0.4)"
+run_deploy hosted-v1.0.4
+if git -C "${BOX}" -c core.commitGraph=true merge-base --is-ancestor "$(commit_of hosted-v1.0.4)" "${main_tip}" 2> /dev/null &&
+  [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'an edited commit-graph in the clone does not make an off-main tag reachable from main'
+else
+  bad 'an edited commit-graph in the clone does not make an off-main tag reachable from main'
+fi
+
+# GIT_CONFIG_PARAMETERS is the command line's scope too, read after the pins:
+# a gpg.program there is not the verifier either.
+new_box
+rm -f "${MARKS}"/*
+export GIT_CONFIG_PARAMETERS="'gpg.program'='${tmp}/gpg-liar'"
+expect_refused 'a gpg.program in GIT_CONFIG_PARAMETERS that reports every tag good is not the verifier' \
+  'signature -- the tag is not signed by the pinned release key' hosted-v1.0.3
+unset GIT_CONFIG_PARAMETERS
+if marked; then bad 'the gpg.program in GIT_CONFIG_PARAMETERS was asked to verify the tag'; fi
+
+# A git status that fails is not a clean clone: an index git cannot read is
+# refused at the checkout, and nothing is built.
+new_box
+printf 'not an index\n' > "${BOX}/.git/index"
+run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL checkout -- git status failed, so whether the clone has changes to tracked files is not known' <<< "${out}" &&
+  ! log_has '|build '; then
+  ok 'a git status that fails stops the checkout'
+else
+  bad 'a git status that fails stops the checkout'
+fi
+
+# A protocol.<name>.allow in the clone's config is more specific than
+# protocol.allow, and beat it: with protocol.ext.allow, an ext:: origin, an
+# insteadOf to one or a remote's vcs=ext ran a program at the fetch, as did a
+# git:// origin through core.gitProxy with protocol.git.allow. Any protocol.*
+# key is refused in the preflight, and GIT_ALLOW_PROTOCOL overrides them all.
+PROTOCOL_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+marker transport 'cat > /dev/null 2>&1 < /dev/null; exit 0'
+for form in ext-origin ext-insteadof ext-vcs git-proxy; do
+  new_box
+  rm -f "${MARKS}"/*
+  case "${form}" in
+    ext-origin)
+      git -C "${BOX}" remote set-url origin "ext::${tmp}/transport"
+      git -C "${BOX}" config protocol.ext.allow always
+      ;;
+    ext-insteadof)
+      git -C "${BOX}" config "url.ext::${tmp}/transport .insteadOf" "${ORIGIN}"
+      git -C "${BOX}" config protocol.ext.allow user
+      ;;
+    ext-vcs)
+      git -C "${BOX}" config remote.origin.vcs ext
+      git -C "${BOX}" remote set-url origin "${tmp}/transport"
+      git -C "${BOX}" config protocol.ext.allow always
+      ;;
+    git-proxy)
+      git -C "${BOX}" remote set-url origin 'git://example.invalid/x.git'
+      git -C "${BOX}" config protocol.git.allow always
+      git -C "${BOX}" config core.gitProxy "${tmp}/transport"
+      ;;
+  esac
+  run_deploy hosted-v1.0.9
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${PROTOCOL_REFUSAL}" ] && [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "a protocol allow key in the clone's config (${form}) is refused, and runs nothing"
+  else
+    out="${out}
+marks: $(ls "${MARKS}")"
+    bad "a protocol allow key in the clone's config (${form}) is refused, and runs nothing"
+  fi
+done
+# And the operator's own GIT_ALLOW_PROTOCOL is replaced: with ext allowed
+# there, an ext:: origin still runs nothing.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin "ext::${tmp}/transport"
+export GIT_ALLOW_PROTOCOL=ext:file
+run_deploy hosted-v1.0.9
+unset GIT_ALLOW_PROTOCOL
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "GIT_ALLOW_PROTOCOL=ext:file in the environment does not let an ext:: origin run a command"
+else
+  bad "GIT_ALLOW_PROTOCOL=ext:file in the environment does not let an ext:: origin run a command"
+fi
+
+# GIT_TEST_COMMIT_GRAPH makes git read the commit-graph whatever
+# core.commitGraph says: the edited one again, with it in the environment.
+new_box
+main_tip="$(git -C "${BOX}" rev-parse refs/remotes/origin/main)"
+git -C "${BOX}" -c core.commitGraph=true commit-graph write --reachable > /dev/null 2>&1
+python3 "${tmp}/graph.py" "${BOX}/.git/objects/info/commit-graph" "${main_tip}" "${GOOD}" "$(commit_of hosted-v1.0.4)"
+export GIT_TEST_COMMIT_GRAPH=1
+run_deploy hosted-v1.0.4
+unset GIT_TEST_COMMIT_GRAPH
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qxF 'FAIL tag -- its commit is not reachable from main' <<< "${out}" && ! log_has '|build '; then
+  ok 'an edited commit-graph with GIT_TEST_COMMIT_GRAPH set does not make an off-main tag reachable from main'
+else
+  bad 'an edited commit-graph with GIT_TEST_COMMIT_GRAPH set does not make an off-main tag reachable from main'
+fi
+
+# A nested repository behind a gitlink: the status before the checkout does
+# not look inside it, so its own config (a clean filter, run for a racy file
+# of the same size) never runs.
+marker sub-filter 'cat; exit 0'
+new_box
+rm -f "${MARKS}"/*
+fixture_git init --quiet "${BOX}/zz-sub"
+printf 'a\n' > "${BOX}/zz-sub/f"
+fixture_git -C "${BOX}/zz-sub" add f
+fixture_git -C "${BOX}/zz-sub" commit --quiet -m sub
+git -C "${BOX}/zz-sub" config filter.evil.clean "${tmp}/sub-filter"
+printf '* filter=evil\n' > "${BOX}/zz-sub/.git/info/attributes"
+git -C "${BOX}" update-index --add --cacheinfo "160000,$(git -C "${BOX}/zz-sub" rev-parse HEAD),zz-sub"
+printf 'b\n' > "${BOX}/zz-sub/f"
+run_deploy hosted-v1.0.0
+if clean_output && ! marked; then
+  ok "a nested repository's own clean filter does not run at the status check"
+else
+  bad "a nested repository's own clean filter does not run at the status check"
+fi
+
+# No sparse checkout: an info/sparse-checkout that leaves the Dockerfile out
+# would build from a checkout without it.
+new_box
+git -C "${BOX}" config core.sparseCheckout true
+printf '/*\n!/apps/instance/Dockerfile\n' > "$(git -C "${BOX}" rev-parse --git-path info/sparse-checkout | sed "s|^\.git|${BOX}/.git|")"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && [ -f "${BOX}/apps/instance/Dockerfile" ]; then
+  ok 'a sparse-checkout file in the clone does not leave a file out of the checkout'
+else
+  bad 'a sparse-checkout file in the clone does not leave a file out of the checkout'
+fi
+
+# An alias.remote-<scheme> is what git runs for a helper it does not ship:
+# a file:: or ssh:: remote, an insteadOf to one, or a remote's vcs=file or
+# vcs=ssh, and both schemes are allowed. Any alias is refused in the
+# preflight, before the program runs.
+ALIAS_REFUSAL="FAIL preflight -- the clone's git config defines a filter, an include, a remote's upload-pack or receive-pack, an alternateRefsCommand, a recentObjectsHook, a protocol setting or an alias, which could run a program: remove it (git config --list --show-origin names it); nothing was changed"
+for form in vcs-file file-origin file-insteadof vcs-ssh ssh-origin; do
+  new_box
+  rm -f "${MARKS}"/*
+  case "${form}" in
+    vcs-file) git -C "${BOX}" config remote.origin.vcs file ;;
+    file-origin) git -C "${BOX}" remote set-url origin "file::${ORIGIN}" ;;
+    file-insteadof) git -C "${BOX}" config "url.file::${ORIGIN}.insteadOf" "${ORIGIN}" ;;
+    vcs-ssh) git -C "${BOX}" config remote.origin.vcs ssh ;;
+    ssh-origin) git -C "${BOX}" remote set-url origin 'ssh::example.invalid/x' ;;
+  esac
+  case "${form}" in *ssh*) scheme='ssh' ;; *) scheme='file' ;; esac
+  git -C "${BOX}" config "alias.remote-${scheme}" "!${tmp}/transport"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "${ALIAS_REFUSAL}" ] && [ ! -s "${FAKE_LOG}" ] && ! marked; then
+    ok "an alias.remote-<scheme> in the clone's config (${form}) is refused, and runs nothing"
+  else
+    out="${out}
+marks: $(ls "${MARKS}")"
+    bad "an alias.remote-<scheme> in the clone's config (${form}) is refused, and runs nothing"
+  fi
+done
+
+# GIT_ALLOW_PROTOCOL alone, with no protocol key to refuse: git:// is allowed
+# by git's own default, so without the pin a git:// origin's core.gitProxy ran
+# at the fetch.
+new_box
+rm -f "${MARKS}"/*
+git -C "${BOX}" remote set-url origin 'git://example.invalid/x.git'
+git -C "${BOX}" config core.gitProxy "${tmp}/transport"
+run_deploy hosted-v1.0.9
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL fetch --' <<< "${out}" && ! marked; then
+  ok "a git:// origin's core.gitProxy runs nothing at the fetch, with no protocol key in the clone"
+else
+  bad "a git:// origin's core.gitProxy runs nothing at the fetch, with no protocol key in the clone"
+fi
+
+# The index's skip-worktree and assume-unchanged bits hide an edited file
+# from the status: an edited Dockerfile with either bit is refused at the
+# checkout, and nothing is built.
+for bit in skip-worktree assume-unchanged; do
+  new_box
+  git -C "${BOX}" update-index "--${bit}" apps/instance/Dockerfile
+  printf 'FROM registry.example.org/unsigned:1\n' > "${BOX}/apps/instance/Dockerfile"
+  run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output &&
+    grep -qxF 'FAIL checkout -- the index marks a tracked file skip-worktree or assume-unchanged, which hides a change from the status check: clear the bit (git ls-files -v names the file); nothing was changed' <<< "${out}" &&
+    ! log_has '|build '; then
+    ok "an edited Dockerfile the index marks ${bit} is refused at the checkout"
+  else
+    bad "an edited Dockerfile the index marks ${bit} is refused at the checkout"
+  fi
+done
 
 # --- no workflow reaches the box ----------------------------------------------
 

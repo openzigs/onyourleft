@@ -542,6 +542,32 @@ then deploy again. Each says `nothing was changed`, names the setting and whethe
 `.env` or the environment, and never prints the value. A rollback does not ask, so it never waits on
 a renewal.
 
+**The clone's own git configuration runs nothing** ([#3898](https://github.com/openzigs/onyourleft/issues/3898)).
+`deploy.sh` reads no system or global git configuration, and it overrides the settings in the clone's
+`.git/config` that would run a program. The signature verifier is the `gpg` on `PATH`, whatever
+`gpg.program` says. No hook and no fsmonitor runs, and no credential helper, askpass program or ssh
+command from the clone's config (`GIT_SSH_COMMAND` and `GIT_ASKPASS` in your own shell still apply).
+There is no transport but https, ssh and a local path: `GIT_ALLOW_PROTOCOL=https:ssh:file` replaces
+every `protocol.` setting, and any `GIT_ALLOW_PROTOCOL` of your own. No pager runs either, even from a
+terminal (`GIT_PAGER=cat` beats a `pager.<command>` setting). Git reads no commit-graph file, which an
+edit could make an off-main commit read as on main, and no sparse-checkout file, which could leave a
+file the build reads out of the checkout. A nested repository's own configuration is not read at the
+status check before the checkout, and the checkout stops if the index marks any tracked file
+skip-worktree or assume-unchanged, either of which hides an edit from that check. Without the pinned verifier, a `gpg.program` that reported every
+signature good would have passed a tag signed by any key. A filter, an include, a remote's
+upload-pack or receive-pack program, `core.alternateRefsCommand`, `gc.recentObjectsHook` or an `alias.`
+(an `alias.remote-file` or `alias.remote-ssh` runs for a `file::` or `ssh::` remote) cannot be
+overridden, and a `protocol.` setting would only be ignored, so the preflight stops before the lock on
+any of them, in `.git/config` or in the
+worktree's `config.worktree`, with `nothing was changed`. `git config --list --show-origin` shows
+what to remove and which file it is in.
+
+Before it fetches the tag, it checks the way back `.deployed` records, which is the image, tag and commit
+running now. A deploy that did not come up would roll back to these. The image must be the one built from
+the commit, the tag must point at the commit, and the commit must be on `main`. A bad `.deployed`
+stops the deploy there, in seconds, with a `FAIL way back` line and `nothing was changed`. There is no
+signature check here, so a deploy after a release-key change is not stopped.
+
 In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 
 1. It refuses a `v*` tag and any other name that is not a hosted deploy tag. It fetches the tag and
@@ -553,11 +579,10 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    refused deploy leaves the clone as it found it.
 3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
-4. It checks the rooms, checks the way back `.deployed` records, takes a pre-deploy snapshot, and
-   starts the new image, with `migrate` first. The way back must be sound before anything changes: the
-   previous image is the one built from the previous commit, the previous tag points at that commit,
-   and the commit is on `main`. There is no signature check here, so a deploy after a release-key change
-   is not stopped. If the new image does not answer `/ready`, it rolls back by itself. On a first deploy,
+4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
+   The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
+   nothing recorded in `.deployed` but an instance running, that instance came from no tag, and it is the
+   way back only while the box has never recorded a tag. If the new image does not answer `/ready`, it rolls back by itself. On a first deploy,
    with no previous image to go back to, it stops the new image instead. The room counts and the snapshot
    use the compose file of the commit that is running, not the new tag's. The snapshot is taken
    whenever `.deployed` records an image, even when nothing is running (an instance you stopped by
@@ -576,8 +601,8 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 A tag whose commit `.deployed` already records as deployed is not built again, and `.deployed` stays
 as it was, so `--rollback` still goes back to the version before. `.deployed` is written before step 5,
 so a deploy whose last steps failed (Caddy did not reload, say) is recorded but not finished. Running
-the same tag again finishes it: `deploy.sh` checks the recorded commit out (refusing a recorded image
-that is not the one built from it), starts the recorded image only if it does not answer `/ready`, and
+the same tag again finishes it: `deploy.sh` checks the recorded commit out (a recorded image that is
+not the one built from it is refused as the way back, before the fetch), starts the recorded image only if it does not answer `/ready`, and
 then only after the same rooms check as step 4, starts the backup service and Caddy, reloads Caddy's config and
 starts Alloy. It
 prints `PASS deploy -- that tag is already deployed: nothing rebuilt, and the steps after the record run
@@ -655,21 +680,40 @@ Below, *previous* is the `previous_tag` that `.deployed` records, and *copy* is 
    hosted-v<copy>:apps/instance/deploy/vps/release-key-fingerprint.txt` is the old key's
    fingerprint. Note what `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
    hosted-v<copy>^{commit}` print.
-2. On the box, in the clone, with no changes to tracked files, check that the box's tags are the ones
-   you checked: `git rev-parse hosted-v<previous>^{commit}` and `git rev-parse
-   hosted-v<copy>^{commit}` print the same commits as on your computer, and the first is also the
-   `previous_commit` in `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
-   apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then `git checkout --detach
-   hosted-v<copy>`.
+2. On the box, in the clone, **first** check that nothing in it can change what git reads or runs, and
+   stop here if anything does:
+   - no replace refs: `git for-each-ref refs/replace/` prints nothing;
+   - no graft file: `git rev-parse --git-path info/grafts` names a file that does not exist;
+   - nothing in its configuration runs a program: `git config --list --show-origin` (every scope,
+     `config.worktree` included) sets no `gpg.`, `filter.`, `include`, `pager.`, `credential`,
+     `core.hookspath`, `core.fsmonitor`, `core.sshcommand`, `core.askpass`, `core.alternaterefscommand`,
+     `gc.recentobjectshook`, `protocol.`, `alias.`, `uploadpack` or `receivepack` key, and
+     `.git/hooks/` holds only the `.sample` files. *copy*'s `deploy.sh` may predate the pinned verifier
+     ([#3898](https://github.com/openzigs/onyourleft/issues/3898)), and then it trusts all of these.
+
+   Then check that the clone has no changes to tracked files: `git status --porcelain
+   --untracked-files=no` prints nothing. Check that the box's tags are the ones you checked: `git
+   rev-parse hosted-v<previous>^{commit}` and `git rev-parse hosted-v<copy>^{commit}` print the same
+   commits as on your computer, and the first is also the `previous_commit` in
+   `apps/instance/deploy/vps/.deployed` (`sed -n 's/^previous_commit=//p'
+   apps/instance/deploy/vps/.deployed`). If any of them differs, stop here. Then check out the commit
+   you verified, not the name: `git checkout --detach "hosted-v<copy>^{commit}"`, and check that
+   `git rev-parse HEAD` prints the commit you noted for *copy*. A local branch named for the tag would
+   otherwise win.
 3. Run that copy's rollback: `sudo -g docker bash apps/instance/deploy/vps/deploy.sh --rollback
    [--interrupt-rides]`. It verifies the previous tag against the old key, restores the pre-deploy
    snapshot and starts the previous image, as above. That copy is the `deploy.sh` of an older tag,
-   without any hardening added to the script since. Before you run it, check that the clone has no
-   replace refs (`git for-each-ref refs/replace/` prints nothing) and no graft file (`git rev-parse
-   --git-path info/grafts` names a file that does not exist).
-4. If step 3 refuses, nothing has been gone back to, and the clone is left on *copy*'s checkout, not
-   on what runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
-   apps/instance/deploy/vps/.deployed)"`.
+   without any hardening added to the script since. **A copy older than
+   [#3896](https://github.com/openzigs/onyourleft/issues/3896) rewrites `.deployed` without `tagged=`**,
+   which resets the no-tag latch: after it, a later rollback or deploy will take an image from no tag
+   as the way back again. Add `tagged=1` to `.deployed` by hand after it.
+4. If step 3 refuses **before** it stops anything (a `FAIL rollback` line about the tag, the image or
+   `.deployed`), nothing has been gone back to, and the clone is left on *copy*'s checkout, not on what
+   runs. Check the running commit out again: `git checkout --detach "$(sed -n 's/^commit=//p'
+   apps/instance/deploy/vps/.deployed)"`. If it refuses **after** it has checked *previous* out (the
+   snapshot restore failed, or the previous image did not come back ready), the clone is on
+   *previous*, not *copy*, and the instance may be stopped. Read the `FAIL` line: start the instance
+   that `.deployed` names again, or deploy forward, before anything else.
 5. Which key the box pins afterwards: the rollback checks *previous* out, so the box pins the key in
    *previous*'s tree.
    - From `T1` to `T0`: the **old** key. The next deploy must be a tag signed by the old key, and to
