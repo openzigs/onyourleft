@@ -13,7 +13,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { HpkeError } from './errors';
+import { HpkeError, XWingUnavailableError } from './errors';
 import {
   HPKE_RESPONSE_LABEL,
   HPKE_RESPONSE_NONCE_BYTES,
@@ -306,6 +306,19 @@ describe('the X-Wing suite’s plumbing, over a stand-in port — #3913, ADR 010
     expect(
       (await refusal(setupXWingSender(wide(), encapsulator(false), genuine, INFO))).reason,
     ).toBe('invalid-public-key');
+  });
+
+  it('passes on an X-Wing that could not be loaded as it is, never as a refused key (#3950)', async () => {
+    const unavailable: XWingEncapsulator = {
+      xwingEncapsulate: () => Promise.reject(new XWingUnavailableError()),
+    };
+    const failed = await setupXWingSender(wide(), unavailable, genuine, INFO).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failed).toBeInstanceOf(XWingUnavailableError);
+    expect(failed).not.toBeInstanceOf(HpkeError);
+    expect((failed as Error).message).not.toMatch(/refused/);
   });
 
   it('accepts every coefficient up to q − 1 and checks no X25519 half (ADR 0109 D-3 item 2)', () => {

@@ -16,8 +16,8 @@
  * about an import's specifier.
  *
  * Since #3935 it holds a second rule the same way, from the same load: only
- * `packages/store/src/index.ts`, a test and test support may name
- * `packages/store/src/hpke-xwing.ts`, which exports deterministic X-Wing
+ * `packages/store/src/index.ts` and a test (not test support, since #3950)
+ * may name `packages/store/src/hpke-xwing.ts`, which exports deterministic X-Wing
  * encapsulation for the vectors (`xwingKemTesting`). That one is
  * `no-restricted-syntax`, so a dynamic `import()` is held too.
  */
@@ -134,8 +134,18 @@ describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
     'await import(`./hpke-xwing.ts`);\n',
   ];
 
-  it('may not be named by production code, in a package or an app', () => {
-    for (const kind of ['storeSource', 'webSource', 'instanceSource', 'modelModule'] as const) {
+  it('may not be named by production code, in a package or an app, nor by test support (#3950)', () => {
+    // Test support is imported by browser harnesses, tools and fixtures that
+    // are not tests: one that named the module could re-export
+    // `xwingKemTesting` to them.
+    for (const kind of [
+      'storeSource',
+      'webSource',
+      'instanceSource',
+      'modelModule',
+      'webTestSupport',
+      'domainTestSupport',
+    ] as const) {
       for (const source of NAMINGS) {
         expect(syntaxRefusals(kind, source), `${kind}: ${source}`).toEqual([
           expect.stringContaining('#3935'),
@@ -144,14 +154,13 @@ describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
     }
   });
 
-  it('may be named by the store’s index, a test and test support', () => {
+  it('may be named by the store’s index and a test', () => {
     for (const kind of [
       'storeIndex',
       'storeTest',
       'instanceTest',
       'webTest',
       'modelTest',
-      'domainTestSupport',
     ] as const) {
       for (const source of NAMINGS) expect(syntaxRefusals(kind, source), kind).toEqual([]);
     }

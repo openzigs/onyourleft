@@ -168,6 +168,55 @@ describe('a rotation is one write — #3935, ADR 0109 D-4', () => {
   });
 });
 
+describe('a reset cut short — #3950', () => {
+  // `reset` is several writes (#3950 F5): the keys cleared, the identity key
+  // written, then the classical and hybrid keys. Operating, "Instance keys",
+  // documents the recovery when a crash stops it part-way; this holds it.
+  async function cutShort(failing: 'putInstanceKey' | 'addEncryptionKey'): Promise<SqlStore> {
+    store = await openSqlStore(join(directory, 'instance.sqlite'));
+    const real = store;
+    const k = createInstanceKeys({
+      store: real,
+      secret: SECRET,
+      origin: ORIGIN,
+      now: () => clock.s,
+      xwing: true,
+    });
+    await k.maintain();
+    await k.rotate({ hybrid: true });
+    clock.s += 60;
+    const crashing = createInstanceKeys({
+      store: {
+        ...real,
+        [failing]: () => Promise.reject(new Error('the process died here')),
+      },
+      secret: SECRET,
+      origin: ORIGIN,
+      now: () => clock.s,
+      xwing: true,
+    });
+    await expect(crashing.reset()).rejects.toThrow('the process died here');
+    expect((await rows()).some((row) => row.role === 'hybrid')).toBe(false);
+    return real;
+  }
+
+  it.each(['putInstanceKey', 'addEncryptionKey'] as const)(
+    'stopped at %s, leaves no hybrid key, and init then rotate --hybrid gives one back, card and all',
+    async (failing) => {
+      await cutShort(failing);
+      clock.s += 60;
+      const operator = await keys();
+      await operator.maintain();
+      expect(await operator.holdsHybridKey()).toBe(false);
+      const rotated = await operator.rotate({ hybrid: true });
+      expect(rotated.hybridKeyId).toBeDefined();
+      const shown = await operator.show();
+      expect(shown.hybridKeys).toEqual([expect.objectContaining({ keyId: rotated.hybridKeyId })]);
+      expect(shown.card).toMatch(/-hybrid$/);
+    },
+  );
+});
+
 describe('once a hybrid key is held — #3913, ADR 0109 D-4, D-7', () => {
   it('every rotation of the rule makes a new one with the classical key, at the same serial', async () => {
     const k = await keys();

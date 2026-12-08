@@ -20,11 +20,18 @@ import {
   assertXWingKemVectors,
   XWING_DRAFT_VECTORS,
 } from '@onyourleft/domain/hpke-testing';
-import { fromHex } from '@onyourleft/domain';
+import { fromHex, setupXWingSender, XWingUnavailableError } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { webCryptoHpkePrimitives } from './hpke-web-crypto';
-import { loadOnce, webXWingEncapsulator, xwingKemTesting } from './hpke-xwing';
+import {
+  loadOnce,
+  webXWingEncapsulator,
+  xwingEncapsulatorOver,
+  xwingKemTesting,
+} from './hpke-xwing';
+import * as storeIndex from './index';
+import * as storeTesting from './testing/index';
 
 const port = webCryptoHpkePrimitives;
 
@@ -86,6 +93,33 @@ describe('the library’s lazy import — #3935', () => {
     expect([a, b]).toEqual(['the library', 'the library']);
     await expect(library()).resolves.toBe('the library');
     expect(load).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('what the package exports — #3950', () => {
+  it('exports the production encapsulator and never the deterministic test support, from either entry', () => {
+    expect(Object.keys(storeIndex)).toContain('webXWingEncapsulator');
+    for (const entry of [storeIndex, storeTesting]) {
+      expect(Object.keys(entry)).not.toContain('xwingKemTesting');
+      expect(Object.keys(entry)).not.toContain('xwingEncapsulatorOver');
+      expect(Object.values(entry)).not.toContain(xwingKemTesting);
+    }
+  });
+});
+
+describe('a library that does not load — #3950', () => {
+  it('is XWingUnavailableError, never a refused public key, through the HPKE sender too', async () => {
+    const unavailable = xwingEncapsulatorOver(() =>
+      Promise.reject(new TypeError('Failed to fetch dynamically imported module')),
+    );
+    const pk = fromHex(XWING_DRAFT_VECTORS[0]?.pk ?? '', 'pk');
+    await expect(unavailable.xwingEncapsulate(pk)).rejects.toBeInstanceOf(XWingUnavailableError);
+    const failed = await setupXWingSender(port, unavailable, pk, new Uint8Array(1)).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failed).toBeInstanceOf(XWingUnavailableError);
+    expect((failed as Error).message).not.toMatch(/refused/);
   });
 });
 

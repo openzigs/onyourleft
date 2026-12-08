@@ -41,14 +41,20 @@
  * {@link xwingKemTesting} — keygen from a seed, deterministic encapsulation
  * and decapsulation, which the published vectors need — lives in this file
  * because no other file may import the library, and `src/index.ts` does not
- * export it. **`eslint.config.js` §`HPKE_XWING_IMPORT_RESTRICTIONS` refuses an
- * import of this module from anything but `src/index.ts`, a test or test
- * support (`*-testing.ts`)** (#3935) — statically, re-exported or
- * dynamically — so deterministic encapsulation cannot reach production code
- * by an import; `apps/web/tools/package-src-imports.test.ts` holds the rule.
+ * export it (`hpke-xwing.test.ts` holds that, #3950). **`eslint.config.js`
+ * §`HPKE_XWING_IMPORT_RESTRICTIONS` refuses an import of this module from
+ * anything but `src/index.ts` or a test** (#3935) — statically, re-exported
+ * or dynamically — so deterministic encapsulation cannot reach production
+ * code by an import. Not from test support either (#3950): a `*-testing.ts`
+ * module is imported by harnesses and tools that are not tests, and could
+ * hand it on. `apps/web/tools/package-src-imports.test.ts` holds the rule.
  */
 
-import type { XWingEncapsulator, XWingKeyPair } from '@onyourleft/domain';
+import {
+  XWingUnavailableError,
+  type XWingEncapsulator,
+  type XWingKeyPair,
+} from '@onyourleft/domain';
 
 type XWing = (typeof import('@noble/post-quantum/hybrid.js'))['ml_kem768_x25519'];
 
@@ -74,18 +80,30 @@ const xwing: () => Promise<XWing> = loadOnce(() =>
 );
 
 /**
- * The device's X-Wing `Encaps`: a fresh encapsulation from the platform's
- * randomness every call (`crypto.getRandomValues`, through the library's
- * `randomBytes`). Throws for a public key the library refuses, a malformed
- * ML-KEM half included (FIPS 203 §7.2); the HPKE module checks that too.
+ * X-Wing `Encaps` over the library `load` gives: a fresh encapsulation from
+ * the platform's randomness every call (`crypto.getRandomValues`, through the
+ * library's `randomBytes`). Throws for a public key the library refuses, a
+ * malformed ML-KEM half included (FIPS 203 §7.2); the HPKE module checks that
+ * too. A `load` that fails is `XWingUnavailableError` (#3950), never a refused
+ * key.
  */
-export const webXWingEncapsulator: XWingEncapsulator = {
-  async xwingEncapsulate(publicKey) {
-    const kem = await xwing();
-    const { cipherText, sharedSecret } = kem.encapsulate(publicKey);
-    return { enc: cipherText, sharedSecret };
-  },
-};
+export function xwingEncapsulatorOver(load: () => Promise<XWing>): XWingEncapsulator {
+  return {
+    async xwingEncapsulate(publicKey) {
+      let kem: XWing;
+      try {
+        kem = await load();
+      } catch {
+        throw new XWingUnavailableError();
+      }
+      const { cipherText, sharedSecret } = kem.encapsulate(publicKey);
+      return { enc: cipherText, sharedSecret };
+    },
+  };
+}
+
+/** The device's X-Wing `Encaps`, over the library imported on first use. */
+export const webXWingEncapsulator: XWingEncapsulator = xwingEncapsulatorOver(xwing);
 
 /**
  * Test support: what the published vectors need and production never does.

@@ -343,9 +343,13 @@ const NOBLE_IMPORT_RESTRICTIONS = [
  * which the published vectors need and a production sender must never use —
  * beside the production `webXWingEncapsulator`, because no other file may
  * import the library. So only `packages/store/src/index.ts` (which re-exports
- * the production name alone), a test and test support may name the module:
- * imported, re-exported or dynamically imported. By `no-restricted-syntax`,
- * beside {@link NOBLE_IMPORT_RESTRICTIONS}, for the dynamic half.
+ * the production name alone) and a test may name the module: imported,
+ * re-exported or dynamically imported. By `no-restricted-syntax`, beside
+ * {@link NOBLE_IMPORT_RESTRICTIONS}, for the dynamic half.
+ *
+ * Not test support (#3950): a `*-testing.ts` module is imported by browser
+ * harnesses, tools and fixtures that are not tests, so one that named this
+ * module could hand `xwingKemTesting` on to them. Nothing imports a test.
  */
 const HPKE_XWING_SPECIFIER = '/(?:^|\\x2F)hpke-xwing(?:\\.ts|\\.js)?$/';
 const HPKE_XWING_IMPORT_RESTRICTIONS = [
@@ -358,7 +362,7 @@ const HPKE_XWING_IMPORT_RESTRICTIONS = [
 ].map((selector) => ({
   selector,
   message:
-    'hpke-xwing.ts exports deterministic X-Wing encapsulation for the vectors (xwingKemTesting). Only packages/store/src/index.ts, tests and *-testing.ts may import it; use webXWingEncapsulator from @onyourleft/store (#3935, ADR 0109 D-2).',
+    'hpke-xwing.ts exports deterministic X-Wing encapsulation for the vectors (xwingKemTesting). Only packages/store/src/index.ts and tests may import it, not test support (#3950); use webXWingEncapsulator from @onyourleft/store (#3935, ADR 0109 D-2).',
 }));
 
 const HPKE_TESTING_IMPORT_PATTERNS = [
@@ -414,8 +418,11 @@ const TEST_AND_TEST_SUPPORT_FILES = [
   '**/testing.ts',
 ];
 
-/** The files that may name `hpke-xwing.ts` (#3935): the package's index, tests and test support. */
-const HPKE_XWING_IMPORTERS = ['packages/store/src/index.ts', ...TEST_AND_TEST_SUPPORT_FILES];
+/**
+ * The files that may name `hpke-xwing.ts` (#3935): the package's index and
+ * tests. Not test support (#3950): see {@link HPKE_XWING_IMPORT_RESTRICTIONS}.
+ */
+const HPKE_XWING_IMPORTERS = ['packages/store/src/index.ts', '**/*.test.{ts,tsx}', '**/*.spec.ts'];
 
 /**
  * The instance's SQL driver and query builder, by name (#769). Only
@@ -714,8 +721,8 @@ export default tseslint.config(
       ],
     },
   },
-  // #3935: the X-Wing port file's importers — the store's index, tests and
-  // test support — keep the two halves above and lose its name alone. Before
+  // #3935: the X-Wing port file's importers — the store's index and tests
+  // (not test support, #3950) — keep the two halves above and lose its name alone. Before
   // `model.ts`'s block, so `model.test.ts` keeps that block's setting.
   // Probed: `import { xwingKemTesting } from '../hpke-xwing'` in
   // `packages/store/src/hpke-web-crypto.ts` is an error, in `hpke-xwing.test.ts` it is not.
