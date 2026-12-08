@@ -56,10 +56,25 @@ image="$1"
 
 # CVE003: what a project-written statement may say. The justifications are
 # OpenVEX v0.2.0's five; `fixed` is refused because Trivy honours it too.
+#
+# Every object's keys are allowlisted EXACTLY, at every level. jq reads a key
+# case-sensitively, but Trivy's JSON decoder matches one case-insensitively
+# and the later key wins, so a document whose `statements`, `products`,
+# `status` or `vulnerability.name` read well to jq could hand Trivy a later
+# `Statements`, `Products`, `Status` or `Name` -- or a `vulnerability.aliases`
+# -- that clears a package by name alone. A key that is not one of these,
+# letter for letter, refuses the document, so a case variant does too.
 PROJECT_VEX_RULE='
-  (.statements | type == "array" and length > 0)
+  (type == "object")
+  and (keys - ["@context", "@id", "author", "role", "timestamp", "last_updated",
+    "version", "tooling", "statements"] == [])
+  and (.statements | type == "array" and length > 0)
   and all(.statements[];
-    (.vulnerability.name | type == "string" and length > 0)
+    type == "object"
+    and (keys - ["vulnerability", "products", "status", "justification",
+      "impact_statement", "timestamp"] == [])
+    and (.vulnerability | type == "object" and keys == ["name"])
+    and (.vulnerability.name | type == "string" and length > 0)
     and .status == "not_affected"
     and (.justification | IN("component_not_present", "vulnerable_code_not_present",
       "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary",

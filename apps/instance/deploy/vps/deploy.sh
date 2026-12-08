@@ -521,7 +521,7 @@ check_out() {
 # --- 4. build and scan --------------------------------------------------------
 
 build_and_scan() {
-  local commit="$1" image="$2" base document vex=()
+  local commit="$1" image="$2" base document scan vex=()
   WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
   # The final stage's base, as scan-instance-image.yml reads it.
   base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
@@ -540,9 +540,15 @@ build_and_scan() {
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
   # #3934: and the project's own VEX document, as scan-instance-image.yml passes it.
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
-    --project-vex "${ROOT}/apps/instance/deploy/instance.vex.json" "${image}" > /dev/null 2>&1 9>&- ||
+  # Its output is kept only to tell a refused VEX document from a CVE; none of
+  # it is printed.
+  if ! scan="$(bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
+    --project-vex "${ROOT}/apps/instance/deploy/instance.vex.json" "${image}" 2>&1 9>&-)"; then
+    case "${scan}" in
+      *'scan-image-cves: CVE003 '*) stop 'CVE scan -- the project VEX document was refused (CVE003): not started' ;;
+    esac
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
+  fi
   pass 'CVE scan -- no critical or high CVE with a fix'
 }
 

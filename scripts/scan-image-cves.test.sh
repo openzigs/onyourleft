@@ -183,6 +183,24 @@ cve003 'a statement with no vulnerability fails' '{"vulnerability":{}}'
 cve003 'a document with no statements fails' '' '{"statements":[]}'
 cve003 'a document that is not JSON fails' '' 'not json'
 
+# Trivy matches a key case-insensitively and takes the later one; jq does not.
+# So each of these reads as compliant to a case-sensitive check, while Trivy
+# would clear the package by name alone (#3934): every key is allowlisted.
+cve003 'a later Products that names no version fails' \
+  '{"Products":[{"@id":"pkg:deb/debian/libexample"}]}'
+cve003 'a later Status fails' '{"Status":"fixed"}'
+cve003 'a vulnerability with a later Name fails' '{"vulnerability":{"name":"CVE-0000-1","Name":"CVE-0000-2"}}'
+cve003 'a vulnerability with aliases fails' '{"vulnerability":{"name":"CVE-0000-1","aliases":["CVE-0000-2"]}}'
+cve003 'a top-level Statements fails' '' '{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "statements": [{"vulnerability":{"name":"CVE-0000-1"},
+    "products":[{"@id":"pkg:deb/debian/libexample@1.2.3-1"}],"status":"not_affected",
+    "justification":"vulnerable_code_not_in_execute_path","impact_statement":"Not loaded."}],
+  "Statements": [{"vulnerability":{"name":"CVE-0000-1"},
+    "products":[{"@id":"pkg:deb/debian/libexample"}],"status":"not_affected",
+    "justification":"vulnerable_code_not_in_execute_path","impact_statement":"Not loaded."}]
+}'
+
 # The document the instance's scan and deploy pass (#3934) meets the rule.
 new_fixture
 run_scan --project-vex "${SCRIPT_DIR}/../apps/instance/deploy/instance.vex.json" img:t

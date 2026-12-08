@@ -14,7 +14,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "#3934. The instance image's only executable is node 26.14.0, which is built with its own bundled OpenSSL (process.config.variables.node_shared_openssl is false) and neither links nor loads the system libssl.so.3 or libcrypto.so.3. Nothing else in the image executes them: it has no shell and no package manager, and the instance loads no native addon. The advisory is in OpenSSL's QUIC implementation, and the instance neither serves nor makes a QUIC or HTTP/3 connection; node:quic does not load without --experimental-quic, which the image's command does not pass. Pinned to this package version, so a base image that carries any other version is judged again."
+      "impact_statement": "#3934. The instance image's only executable is node 26.14.0, which is built with its own bundled OpenSSL (process.config.variables.node_shared_openssl is false) and neither links nor loads the system libssl.so.3 or libcrypto.so.3: no ELF file in the image references libssl.so.3. Nothing else in the image executes them: it has no shell and no package manager, and the instance loads no native addon. The advisory is in OpenSSL's QUIC implementation, and the instance neither serves nor makes a QUIC or HTTP/3 connection; node:quic is not compiled into this node build at all, so requiring it throws even with --experimental-quic. Pinned to this package version, so a base image that carries any other version is judged again."
     },
     {
       "vulnerability": { "name": "CVE-2026-124709" },
@@ -24,7 +24,7 @@
       ],
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
-      "impact_statement": "#3934. The instance image's only executable is node 26.14.0, which is built with its own bundled OpenSSL (process.config.variables.node_shared_openssl is false) and neither links nor loads the system libssl.so.3 or libcrypto.so.3. Nothing else in the image executes them: it has no shell and no package manager, and the instance loads no native addon. The advisory is in OpenSSL's QUIC server stream handling, and the instance neither serves nor makes a QUIC or HTTP/3 connection; node:quic does not load without --experimental-quic, which the image's command does not pass. Pinned to this package version, so a base image that carries any other version is judged again."
+      "impact_statement": "#3934. The instance image's only executable is node 26.14.0, which is built with its own bundled OpenSSL (process.config.variables.node_shared_openssl is false) and neither links nor loads the system libssl.so.3 or libcrypto.so.3: no ELF file in the image references libssl.so.3. Nothing else in the image executes them: it has no shell and no package manager, and the instance loads no native addon. The advisory is in OpenSSL's QUIC server stream handling, and the instance neither serves nor makes a QUIC or HTTP/3 connection; node:quic is not compiled into this node build at all, so requiring it throws even with --experimental-quic. Pinned to this package version, so a base image that carries any other version is judged again."
     }
   ]
 }
