@@ -1204,6 +1204,35 @@ printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
 printf 'c1\nc3\nc4\n' | put docker-ps-stack
 run_inside
 expect "inside: mail links with no instance running"
+# A second instance container, as `docker compose run instance ...` makes
+# (#3942): the line is red when EITHER has the setting on, whichever is read
+# first, and green when neither has.
+for case in 'c2|c5|c2|the first' 'c2|c5|c5|the second' 'c5|c2|c2|the second' 'c2|c5||neither'; do
+  IFS='|' read -r first second on which <<< "${case}"
+  new_inside
+  printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c5.info
+  printf 'PATH=/usr/local/bin\n' | put container-c5.env
+  printf 'c1\n%s\n%s\nc3\nc4\n' "${first}" "${second}" | put docker-ps-stack
+  for id in "${first}" "${second}"; do
+    value=false
+    [ "${id}" = "${on}" ] && value=true
+    printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=%s\n' "${value}" >> "${F}/container-${id}.env"
+  done
+  run_inside
+  if [ -n "${on}" ]; then
+    expect "inside: mail links on in ${which} of two instance containers (${first} listed first)" "${MAIL_LINKS_NAME}"
+  else
+    expect "inside: mail links on in ${which} of two instance containers"
+  fi
+done
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
+run_inside
+if grep -qF -- 'compose.yaml never passes it' <<< "${out}" && ! grep -qF 'in .env' <<< "${out}"; then
+  ok "inside: mail links FAIL says where the setting came from, and not .env"
+else
+  bad "inside: mail links FAIL says where the setting came from, and not .env"
+fi
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # Alerting (#3732): each line has fixtures that turn it, and only it, red.

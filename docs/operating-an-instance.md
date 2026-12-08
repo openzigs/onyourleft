@@ -1569,6 +1569,11 @@ against a database that is **behind** its build and not being migrated, the inst
 start and names this command**. Against one that is **ahead** (a newer build migrated it), it
 refuses too: run the newer build, or restore a snapshot taken before it.
 
+A `migrate` is **all or nothing** (#3942): every migration it applies, and the record of each, is one
+transaction. If one fails, the database is left exactly as `migrate` found it, with nothing
+half-applied and nothing recorded, so once the cause is fixed the same command runs again from the
+start.
+
 On the home machine, `bash deploy.sh` in a release's folder (or
 `bash apps/instance/deploy/home/deploy.sh` in a checkout) does all of it: pulls the release's image by
 its digest (#2786), or builds the checkout, snapshots the data, starts the new build (Compose runs `migrate` first), waits for

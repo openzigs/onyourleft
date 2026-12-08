@@ -453,17 +453,23 @@ never in the repository, an issue or a pull request.
 6. **Read the first real mail.** Ask for a recovery code to an address of your own, and read the mail
    as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
    DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Record `PASS` or `FAIL` for each.
-7. **Usernames.** Once a real mail has come through, set `OYL_INSTANCE_USERNAMES=required` in `.env`
-   and apply it as step 5 does: the hosted sign-up asks every new rider for a username, an address,
-   18+ and the health-data consent, and this box registers by invitation only, so no stranger can ask
-   whether a name is taken ([Operating, "Usernames"](../operating-an-instance.md#email-recovery)). The
-   instance refuses to start with `required` and no mail.
+7. **Usernames, before the first rider is invited.** Once a real mail has come through, set
+   `OYL_INSTANCE_USERNAMES=required` in `.env` and apply it as step 5 does: the hosted sign-up asks
+   every new rider for a username, an address, 18+ and the health-data consent, and this box registers
+   by invitation only, so no stranger can ask whether a name is taken
+   ([Operating, "Usernames"](../operating-an-instance.md#email-recovery)). The instance refuses to
+   start with `required` and no mail. ⚠️ **Do it before you send any rider an invitation**
+   ([#3942](https://github.com/openzigs/onyourleft/issues/3942)): a rider who registers while it is
+   unset gives no health-data consent and has no consent date, and nothing yet holds their sync back
+   for one ([#3910](https://github.com/openzigs/onyourleft/issues/3910)). Section 8.5's two drill
+   athletes are not riders and sign up with no username, which `required` refuses: enroll them first.
 8. **Mail links stay off until the App Link is verified**
    ([#3909](https://github.com/openzigs/onyourleft/issues/3909), [#3918](https://github.com/openzigs/onyourleft/issues/3918)).
    Leave `OYL_INSTANCE_TLS_ENDS_ON_BOX` unset on this box until #3909 lands. With it on, a mail says
    "open this link, which opens the app with the code", and until the link is verified as an Android
    App Link that is not true (ADR 0105 D-2.3's condition). `compose.yaml` does not pass the setting to
-   the instance, and `check.sh --inside` fails if the running instance has it on.
+   the instance, and `check.sh --inside` fails if any instance container has it on, a one-off
+   `docker compose run instance` among them.
 9. **The processing agreement.** Accept the provider's data processing agreement, and record the fact
    and the date for the privacy policy ([#3515](https://github.com/openzigs/onyourleft/issues/3515)),
    never its text.
