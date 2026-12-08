@@ -10,7 +10,7 @@
 
 import { webcrypto } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -72,7 +72,7 @@ import { createRecentProblems } from '../log.ts';
 import { createOperate, type OperateRoomSources } from '../operate/operate.ts';
 import { diskSpace, keysState, tunnelReadiness, type StatusSources } from '../operate/status.ts';
 import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
-import { sealFor } from '../sealed/sealed-testing.ts';
+import { currentHybridKey, sealFor } from '../sealed/sealed-testing.ts';
 import { matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
 import {
@@ -259,6 +259,40 @@ export interface IdentityInstance {
   close(): Promise<void>;
 }
 
+/** The one {@link migratedDatabase} of this test process. */
+let migrated: Promise<Uint8Array> | undefined;
+
+/**
+ * The bytes of a database file migrated to the latest schema ONCE per test
+ * process, which each world's file starts as (#3943). A world used to run
+ * every migration on an empty file, each its own committed transaction, and a
+ * suite that starts a world per case spent more of its time on that than on
+ * the case. The copy is the same schema: the world's own `openSqlStore` still
+ * runs the migrator over it, finds nothing left to apply, and would apply
+ * anything that were. The migrations themselves are `migrations.test.ts`'s,
+ * from an empty file.
+ *
+ * Held in memory, and its file removed at once: a test process is ended
+ * without running its `exit` listeners, so a file kept for the next world
+ * would be left in the temporary directory by every one.
+ */
+export function migratedDatabase(): Promise<Uint8Array> {
+  migrated ??= (async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-migrated-'));
+    try {
+      const path = join(directory, 'migrated.sqlite');
+      await (await openSqlStore(path)).close();
+      // The last connection's close checkpoints the write-ahead log into the
+      // file and removes it; the file alone would miss what the log held.
+      if (existsSync(`${path}-wal`)) throw new Error('the migrated database kept its log');
+      return new Uint8Array(await readFile(path));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  })();
+  return migrated;
+}
+
 export async function startIdentityInstance(
   options: Partial<Omit<IdentityOptions, 'store' | 'origin' | 'now' | 'emailRecovery'>> & {
     /**
@@ -281,6 +315,12 @@ export async function startIdentityInstance(
     roomRoutesSeenBy?: (routes: BlobStore) => BlobStore;
     /** The largest request body, in bytes. 16 KiB unless a test needs files. */
     bodyLimitBytes?: number;
+    /**
+     * Run every migration on this world's own empty file, at the wall clock
+     * of its start, rather than copy {@link migratedDatabase} (#3943): for a
+     * test of what migrating writes into the file, the ledger's stamps.
+     */
+    migrateHere?: boolean;
     /** What `/ready`, `/metrics` and a room's start answer (#780). */
     probes?: InstanceProbes;
     /**
@@ -302,6 +342,8 @@ export async function startIdentityInstance(
     roomCode?: () => string;
     /** `/v1/sealed`'s HPKE port: the instance's own unless a test counts its calls (#1191). */
     sealedPrimitives?: Sealed['primitives'];
+    /** `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913): off unless a test turns it on. */
+    refuseClassical?: boolean;
     /** The route table: the production one unless a test adds a route of its own (#1191). */
     routes?: readonly Route[];
     /**
@@ -403,11 +445,11 @@ export async function startIdentityInstance(
 ): Promise<IdentityInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-identity-'));
   const path = join(directory, 'instance.sqlite');
-  const store = await openSqlStore(path);
   const mail: { address: string; token: string; subject: string; text: string }[] = [];
   const confirmations: { address: string; token: string; subject: string; text: string }[] = [];
   const notices: { address: string; subject: string; text: string }[] = [];
   const {
+    migrateHere,
     emailRecovery,
     storeSeenBy,
     probes,
@@ -421,6 +463,7 @@ export async function startIdentityInstance(
     roomLimits,
     roomCode,
     sealedPrimitives,
+    refuseClassical,
     routes,
     keyless,
     startsAt,
@@ -438,6 +481,8 @@ export async function startIdentityInstance(
     admin: adminOptions,
     ...rest
   } = options;
+  if (migrateHere !== true) await writeFile(path, await migratedDatabase());
+  const store = await openSqlStore(path);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
@@ -548,6 +593,8 @@ export async function startIdentityInstance(
       secret: keyless === true ? undefined : secretBytes(7),
       origin,
       now: () => Math.floor(clock.ms / 1000),
+      // #3913: the test runtime is Node 26, which has MLKEM768-X25519.
+      xwing: true,
     });
     if (keyless !== true) await keys.maintain();
     return keys;
@@ -573,6 +620,7 @@ export async function startIdentityInstance(
     store,
     now: () => clock.ms,
     ...(sealedPrimitives === undefined ? {} : { primitives: sealedPrimitives }),
+    ...(refuseClassical === true ? { refuseClassical } : {}),
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
@@ -708,6 +756,7 @@ export async function startIdentityInstance(
                     secret: keyless === true ? undefined : secretBytes(7),
                     origin: keyOrigin.value ?? TEST_ORIGIN,
                     now: () => Math.floor(clock.ms / 1000),
+                    xwing: true,
                   }),
               },
               ...(operateRooms === undefined ? {} : { rooms: { ...operateRooms, rooms, nameFor } }),
@@ -799,6 +848,11 @@ export async function startIdentityInstance(
       ...(raw === undefined ? {} : { body: raw }),
       ...(callOptions.token === undefined ? {} : { token: callOptions.token }),
       signer: signer?.signingKey ?? null,
+      // #3913: a world that refuses `v: 1` seals its own calls to the hybrid
+      // key — once it holds one; before, it serves `v: 1` (#3935).
+      ...(refuseClassical === true && (await world.instanceKeys.holdsHybridKey())
+        ? { instanceKey: await currentHybridKey(world) }
+        : {}),
     });
     const headers: Record<string, string> = {
       ...callOptions.headers,

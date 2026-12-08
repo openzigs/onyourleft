@@ -12,6 +12,7 @@ import { NO_READING } from '../game/hud/fields';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { durationText } from '../workouts/library';
 
+import { ON_A_FLAT_ROAD } from './erg-switch-text';
 import { nowNext, stepSentence, type StepView } from './now-next';
 import { protocolSentence } from './test-protocol-text';
 
@@ -35,7 +36,9 @@ import { protocolSentence } from './test-protocol-text';
  *
  * "Now: …", the cadence cue, "Holding … W." and its two other forms, and the
  * status line "Riding — 14 min of 30 min" moved into the card from
- * `ride/WorkoutPanel.tsx` §`riding` without a word changed: the readings are
+ * `ride/WorkoutPanel.tsx` §`riding` without a word changed (#3658), and
+ * #3619 has since given the holding sentence a fourth form, `ON_A_FLAT_ROAD`,
+ * for a free stretch ridden as a flat road: the readings are
  * a larger copy, and the sentence is the statement of what the machine
  * holds (trainer-control text). The status line is last and muted: the
  * graph's caption carries the clock too.
@@ -87,7 +90,9 @@ function raisedText(workout: RideWorkoutSnapshot): string {
 
 /**
  * What the trainer holds, in one sentence — moved here from `WorkoutPanel`
- * unchanged.
+ * unchanged (#3658), then given its `ON_A_FLAT_ROAD` form by #3619: on the
+ * flat road of a free stretch the trainer holds no target, so there are no
+ * watts to name.
  *
  * ⚠️ #605's review: `holdingWatts` is the writer's last ACKNOWLEDGED write,
  * and it outlives a lost link — the workout does too (`controller.ts`
@@ -97,11 +102,13 @@ function raisedText(workout: RideWorkoutSnapshot): string {
  * is the statement about the machine.
  */
 function holdingSentence(workout: RideWorkoutSnapshot, hasControl: boolean): string {
-  return workout.holdingWatts === undefined
-    ? 'The trainer has not confirmed a target yet.'
-    : hasControl
-      ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
-      : `The trainer was last set to ${String(workout.holdingWatts)} W.`;
+  return workout.flatRoad === true
+    ? ON_A_FLAT_ROAD
+    : workout.holdingWatts === undefined
+      ? 'The trainer has not confirmed a target yet.'
+      : hasControl
+        ? `Holding ${String(workout.holdingWatts)} W.${raisedText(workout)}`
+        : `The trainer was last set to ${String(workout.holdingWatts)} W.`;
 }
 
 /**

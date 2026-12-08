@@ -51,14 +51,18 @@ export const TIME_CHOICES: readonly (readonly [TimeToday, string])[] = [
 
 export const SUGGESTION_HEADING = 'Our suggestion';
 
-/** A test's name and length, as its heading says them. */
-export const TEST_TITLES: Readonly<Record<ThresholdTestKind, string>> = {
-  ramp: 'Ramp test · about 30 minutes',
-  'twenty-minute': '20-minute test · about an hour',
-};
+/**
+ * A test's name and length, as its heading says them. `minutes` is
+ * `before-you-start.ts` §`aboutMinutes`, from the template's own seconds,
+ * the same number the *Before you start* step's Time says (owner's ruling on
+ * #3797, 2026-12-06: the two had drifted apart).
+ */
+export function testTitle(test: ThresholdTestKind, minutes: number): string {
+  return `${TEST_NAMES[test]} · about ${String(minutes)} minutes`;
+}
 
-export function otherTitle(test: ThresholdTestKind): string {
-  return `Or: ${TEST_TITLES[test]}`;
+export function otherTitle(test: ThresholdTestKind, minutes: number): string {
+  return `Or: ${testTitle(test, minutes)}`;
 }
 
 export const RAMP_REASONS: readonly string[] = [
@@ -87,13 +91,13 @@ export const TWENTY_MINUTE_NOT_OFFERED_NOTE =
   'The 20-minute test needs the trainer to hold no target during the effort. This app cannot ' +
   'do that yet, so it is not offered.';
 
-/**
- * The suggestion's one primary. ⚠️ Until #3684 adds the *Before you start*
- * step it goes straight to the Ride screen, so it says that, not "Next".
- */
-export const GO_TO_RIDE = 'Go to the Ride screen';
+/** The suggestion's one primary: to the *Before you start* step for the suggested test (#3684). */
+export const NEXT_BEFORE_YOU_START = 'Next: before you start';
+/** The other test's secondary: to the *Before you start* step for it. */
 export const CHOOSE_OTHER = 'Choose this test instead';
-/** Said once under the primary: the Ride screen is where the trainer is paired and the ride starts. */
+/** The *Before you start* step's one primary: a link to the Ride screen's address for the test. */
+export const GO_TO_RIDE = 'Go to the Ride screen';
+/** Said once under that primary: the Ride screen is where the trainer is paired and the ride starts. */
 export const ON_THE_RIDE_SCREEN =
   'On the Ride screen, pair your trainer if it is not paired, then press Ride.';
 
@@ -106,9 +110,131 @@ export function setFromHistoryText(power: Watts): string {
 export const KNOW_HEADING = 'I know my number';
 export const KNOW_LINK = 'Set it on the Analysis screen';
 
-/** The Workouts screen's line over its built-ins, and the link in it. */
-export const FIND_IT_BEFORE = 'Don’t know your threshold?';
-export const FIND_IT_LINK = 'Find it.';
+/**
+ * Beside the Workouts screen's built-in list caption, for a rider with no
+ * threshold, and the link in it: one short line (owner ruling 2026-12-05 on
+ * #3721), so the list's first workout is not pushed down.
+ */
+export const FIND_IT_BEFORE = 'No threshold?';
+export const FIND_IT_LINK = 'Find it';
+
+/**
+ * In the same place, for a rider WITH a threshold while the list is filtered
+ * to tests: their way back in to choose a test (owner ruling 2026-12-05 on
+ * #3721). Draft wording for the owner.
+ */
+export const RETEST_LINK = 'Retest your threshold';
 
 /** The Ride screen's workout panel, under its no-threshold sentence. */
 export const FIND_YOURS_BEFORE = 'Don’t know it?';
+
+// ── Before you start — #3684 ────────────────────────────────────────────────
+// ⚠️ DRAFT wording, for the owner's approval on the pull request, except the
+// caution and the stop line, which are the owner's (#3676, 2026-12-03). The
+// step's times are `before-you-start.ts`'s, from the templates' own seconds.
+
+/** A test's name, as the step's heading says it. */
+export const TEST_NAMES: Readonly<Record<ThresholdTestKind, string>> = {
+  ramp: 'Ramp test',
+  'twenty-minute': '20-minute test',
+};
+
+export function beforeYouStartHeading(test: ThresholdTestKind): string {
+  return `Before you start: ${TEST_NAMES[test]}`;
+}
+
+/** The definition list's three terms, in order. */
+export const TIME_TERM = 'Time';
+export const FEELS_TERM = 'How it feels';
+export const TRAINER_TERM = 'The trainer';
+
+/** How each test feels. */
+export const FEELS: Readonly<Record<ThresholdTestKind, string>> = {
+  ramp:
+    'Easy for the first several minutes, hard by the end, and very hard for the last two. ' +
+    'That is the test working.',
+  'twenty-minute':
+    'Hard from the start, and it does not get easier. Pick an effort you could hold for all ' +
+    'twenty minutes, not the first five.',
+};
+
+/**
+ * What the trainer does during each test: about the test, not the device, so
+ * the step reads no pairing state. The 20-minute test's is true only once
+ * #3686 makes its effort a free ride, which is why the step is drawn for that
+ * test only when it is offered (`recommend.ts` §`Context`).
+ */
+export const TRAINER: Readonly<Record<ThresholdTestKind, string>> = {
+  ramp:
+    'It sets the resistance for you during the warm-up and the steps. It is released the ' +
+    'moment you stop.',
+  'twenty-minute':
+    'It sets the resistance during the warm-up. During the 20 minutes it holds no target: you ' +
+    'change gear to set the effort.',
+};
+
+export const READY_HEADING = 'Are you ready?';
+/** A list, not checkboxes: nothing is gated on it. */
+export const READY_LIST: readonly string[] = [
+  'You are rested: no hard ride yesterday.',
+  'You have eaten in the last few hours and have a drink within reach.',
+  'A fan is on, and the room is cool.',
+  'Your bike and trainer are set up the way they usually are.',
+];
+
+export const CALIBRATION_HEADING = 'Calibration';
+/** Until #3690 changes it. Names no trainer maker and no maker's app. */
+export const CALIBRATION =
+  "This app does not run your trainer's calibration. If your trainer has one in its maker's " +
+  'app, run it after ten minutes of riding, then come back.';
+
+/**
+ * The owner's ruling on #3797, 2026-12-06: "Where the test starts", so the
+ * watts under it are not read as the rider's threshold before the test.
+ */
+export const STARTING_POINT_HEADING = 'Where the test starts';
+
+/** Where a starting point came from, in words (`startingPoint`'s `from`). */
+export const STARTING_POINT_FROM: Readonly<
+  Record<'typed' | 'history' | 'mass' | 'answer', string>
+> = {
+  typed: 'the number you typed',
+  history: 'from your rides',
+  mass: 'from your answers and your weight',
+  answer: 'from your answers',
+};
+
+/** The starting point, where it came from, what it sizes, and that it is not saved. */
+export function startingPointText(
+  power: Watts,
+  from: keyof typeof STARTING_POINT_FROM,
+  test: ThresholdTestKind = 'ramp',
+): string {
+  const sizes = test === 'ramp' ? 'the warm-up and the steps' : 'the warm-up and the openers';
+  return (
+    `${String(power)} W, ${STARTING_POINT_FROM[from]}. It sizes ${sizes}. It is not saved as ` +
+    'your threshold.'
+  );
+}
+
+/** What the Advanced row holds: lower case, no full stop (`design/AdvancedOptions.tsx`). */
+export const CHANGE_STARTING_POINT = 'change the starting point';
+export const STARTING_POINT_LABEL = 'Starting point (W)';
+export const LOWER_IS_SAFER =
+  'Lower is safer: a low starting point only makes the test a little longer.';
+
+export const CAUTION_HEADING = 'Before a hard effort';
+/** The caution, word for word as the owner approved it on #3676 (question 1), 2026-12-03. */
+export const CAUTION =
+  'A threshold test is as hard as you can ride. If you are not sure that riding that hard is ' +
+  'right for you, ask a doctor before you try it.';
+/**
+ * When to stop, word for word as the owner approved it on #3676 (question 2),
+ * 2026-12-03: on this step only, never during the ride and on no other screen.
+ */
+export const STOP_LINE =
+  'Stop at once if you feel pain in your chest, feel faint or dizzy, or feel unwell in any way ' +
+  'that is not ordinary hard breathing. Stopping is always fine: no estimate is made and ' +
+  'nothing is lost.';
+
+export const BACK_TO_QUESTIONS = 'Back to the questions';

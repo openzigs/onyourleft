@@ -1462,7 +1462,9 @@ check_no_deployment_values
 #   * in a compose file, the instance image itself, `${OYL_INSTANCE_IMAGE}` or
 #     `${OYL_INSTANCE_IMAGE:?message}` (a `:-` default would run an unpinned image),
 #     which is built from apps/instance/Dockerfile and so held to this rule
-#     there;
+#     there; and the same two forms of `${OYL_RESTIC_IMAGE}`, the restic image
+#     built from deploy/vps/restic/Dockerfile (#3731), whose FROM lines this
+#     rule reads as it reads every Dockerfile under deploy/vps/;
 #   * an image whose repository is named in IMAGE_EXCEPTIONS, with the issue
 #     that approved it and the reason -- still pinned by digest.
 #
@@ -1893,7 +1895,7 @@ _rel005_compose() {
         report REL005 "${relative}:${number}: image: ${value} is an alias, whose anchor REL005 may not read; write the image (#3729)"
         continue ;;
     esac
-    if [[ "${value}" =~ ^\$\{OYL_INSTANCE_IMAGE(:\?[^}]*)?\}$ ]]; then
+    if [[ "${value}" =~ ^\$\{OYL_(INSTANCE|RESTIC)_IMAGE(:\?[^}]*)?\}$ ]]; then
       continue
     fi
     _rel005_image "${relative}" "${number}" "${value}" 'image:'
@@ -1940,8 +1942,9 @@ check_hardened_images() {
         _rel005_dockerfile "${file}" ;;
       *.yaml | *.yml) _rel005_compose "${file}" ;;
       # The types that hold no image REL005 must read: scripts, Caddy's
-      # config, the .env template, prose (#3729).
-      *.sh | Caddyfile | *.env.example | *.md | *.txt) ;;
+      # config, the .env template, prose (#3729), and Grafana Alloy's config
+      # (#3732), whose language has no component that runs a container.
+      *.sh | Caddyfile | *.env.example | *.md | *.txt | *.alloy) ;;
       *)
         # Fail closed (#3779's review, F4): a type REL005 does not read may
         # name an image it never sees -- a compose.json, a Kubernetes or

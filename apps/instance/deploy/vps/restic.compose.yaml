@@ -1,0 +1,86 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The off-box backup (#3731, epic #3507): restic, copying the `backup`
+# service's local snapshots, encrypted, to Backblaze B2 over its S3 API.
+#
+# A FILE OF ITS OWN, and a project of its own, so that nothing in compose.yaml
+# depends on it: deploy.sh never reads it, and a box whose restic image is not
+# built yet deploys as before. Nothing here runs all the time. restic.sh runs
+# one command at a time (`docker compose run --rm restic ...`), from the host's
+# systemd timers: the image has no shell, so there is no loop inside it.
+#
+# A HOST-NEUTRAL TEMPLATE, as compose.yaml is: the image restic.sh built and
+# the snapshot folder come from `.env` beside this file, and every value that
+# belongs to the real deployment (the repository, the bucket in it, the keys,
+# the ping URLs) is a FILE in `secrets-restic/` beside this file, which git
+# ignores and REL003 refuses. The environment below names where each file is,
+# never what is in it.
+#
+# WHAT IS NOT MOUNTED HERE, on purpose (apps/instance/src/vps-compose.test.ts
+# holds it): the instance's `secrets/` folder, so its secret key never reaches
+# restic or a snapshot. The restic password reaches this service only, never
+# `backup`, and it lives outside OYL_BACKUP_DIR, so no snapshot holds it.
+# Neither does a room's route: the local snapshot copies the synced files'
+# store, `blobs/objects`, and not `blobs/rooms` (commands.test.ts proves it).
+
+name: onyourleft-restic
+
+services:
+  restic:
+    # Built on the box by `restic.sh build` from deploy/vps/restic/Dockerfile,
+    # at the commit deploy.sh verified, which writes this into `.env`. No
+    # default: an unset value stops compose rather than running something else.
+    image: ${OYL_RESTIC_IMAGE:?set OYL_RESTIC_IMAGE in .env; restic.sh build sets it}
+    restart: 'no'
+    environment:
+      # Where each credential is: a path, read by restic, never the value.
+      RESTIC_REPOSITORY_FILE: /run/secrets/restic/repository
+      RESTIC_PASSWORD_FILE: /run/secrets/restic/restic-password
+      # The B2 key, in the AWS shared-credentials format restic's S3 backend reads.
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/restic/b2-credentials
+      RESTIC_CACHE_DIR: /cache
+      # The packs waiting for upload, on disk in the /tmp volume below, not
+      # in memory (owner decision of 2026-12-06).
+      TMPDIR: /tmp
+      # Below mem_limit, so Go collects before the kernel kills. Measured on
+      # a 1.1 GB snapshot and a 1.4 GB repository (#3731's PR): backup,
+      # forget --prune and check all peak under 384 MiB with it.
+      GOMEMLIMIT: 288MiB
+    # Hardened as every service in compose.yaml: no capability, no privilege
+    # gained, a read-only root. restic writes its cache volume and, for the
+    # packs it is uploading, the /tmp volume.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    # Runs for minutes, eight times a day (backup, then forget), beside every
+    # service compose.yaml runs all the time on the 4 GB box (#3516): instance,
+    # backup, caddy and alloy, whose ceilings hold 3 328 MiB, so with this one
+    # 3 712 MiB, and the host keeps 384 MiB even if every ceiling were reached
+    # at once. vps-compose.test.ts sums whatever compose.yaml runs, so a
+    # service added there that breaks the 384 MiB fails it.
+    mem_limit: 384m
+    pids_limit: 128
+    volumes:
+      # The local snapshots, READ-ONLY: restic copies them and changes nothing.
+      - ${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to the folder the backup service writes its snapshots into}:/backups:ro
+      # restic's own credentials, uid 1000, files 0600, read-only.
+      - ./secrets-restic:/run/secrets/restic:ro
+      - cache:/cache
+      # The packs waiting for upload (TMPDIR): an ANONYMOUS volume, on disk
+      # and so outside the memory ceiling. `docker compose run --rm` removes
+      # it with the container after every run, and restic.sh removes any a
+      # killed run left behind, so it holds one run's packs at most (two
+      # uploads at a time, -o s3.connections=2) and never grows. It has no
+      # size setting because Docker's local driver can size a volume only by
+      # making it a tmpfs, which would count against mem_limit again: the
+      # bound is restic's own (the packs in flight, each up to 16 MiB), and
+      # the run that made them removes them. It is in no backup set:
+      # OYL_BACKUP_DIR is the only folder restic copies.
+      - /tmp
+
+volumes:
+  # restic's index and tree cache, so a backup does not read the whole
+  # repository back from B2 each time. Holds no secret: it is encrypted as the
+  # repository is.
+  cache:

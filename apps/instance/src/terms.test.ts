@@ -60,6 +60,7 @@ describe('the terms page (#909)', () => {
     expect(await (await fetch(`${withTerms}/instance`)).json()).toEqual({
       name: 'Club',
       termsVersion: '2026-11-01',
+      usernames: 'off',
     });
     expect(await (await fetch(`${withTerms}/legal`)).text()).toContain(
       '<a href="/terms">Terms of service</a>',
@@ -69,6 +70,7 @@ describe('the terms page (#909)', () => {
     expect(await (await fetch(`${without}/instance`)).json()).toEqual({
       name: 'Club',
       termsVersion: null,
+      usernames: 'off',
     });
     expect(await (await fetch(`${without}/legal`)).text()).toContain(
       'This instance has published no terms of service.',

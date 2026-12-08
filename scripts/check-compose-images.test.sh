@@ -56,6 +56,15 @@ new_tree
 override "services:\n  extra:\n    image: ${PIN}\n"
 expect "another service on a pinned mirror image is clean" clean env
 
+# #3731: restic's own build is allowed in the service named restic, and only there.
+new_tree
+override "services:\n  evil:\n    image: \${OYL_RESTIC_IMAGE}\n"
+expect "the restic image's placeholder on another service fails" "service evil: image oyl-compose-check.invalid/restic:placeholder is not" env
+
+new_tree
+override "services:\n  restic:\n    image: ${NGINX}\n"
+expect "the restic service on an image that is not its own build fails" "service restic: image ${NGINX} is not" env
+
 new_tree
 override "services:\n  evil:\n    image: ${NGINX}\n"
 expect "an unpinned Docker Hub image fails" "service evil: image ${NGINX} is not a Docker Hardened Image"

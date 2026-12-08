@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# The trust anchor for the hosted deploy (#3730): the FINGERPRINT of the
+# owner's OpenPGP release-signing key, the only key whose signed tag deploy.sh
+# builds. `git verify-tag` checks the signature with the PUBLIC key in the
+# box's keyring, and deploy.sh then requires the key that made it to be this
+# one, whatever else the keyring holds.
+#
+# One line: the primary key's full fingerprint, 40 hex digits (64 for a v5 or
+# v6 key), spaces allowed. Never a key ID, never the key itself, and never the
+# private key anywhere near the repository or the box. The fingerprint is the
+# one key-shaped value the hosted rules allow in the repository (REL004).
+#
+# Changing this line changes who can deploy. It is the owner's change alone,
+# made in a pull request and reviewed as one; the box reads it from the tag it
+# last verified, so a new fingerprint takes effect only after a tag signed by
+# the OLD key has brought it.
+#
+# Until the owner commits it, the line below is a placeholder, and deploy.sh
+# refuses every tag (FAIL trust anchor).
+<the owner's release-signing key fingerprint>

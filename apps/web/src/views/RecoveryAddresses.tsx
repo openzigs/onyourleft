@@ -40,6 +40,13 @@ export const RECOVERY_ADDRESSES_TEXT = {
   sent:
     'The address is sent sealed to this server alone, which keeps it with your account and ' +
     'mails a code to it.',
+  /**
+   * #3509, ADR 0105 D-2.6: an address is a way into the account, and the app
+   * says so where one is added.
+   */
+  mailboxSignsIn:
+    'Whoever can read the mail at an address you add can sign in to your account on a new ' +
+    'device, so add only an address you alone read.',
   addressLabel: 'Email address',
   send: 'Mail me a code',
   codeLabel: 'The code from the mail',
@@ -48,6 +55,18 @@ export const RECOVERY_ADDRESSES_TEXT = {
   stepUpLabel: (address: string) => `One of your recovery codes, to clear ${address}`,
   clear: (address: string) => `Clear ${address}`,
   cleared: 'The address is cleared.',
+  /**
+   * #3753: a first-week address that another of the rider's devices gave. In
+   * its first week only that device clears it, and revoking that device
+   * clears it too (ADR 0047 D-8).
+   */
+  givenElsewhere:
+    'Another of your devices gave this address. Until its first week ends, only that device ' +
+    'can clear it, and revoking that device, under Your devices on this instance, clears it too.',
+  /** #3753: one given before the instance kept which device gave it. */
+  givenUnknown:
+    'This device did not give this address, so it cannot clear it in its first week. Once that ' +
+    'week ends, clear it here with one of your recovery codes.',
 } as const;
 
 export const RECOVERY_NUDGE_TEXT = {
@@ -58,11 +77,16 @@ export const RECOVERY_NUDGE_TEXT = {
   dismiss: 'Hide this',
 } as const;
 
-/** Whether the rider would lose the account with this device: one device left, and no address. */
+/**
+ * Whether the rider would lose the account with this device: one device left,
+ * and no address that recovers — one in its first week recovers nothing yet
+ * (#3753), so it does not set the nudge aside.
+ */
 export function needsRecoveryNudge(devices: DevicesOutcome | undefined): boolean {
   if (devices?.kind !== 'listed') return false;
   const active = devices.devices.filter((device) => device.revokedAt === null);
-  return active.length <= 1 && devices.addresses.length === 0;
+  const recovering = devices.addresses.filter((address) => address.heldUntil === null);
+  return active.length <= 1 && recovering.length === 0;
 }
 
 export function RecoveryNudge({
@@ -95,11 +119,14 @@ type SaidAt = 'add' | 'confirm' | 'cleared' | `clear ${string}`;
 
 function AddressRow({
   address,
+  thisDeviceKey,
   busy,
   said,
   onClear,
 }: {
   readonly address: RecoveryAddress;
+  /** This device's key, as the device list names it; `undefined` when it does not. */
+  readonly thisDeviceKey: string | undefined;
   readonly busy: boolean;
   /** A refusal of this row's clear, said under its button. */
   readonly said: JSX.Element | null;
@@ -108,6 +135,10 @@ function AddressRow({
   const codeId = useId();
   const [code, setCode] = useState('');
   const established = address.heldUntil === null;
+  // #3753: in its first week only the device that gave it clears it (the
+  // instance answers `step_up_required` to any other, whatever is sent), so
+  // another device is told what is true rather than offered a press that fails.
+  const givenHere = established || address.boundByKey === thisDeviceKey;
   return (
     <li>
       <p>
@@ -115,36 +146,46 @@ function AddressRow({
           ? RECOVERY_ADDRESSES_TEXT.recovers(address.address)
           : heldUntilText(address.address, formatDay(address.heldUntil ?? 0))}
       </p>
-      <form
-        className="oyl-connect__form"
-        aria-label={RECOVERY_ADDRESSES_TEXT.clear(address.address)}
-        onSubmit={(event) => {
-          event.preventDefault();
-          onClear(code);
-        }}
-      >
-        {/* One past its first week is cleared only with a step-up (ADR 0047 D-8). */}
-        {established ? (
-          <p className="oyl-connect__field">
-            <label htmlFor={codeId}>{RECOVERY_ADDRESSES_TEXT.stepUpLabel(address.address)}</label>
-            <input
-              className="oyl-input"
-              id={codeId}
-              autoComplete="off"
-              autoCapitalize="off"
-              spellCheck={false}
-              value={code}
-              onChange={(event) => {
-                setCode(event.target.value);
-              }}
-            />
-          </p>
-        ) : null}
-        <Button type="submit" variant="secondary" disabled={busy}>
-          {RECOVERY_ADDRESSES_TEXT.clear(address.address)}
-        </Button>
-        {said}
-      </form>
+      {givenHere ? null : (
+        <p>
+          {address.boundByKey === null
+            ? RECOVERY_ADDRESSES_TEXT.givenUnknown
+            : RECOVERY_ADDRESSES_TEXT.givenElsewhere}
+        </p>
+      )}
+      {givenHere ? (
+        <form
+          className="oyl-connect__form"
+          aria-label={RECOVERY_ADDRESSES_TEXT.clear(address.address)}
+          onSubmit={(event) => {
+            event.preventDefault();
+            onClear(code);
+          }}
+        >
+          {/* One past its first week is cleared only with a step-up (ADR 0047 D-8). */}
+          {established ? (
+            <p className="oyl-connect__field">
+              <label htmlFor={codeId}>{RECOVERY_ADDRESSES_TEXT.stepUpLabel(address.address)}</label>
+              <input
+                className="oyl-input"
+                id={codeId}
+                autoComplete="off"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                value={code}
+                onChange={(event) => {
+                  setCode(event.target.value);
+                }}
+              />
+            </p>
+          ) : null}
+          <Button type="submit" variant="secondary" disabled={busy}>
+            {RECOVERY_ADDRESSES_TEXT.clear(address.address)}
+          </Button>
+          {said}
+        </form>
+      ) : null}
     </li>
   );
 }
@@ -198,6 +239,10 @@ export function RecoveryAddressesPanel({
   }
 
   const addresses = devices?.kind === 'listed' ? devices.addresses : undefined;
+  const thisDeviceKey =
+    devices?.kind === 'listed'
+      ? devices.devices.find((device) => device.thisDevice)?.publicKey
+      : undefined;
 
   return (
     <section className="oyl-recovery-addresses" aria-labelledby={headingId}>
@@ -214,6 +259,7 @@ export function RecoveryAddressesPanel({
             <AddressRow
               key={each.address}
               address={each}
+              thisDeviceKey={thisDeviceKey}
               busy={busy}
               said={saidAt(`clear ${each.address}`)}
               onClear={(recoveryCode) => {
@@ -258,6 +304,7 @@ export function RecoveryAddressesPanel({
             />
           </p>
           <p className="oyl-muted">{RECOVERY_ADDRESSES_TEXT.sent}</p>
+          <p>{RECOVERY_ADDRESSES_TEXT.mailboxSignsIn}</p>
           <Button type="submit" variant="secondary" disabled={busy}>
             {RECOVERY_ADDRESSES_TEXT.send}
           </Button>
@@ -289,6 +336,7 @@ export function RecoveryAddressesPanel({
                 id={codeId}
                 autoComplete="one-time-code"
                 autoCapitalize="off"
+                autoCorrect="off"
                 spellCheck={false}
                 value={code}
                 onChange={(event) => {

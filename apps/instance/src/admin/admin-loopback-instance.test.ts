@@ -21,7 +21,7 @@ import { sha256Hex } from '../auth/crypto.ts';
 import { TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { REMOTE_PATH_ADDRESS_HEADER, type RemotePath } from '../config.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
-import { freeLoopbackPort, testConfig } from '../instance-testing.ts';
+import { testConfig } from '../instance-testing.ts';
 import { secretBytes } from '../keys/instance-keys-testing.ts';
 import { adminCode } from '../operator/commands.ts';
 import { readServerConfig, type ServerConfig } from '../server-config.ts';
@@ -45,6 +45,7 @@ const OWNER_KEY = registrationFixture(OWNER).key.publicKey;
 interface Started {
   readonly instance: StartedInstance;
   readonly path: string;
+  /** The loopback listener's port, read back from it; 0 when none was opened. */
   readonly loopback: number;
 }
 
@@ -61,20 +62,23 @@ async function start(
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
   await store.close();
-  const loopback = await freeLoopbackPort();
   const read = readServerConfig(
     {
       database: path,
       origin: TEST_ORIGIN,
       roomWorkers: '1',
       adminPages: 'on',
-      ...(options.loopback === false ? {} : { adminLoopbackPort: String(loopback) }),
+      // Any port, for the config to have one; the listener is asked for 0
+      // below and its port read back: a port picked here and bound there
+      // could be another test's by then (#3939, as #3015 settled).
+      ...(options.loopback === false ? {} : { adminLoopbackPort: '1' }),
     },
     1,
   );
   if (!read.ok) throw new Error(read.problems.join(' '));
   const server: ServerConfig = {
     ...read.config,
+    ...(options.loopback === false ? {} : { adminLoopbackPort: 0 }),
     blobsPath: join(directory, 'blobs'),
     secretKey: secretBytes(7),
   };
@@ -95,6 +99,7 @@ async function start(
     migrationPollMs: 50,
   });
   await running.opened;
+  const loopback = running.adminLoopback === undefined ? 0 : portOf(running.adminLoopback);
   return { instance: running, path, loopback };
 }
 
@@ -126,7 +131,7 @@ function send(
   });
 }
 
-const portOf = (instance: StartedInstance): number => Number(new URL(instance.url).port);
+const portOf = (listener: { readonly url: string }): number => Number(new URL(listener.url).port);
 
 /** The code the CLI mints, on the instance's own file. */
 const mint = async (path: string): Promise<string> =>
@@ -278,9 +283,10 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
     });
 
   it('listens on no second port when OYL_INSTANCE_ADMIN_LOOPBACK_PORT is unset', async () => {
-    const { instance, loopback } = await start({ loopback: false });
+    const { instance } = await start({ loopback: false });
+    // No listener opened: with the port unset there is no port to probe, and
+    // one picked by the test would say nothing about the instance (#3939).
     expect(instance.adminLoopback).toBeUndefined();
-    expect(await connects(loopback)).toBe('ECONNREFUSED');
     // The control: the main listener is there.
     expect(await connects(portOf(instance))).toBe('connected');
   });

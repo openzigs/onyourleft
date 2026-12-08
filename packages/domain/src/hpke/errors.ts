@@ -32,3 +32,19 @@ export class HpkeError extends Error {
     this.reason = reason;
   }
 }
+
+/**
+ * The X-Wing implementation itself could not be had (#3950): on the device,
+ * the library's chunk failed to load (a dropped network, an app updated
+ * under the page). Not a refusal of any key, so it is not an
+ * {@link HpkeError}: `setupXWingSender` passes it on as it is, where every
+ * other failure of `Encaps` is `invalid-public-key`. An
+ * `XWingEncapsulator` throws it for that case alone; the next attempt may
+ * load the library again.
+ */
+export class XWingUnavailableError extends Error {
+  constructor() {
+    super('the X-Wing library could not be loaded: try again');
+    this.name = 'XWingUnavailableError';
+  }
+}

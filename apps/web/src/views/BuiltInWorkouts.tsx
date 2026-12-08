@@ -22,8 +22,9 @@ import {
   type BuiltInFilter,
   type LengthChoice,
 } from '../workouts/built-in';
-import { FIND_IT_BEFORE, FIND_IT_LINK } from '../workouts/find-threshold/text';
-import { WorkoutCardArt } from '../workouts/WorkoutCardArt';
+import { FIND_IT_BEFORE, FIND_IT_LINK, RETEST_LINK } from '../workouts/find-threshold/text';
+import { hardestFact } from '../workouts/library';
+import { WorkoutCard } from '../workouts/WorkoutCard';
 import { TailorBuiltIn } from './TailorBuiltIn';
 
 /**
@@ -54,10 +55,31 @@ import { TailorBuiltIn } from './TailorBuiltIn';
  *
  * ## What a card says
  *
- * The length, the category, the shape in words and the hardest target as a
+ * The length as a reading, the category and the hardest target as a
  * percentage of threshold (`workouts/library.ts` says why no watts), with the
- * drawing as decoration and the zones it paints named once over the list
- * (#2039: a zone by number and name, never by colour alone).
+ * drawing as decoration and the zones it paints named once after the list
+ * (#2039: a zone by number and name, never by colour alone). Since #3665 the
+ * shape in words is on the workout's detail (`TailorBuiltIn.tsx`'s preview),
+ * not on the card, which `workouts/WorkoutCard.tsx` draws for both lists.
+ *
+ * ## The filters are one row
+ *
+ * Since #3665 each filter's label is above its control and the three sit on
+ * one row that wraps where the pane is narrow (`theme.css` §`.oyl-filters`):
+ * three rows of them took a third of the tablet's first screen before the
+ * first workout. Their words are the issue's: "All", "Any" and "Heart-rate
+ * target", the label above each select saying what it is all or any of.
+ *
+ * ⚠️ **Since #3784 the row holds with any one filter chosen**, on the CI
+ * runner's DejaVu Sans as well as the tablet's face. A select is as wide as
+ * the choice it shows, and "Race simulation" or "90 min or more" beside the
+ * old "Heart-rate target" box (161 px in DejaVu Sans) wrapped the box onto a
+ * second row in the tablet's 360 px pane; *Clear filters* took a line of its
+ * own under the caption, and the first card fell to y 576 of 800. So the
+ * heart-rate filter is labelled above its box like the other two ("Heart
+ * rate", a group, over a box saying "Target": 85 px), and *Clear filters* is
+ * on the list's heading line ({@link ClearBuiltInFilters}), where nothing
+ * else is.
  */
 export interface BuiltInWorkoutsProps {
   /** The filter in the address. A new object only when the address changes. */
@@ -66,22 +88,34 @@ export interface BuiltInWorkoutsProps {
   readonly selected: string | undefined;
   /**
    * #3683: whether the rider's own threshold power is unset (or not read
-   * yet). Then, and whenever the list is filtered to tests, it opens with a
-   * line to Find your threshold.
+   * yet). Then the list's caption has "No threshold? Find it" beside it, and
+   * a rider with one has "Retest your threshold" there while the list is
+   * filtered to tests — the owner's rulings of 2026-12-05 on #3721, on the
+   * caption's line so the first built-in stays above y = 480 of 800.
    */
   readonly noThreshold?: boolean | undefined;
 }
+
+/**
+ * What the built-ins are, said once, after the list since #3665: over it, it
+ * and the filters' three rows put the tablet's first workout at y = 700 of
+ * 800. Said with no list too, under "No built-in workout matches".
+ */
+const INTRODUCTION =
+  'Sessions that come with the app, so they work with no connection. Choosing one saves nothing.';
 
 /** A filter's change, as the address it navigates to. */
 function navigate(filter: BuiltInFilter, selected: string | undefined): void {
   globalThis.location.hash = hrefForWorkouts(filter, selected);
 }
 
-/** The hardest target in words, or that there is none. */
-function hardestText(card: BuiltInCard): string {
-  return card.hardestPercent === undefined
-    ? 'No target'
-    : `${String(card.hardestPercent)}% of threshold`;
+/** A card's muted line: its category, its hardest target and any heart-rate target. */
+function factsOf(card: BuiltInCard): string {
+  return [
+    card.categoryName,
+    hardestFact(card.hardestPercent, 'hardest'),
+    ...(card.heartRate ? ['heart-rate target'] : []),
+  ].join(' · ');
 }
 
 /**
@@ -96,26 +130,17 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
   const captionId = useId();
   const categoryId = useId();
   const lengthId = useId();
+  const heartRateId = useId();
   const shown = useMemo(() => filterBuiltIns(BUILT_IN_CARDS, filter), [filter]);
   const zones = useMemo(
     () =>
       [...new Set(shown.flatMap(({ chart }) => zonesPainted(chart.bands)))].sort((a, b) => a - b),
     [shown],
   );
-  const filtered = isFiltered(filter);
 
   return (
     // Under the list pane's own heading, "Built-in workouts" (`WorkoutsView.tsx`).
     <div data-oyl-built-ins="">
-      {noThreshold || filter.category === 'test' ? (
-        <p data-oyl-find-threshold-line="">
-          {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
-        </p>
-      ) : null}
-      <p>
-        Sessions that come with the app, so they work with no connection. Choosing one saves
-        nothing.
-      </p>
       <form
         aria-label="Filter the built-in workouts"
         className="oyl-filters"
@@ -136,7 +161,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
               navigate({ ...filter, category: chosen }, selected);
             }}
           >
-            <option value="">All categories</option>
+            <option value="">All</option>
             {BUILT_IN_CATEGORIES.map((category) => (
               <option key={category} value={category}>
                 {CATEGORY_NAMES[category]}
@@ -157,7 +182,7 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
               navigate({ ...filter, length: chosen }, selected);
             }}
           >
-            <option value="">Any length</option>
+            <option value="">Any</option>
             {LENGTH_CHOICES.map((length) => (
               <option key={length} value={String(length)}>
                 {lengthChoiceText(length)}
@@ -165,7 +190,10 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
             ))}
           </select>
         </p>
-        <p>
+        {/* #3784: labelled above its box like the selects, so the row
+            fits a long choice beside it. */}
+        <p role="group" aria-labelledby={heartRateId}>
+          <span id={heartRateId}>Heart rate</span>
           <label>
             <input
               type="checkbox"
@@ -175,55 +203,85 @@ export const BuiltInWorkouts = memo(function BuiltInWorkouts({
                 navigate({ ...filter, heartRate: event.target.checked }, selected);
               }}
             />
-            Has a heart-rate target
+            Target
           </label>
         </p>
       </form>
-      <p className="oyl-muted" id={captionId}>
-        {shown.length === BUILT_IN_CARDS.length
-          ? `All ${String(BUILT_IN_CARDS.length)} built-in workouts.`
-          : `${String(shown.length)} of ${String(BUILT_IN_CARDS.length)} built-in workouts.`}
+      {/* The caption names the list (`aria-labelledby`), so the #3683 link
+          beside it is its own span: it is on the caption's line, not in the
+          list's name. */}
+      <p className="oyl-muted">
+        <span id={captionId}>
+          {shown.length === BUILT_IN_CARDS.length
+            ? `All ${String(BUILT_IN_CARDS.length)} built-in workouts.`
+            : `${String(shown.length)} of ${String(BUILT_IN_CARDS.length)} built-in workouts.`}
+        </span>
+        {noThreshold ? (
+          <>
+            {' '}
+            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
+              {FIND_IT_BEFORE} <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_IT_LINK}</a>
+            </span>
+          </>
+        ) : filter.category === 'test' ? (
+          <>
+            {' '}
+            <span className="oyl-find-threshold-aside" data-oyl-find-threshold-aside="">
+              <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{RETEST_LINK}</a>
+            </span>
+          </>
+        ) : null}
       </p>
-      {filtered ? (
-        <p>
-          <a href={hrefForWorkouts({}, selected)}>Clear filters</a>
-        </p>
-      ) : null}
       {shown.length === 0 ? (
         <p>No built-in workout matches these filters.</p>
       ) : (
         <>
-          {/* The cards' zones, each by number and name, once for the list. */}
-          <ZoneKey zones={zones} />
           <ul className="oyl-pane-list" aria-labelledby={captionId}>
             {shown.map((card) => (
-              <li
+              <WorkoutCard
                 key={card.id}
-                className="oyl-pane-list__item oyl-shape-card tw:grid tw:grid-cols-1"
-                data-oyl-built-in={card.template.id}
-              >
-                <a
-                  className="tw:justify-self-start"
-                  href={hrefForWorkouts(filter, card.id)}
-                  data-oyl-select={card.id}
-                  aria-current={card.id === selected ? 'true' : undefined}
-                >
-                  {card.name}
-                </a>
-                <p className="oyl-muted tw:mb-0">
-                  {card.duration} · {card.categoryName} · hardest: {hardestText(card)}
-                  {card.heartRate ? ' · heart-rate target' : ''}
-                </p>
-                <p className="tw:mb-0">{card.shape}</p>
-                <WorkoutCardArt chart={card.chart} />
-              </li>
+                id={card.id}
+                name={card.name}
+                href={hrefForWorkouts(filter, card.id)}
+                current={card.id === selected}
+                totalSeconds={card.totalSeconds}
+                facts={factsOf(card)}
+                chart={card.chart}
+                builtIn={card.template.id}
+              />
             ))}
           </ul>
+          {/* The cards' zones, each by number and name, once for the list —
+              after its last card since #3665, so the first is not pushed down. */}
+          <ZoneKey zones={zones} />
         </>
       )}
+      {/* #3665: after the list rather than over it, for the zone key's reason. */}
+      <p>{INTRODUCTION}</p>
     </div>
   );
 });
+
+/**
+ * *Clear filters*, for the list pane's heading line — #3784
+ * (`shell/ListDetail.tsx` §`listAction`). Nothing while the list is not
+ * filtered. On the heading's line rather than a line of its own under the
+ * caption, which put the tablet's first card under y = 480 of 800. It keeps
+ * the selection, as every link the list draws does.
+ */
+export function ClearBuiltInFilters({
+  filter,
+  selected,
+}: {
+  readonly filter: BuiltInFilter;
+  readonly selected: string | undefined;
+}): JSX.Element | null {
+  return isFiltered(filter) ? (
+    <a href={hrefForWorkouts({}, selected)} data-oyl-clear-filters="">
+      Clear filters
+    </a>
+  ) : null;
+}
 
 /**
  * A chosen built-in in the detail pane — #2304, tailored since #2305

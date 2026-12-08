@@ -164,7 +164,9 @@ describe('the instance’s verified key, kept for the sign-in (#2776)', () => {
     await w.instanceKeys.rotate({ dropOld: true });
     const from = seen.length;
     expect(await ask()).toBe(200);
-    expect(seen.slice(from)).toEqual([SEALED, KEYS, SEALED]);
+    // The refusal was plaintext, and the new key has a higher serial: a probe
+    // goes before the request is sealed again (#3913, ADR 0109 D-5).
+    expect(seen.slice(from)).toEqual([SEALED, KEYS, SEALED, SEALED]);
     const after = seen.length;
     expect(await ask()).toBe(200);
     expect(seen.slice(after)).toEqual([SEALED]);

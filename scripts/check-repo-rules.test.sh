@@ -5856,7 +5856,10 @@ printf '# SPDX-License-Identifier: AGPL-3.0-or-later\nA=\n' \
   > "${fixture_root}/apps/instance/deploy/vps/instance.env.example"
 printf '<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->\n# x\n' > "${fixture_root}/apps/instance/deploy/vps/README.md"
 printf 'notes\n' > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
-assert_clean "a script, the Caddyfile, the .env template and prose under deploy/vps/ pass"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/alloy"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nlogging {\n  level = "error"\n}\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/alloy/config.alloy"
+assert_clean "a script, the Caddyfile, the .env template, prose and Alloy's config under deploy/vps/ pass"
 
 # #3803's third review: no workflow passes a named build context.
 for form in 'docker build --build-context base=docker-image://nginx:1 -f apps/instance/Dockerfile .' \
@@ -5886,6 +5889,16 @@ assert_clean "the committed deploy/vps/ passes REL005"
 new_fixture
 vps_compose "image: \${OYL_INSTANCE_IMAGE:-docker.io/library/node:latest}"
 assert_violation "a default that names another image for the instance variable fails" REL005 \
+  "comes from a variable"
+
+# #3731: the restic image built on the box from deploy/vps/restic/Dockerfile.
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:?set it}" "image: \${OYL_RESTIC_IMAGE}"
+assert_clean "the restic image by its variable passes"
+
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:-restic/restic:0.18.1}"
+assert_violation "a default that names the upstream restic image for the restic variable fails" REL005 \
   "comes from a variable"
 
 new_fixture

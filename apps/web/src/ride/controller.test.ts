@@ -217,6 +217,7 @@ import {
   NOT_PERMITTED,
   ONE_CONTROLLER_AT_A_TIME,
   POWER_BUT_NO_CONTROL,
+  servicesNotRead,
 } from './pairing-words';
 import {
   int16,
@@ -353,7 +354,10 @@ interface BenchOptions {
    * How the simulated machine behaves — #372. `retainsTargetsThroughStop` is
    * the trainer that issue was measured on.
    */
-  readonly machine?: Pick<FtmsOptions, 'retainsTargetsThroughStop' | 'minTargetPower'>;
+  readonly machine?: Pick<
+    FtmsOptions,
+    'retainsTargetsThroughStop' | 'minTargetPower' | 'supportsSimulation'
+  >;
   /** The same for the `two-trainers` NEO, which `machine` does not reach (#1305). */
   readonly secondMachine?: Pick<FtmsOptions, 'retainsTargetsThroughStop' | 'minTargetPower'>;
   /**
@@ -570,7 +574,9 @@ function benchWith(options: BenchOptions = {}): Bench {
         },
       ),
       canSetPower: true,
-      canSimulate: true,
+      // #3619: Target Setting bit 13 as the machine was built, so a machine
+      // that refuses `0x11` is also one the controller is told cannot simulate.
+      canSimulate: options.machine?.supportsSimulation ?? true,
       powerRange,
     };
     control = connection.control;
@@ -2129,6 +2135,87 @@ describe('a release is one Stop, and it is not a loss — #372', () => {
 
     await rig.controller.requestTrainerControl();
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+});
+
+describe('the rider’s ERG switch in a running workout, through the real controller — #3619', () => {
+  const THRESHOLD = watts(250);
+  const FLOOR = 40;
+  const record = (): WorkoutRecord => ({
+    id: workoutId('w3619'),
+    createdBy: ATHLETE_A,
+    name: 'Tempo',
+    workout: {
+      name: 'Tempo',
+      blocks: [{ kind: 'steady', seconds: seconds(600), target: thresholdShare(0.8) }],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  async function riding(supportsSimulation = true): Promise<Bench> {
+    const rig = benchWith({
+      machine: {
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(FLOOR),
+        supportsSimulation,
+      },
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(record(), THRESHOLD)).toBe(true);
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    return rig;
+  }
+
+  it('off writes the flat road and no 0x05; on writes the block’s target again', async () => {
+    const rig = await riding();
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBe('on');
+    const before = rig.written.length;
+
+    expect(rig.controller.setWorkoutErg(false)).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    const off = rig.written.slice(before);
+    expect(off.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(rig.bench.device(TRAINER).inspect().ftms?.simulation?.grade).toBe(0);
+    expect(rig.targetOnTheTrainer()).toBeUndefined();
+    const snapshot = rig.controller.getSnapshot().workout;
+    expect(snapshot?.ergSwitch).toBe('off');
+    expect(snapshot?.flatRoad).toBe(true);
+    expect(snapshot?.holdingWatts).toBeUndefined();
+    expect(snapshot?.status).toBe('running');
+
+    const beforeOn = rig.written.length;
+    expect(rig.controller.setWorkoutErg(true)).toBe(true);
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(beforeOn)).toStrictEqual([[0x05, 200, 0]]);
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBe('on');
+    rig.controller.dispose();
+  });
+
+  it('is not offered, and refused, on a trainer without bit 13', async () => {
+    const rig = await riding(false);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBeUndefined();
+    expect(rig.controller.setWorkoutErg(false)).toBe(false);
+    const before = rig.written.length;
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before).some((write) => write[0] === SET_SIMULATION)).toBe(false);
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    rig.controller.dispose();
+  });
+
+  it('is refused with no workout', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    expect(rig.controller.setWorkoutErg(false)).toBe(false);
     rig.controller.dispose();
   });
 });
@@ -14984,6 +15071,29 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
     // radio found the device a moment before.
     expect(controller.getSnapshot().pairingError).toBe(linkNotMade('HRM 04B1'));
     expect(controller.getSnapshot().pairingError).not.toContain('Connection timeout');
+    expect(controller.getSnapshot().sensors).toEqual([]);
+    controller.dispose();
+  });
+
+  it('says what to try, never "Characteristic not found.", when Android cannot list the services — #3713', async () => {
+    const plugin = scriptedPort({
+      chooses: { deviceId: 'AA:BB:CC:DD:EE:01', name: 'KICKR 1F2A' },
+      // Discovery fails, and so does the one silent retry.
+      discoveryFailures: 2,
+    });
+    const controller = over(
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
+    );
+
+    await controller.pair('heart-rate');
+
+    expect(controller.getSnapshot().pairingError).toBe(servicesNotRead('KICKR 1F2A'));
+    expect(controller.getSnapshot().pairingError).not.toMatch(/characteristic|discovery/i);
     expect(controller.getSnapshot().sensors).toEqual([]);
     controller.dispose();
   });

@@ -30,11 +30,13 @@
 
 import {
   base32UnpaddedDecode,
+  INSTANCE_CARD_HYBRID_SUFFIX,
   INSTANCE_CARD_PREFIX,
   judgeInstanceKeys,
   NO_KEY_TRUST,
   parseInstanceCard,
   fromHex,
+  type InstanceHybridKeyStatement,
   type InstanceKeyStatement,
   type InstanceKeysVerdict,
   type InstanceKeyTrust,
@@ -138,12 +140,21 @@ export function olderKeyText(highestSerial: number): string {
   );
 }
 
-/** The card this device shows for its instance, from its OWN pin — or `undefined` with none. */
-export function cardFromPin(account: InstanceAccount | undefined): string | undefined {
+/**
+ * The card this device shows for its instance, from its OWN pin — or
+ * `undefined` with none. With `hybridRequired` — this device holds the mark
+ * (#3913, ADR 0109 D-5) — the card carries the hybrid-required flag, so a
+ * device that pins from it holds the mark before it sends anything.
+ */
+export function cardFromPin(
+  account: InstanceAccount | undefined,
+  hybridRequired = false,
+): string | undefined {
   if (account?.pin === undefined || base32UnpaddedDecode(account.pin, 32) === undefined) {
     return undefined;
   }
-  return `${INSTANCE_CARD_PREFIX}${account.origin}#${account.pin}`;
+  const flag = hybridRequired ? INSTANCE_CARD_HYBRID_SUFFIX : '';
+  return `${INSTANCE_CARD_PREFIX}${account.origin}#${account.pin}${flag}`;
 }
 
 /**
@@ -329,11 +340,19 @@ export type CardCheck =
       readonly fingerprint: string;
       readonly keyTrust: InstanceKeyTrust;
       /**
+       * The card carried the hybrid-required flag, or the served keys include
+       * a hybrid statement the card's key signed (#3913, ADR 0109 D-5): the
+       * device sets its mark as it pins.
+       */
+      readonly hybridRequired: boolean;
+      /**
        * The encryption key a sealed request goes to (#1192): present only when
        * the served keys are TRUSTED under the card, not merely signed by it —
        * an expired or older statement pins the identity and seals nothing.
        */
       readonly instanceKey?: SealedInstanceKey;
+      /** The X-Wing key a trusted hybrid statement names (#3913), beside {@link instanceKey}. */
+      readonly hybridKey?: SealedInstanceKey;
       /** What to say when there is no {@link instanceKey}. */
       readonly sealingText?: string;
     }
@@ -344,6 +363,17 @@ export function sealedKeyOf(statement: InstanceKeyStatement): SealedInstanceKey 
   return {
     keyId: statement.keyId,
     publicKey: fromHex(statement.encryptionKey, 'the instance’s encryption key', 32),
+    serial: statement.serial,
+  };
+}
+
+/** The X-Wing key a trusted `oyl-instance-key-v2` statement names (#3913, ADR 0109 D-5). */
+export function sealedHybridKeyOf(statement: InstanceHybridKeyStatement): SealedInstanceKey {
+  return {
+    keyId: statement.keyId,
+    publicKey: fromHex(statement.encryptionKey, 'the instance’s post-quantum key', 1216),
+    hybrid: true,
+    serial: statement.serial,
   };
 }
 
@@ -373,8 +403,12 @@ export async function checkCard(
     kind: 'verified',
     fingerprint: parsed.card.fingerprintText,
     keyTrust: verdict.trust,
+    hybridRequired: parsed.card.hybridRequired || verdict.hybridSeen,
     ...(verdict.kind === 'trusted'
-      ? { instanceKey: sealedKeyOf(verdict.statement) }
+      ? {
+          instanceKey: sealedKeyOf(verdict.statement),
+          ...(verdict.hybrid === undefined ? {} : { hybridKey: sealedHybridKeyOf(verdict.hybrid) }),
+        }
       : {
           sealingText:
             verdict.kind === 'older'

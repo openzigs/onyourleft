@@ -18,6 +18,11 @@ import { describe, expect, it } from 'vitest';
 
 import { clientAddress } from './client-address.ts';
 import { DEFAULT_PORT, readConfig } from './config.ts';
+import {
+  DEFAULT_MAIL_DAILY_BUDGET,
+  readSmtpSettings,
+  SMTP_PASSWORD_FILE,
+} from './mail/smtp-settings.ts';
 import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
 import { UNRIDDEN_ROOM_LIFETIME_MS } from './rooms/rooms.ts';
 
@@ -26,6 +31,7 @@ const read = (path: string): string => readFileSync(new URL(path, import.meta.ur
 const COMPOSE = read('../deploy/vps/compose.yaml');
 const CADDYFILE = read('../deploy/vps/caddy/Caddyfile');
 const ENV_TEMPLATE = read('../deploy/vps/instance.env.example');
+const SERVE = read('./serve.ts');
 const DEPENDABOT = read('../../../.github/dependabot.yml');
 
 /** The text without its comment lines. */
@@ -180,6 +186,8 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
         'volumes',
         ...hardening,
       ],
+      // #3732: no ports, no networks entry, no tmpfs.
+      alloy: ['command', 'depends_on', 'environment', 'image', 'restart', 'volumes', ...hardening],
     };
     for (const name of SERVICE_NAMES) {
       expect(keys(name), name).toEqual([...(expected[name] ?? [])].sort());
@@ -194,8 +202,8 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
     ).toEqual(['image']);
   });
 
-  it('runs migrate, instance, backup and caddy, and no tunnel', () => {
-    expect(SERVICE_NAMES).toEqual(['migrate', 'instance', 'backup', 'caddy']);
+  it('runs migrate, instance, backup, caddy and alloy, and no tunnel', () => {
+    expect(SERVICE_NAMES).toEqual(['migrate', 'instance', 'backup', 'caddy', 'alloy']);
     expect(CODE).not.toMatch(/cloudflared|tailscale\/tailscale/);
   });
 
@@ -345,6 +353,8 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
 
   it('registers by invitation, keeps rooms private, and takes its origin from the environment', () => {
     expect(instance.get('OYL_INSTANCE_REGISTRATION')).toBe('invite');
+    // #3918: usernames from `.env`, so the hosted box can run `required`.
+    expect(instance.get('OYL_INSTANCE_USERNAMES')).toBe('${OYL_INSTANCE_USERNAMES:-}');
     expect(instance.get('OYL_INSTANCE_PUBLIC_ROOMS')).toBe('off');
     expect(instance.get('OYL_INSTANCE_ORIGIN')).toMatch(
       /^https:\/\/\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,
@@ -416,6 +426,8 @@ describe('deploy/vps/compose.yaml — hardening and limits (#3729, #3806’s rev
       expect(service(name), name).toMatch(/^ {4}tmpfs:\n {6}- \/tmp:size=64m$/m);
     }
     expect(service('caddy')).not.toContain('tmpfs:');
+    // #3732: Alloy writes only its data volume.
+    expect(service('alloy')).not.toContain('tmpfs:');
   });
 
   it('caps memory and processes on every service, within the 4 GB box with room left for the host', () => {
@@ -435,7 +447,7 @@ describe('deploy/vps/compose.yaml — hardening and limits (#3729, #3806’s rev
         /^ {6}migrate:\n {8}condition: service_completed_successfully$/m,
       );
     }
-    const together = ['instance', 'backup', 'caddy'].reduce(
+    const together = ['instance', 'backup', 'caddy', 'alloy'].reduce(
       (sum, name) => sum + (memory.get(name) ?? Number.NaN),
       0,
     );
@@ -455,6 +467,20 @@ describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
     for (const name of ['migrate', 'backup', 'caddy']) {
       expect(service(name), name).not.toMatch(/secrets/i);
     }
+    // #3732: Alloy has a folder of its own, and not this one.
+    expect(service('alloy')).not.toMatch(/\.\/secrets:/);
+  });
+
+  it('mounts Alloy’s own secrets folder read-only, on Alloy only (#3732)', () => {
+    expect(service('alloy')).toMatch(/^ {6}- \.\/secrets-alloy:\/run\/secrets\/alloy:ro$/m);
+    for (const name of SERVICE_NAMES) {
+      if (name !== 'alloy') expect(service(name), name).not.toContain('secrets-alloy');
+    }
+    // Its config read-only too, and the host's numbers read-only.
+    expect(service('alloy')).toMatch(/^ {6}- \.\/alloy:\/etc\/alloy:ro$/m);
+    expect(service('alloy')).toMatch(
+      /^ {6}- \/var\/lib\/onyourleft\/host-metrics:\/host-metrics:ro$/m,
+    );
   });
 
   it('puts no secret-named variable in any service’s environment, and none in the .env template', () => {
@@ -475,6 +501,121 @@ describe('deploy/vps/compose.yaml — secrets (#3729, ADR 0080 D-4)', () => {
   });
 });
 
+describe('deploy/vps/compose.yaml — email recovery over SMTP (#3508)', () => {
+  const instance = environment('instance');
+  /** Every mail setting the instance reads, as `serve.ts` names them: derived, never written down. */
+  const MAIL_SETTINGS = [
+    ...new Set(
+      [...SERVE.matchAll(/process\.env\.(OYL_INSTANCE_(?:SMTP|MAIL)_[A-Z_]+)/g)].map(
+        (match) => match[1] ?? '',
+      ),
+    ),
+  ];
+
+  /** The instance's mail settings under a synthetic `.env`: Compose's `${NAME:-}`, resolved. */
+  function resolved(dotenv: Record<string, string>): Record<string, string | undefined> {
+    return Object.fromEntries(
+      MAIL_SETTINGS.map((name) => {
+        const written = instance.get(name);
+        const from = /^\$\{([A-Z0-9_]+):-\}$/.exec(written ?? '')?.[1];
+        return [name, from === undefined ? written : (dotenv[from] ?? '')];
+      }),
+    );
+  }
+
+  function mailer(dotenv: Record<string, string>) {
+    const env = resolved(dotenv);
+    return readSmtpSettings({
+      host: env.OYL_INSTANCE_SMTP_HOST,
+      port: env.OYL_INSTANCE_SMTP_PORT,
+      tls: env.OYL_INSTANCE_SMTP_TLS,
+      user: env.OYL_INSTANCE_SMTP_USER,
+      from: env.OYL_INSTANCE_SMTP_FROM,
+      dailyBudget: env.OYL_INSTANCE_MAIL_DAILY_BUDGET,
+      secretsDirectory: instance.get('OYL_INSTANCE_SECRETS_DIR'),
+      passwordFile: { kind: 'read', text: 'synthetic-password' },
+    });
+  }
+
+  it('passes the instance every mail setting it reads, each optional from .env, with an empty placeholder in the template', () => {
+    expect(MAIL_SETTINGS).toContain('OYL_INSTANCE_SMTP_HOST');
+    expect(MAIL_SETTINGS).toContain('OYL_INSTANCE_MAIL_DAILY_BUDGET');
+    for (const name of MAIL_SETTINGS) {
+      // `:-`, never `:?`: an instance with no mailer deploys as before.
+      expect(instance.get(name), name).toBe(`\${${name}:-}`);
+      expect(ENV_TEMPLATE, name).toMatch(new RegExp(`^${name}=$`, 'm'));
+    }
+    // The password is the file in the secrets folder, never a setting.
+    expect(CODE).not.toMatch(/SMTP_PASS/);
+    expect(ENV_TEMPLATE).not.toMatch(/^[A-Z0-9_]*PASS[A-Z0-9_]*=/m);
+    expect(ENV_TEMPLATE).toContain(`secrets/${SMTP_PASSWORD_FILE}`);
+  });
+
+  it('is no mailer with .env left empty, and a mailer the instance accepts once it is filled in', () => {
+    expect(mailer({})).toEqual({ ok: true, settings: undefined });
+    const filled = mailer({
+      OYL_INSTANCE_SMTP_HOST: 'smtp.example.org',
+      OYL_INSTANCE_SMTP_TLS: 'implicit',
+      OYL_INSTANCE_SMTP_USER: 'example-user',
+      OYL_INSTANCE_SMTP_FROM: 'recovery@mail.example.org',
+    });
+    if (!filled.ok) throw new Error(filled.problems.join(' '));
+    expect(filled.settings).toEqual({
+      host: 'smtp.example.org',
+      port: 465,
+      tls: 'implicit',
+      user: 'example-user',
+      password: 'synthetic-password',
+      from: 'recovery@mail.example.org',
+      dailyBudget: DEFAULT_MAIL_DAILY_BUDGET,
+    });
+    // A budget the template sets reaches the instance too.
+    const budget = mailer({
+      OYL_INSTANCE_SMTP_HOST: 'smtp.example.org',
+      OYL_INSTANCE_SMTP_TLS: 'starttls',
+      OYL_INSTANCE_SMTP_USER: 'example-user',
+      OYL_INSTANCE_SMTP_FROM: 'recovery@mail.example.org',
+      OYL_INSTANCE_MAIL_DAILY_BUDGET: '60',
+    });
+    expect(budget.ok && budget.settings?.dailyBudget).toBe(60);
+    expect(budget.ok && budget.settings?.port).toBe(587);
+  });
+});
+
+describe('deploy/vps/compose.yaml — Alloy (#3732)', () => {
+  const alloy = service('alloy');
+  const command = [...alloy.matchAll(/^ {6}- (\S+)$/gm)].map((match) => match[1] ?? '');
+
+  it('pins the Docker Hardened Alloy image from the project mirror, by digest', () => {
+    expect(setting('image', alloy)).toMatch(
+      /^ghcr\.io\/openzigs\/dhi\/alloy:[0-9.]+-debian13@sha256:[0-9a-f]{64}$/,
+    );
+  });
+
+  it('turns reporting off, keeps its HTTP server on its own loopback, and offers no support bundle', () => {
+    expect(command).toContain('--disable-reporting');
+    expect(command).toContain('--server.http.listen-addr=127.0.0.1:12345');
+    expect(command).toContain('--server.http.disable-support-bundle');
+    expect(command).toContain('/etc/alloy/config.alloy');
+    expect(alloy).not.toMatch(/^\s*(ports|expose|network_mode|user):/m);
+  });
+
+  it('takes its push URL and user from .env, required, and no token from the environment', () => {
+    const env = environment('alloy');
+    expect([...env.keys()].sort()).toEqual([
+      'OYL_ALLOY_REMOTE_WRITE_URL',
+      'OYL_ALLOY_REMOTE_WRITE_USER',
+    ]);
+    for (const [key, value] of env) {
+      expect(value, key).toMatch(new RegExp(`^\\$\\{${key}:\\?[^}]+\\}$`));
+      expect(ENV_TEMPLATE, key).toMatch(new RegExp(`^${key}=$`, 'm'));
+    }
+  });
+});
+
+/** The public site's one `tls` block: the key exchange it offers, and nothing else (#3902). */
+const PUBLIC_TLS = '\ttls {\n\t\tcurves x25519mlkem768 x25519\n\t}\n';
+
 describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
   it('serves the hostname from the environment, and no other name', () => {
     expect(PUBLIC_SITE).not.toBe('');
@@ -486,7 +627,19 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     expect([...GLOBAL.matchAll(/^\s*cert_issuer\s+(.*)$/gm)].map((match) => match[1])).toEqual([
       'acme https://acme-v02.api.letsencrypt.org/directory',
     ]);
-    expect(CADDY).not.toMatch(/zerossl|acme_ca|local_certs|tls internal|\btls\b/i);
+    // The one `tls` block is the key exchange's (#3902), and holds nothing
+    // else: an issuer set there would win over the global one.
+    expect(CADDY.replace(PUBLIC_TLS, '')).not.toMatch(
+      /zerossl|acme_ca|local_certs|tls internal|\btls\b/i,
+    );
+  });
+
+  it('names its TLS key exchange: hybrid post-quantum first, X25519 after it, nothing else (#3902)', () => {
+    expect(PUBLIC_SITE).toContain(PUBLIC_TLS);
+    expect([...CADDY.matchAll(/^\s*tls\b.*$/gm)]).toHaveLength(1);
+    expect([...CADDY.matchAll(/^\s*curves\s+(.*)$/gm)].map((match) => match[1])).toEqual([
+      'x25519mlkem768 x25519',
+    ]);
   });
 
   it('redirects HTTP to HTTPS: automatic HTTPS stays on', () => {
@@ -505,6 +658,19 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
       'h1 h2',
     ]);
     expect(CADDY).not.toMatch(/\bh3\b/);
+  });
+
+  it('closes a connection that sends no request header within 10 s, and sets no other timeout (#3850)', () => {
+    const timeouts = /^\s*timeouts \{\n([\s\S]*?)\n\s*\}/m.exec(GLOBAL)?.[1] ?? '';
+    const lines = timeouts
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line !== '');
+    expect(lines).toEqual([expect.stringMatching(/^read_header \S+$/)]);
+    const readHeader = durationMs(lines[0]?.split(/\s+/)[1] ?? '');
+    expect(readHeader).toBeGreaterThan(0);
+    expect(readHeader).toBeLessThanOrEqual(10_000);
+    expect([...CADDY.matchAll(/^\s*timeouts\b/gm)]).toHaveLength(1);
   });
 
   it('has no access log, and discards the error log that writes a 5xx’s whole request', () => {
@@ -558,5 +724,145 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     expect(durationMs(delay)).toBeGreaterThanOrEqual(UNRIDDEN_ROOM_LIFETIME_MS);
     expect(CADDY).not.toMatch(/stream_timeout/);
     expect([...PUBLIC_SITE.matchAll(/reverse_proxy/g)]).toHaveLength(1);
+  });
+});
+
+// --- the off-box backup (#3731) ------------------------------------------------
+
+const RESTIC_COMPOSE = read('../deploy/vps/restic.compose.yaml');
+const RESTIC_CODE = code(RESTIC_COMPOSE);
+const RESTIC_DOCKERFILE = read('../deploy/vps/restic/Dockerfile');
+
+/** `restic.compose.yaml`'s one service block, from its name to the next top-level key. */
+const RESTIC_SERVICE = (() => {
+  const start = RESTIC_CODE.search(/^ {2}restic:\s*$/m);
+  if (start < 0) return '';
+  const rest = RESTIC_CODE.slice(start + '  restic:\n'.length);
+  const end = rest.search(/^\S/m);
+  return end < 0 ? rest : rest.slice(0, end);
+})();
+
+/** A service block's `volumes:` entries, as written. */
+function volumesOf(block: string): string[] {
+  const list = /^ {4}volumes:\n((?: {6}.*\n?)+)/m.exec(block)?.[1] ?? '';
+  return [...list.matchAll(/^ {6}- (.+?)\s*$/gm)].map((match) => match[1] ?? '');
+}
+
+describe('deploy/vps/restic.compose.yaml — the off-box backup (#3731)', () => {
+  it('runs one service, restic, in a project of its own that compose.yaml does not load', () => {
+    expect(/^name: (\S+)$/m.exec(RESTIC_CODE)?.[1]).toBe('onyourleft-restic');
+    expect([...RESTIC_CODE.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)].map((m) => m[1])).toEqual([
+      'restic',
+      'cache',
+    ]);
+    expect(CODE).not.toContain('restic');
+  });
+
+  it('gives restic exactly the keys it is known to use, and no other', () => {
+    const keys = [...RESTIC_SERVICE.matchAll(/^ {4}([^\s#][^:]*):/gm)]
+      .map((m) => m[1] ?? '')
+      .sort();
+    expect(keys).toEqual(
+      [
+        'cap_drop',
+        'environment',
+        'image',
+        'mem_limit',
+        'pids_limit',
+        'read_only',
+        'restart',
+        'security_opt',
+        'volumes',
+      ].sort(),
+    );
+    expect(RESTIC_SERVICE).not.toMatch(/^\s*(ports|expose|network_mode|entrypoint|build):/m);
+  });
+
+  it('runs the image restic.sh built, named in .env, with no default', () => {
+    expect(setting('image', RESTIC_SERVICE)).toMatch(/^\$\{OYL_RESTIC_IMAGE:\?[^}]+\}$/);
+  });
+
+  it('reads each credential from a file it names, and holds none in its environment', () => {
+    const block = /^ {4}environment:\n((?: {6}.*\n)+)/m.exec(RESTIC_SERVICE)?.[1] ?? '';
+    const environment = new Map(
+      [...block.matchAll(/^ {6}([A-Z0-9_]+):\s*(.*)$/gm)].map((m) => [m[1] ?? '', m[2] ?? '']),
+    );
+    expect(Object.fromEntries(environment)).toEqual({
+      RESTIC_REPOSITORY_FILE: '/run/secrets/restic/repository',
+      RESTIC_PASSWORD_FILE: '/run/secrets/restic/restic-password',
+      AWS_SHARED_CREDENTIALS_FILE: '/run/secrets/restic/b2-credentials',
+      RESTIC_CACHE_DIR: '/cache',
+      TMPDIR: '/tmp',
+      GOMEMLIMIT: '288MiB',
+    });
+  });
+
+  it('mounts the snapshots read-only, its own credentials read-only, and its cache: never the instance’s secrets', () => {
+    expect(volumesOf(RESTIC_SERVICE)).toEqual([
+      '${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to the folder the backup service writes its snapshots into}:/backups:ro',
+      './secrets-restic:/run/secrets/restic:ro',
+      'cache:/cache',
+      '/tmp',
+    ]);
+    // The instance's secrets folder, by its host path or its mount point.
+    expect(RESTIC_CODE).not.toMatch(/\.\/secrets:|\/run\/secrets\/onyourleft/);
+  });
+
+  it('keeps the restic password, its credentials and the instance’s secrets out of the backup service', () => {
+    // Exactly the data volume and the snapshot folder: nothing else is mounted
+    // into the service whose output restic copies off the box.
+    expect(volumesOf(service('backup'))).toEqual([
+      'data:/data',
+      '${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on the box, owned by uid 1000, for the snapshots}:/backups',
+    ]);
+    expect(service('backup')).not.toMatch(/secrets|restic|password/i);
+  });
+
+  it('is hardened as compose.yaml’s services are, and fits beside them on the 4 GB box', () => {
+    expect(setting('cap_drop', RESTIC_SERVICE)).toBe('[ALL]');
+    expect(RESTIC_SERVICE).toMatch(/^ {4}security_opt:\n {6}- no-new-privileges:true$/m);
+    expect(setting('read_only', RESTIC_SERVICE)).toBe('true');
+    expect(RESTIC_CODE).not.toMatch(/^\s*(cap_add|privileged):/m);
+    expect(Number(setting('pids_limit', RESTIC_SERVICE))).toBeLessThanOrEqual(1024);
+    const memory = mebibytes(setting('mem_limit', RESTIC_SERVICE));
+    // The packs waiting for upload are on disk, in an anonymous volume, not
+    // a tmpfs that would count against the ceiling (owner, 2026-12-06).
+    expect(RESTIC_SERVICE).not.toContain('tmpfs:');
+    expect(volumesOf(RESTIC_SERVICE)).toContain('/tmp');
+    expect(memory).toBe(384);
+    // Go's own limit sits below the ceiling, with room for what it does not
+    // count (stacks, the binary): measured peaks are in #3731's PR.
+    const goLimit = /^ {6}GOMEMLIMIT:\s*(\d+)MiB$/m.exec(RESTIC_SERVICE)?.[1];
+    expect(Number(goLimit)).toBeGreaterThan(0);
+    expect(Number(goLimit)).toBeLessThanOrEqual(memory * 0.75);
+    // Every service compose.yaml runs all the time (migrate has finished
+    // before the others start), whatever is added to it later, with restic.
+    const running = SERVICE_NAMES.filter((name) => name !== 'migrate');
+    expect(running).toEqual(expect.arrayContaining(['instance', 'backup', 'caddy']));
+    const together = running.reduce(
+      (sum, name) => sum + mebibytes(setting('mem_limit', service(name))),
+      memory,
+    );
+    // The host keeps at least 384 MiB with all of them at their ceilings.
+    expect(together).toBeLessThanOrEqual(4096 - 384);
+  });
+
+  it('is built from restic’s pinned source on the mirrored Docker Hardened Images, static and with no shell', () => {
+    const froms = [...RESTIC_DOCKERFILE.matchAll(/^FROM (\S+)/gm)].map((m) => m[1] ?? '');
+    expect(froms).toHaveLength(2);
+    expect(froms[0]).toMatch(
+      /^ghcr\.io\/openzigs\/dhi\/golang:[0-9.]+-debian13-dev@sha256:[0-9a-f]{64}$/,
+    );
+    expect(froms[1]).toMatch(/^ghcr\.io\/openzigs\/dhi\/static:[\w.-]+@sha256:[0-9a-f]{64}$/);
+    // The source tarball's SHA-256 is checked before anything unpacked is built.
+    expect(RESTIC_DOCKERFILE).toMatch(
+      /^RUN printf '%s {2}%s\\n' [0-9a-f]{64} \/tmp\/restic-[0-9.]+\.tar\.gz \\\n\s+\| sha256sum -c - \\$/m,
+    );
+    expect(RESTIC_DOCKERFILE).toMatch(/^ENV CGO_ENABLED=0 GOTOOLCHAIN=local /m);
+    // The final stage runs no command: the static image has no shell.
+    const final = RESTIC_DOCKERFILE.slice(RESTIC_DOCKERFILE.lastIndexOf('\nFROM '));
+    expect(final).not.toMatch(/^RUN /m);
+    expect(final).toMatch(/^USER 1000:1000$/m);
+    expect(final).toMatch(/^ENTRYPOINT \["\/usr\/local\/bin\/restic"\]$/m);
   });
 });

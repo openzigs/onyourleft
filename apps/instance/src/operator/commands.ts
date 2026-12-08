@@ -38,7 +38,7 @@ import {
 } from '../keys/instance-keys.ts';
 import { ADMIN_CODE_LIFETIME_SECONDS, newAdminCode } from '../admin/code.ts';
 import { clearAnalysisSettings, saveAnalysisSettings } from '../analysis/settings.ts';
-import { randomHex } from '../auth/crypto.ts';
+import { randomHex, xwingAvailable } from '../auth/crypto.ts';
 import { recoveryCodeSha256 } from '../auth/identity.ts';
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { createRooms } from '../rooms/rooms.ts';
@@ -74,6 +74,7 @@ import { createSync } from '../sync/sync.ts';
  * | `load-accounts add` | an APPROVED throwaway account, `Load N`, for each public key on standard input — what `tools/race-load.ts keys` printed — marked as the load run's (#1383) |
  * | `load-accounts erase` | every account `load-accounts add` made, erased as a rider's own erasure does it, and how many |
  * | `owner-claim reset` | the owner key the owner's claim recorded cleared, every claim code voided and every admin session ended (#2782, ADR 0080 D-3): the instance is unclaimed again. `OYL_INSTANCE_OWNER_KEY`, when set, still wins |
+ * | `rider-tokens revoke` | every rider session ended and every unused invite and link code voided, in one transaction (#3886, #3889): what follows a restore from a compromise, since a token or invite code read on the old box still works on the restored copy. Riders sign in again with their device keys |
  * | `account-erase [--confirm]` | ONE rider's account, found by a recovery code on standard input that the rider emailed: its id and counts, and with `--confirm` erased as their own erasure does it (#1802) |
  *
  * ⚠️ `restore` ends by ROTATING the encryption key (#1189, ADR 0047 D-5),
@@ -1185,8 +1186,10 @@ async function withInstanceKeys<T>(
   const { secret, origin } = keyEnvironment(environment);
   const store = openServingStore(paths.database);
   const now = environment.now ?? (() => Math.floor(Date.now() / 1000));
+  // #3913: whether this Node can make and use the X-Wing key.
+  const xwing = await xwingAvailable();
   const keysOver = (over: SqlStore): InstanceKeys =>
-    createInstanceKeys({ store: over, secret, origin, now });
+    createInstanceKeys({ store: over, secret, origin, now, xwing });
   try {
     if (action === undefined) return await operation(keysOver(store));
     return await asOperatorAction(
@@ -1251,7 +1254,13 @@ async function rotateAfterRestore(paths: DataPaths, environment: KeyEnvironment)
 export type InstanceKeyAction =
   | { readonly action: 'init' }
   | { readonly action: 'show' }
-  | { readonly action: 'rotate'; readonly dropOld: boolean; readonly serialAbove?: number }
+  | {
+      readonly action: 'rotate';
+      readonly dropOld: boolean;
+      readonly serialAbove?: number;
+      /** `--hybrid` (#3913, ADR 0109 D-7 phase 1): make the first X-Wing key in this rotation. */
+      readonly hybrid?: boolean;
+    }
   | { readonly action: 'rotate-identity'; readonly compromised: boolean }
   | { readonly action: 'reset' };
 
@@ -1293,6 +1302,7 @@ export async function instanceKey(
             ...(await keys.rotate({
               dropOld: action.dropOld,
               ...(action.serialAbove === undefined ? {} : { serialAbove: action.serialAbove }),
+              ...(action.hybrid === true ? { hybrid: true } : {}),
             })),
           };
         case 'rotate-identity':
@@ -1549,6 +1559,38 @@ export async function ownerClaimReset(
           }
         : {}),
     };
+  } finally {
+    await store.close();
+  }
+}
+
+/**
+ * `rider-tokens revoke` (#3886): every rider session revoked and every unused
+ * invite and link code voided (#3889), in one transaction with its
+ * `rider_tokens_revoked` entry, which carries the two counts (sessions and
+ * invites) and nothing else. The step after a restore from a compromise: the
+ * database holds only each token's and code's SHA-256, so the copy leaks
+ * none, but one read on the old box while it served still works on the
+ * restored instance until it expires. A running instance refuses the tokens
+ * on its next HTTP request; a room socket or event stream opened before stays
+ * open until the instance restarts. Riders are not locked out: a device key
+ * signs in again. Admin and setup sessions are `owner-claim reset`'s.
+ */
+export async function riderTokensRevoke(paths: DataPaths, now?: () => Date) {
+  if (!existsSync(paths.database)) throw new CommandError('There is no database here.');
+  const store = openServingStore(paths.database);
+  try {
+    const at = secondsOf(now);
+    const revoked = await asOperatorAction(
+      store,
+      'rider_tokens_revoked',
+      (inside) => inside.revokeRiderTokens(at),
+      (done) =>
+        `sessions_revoked=${String(done.sessionsRevoked)},invites_voided=${String(done.invitesVoided)}`,
+      // The entry's moment is the void's, to the second (#3889).
+      () => new Date(at * 1000),
+    );
+    return { command: 'rider-tokens revoke', ...revoked };
   } finally {
     await store.close();
   }

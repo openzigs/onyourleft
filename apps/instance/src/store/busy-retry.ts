@@ -54,8 +54,10 @@
  */
 
 import {
+  SqliteAdapter,
   SqliteDialect,
   type CompiledQuery,
+  type DialectAdapter,
   type DatabaseConnection,
   type Driver,
   type QueryResult,
@@ -159,7 +161,29 @@ function retryingDriver(inner: Driver, options: BusyRetryOptions): Driver {
   };
 }
 
-/** Kysely's SQLite dialect, with {@link retryingConnection} under it. */
+/**
+ * Kysely's SQLite adapter, saying what SQLite does: **DDL is transactional**
+ * (#3942). Kysely's own says it is not, so its migrator ran each migration
+ * and its `kysely_migration` row as separate autocommit statements, and a
+ * migration that failed part-way (0056's and 0057's table rebuilds) left
+ * half its work behind and itself unrecorded, so a retry met a duplicate
+ * column or a table already dropped. Saying `true`, the migrator runs a
+ * whole `migrateToLatest`, `migrateUp` or `migrateDown` — every migration in
+ * it and every row it records — in ONE transaction, which a failure rolls
+ * back to where it began. `migrate.ts` refuses an adapter that says
+ * otherwise. No migration sets `PRAGMA foreign_keys`, the one statement a
+ * transaction would silently ignore.
+ */
+export class TransactionalDdlSqliteAdapter extends SqliteAdapter {
+  override get supportsTransactionalDdl(): boolean {
+    return true;
+  }
+}
+
+/**
+ * Kysely's SQLite dialect, with {@link retryingConnection} under it and
+ * {@link TransactionalDdlSqliteAdapter} beside it.
+ */
 export class BusyRetryingSqliteDialect extends SqliteDialect {
   readonly #options: BusyRetryOptions;
 
@@ -170,5 +194,9 @@ export class BusyRetryingSqliteDialect extends SqliteDialect {
 
   override createDriver(): Driver {
     return retryingDriver(super.createDriver(), this.#options);
+  }
+
+  override createAdapter(): DialectAdapter {
+    return new TransactionalDdlSqliteAdapter();
   }
 }

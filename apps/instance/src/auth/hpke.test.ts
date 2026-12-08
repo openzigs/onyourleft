@@ -21,17 +21,33 @@ import {
   utf8Encode,
 } from '@onyourleft/domain';
 import {
+  assertGoXWingAes256,
+  assertHpkePqXWingKeySchedule,
   assertLowOrderPointsRefused,
+  assertMalformedXWingKeyRefused,
   assertMessageLimitRaises,
   assertRfc9180A1Base,
   assertRfc9180A1TamperingRefused,
+  assertRfc9180A6Aead,
   assertRfc9458Reply,
+  assertXWingInterop,
+  assertXWingKemVectors,
 } from '@onyourleft/domain/hpke-testing';
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 import { webCryptoHpkePrimitives } from '../../../../packages/store/src/hpke-web-crypto.ts';
-import { instanceHpkePrimitives } from './crypto.ts';
+import {
+  webXWingEncapsulator,
+  xwingKemTesting,
+} from '../../../../packages/store/src/hpke-xwing.ts';
+import {
+  importXWingSeed,
+  instanceHpkePrimitives,
+  instanceXWing,
+  xwingAvailable,
+  xwingPublicKeyOf,
+} from './crypto.ts';
 
 type Key = Awaited<ReturnType<typeof crypto.subtle.importKey>>;
 
@@ -226,4 +242,63 @@ describe('a small-order point is refused as low-order-point by both real ports �
       }
     });
   }
+});
+
+// --- X-Wing (#3913, ADR 0109 D-2, D-3) ----------------------------------------
+
+/** Node's X-Wing as the vectors see it: a key pair from a 32-byte `raw-seed`. */
+const nodeXWing = {
+  async keyPairFromSeed(seed: Uint8Array) {
+    const privateKey = await importXWingSeed(new Uint8Array(seed));
+    return { publicKey: await xwingPublicKeyOf(privateKey), privateKey };
+  },
+  xwingDecapsulate: (privateKey: Key, enc: Uint8Array) =>
+    instanceXWing.xwingDecapsulate(privateKey, enc),
+};
+
+describe('the instance’s X-Wing, Node WebCrypto MLKEM768-X25519 — #3913', () => {
+  it('is available on this runtime, which the start check asks (ADR 0109 D-2)', async () => {
+    await expect(xwingAvailable()).resolves.toBe(true);
+  });
+
+  it('reproduces both drafts’ vectors: the public key from the seed and the shared secret from the ciphertext', async () => {
+    await expect(assertXWingKemVectors(nodeXWing)).resolves.toEqual({ checked: 13 });
+  });
+
+  it('refuses the malformed 1,216-byte public key when encapsulating to it', async () => {
+    await expect(assertMalformedXWingKeyRefused(port, instanceXWing)).resolves.toBeUndefined();
+  });
+
+  it('reproduces the HPKE-PQ 0x647a/0x0001/0x0003 key schedule with Nk 32', async () => {
+    await expect(assertHpkePqXWingKeySchedule(port, nodeXWing)).resolves.toBeUndefined();
+  });
+
+  it('opens Go crypto/hpke’s vector for the production suite 0x647a/0x0001/0x0002', async () => {
+    await expect(assertGoXWingAes256(port, nodeXWing)).resolves.toBeUndefined();
+  });
+
+  it('reproduces RFC 9180 A.6.1.1’s AES-256-GCM encryptions', async () => {
+    await expect(assertRfc9180A6Aead(port)).resolves.toBeUndefined();
+  });
+});
+
+describe('the device’s X-Wing and the instance’s, against each other — #3913, ADR 0109 D-3 items 5, 6', () => {
+  it('a request the device’s library seals is opened by Node, the reply goes back, and a flipped enc opens nothing', async () => {
+    await expect(
+      assertXWingInterop(webCryptoHpkePrimitives, webXWingEncapsulator, port, instanceXWing),
+    ).resolves.toBeUndefined();
+  });
+
+  it('Node’s encapsulation is opened by the library too, on 20 fresh keys', async () => {
+    for (let index = 0; index < 20; index += 1) {
+      const seed = crypto.getRandomValues(new Uint8Array(32));
+      const library = await xwingKemTesting.keyPairFromSeed(seed);
+      const node = await nodeXWing.keyPairFromSeed(seed);
+      expect(node.publicKey).toEqual(library.publicKey);
+      const sent = await instanceXWing.xwingEncapsulate(library.publicKey);
+      expect(await xwingKemTesting.xwingDecapsulate(library.privateKey, sent.enc)).toEqual(
+        sent.sharedSecret,
+      );
+    }
+  });
 });

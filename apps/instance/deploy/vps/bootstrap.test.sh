@@ -83,7 +83,9 @@ log() { printf '%s %s\n' "$(basename "$0")" "$*" >> "${S}/actions"; }
 last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
 unit_field() { awk -v u="$1" -v f="$2" '$1 == u { print $f }' "${S}/units"; }
 unit_set() {
-  awk -v u="$1" -v e="$2" -v a="$3" '$1 == u { if (e != "") $2 = e; if (a != "") $3 = a } { print }' \
+  # A unit the box does not have yet (one bootstrap.sh writes) is added.
+  awk -v u="$1" -v e="$2" -v a="$3" '$1 == u { if (e != "") $2 = e; if (a != "") $3 = a; seen = 1 } { print }
+    END { if (!seen) print u, (e != "" ? e : "disabled"), (a != "" ? a : "inactive") }' \
     "${S}/units" > "${S}/units.new"
   mv "${S}/units.new" "${S}/units"
 }
@@ -147,10 +149,50 @@ case "$(basename "$0")" in
         ;;
       disable) log "$@"; unit_set "$3" disabled inactive ;;
       start) log "$@"; unit_set "$2" "" active ;;
-      restart | daemon-reload) log "$@" ;;
+      restart | daemon-reload)
+        log "$@"
+        # The connection cap's unit runs the script bootstrap.sh wrote, with
+        # the fake iptables below (#3814).
+        if [ "$1" = restart ] && [ "$2" = onyourleft-connection-cap.service ]; then
+          sh "${R}/usr/local/sbin/onyourleft-connection-cap" || exit 1
+          unit_set "$2" "" active
+        fi
+        ;;
+    esac
+    ;;
+  iptables | ip6tables)
+    # Each family's DOCKER-USER chain, kept as `-S` prints it.
+    f="${S}/$(basename "$0")"
+    [ -e "${S}/$(basename "$0")-broken" ] && exit 1
+    case "$1" in
+      -S) cat "${f}" ;;
+      -I)
+        # -I DOCKER-USER <position> <rule>: the rule goes in at that position
+        # (line 1 is the chain's -N). With ${S}/<family>-loses-inserts the
+        # command reports success and the rule is not there (#3850).
+        n="$3"
+        shift 3
+        log "$(basename "$0")" -I "${n}" "$@"
+        [ -e "${S}/$(basename "$0")-loses-inserts" ] && exit 0
+        { head -n "${n}" "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
+        ;;
+      -D)
+        shift 2
+        log "$(basename "$0")" -D "$@"
+        grep -vxF -- "-A DOCKER-USER $*" "${f}" > "${f}.new"; mv "${f}.new" "${f}"
+        ;;
     esac
     ;;
   sshd) [ ! -e "${S}/sshd-invalid" ] ;;
+  # `ssh -Q kex`: the key exchanges this OpenSSH knows (#3902).
+  # ${S}/no-ssh: no ssh client on the box (#3919), as the shell answers one.
+  ssh)
+    if [ -e "${S}/no-ssh" ]; then
+      printf 'ssh: command not found\n' >&2
+      exit 127
+    fi
+    [ "$1" = -Q ] && [ "$2" = kex ] && cat "${S}/ssh-kex"
+    ;;
   tailscale)
     case "$*" in
       'ip -4') cat "${S}/ip4" ;;
@@ -251,8 +293,8 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd tailscale loginctl passwd \
-    swapon swapoff sysctl journalctl ufw ip ss; do
+  for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd ssh tailscale loginctl passwd \
+    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -307,6 +349,11 @@ new_box() {
   { head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
   printf 'sshd: Accepted publickey for ops from 203.0.113.9\n' > "${S}/journal"
   : > "${S}/actions"
+  # Ubuntu 24.04's OpenSSH 9.6p1, as `ssh -Q kex` lists them (#3902).
+  printf '%s\n' diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 \
+    diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 \
+    diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 \
+    curve25519-sha256 curve25519-sha256@libssh.org sntrup761x25519-sha512@openssh.com > "${S}/ssh-kex"
   printf 'sudo\n' > "${S}/groups"
   printf 'ca-certificates\ncurl\ngnupg\n' > "${S}/dpkg"
   printf 'KEY %s\nSUB D3306A018370199E527AE7997EA0A9C3F273FCD8\n' "${DOCKER_FPR}" > "${S}/keys/docker"
@@ -333,6 +380,22 @@ EOF
   printf '2\n' > "${S}/sysctl-fs.suid_dumpable"
   # The owner is logged in over the tailnet already.
   session 3 "${TS4}"
+  # Docker's DOCKER-USER chain as current Docker leaves it: empty. (Docker
+  # before 28 put a RETURN in it; a case below keeps one.)
+  printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+}
+
+# cap_rule <above> <mask>: one rule of the connection cap as `iptables -S`
+# prints it (read from real iptables, #3850). Written here a second time, so
+# that a changed word in lib.sh turns this suite red.
+cap_rule() {
+  printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n' "$1" "$2"
+}
+# capped_chains <rules after the cap, the same in both families>: true when
+# each family's chain is -N, then its cap rules in order, then those rules.
+capped_chains() {
+  [ "$(cat "${S}/iptables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 32; printf '%s' "${1:-}")" ] \
+    && [ "$(cat "${S}/ip6tables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; printf '%s' "${1:-}")" ]
 }
 
 run_bootstrap() {
@@ -404,6 +467,7 @@ check "first run: sshd keys only, no root, the ops user only, on the tailnet onl
 KbdInteractiveAuthentication no
 PermitRootLogin no
 AllowUsers ops
+KexAlgorithms sntrup761x25519-sha512@openssh.com
 ListenAddress ${TS4}
 ListenAddress ${TS6}" ]'
 check "first run: sshd runs as a service, not from ssh.socket" \
@@ -419,6 +483,12 @@ check "first run: auth.log, the login records and the journal are purged" \
   '[ ! -s "${ROOT}/var/log/auth.log" ] && [ ! -e "${ROOT}/var/log/auth.log.1" ] && [ ! -s "${ROOT}/var/log/wtmp" ] && [ ! -s "${ROOT}/var/log/btmp" ] && [ ! -s "${ROOT}/var/log/lastlog" ] && [ ! -s "${S}/journal" ]'
 check "first run: the window is recorded as closed and purged" '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
 
+check "first run: the cap heads DOCKER-USER: 256 a source in both families, and 1024 an IPv6 /48" 'capped_chains'
+check "first run: nothing in DOCKER-USER logs" '! grep -qE -- "-j (LOG|NFLOG|ULOG)" "${S}/iptables" "${S}/ip6tables"'
+check "first run: the cap's unit runs after Docker, with it, and is enabled" \
+  'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "After=docker.service" "$u" && grep -qx "PartOf=docker.service" "$u" && grep -qx "WantedBy=docker.service" "$u" && grep -qx "ExecStart=/usr/local/sbin/onyourleft-connection-cap" "$u" && grep -q "^onyourleft-connection-cap.service enabled" "${S}/units" && [ -x "${ROOT}/usr/local/sbin/onyourleft-connection-cap" ]'
+check "first run: the cap step passes, as changed" 'grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}"'
+
 # --- a second run changes nothing ----------------------------------------------
 
 find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
@@ -432,6 +502,68 @@ check "second run: rewrites no file" '[ -z "${newer}" ]'
 check "second run: adds no file" '[ "${before_files}" = "${after_files}" ]'
 check "second run: runs no command that changes the box" '[ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ]'
 check "second run: reports nothing as changed" '! grep -q "(changed)" <<< "${out}"'
+
+# --- the connection cap (#3814, #3850) ---------------------------------------------
+
+# A reboot: Docker starts with its chain empty, before the unit runs.
+printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+run_bootstrap
+check "after a reboot that lost the cap: the next run puts it back, both families" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
+
+new_box
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
+run_bootstrap
+check "a Docker that still adds a RETURN to DOCKER-USER: the cap goes in before it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j RETURN"'
+
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 64 32; } > "${S}/iptables"
+run_bootstrap
+check "an older cap (another number) is replaced, and exactly one is left" '[ "${code}" -eq 0 ] && capped_chains'
+
+# The box as #3814 left it: IPv6 capped per /64 only.
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } > "${S}/iptables"
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 64; } > "${S}/ip6tables"
+run_bootstrap
+check "a box with #3814's cap: the /48 cap is added after the /64 one, and nothing doubled" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
+
+# Something put a rule at the head of the chain, above the cap.
+new_box
+run_bootstrap
+for f in iptables ip6tables; do
+  { head -n 1 "${S}/${f}"; printf -- '-A DOCKER-USER -j my-rules\n'; tail -n +2 "${S}/${f}"; } > "${S}/${f}.new"
+  mv "${S}/${f}.new" "${S}/${f}"
+done
+run_bootstrap
+check "a rule put above the cap: the cap is moved back to the head, the rule kept after it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j my-rules"'
+
+# A second copy further down the chain.
+new_box
+run_bootstrap
+cap_rule 256 32 >> "${S}/iptables"
+run_bootstrap
+check "a second copy of the cap further down: removed, one copy left" '[ "${code}" -eq 0 ] && capped_chains'
+
+new_box
+: > "${S}/ip6tables-broken"
+run_bootstrap
+check "ip6tables refuses: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL per-source connection cap" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+# The unit says it ran and the kernel holds no cap: the read-back after it
+# is what catches it (#3850).
+new_box
+: > "${S}/ip6tables-loses-inserts"
+run_bootstrap
+check "the unit succeeds and the cap is not there: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL per-source connection cap -- the cap is not in DOCKER-USER for both families" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
+check "static: the cap logs nothing" '[ -z "${out}" ]'
 
 # --- pinned keys ----------------------------------------------------------------
 
@@ -466,6 +598,10 @@ check "no tailnet login yet: FAIL, exit non-zero" \
 check "no tailnet login yet: public 22 stays open, so the owner is not locked out" \
   'grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q "^ufw delete allow 22/tcp" "${S}/actions"'
 check "no tailnet login yet: sshd still listens everywhere" '! grep -q ListenAddress <<< "$(sshd_dropin)"'
+# #3919: the drop-in written while the window is open is hybrid-only too, not
+# only the one written once it closes.
+check "no tailnet login yet: sshd already offers only hybrid post-quantum key exchange" \
+  '[ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms sntrup761x25519-sha512@openssh.com" ]'
 check "no tailnet login yet: nothing is purged" \
   '[ -s "${ROOT}/var/log/auth.log" ] && [ -s "${S}/journal" ] && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
 
@@ -514,6 +650,31 @@ printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
 run_bootstrap
 check "rules a provider image left behind are deleted" '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ]'
 
+# #3902: an OpenSSH that knows ML-KEM too (9.9 and later) offers every hybrid
+# name it knows, ML-KEM first, and still no classical one.
+new_box
+printf '%s\n' curve25519-sha256 ecdh-sha2-nistp256 mlkem768x25519-sha256 sntrup761x25519-sha512 \
+  sntrup761x25519-sha512@openssh.com >> "${S}/ssh-kex"
+run_bootstrap
+check "a newer OpenSSH: sshd offers ML-KEM first, then both NTRU Prime names, and nothing classical" \
+  '[ "${code}" -eq 0 ] && [ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" ]'
+
+# An OpenSSH with no hybrid post-quantum key exchange: refused before the
+# drop-in is written, and before ufw is touched.
+new_box
+grep -v x25519-sha512 "${S}/ssh-kex" > "${S}/ssh-kex.new" && mv "${S}/ssh-kex.new" "${S}/ssh-kex"
+run_bootstrap
+check "no hybrid post-quantum key exchange: FAIL, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
+# #3919: a box with no ssh client cannot say which key exchanges its OpenSSH
+# knows. Its own FAIL, not "no hybrid key exchange", and nothing changed.
+new_box
+touch "${S}/no-ssh"
+run_bootstrap
+check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
 new_box
 touch "${S}/sshd-invalid"
 run_bootstrap
@@ -525,6 +686,12 @@ printf 'adm\n' > "${S}/groups"
 run_bootstrap
 check "an ops user without sudo: preflight FAIL, nothing changed" \
   '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+new_box
+printf 'sudo docker\n' > "${S}/groups"
+run_bootstrap
+check "an ops user in the docker group: preflight FAIL, nothing changed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight -- the ops user is in the docker group" <<< "${out}" && [ ! -s "${S}/actions" ]'
 
 new_box
 : > "${ROOT}/home/ops/.ssh/authorized_keys"

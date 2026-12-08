@@ -13,9 +13,13 @@
 # names where to look (a file, a container), never what it found.
 #
 # This is the skeleton the later pieces of #3507 extend: the compose file,
-# backups and alerting each add their own checks here.
+# backups and alerting each add their own checks here. The off-box backup's
+# three (#3731) ask restic and B2 over the network, with the credentials in
+# secrets-restic/ beside this file, and print nothing either answered.
 #
-# --outside <host> needs `dig`, `nc` and `curl`, and the box's addresses in
+# --outside <host> needs `dig`, `nc`, `curl` and an OpenSSL 3.5 or later
+# (`openssl` on PATH, or OYL_VPS_OPENSSL: a Mac's own is LibreSSL, so
+# Homebrew's openssl@3), and the box's addresses in
 # the environment (never on the command line, where shell history keeps them):
 #   OYL_VPS_EXPECT_IPV4          the address the A record must name
 #   OYL_VPS_EXPECT_IPV6          the address the AAAA record must name
@@ -31,7 +35,9 @@
 # has closed its window that is the only way in.
 #
 # OYL_VPS_TEST_ROOT is for the suite (check.test.sh) and empty on the box: a
-# directory standing in for `/`.
+# directory standing in for `/`. With it set to the suite's fixture (it holds
+# the marker the suite writes, and is not `/`), OYL_VPS_TEST_ONLY may name the
+# inside lines to run (their functions); anywhere else that is ignored.
 
 set -uo pipefail
 
@@ -170,6 +176,75 @@ caa_ok() {
   [ "${issue}" -eq 1 ]
 }
 
+# txt_records <name>: the name's TXT records, one per line, each record's
+# strings joined into one as SPF and DMARC read them (RFC 7208 3.3).
+txt_records() {
+  dig +short TXT "$1" 2> /dev/null | sed -e 's/" "//g' -e 's/^"//' -e 's/"$//'
+}
+
+# dmarc_tag <tag>: the value of one tag of the DMARC record on stdin, in
+# lower case and trimmed; nothing when the record has no such tag.
+dmarc_tag() {
+  tr ';' '\n' | tr '[:upper:]' '[:lower:]' \
+    | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p" | head -n 1
+}
+
+# dmarc_held_back <host> (#3906): true when mail forged from the host, or from
+# any name under its domain, is held back. A receiver takes the host's own
+# DMARC record, else its organisational domain's, whose sp= (or p= when it
+# has no sp=) governs the names below it (RFC 7489 6.6.3). The public suffix
+# list is not read here, so it climbs from the host to its last two labels as
+# caa_records does, and every record it meets must hold mail back with both
+# p= and sp= (reject or quarantine) and pct= 100 or absent. At least one must
+# be found, and a name with two DMARC records has none (RFC 7489 6.6.3).
+# Prints the reason for a FAIL and never a record: it may name an address.
+dmarc_held_back() {
+  local name="$1" records found=0 policy subdomain pct
+  while :; do
+    records="$(txt_records "_dmarc.${name}" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)')"
+    if [ -n "${records}" ]; then
+      if [ "$(grep -c '' <<< "${records}")" -ne 1 ]; then
+        printf 'two DMARC records on one name: neither applies'
+        return 1
+      fi
+      found=1
+      policy="$(dmarc_tag p <<< "${records}")"
+      subdomain="$(dmarc_tag sp <<< "${records}")"
+      pct="$(dmarc_tag pct <<< "${records}")"
+      case "${policy}" in reject | quarantine) ;; *)
+        printf 'a DMARC record whose p= is not reject or quarantine'
+        return 1
+        ;;
+      esac
+      case "${subdomain:-${policy}}" in reject | quarantine) ;; *)
+        printf 'a DMARC record whose sp= is not reject or quarantine'
+        return 1
+        ;;
+      esac
+      case "${pct:-100}" in 100) ;; *)
+        printf 'a DMARC record with pct= below 100'
+        return 1
+        ;;
+      esac
+    fi
+    case "${name}" in *.*.*) name="${name#*.}" ;; *) break ;; esac
+  done
+  [ "${found}" -eq 1 ] || {
+    printf 'no DMARC record on the host or its domain'
+    return 1
+  }
+}
+
+# spf_sends_none <host> (#3906): true when the host has exactly one SPF
+# record and it is `v=spf1 -all`: no server may send as it. Two SPF records
+# are a permerror (RFC 7208 4.5), which a receiver may treat as none: their
+# lines, joined, can never read as the one record.
+spf_sends_none() {
+  local records
+  records="$(txt_records "$1" | grep -iE '^v=spf1([[:space:]]|$)')"
+  [ "$(tr '[:upper:]' '[:lower:]' <<< "${records}" | tr -s '[:space:]' ' ' | sed 's/ $//')" = 'v=spf1 -all' ]
+}
+
 # cloudflare_ranges: Cloudflare's published ranges, both families, fetched
 # now rather than written here: the list changes, and a public range written
 # into a host-neutral template is exactly what REL004 refuses.
@@ -180,7 +255,7 @@ cloudflare_ranges() {
 }
 
 outside() {
-  local host="$1" resolver a aaaa ranges range address proxied flags
+  local host="$1" resolver a aaaa ranges range address proxied flags why
   resolver="${OYL_VPS_VALIDATING_RESOLVER:-one.one.one.one}"
   a="$(dig +short A "${host}" 2> /dev/null | grep -E '^[0-9]+(\.[0-9]+){3}$' | sort -u)"
   aaaa="$(dig +short AAAA "${host}" 2> /dev/null | grep -E '^[0-9A-Fa-f:]+$' | grep ':' | sort -u)"
@@ -244,7 +319,79 @@ outside() {
     *) vps_fail "outside: DNSSEC AD flag set by a validating resolver" ;;
   esac
 
+  if why="$(dmarc_held_back "${host}")"; then
+    vps_pass "outside: DMARC rejects or quarantines mail forged from the host and its domain"
+  else
+    vps_fail "outside: DMARC rejects or quarantines mail forged from the host and its domain" "${why}"
+  fi
+  if spf_sends_none "${host}"; then
+    vps_pass "outside: SPF says the host sends no mail (v=spf1 -all)"
+  else
+    vps_fail "outside: SPF says the host sends no mail (v=spf1 -all)" "the host's SPF record is missing, doubled, or lets a server send"
+  fi
+
   check_edge "${host}"
+  check_pq_tls "${host}"
+  check_security_txt "${host}"
+}
+
+# The TLS group a client offering only hybrid post-quantum key exchange must
+# get (#3902): X25519 with ML-KEM-768, the group the Caddyfile names first.
+PQ_TLS_GROUP=X25519MLKEM768
+
+# How long one `openssl s_client` may take, answer and all (#3919): it has no
+# bound of its own, and a server that takes the connection and says nothing
+# holds it until the connection drops. OYL_VPS_TLS_WAIT_SECONDS is for the
+# suite; anything but a whole number of seconds is the default.
+TLS_WAIT_SECONDS=15
+[[ "${OYL_VPS_TLS_WAIT_SECONDS:-}" =~ ^[1-9][0-9]{0,2}$ ]] && TLS_WAIT_SECONDS="${OYL_VPS_TLS_WAIT_SECONDS}"
+
+# bounded <command...>: the command, its input /dev/null, killed if it has not
+# ended after TLS_WAIT_SECONDS. Its status, or the kill's. A Mac has no
+# `timeout`, and --outside runs there.
+bounded() {
+  local pid watchdog status
+  "$@" < /dev/null &
+  pid=$!
+  (sleep "${TLS_WAIT_SECONDS}" && kill "${pid}") > /dev/null 2>&1 &
+  watchdog=$!
+  wait "${pid}"
+  status=$?
+  kill "${watchdog}" 2> /dev/null
+  wait "${watchdog}" 2> /dev/null
+  return "${status}"
+}
+
+# pq_openssl: the OpenSSL to ask with, OYL_VPS_OPENSSL or else `openssl` on
+# PATH, when it is OpenSSL 3.5 or later (the first that knows the group).
+# False otherwise: a Mac's own openssl is LibreSSL, whatever its number, and
+# a client that does not know the group cannot offer it alone.
+pq_openssl() {
+  local client="${OYL_VPS_OPENSSL:-openssl}" version
+  command -v "${client}" > /dev/null 2>&1 || return 1
+  version="$("${client}" version 2> /dev/null)"
+  [[ "${version}" =~ ^OpenSSL\ ([0-9]+)\.([0-9]+)[.\ ] ]] || return 1
+  [ "${BASH_REMATCH[1]}" -gt 3 ] || { [ "${BASH_REMATCH[1]}" -eq 3 ] && [ "${BASH_REMATCH[2]}" -ge 5 ]; } || return 1
+  printf '%s' "${client}"
+}
+
+# check_pq_tls <host>: a TLS 1.3 handshake offering ONLY the hybrid group
+# completes on it (#3902). A server with classical key exchange alone refuses
+# the handshake, so nothing but the hybrid group can pass. Nothing it read is
+# printed.
+check_pq_tls() {
+  local host="$1" name="outside: TLS key exchange is hybrid post-quantum (${PQ_TLS_GROUP})" client said
+  if ! client="$(pq_openssl)"; then
+    vps_fail "${name}" "no OpenSSL 3.5 or later to ask with: put one first on PATH, or name it in OYL_VPS_OPENSSL"
+    return
+  fi
+  said="$(bounded "${client}" s_client -connect "${host}:443" -servername "${host}" -tls1_3 \
+    -groups "${PQ_TLS_GROUP}" 2> /dev/null | tr -d '\r')"
+  if grep -qx "Negotiated TLS1.3 group: ${PQ_TLS_GROUP}" <<< "${said}"; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "the handshake offering only ${PQ_TLS_GROUP} did not complete with it: classical key exchange only, or no answer"
+  fi
 }
 
 # check_edge <host>: what Caddy answers the internet (#3729): HTTP redirects
@@ -260,7 +407,7 @@ check_edge() {
     *) vps_fail "outside: HTTP redirects to HTTPS" ;;
   esac
 
-  issuer="$(openssl s_client -connect "${host}:443" -servername "${host}" < /dev/null 2> /dev/null \
+  issuer="$(bounded openssl s_client -connect "${host}:443" -servername "${host}" 2> /dev/null \
     | openssl x509 -noout -issuer 2> /dev/null)"
   if grep -qE "O ?= ?Let's Encrypt" <<< "${issuer}"; then
     vps_pass "outside: the certificate is issued by Let's Encrypt"
@@ -294,6 +441,65 @@ check_edge() {
     vps_pass "outside: /metrics, /admin and /setup answer 404"
   else
     vps_fail "outside: /metrics, /admin and /setup answer 404" "not 404:${not404}"
+  fi
+}
+
+# The fewest days security.txt's Expires may still be ahead: lib.sh's, which
+# deploy.sh holds too (#3882). Once it has passed the instance answers 404 for
+# the file and keeps running, so these lines fail a month before.
+SECURITY_TXT_MIN_DAYS="${VPS_SECURITY_TXT_MIN_DAYS}"
+# The most: RFC 9116 section 2.5.5 asks for less than a year, and the
+# instance refuses more than a year at start. 366 days, for a leap year.
+SECURITY_TXT_MAX_DAYS=366
+
+# check_security_txt <host>: /.well-known/security.txt (#3733, RFC 9116) is
+# served 200 as text/plain, with a Contact that is https: or mailto:, a
+# Canonical naming this host's own file, and exactly one Expires that is an
+# RFC 3339 time more than SECURITY_TXT_MIN_DAYS and at most
+# SECURITY_TXT_MAX_DAYS ahead. Nothing it read is printed: the contact is the
+# operator's.
+check_security_txt() {
+  local host="$1" name='outside: security.txt is valid and more than 30 days from expiry'
+  local answer trailer body expires epoch left
+  answer="$(curl -sS --proto '=https' --max-time 15 -w '\n%{http_code} %{content_type}' \
+    "https://${host}/.well-known/security.txt" 2> /dev/null | tr -d '\r')"
+  trailer="$(tail -n 1 <<< "${answer}")"
+  body="$(sed '$d' <<< "${answer}")"
+  case "${trailer}" in
+    '200 text/plain' | '200 text/plain;'*) ;;
+    '200 '*)
+      vps_fail "${name}" "not text/plain"
+      return
+      ;;
+    *)
+      vps_fail "${name}" "not served; set OYL_INSTANCE_SECURITY_CONTACT and OYL_INSTANCE_SECURITY_EXPIRES in .env, or a later Expires if it has passed"
+      return
+      ;;
+  esac
+  if ! grep -qE '^Contact: (https|mailto):' <<< "${body}"; then
+    vps_fail "${name}" "no https: or mailto: Contact"
+    return
+  fi
+  if ! grep -qxF "Canonical: https://${host}/.well-known/security.txt" <<< "${body}"; then
+    vps_fail "${name}" "Canonical does not name this host's file; check OYL_INSTANCE_ORIGIN"
+    return
+  fi
+  if [ "$(grep -c '^Expires: ' <<< "${body}")" -ne 1 ]; then
+    vps_fail "${name}" "not exactly one Expires"
+    return
+  fi
+  expires="$(sed -n 's/^Expires: //p' <<< "${body}")"
+  if ! epoch="$(vps_iso_epoch "${expires}")"; then
+    vps_fail "${name}" "Expires is not an RFC 3339 time"
+    return
+  fi
+  left=$((epoch - $(date +%s)))
+  if [ "${left}" -le $((SECURITY_TXT_MIN_DAYS * 86400)) ]; then
+    vps_fail "${name}" "Expires is ${SECURITY_TXT_MIN_DAYS} days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env and start the instance again"
+  elif [ "${left}" -gt $((SECURITY_TXT_MAX_DAYS * 86400)) ]; then
+    vps_fail "${name}" "Expires is more than a year away"
+  else
+    vps_pass "${name}"
   fi
 }
 
@@ -358,6 +564,12 @@ check_sshd() {
     vps_pass "inside: sshd root login off"
   else
     vps_fail "inside: sshd root login off"
+  fi
+  # #3902: the key exchanges sshd offers, as it reads its whole configuration.
+  if vps_ssh_kex_pq_only "$(sed -n 's/^kexalgorithms //p' <<< "${config}" | head -n 1)"; then
+    vps_pass "inside: sshd offers only hybrid post-quantum key exchange"
+  else
+    vps_fail "inside: sshd offers only hybrid post-quantum key exchange" "a classical one too, or none: run bootstrap.sh, and check sshd_config.d for an earlier KexAlgorithms"
   fi
 }
 
@@ -489,6 +701,26 @@ check_docker() {
     vps_pass "inside: docker publishes ports on loopback unless told otherwise"
   else
     vps_fail "inside: docker publishes ports on loopback unless told otherwise"
+  fi
+}
+
+# The per-source connection cap bootstrap.sh puts in Docker's DOCKER-USER
+# chain (#3814, #3850): for IPv4 and IPv6 as the kernel holds it now, its
+# rules whole and first in the chain, no rule in the chain logging, FORWARD
+# still sending every packet through the chain, and its unit enabled so a
+# reboot puts it back.
+check_connection_cap() {
+  local bad=0 name
+  name="inside: a per-source cap of ${VPS_CONNECTION_CAP} connections on 80 and 443 (${VPS_CONNECTION_CAP_48} an IPv6 /48), first in DOCKER-USER, both families, logging nothing"
+  iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 || bad=$((bad + 1))
+  ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6 || bad=$((bad + 1))
+  iptables -S FORWARD 2> /dev/null | vps_forward_jumps_docker_user || bad=$((bad + 1))
+  ip6tables -S FORWARD 2> /dev/null | vps_forward_jumps_docker_user || bad=$((bad + 1))
+  [ "$(systemctl is-enabled onyourleft-connection-cap.service 2> /dev/null)" = enabled ] || bad=$((bad + 1))
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${bad} problem(s); run bootstrap.sh"
   fi
 }
 
@@ -672,8 +904,45 @@ check_stack_secrets() {
   fi
 }
 
+# secret_values <file>: what to search for, one a line: the file's content as
+# one line, and, for a file of several lines (the B2 credentials file), the
+# value of each `name = value` line. Only a name that is a name splits, and a
+# value never starts with `=`, so a one-line secret ending in `==` is searched
+# for whole and never as `=`. Builtins only: no value is in a process's
+# arguments.
+secret_values() {
+  local whole line lines=0
+  whole=''
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [ -n "${line}" ] || continue
+    lines=$((lines + 1))
+    whole+="${line}"
+  done < "$1"
+  [ -n "${whole}" ] || return 0
+  printf '%s\n' "${whole}"
+  [ "${lines}" -gt 1 ] || return 0
+  while IFS= read -r line || [ -n "${line}" ]; do
+    line="${line%$'\r'}"
+    [[ "${line}" =~ ^[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=[[:space:]]*([^=[:space:]].*)$ ]] || continue
+    line="${BASH_REMATCH[1]}"
+    line="${line%"${line##*[![:space:]]}"}"
+    printf '%s\n' "${line}"
+  done < "$1"
+}
+
+# holds_secret_of <file> <text>: true when the text holds any value the file
+# does. grep reads the values from a file descriptor and the text on stdin,
+# so neither is on its command line.
+holds_secret_of() {
+  local values
+  values="$(secret_values "$1" 2> /dev/null)"
+  [ -n "${values}" ] || return 1
+  grep -qF -f <(printf '%s\n' "${values}") <<< "$2"
+}
+
 check_stack_environment() {
-  local source id env line name value file secret found=0
+  local source id env line name value file found=0
   source="$(secrets_source)"
   for id in $(docker ps -aq 2> /dev/null); do
     env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
@@ -688,8 +957,7 @@ check_stack_environment() {
     if [ -n "${source}" ]; then
       while IFS= read -r file; do
         [ -n "${file}" ] || continue
-        secret="$(tr -d '\r\n' < "${file}" 2> /dev/null)"
-        [ -n "${secret}" ] && grep -qF -- "${secret}" <<< "${env}" && found=$((found + 1))
+        holds_secret_of "${file}" "${env}" && found=$((found + 1))
       done < <(find "${R}${source}" -type f 2> /dev/null)
     fi
   done
@@ -700,9 +968,464 @@ check_stack_environment() {
   fi
 }
 
+# check_security_txt_expiry: security.txt's Expires, as the running instance
+# has it in its environment (what it serves, which .env may not be yet), is an
+# RFC 3339 time more than SECURITY_TXT_MIN_DAYS days away (#3882). Once it has
+# passed the instance answers 404 for the file and keeps running, so this is
+# the line that says so, a month before, and the daily check runs it. Unset is
+# a FAIL too: the hosted box serves the file (section 5.1 of vps.md). Nothing
+# it read is printed.
+check_security_txt_expiry() {
+  local name="inside: security.txt's Expires is more than ${SECURITY_TXT_MIN_DAYS} days away"
+  local id service rest found='' expires='' epoch
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = instance ] || continue
+    found=1
+    expires="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
+      sed -n 's/^OYL_INSTANCE_SECURITY_EXPIRES=//p' | head -n 1)"
+    break
+  done
+  if [ -z "${found}" ]; then
+    vps_fail "${name}" "no instance container is running"
+  elif [ -z "${expires}" ]; then
+    vps_fail "${name}" "the instance has no OYL_INSTANCE_SECURITY_EXPIRES; set it and OYL_INSTANCE_SECURITY_CONTACT in .env"
+  elif ! epoch="$(vps_iso_epoch "${expires}")"; then
+    vps_fail "${name}" "the instance's OYL_INSTANCE_SECURITY_EXPIRES is not an RFC 3339 time"
+  elif [ $((epoch - $(date +%s))) -le $((SECURITY_TXT_MIN_DAYS * 86400)) ]; then
+    vps_fail "${name}" "it has passed or is ${SECURITY_TXT_MIN_DAYS} days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env and start the instance again"
+  else
+    vps_pass "${name}"
+  fi
+}
+
+# check_mail_links_off (#3918): the running instance does not have
+# OYL_INSTANCE_TLS_ENDS_ON_BOX set to true. With it a mailed code carries a
+# link that is meant to open the app, which is untrue until the link is
+# verified as an Android App Link (#3909, ADR 0105 D-2.3's condition), so it
+# stays off until #3909 lands and changes this line. No instance running has
+# no mail links. Read as the instance reads it: trimmed, in any case. EVERY
+# container of the instance service is read (#3942), so a one-off
+# `docker compose run instance ...` beside the served one cannot hide the
+# setting on either. compose.yaml never passes it, so it comes from a compose
+# override file or a `-e` on the command line, never from .env.
+check_mail_links_off() {
+  local name="inside: mail links off until the App Link is verified (#3909)"
+  local id service rest value on=''
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = instance ] || continue
+    value="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
+      sed -n 's/^OYL_INSTANCE_TLS_ENDS_ON_BOX=//p' | head -n 1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    [ "${value}" = true ] && on=1
+  done
+  if [ -n "${on}" ]; then
+    vps_fail "${name}" "an instance container has OYL_INSTANCE_TLS_ENDS_ON_BOX=true; compose.yaml never passes it, so take it out of the compose override or the docker compose run -e that set it, and recreate or remove that container, until #3909 lands (docs/self-hosting/vps.md, section 5.5)"
+  else
+    vps_pass "${name}"
+  fi
+}
+
+# --- inside: alerting (#3732) --------------------------------------------------
+
+# Where alerting.sh puts the host's side of alerting. The defaults are the
+# box's; the suites point the files at a scratch folder through ${R}.
+ALERTING_LIB=/usr/local/lib/onyourleft
+NTFY_URL_FILE=/etc/onyourleft/ntfy-url
+HEALTHCHECKS_URL_FILE=/etc/onyourleft/healthchecks-url
+HOST_METRICS_FILE=/var/lib/onyourleft/host-metrics/onyourleft.prom
+ALERTING_TIMERS="onyourleft-daily-check.timer onyourleft-host-metrics.timer"
+# Alloy's uid in its Docker Hardened Image (#3776), and where its secrets are.
+ALLOY_UID=473
+ALLOY_SECRETS_TARGET=/run/secrets/alloy
+
+# root_only <file>: the file is there, owned by root, and mode 0600.
+root_only() {
+  [ -f "${R}$1" ] && [ "$(stat -c '%u %a' "${R}$1" 2> /dev/null)" = '0 600' ]
+}
+
+# The hosted rulings of 2026-12-04: no fail2ban or CrowdSec (each keeps a
+# list of client addresses), and no error tracker that captures requests.
+# Packages, their files, and any container running one of their images.
+check_no_trackers() {
+  local found=0 path
+  if dpkg-query -W -f='${Package} ${Status}\n' 2> /dev/null \
+    | grep -E '^(fail2ban|crowdsec[a-z0-9-]*|sentry[a-z0-9-]*|glitchtip[a-z0-9-]*) .* installed$' > /dev/null; then
+    found=$((found + 1))
+  fi
+  for path in /etc/fail2ban /usr/bin/fail2ban-server /etc/crowdsec /usr/bin/crowdsec /usr/bin/cscli; do
+    [ -e "${R}${path}" ] && found=$((found + 1))
+  done
+  if docker ps -a --format '{{.Image}}' 2> /dev/null \
+    | grep -iE '(^|/)(fail2ban|crowdsec|sentry|glitchtip|bugsink)[^/]*$|crowdsecurity/|getsentry/' > /dev/null; then
+    found=$((found + 1))
+  fi
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "inside: no fail2ban, CrowdSec or request-capturing error tracker"
+  else
+    vps_fail "inside: no fail2ban, CrowdSec or request-capturing error tracker" "${found} sign(s) of one"
+  fi
+}
+
+# The login and sudo pushes (login-push.sh): hooked into sshd's and sudo's
+# PAM session above every pam_env line and at session open only (and as
+# root under sudo), the installed hook root's, not writable by anyone else
+# and run by /bin/sh, and the ntfy topic in a root-only file. Above pam_env,
+# open only and not bash because the hook runs as root: after
+# `pam_env.so user_readenv=1` a user's ~/.pam_environment is in its
+# environment (LD_PRELOAD, BASH_ENV), which is root for that user.
+check_login_pushes() {
+  local file bad=0
+  for file in /etc/pam.d/sshd /etc/pam.d/sudo; do
+    awk -v hook="^[[:space:]]*session[[:space:]]+optional[[:space:]]+pam_exec[.]so[[:space:]]+(quiet[[:space:]]+)?seteuid[[:space:]]+type=open_session[[:space:]]+${ALERTING_LIB}/login-push[.]sh[[:space:]]*$" '
+      $0 ~ hook { if (!env) first = 1 }
+      /^[[:space:]]*[^#[:space:]].*pam_env\.so/ { env = 1 }
+      END { exit !first }' "${R}${file}" 2> /dev/null || bad=$((bad + 1))
+  done
+  [ "$(stat -c '%u %a' "${R}${ALERTING_LIB}/login-push.sh" 2> /dev/null)" = '0 755' ] || bad=$((bad + 1))
+  [ "$(head -n 1 "${R}${ALERTING_LIB}/login-push.sh" 2> /dev/null)" = '#!/bin/sh' ] || bad=$((bad + 1))
+  root_only "${NTFY_URL_FILE}" || bad=$((bad + 1))
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
+  else
+    vps_fail "inside: SSH logins and sudo push through PAM, the topic in a root-only file" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
+# The two timers (daily-check.sh and host-metrics.sh) enabled, the ping URL in
+# a root-only file, and the host's numbers written in the last ten minutes.
+check_alerting_timers() {
+  local timer bad=0
+  for timer in ${ALERTING_TIMERS}; do
+    [ "$(systemctl is-enabled "${timer}" 2> /dev/null)" = enabled ] || bad=$((bad + 1))
+  done
+  root_only "${HEALTHCHECKS_URL_FILE}" || bad=$((bad + 1))
+  if [ ! -f "${R}${HOST_METRICS_FILE}" ] || [ -z "$(find "${R}${HOST_METRICS_FILE}" -mmin -10 2> /dev/null)" ]; then
+    bad=$((bad + 1))
+  fi
+  if [ "${bad}" -eq 0 ]; then
+    vps_pass "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
+  else
+    vps_fail "inside: the daily check and host metrics run on timers, the ping URL in a root-only file" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
+# Alloy's secrets (compose.yaml): a folder of uid 473 with 0400 files, mounted
+# on alloy alone, holding the instance's own metrics token (else every scrape
+# is refused and the instance looks down).
+check_alloy_secrets() {
+  local id service rest source="" instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = alloy ] || continue
+    source="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
+      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1)"
+  done
+  if [ -z "${source}" ] || [ ! -d "${R}${source}" ]; then
+    vps_fail "${name}" "alloy or its secrets mount not found"
+    return
+  fi
+  [ "$(stat -c '%u' "${R}${source}" 2> /dev/null)" = "${ALLOY_UID}" ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    [ "$(stat -c '%u %a' "${file}" 2> /dev/null)" = "${ALLOY_UID} 400" ] || bad=$((bad + 1))
+  done < <(find "${R}${source}" -type f 2> /dev/null)
+  [ -f "${R}${source}/remote-write-token" ] || bad=$((bad + 1))
+  instance_source="$(secrets_source)"
+  if [ -z "${instance_source}" ] || ! cmp -s "${R}${source}/metrics-token" "${R}${instance_source}/metrics-token"; then
+    bad=$((bad + 1))
+  fi
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    grep -q "^${source}|" <<< "${mounts}" || continue
+    [[ "$(stack_info "${id}")" == alloy\|* ]] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${bad} problem(s); run alerting.sh"
+  fi
+}
+
+# --- inside: the off-box backup (#3731) ----------------------------------------
+
+# The newest restic snapshot must be younger than this: the backup runs every
+# 6 hours, so one missed run is a FAIL here within the hour.
+RESTIC_MAX_AGE_SECONDS=$((7 * 3600))
+# B2's native sign-in, which answers what a key may do. The S3 API cannot say.
+B2_AUTHORIZE='https://api.backblazeb2.com/b2api/v2/b2_authorize_account'
+
+# deploy_dir: the deploy folder on the box (no test root in front), from the
+# compose file a stack container was started from.
+deploy_dir() {
+  local id service rest files
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest rest files <<< "$(stack_info "${id}")"
+    [ -n "${files}" ] || continue
+    dirname "${files%%,*}"
+    return 0
+  done
+}
+
+check_restic_snapshot() {
+  local name='inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old'
+  local deploy json time epoch newest=0 age dir local_name taken=0
+  deploy="$(deploy_dir)"
+  if [ -z "${deploy}" ]; then
+    vps_fail "${name}" "the stack is not running"
+    return
+  fi
+  # --no-lock: a read that leaves nothing behind in the repository. Only a
+  # snapshot restic.sh tagged complete counts: one restic left incomplete
+  # (exit 3) is not a backup.
+  if ! json="$(vps_restic "${deploy}" snapshots --json --no-lock --host "${VPS_RESTIC_HOST}" \
+    --tag "${VPS_RESTIC_COMPLETE_TAG}" --latest 1 2> /dev/null)"; then
+    vps_fail "${name}" "restic could not list the snapshots; run restic.sh backup and read its journal"
+    return
+  fi
+  while IFS= read -r time; do
+    epoch="$(vps_iso_epoch "${time}")" || continue
+    [ "${epoch}" -gt "${newest}" ] && newest="${epoch}"
+  done < <(grep -oE '"time": *"[^"]+"' <<< "${json}" | sed -E 's/^"time": *"//; s/"$//')
+  age=$(($(date +%s) - newest))
+  if [ "${newest}" -eq 0 ]; then
+    vps_fail "${name}" "the repository holds no complete snapshot of this host"
+    return
+  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le -300 ]; then
+    vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
+    return
+  fi
+  # The local snapshot too: a stalled backup service leaves restic copying
+  # the same old one, every restic snapshot fresh and every ping green.
+  dir="$(sed -n 's/^OYL_BACKUP_DIR=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  local_name="$([ -n "${dir}" ] && cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' |
+    sed 's#^\./##' | LC_ALL=C sort | tail -n 1)"
+  [ -n "${local_name}" ] && taken="$(vps_snapshot_epoch "${local_name}")" || taken=0
+  age=$(($(date +%s) - taken))
+  if [ "${taken}" -eq 0 ]; then
+    vps_fail "${name}" "no local snapshot in OYL_BACKUP_DIR (.env); see docker compose ps backup"
+  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "the newest local snapshot is old: the backup service has stopped (docker compose ps backup)"
+  fi
+}
+
+# The B2 key restic uses holds exactly the four capabilities the runbook
+# grants (an allow-list: writeBuckets could shorten the lifecycle rule,
+# deleteFiles or the retention ones could destroy the history), on one bucket.
+# What it hides, the bucket keeps for VPS_B2_HIDDEN_DAYS days, and the second
+# line reads that rule back. Asked of B2 itself, with the key from its file.
+# The key and the session token reach curl on its standard input, never its
+# arguments, and nothing B2 answered is printed: the answers hold the token.
+B2_CAPABILITIES='listBuckets,listFiles,readFiles,writeFiles'
+check_b2() {
+  local key_name='inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket'
+  local rule_name="inside: the B2 bucket deletes a hidden file after ${VPS_B2_HIDDEN_DAYS_MIN} to ${VPS_B2_HIDDEN_DAYS} days, and hides nothing itself"
+  local deploy file id key answer capabilities account bucket api token buckets rules days
+  deploy="$(deploy_dir)"
+  file="${R}${deploy}/secrets-restic/b2-credentials"
+  if [ -z "${deploy}" ] || [ ! -f "${file}" ]; then
+    vps_fail "${key_name}" "secrets-restic/b2-credentials not found"
+    vps_fail "${rule_name}" "the key could not be read"
+    return
+  fi
+  id="$(sed -n 's/^[[:space:]]*aws_access_key_id[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  key="$(sed -n 's/^[[:space:]]*aws_secret_access_key[[:space:]]*=[[:space:]]*//p' "${file}" | head -n 1 | tr -d '\r\t ')"
+  case "${id}:${key}" in
+    :* | *: | *'"'* | *\\*)
+      vps_fail "${key_name}" "secrets-restic/b2-credentials holds no key in the AWS credentials format"
+      vps_fail "${rule_name}" "the key could not be read"
+      return
+      ;;
+  esac
+  answer="$(printf 'user = "%s:%s"\n' "${id}" "${key}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${B2_AUTHORIZE}" 2> /dev/null | tr -d ' \t\r\n')"
+  key=''
+  capabilities="$(grep -oE '"capabilities":\[[^]]*\]' <<< "${answer}" | head -n 1 |
+    sed 's/^"capabilities":\[//; s/\]$//; s/"//g' | tr ',' '\n' | LC_ALL=C sort | paste -sd , -)"
+  bucket="$(grep -oE '"bucketId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  if [ -z "${capabilities}" ]; then
+    vps_fail "${key_name}" "B2 did not say what the key may do"
+  elif [ "${capabilities}" != "${B2_CAPABILITIES}" ]; then
+    vps_fail "${key_name}" "the key's capabilities are not exactly those four; make one as docs/self-hosting/vps.md section 8.1 says"
+  elif [ -z "${bucket}" ]; then
+    vps_fail "${key_name}" "the key is not limited to one bucket"
+  else
+    vps_pass "${key_name}"
+  fi
+
+  # The lifecycle rule, from b2_list_buckets with the session the sign-in
+  # gave. Its API host must be B2's own, so the token goes nowhere else.
+  account="$(grep -oE '"accountId":"[A-Za-z0-9]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  api="$(grep -oE '"apiUrl":"https://api[0-9]*\.backblazeb2\.com"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  token="$(grep -oE '"authorizationToken":"[^"\\]+"' <<< "${answer}" | head -n 1 | cut -d '"' -f 4)"
+  answer=''
+  if [ -z "${account}" ] || [ -z "${bucket}" ] || [ -z "${api}" ] || [ -z "${token}" ]; then
+    vps_fail "${rule_name}" "B2's sign-in gave no session for one bucket"
+    return
+  fi
+  buckets="$(printf 'header = "Authorization: %s"\ndata = "{\\"accountId\\":\\"%s\\",\\"bucketId\\":\\"%s\\"}"\n' \
+    "${token}" "${account}" "${bucket}" |
+    curl -sS --proto '=https' --tlsv1.2 --max-time 20 --config - "${api}/b2api/v2/b2_list_buckets" 2> /dev/null | tr -d ' \t\r\n')"
+  token=''
+  rules="$(grep -oE '"lifecycleRules":\[[^]]*\]' <<< "${buckets}" | head -n 1)"
+  days="$(grep -oE '"daysFromHidingToDeleting":[0-9]+' <<< "${rules}" | head -n 1 | cut -d : -f 2)"
+  if [ -z "${rules}" ]; then
+    vps_fail "${rule_name}" "B2 did not give the bucket's lifecycle rules"
+  elif [ "$(grep -o '{' <<< "${rules}" | wc -l | tr -d ' ')" != 1 ] || ! grep -qF '"fileNamePrefix":""' <<< "${rules}" ||
+    ! grep -qF '"daysFromUploadingToHiding":null' <<< "${rules}"; then
+    vps_fail "${rule_name}" "the bucket needs one lifecycle rule, for every file, that hides nothing itself (docs/self-hosting/vps.md section 8.1)"
+  elif [ -z "${days}" ] || [ "${days}" -gt "${VPS_B2_HIDDEN_DAYS}" ]; then
+    vps_fail "${rule_name}" "the rule keeps a hidden file for ever or longer than ${VPS_B2_HIDDEN_DAYS} days (docs/self-hosting/vps.md section 8.1)"
+  elif [ "${days}" -lt "${VPS_B2_HIDDEN_DAYS_MIN}" ]; then
+    vps_fail "${rule_name}" "the rule deletes a hidden file within ${VPS_B2_HIDDEN_DAYS_MIN} days, too soon to recover one a stolen key hid (docs/self-hosting/vps.md section 8.4)"
+  else
+    vps_pass "${rule_name}"
+  fi
+}
+
+# secrets-restic/ is restic's alone: uid 1000 and 0700, each file uid 1000 and
+# 0600 (they are typed in by hand, and a default umask makes them readable by
+# every user on the box), and no running container but restic mounts it.
+check_restic_secrets() {
+  local name='inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only'
+  local deploy dir file files=0 bad=0 id mounts service rest source found
+  deploy="$(deploy_dir)"
+  dir="${R}${deploy}/secrets-restic"
+  if [ -z "${deploy}" ] || [ ! -d "${dir}" ]; then
+    vps_fail "${name}" "secrets-restic/ not found"
+    return
+  fi
+  [ "$(stat -c '%u %a' "${dir}" 2> /dev/null)" = '1000 700' ] || bad=$((bad + 1))
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    files=$((files + 1))
+    [ "$(stat -c '%u %a' "${file}" 2> /dev/null)" = '1000 600' ] || bad=$((bad + 1))
+  done < <(find "${dir}" -mindepth 1 2> /dev/null)
+  for id in $(docker ps -aq 2> /dev/null); do
+    mounts="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null)"
+    # The folder, or any one file in it.
+    found=0
+    while IFS='|' read -r source rest; do
+      case "${source}" in "${deploy}/secrets-restic" | "${deploy}/secrets-restic/"*) found=1 ;; esac
+    done <<< "${mounts}"
+    [ "${found}" -eq 1 ] || continue
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = restic ] || bad=$((bad + 1))
+  done
+  if [ "${files}" -gt 0 ] && [ "${bad}" -eq 0 ]; then
+    vps_pass "${name}"
+  elif [ "${files}" -eq 0 ]; then
+    vps_fail "${name}" "it holds nothing"
+  else
+    vps_fail "${name}" "${bad} problem(s): chown -R 1000:1000, chmod 700 on the folder and 600 on each file"
+  fi
+}
+
+# The image .env names for restic is the one restic.sh build made at the
+# commit deploy.sh last verified. A deploy does not rebuild it, so after one
+# this FAILs until `restic.sh build` is run: otherwise a fix the deploy
+# carried for restic or its base would silently not reach the backups.
+check_restic_image() {
+  local name='inside: the restic image is the one built at the deployed commit' deploy image commit
+  deploy="$(deploy_dir)"
+  image="$([ -n "${deploy}" ] && sed -n 's/^OYL_RESTIC_IMAGE=//p' "${R}${deploy}/.env" 2> /dev/null | tail -n 1)"
+  commit="$([ -n "${deploy}" ] && sed -n 's/^commit=//p' "${R}${deploy}/.deployed" 2> /dev/null | head -n 1)"
+  if [ -z "${commit}" ]; then
+    vps_fail "${name}" "no deploy is recorded (.deployed)"
+  elif [ "${image}" = "onyourleft-restic:${commit:0:12}" ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "run restic.sh build after a deploy (docs/self-hosting/vps.md section 8.3)"
+  fi
+}
+
+# restic_environment <deploy dir>: the restic service's environment as
+# restic.compose.yaml gives it, NAME=value a line. It runs only from a timer,
+# so there is usually no container to inspect: Compose resolves the file.
+restic_environment() {
+  docker compose --project-directory "$1" -f "$1/restic.compose.yaml" config restic 2> /dev/null |
+    awk '/^    environment:$/ { e = 1; next }
+      e && /^      [^ ]/ { line = $0; sub(/^ +/, "", line); k = line; sub(/:.*/, "", k)
+        v = line; sub(/^[^:]*: ?/, "", v); gsub(/^"|"$/, "", v); print k "=" v; next }
+      { e = 0 }'
+}
+
+# The two containers that read the instance's data for a backup hold no
+# secret in their environment: no secret-named variable, and no value from
+# the instance's secrets or restic's credentials under any name.
+check_backup_environments() {
+  local name='inside: the backup and restic environments hold no secret' deploy id service rest backup='' restic env line var value file found=0
+  deploy="$(deploy_dir)"
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = backup ] && backup="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
+  done
+  restic="$([ -n "${deploy}" ] && restic_environment "${deploy}")"
+  if [ -z "${backup}" ]; then
+    vps_fail "${name}" "the backup service is not running"
+    return
+  fi
+  if [ -z "${restic}" ]; then
+    vps_fail "${name}" "restic.compose.yaml could not be read"
+    return
+  fi
+  env="${backup}"$'\n'"${restic}"
+  while IFS= read -r line; do
+    var="${line%%=*}"
+    value="${line#*=}"
+    [ -n "${value}" ] && [ "${var}" != "${line}" ] || continue
+    case "${var}" in *_DIR | *_FILE) continue ;; esac
+    grep -qE "${SECRET_NAME}" <<< "${var}" && found=$((found + 1))
+  done <<< "${env}"
+  while IFS= read -r file; do
+    [ -n "${file}" ] || continue
+    holds_secret_of "${file}" "${env}" && found=$((found + 1))
+  done < <({
+    source="$(secrets_source)"
+    [ -n "${source}" ] && find "${R}${source}" -type f 2> /dev/null
+    [ -n "${deploy}" ] && find "${R}${deploy}/secrets-restic" -type f 2> /dev/null
+  })
+  if [ "${found}" -eq 0 ]; then
+    vps_pass "${name}"
+  else
+    vps_fail "${name}" "${found} found"
+  fi
+}
+
+# fixture_root: true only inside check.test.sh's fixture: a test root that
+# holds the marker file the suite writes, and that does not resolve to `/`
+# however it is reached (OYL_VPS_TEST_ROOT=/, or a link to it). A box has no
+# such marker unless root makes one.
+fixture_root() {
+  local real
+  [ -n "${R}" ] && [ -f "${R}/.oyl-check-fixture" ] || return 1
+  real="$(realpath -- "${R}" 2> /dev/null)" || return 1
+  [ -n "${real}" ] && [ "${real}" != / ]
+}
+
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
+    return
+  fi
+  # The suite only: run just the named lines, so a case about one line does
+  # not pay for all of them. Honoured only inside the suite's fixture
+  # (fixture_root), so on the box, whatever is in the environment, every line
+  # runs. A filter that names no check is a FAIL, never an empty clean run.
+  if [ -n "${OYL_VPS_TEST_ONLY:-}" ] && fixture_root; then
+    local only ran=0
+    for only in ${OYL_VPS_TEST_ONLY}; do
+      case "${only}" in
+        check_*) if declare -F "${only}" > /dev/null; then
+          "${only}"
+          ran=$((ran + 1))
+        fi ;;
+      esac
+    done
+    [ "${ran}" -gt 0 ] || vps_fail "inside: OYL_VPS_TEST_ONLY" "it names no check, so nothing was checked"
     return
   fi
   check_ufw
@@ -712,11 +1435,23 @@ inside() {
   check_core_and_swap
   check_tailscale_ssh
   check_docker
+  check_connection_cap
   check_addresses
   check_stack_ports
   check_stack_images
   check_stack_secrets
   check_stack_environment
+  check_security_txt_expiry
+  check_mail_links_off
+  check_no_trackers
+  check_login_pushes
+  check_alerting_timers
+  check_alloy_secrets
+  check_restic_snapshot
+  check_restic_image
+  check_restic_secrets
+  check_b2
+  check_backup_environments
 }
 
 usage() {
@@ -729,6 +1464,10 @@ usage() {
 valid_name() {
   case "$1" in '' | [-.+@]* | *[!A-Za-z0-9.-]*) return 1 ;; esac
 }
+
+# Sourced (host-metrics.sh reads the box with these same checks, #3732):
+# define everything above and run nothing.
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 
 case "${1:-}" in
   --outside)

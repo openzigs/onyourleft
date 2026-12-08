@@ -15,7 +15,10 @@
 # What it does, in order:
 #
 #   1. Preflight: root, Ubuntu, the ops user exists with an authorized key and
-#      sudo. It never creates the user or touches a key.
+#      sudo, and is NOT in the `docker` group: that group is root without a
+#      password (a container can mount `/`), so a stolen SSH key alone would
+#      be root, with no sudo and no sudo push. It never creates the user,
+#      changes a group or touches a key.
 #   2. The Docker and Tailscale apt repositories, each with its signing key
 #      PINNED BY FINGERPRINT: the downloaded key's fingerprint is compared with
 #      the constant below, and a mismatch stops the run with FAIL before the
@@ -25,11 +28,18 @@
 #   4. Docker's daemon.json: the `local` log driver with a max-size, IPv6 and
 #      ip6tables on, and published ports on loopback unless a compose file
 #      names a public address: ufw does not govern a port Docker publishes.
+#  4a. A per-source cap on concurrent connections to 80 and 443, at the head
+#      of Docker's DOCKER-USER chain for both families (and a looser one per
+#      IPv6 /48), put back after every Docker start by a oneshot unit, and
+#      logging nothing (#3814, #3850).
 #   5. Core dumps and swap off; the unneeded services in UNNEEDED_UNITS off.
 #   6. The tailnet: tailscaled running and signed in (`sudo tailscale up` is
 #      the owner's step, because it prints a sign-in link), Tailscale SSH off.
 #   7. sshd: keys only, no root, only the ops user; on the tailnet only once
-#      the bootstrap window has closed.
+#      the bootstrap window has closed. Hybrid post-quantum key exchange only
+#      (#3902): the names in lib.sh's VPS_SSH_PQ_KEX that this OpenSSH knows
+#      (`ssh -Q kex`), and a FAIL with nothing changed when it knows none,
+#      or when there is no ssh client to ask (#3919).
 #   8. ufw: IPv6 on (IPV6=yes); deny incoming; allow 80/tcp and 443/tcp (no
 #      443/udp: no HTTP/3 in the beta); 22/tcp only on tailscale0; logging
 #      off. Rules are compared by what they mean, not by ufw's wording, and a
@@ -151,6 +161,9 @@ preflight() {
   case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
     *" sudo "*) ;;
     *) stop "preflight" "the ops user is not in the sudo group" ;;
+  esac
+  case " $(id -nG "${OPS_USER}" 2> /dev/null) " in
+    *" docker "*) stop "preflight" "the ops user is in the docker group, which is root without a password; take it out (gpasswd -d)" ;;
   esac
   id="$(sed -n 's/^ID=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
   codename="$(sed -n 's/^VERSION_CODENAME=//p' "${R}/etc/os-release" 2> /dev/null | tr -d '"')"
@@ -280,6 +293,130 @@ EOF
   say_step "docker daemon.json"
 }
 
+# --- 4a. a per-source connection cap on 80 and 443 (#3814) -------------------
+
+# Found by the Fable review of #3806: enough idle TCP connections from ONE
+# source stopped Caddy answering anyone else, until they were let go. The cap
+# is in the firewall, not compose: Docker's DOCKER-USER chain sees every new
+# connection to a port a container publishes (ufw's chains never do), so a
+# connection over the cap is refused with a TCP reset before Caddy accepts it.
+#
+#   * ONE SOURCE is an IPv4 address or an IPv6 /64, the share a household's
+#     devices have behind one router.
+#   * 256 is far above what a household needs -- a rider's device holds a
+#     room socket and a handful of HTTP/2 connections, a dozen at most, so
+#     ten riders in one home is about 120 -- and far below what starved
+#     Caddy, whose open-file limit is 8 192 (compose.yaml): the pull request
+#     of #3814 records the count measured against the committed stack.
+#   * A SECOND CAP OF 1024 PER IPv6 /48 (#3850). A client routed more than a
+#     /64 -- a /56 or a /48 is a common allocation -- holds hundreds of /64s,
+#     each under the first cap, and between them they could still use up
+#     Caddy's open files. 1024 is the figure the Fable review of #3847 measured
+#     as effective, an eighth of Caddy's 8 192, and still room for some eighty
+#     riders who share a /48.
+#   * NOTHING IS LOGGED: no LOG or NFLOG target, and no fail2ban or CrowdSec
+#     (the hosted rulings). The kernel counts; nobody keeps a list.
+#   * Only connections Docker forwarded (conntrack state DNAT): the
+#     containers' own outbound connections to some other host's 443 pass the
+#     same chain and are never counted.
+#   * SPOOFED SYNs (#3850). Each SYN is counted, answered or not, so a sender
+#     that forges one rider's address can use up that rider's share. Neither
+#     remedy is taken, on purpose. Counting only established connections
+#     means counting on a packet after the SYN, and the kernel's connlimit
+#     (nf_conncount) adds the same connection again when it sees it twice in
+#     one jiffy: it is built for `-p tcp --syn`, and on later packets it
+#     over-counts and resets a rider's busy connections. A shorter conntrack
+#     timeout for unanswered SYNs opens a hole instead: Caddy's kernel keeps a
+#     half-open connection about a minute, and once the conntrack entry has
+#     expired, the client's late ACK is taken up as a new, uncounted
+#     connection that Caddy then accepts -- a way past the cap for any client,
+#     not only a forger. What is left needs a network that lets its users
+#     forge addresses, and denies one household while it lasts.
+#
+# The rules do not survive a reboot or a Docker restart on their own, so a
+# oneshot unit, started after Docker and with it, puts them back, and this
+# step reads them back from the kernel for both families.
+CONN_CAP_SCRIPT=/usr/local/sbin/onyourleft-connection-cap
+CONN_CAP_UNIT=onyourleft-connection-cap.service
+
+# connection_cap_loaded: the cap heads DOCKER-USER for IPv4 and IPv6, as the
+# checklist reads it (lib.sh).
+connection_cap_loaded() {
+  iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 \
+    && ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6
+}
+
+connection_cap() {
+  local wrote=0
+  put_file "${CONN_CAP_SCRIPT}" 0755 << EOF && wrote=1
+#!/bin/sh
+# Written by apps/instance/deploy/vps/bootstrap.sh (#3814, #3850): a per-source
+# cap on concurrent connections to 80 and 443, at the head of Docker's
+# DOCKER-USER chain: ${VPS_CONNECTION_CAP} from one IPv4 address; ${VPS_CONNECTION_CAP} from one IPv6 /64
+# and ${VPS_CONNECTION_CAP_48} from one /48. Run by ${CONN_CAP_UNIT} after Docker starts.
+# Logs nothing.
+set -uf
+# cap <iptables|ip6tables> <its rules, as \`-S\` prints them, one a line>
+cap() {
+  ipt="\$1"
+  want="\$2"
+  n="\$((\$(printf '%s\n' "\${want}" | wc -l)))"
+  have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+  # Already the head of the chain, word for word, with no other copy: done.
+  if [ "\$(printf '%s\n' "\${have}" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ] \\
+    && [ "\$(printf '%s\n' "\${have}" | grep -cE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)')" -eq "\${n}" ]; then
+    return 0
+  fi
+  # Otherwise every rule of ours goes (an older cap, one pushed down the
+  # chain, a copy), and the wanted ones go in at the head, in order.
+  printf '%s\n' "\${have}" | grep -E -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' \\
+    | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r old; do
+      # shellcheck disable=SC2086 # the rule's words, as iptables printed them
+      "\${ipt}" -D DOCKER-USER \${old} || exit 1
+    done || return 1
+  i=1
+  printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
+    # shellcheck disable=SC2086 # the rule's words, as iptables prints them
+    "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
+    i=\$((i + 1))
+  done
+}
+cap iptables '$(vps_connection_cap_rules 4)' \\
+  && cap ip6tables '$(vps_connection_cap_rules 6)'
+EOF
+  put_file "/etc/systemd/system/${CONN_CAP_UNIT}" 0644 << EOF && wrote=1
+# Written by apps/instance/deploy/vps/bootstrap.sh (#3814).
+[Unit]
+Description=On Your Left: a per-source connection cap on 80 and 443
+After=docker.service
+Requires=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=${CONN_CAP_SCRIPT}
+
+[Install]
+WantedBy=docker.service
+EOF
+  if [ "${wrote}" -eq 1 ]; then
+    systemctl daemon-reload > /dev/null 2>&1 || stop "per-source connection cap" "systemctl daemon-reload failed"
+  fi
+  if [ "$(systemctl is-enabled "${CONN_CAP_UNIT}" 2> /dev/null)" != enabled ]; then
+    systemctl enable "${CONN_CAP_UNIT}" > /dev/null 2>&1 || stop "per-source connection cap" "could not enable ${CONN_CAP_UNIT}"
+    changed=1
+  fi
+  # A changed script, or a firewall without the cap (a reboot Docker beat
+  # the unit to, a flush by hand): run it again.
+  if [ "${wrote}" -eq 1 ] || ! connection_cap_loaded; then
+    systemctl restart "${CONN_CAP_UNIT}" > /dev/null 2>&1 || stop "per-source connection cap" "${CONN_CAP_UNIT} failed"
+    changed=1
+  fi
+  connection_cap_loaded || stop "per-source connection cap" "the cap is not in DOCKER-USER for both families"
+  say_step "per-source connection cap on 80 and 443"
+}
+
 # --- 5. core dumps, swap, services -----------------------------------------
 
 core_dumps() {
@@ -365,7 +502,15 @@ tailnet() {
 # service settings that let sshd bind a tailnet address at boot. True when
 # sshd needs a restart.
 sshd_config() {
-  local tailnet_only="$1" restart=0 before
+  local tailnet_only="$1" restart=0 before known kex
+  # Only names this OpenSSH knows: sshd refuses to start on one it does not,
+  # and Ubuntu 24.04's knows sntrup761x25519-sha512@openssh.com alone (#3902).
+  # The client lists them: with no ssh client there is no list, which is not
+  # an OpenSSH without a hybrid exchange (#3919).
+  known="$(ssh -Q kex 2> /dev/null)" ||
+    stop "sshd hardened" "the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed"
+  kex="$(vps_ssh_pq_kex <<< "${known}")" ||
+    stop "sshd hardened" "this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed"
   before="$(cat "${R}${SSHD_DROPIN}" 2> /dev/null)"
   put_file "${SSHD_DROPIN}" 0644 < <(
     printf '# Written by apps/instance/deploy/vps/bootstrap.sh (#3728). Read first\n'
@@ -374,6 +519,10 @@ sshd_config() {
     printf 'KbdInteractiveAuthentication no\n'
     printf 'PermitRootLogin no\n'
     printf 'AllowUsers %s\n' "${OPS_USER}"
+    # Hybrid post-quantum key exchange only (#3902): a session recorded today
+    # cannot be read later by a quantum computer. A client needs OpenSSH 8.5
+    # or later (docs/self-hosting/vps.md section 10).
+    printf 'KexAlgorithms %s\n' "${kex}"
     if [ "${tailnet_only}" -eq 1 ]; then
       printf 'ListenAddress %s\n' "${TS4}"
       [ -z "${TS6}" ] || printf 'ListenAddress %s\n' "${TS6}"
@@ -734,6 +883,7 @@ apt_repos
 packages
 unattended
 docker_daemon
+connection_cap
 core_dumps
 swap
 services

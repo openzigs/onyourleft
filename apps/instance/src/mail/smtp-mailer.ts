@@ -34,6 +34,9 @@
  *   to an address the CALLER chose, so without this one account (or a few)
  *   could spend the day and leave every rider who has lost their devices with
  *   no recovery mail until midnight UTC, and no notice of a recovery either.
+ * - **Always authenticated** (#3906): `forceAuth`, so a server that
+ *   advertises no AUTH (a receiving MX server the settings were pointed at
+ *   by mistake) is asked to log in anyway, refuses, and gets no mail.
  * - **The EHLO name is the mail-from domain**, never the machine's host name,
  *   which nodemailer would otherwise send and many relays copy into the
  *   `Received:` header every recipient can read.
@@ -230,6 +233,10 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
       ignoreTLS: false,
       opportunisticTLS: false,
       auth: { user: settings.user, pass: settings.password },
+      // Log in even when the server advertises no AUTH (#3906): without it
+      // nodemailer skips the login, so a host and port pointed at a receiving
+      // MX server would deliver the mail unauthenticated.
+      forceAuth: true,
       tls: {
         rejectUnauthorized: true,
         minVersion: 'TLSv1.2',

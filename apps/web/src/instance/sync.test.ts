@@ -40,6 +40,7 @@ import {
   webCryptoHpkePrimitives,
   webCryptoSha256,
   webCryptoVerifier,
+  webXWingEncapsulator,
   type ActivityId,
   type WorkoutGoalsRecord,
   type WorkoutRecord,
@@ -62,9 +63,11 @@ import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summ
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { importActivityFiles } from '../transfer/import-batch';
 import { workoutRow } from '../workouts/library';
+import { ProbeBackoff } from './hybrid-sealing';
 import {
   createInstanceClock,
   sealedInstance,
+  type HybridSealing,
   type InstanceSend,
   type SealedInstance,
 } from './instance-transport';
@@ -204,9 +207,21 @@ function transports(url: string, signingKey: () => Promise<SigningKey>) {
   });
   // The instance answers at `url`; it states, and is sealed to, `origin`.
   const send: InstanceSend = (target, init) => fetch(target.replace(origin, url), init);
+  // ADR 0109 D-5 (#3935: every sealed call takes it): one device's state for
+  // the instance, so the instance, which holds no hybrid key, is probed once.
+  const hybridState = new Map<string, string>();
+  const hybrid: HybridSealing = {
+    xwing: webXWingEncapsulator,
+    storage: {
+      getItem: (key) => hybridState.get(key) ?? null,
+      setItem: (key, value) => void hybridState.set(key, value),
+    },
+    refresh: () => Promise.resolve({}),
+    backoff: new ProbeBackoff(),
+  };
   const instance = async (): Promise<SealedInstance> => {
     const served = (await (await fetch(`${url}/v1/instance/keys`)).json()) as {
-      statements: { statement: { keyId: string; encryptionKey: string } }[];
+      statements: { statement: { keyId: string; encryptionKey: string; serial: number } }[];
     };
     const newest = served.statements.at(-1)?.statement;
     if (newest === undefined) throw new Error('the instance serves no encryption key');
@@ -216,12 +231,14 @@ function transports(url: string, signingKey: () => Promise<SigningKey>) {
         instanceKey: {
           keyId: newest.keyId,
           publicKey: fromHex(newest.encryptionKey, 'the encryption key', 32),
+          serial: newest.serial,
         },
         signingKey: await signingKey(),
         primitives: webCryptoHpkePrimitives,
         sha256: webCryptoSha256,
         clock,
         now: () => NOW * 1000,
+        hybrid,
       },
       send,
     );

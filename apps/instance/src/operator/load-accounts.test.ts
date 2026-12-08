@@ -29,7 +29,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { newRiderKeys, raceLoad } from '../../tools/race-load-run.ts';
 import { signIn, ticketFor } from '../../tools/tunnel-soak-run.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
-import { freeLoopbackPort, testConfig } from '../instance-testing.ts';
+import { heldLoopbackPort, testConfig, type HeldLoopbackPort } from '../instance-testing.ts';
 import { ROUTES } from '../routes.ts';
 import { readServerConfig } from '../server-config.ts';
 import { openDatabase } from '../store/node-sqlite.ts';
@@ -54,10 +54,13 @@ const CHILD_WAIT_MS = 4_000;
 const RACE_WAIT_MS = 3_000;
 
 let running: StartedInstance | undefined;
+let held: HeldLoopbackPort | undefined;
 let directory: string | undefined;
 afterEach(async () => {
   await running?.stop();
   running = undefined;
+  await held?.close();
+  held = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
   directory = undefined;
 });
@@ -139,9 +142,14 @@ async function populated(): Promise<Data> {
   return data;
 }
 
+/**
+ * The instance, at an origin naming a port held for the whole test: the
+ * riders sign the origin, so it is known before the instance listens on 0
+ * behind it (#3939).
+ */
 async function serve(data: Data): Promise<string> {
-  const port = await freeLoopbackPort();
-  const origin = `http://127.0.0.1:${String(port)}`;
+  held = await heldLoopbackPort();
+  const origin = `http://127.0.0.1:${String(held.port)}`;
   const server = readServerConfig(
     { database: data.database, blobs: data.blobs, origin, roomWorkers: '1' },
     1,
@@ -149,12 +157,13 @@ async function serve(data: Data): Promise<string> {
   if (!server.ok) throw new Error(server.problems.join(' '));
   running = await startInstance({
     // The owner's instance: riders are held for approval, and stay so.
-    config: testConfig({ port, bodyLimitBytes: 16_384, registration: 'approval' }),
+    config: testConfig({ bodyLimitBytes: 16_384, registration: 'approval' }),
     server: server.config,
     version: '0',
     notices: '',
     log: () => undefined,
   });
+  held.forwardTo(running.url);
   return origin;
 }
 

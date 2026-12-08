@@ -38,8 +38,16 @@
 #                           deploy.sh and env template the instance's tests read
 #   apps/instance/deploy/vps/compose.yaml, caddy/Caddyfile, instance.env.example
 #                           ... and the VPS deploy's three files that
-#                           vps-compose.test.ts reads (#3729)
+#                           vps-compose.test.ts reads (#3729), and the two of
+#                           the off-box backup it reads too (#3731):
+#                           restic.compose.yaml and restic/Dockerfile
 #   .github/dependabot.yml  which vps-compose.test.ts reads too (#3729)
+#   apps/instance/deploy/alerting/rules.yaml, vps/alloy/config.alloy,
+#   vps/host-metrics.sh     ... and the alerting files vps-alerting.test.ts
+#                           reads (#3732)
+#   apps/instance/deploy/vps/restore-drill.sh
+#                           ... and the restore drill, whose DRILL_HOST
+#                           drill-room.test.ts holds to the client's (#3885)
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
 #                           what the install resolves, its policies and Node
 #   tsconfig*.json  eslint.config.*  vite.config.*  vitest.config.*
@@ -98,6 +106,7 @@ DOCS_READ=(
   docs/agents/ci.md
   docs/moderation/terms-of-service.md
   docs/self-hosting/home-machine.md
+  docs/self-hosting/vps.md
   docs/validation/0002-android-shell-and-game.md
 )
 
@@ -118,9 +127,20 @@ affects() {
     apps/instance/deploy/home/*) return 0 ;;
     # A web test reads the image exception list (#3776), so a change to it counts.
     apps/instance/deploy/image-exceptions.txt) return 0 ;;
+    # home-compose.test.ts lists apps/instance/deploy/ (#3776), so the derived
+    # check counts every file directly in it as read: the scan's VEX (#3934).
+    apps/instance/deploy/instance.vex.json) return 0 ;;
     # vps-compose.test.ts reads these (#3729).
     apps/instance/deploy/vps/compose.yaml | apps/instance/deploy/vps/caddy/Caddyfile) return 0 ;;
     apps/instance/deploy/vps/instance.env.example) return 0 ;;
+    apps/instance/deploy/vps/restic.compose.yaml | apps/instance/deploy/vps/restic/Dockerfile) return 0 ;;
+    # vps-alerting.test.ts reads these (#3732).
+    apps/instance/deploy/alerting/rules.yaml | apps/instance/deploy/vps/alloy/config.alloy) return 0 ;;
+    apps/instance/deploy/vps/host-metrics.sh) return 0 ;;
+    # drill-room.test.ts reads its DRILL_HOST (#3885).
+    apps/instance/deploy/vps/restore-drill.sh) return 0 ;;
+    # security-txt.preflight.test.ts runs it against the instance's reader (#3899).
+    apps/instance/deploy/vps/lib.sh) return 0 ;;
     .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;

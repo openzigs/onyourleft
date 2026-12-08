@@ -28,6 +28,16 @@
 		# HTTP/3 off: no UDP 443 (ufw allows none). Rooms are WebSocket over
 		# TLS on TCP 443 (ADR 0037 D-3), so this costs them nothing.
 		protocols h1 h2
+
+		# A connection that has sent no request header after 10 s is closed
+		# (#3850). Caddy's default is a minute; the time covers the TLS
+		# handshake too, and an idle connection held open with nothing sent is
+		# one of the open files the firewall's per-source cap rations. A
+		# rider's request header arrives in well under a second. Only the
+		# wait for the header: a room socket, once upgraded, is not touched.
+		timeouts {
+			read_header 10s
+		}
 	}
 
 	# NO address and NO request header in Caddy's output (the privacy policy:
@@ -48,6 +58,18 @@
 }
 
 {$OYL_VPS_HOSTNAME} {
+	# Hybrid post-quantum key exchange first (#3902): X25519 with ML-KEM-768,
+	# so traffic recorded today cannot be read later by a quantum computer.
+	# X25519 alone after it, for the devices that offer nothing better (an
+	# older browser or WebView, docs/self-hosting/vps.md section 10). Named
+	# here rather than left to Caddy's default, so a change of default is a
+	# change to this file. No NIST curve: every client that reaches the
+	# instance offers X25519. check.sh --outside proves the hybrid group is
+	# what a client offering only it gets.
+	tls {
+		curves x25519mlkem768 x25519
+	}
+
 	# HSTS WITHOUT includeSubDomains and WITHOUT preload: it binds this name
 	# only, and can be taken back.
 	header Strict-Transport-Security "max-age=31536000"

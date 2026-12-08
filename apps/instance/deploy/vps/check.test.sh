@@ -20,11 +20,23 @@
 # 100.64.0.0/10, are built from their octets when the suite runs. No real
 # address is written anywhere, here or in check.sh.
 #
-# Run: bash apps/instance/deploy/vps/check.test.sh
+# Run: bash apps/instance/deploy/vps/check.test.sh [--part host|backup|outside]
 
 set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# --part host | backup | outside: one of three parts, as CI runs them side by
+# side; no argument runs every case.
+PART=''
+if [ "${1:-}" = --part ]; then
+  PART="${2:-}"
+  case "${PART}" in host | backup | outside) ;; *)
+    printf 'usage: check.test.sh [--part host|backup|outside]\n' >&2
+    exit 2
+    ;;
+  esac
+fi
+part() { [ -z "${PART}" ] || [ "${PART}" = "$1" ]; }
 CHECK="${HERE}/check.sh"
 
 pass=0
@@ -56,7 +68,10 @@ ABOVE_CGNAT="$(octets 100 128 0 0)"
 # Values that must never appear in check.sh's output.
 SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51.100.7
   2001:db8:bad::9 2001:db8:10::10 fd7a:115c:a1e0 "${TS4}" "${BELOW_CGNAT}" "${ABOVE_CGNAT}"
-  your-tailnet OpenSSH_9 acme.example.org)
+  your-tailnet OpenSSH_9 acme.example.org your-topic your-check fixture-metrics-token-value
+  fixture-remote-write-token prometheus.example.org
+  K004fixturekeyid fixture-application-key-value fixture-restic-password fixtureaccount fixturebucketid
+  fixture-bucket fixture-session-token hc-ping.example.org code.example.org security@example.org)
 
 # The fake for every command check.sh runs: it prints a fixture file.
 write_fake() {
@@ -71,13 +86,41 @@ case "$(basename "$0")" in
   tailscale) cat "${F}/tailscale-prefs" ;;
   sshd) cat "${F}/sshd-T" ;;
   ss) cat "${F}/ss" ;;
-  systemctl) cat "${F}/uu-enabled" ;;
+  systemctl)
+    # A unit's own answer when the case wrote one (#3732), else the
+    # unattended-upgrades fixture, as before.
+    if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
+    ;;
+  dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
+  # `-S DOCKER-USER` or `-S FORWARD`.
+  iptables) if [ "$2" = FORWARD ]; then cat "${F}/forward-4"; else cat "${F}/iptables-4"; fi 2> /dev/null ;;
+  ip6tables) if [ "$2" = FORWARD ]; then cat "${F}/forward-6"; else cat "${F}/iptables-6"; fi 2> /dev/null ;;
   apt-config) cat "${F}/apt-config" ;;
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
   journalctl) cat "${F}/journal" ;;
+  date) cat "${F}/now" ;;
+  # As the real one, unless the case says the test root resolves to `/`.
+  realpath)
+    if [ -e "${F}/realpath-root" ]; then printf '/\n'; else (cd -P "$(last "$@")" 2> /dev/null && pwd -P) || exit 1; fi
+    ;;
   docker)
     case "$1" in
+      compose)
+        # restic.compose.yaml (#3731): `run … restic snapshots` and `config restic`.
+        case "$*" in
+          *restic.compose.yaml*' snapshots '*'--tag oyl-complete '*)
+            [ -e "${F}/restic-fails" ] && exit 1
+            cat "${F}/restic-snapshots"
+            ;;
+          # Untagged: every snapshot, with one newer that restic left
+          # incomplete; check.sh must never ask for these.
+          *restic.compose.yaml*' snapshots '*)
+            printf '[{"time":"2026-12-06T11:59:00Z","tree":"cc33","paths":["/backups"],"hostname":"onyourleft","id":"dd44","short_id":"dd44"}]\n'
+            ;;
+          *restic.compose.yaml*' config restic') cat "${F}/restic-config" 2> /dev/null ;;
+        esac
+        ;;
       info) cat "${F}/docker-logdriver" ;;
       network)
         case "$*" in
@@ -88,6 +131,7 @@ case "$(basename "$0")" in
       ps)
         case "$*" in
           *label=com.docker.compose.project*) cat "${F}/docker-ps-stack" ;;
+          *'{{.Image}}'*) cat "${F}/docker-ps-images" 2> /dev/null ;;
           *--format*) cat "${F}/docker-ps-ports" ;;
           *) cat "${F}/docker-ps" ;;
         esac
@@ -104,10 +148,36 @@ case "$(basename "$0")" in
       image) cat "${F}/image-$(last "$@").digests" 2> /dev/null ;;
     esac
     ;;
-  stat) cat "${F}/stat-$(basename "$(last "$@")")" 2> /dev/null ;;
+  stat)
+    # By the file's folder and name when the case wrote that (#3732: the
+    # instance's and Alloy's secrets folders both hold a metrics-token), else
+    # by its name.
+    p="$(last "$@")"
+    k="$(basename "$(dirname "${p}")")-$(basename "${p}")"
+    if [ -f "${F}/stat-${k}" ]; then cat "${F}/stat-${k}"; else cat "${F}/stat-$(basename "${p}")" 2> /dev/null; fi
+    ;;
+  # A logging grep, for the case that holds no value is on its command line.
+  grep)
+    printf '%s\n' "$*" >> "${F}/grep-args"
+    exec /usr/bin/grep "$@"
+    ;;
   openssl)
     case "$1" in
       x509) cat "${F}/cert-issuer" 2> /dev/null ;;
+      version) cat "${F}/openssl-version" 2> /dev/null ;;
+      # The hybrid post-quantum handshake (#3902): its arguments kept, and
+      # the answer the case wrote. The issuer's s_client prints nothing.
+      s_client)
+        # ${F}/s_client-hang: a server that takes the connection and never
+        # answers (#3919). exec, so the bound's kill reaches the wait itself.
+        [ -e "${F}/s_client-hang" ] && exec sleep 30
+        case "$*" in
+          *' -groups '*)
+            printf '%s\n' "$*" > "${F}/pq-args"
+            cat "${F}/pq-handshake" 2> /dev/null
+            ;;
+        esac
+        ;;
     esac
     ;;
   ip)
@@ -122,6 +192,7 @@ case "$(basename "$0")" in
       '+short A '*) cat "${F}/dig-A" ;;
       '+short AAAA '*) cat "${F}/dig-AAAA" ;;
       '+short CAA '*) cat "${F}/dig-CAA-$3" 2> /dev/null || true ;;
+      '+short TXT '*) cat "${F}/dig-TXT-$3" 2> /dev/null || true ;;
       '+dnssec +adflag A '*) cat "${F}/dig-dnssec" ;;
     esac
     ;;
@@ -129,6 +200,18 @@ case "$(basename "$0")" in
     case "$*" in
       *ips-v4*) cat "${F}/cf-v4" ;;
       *ips-v6*) cat "${F}/cf-v6" ;;
+      # security.txt (#3733): the body, then curl's -w trailer, as one file.
+      *'/.well-known/security.txt'*) cat "${F}/security-txt" 2> /dev/null || exit 22 ;;
+      *b2_authorize_account*)
+        printf '%s\n' "$*" > "${F}/b2-args"
+        cat > "${F}/b2-config"
+        cat "${F}/b2-authorize" 2> /dev/null
+        ;;
+      *b2_list_buckets*)
+        printf '%s\n' "$*" > "${F}/b2-list-args"
+        cat > "${F}/b2-list-config"
+        cat "${F}/b2-buckets" 2> /dev/null
+        ;;
       *' http://'*) cat "${F}/http-redirect" 2> /dev/null ;;
       *' -D - '*) cat "${F}/https-headers" 2> /dev/null ;;
       *' https://'*) cat "${F}/status-$(basename "$(last "$@")")" 2> /dev/null ;;
@@ -149,7 +232,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables date realpath; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -206,6 +289,8 @@ new_inside() {
   mkdir -p "${F}" "${ROOT}/var/log/journal" "${ROOT}/var/lib/apt/periodic" "${ROOT}/etc/docker" \
     "${ROOT}/run/systemd/resolve" "${ROOT}/etc/default"
   printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n' > "${ROOT}/etc/default/ufw"
+  # The marker check.sh needs before it honours OYL_VPS_TEST_ONLY (#3731).
+  : > "${ROOT}/.oyl-check-fixture"
   printf '{\n  "RunSSH": false\n}\n' | put tailscale-prefs
   printf '127.0.0.1\n' | put docker-bridge-hostip
 
@@ -232,6 +317,7 @@ listenaddress [fd7a:115c:a1e0::7]:22
 permitrootlogin no
 passwordauthentication no
 kbdinteractiveauthentication no
+kexalgorithms sntrup761x25519-sha512@openssh.com
 versionaddendum none
 EOF
   put ss << 'EOF'
@@ -288,6 +374,19 @@ EOF
 2026-12-04T21:00:07+0000 box kernel: eth0: link up at 21:00:07, mac 52:54:00:12:34:56
 EOF
   daemon_json '"ipv6":true,"ip6tables":true'
+  # The connection cap (#3814, #3850), as `iptables -S DOCKER-USER` prints
+  # it on a box (read from real iptables, nft and legacy): bootstrap.sh's
+  # rules and nothing else, as current Docker leaves the chain empty. IPv6
+  # has the /64 cap, then the /48 one.
+  { printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } | put iptables-4
+  { printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; } | put iptables-6
+  # FORWARD as Docker and tailscaled leave it: tailscaled's jump first, then
+  # Docker's to DOCKER-USER, then the rest.
+  for family in 4 6; do
+    printf -- '-P FORWARD DROP\n-A FORWARD -j ts-forward\n-A FORWARD -j DOCKER-USER\n-A FORWARD -j DOCKER-FORWARD\n-A FORWARD -j ufw-before-logging-forward\n' \
+      | put "forward-${family}"
+  done
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
   # The login records, binary and NUL-padded as on a box, holding only the
   # tailnet's addresses. A `pts/0` terminal and a user name ending in a digit
   # sit right before each address.
@@ -317,19 +416,24 @@ EOF
 DEPLOY=/srv/onyourleft/apps/instance/deploy/vps
 CADDY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/caddy:.*\)$/\1/p' "${HERE}/compose.yaml")"
 CADDY_DIGEST="${CADDY_IMAGE##*@}"
+ALLOY_IMAGE="$(sed -n 's/^ *image: \(ghcr\.io\/openzigs\/dhi\/alloy:.*\)$/\1/p' "${HERE}/compose.yaml")"
+ALLOY_DIGEST="${ALLOY_IMAGE##*@}"
 stack_fixtures() {
   mkdir -p "${ROOT}${DEPLOY}/secrets"
   cp "${HERE}/compose.yaml" "${ROOT}${DEPLOY}/compose.yaml"
-  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\n' > "${ROOT}${DEPLOY}/.env"
+  printf 'OYL_INSTANCE_IMAGE=onyourleft-instance:v1\nOYL_VPS_HOSTNAME=box.example.org\nOYL_RESTIC_IMAGE=onyourleft-restic:0123456789ab\nOYL_BACKUP_DIR=/srv/backups\n' \
+    > "${ROOT}${DEPLOY}/.env"
+  printf 'tag=hosted-v1\ncommit=0123456789abcdef0123456789abcdef01234567\nimage=onyourleft-instance:v1\n' \
+    > "${ROOT}${DEPLOY}/.deployed"
   printf 'fixture-secret-key-value\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
   printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets/metrics-token"
   printf '1000\n' | put stat-secrets
   printf '1000 600\n' | put stat-instance-secret-key
   printf '1000 600\n' | put stat-metrics-token
-  printf 'c1\nc2\nc3\n' | put docker-ps
-  printf 'c1\nc2\nc3\n' | put docker-ps-stack
+  printf 'c1\nc2\nc3\nc4\n' | put docker-ps
+  printf 'c1\nc2\nc3\nc4\n' | put docker-ps-stack
   printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
-    'instance|8787/tcp' 'backup|8787/tcp' | put docker-ps-ports
+    'instance|8787/tcp' 'backup|8787/tcp' 'alloy|12345/tcp' | put docker-ps-ports
   printf 'caddy|%s|sha256:aaa1|%s/compose.yaml\n' "${CADDY_IMAGE}" "${DEPLOY}" | put container-c1.info
   printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c2.info
   printf 'backup|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c3.info
@@ -343,12 +447,146 @@ stack_fixtures() {
   printf '%s\n' PATH=/usr/local/bin OYL_INSTANCE_SECRETS_DIR=/run/secrets/onyourleft \
     OYL_INSTANCE_ORIGIN=https://box.example.org OYL_INSTANCE_REGISTRATION=invite \
     OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE=/run/secrets/onyourleft/discord-bot-token \
-    OYL_INSTANCE_METRICS_TOKEN= | put container-c2.env
+    OYL_INSTANCE_METRICS_TOKEN= OYL_INSTANCE_SECURITY_EXPIRES=2027-06-01T00:00:00.000Z | put container-c2.env
   printf 'PATH=/usr/local/bin\n' | put container-c3.env
   printf 'instance: listening on :8787\n' | put container-c2.log
   printf '/instance\n' | put container-c2.name
   printf 'backup: snapshot written\n' | put container-c3.log
   printf '/backup\n' | put container-c3.name
+  alerting_fixtures
+  restic_fixtures
+}
+
+# Alerting (#3732): Alloy (c4) with its own secrets folder, the PAM hook, the
+# owner's two root-only files, the timers and a fresh host-metrics file.
+alerting_fixtures() {
+  mkdir -p "${ROOT}${DEPLOY}/secrets-alloy" "${ROOT}/etc/pam.d" "${ROOT}/etc/onyourleft" \
+    "${ROOT}/usr/local/lib/onyourleft" "${ROOT}/var/lib/onyourleft/host-metrics"
+  printf 'fixture-metrics-token-value\n' > "${ROOT}${DEPLOY}/secrets-alloy/metrics-token"
+  printf 'fixture-remote-write-token\n' > "${ROOT}${DEPLOY}/secrets-alloy/remote-write-token"
+  printf '473\n' | put stat-secrets-alloy
+  printf '473 400\n' | put stat-secrets-alloy-metrics-token
+  printf '473 400\n' | put stat-secrets-alloy-remote-write-token
+  printf 'alloy|%s|sha256:ddd4|%s/compose.yaml\n' "${ALLOY_IMAGE}" "${DEPLOY}" | put container-c4.info
+  printf 'ghcr.io/openzigs/dhi/alloy@%s\n' "${ALLOY_DIGEST}" | put image-sha256:ddd4.digests
+  printf '%s/alloy|/etc/alloy\n%s/secrets-alloy|/run/secrets/alloy\n/var/lib/onyourleft/host-metrics|/host-metrics\n' \
+    "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
+  printf '%s\n' PATH=/usr/local/bin OYL_ALLOY_REMOTE_WRITE_URL=https://prometheus.example.org/api/prom/push \
+    OYL_ALLOY_REMOTE_WRITE_USER=000000 | put container-c4.env
+  printf 'level=error msg="fixture"\n' | put container-c4.log
+  printf '/alloy\n' | put container-c4.name
+  printf '%s\n' "${CADDY_IMAGE}" onyourleft-instance:v1 onyourleft-instance:v1 "${ALLOY_IMAGE}" | put docker-ps-images
+  printf 'openssh-server install ok installed\nufw install ok installed\n' | put dpkg
+  local stack
+  for stack in sshd sudo; do
+    printf '%s\n' '# PAM configuration for the fixture.' \
+      '# The login and sudo push (#3732), written by alerting.sh. First, above pam_env: see alerting.sh.' \
+      'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh' \
+      '@include common-auth' \
+      'session    required     pam_env.so user_readenv=1 envfile=/etc/default/locale' \
+      '@include common-session' > "${ROOT}/etc/pam.d/${stack}"
+  done
+  printf '#!/bin/sh\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+  printf '0 755\n' | put stat-login-push.sh
+  printf 'https://ntfy.example.org/your-topic\n' > "${ROOT}/etc/onyourleft/ntfy-url"
+  printf 'https://hc-ping.example.org/your-check\n' > "${ROOT}/etc/onyourleft/healthchecks-url"
+  printf '0 600\n' | put stat-ntfy-url
+  printf '0 600\n' | put stat-healthchecks-url
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
+  printf 'enabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
+  printf 'oyl_host_metrics_written_seconds 1\n' > "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
+}
+
+# The off-box backup (#3731): restic.compose.yaml beside compose.yaml, its
+# credentials folder, and what restic, Compose and B2 answer. "Now" is
+# 2026-12-06T12:00:00Z, and the newest snapshot is 2 h 45 min older.
+NOW=1796558400
+restic_fixtures() {
+  cp "${HERE}/restic.compose.yaml" "${ROOT}${DEPLOY}/restic.compose.yaml"
+  # Written straight to the fixture folder: these hold no @…@ placeholder,
+  # and put's sed would cost four processes a file in every case.
+  # The backup service's local snapshots: the newest 3 hours old.
+  mkdir -p "${ROOT}${DEPLOY}/secrets-restic" "${ROOT}/srv/backups/snapshot-2026-12-06T03-00-00-000Z" \
+    "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z" "${ROOT}/srv/backups/pre-deploy"
+  printf '[default]\naws_access_key_id = K004fixturekeyid\naws_secret_access_key = fixture-application-key-value\n' \
+    > "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
+  printf 'fixture-restic-password\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+  printf 'https://hc-ping.example.org/fixture-backup\n' > "${ROOT}${DEPLOY}/secrets-restic/ping-backup"
+  printf '1000 700\n' > "${F}/stat-secrets-restic"
+  for file in b2-credentials restic-password ping-backup; do printf '1000 600\n' > "${F}/stat-${file}"; done
+  printf '%s\n' "${NOW}" > "${F}/now"
+  snapshot_at 2026-12-06T09:15:02.123456789Z
+  cat > "${F}/restic-config" << 'EOF'
+name: onyourleft-restic
+services:
+  restic:
+    cap_drop:
+      - ALL
+    environment:
+      AWS_SHARED_CREDENTIALS_FILE: /run/secrets/restic/b2-credentials
+      RESTIC_CACHE_DIR: /cache
+      RESTIC_PASSWORD_FILE: /run/secrets/restic/restic-password
+      RESTIC_REPOSITORY_FILE: /run/secrets/restic/repository
+    image: onyourleft-restic:0123456789ab
+    read_only: true
+EOF
+  b2_answer '"writeFiles", "listBuckets", "listFiles", "readFiles"' '"fixturebucketid"'
+  b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+}
+
+# b2_rules <rules>: b2_list_buckets's answer, the bucket's lifecycle rules varied.
+b2_rules() {
+  cat > "${F}/b2-buckets" << EOF
+{
+  "buckets": [
+    {
+      "accountId": "fixtureaccount",
+      "bucketId": "fixturebucketid",
+      "bucketName": "fixture-bucket",
+      "bucketType": "allPrivate",
+      "lifecycleRules": [
+        $1
+      ],
+      "revision": 3
+    }
+  ]
+}
+EOF
+}
+
+# snapshot_at <time>: restic's `snapshots --json` with one snapshot at that time.
+snapshot_at() {
+  printf '[{"time":"%s","tree":"aa11","paths":["/backups"],"hostname":"onyourleft","username":"","id":"bb22","short_id":"bb22"}]\n' \
+    "$1" > "${F}/restic-snapshots"
+}
+
+# b2_answer <capabilities> <bucket id or null>: b2_authorize_account's answer.
+b2_answer() {
+  cat > "${F}/b2-authorize" << EOF
+{
+  "absoluteMinimumPartSize": 5000000,
+  "accountId": "fixtureaccount",
+  "allowed": {
+    "bucketId": $2,
+    "bucketName": "fixture-bucket",
+    "capabilities": [
+      $1
+    ],
+    "namePrefix": null
+  },
+  "apiUrl": "https://api000.backblazeb2.com",
+  "authorizationToken": "fixture-session-token",
+  "downloadUrl": "https://f000.backblazeb2.example.org",
+  "recommendedPartSize": 100000000
+}
+EOF
+}
+
+# cap_rule <above> <mask>: one rule of the connection cap as `iptables -S`
+# prints it. Written here a second time, so that a changed word in lib.sh
+# turns this suite red.
+cap_rule() {
+  printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n' "$1" "$2"
 }
 
 # daemon_json <ipv6 part>: the bootstrap's daemon.json, the IPv6 part varied.
@@ -381,10 +619,29 @@ INSIDE_NAMES=(
   "inside: running images match compose.yaml's digests"
   "inside: the secrets folder is uid 1000 with 0600 files, on the instance only"
   "inside: no container's environment holds a secret value"
+  "inside: a per-source cap of 256 connections on 80 and 443 (1024 an IPv6 /48), first in DOCKER-USER, both families, logging nothing"
+  "inside: no fail2ban, CrowdSec or request-capturing error tracker"
+  "inside: SSH logins and sudo push through PAM, the topic in a root-only file"
+  "inside: the daily check and host metrics run on timers, the ping URL in a root-only file"
+  "inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
+  "inside: the newest complete restic snapshot, and the local snapshot it copies, are under 7 hours old"
+  "inside: the restic image is the one built at the deployed commit"
+  "inside: secrets-restic/ is uid 1000 and 0700, its files 0600, mounted by restic only"
+  "inside: the B2 key holds exactly listBuckets, listFiles, readFiles and writeFiles, on one bucket"
+  "inside: the B2 bucket deletes a hidden file after 14 to 21 days, and hides nothing itself"
+  "inside: the backup and restic environments hold no secret"
+  "inside: security.txt's Expires is more than 30 days away"
+  "inside: sshd offers only hybrid post-quantum key exchange"
+  "inside: mail links off until the App Link is verified (#3909)"
 )
+SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
+# INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
+# of them (check.sh honours it only with OYL_VPS_TEST_ROOT); empty is all.
+INSIDE_ONLY=''
 run_inside() {
-  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" bash "${CHECK}" --inside 2>&1)"
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" OYL_VPS_TEST_ONLY="${INSIDE_ONLY}" \
+    bash "${CHECK}" --inside 2>&1)"
   code=$?
 }
 
@@ -427,6 +684,10 @@ edit() {
   mv "$1.edit" "$1"
 }
 
+# --part splits the cases in three for CI's concurrent vps step (rules.yml):
+# the host's inside lines, the off-box backup's lines, and --outside.
+if part host; then
+
 new_inside
 run_inside
 expect "inside: the all-good fixture is green"
@@ -435,6 +696,12 @@ if [ "$(grep -c '^PASS ' <<< "${out}")" -eq "${#INSIDE_NAMES[@]}" ]; then
 else
   bad "inside: the all-good fixture prints one PASS per check"
 fi
+
+# From here each case runs the lines before the off-box backup's, the ones
+# these cases are about; the few that need every line say so. The backup's
+# own block, further down, runs its own.
+LINES_BEFORE_BACKUP='check_ufw check_sshd check_listeners check_unattended check_core_and_swap check_tailscale_ssh check_docker check_connection_cap check_addresses check_stack_ports check_stack_images check_stack_secrets check_stack_environment check_security_txt_expiry check_no_trackers check_login_pushes check_alerting_timers check_alloy_secrets'
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 new_inside
 printf '1000\n' | put uid
@@ -490,6 +757,27 @@ new_inside
 edit "${F}/sshd-T" 's/^permitrootlogin no/permitrootlogin prohibit-password/'
 run_inside
 expect "inside: sshd root login by key" "${INSIDE_NAMES[4]}"
+
+# #3902: sshd offers hybrid post-quantum key exchange and nothing else.
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/&,curve25519-sha256,curve25519-sha256@libssh.org/'
+run_inside
+expect "inside: sshd offers a classical key exchange too" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/kexalgorithms curve25519-sha256/'
+run_inside
+expect "inside: sshd offers only a classical key exchange" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" '/^kexalgorithms /d'
+run_inside
+expect "inside: sshd -T names no key exchange" "${SSHD_KEX}"
+
+new_inside
+edit "${F}/sshd-T" 's/^kexalgorithms .*/kexalgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com/'
+run_inside
+expect "inside: a newer sshd offering ML-KEM and both NTRU Prime names passes"
 
 new_inside
 edit "${F}/ss" 's/\[fd7a:115c:a1e0::7\]:22 /10.0.0.5:22             /'
@@ -742,6 +1030,10 @@ STACK_PORTS_NAME="${INSIDE_NAMES[19]}"
 STACK_IMAGES_NAME="${INSIDE_NAMES[20]}"
 STACK_SECRETS_NAME="${INSIDE_NAMES[21]}"
 STACK_ENV_NAME="${INSIDE_NAMES[22]}"
+TRACKERS_NAME="${INSIDE_NAMES[24]}"
+PUSHES_NAME="${INSIDE_NAMES[25]}"
+TIMERS_NAME="${INSIDE_NAMES[26]}"
+ALLOY_NAME="${INSIDE_NAMES[27]}"
 
 new_inside
 printf '%s\n' 'caddy|0.0.0.0:80->80/tcp, [::]:80->80/tcp, 0.0.0.0:443->443/tcp, [::]:443->443/tcp' \
@@ -795,8 +1087,15 @@ expect "inside: the backup runs another build of the instance image" "${STACK_IM
 
 new_inside
 : | put docker-ps-stack
+INSIDE_ONLY=''
 run_inside
-expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}"
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+# The off-box backup's lines find the deploy folder and the backup service
+# through the stack, so they fail with it (#3731), as Alloy's does (#3732),
+# and security.txt's Expires is read from the running instance (#3882).
+expect "inside: the stack is not running" "${STACK_IMAGES_NAME}" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}" \
+  "${INSIDE_NAMES[28]}" "${INSIDE_NAMES[29]}" "${INSIDE_NAMES[30]}" "${INSIDE_NAMES[31]}" "${INSIDE_NAMES[32]}" \
+  "${INSIDE_NAMES[33]}" "${INSIDE_NAMES[34]}"
 
 new_inside
 printf '0\n' | put stat-secrets
@@ -817,7 +1116,8 @@ expect "inside: the secrets folder mounted on the backup" "${STACK_SECRETS_NAME}
 new_inside
 rm -f "${ROOT}${DEPLOY}/secrets/"*
 run_inside
-expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}"
+# Alloy's copy of the metrics token is now not the instance's (there is none).
+expect "inside: an empty secrets folder" "${STACK_SECRETS_NAME}" "${ALLOY_NAME}"
 
 new_inside
 printf 'OYL_INSTANCE_SECRET_KEY=0123456789abcdef\n' >> "${F}/container-c2.env"
@@ -826,8 +1126,10 @@ expect "inside: the secret key in the instance's environment" "${STACK_ENV_NAME}
 
 new_inside
 printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+INSIDE_ONLY=''
 run_inside
-expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}"
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+expect "inside: a secret file's content under another name" "${STACK_ENV_NAME}" "${INSIDE_NAMES[33]}"
 
 new_inside
 printf 'SMTP_PASSWORD=hunter2\n' >> "${F}/container-c1.env"
@@ -838,6 +1140,761 @@ if grep -qE 'hunter2|0123456789abcdef|fixture-secret-key-value' <<< "${out}"; th
 else
   ok "inside: a secret FAIL prints no secret"
 fi
+
+# security.txt's Expires as the running instance has it (#3882), read at NOW
+# (2026-12-06T12:00:00Z): the instance answers 404 for the file once it has
+# passed and keeps running, so this line, which the daily check runs, is what
+# says so, a month before. Each way it can be wrong turns it, and only it, red.
+SECURITY_EXPIRY_NAME="${INSIDE_NAMES[34]}"
+INSIDE_ONLY='check_security_txt_expiry'
+# expires_is <value>: the instance container's environment, with this Expires.
+expires_is() {
+  edit "${F}/container-c2.env" '/^OYL_INSTANCE_SECURITY_EXPIRES=/d'
+  [ -z "$1" ] || printf 'OYL_INSTANCE_SECURITY_EXPIRES=%s\n' "$1" >> "${F}/container-c2.env"
+}
+for case in '2027-01-05T12:00:01Z|30 days and a second away|' \
+  '2027-01-06T13:00:00+01:00|30 days and an hour away, as an offset|' \
+  '2027-01-05T12:00:00Z|exactly 30 days away|x' '2026-12-16T12:00:00.000Z|10 days away|x' \
+  '2026-12-01T00:00:00Z|passed|x' '2026-12-06T12:00:00Z|passing at this moment|x' \
+  '|unset|x' 'June 2027|not an RFC 3339 time|x'; do
+  IFS='|' read -r value what fails <<< "${case}"
+  new_inside
+  expires_is "${value}"
+  run_inside
+  if [ -n "${fails}" ]; then
+    expect "inside: security.txt's Expires ${what}" "${SECURITY_EXPIRY_NAME}"
+  else
+    expect "inside: security.txt's Expires ${what}"
+  fi
+done
+new_inside
+printf 'c1\nc3\nc4\n' | put docker-ps-stack
+run_inside
+expect "inside: security.txt's Expires with no instance running" "${SECURITY_EXPIRY_NAME}"
+new_inside
+expires_is '2026-12-16T12:00:00.000Z'
+run_inside
+if grep -qF -- '-- it has passed or is 30 days away or less; set a later OYL_INSTANCE_SECURITY_EXPIRES in .env' <<< "${out}" &&
+  ! grep -qF '2026-12-16' <<< "${out}"; then
+  ok "inside: security.txt's Expires FAIL names the setting and never the date"
+else
+  bad "inside: security.txt's Expires FAIL names the setting and never the date"
+fi
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+
+# Mail links stay off until the App Link is verified (#3918, #3909): the
+# running instance's OYL_INSTANCE_TLS_ENDS_ON_BOX, read as the instance
+# reads it. Each way it can be on turns the line, and only it, red.
+MAIL_LINKS_NAME="${INSIDE_NAMES[36]}"
+INSIDE_ONLY='check_mail_links_off'
+for case in 'true|true|x' 'TRUE|in capitals|x' ' true |with spaces|x' 'false|false|' '|empty|'; do
+  IFS='|' read -r value what fails <<< "${case}"
+  new_inside
+  printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=%s\n' "${value}" >> "${F}/container-c2.env"
+  run_inside
+  if [ -n "${fails}" ]; then
+    expect "inside: mail links ${what}" "${MAIL_LINKS_NAME}"
+  else
+    expect "inside: mail links ${what}"
+  fi
+done
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: mail links set on a container that is not the instance"
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
+printf 'c1\nc3\nc4\n' | put docker-ps-stack
+run_inside
+expect "inside: mail links with no instance running"
+# A second instance container, as `docker compose run instance ...` makes
+# (#3942): the line is red when EITHER has the setting on, whichever is read
+# first, and green when neither has.
+for case in 'c2|c5|c2|the first' 'c2|c5|c5|the second' 'c5|c2|c2|the second' 'c2|c5||neither'; do
+  IFS='|' read -r first second on which <<< "${case}"
+  new_inside
+  printf 'instance|onyourleft-instance:v1|sha256:bbb2|%s/compose.yaml\n' "${DEPLOY}" | put container-c5.info
+  printf 'PATH=/usr/local/bin\n' | put container-c5.env
+  printf 'c1\n%s\n%s\nc3\nc4\n' "${first}" "${second}" | put docker-ps-stack
+  for id in "${first}" "${second}"; do
+    value=false
+    [ "${id}" = "${on}" ] && value=true
+    printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=%s\n' "${value}" >> "${F}/container-${id}.env"
+  done
+  run_inside
+  if [ -n "${on}" ]; then
+    expect "inside: mail links on in ${which} of two instance containers (${first} listed first)" "${MAIL_LINKS_NAME}"
+  else
+    expect "inside: mail links on in ${which} of two instance containers"
+  fi
+done
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
+run_inside
+if grep -qF -- 'compose.yaml never passes it' <<< "${out}" && ! grep -qF 'in .env' <<< "${out}"; then
+  ok "inside: mail links FAIL says where the setting came from, and not .env"
+else
+  bad "inside: mail links FAIL says where the setting came from, and not .env"
+fi
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+
+# Alerting (#3732): each line has fixtures that turn it, and only it, red.
+
+new_inside
+printf 'fail2ban install ok installed\n' >> "${F}/dpkg"
+run_inside
+expect "inside: fail2ban installed" "${TRACKERS_NAME}"
+
+new_inside
+printf 'crowdsec-firewall-bouncer-iptables install ok installed\n' >> "${F}/dpkg"
+run_inside
+expect "inside: a CrowdSec bouncer installed" "${TRACKERS_NAME}"
+
+new_inside
+printf 'fail2ban deinstall ok config-files\n' >> "${F}/dpkg"
+run_inside
+expect "inside: fail2ban removed, its config left, is not installed"
+
+new_inside
+mkdir -p "${ROOT}/etc/crowdsec"
+run_inside
+expect "inside: CrowdSec's folder, whatever installed it" "${TRACKERS_NAME}"
+
+new_inside
+mkdir -p "${ROOT}/usr/bin" && : > "${ROOT}/usr/bin/fail2ban-server"
+run_inside
+expect "inside: fail2ban's server, whatever installed it" "${TRACKERS_NAME}"
+
+for image in getsentry/sentry:24.1.0 glitchtip/glitchtip:v4 crowdsecurity/crowdsec:v1.6.0 \
+  ghcr.io/example/fail2ban:1 sentry:9; do
+  new_inside
+  printf '%s\n' "${image}" >> "${F}/docker-ps-images"
+  run_inside
+  expect "inside: a container running ${image}" "${TRACKERS_NAME}"
+done
+
+new_inside
+printf 'ghcr.io/sentry-mirror/app:1\n' >> "${F}/docker-ps-images"
+run_inside
+expect "inside: an image whose folder alone says sentry is not one"
+
+new_inside
+printf '@include common-session\n' > "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's PAM stack has no push" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's/^session optional/# session optional/' "${ROOT}/etc/pam.d/sudo" > "${tmp}/sudo" && mv "${tmp}/sudo" "${ROOT}/etc/pam.d/sudo"
+run_inside
+expect "inside: sudo's push commented out" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's#/usr/local/lib/onyourleft/login-push.sh#/home/ops/login-push.sh#' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" \
+  && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push runs a copy the ops user can write" "${PUSHES_NAME}"
+
+new_inside
+sed -e 's/session optional/session required/' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: a required push could block a login" "${PUSHES_NAME}"
+
+# The hook below `pam_env.so user_readenv=1` runs as root with the user's
+# ~/.pam_environment in its environment.
+new_inside
+grep -v 'login-push' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" \
+  && printf 'session optional pam_exec.so quiet seteuid type=open_session /usr/local/lib/onyourleft/login-push.sh\n' >> "${tmp}/sshd" \
+  && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push below pam_env, where a user's environment reaches it" "${PUSHES_NAME}"
+
+# At session close pam_env has run: a hook that runs then gets the user's
+# environment however high it sits.
+new_inside
+sed -e 's/ type=open_session / /' "${ROOT}/etc/pam.d/sshd" > "${tmp}/sshd" && mv "${tmp}/sshd" "${ROOT}/etc/pam.d/sshd"
+run_inside
+expect "inside: sshd's push runs at session close too" "${PUSHES_NAME}"
+
+# Under sudo the real uid is the user's: without seteuid the hook cannot read
+# the root-only topic, and no sudo push is sent.
+new_inside
+sed -e 's/ seteuid / /' "${ROOT}/etc/pam.d/sudo" > "${tmp}/sudo" && mv "${tmp}/sudo" "${ROOT}/etc/pam.d/sudo"
+run_inside
+expect "inside: sudo's push runs as the user, who cannot read the topic" "${PUSHES_NAME}"
+
+new_inside
+printf '#!/usr/bin/env bash\n' > "${ROOT}/usr/local/lib/onyourleft/login-push.sh"
+run_inside
+expect "inside: the installed hook runs under bash, which sources BASH_ENV" "${PUSHES_NAME}"
+
+new_inside
+printf '1000 755\n' | put stat-login-push.sh
+run_inside
+expect "inside: the installed hook is the ops user's" "${PUSHES_NAME}"
+
+new_inside
+printf '0 777\n' | put stat-login-push.sh
+run_inside
+expect "inside: the installed hook is writable by anyone" "${PUSHES_NAME}"
+
+new_inside
+printf '0 644\n' | put stat-ntfy-url
+run_inside
+expect "inside: the topic file readable by others" "${PUSHES_NAME}"
+
+new_inside
+rm -f "${ROOT}/etc/onyourleft/ntfy-url"
+run_inside
+expect "inside: no topic file" "${PUSHES_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-daily-check.timer
+run_inside
+expect "inside: the daily check's timer off" "${TIMERS_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-host-metrics.timer
+run_inside
+expect "inside: the host metrics timer off" "${TIMERS_NAME}"
+
+new_inside
+printf '1000 600\n' | put stat-healthchecks-url
+run_inside
+expect "inside: the ping URL file is the ops user's" "${TIMERS_NAME}"
+
+new_inside
+touch -t 202001010000 "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
+run_inside
+expect "inside: the host metrics are stale" "${TIMERS_NAME}"
+
+new_inside
+rm -f "${ROOT}/var/lib/onyourleft/host-metrics/onyourleft.prom"
+run_inside
+expect "inside: no host metrics written" "${TIMERS_NAME}"
+
+new_inside
+printf 'c1\nc2\nc3\n' | put docker-ps-stack
+run_inside
+expect "inside: alloy is not running" "${ALLOY_NAME}"
+
+new_inside
+printf '0\n' | put stat-secrets-alloy
+run_inside
+expect "inside: Alloy's secrets folder is root's" "${ALLOY_NAME}"
+
+new_inside
+printf '473 644\n' | put stat-secrets-alloy-remote-write-token
+run_inside
+expect "inside: Alloy's remote-write token readable by others" "${ALLOY_NAME}"
+
+new_inside
+printf '1000 400\n' | put stat-secrets-alloy-metrics-token
+run_inside
+expect "inside: Alloy's copy of the metrics token is not Alloy's" "${ALLOY_NAME}"
+
+new_inside
+rm -f "${ROOT}${DEPLOY}/secrets-alloy/remote-write-token"
+run_inside
+expect "inside: no remote-write token" "${ALLOY_NAME}"
+
+new_inside
+printf 'fixture-metrics-token-stale\n' > "${ROOT}${DEPLOY}/secrets-alloy/metrics-token"
+run_inside
+expect "inside: Alloy's scrape token is not the instance's" "${ALLOY_NAME}"
+
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_caddy_data/_data|/data\n%s/secrets-alloy|/run/secrets/alloy\n' "${DEPLOY}" \
+  | put container-c1.mounts
+run_inside
+expect "inside: Alloy's secrets mounted on caddy" "${ALLOY_NAME}"
+
+new_inside
+printf '%s/alloy|/etc/alloy\n%s/secrets|/run/secrets/onyourleft\n%s/secrets-alloy|/run/secrets/alloy\n' \
+  "${DEPLOY}" "${DEPLOY}" "${DEPLOY}" | put container-c4.mounts
+run_inside
+expect "inside: the instance's secrets mounted on alloy" "${STACK_SECRETS_NAME}"
+
+# The connection cap (#3814): each fixture turns it, and only it, red.
+CAP_NAME="${INSIDE_NAMES[23]}"
+
+new_inside
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | put iptables-4
+run_inside
+expect "inside: no cap for IPv4" "${CAP_NAME}"
+
+new_inside
+printf -- '-N DOCKER-USER\n' | put iptables-6
+run_inside
+expect "inside: no cap for IPv6" "${CAP_NAME}"
+
+new_inside
+: | put iptables-6
+run_inside
+expect "inside: ip6tables has no DOCKER-USER chain" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--connlimit-above 256/--connlimit-above 20000/'
+run_inside
+expect "inside: a cap too high to protect Caddy" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" 's/--connlimit-mask 64/--connlimit-mask 128/'
+run_inside
+expect "inside: an IPv6 cap per address, which one /64 walks around" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--dports 80,443/--dports 80/'
+run_inside
+expect "inside: a cap on 80 alone" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-j REJECT --reject-with tcp-reset/-j ACCEPT/'
+run_inside
+expect "inside: a matching rule that accepts" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-j REJECT --reject-with tcp-reset/-j MARK --set-mark 1/'
+run_inside
+expect "inside: a matching rule whose target does not stop the packet" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/ -m conntrack --ctstate DNAT//'
+run_inside
+expect "inside: a matching rule that does not match Docker's forwarded connections" "${CAP_NAME}"
+
+new_inside
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n%s\n' "$(grep -- '--comment' "${F}/iptables-4")" | put iptables-4
+run_inside
+expect "inside: the cap after a RETURN, where no packet reaches it" "${CAP_NAME}"
+
+# A Docker before 28 still adds a RETURN to the chain: after the cap, it is
+# harmless.
+new_inside
+printf -- '-A DOCKER-USER -j RETURN\n' >> "${F}/iptables-4"
+printf -- '-A DOCKER-USER -j RETURN\n' >> "${F}/iptables-6"
+run_inside
+expect "inside: an older Docker's RETURN after the cap is green"
+
+# #3850: the whole rule line, first in the chain. Each of these passed the
+# check #3814 shipped.
+new_inside
+{ head -n 1 "${F}/iptables-4"; printf -- '-A DOCKER-USER -j my-rules\n'; tail -n +2 "${F}/iptables-4"; } | put iptables-4.new
+mv "${F}/iptables-4.new" "${F}/iptables-4"
+run_inside
+expect "inside: a jump to another chain before the cap, which may accept" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/-p tcp -m tcp/-i eth9 -p tcp -m tcp/'
+run_inside
+expect "inside: a cap narrowed by an added match" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--connlimit-saddr/--connlimit-daddr/'
+run_inside
+expect "inside: a cap counted per destination, not per source" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" '2s/-m multiport --dports 80,443/-m multiport ! --dports 80,443/'
+run_inside
+expect "inside: a cap inverted to every port but 80 and 443" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--tcp-flags FIN,SYN,RST,ACK SYN/--tcp-flags FIN,SYN,RST,ACK ACK/'
+run_inside
+expect "inside: a cap that never sees a SYN" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-4" 's/--reject-with tcp-reset/--reject-with icmp-port-unreachable/'
+run_inside
+expect "inside: a cap that answers with ICMP, not a TCP reset" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" '/--connlimit-mask 48/d'
+run_inside
+expect "inside: no /48 cap for IPv6" "${CAP_NAME}"
+
+new_inside
+edit "${F}/iptables-6" 's/--connlimit-above 1024/--connlimit-above 65536/'
+run_inside
+expect "inside: a /48 cap too high to protect Caddy" "${CAP_NAME}"
+
+new_inside
+cap_rule 64 32 >> "${F}/iptables-4"
+run_inside
+expect "inside: an older cap left further down the chain" "${CAP_NAME}"
+
+# FORWARD must still send packets through DOCKER-USER.
+new_inside
+edit "${F}/forward-4" '/-j DOCKER-USER/d'
+run_inside
+expect "inside: FORWARD no longer jumps to DOCKER-USER (IPv4)" "${CAP_NAME}"
+
+new_inside
+: | put forward-6
+run_inside
+expect "inside: no FORWARD chain to read (IPv6)" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-6" 's/-A FORWARD -j DOCKER-USER/-A FORWARD -i eth9 -j DOCKER-USER/'
+run_inside
+expect "inside: FORWARD jumps to DOCKER-USER for one interface only" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i eth0 -j ACCEPT/'
+run_inside
+expect "inside: FORWARD accepts before it jumps to DOCKER-USER" "${CAP_NAME}"
+
+new_inside
+printf -- '-A DOCKER-USER -p tcp -m multiport --dports 80,443 -j LOG --log-prefix "conn "\n' >> "${F}/iptables-6"
+run_inside
+expect "inside: a LOG rule in the chain" "${CAP_NAME}"
+
+new_inside
+printf 'disabled\n' | put systemctl-is-enabled-onyourleft-connection-cap.service
+run_inside
+expect "inside: the cap's unit is not enabled, so a reboot loses it" "${CAP_NAME}"
+fi
+
+if part backup; then
+STACK_ENV_NAME="${INSIDE_NAMES[22]}"
+
+# The off-box backup (#3731): each line has fixtures that turn it, and only it, red.
+# Each group of cases runs the lines it is about (INSIDE_ONLY), not all of
+# them: the all-good fixture above runs every line together.
+RESTIC_AGE_NAME="${INSIDE_NAMES[28]}"
+RESTIC_IMAGE_NAME="${INSIDE_NAMES[29]}"
+RESTIC_SECRETS_NAME="${INSIDE_NAMES[30]}"
+B2_KEY_NAME="${INSIDE_NAMES[31]}"
+B2_RULE_NAME="${INSIDE_NAMES[32]}"
+BACKUP_ENV_NAME="${INSIDE_NAMES[33]}"
+
+INSIDE_ONLY='check_restic_snapshot'
+new_inside
+snapshot_at 2026-12-06T05:00:01Z
+run_inside
+expect "inside: a snapshot 6 h 59 min 59 s old passes"
+
+new_inside
+snapshot_at 2026-12-06T05:00:00Z
+run_inside
+expect "inside: a snapshot exactly 7 hours old fails" "${RESTIC_AGE_NAME}"
+
+new_inside
+snapshot_at 2026-12-06T03:00:01-02:00
+run_inside
+expect "inside: a snapshot time with an offset is read with it (05:00:01Z)"
+
+new_inside
+snapshot_at 2026-12-06T07:00:00+02:00
+run_inside
+expect "inside: a positive offset moves the time back (05:00:00Z)" "${RESTIC_AGE_NAME}"
+
+new_inside
+printf '[]\n' | put restic-snapshots
+run_inside
+expect "inside: a repository with no snapshot of this host" "${RESTIC_AGE_NAME}"
+# One line per check: a FAIL here, then no second line for the local snapshot.
+if [ "$(grep -cF "${RESTIC_AGE_NAME}" <<< "${out}")" -eq 1 ]; then
+  ok "inside: no complete snapshot is one line, not a FAIL and then a second line"
+else
+  bad "inside: no complete snapshot is one line, not a FAIL and then a second line"
+fi
+
+new_inside
+: > "${F}/restic-fails"
+run_inside
+expect "inside: restic could not list the snapshots" "${RESTIC_AGE_NAME}"
+
+INSIDE_ONLY='check_b2'
+new_inside
+b2_answer '"deleteFiles", "listBuckets", "listFiles", "readFiles", "writeFiles"' '"fixturebucketid"'
+run_inside
+expect "inside: a B2 key with deleteFiles" "${B2_KEY_NAME}"
+
+new_inside
+b2_answer '"listBuckets", "listFiles", "readFiles", "writeFiles"' null
+run_inside
+expect "inside: a B2 key for every bucket" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+# An allow-list: any capability beyond the four is a FAIL, whichever it is,
+# and so is one of the four missing.
+for extra in writeBuckets bypassGovernance writeFileRetentions shareFiles; do
+  new_inside
+  b2_answer "\"listBuckets\", \"listFiles\", \"readFiles\", \"writeFiles\", \"${extra}\"" '"fixturebucketid"'
+  run_inside
+  expect "inside: a B2 key with ${extra} as well" "${B2_KEY_NAME}"
+done
+new_inside
+b2_answer '"listBuckets", "listFiles", "writeFiles"' '"fixturebucketid"'
+run_inside
+expect "inside: a B2 key without readFiles" "${B2_KEY_NAME}"
+
+new_inside
+: | put b2-authorize
+run_inside
+expect "inside: B2 did not answer" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+new_inside
+rm "${ROOT}${DEPLOY}/secrets-restic/b2-credentials"
+run_inside
+expect "inside: no B2 credentials file" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+# The bucket's lifecycle rule (owner decision of 2026-12-06: at most 21 days).
+for days in 1 13; do
+  new_inside
+  b2_rules "{ \"daysFromHidingToDeleting\": ${days}, \"daysFromUploadingToHiding\": null, \"fileNamePrefix\": \"\" }"
+  run_inside
+  expect "inside: a rule of ${days} day(s) leaves too little time to recover" "${B2_RULE_NAME}"
+done
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 14, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule of 14 days passes"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 22, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule of 22 days is longer than the policy allows" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 30, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: the old 30-day rule fails" "${B2_RULE_NAME}"
+new_inside
+b2_rules ''
+run_inside
+expect "inside: no lifecycle rule: hidden files kept for ever" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": null, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule that never deletes a hidden file" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": 7, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a rule that hides live files itself" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "data/" }'
+run_inside
+expect "inside: a rule for part of the bucket only" "${B2_RULE_NAME}"
+new_inside
+b2_rules '{ "daysFromHidingToDeleting": 21, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }, { "daysFromHidingToDeleting": 400, "daysFromUploadingToHiding": null, "fileNamePrefix": "" }'
+run_inside
+expect "inside: a second rule beside the right one" "${B2_RULE_NAME}"
+new_inside
+: | put b2-buckets
+run_inside
+expect "inside: B2 did not list the bucket" "${B2_RULE_NAME}"
+new_inside
+edit "${F}/b2-authorize" 's#https://api000.backblazeb2.com#https://api000.backblazeb2.example.org#'
+run_inside
+expect "inside: a session whose API host is not B2's gets no token" "${B2_RULE_NAME}"
+if [ ! -e "${F}/b2-list-config" ]; then ok "inside: nothing sent to an API host that is not B2's"; else bad "inside: nothing sent to an API host that is not B2's"; fi
+new_inside
+run_inside
+if grep -qxF 'header = "Authorization: fixture-session-token"' "${F}/b2-list-config" 2> /dev/null &&
+  grep -qxF 'data = "{\"accountId\":\"fixtureaccount\",\"bucketId\":\"fixturebucketid\"}"' "${F}/b2-list-config" &&
+  ! grep -qF fixture-session-token "${F}/b2-list-args" && grep -qF 'https://api000.backblazeb2.com/b2api/v2/b2_list_buckets' "${F}/b2-list-args"; then
+  ok "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
+else
+  bad "inside: the bucket is listed with the session token on curl's stdin, never in its arguments"
+fi
+
+INSIDE_ONLY='check_restic_secrets check_b2'
+# secrets-restic/: modes, owner and mounts.
+new_inside
+printf '1000 755\n' | put stat-secrets-restic
+run_inside
+expect "inside: secrets-restic/ others can list" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf '0 644\n' | put stat-restic-password
+run_inside
+expect "inside: a restic credential typed in with sudo and the default umask" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n%s/secrets-restic|/run/secrets/restic\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: secrets-restic/ mounted on the backup service" "${RESTIC_SECRETS_NAME}"
+new_inside
+printf 'c1\nc2\nc3\nc4\nc5\n' | put docker-ps
+printf 'restic|onyourleft-restic:0123456789ab|sha256:ccc3|%s/restic.compose.yaml\n' "${DEPLOY}" | put container-c5.info
+printf '%s/secrets-restic|/run/secrets/restic\n' "${DEPLOY}" | put container-c5.mounts
+run_inside
+if ! grep -qF "FAIL ${RESTIC_SECRETS_NAME}" <<< "${out}"; then
+  ok "inside: a running restic container may mount it"
+else
+  bad "inside: a running restic container may mount it"
+fi
+new_inside
+printf '/var/lib/docker/volumes/onyourleft_data/_data|/data\n/srv/backups|/backups\n%s/secrets-restic/restic-password|/run/one-file\n' "${DEPLOY}" \
+  | put container-c3.mounts
+run_inside
+expect "inside: one file of secrets-restic/ mounted on the backup service" "${RESTIC_SECRETS_NAME}"
+new_inside
+rm -rf "${ROOT}${DEPLOY}/secrets-restic"
+run_inside
+expect "inside: no secrets-restic/" "${RESTIC_SECRETS_NAME}" "${B2_KEY_NAME}" "${B2_RULE_NAME}"
+
+INSIDE_ONLY='check_restic_image'
+# The restic image after a deploy.
+new_inside
+printf 'tag=hosted-v2\ncommit=fedcba9876543210fedcba9876543210fedcba98\nimage=onyourleft-instance:v2\n' > "${ROOT}${DEPLOY}/.deployed"
+run_inside
+expect "inside: a deploy since restic.sh build" "${RESTIC_IMAGE_NAME}"
+new_inside
+edit "${ROOT}${DEPLOY}/.env" '/^OYL_RESTIC_IMAGE=/d'
+run_inside
+expect "inside: restic never built" "${RESTIC_IMAGE_NAME}"
+new_inside
+rm "${ROOT}${DEPLOY}/.deployed"
+run_inside
+expect "inside: no deploy recorded" "${RESTIC_IMAGE_NAME}"
+
+INSIDE_ONLY='check_restic_snapshot'
+# A stalled backup service: restic's snapshots stay fresh, the local one does not.
+new_inside
+rm -rf "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z"
+mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T05-00-01-000Z"
+run_inside
+expect "inside: a local snapshot 6 h 59 min 59 s old passes"
+new_inside
+rm -rf "${ROOT}/srv/backups/snapshot-2026-12-06T09-00-00-000Z"
+mkdir -p "${ROOT}/srv/backups/snapshot-2026-12-06T05-00-00-000Z"
+run_inside
+expect "inside: the backup service stopped: the newest local snapshot is 7 hours old" "${RESTIC_AGE_NAME}"
+new_inside
+rm -rf "${ROOT}/srv/backups/"snapshot-*
+run_inside
+expect "inside: no local snapshot at all" "${RESTIC_AGE_NAME}"
+new_inside
+edit "${ROOT}${DEPLOY}/.env" '/^OYL_BACKUP_DIR=/d'
+run_inside
+expect "inside: no OYL_BACKUP_DIR in .env" "${RESTIC_AGE_NAME}"
+
+# The newest snapshot restic left incomplete does not count.
+new_inside
+snapshot_at 2026-12-06T04:00:00Z
+run_inside
+expect "inside: an old complete snapshot fails though a newer incomplete one exists" "${RESTIC_AGE_NAME}"
+
+INSIDE_ONLY='check_b2'
+new_inside
+run_inside
+if grep -qF 'fixture-application-key-value' "${F}/b2-args" || ! grep -qxF 'user = "K004fixturekeyid:fixture-application-key-value"' "${F}/b2-config"; then
+  bad "inside: the B2 key reaches curl on stdin, never in its arguments"
+else
+  ok "inside: the B2 key reaches curl on stdin, never in its arguments"
+fi
+
+INSIDE_ONLY='check_stack_environment check_backup_environments'
+new_inside
+printf 'RESTIC_PASSWORD=fixture-restic-password\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: the restic password in the backup's environment" "${STACK_ENV_NAME}" "${BACKUP_ENV_NAME}"
+
+new_inside
+printf 'NOTHING_TO_SEE=fixture-restic-password\n' >> "${F}/container-c3.env"
+run_inside
+expect "inside: the restic password's value under another name in the backup's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      AWS_SECRET_ACCESS_KEY: fixture-application-key-value#'
+run_inside
+expect "inside: the B2 key in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      B2_SEED: fixture-secret-key-value#'
+run_inside
+expect "inside: the instance's secret key under another name in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      B2_APP: fixture-application-key-value#'
+run_inside
+expect "inside: the B2 key's value under another name in restic's environment" "${BACKUP_ENV_NAME}"
+
+new_inside
+: | put restic-config
+run_inside
+expect "inside: restic.compose.yaml that Compose cannot read" "${BACKUP_ENV_NAME}"
+
+# A one-line secret ending in `==` (base64) is searched for whole, never as
+# "=" (#3731's cycle 2: a false FAIL), in both copies of the search.
+new_inside
+printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+run_inside
+expect "inside: secrets ending in == are not a false FAIL"
+
+# Each of secret_values' two guards on its own. A one-line secret holding an
+# `=` is searched for whole only, never split: "Q=bin" would match "bin" in
+# every PATH. And in a file of several lines, a line that is base64 ending in
+# `==` is not read as a name and the value "=".
+new_inside
+printf 'Q=bin\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+run_inside
+expect "inside: a one-line secret with an = in it is searched for whole only"
+new_inside
+printf 'Zml4dHVyZS1hYmM=\nYW5vdGhlcg==\n' > "${ROOT}${DEPLOY}/secrets/two-line-key"
+printf '1000 600\n' | put stat-two-line-key
+run_inside
+expect "inside: a file of base64 lines ending in = or == is not split at its padding"
+new_inside
+printf 'Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' > "${ROOT}${DEPLOY}/secrets-restic/restic-password"
+printf 'Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' > "${ROOT}${DEPLOY}/secrets/instance-secret-key"
+printf 'SEED=Zml4dHVyZS1yZXN0aWMtcGFzc3dvcmQ==\n' >> "${F}/container-c3.env"
+printf 'OTHER=Zml4dHVyZS1zZWNyZXQta2V5LXZhbHVl==\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: such a secret under another name is still found, by both searches" "${STACK_ENV_NAME}" "${BACKUP_ENV_NAME}"
+
+# No secret value is ever on grep's command line: a logging grep sees every
+# call, and none holds a value from either secrets folder.
+new_inside
+ln -s fake "${tmp}/bin/grep"
+printf 'BACKUP_SEED=fixture-secret-key-value\n' >> "${F}/container-c3.env"
+run_inside
+rm "${tmp}/bin/grep"
+leaked=0
+for value in fixture-restic-password fixture-application-key-value K004fixturekeyid fixture-secret-key-value \
+  fixture-metrics-token-value hc-ping.example.org fixture-session-token; do
+  grep -qF -- "${value}" "${F}/grep-args" 2> /dev/null && leaked=$((leaked + 1))
+done
+if [ -s "${F}/grep-args" ] && [ "${leaked}" -eq 0 ] && grep -qF "FAIL ${BACKUP_ENV_NAME}" <<< "${out}"; then
+  ok "inside: no secret value on grep's command line, and the search still finds one"
+else
+  bad "inside: no secret value on grep's command line, and the search still finds one (${leaked} leaked)"
+fi
+
+# The filter is the suite's alone (Fable's final review of #3863): check.sh
+# honours it only in a fixture root that holds the marker and does not
+# resolve to `/`; anywhere else every line runs, and a filter that names no
+# check is a FAIL.
+INSIDE_ONLY='check_b2'
+all_lines() { [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq "${#INSIDE_NAMES[@]}" ]; }
+new_inside
+run_inside
+if [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq 2 ]; then ok "filter: honoured in the fixture (two lines)"; else bad "filter: honoured in the fixture (two lines)"; fi
+new_inside
+rm "${ROOT}/.oyl-check-fixture"
+run_inside
+if all_lines; then ok "filter: ignored in a test root with no marker: every line runs"; else bad "filter: ignored in a test root with no marker: every line runs"; fi
+new_inside
+: > "${F}/realpath-root"
+run_inside
+if all_lines; then ok "filter: ignored when the test root resolves to /, marker or not: every line runs"; else bad "filter: ignored when the test root resolves to /, marker or not: every line runs"; fi
+new_inside
+out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ONLY=check_b2 bash "${CHECK}" --inside 2>&1)"
+if all_lines; then ok "filter: ignored with no test root: every line runs"; else bad "filter: ignored with no test root: every line runs"; fi
+new_inside
+INSIDE_ONLY='check_nope not_a_check'
+run_inside
+if [ "${code}" -ne 0 ] && [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq 1 ] &&
+  grep -qx 'FAIL inside: OYL_VPS_TEST_ONLY -- it names no check, so nothing was checked' <<< "${out}"; then
+  ok "filter: one that names no check is a FAIL and a non-zero exit, never an empty clean run"
+else
+  bad "filter: one that names no check is a FAIL and a non-zero exit, never an empty clean run"
+fi
+
+INSIDE_ONLY=''
+fi
+
+if part outside; then
 
 # --- outside ---------------------------------------------------------------
 
@@ -857,6 +1914,13 @@ new_outside() {
     | put dig-CAA-example.org
   printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1\n' \
     | put dig-dnssec
+  # Mail forged from the host is held back (#3906): DMARC on the
+  # organisational domain covers the host and every name below it, and the
+  # host's SPF says it sends no mail. Other TXT records sit beside them, as
+  # they do on a real name. The reports address must never be printed.
+  printf '"v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s; rua=mailto:dmarc-reports@reports.example.net"\n' \
+    | put dig-TXT-_dmarc.example.org
+  printf '"site-verification=synthetic-token"\n"v=spf1 -all"\n' | put "dig-TXT-${HOST}"
   printf '198.51.100.0/24\n' | put cf-v4
   printf '2001:db8:cf::/48\n' | put cf-v6
   # The last line is the IPv6 route probe: the validating resolver's name, 443.
@@ -869,6 +1933,42 @@ new_outside() {
   printf 'HTTP/2 200\r\ncontent-type: application/json\r\nstrict-transport-security: max-age=31536000\r\n\r\n' \
     | put https-headers
   for path in metrics admin setup; do printf '404' | put "status-${path}"; done
+  # security.txt (#3733), read at NOW_OUTSIDE (2026-12-06T12:00:00Z): it
+  # expires in about six months.
+  printf '%s\n' "${NOW_OUTSIDE}" | put now
+  security_txt '2027-06-01T00:00:00.000Z'
+  # The hybrid post-quantum handshake (#3902): an OpenSSL that knows the
+  # group, and an answer that took it. The address it dialled is in the
+  # answer, as s_client prints one: it must never reach the output.
+  printf 'OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)\n' | put openssl-version
+  pq_handshake X25519MLKEM768
+  PQ_OPENSSL=''
+  TLS_WAIT=''
+}
+
+# pq_handshake <group>: what `openssl s_client` prints when the handshake
+# completes with that group. X25519 alone is printed as a temporary key, as a
+# real one does.
+pq_handshake() {
+  {
+    printf 'Connecting to 192.0.2.10\r\nCONNECTED(00000003)\r\n---\r\n'
+    if [ "$1" = X25519 ]; then
+      printf 'Peer Temp Key: X25519, 253 bits\r\n'
+    else
+      printf 'Negotiated TLS1.3 group: %s\r\n' "$1"
+    fi
+    printf 'New, TLSv1.3, Cipher is TLS_AES_128_GCM_SHA256\r\n'
+  } | put pq-handshake
+}
+
+# The clock the outside cases run at: 2026-12-06T12:00:00Z.
+NOW_OUTSIDE=1796558400
+
+# security_txt <expires> [trailer]: the file the instance serves, with this
+# Expires, and curl's `-w` trailer (status and content type).
+security_txt() {
+  printf 'Contact: https://code.example.org/security/advisories/new\nExpires: %s\nCanonical: https://%s/.well-known/security.txt\n\n%s\n' \
+    "$1" "${HOST}" "${2:-200 text/plain; charset=utf-8}" | put security-txt
 }
 
 OUTSIDE_A="outside: A resolves to the box"
@@ -885,21 +1985,101 @@ OUTSIDE_ISSUER="outside: the certificate is issued by Let's Encrypt"
 OUTSIDE_HSTS="outside: HSTS without includeSubDomains or preload"
 OUTSIDE_H3="outside: no Alt-Svc offering h3"
 OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
+OUTSIDE_SECURITY_TXT="outside: security.txt is valid and more than 30 days from expiry"
+OUTSIDE_PQ="outside: TLS key exchange is hybrid post-quantum (X25519MLKEM768)"
+OUTSIDE_DMARC="outside: DMARC rejects or quarantines mail forged from the host and its domain"
+OUTSIDE_SPF="outside: SPF says the host sends no mail (v=spf1 -all)"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
-    OYL_VPS_EXPECT_IPV6="${EXPECT6}" bash "${CHECK}" --outside "${HOST}" 2>&1)"
+    OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" OYL_VPS_TLS_WAIT_SECONDS="${TLS_WAIT:-}" \
+    bash "${CHECK}" --outside "${HOST}" 2>&1)"
   code=$?
 }
 
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 14 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (14)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 18 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (18)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
+# #3902: the handshake offered the hybrid group alone, over TLS 1.3, to the
+# host by name.
+if [ "$(cat "${F}/pq-args" 2> /dev/null)" = "s_client -connect ${HOST}:443 -servername ${HOST} -tls1_3 -groups X25519MLKEM768" ]; then
+  ok "outside: the post-quantum handshake offers X25519MLKEM768 alone, over TLS 1.3"
+else
+  out="$(cat "${F}/pq-args" 2> /dev/null)"
+  bad "outside: the post-quantum handshake offers X25519MLKEM768 alone, over TLS 1.3"
+fi
+
+# A server with classical key exchange alone refuses a handshake that offers
+# only the hybrid group: s_client prints no group.
+new_outside
+printf 'CONNECTED(00000003)\r\nNegotiated TLS1.3 group NID: 0\r\nNew, (NONE), Cipher is (NONE)\r\n' | put pq-handshake
+run_outside
+expect "outside: a server with classical key exchange only" "${OUTSIDE_PQ}"
+
+# An answer naming another group (X25519 alone) is not the hybrid one.
+new_outside
+pq_handshake X25519
+run_outside
+expect "outside: an answer that took X25519 alone" "${OUTSIDE_PQ}"
+
+new_outside
+: > "${F}/pq-handshake"
+run_outside
+expect "outside: no answer to the post-quantum handshake" "${OUTSIDE_PQ}"
+
+# #3919: a server that takes the connection and never answers. Both
+# s_client calls, the hybrid handshake's and the issuer's, are cut off at the
+# bound, so the run ends in seconds, not when the server lets go (30 s here).
+new_outside
+: > "${F}/s_client-hang"
+TLS_WAIT=1
+started="${SECONDS}"
+run_outside
+elapsed=$((SECONDS - started))
+expect "outside: a server that never answers the handshake" "${OUTSIDE_PQ}"
+if [ "${elapsed}" -lt 15 ]; then
+  ok "outside: each s_client is cut off at its bound (${elapsed} s)"
+else
+  bad "outside: each s_client is cut off at its bound (${elapsed} s)"
+fi
+
+# No client that knows the group: a Mac's own LibreSSL, whatever its number,
+# an OpenSSL before 3.5, and an OYL_VPS_OPENSSL that is not there. Each FAILs
+# without asking the server.
+# LibreSSL 4.1.0 is past 3.5 by number (#3919): refused by its name.
+for version in 'LibreSSL 3.3.6' 'LibreSSL 4.1.0' 'OpenSSL 3.4.1 11 Feb 2025 (Library: OpenSSL 3.4.1 11 Feb 2025)' 'OpenSSL 1.1.1w  11 Sep 2023'; do
+  new_outside
+  printf '%s\n' "${version}" | put openssl-version
+  run_outside
+  expect "outside: no OpenSSL 3.5 or later here (${version%% (*})" "${OUTSIDE_PQ}"
+  if [ -e "${F}/pq-args" ]; then bad "outside: ${version%% (*} was asked to offer the group"; fi
+done
+new_outside
+PQ_OPENSSL="${tmp}/no-such-openssl"
+run_outside
+expect "outside: OYL_VPS_OPENSSL names no program" "${OUTSIDE_PQ}"
+
+# OYL_VPS_OPENSSL is asked over the one on PATH: here the PATH one is
+# LibreSSL, and the named one OpenSSL 4.
+new_outside
+printf 'LibreSSL 3.3.6\n' | put openssl-version
+mkdir -p "${tmp}/brew"
+cat > "${tmp}/brew/openssl" << 'BREW'
+#!/usr/bin/env bash
+case "$1" in
+  version) printf 'OpenSSL 4.1.0 23 Oct 2026 (Library: OpenSSL 4.1.0 23 Oct 2026)\n' ;;
+  *) exec "$(dirname "$0")/../bin/openssl" "$@" ;;
+esac
+BREW
+chmod +x "${tmp}/brew/openssl"
+PQ_OPENSSL="${tmp}/brew/openssl"
+run_outside
+expect "outside: OYL_VPS_OPENSSL is asked over the openssl on PATH"
 
 new_outside
 printf '192.0.2.11\n' | put dig-A
@@ -1055,6 +2235,84 @@ printf ';; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n' 
 run_outside
 expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSSEC}"
 
+# DMARC and SPF for the host (#3906). Each fixture turns its one line red,
+# and no FAIL line names a record or the reports address.
+new_outside
+rm -f "${F}/dig-TXT-_dmarc.example.org"
+run_outside
+expect "outside: no DMARC record for the host or its domain" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=none; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: the domain's DMARC policy is none" "${OUTSIDE_DMARC}"
+if grep -qF 'reports.example.net' <<< "${out}"; then bad "outside: a DMARC FAIL names the reports address"; fi
+
+new_outside
+printf '"v=DMARC1; p=reject; sp=none"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: the domain's DMARC subdomain policy is none" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=reject; pct=50; sp=reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC applied to only half the mail (pct=50)" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=reject; sp=reject"\n"v=DMARC1; p=quarantine"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: two DMARC records on one name, so neither applies" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=none"\n' | put "dig-TXT-_dmarc.${HOST}"
+run_outside
+expect "outside: the host's own DMARC record says none, whatever its domain's says" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; sp=quarantine"\n' | put "dig-TXT-_dmarc.${HOST}"
+run_outside
+expect "outside: the host's own quarantine record and the domain's reject record"
+
+new_outside
+printf '"v=DMARC1; P=Reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC with no sp= takes p= for names below, in any case"
+
+new_outside
+printf '"v=DMARC1; " "p=reject; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: a DMARC record in two strings is read as one"
+
+new_outside
+printf '"v=DMARC1;p=quarantine;sp=reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC tags with no spaces between them"
+
+new_outside
+printf '"site-verification=synthetic-token"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: no SPF record on the host" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 include:_spf.example.net -all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF lets another server send" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 ~all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF soft-fails rather than fails" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 -all"\n"v=spf1 -all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: two SPF records on the host, a permerror" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1  -all "\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF with extra spaces is still -all"
+
 # The edge (#3729): each line has a fixture that turns it, and only it, red.
 new_outside
 printf '200 ' | put http-redirect
@@ -1114,6 +2372,85 @@ for path in metrics admin setup; do
   expect "outside: /${path} answers something else than 404" "${OUTSIDE_404}"
 done
 
+# security.txt (#3733): each way it can be wrong turns its line, and only it,
+# red. Ten days left is the case that holds the 30-day threshold.
+new_outside
+security_txt '2026-12-16T12:00:00.000Z'
+run_outside
+expect "outside: security.txt expires in 10 days" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-01-05T12:00:00.000Z'
+run_outside
+expect "outside: security.txt expires in exactly 30 days" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-01-05T12:00:01.000Z'
+run_outside
+expect "outside: security.txt expires in 30 days and a second"
+
+new_outside
+security_txt '2026-12-01T00:00:00.000Z'
+run_outside
+expect "outside: security.txt has expired" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2028-01-01T00:00:00.000Z'
+run_outside
+expect "outside: security.txt expires more than a year ahead" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt 'June 2027'
+run_outside
+expect "outside: security.txt Expires is not an RFC 3339 time" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+rm -f "${F}/security-txt"
+run_outside
+expect "outside: security.txt is not served" "${OUTSIDE_SECURITY_TXT}"
+if grep -q -- '-- not served; set OYL_INSTANCE_SECURITY_CONTACT' <<< "${out}"; then
+  ok "outside: security.txt not served names the settings"
+else
+  bad "outside: security.txt not served names the settings"
+fi
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z' '404 application/json; charset=utf-8'
+run_outside
+expect "outside: security.txt answers 404" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z' '200 text/html; charset=utf-8'
+run_outside
+expect "outside: security.txt is served as HTML" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" 's#^Canonical: https://box#Canonical: https://other#'
+run_outside
+expect "outside: security.txt names another host's file" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" 's#^Contact: https:#Contact: http:#'
+run_outside
+expect "outside: security.txt has no https: or mailto: Contact" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+edit "${F}/security-txt" '1i\
+Expires: 2026-12-10T00:00:00.000Z
+'
+run_outside
+expect "outside: security.txt has two Expires" "${OUTSIDE_SECURITY_TXT}"
+
+new_outside
+security_txt '2027-06-01T00:00:00.000Z'
+printf 'Contact: mailto:security@example.org\nExpires: 2027-06-01T00:00:00.000Z\nCanonical: https://%s/.well-known/security.txt\n\n200 text/plain\n' "${HOST}" |
+  put security-txt
+run_outside
+expect "outside: security.txt with a mailto: Contact and a bare text/plain"
+
 out="$(bash "${CHECK}" 2>&1)"
 code=$?
 if [ "${code}" -eq 2 ]; then ok "no mode is a usage error"; else bad "no mode is a usage error"; fi
@@ -1132,6 +2469,8 @@ new_outside
 out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_VALIDATING_RESOLVER=-x bash "${CHECK}" --outside "${HOST}" 2>&1)"
 code=$?
 if [ "${code}" -eq 2 ]; then ok "outside: a resolver that dig would read as an option is a usage error"; else bad "outside: a resolver that dig would read as an option is a usage error"; fi
+
+fi
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

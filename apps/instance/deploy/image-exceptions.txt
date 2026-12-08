@@ -12,8 +12,9 @@
 # `docker.io/restic/restic` are the same entry. Removing an entry while an image
 # still uses it turns REL005 red.
 
-# DHI has no restic image (catalog checked 2026-12-05). The owner's ruling of
-# 2026-12-05 on #3776: the upstream image, pinned by digest, as a named
-# exception, and scanned for CVEs. Used by the off-box backup (#3731).
-docker.io/restic/restic #3776 DHI has no restic image; the upstream image, digest-pinned and CVE-scanned, by the owner's ruling of 2026-12-05
+# No image is excepted. restic, the one image DHI does not have, is BUILT
+# from its signed source on the mirrored DHI Go and static images instead
+# (deploy/vps/restic/Dockerfile, #3731): the owner's decision of 2026-12-06,
+# "mirror hardened images, no exception", which retired the upstream
+# restic/restic exception of 2026-12-05 (#3776) before anything used it.
 

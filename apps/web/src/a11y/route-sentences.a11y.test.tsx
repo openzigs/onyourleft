@@ -348,6 +348,15 @@
  * import one above, …" is "Record one, or import one, …". The list adds the
  * jobs' labels and lines and its heading "File jobs", and each job its
  * "All file jobs" back link.
+ *
+ * ⚠️ **Re-recorded by #3665**, when a workout's card became a name, its length
+ * as a reading, one muted line of facts and a labelled profile. On Workouts'
+ * populated walk ONE line is split, not lost, and the test "#3665's split
+ * line" below names it: the card's "30 min · hardest: 90% of threshold" is
+ * now "30 min" (the reading, a line of its own) and "Hardest 90% of
+ * threshold". The card adds the threshold rule's "100%", read from inside the
+ * drawing's `aria-hidden` wrapper, and the zone key's lines follow the card
+ * now, which reorders them. Nothing else moves.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -710,6 +719,17 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       }
     });
   }
+
+  /*
+   * #3665: the one line the Workouts card split, held for good — the old
+   * line is gone and each of its two parts renders on the same walk.
+   */
+  it('#3665’s split line: the card’s length and hardest share render as two lines', () => {
+    const rendered = new Set(now[key(routeById('workouts'), 'populated')]);
+    expect(rendered.has('30 min · hardest: 90% of threshold')).toBe(false);
+    expect(rendered.has('30 min')).toBe(true);
+    expect(rendered.has('Hardest 90% of threshold')).toBe(true);
+  });
 
   // #746: the recorder and the reader are one collection, so a re-record
   // on this tree writes exactly the committed file. A sentence ADDED to a

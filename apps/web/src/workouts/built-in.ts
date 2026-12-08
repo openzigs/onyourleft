@@ -49,7 +49,7 @@ import {
 } from '@onyourleft/domain';
 
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { blockChartPaths, type BlockChartPaths } from './block-chart';
+import { blockChartPaths, CARD_TOP_SHARE, type BlockChartPaths } from './block-chart';
 import { hardestShare } from './library';
 
 /** What a built-in's selection id starts with: `built-in:sweet-spot-2x20`. */
@@ -129,7 +129,10 @@ export interface BuiltInCard {
   readonly hardestPercent: number | undefined;
   /** Whether any block holds a heart-rate range rather than a power target. */
   readonly heartRate: boolean;
-  /** The card's drawing (#941), from the default workout's own expansion. */
+  /**
+   * The card's drawing (#941), from the default workout's own expansion, on
+   * every card's one scale (#3665, `block-chart.ts` §`CARD_TOP_SHARE`).
+   */
   readonly chart: BlockChartPaths;
 }
 
@@ -175,7 +178,7 @@ export function builtInCard(template: WorkoutTemplate): BuiltInCard {
     shape: workoutShapeText(workout),
     hardestPercent: hardest === undefined ? undefined : workoutPercent(hardest),
     heartRate: hasHeartRateTarget(template),
-    chart: blockChartPaths(timeline.segments),
+    chart: blockChartPaths(timeline.segments, { topShare: CARD_TOP_SHARE }),
   };
 }
 

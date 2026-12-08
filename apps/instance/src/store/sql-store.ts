@@ -488,15 +488,29 @@ export interface Recovery {
   readonly resetCodeSha256s?: readonly string[];
   /** *Revoke every other key*: each as a plain revoke, and every mailed token and link code voided. */
   readonly revokeOtherKeys: boolean;
+  /**
+   * #3753: a reset whose answer never reached the device. With
+   * `resetCodeSha256s`, a key held already is not `key_in_use` when a reset
+   * this key made by `recover` is still unseen — the key was added at or after
+   * this time, has never signed in, is not revoked, `proof` is the very
+   * secret that added it — the code spent at that second, or (#3795) the mailed
+   * token whose `added_key` is this key — and nothing has changed on the
+   * account since but by this key — and the codes are replaced again with
+   * `resetCodeSha256s`.
+   */
+  readonly reissueSince?: number;
 }
 
 /**
  * What a `recover` did: `unbound` when its mailed token's address is gone or still held.
  * `noticeTo` is every address that was ESTABLISHED when the key was added, read before
- * a reset cleared it (#3743): where the notice of the recovery goes.
+ * a reset cleared it (#3743): where the notice of the recovery goes. `reissued` is a
+ * reset retried after its answer was lost (#3753, {@link Recovery.reissueSince}): the
+ * codes replaced again, and nothing else changed.
  */
 export type RecoveryOutcome =
   | Take<{ readonly athleteId: string; readonly noticeTo: readonly string[] }>
+  | { readonly outcome: 'reissued'; readonly athleteId: string }
   | { readonly outcome: 'unbound' }
   | { readonly outcome: 'key_in_use' };
 
@@ -557,11 +571,55 @@ export interface Registration {
    */
   readonly inviteCodeSha256?: string;
   /**
+   * The username the rider chose, already checked and case-folded
+   * (#3509, `auth/username.ts`). Held by another athlete, the registration
+   * throws {@link UsernameTakenError} and writes nothing.
+   */
+  readonly username?: string;
+  /** The rider gave the explicit consent to health data as they registered (#3509, ADR 0105 D-4.5): when. */
+  readonly healthDataConsentedAt?: number;
+  /**
    * Only from the operator's `load-accounts add` (#1383): when it made this
    * throwaway account, so `load-accounts erase` can find it and nothing else.
    * Registration over HTTP never sets it.
    */
   readonly loadRunAt?: number;
+}
+
+/** A registration's username is another athlete's (#3509): nothing was written. */
+export class UsernameTakenError extends Error {
+  override readonly name = 'UsernameTakenError';
+  constructor() {
+    super('That username is taken.');
+  }
+}
+
+/**
+ * What an athlete's own account holds beyond {@link AthleteRecord} (#3509):
+ * read only for the athlete themselves — their account, their export — and
+ * never by a read another rider reaches.
+ */
+export interface AccountDetails {
+  /** The case-folded username, or `null` for none. */
+  readonly username: string | null;
+  /** When the rider consented to health data at sign-up, or `null`. */
+  readonly healthDataConsentedAt: number | null;
+}
+
+/** A mailed billing token, as its SHA-256 (#3509, ADR 0106 D-5.1). */
+export interface BillingTokenWrite {
+  readonly tokenSha256: string;
+  readonly athleteId: string;
+  /** The established address it was mailed to. */
+  readonly address: string;
+  readonly expiresAt: number;
+}
+
+/** A billing session, as its SHA-256 (#3509): billing alone. */
+export interface BillingSession {
+  readonly tokenSha256: string;
+  readonly athleteId: string;
+  readonly expiresAt: number;
 }
 
 /** A moderator's invitation, as its SHA-256 (#775). */
@@ -638,8 +696,9 @@ export type HostedKeyPut =
 export interface InstanceKeyRow {
   /** 16 lowercase hex: the first 8 bytes of SHA-256 over the public key. */
   readonly keyId: string;
-  readonly role: 'identity' | 'encryption';
-  /** The raw 32-byte public key. */
+  /** `hybrid`: the X-Wing key (#3913, ADR 0109 D-4), serialled with the encryption key. */
+  readonly role: 'identity' | 'encryption' | 'hybrid';
+  /** The raw public key: 32 bytes, or a hybrid key's 1,216. */
   readonly publicKey: Uint8Array;
   readonly iv: Uint8Array;
   readonly wrapped: Uint8Array;
@@ -1034,6 +1093,8 @@ export const OPERATOR_ACTIONS = [
   'setup_done',
   // #2792: the setup's AI step asked the local model server to download a model.
   'analysis_model_pull',
+  // #3886: every rider session ended and every unused invite voided, after a restore.
+  'rider_tokens_revoked',
 ] as const;
 
 export type OperatorAction = (typeof OPERATOR_ACTIONS)[number];
@@ -1092,6 +1153,9 @@ export const OPERATOR_COUNT_LIMITS = {
   riders: 1_000,
   refused: 999_999_999,
   sessions_ended: 999_999_999,
+  // #3886: rider sessions revoked and invites voided by one `rider-tokens revoke`.
+  sessions_revoked: 999_999_999,
+  invites_voided: 999_999_999,
 } as const;
 
 /**
@@ -1241,6 +1305,8 @@ export const OPERATOR_DETAILS: {
   // #2792: why a download was not asked for — one is running, no Ollama
   // answered, or the name is not a model's. Never the model's name.
   analysis_model_pull: { words: ['busy', 'no_server', 'bad_model'], counts: [], oneWord: true },
+  // #3886: how many sessions and invites, never a token, a code or an athlete.
+  rider_tokens_revoked: { words: [], counts: ['sessions_revoked', 'invites_voided'] },
 };
 
 /**
@@ -1931,6 +1997,29 @@ export interface SqlStore {
     forgetBefore: number,
   ): Promise<'recorded' | 'replayed'>;
   /**
+   * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
+   * request at `at`. Idempotent: the first time is kept.
+   *
+   * Pruned as it records (#3935) when `prune` is true, the default: every
+   * row first recorded before `forgetUnheldBefore` whose key is no live key of
+   * any athlete — revoked, or never registered — is deleted first, in the same
+   * transaction, by migration 0058's index on `first_at`. The caller asks for
+   * that at most once a minute (`sealed.ts`, #3950). Without it, a key already
+   * recorded writes nothing — one read by the primary key, and no write lock —
+   * unless its row is already older than `forgetUnheldBefore`: then its
+   * `first_at` becomes `at`, so the next prune does not forget a key that has
+   * just sealed `v: 2` again (#3953). `eraseAthlete` deletes an erased
+   * athlete's rows itself.
+   */
+  recordHybridDevice(
+    deviceKey: string,
+    at: number,
+    forgetUnheldBefore: number,
+    prune?: boolean,
+  ): Promise<void>;
+  /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
+  sealedHybridBefore(deviceKey: string): Promise<boolean>;
+  /**
    * Revoke one of this athlete's keys, and every session and unspent link
    * code it holds. `not_found` when the athlete holds no such key.
    *
@@ -1963,6 +2052,54 @@ export interface SqlStore {
   ): Promise<RevokeOutcome>;
   /** A new athlete with their first key and recovery codes, in one transaction (#772). */
   registerAthlete(registration: Registration): Promise<void>;
+
+  /** The athlete's username and health-data consent (#3509): for the athlete alone. */
+  accountDetails(athleteId: string): Promise<AccountDetails>;
+  /**
+   * The athlete holding a case-folded username, or `undefined` (#3509). A
+   * sign-in lookup: its caller answers the same either way (ADR 0105 D-2.2).
+   */
+  findAthleteByUsername(username: string): Promise<string | undefined>;
+  /**
+   * Set or change an athlete's username (#3509), in one transaction that
+   * checks it is free: `taken` when another athlete holds it, and nothing
+   * written; `not_found` when the athlete is gone.
+   */
+  setUsername(
+    athleteId: string,
+    username: string,
+    at: number,
+  ): Promise<'set' | 'taken' | 'not_found'>;
+  /** Keep a mailed billing token's SHA-256 (#3509). */
+  putBillingToken(token: BillingTokenWrite): Promise<void>;
+  /**
+   * Spend a billing token and open the billing session it buys, together
+   * (#3509, ADR 0105 D-2.3): single use, and only before it expires. Reads
+   * `billing_token` alone, so no recovery, confirmation or link code is one.
+   * Its address is re-checked as it is spent, as every mailed token's is (ADR
+   * 0047 D-8): no longer bound to the athlete, or bound after `heldSince`, it
+   * is `unbound`, and spent all the same.
+   */
+  redeemBillingToken(
+    tokenSha256: string,
+    at: number,
+    heldSince: number,
+    session: Omit<BillingSession, 'athleteId'>,
+  ): Promise<Take<{ athleteId: string }> | { readonly outcome: 'unbound' }>;
+  /**
+   * A billing session by its SHA-256 (#3509), or `undefined`. Read by billing
+   * alone (#3517). Answered only while it is good, all checked here so no
+   * caller can forget one (#3918): not expired at `at`, its athlete not
+   * suspended and registered `active` or `pending` as a sign-in's must be
+   * (#3942), and the address its token was mailed to still bound to that
+   * athlete and established at `heldSince` (ADR 0047 D-8). A session from
+   * before migration 0057 names no address, and is never answered.
+   */
+  findBillingSession(
+    tokenSha256: string,
+    at: number,
+    heldSince: number,
+  ): Promise<BillingSession | undefined>;
 
   /**
    * Hold the instance's ONE hosted model key (#1097), sealed, for `athleteId`
@@ -2041,8 +2178,13 @@ export interface SqlStore {
   /**
    * Hold a new ENCRYPTION key and, in the same transaction, mark every
    * encryption key without a successor as superseded at `key.createdAt`.
+   *
+   * With `hybrid` (#3935, ADR 0109 D-4): the hybrid key made with it, at its
+   * serial, held — and the current hybrid key superseded — in that SAME
+   * transaction, so a crash cannot leave the classical key rotated and the
+   * hybrid key not, which nothing would repair.
    */
-  addEncryptionKey(key: InstanceKeyRow): Promise<void>;
+  addEncryptionKey(key: InstanceKeyRow, hybrid?: InstanceKeyRow): Promise<void>;
   /** Keep a signed statement, and drop every key statement whose `notAfter` is at or before `expiredBy`. */
   putInstanceKeyStatement(statement: InstanceKeyStatementRow, expiredBy: number): Promise<void>;
   /**
@@ -2779,6 +2921,20 @@ export interface SqlStore {
    * session ended. Answers whether a key was claimed and how many sessions ended.
    */
   resetOwnerClaim(): Promise<{ readonly claimed: boolean; readonly sessionsEnded: number }>;
+  /**
+   * `operator rider-tokens revoke` (#3886): in ONE transaction every rider
+   * session not yet revoked revoked at `at`, and every unspent invite voided
+   * by ending its life at 0, whatever its expiry (#3900), so registration
+   * refuses it as expired however fast the clock ran. A session already
+   * revoked keeps its moment, and a spent or already voided invite is left as
+   * it was. Every unused link code is spent at `at` too (#3889), as a key
+   * revocation spends one, whatever its expiry (#3894): a fast clock cannot
+   * leave one to revive. Answers how many sessions and invites it changed.
+   * Admin and setup sessions are `resetOwnerClaim`'s.
+   */
+  revokeRiderTokens(
+    at: number,
+  ): Promise<{ readonly sessionsRevoked: number; readonly invitesVoided: number }>;
   /**
    * The first-run setup's state (#2784, ADR 0080 D-7), or `undefined`: open,
    * at the claim step. Read on every `/setup` request, so a restart neither
@@ -3760,8 +3916,14 @@ async function resetIn(
   at: number,
   actorKey: string,
   newCodeSha256s: readonly string[],
+  /** A code `recover` has just SPENT, kept as the spent row it is (#3753); it recovers nothing. */
+  keepSpent?: string,
 ): Promise<void> {
-  await trx.deleteFrom('recovery_code').where('athlete_id', '=', athleteId).execute();
+  let old = trx.deleteFrom('recovery_code').where('athlete_id', '=', athleteId);
+  if (keepSpent !== undefined) {
+    old = old.where((eb) => eb.or([eb('code_sha256', '!=', keepSpent), eb('used_at', 'is', null)]));
+  }
+  await old.execute();
   for (const codeSha256 of newCodeSha256s) {
     await trx
       .insertInto('recovery_code')
@@ -3777,6 +3939,85 @@ async function resetIn(
     .execute();
   for (const { address } of bound) await clearAddressIn(trx, athleteId, address, at, actorKey);
   await voidMailedAndMintedIn(trx, athleteId, at);
+}
+
+/** The code a `recover` spends, when its proof is a code: kept by its reset (#3753). */
+function spentCodeOf(proof: RecoveryStepUp): string | undefined {
+  return proof.kind === 'code' ? proof.codeSha256 : undefined;
+}
+
+/**
+ * #3753: whether `recovery` is the device that made a reset by `recover` and
+ * never saw its answer, asking again — answers the athlete, or `undefined`.
+ * Every condition must hold, each read in `trx`:
+ *
+ * 1. the key is live, was added at or after `reissueSince`, and has never
+ *    signed in — a device that had the answer signs in straight after it;
+ * 2. `proof` is the very secret that added it, spent at the second the key
+ *    was added. A key alone is not enough (ADR 0047 D-8). A code: the reset
+ *    kept the spent code for this. A mailed token (#3795): the one whose
+ *    `added_key` is this key, written by the `recover` that spent it — the
+ *    reset voids every other outstanding token in the same second, so the
+ *    time alone cannot tell the spent one from a voided one, and a voided
+ *    one has no `added_key`;
+ * 3. the account's log, from the key's own `key_added` on, holds a
+ *    `codes_replaced` and nothing any other key did.
+ */
+async function unseenResetIn(
+  trx: Transaction<InstanceDatabase>,
+  recovery: Recovery,
+): Promise<string | undefined> {
+  const { publicKey, proof, reissueSince } = recovery;
+  if (reissueSince === undefined || recovery.resetCodeSha256s === undefined) return undefined;
+  const key = await trx
+    .selectFrom('device_key')
+    .selectAll()
+    .where('public_key', '=', publicKey)
+    .executeTakeFirst();
+  if (
+    key === undefined ||
+    key.revoked_at !== null ||
+    key.last_used_at !== null ||
+    key.added_at < reissueSince
+  ) {
+    return undefined;
+  }
+  const athleteId = key.athlete_id;
+  if (proof.kind === 'code') {
+    const spent = await trx
+      .selectFrom('recovery_code')
+      .select('used_at')
+      .where('athlete_id', '=', athleteId)
+      .where('code_sha256', '=', proof.codeSha256)
+      .executeTakeFirst();
+    if (spent?.used_at !== key.added_at) return undefined;
+  } else {
+    // #3795: the token this key's `recover` spent, and no other. A token the
+    // reset voided has the same `used_at`, and no `added_key`.
+    const spent = await trx
+      .selectFrom('email_recovery_token')
+      .select(['used_at', 'added_key'])
+      .where('athlete_id', '=', athleteId)
+      .where('token_sha256', '=', proof.tokenSha256)
+      .executeTakeFirst();
+    if (spent?.added_key !== publicKey || spent.used_at !== key.added_at) return undefined;
+  }
+  const log = await trx
+    .selectFrom('account_change')
+    .select(['kind', 'actor_key', 'subject_key'])
+    .where('athlete_id', '=', athleteId)
+    .where('at', '>=', key.added_at)
+    .orderBy('id')
+    .execute();
+  const added = log.findIndex(
+    (entry) => entry.kind === 'key_added' && entry.subject_key === publicKey,
+  );
+  if (added < 0) return undefined;
+  const since = log.slice(added);
+  const unseen =
+    since.every((entry) => entry.actor_key === publicKey) &&
+    since.some((entry) => entry.kind === 'codes_replaced');
+  return unseen ? athleteId : undefined;
 }
 
 /**
@@ -4345,6 +4586,56 @@ function storeOver(
           .execute();
       }),
 
+    recordHybridDevice: (deviceKey, at, forgetUnheldBefore, prune = true) =>
+      exclusive(async () => {
+        const insert = (into: Kysely<InstanceDatabase>) =>
+          into
+            .insertInto('sealed_hybrid_device')
+            .values({ device_key: deviceKey, first_at: at })
+            .onConflict((conflict) => conflict.column('device_key').doNothing())
+            .execute();
+        if (!prune) {
+          // #3950: the common case, a key that sealed `v: 2` here before, writes nothing.
+          const recorded = await db
+            .selectFrom('sealed_hybrid_device')
+            .select('first_at')
+            .where('device_key', '=', deviceKey)
+            .executeTakeFirst();
+          if (recorded === undefined) {
+            await insert(db);
+          } else if (recorded.first_at < forgetUnheldBefore) {
+            // #3953: a row the next prune would forget is renewed, as the
+            // prune's delete-then-insert would have renewed it.
+            await db
+              .updateTable('sealed_hybrid_device')
+              .set({ first_at: at })
+              .where('device_key', '=', deviceKey)
+              .execute();
+          }
+          return;
+        }
+        await db.transaction().execute(async (trx) => {
+          await trx
+            .deleteFrom('sealed_hybrid_device')
+            .where('first_at', '<', forgetUnheldBefore)
+            .where('device_key', 'not in', (eb) =>
+              eb.selectFrom('device_key').select('public_key').where('revoked_at', 'is', null),
+            )
+            .execute();
+          await insert(trx);
+        });
+      }),
+
+    sealedHybridBefore: (deviceKey) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('sealed_hybrid_device')
+          .select('device_key')
+          .where('device_key', '=', deviceKey)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
     recordSealedRequest: (encSha256, at, forgetBefore) =>
       exclusive(async () => {
         await db.deleteFrom('sealed_replay').where('seen_at', '<', forgetBefore).execute();
@@ -4427,8 +4718,27 @@ function storeOver(
               adult_confirmed_at: registration.adultConfirmedAt ?? null,
               activated_at: athlete.registrationState === 'active' ? athlete.createdAt : null,
               load_run_at: registration.loadRunAt ?? null,
+              health_data_consented_at: registration.healthDataConsentedAt ?? null,
             })
             .execute();
+          if (registration.username !== undefined) {
+            // Checked in the transaction that writes, so two sign-ups for one
+            // name at once cannot both have it (#3509).
+            const holder = await trx
+              .selectFrom('athlete_username')
+              .select('athlete_id')
+              .where('username', '=', registration.username)
+              .executeTakeFirst();
+            if (holder !== undefined) throw new UsernameTakenError();
+            await trx
+              .insertInto('athlete_username')
+              .values({
+                athlete_id: athlete.id,
+                username: registration.username,
+                set_at: athlete.createdAt,
+              })
+              .execute();
+          }
           await trx
             .insertInto('device_key')
             .values({
@@ -4466,6 +4776,153 @@ function storeOver(
           }
         }),
       ),
+
+    accountDetails: async (athleteId) => {
+      const username = await db
+        .selectFrom('athlete_username')
+        .select('username')
+        .where('athlete_id', '=', athleteId)
+        .executeTakeFirst();
+      const athlete = await db
+        .selectFrom('athlete')
+        .select('health_data_consented_at')
+        .where('id', '=', athleteId)
+        .executeTakeFirst();
+      return {
+        username: username?.username ?? null,
+        healthDataConsentedAt: athlete?.health_data_consented_at ?? null,
+      };
+    },
+
+    findAthleteByUsername: async (username) =>
+      (
+        await db
+          .selectFrom('athlete_username')
+          .select('athlete_id')
+          .where('username', '=', username)
+          .executeTakeFirst()
+      )?.athlete_id,
+
+    setUsername: (athleteId, username, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx): Promise<'set' | 'taken' | 'not_found'> => {
+          const athlete = await trx
+            .selectFrom('athlete')
+            .select('id')
+            .where('id', '=', athleteId)
+            .executeTakeFirst();
+          if (athlete === undefined) return 'not_found';
+          const holder = await trx
+            .selectFrom('athlete_username')
+            .select('athlete_id')
+            .where('username', '=', username)
+            .executeTakeFirst();
+          if (holder !== undefined && holder.athlete_id !== athleteId) return 'taken';
+          await trx
+            .insertInto('athlete_username')
+            .values({ athlete_id: athleteId, username, set_at: at })
+            .onConflict((conflict) =>
+              conflict.column('athlete_id').doUpdateSet({ username, set_at: at }),
+            )
+            .execute();
+          return 'set';
+        }),
+      ),
+
+    putBillingToken: (token) =>
+      exclusive(async () => {
+        await db
+          .insertInto('billing_token')
+          .values({
+            token_sha256: token.tokenSha256,
+            athlete_id: token.athleteId,
+            address: token.address,
+            expires_at: token.expiresAt,
+            used_at: null,
+          })
+          .execute();
+      }),
+
+    redeemBillingToken: (tokenSha256, at, heldSince, session) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const row = await trx
+            .selectFrom('billing_token')
+            .selectAll()
+            .where('token_sha256', '=', tokenSha256)
+            .executeTakeFirst();
+          const outcome = outcomeOf(row, at);
+          if (outcome !== 'spendable' || row === undefined) {
+            return { outcome: outcome === 'spendable' ? 'unknown' : outcome } as const;
+          }
+          await trx
+            .updateTable('billing_token')
+            .set({ used_at: at })
+            .where('token_sha256', '=', tokenSha256)
+            .execute();
+          const bound = await trx
+            .selectFrom('recovery_email')
+            .select('confirmed_at')
+            .where('athlete_id', '=', row.athlete_id)
+            .where('address', '=', row.address)
+            .executeTakeFirst();
+          if (
+            bound === undefined ||
+            !isEstablished({ confirmedAt: bound.confirmed_at }, heldSince)
+          ) {
+            return { outcome: 'unbound' } as const;
+          }
+          await trx
+            .insertInto('billing_session')
+            .values({
+              token_sha256: session.tokenSha256,
+              athlete_id: row.athlete_id,
+              expires_at: session.expiresAt,
+              address: row.address,
+            })
+            .execute();
+          return { outcome: 'taken', athleteId: row.athlete_id } as const;
+        }),
+      ),
+
+    findBillingSession: async (tokenSha256, at, heldSince) => {
+      // Inner joins: a session whose athlete is gone, or whose address is no
+      // longer bound to that athlete (or is NULL), finds no row.
+      const row = await db
+        .selectFrom('billing_session')
+        .innerJoin('athlete', 'athlete.id', 'billing_session.athlete_id')
+        .innerJoin('recovery_email', (join) =>
+          join
+            .onRef('recovery_email.athlete_id', '=', 'billing_session.athlete_id')
+            .onRef('recovery_email.address', '=', 'billing_session.address'),
+        )
+        .select([
+          'billing_session.token_sha256',
+          'billing_session.athlete_id',
+          'billing_session.expires_at',
+          'athlete.suspended_at',
+          'athlete.registration_state',
+          'recovery_email.confirmed_at',
+        ])
+        .where('billing_session.token_sha256', '=', tokenSha256)
+        .executeTakeFirst();
+      if (
+        row === undefined ||
+        row.expires_at <= at ||
+        row.suspended_at !== null ||
+        // As `identity.ts` §`authenticate` reads a session (#3942): a refused
+        // registration has no standing, so its billing session ends with it.
+        (row.registration_state !== 'active' && row.registration_state !== 'pending') ||
+        !isEstablished({ confirmedAt: row.confirmed_at }, heldSince)
+      ) {
+        return undefined;
+      }
+      return {
+        tokenSha256: row.token_sha256,
+        athleteId: row.athlete_id,
+        expiresAt: row.expires_at,
+      };
+    },
 
     putChallenge: (challenge) =>
       exclusive(async () => {
@@ -4886,7 +5343,22 @@ function storeOver(
             .select('public_key')
             .where('public_key', '=', publicKey)
             .executeTakeFirst();
-          if (inUse !== undefined) return { outcome: 'key_in_use' };
+          if (inUse !== undefined) {
+            // #3753: the same device asking again for a reset whose answer it never had.
+            const unseen = await unseenResetIn(trx, recovery);
+            if (unseen === undefined || recovery.resetCodeSha256s === undefined) {
+              return { outcome: 'key_in_use' };
+            }
+            await resetIn(
+              trx,
+              unseen,
+              at,
+              publicKey,
+              recovery.resetCodeSha256s,
+              spentCodeOf(proof),
+            );
+            return { outcome: 'reissued', athleteId: unseen };
+          }
           let athleteId: string;
           if (proof.kind === 'code') {
             const row = await trx
@@ -4931,6 +5403,16 @@ function storeOver(
               revoked_at: null,
             })
             .execute();
+          // #3795: the token spent names the key it added, so a reset retried
+          // after its answer was lost can show this token and no voided one.
+          if (proof.kind === 'token') {
+            await trx
+              .updateTable('email_recovery_token')
+              .set({ added_key: publicKey })
+              .where('athlete_id', '=', athleteId)
+              .where('token_sha256', '=', proof.tokenSha256)
+              .execute();
+          }
           // `recover` has no session: the key it adds is the one it names (D-8).
           await logAccountChange(trx, {
             athleteId,
@@ -4955,7 +5437,16 @@ function storeOver(
             await voidMailedAndMintedIn(trx, athleteId, at);
           }
           if (recovery.resetCodeSha256s !== undefined) {
-            await resetIn(trx, athleteId, at, publicKey, recovery.resetCodeSha256s);
+            // The spent code is kept, spent, beside the new ones (#3753): it is
+            // what a retry whose answer was lost must show again.
+            await resetIn(
+              trx,
+              athleteId,
+              at,
+              publicKey,
+              recovery.resetCodeSha256s,
+              spentCodeOf(proof),
+            );
           }
           return { outcome: 'taken', athleteId, noticeTo };
         }),
@@ -8086,6 +8577,18 @@ function storeOver(
                 eb.selectFrom('segment').select('id').where('athlete_id', '=', athleteId),
               )
               .execute();
+            // The tripwire's rows for this athlete's device keys, revoked
+            // ones included (#3935): a device's public key, which names no
+            // athlete by a foreign key, so the loop below would leave it.
+            await trx
+              .deleteFrom('sealed_hybrid_device')
+              .where('device_key', 'in', (eb) =>
+                eb
+                  .selectFrom('device_key')
+                  .select('public_key')
+                  .where('athlete_id', '=', athleteId),
+              )
+              .execute();
             for (const table of await athleteTablesInErasureOrder(trx)) {
               // Every table here has `athlete_id`: the derivation refuses one that does not.
               await trx
@@ -8287,6 +8790,43 @@ function storeOver(
           return {
             claimed: Number(cleared.numDeletedRows) > 0,
             sessionsEnded: Number(ended.numDeletedRows) + Number(setupEnded.numDeletedRows),
+          };
+        }),
+      ),
+
+    revokeRiderTokens: (at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const sessions = await trx
+            .updateTable('session')
+            .set({ revoked_at: at })
+            .where('revoked_at', 'is', null)
+            .executeTakeFirst();
+          // #3900: an unused invite is voided by ending its life at 0, which
+          // every clock has passed, and whatever its expiry: on a new box whose
+          // clock runs fast, `at` is later than the true time, so an end at
+          // `at`, or a skip of an invite `at` counts as expired, would leave it
+          // spendable once the clock is put right. One voided already (0) is
+          // left alone, so the count is of invites this run voided.
+          const invites = await trx
+            .updateTable('invite_code')
+            .set({ expires_at: 0 })
+            .where('used_at', 'is', null)
+            .where('expires_at', '>', 0)
+            .executeTakeFirst();
+          // #3889: an unused link code is spent at `at`, as a key revocation
+          // spends one, so a stolen session cannot have minted a way back in.
+          // Whatever its expiry (#3894): on a new box whose clock runs fast, a
+          // code that `at` counts as expired is live again once the clock is
+          // put right, and spending it cannot extend its life.
+          await trx
+            .updateTable('link_code')
+            .set({ used_at: at })
+            .where('used_at', 'is', null)
+            .execute();
+          return {
+            sessionsRevoked: Number(sessions.numUpdatedRows),
+            invitesVoided: Number(invites.numUpdatedRows),
           };
         }),
       ),
@@ -8827,16 +9367,20 @@ function storeOver(
         await db.insertInto('instance_key').values(instanceKeyValues(key)).execute();
       }),
 
-    addEncryptionKey: (key) =>
+    addEncryptionKey: (key, hybrid) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
-          await trx
-            .updateTable('instance_key')
-            .set({ superseded_at: key.createdAt })
-            .where('role', '=', 'encryption')
-            .where('superseded_at', 'is', null)
-            .execute();
-          await trx.insertInto('instance_key').values(instanceKeyValues(key)).execute();
+          // An encryption key supersedes the current encryption key, and a
+          // hybrid key the current hybrid key (#3913): never each other.
+          for (const each of hybrid === undefined ? [key] : [key, hybrid]) {
+            await trx
+              .updateTable('instance_key')
+              .set({ superseded_at: each.createdAt })
+              .where('role', '=', each.role)
+              .where('superseded_at', 'is', null)
+              .execute();
+            await trx.insertInto('instance_key').values(instanceKeyValues(each)).execute();
+          }
         }),
       ),
 

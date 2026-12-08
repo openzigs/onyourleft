@@ -95,16 +95,95 @@ bash scripts/check-pr-text.test.sh
 
 # The hosted box's bootstrap and security checklist (#3728), and their suites:
 # fake commands on PATH, a directory standing in for `/`, synthetic fixtures.
-# No box and no network. CI's `checks` shard runs both suites and shellchecks
+# No box and no network. CI's `vps` shard runs both suites and shellchecks
 # the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
 bash apps/instance/deploy/vps/bootstrap.test.sh
-bash apps/instance/deploy/vps/check.test.sh
+bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, backup and outside side by side
+
+# The hosted box's alerting (#3732): the PAM login push, the daily check,
+# host-metrics.sh and alerting.sh, with a fake `curl` that records what would
+# leave the box. CI's `vps` shard runs it. The alert rules and Alloy's
+# configuration are held by apps/instance/src/vps-alerting.test.ts, and the
+# instance's /metrics labels by apps/instance/src/metrics-labels.test.ts.
+bash apps/instance/deploy/vps/alerting.test.sh
+
+# The PAM login hook against a hostile ~/.pam_environment on a real Ubuntu
+# 24.04 sshd and sudo (#3840's security review): LD_PRELOAD, BASH_ENV, PATH
+# and the old test seam planted by the ops user, then a login and a sudo.
+# Needs Docker and the network (apt); not in CI. Run it on any change to
+# login-push.sh or to the PAM line alerting.sh writes.
+bash apps/instance/deploy/vps/login-push.drill.sh
 
 # The VPS compose stack proved through real requests (#3729): Docker and
 # Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
 # builds the instance image and runs the whole stack. Its compose and
 # Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
 bash apps/instance/deploy/vps/smoke.sh
+
+# The hosted deploy's suite (#3730): the real deploy.sh in a fixture repository,
+# with tags signed by two throwaway OpenPGP keys it makes, real git and gpg, and
+# a fake `docker`. Each refused tag (a `v*` product release, a name outside
+# `hosted-v<major>.<minor>.<patch>`, lightweight, unsigned, another key, off
+# `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
+# and rolled back. The tag already deployed builds nothing and runs the steps
+# after the record again, each failed last step finished by that retry and the
+# shortcut held after the signature checks; a second run while one holds the
+# lock stops at once, and no git or docker call is handed the lock. The
+# pre-deploy snapshot is taken whenever an image is recorded, with the running
+# commit's compose file; a refused deploy puts the clone back on the running
+# commit; --rollback verifies the previous tag again, from the clone (#3854). It also holds .github/workflows/ to calling no VPS deploy
+# and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
+# `vps` shard runs it. The deploy itself runs only on the box, by the owner:
+# docs/self-hosting/vps.md section 6.
+bash apps/instance/deploy/vps/deploy.test.sh
+
+# The owner's one-command release's suite (#3849): the real oyl-release.sh in a
+# fixture repository, real git and gpg with two throwaway keys, and a fake
+# `ssh`. Each refusal (changed clone, not on main, behind or ahead of origin,
+# an existing tag, a `v*` or malformed version, no host alias, a clone path
+# that is not plain, a wrong-key tag) pushes nothing and reaches no box; a
+# good run pushes exactly one `hosted-v*` tag, even with push.followTags set,
+# and runs exactly `deploy.sh <tag>`, with its exit code. It covers
+# `--deploy` (a tag on origin, verified here, never signed or pushed again)
+# a dropped connection, which must not stop deploy.sh on a stand-in box, and
+# the box's lines printed with every control byte dropped.
+# It also holds the signature check and the tag-name check to be deploy.sh's,
+# character for character. Needs gpg. CI's `vps` shard runs it. The release
+# itself runs only on the owner's computer: docs/self-hosting/vps.md section 6.4.
+bash apps/instance/deploy/vps/oyl-release.test.sh
+
+# Both vps suites again with the hosted box's own git, Ubuntu 24.04's package
+# (#3871): newer gits accept options 2.43 does not. Fetches the package from
+# Ubuntu's archive with an apt configuration of its own (no root) and puts it
+# first on PATH; needs an Ubuntu host (CI's runner, or a container). With
+# WITH_BOX_GIT_CACHE naming a directory it keeps the version
+# scripts/with-box-git.pin pins there and reuses it, verified against the
+# archive's signed index, or against the pin when the archive cannot be read
+# (#3884); CI's `vps` shard caches that directory.
+bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
+
+# The wrapper's own suite (#3884): fake apt and dpkg, a tar standing in for the
+# .deb, no network and no root. A cache hit with a matching hash (archive up
+# and down), a tampered cached file (refused), a miss with the archive down
+# (fails), a pin the signed index contradicts (fails), a newer archive version
+# (used, not cached). Runs anywhere with bash and sha256sum; CI's `checks`
+# shard runs it.
+bash scripts/with-box-git.test.sh
+
+# The off-box backup and its restore drill (#3731), and their suites: restic.sh
+# with real git over a fixture repository and fake `docker`, `curl` and
+# `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
+# volumes as files, so a leftover one is seen. No B2, no network. CI's
+# `vps` shard runs both. The scripts themselves run only on the box and on
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8.
+bash apps/instance/deploy/vps/restic.test.sh
+bash apps/instance/deploy/vps/restore-drill.test.sh
+
+# The secrets rotation table in docs/self-hosting/vps-runbooks.md against the
+# secret files every file under the VPS deploy folder reads and every `*_FILE`
+# constant in apps/instance/src names, derived from them (#3733, #3883). CI's
+# `vps` shard runs it.
+bash apps/instance/deploy/vps/runbooks.test.sh
 
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
@@ -883,12 +962,18 @@ bash scripts/make-instance-bundle.test.sh
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
 # and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
 # signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
-# on dhi.io, copies by digest, with the linux/amd64 attestations only, to
-# ghcr.io/openzigs/dhi/, and verifies the copy (DHM001-005); --list prints
+# on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
+# VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
+# GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
-# --vex document clears, printing counts only (CVE001-002); it needs Trivy and
+# --vex document clears, printing counts only (CVE001-002); --project-vex
+# passes the project's own apps/instance/deploy/instance.vex.json, refused
+# unless every statement is a justified not_affected for a versioned package
+# URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
+# TRIVY_* variable (#3944); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
 # run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
 # of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
@@ -899,7 +984,7 @@ bash scripts/verify-dhi-pins.sh
 bash scripts/verify-dhi-pins.test.sh
 bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
 bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
-bash scripts/scan-image-cves.sh [--vex FILE]... <image>
+bash scripts/scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... <image>
 bash scripts/verify-dhi-image.test.sh
 bash scripts/mirror-dhi-image.test.sh
 bash scripts/scan-image-cves.test.sh

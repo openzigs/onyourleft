@@ -95,6 +95,7 @@ import {
   degreesLongitude,
   geographicPosition,
   unixSeconds,
+  watts,
 } from '@onyourleft/domain';
 import { activityId, openActivityStore, routeId, type ActivityStore } from '@onyourleft/store';
 
@@ -740,6 +741,13 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
   if (failedRead !== null && failedRead !== 'power') {
     throw new Error(`reflow harness: ?failread must be "power", not ${failedRead}`);
   }
+  // #3665: `?threshold=230`, a rider whose threshold power is set, so the
+  // Workouts list is laid out without #3683's "No threshold?" link.
+  const threshold = new URLSearchParams(window.location.search).get('threshold');
+  const thresholdPower = threshold === null ? undefined : Number(threshold);
+  if (thresholdPower !== undefined && !(Number.isInteger(thresholdPower) && thresholdPower > 0)) {
+    throw new Error(`reflow harness: ?threshold must be a whole number of watts, not ${threshold}`);
+  }
   return (
     <PopulatedShell
       populated={populated}
@@ -751,6 +759,7 @@ function shell(populated: boolean, transfer: TransferPort): JSX.Element {
       {...(release === 'refused' ? { gameTrainer: REFUSED_RELEASE } : {})}
       {...(openWorld === 'port' ? { openWorld: OPEN_WORLD_PORT } : {})}
       {...(failedRead === 'power' ? { failedRead } : {})}
+      {...(thresholdPower === undefined ? {} : { thresholdPower: watts(thresholdPower) })}
       transfer={transfer}
       map={realMap}
       basemap={{
