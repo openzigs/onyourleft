@@ -42,6 +42,7 @@
  */
 
 import type { ErrorCode } from '../errors.ts';
+import { logEvent, type LogSink } from '../log.ts';
 import type { HostedAiCounter, SqlStore } from '../store/sql-store.ts';
 import { AGENT_TOKEN_BUDGET } from './agent.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
@@ -107,6 +108,15 @@ export interface SpendNumbers {
 }
 
 export interface HostedAllowance extends JobAllowance {
+  /**
+   * A job admitted on the project's key runs on a key the rider stored since
+   * (#3513, `hosted-key.ts` §`jobHostedKeyState`): release its reservation
+   * now, and give the count back. A release that fails (#3991) is logged
+   * `hosted-ai-release-failed`, with nothing of the rider's or the job's, and
+   * the job's own settlement then settles it at zero, whatever its run
+   * reported: those tokens were the rider's to pay. Never throws.
+   */
+  release(athleteId: string, jobId: string): Promise<void>;
   /** `athleteId`'s allowance now, or `null` where nothing is metered or their jobs are not on the project's key. */
   status(athleteId: string): Promise<AllowanceStatus | null>;
   /** This month's spend for `/metrics`, or `undefined` where nothing is metered. */
@@ -128,6 +138,8 @@ export interface HostedAllowanceOptions {
   readonly onProjectKey: (athleteId: string) => Promise<boolean>;
   /** ADR 0106 D-4's paid entitlement. Absent: nobody holds it (#3517 builds it). */
   readonly entitled?: (athleteId: string) => Promise<boolean>;
+  /** Where a failed release is said (#3991); absent, nowhere. */
+  readonly log?: LogSink;
   /** Unix milliseconds. */
   readonly now: () => number;
 }
@@ -162,6 +174,15 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
   const { settings, store, now } = options;
   const entitled = options.entitled ?? (() => Promise.resolve(false));
   const budget = settings === undefined ? 0 : Math.max(0, settings.ceiling - settings.hostingBill);
+  const log = options.log ?? (() => undefined);
+  /**
+   * #3991: jobs running on the rider's own key whose release failed, so their
+   * reservation is still open; their own settlement settles it at zero.
+   * In memory: at a restart an open reservation keeps its worst case, as
+   * every one a stopped instance left does.
+   */
+  const onOwnKey = new Set<string>();
+  const jobOf = (athleteId: string, jobId: string): string => `${athleteId}\n${jobId}`;
 
   /** No room for one more write-up's worst case, or no price to reserve one at. */
   function full(spend: { readonly reserved: number; readonly spent: number }): boolean {
@@ -210,14 +231,26 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
       }
     },
 
+    async release(athleteId, jobId) {
+      if (settings === undefined) return;
+      try {
+        await store.settleHostedAi(athleteId, jobId, 'released');
+      } catch {
+        logEvent(log, 'hosted-ai-release-failed');
+        onOwnKey.add(jobOf(athleteId, jobId));
+      }
+    },
+
     async settle(athleteId, jobId, spend) {
       if (settings === undefined) return;
       const price = settings.price;
+      // #3991: run on the rider's own key, with its release failed: at zero.
+      const ownKey = onOwnKey.delete(jobOf(athleteId, jobId));
       try {
         await store.settleHostedAi(
           athleteId,
           jobId,
-          spend === 'nothing-sent'
+          spend === 'nothing-sent' || ownKey
             ? 'released'
             : spend === 'unknown' || price === undefined
               ? 'worst-case'

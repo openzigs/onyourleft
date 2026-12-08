@@ -686,6 +686,53 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     ).toBe('app');
   });
 
+  it('records a consent as given to the shared key only where the rider reads the shared key at that origin (#3991)', async () => {
+    const consent = (
+      w: Awaited<ReturnType<typeof sharedWorld>>['w'],
+      token: string,
+      endpoint: string,
+    ) => w.call('POST', '/v1/analysis/hosted/consent', { token, body: { endpoint } });
+    const { w, operator, rider } = await sharedWorld(true);
+    expect((await consent(w, rider.token, 'https://operator.example')).status).toBe(200);
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+      shared: true,
+    });
+    // Another origin than the shared key's is not the shared key.
+    await consent(w, rider.token, 'https://elsewhere.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+    // The key's holder agrees to their own key.
+    await consent(w, operator.token, 'https://operator.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(operator.athleteId)))?.shared,
+    ).toBeUndefined();
+    // A rider with a key of their own agrees to it, at the same service too.
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    await consent(w, rider.token, 'https://operator.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+  });
+
+  it('records no consent as the shared key’s where Share mode is off (#3991)', async () => {
+    const { w, rider } = await sharedWorld(false);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+    });
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+  });
+
   it('shows another rider nothing of the operator’s key where Share mode is off', async () => {
     const { w, rider } = await sharedWorld(false);
     expect(

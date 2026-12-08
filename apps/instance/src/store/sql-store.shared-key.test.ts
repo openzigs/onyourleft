@@ -182,6 +182,100 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
     expect(await listHeld(h, ATHLETE_B)).toBe(false);
   });
+
+  it('the key set again for another holder at the same origin withdraws the former holder’s consent, list and all (#3991, the Fable review of #3979)', async () => {
+    harness = await world();
+    const h = harness;
+    // The owner key changed, and `operator model-key set` ran with no clear first.
+    expect(
+      await h.write((store) => store.putHostedModelKey(ATHLETE_B, sealed(`${OLD}/v1`, 4))),
+    ).toEqual({ outcome: 'stored' });
+    // A agreed while the key was their own; keyless now, they would read the shared key.
+    expect(await consentOf(h, ATHLETE_A)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_A)).toBe(false);
+    // The new holder, and a rider with a key of their own, keep theirs.
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+
+  it('keeps the former holder’s consent when they hold a key of their own', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_A, sealed(`${OLD}/v1`, 5)));
+    await h.write((store) => store.putHostedModelKey(ATHLETE_B, sealed(`${OLD}/v1`, 4)));
+    expect(await consentOf(h, ATHLETE_A)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_A)).toBe(true);
+  });
+});
+
+describe('Share mode switched on over a key already set (#3991, the Fable review of #3979)', () => {
+  const AT = 1_790_000_300;
+
+  it('withdraws every keyless rider’s consent to the key’s origin not given to the shared key, list and all, but its holder’s', async () => {
+    harness = await world();
+    const h = harness;
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+    // The key's holder, and a rider with a key of their own, keep theirs.
+    expect(await consentOf(h, ATHLETE_A)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_A)).toBe(true);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+    // A second start finds nothing more.
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
+  });
+
+  it('keeps a consent given to the shared key, and reads it back as such', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+    );
+    expect(await h.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
+      athleteId: ATHLETE_B,
+      origin: OLD,
+      recordedAt: 9,
+      shared: true,
+    });
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('a consent recorded again under the own-key words is no longer the shared key’s', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+    );
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 10 }),
+    );
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+  });
+
+  it('keeps a consent to another origin, and withdraws nothing while no key is held', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 9 }),
+    );
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
+    expect(await consentOf(h, ATHLETE_B)).toBe(NEW);
+    harness = await createStoreHarness();
+    await h.destroy();
+    const none = harness;
+    await none.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_B));
+      await store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5 });
+    });
+    expect(await none.write((store) => store.withdrawUnsharedConsents(AT))).toBe(0);
+    expect(await consentOf(none, ATHLETE_B)).toBe(OLD);
+  });
 });
 
 describe('a rider removing their own key in Share mode (#3512, the reviews of #3979)', () => {
@@ -207,6 +301,24 @@ describe('a rider removing their own key in Share mode (#3512, the reviews of #3
     );
     expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
     expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('keeps the consent of the key’s holder removing a key they stored themselves: the key they fall back to is theirs (#3991)', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_A, sealed(`${OLD}/v1`, 5)));
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_A, { at: AT }))).toBe(true);
+    expect(await consentOf(h, ATHLETE_A)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_A)).toBe(true);
+  });
+
+  it('keeps the consent of a rider whose removed key leaves no operator’s key to fall back to (#3991)', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) => store.clearHostedModelKey(AT));
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_C, { at: AT }))).toBe(true);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
   });
 
   it('withdraws nothing outside Share mode', async () => {

@@ -860,6 +860,11 @@ export interface AthleteHostedConsentTable {
   readonly athlete_id: string;
   readonly origin: string;
   readonly recorded_at: number;
+  /**
+   * `1` when the consent was given to the shared key, `0` otherwise (#3991,
+   * migration 0061): `sql-store.ts` §`withdrawUnsharedConsents` reads it.
+   */
+  readonly shared: Generated<number>;
 }
 
 /**
