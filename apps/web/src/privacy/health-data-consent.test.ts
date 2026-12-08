@@ -255,14 +255,15 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('sends only a write-up or a picture to a rider’s own-key service, never a re-plan, the pacer or the bots, and says what other riders see (Fable check of the third push, findings 1 and 2)', () => {
+  it('sends only a write-up, with the history it looks up, or a picture to a rider’s own-key service; the app never asks it for a re-plan; the pacer and the bots stay on the instance; and says what other riders see (Fable checks of the third and fourth pushes)', () => {
     const page = asProse(PAGE);
     expect(page).toContain(
-      'on a key you hold yourself, the hosted instance passes a ride for a write-up, or a picture, to the service you named',
+      'on a key you hold yourself, the hosted instance passes a ride for a write-up, with the parts of your history the model looks up, or a picture, to the service you named',
     );
     expect(page).toContain(
-      "A re-plan, the AI pacer and the AI bots never go to it, or to any other service: they run only on a model on the instance's own machine.",
+      "This app never asks it for a re-plan, and the AI pacer and the AI bots run only on a model on the instance's own machine.",
     );
+    expect(page).not.toContain('never go to it, or to any other service');
     expect(page).not.toContain("a re-plan's blocks");
     expect(page).not.toContain('the numbers the AI pacer and AI bots are sent');
     expect(page).toContain(
@@ -270,7 +271,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     );
     for (const shown of [
       "in a room, where you are on the room's road, and in a race also your name and, every second while it runs, your power-to-weight, by the riders in it",
-      "your display name and fastest time on a segment's board, once you share your efforts on it",
+      "your display name and fastest time on a segment's board, once you share your efforts on it, by every rider on the hosted instance but those you blocked or who blocked you",
       'a segment you publish, by every rider on the hosted instance',
       'the route of a room you make, by the riders you share its code with',
       "a race's result, by the riders in that race",

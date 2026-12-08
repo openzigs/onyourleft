@@ -316,13 +316,16 @@ the data was shared with is to be told of each deletion request, and the hosted 
    received on that date, and that the copies they hold for the instance, backups included, are to
    be gone as their backups age out, and never more than six months after the request, as the
    hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
-2. **A rider's own deletion in the app does not tell you who, or reliably whether**, by design: the
-   database keeps no record of it. The request log keeps one line for the call, with its time and
-   no rider, but Docker keeps that log by size (10 MB a file, five files, from `bootstrap.sh`'s
-   `daemon.json`), not by date, and drops it when a deploy replaces the container. So every month,
-   whether or not you know of a deletion, send a notice on the first day of the month as well: say
-   that accounts may have been deleted in the app between the first and the last day of the month
-   before, naming those dates, and that their copies go the same way as in step 1.
+2. **A rider's own deletion in the app does not tell you who**, by design: the database keeps no
+   record of it. The request log keeps one line for the call, with no rider, and Docker stamps the
+   time beside each line; but Docker keeps that log by size (10 MB a file, from `bootstrap.sh`'s
+   `daemon.json`, and five files, the `local` log driver's default), not by date, and drops it when
+   a deploy replaces the container. The `oyl_http_requests_total` metric, on the Alloy allowlist,
+   counts erase requests by route with no rider, so it can show you whether and about when a
+   deletion was made, never who. So every month, whether or not you know of a deletion, send a
+   notice on the first day of the month as well: say that accounts may have been deleted in the
+   app between the first and the last day of the month before, naming those dates, and that their
+   copies go the same way as in step 1.
 3. **Record the fact and the date** of each notice, and to whom it went, in your private notes, with
    the date of the request or the period it answers. Nothing that names the rider.
 
