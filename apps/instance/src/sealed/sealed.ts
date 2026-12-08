@@ -112,7 +112,12 @@ export function createSealed(options: SealedOptions): Sealed {
         at >= prunedAt &&
         at - prunedAt < HYBRID_DEVICE_PRUNE_PERIOD_SECONDS
       ) {
-        return options.store.recordHybridDevice(deviceKey, at);
+        return options.store.recordHybridDevice(
+          deviceKey,
+          at,
+          at - HYBRID_DEVICE_UNHELD_KEPT_SECONDS,
+          false,
+        );
       }
       prunedAt = at;
       return options.store.recordHybridDevice(

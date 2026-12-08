@@ -1038,7 +1038,8 @@ under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others
   older than the build, on the same device key, is locked out until it is updated. The instance
   keeps those device public keys in `sealed_hybrid_device`, recorded only for a request that
   passed the freshness and replay checks. A key no account holds live (revoked, or never
-  registered) is forgotten once a day has passed since it was first recorded, at the next `v: 2`
+  registered) is forgotten once a day has passed since it was first recorded — or since it next
+  sealed `v: 2` after that day was up (#3953) — at the next `v: 2`
   request after that, and not exactly a day on: the instance prunes the record at most once a
   minute, at a `v: 2` request, so with no such request a key stays until one comes (#3950). An
   erased account's keys go with the account.

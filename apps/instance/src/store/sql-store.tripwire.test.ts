@@ -100,9 +100,9 @@ describe('the tripwire’s record — #3935, ADR 0109 D-5', () => {
     const store = await openSqlStore(path, { onQuery: (sql) => statements.push(sql) });
     try {
       statements.length = 0;
-      await store.recordHybridDevice(UNHELD, T0 + 10);
+      await store.recordHybridDevice(UNHELD, T0 + 10, T0 + 10 - DAY, false);
       expect(statements.filter((sql) => !/^\s*select\b/i.test(sql))).toEqual([]);
-      await store.recordHybridDevice(LATER, T0 + 10);
+      await store.recordHybridDevice(LATER, T0 + 10, T0 + 10 - DAY, false);
       expect(statements.some((sql) => /^\s*insert into "sealed_hybrid_device"/i.test(sql))).toBe(
         true,
       );
@@ -111,8 +111,39 @@ describe('the tripwire’s record — #3935, ADR 0109 D-5', () => {
       await store.close();
     }
     // Recorded once, first time kept: no prune ran, so the unheld key stays past its day.
-    await harness.write((each) => each.recordHybridDevice(UNHELD, T0 + 2 * DAY));
+    await harness.write((each) => each.recordHybridDevice(UNHELD, T0 + 2 * DAY, T0 + DAY, false));
     expect(await sealedBefore(harness, [UNHELD, LATER])).toEqual([true, true]);
+  });
+
+  it('renews an unheld key that seals v: 2 again after its day is up, between prunes (#3953)', async () => {
+    harness = await createStoreHarness();
+    await harness.write((store) => store.recordHybridDevice(UNHELD, T0, T0 - DAY));
+    // A prune half a minute before UNHELD's day is up keeps it.
+    await harness.write((store) => store.recordHybridDevice(LATER, T0 + DAY - 30, T0 - 30));
+    // UNHELD seals v: 2 again past its day, with no prune due.
+    await harness.write((store) => store.recordHybridDevice(UNHELD, T0 + DAY + 10, T0 + 10, false));
+    // The next prune must not forget a key that sealed v: 2 twenty-one seconds ago.
+    await harness.write((store) => store.recordHybridDevice(LATER, T0 + DAY + 31, T0 + 31));
+    expect(await sealedBefore(harness, [UNHELD])).toEqual([true]);
+  });
+
+  it('renews only a row past its cut-off: a known key inside it still writes nothing (#3953)', async () => {
+    harness = await createStoreHarness();
+    const path = harness.path;
+    await harness.write((store) => store.recordHybridDevice(UNHELD, T0, T0 - DAY));
+    const statements: string[] = [];
+    const store = await openSqlStore(path, { onQuery: (sql) => statements.push(sql) });
+    try {
+      statements.length = 0;
+      await store.recordHybridDevice(UNHELD, T0 + DAY, T0, false);
+      expect(statements.filter((sql) => !/^\s*select\b/i.test(sql))).toEqual([]);
+      await store.recordHybridDevice(UNHELD, T0 + DAY + 1, T0 + 1, false);
+      expect(
+        statements.filter((sql) => /^\s*update "sealed_hybrid_device"/i.test(sql)),
+      ).toHaveLength(1);
+    } finally {
+      await store.close();
+    }
   });
 
   it('prunes through the index on first_at, not by reading the whole table (#3950)', async () => {

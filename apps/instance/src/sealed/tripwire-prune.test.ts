@@ -40,8 +40,8 @@ afterEach(async () => {
 function askedStore(asked: (number | undefined)[]): SealedOptions['store'] {
   const unused = () => Promise.reject(new Error('not used here'));
   return {
-    recordHybridDevice: (_deviceKey, _at, forgetUnheldBefore) => {
-      asked.push(forgetUnheldBefore);
+    recordHybridDevice: (_deviceKey, _at, forgetUnheldBefore, prune = true) => {
+      asked.push(prune ? forgetUnheldBefore : undefined);
       return Promise.resolve();
     },
     recordSealedRequest: unused,
@@ -107,6 +107,26 @@ describe('the tripwire’s prune — #3950', () => {
       expect(await Promise.all(keys.map((key) => store.sealedHybridBefore(key)))).toEqual(
         keys.map(() => true),
       );
+    } finally {
+      await store.close();
+    }
+  });
+  it('does not forget an unheld key that sealed v: 2 again between prunes, past its day (#3953)', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-tripwire-'));
+    directories.push(directory);
+    const store: SqlStore = await openSqlStore(join(directory, 'instance.sqlite'));
+    try {
+      const day = HYBRID_DEVICE_UNHELD_KEPT_SECONDS;
+      let ms = T0 * 1000;
+      const sealed = createSealed({ store, now: () => ms });
+      await sealed.recordHybridDevice('unheld');
+      ms = (T0 + day - 30) * 1000;
+      await sealed.recordHybridDevice('another'); // prunes; `unheld` is inside its day
+      ms = (T0 + day + 10) * 1000;
+      await sealed.recordHybridDevice('unheld'); // no prune due, but past its day
+      ms = (T0 + day + 31) * 1000;
+      await sealed.recordHybridDevice('another'); // prunes again
+      expect(await store.sealedHybridBefore('unheld')).toBe(true);
     } finally {
       await store.close();
     }

@@ -12,7 +12,7 @@
  *   requests can each add a row. With it the prune reads only the rows past
  *   the cut-off.
  *
- * One statement, run inside the migrator's transaction (#3942). `down` drops
+ * One statement, run inside the migrator's transaction once #3942 has merged. `down` drops
  * the index and nothing else: no row changes either way.
  */
 

@@ -2000,15 +2000,23 @@ export interface SqlStore {
    * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
    * request at `at`. Idempotent: the first time is kept.
    *
-   * Pruned as it records (#3935) when `forgetUnheldBefore` is given: every
-   * row first recorded before it whose key is no live key of any athlete —
-   * revoked, or never registered — is deleted first, in the same transaction,
-   * by migration 0058's index on `first_at`. The caller asks for that at most
-   * once a minute (`sealed.ts`, #3950). Without it, a key already recorded
-   * writes nothing: one read by the primary key, and no write lock.
-   * `eraseAthlete` deletes an erased athlete's rows itself.
+   * Pruned as it records (#3935) when `prune` is true, the default: every
+   * row first recorded before `forgetUnheldBefore` whose key is no live key of
+   * any athlete — revoked, or never registered — is deleted first, in the same
+   * transaction, by migration 0058's index on `first_at`. The caller asks for
+   * that at most once a minute (`sealed.ts`, #3950). Without it, a key already
+   * recorded writes nothing — one read by the primary key, and no write lock —
+   * unless its row is already older than `forgetUnheldBefore`: then its
+   * `first_at` becomes `at`, so the next prune does not forget a key that has
+   * just sealed `v: 2` again (#3953). `eraseAthlete` deletes an erased
+   * athlete's rows itself.
    */
-  recordHybridDevice(deviceKey: string, at: number, forgetUnheldBefore?: number): Promise<void>;
+  recordHybridDevice(
+    deviceKey: string,
+    at: number,
+    forgetUnheldBefore: number,
+    prune?: boolean,
+  ): Promise<void>;
   /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
   sealedHybridBefore(deviceKey: string): Promise<boolean>;
   /**
@@ -4577,7 +4585,7 @@ function storeOver(
           .execute();
       }),
 
-    recordHybridDevice: (deviceKey, at, forgetUnheldBefore) =>
+    recordHybridDevice: (deviceKey, at, forgetUnheldBefore, prune = true) =>
       exclusive(async () => {
         const insert = (into: Kysely<InstanceDatabase>) =>
           into
@@ -4585,14 +4593,24 @@ function storeOver(
             .values({ device_key: deviceKey, first_at: at })
             .onConflict((conflict) => conflict.column('device_key').doNothing())
             .execute();
-        if (forgetUnheldBefore === undefined) {
+        if (!prune) {
           // #3950: the common case, a key that sealed `v: 2` here before, writes nothing.
-          const held = await db
+          const recorded = await db
             .selectFrom('sealed_hybrid_device')
-            .select('device_key')
+            .select('first_at')
             .where('device_key', '=', deviceKey)
             .executeTakeFirst();
-          if (held === undefined) await insert(db);
+          if (recorded === undefined) {
+            await insert(db);
+          } else if (recorded.first_at < forgetUnheldBefore) {
+            // #3953: a row the next prune would forget is renewed, as the
+            // prune's delete-then-insert would have renewed it.
+            await db
+              .updateTable('sealed_hybrid_device')
+              .set({ first_at: at })
+              .where('device_key', '=', deviceKey)
+              .execute();
+          }
           return;
         }
         await db.transaction().execute(async (trx) => {
