@@ -234,6 +234,33 @@ describe('every built-in’s shape sentence is on its detail — #3665', () => {
   });
 });
 
+describe('the Category options — #3838, Owner decision D4', () => {
+  it('are All, then Tests: find your threshold, then the rest; At threshold, and no plain Threshold', async () => {
+    await open();
+    const options = [...select('Category').options].map((option) => option.textContent);
+    expect(options.slice(0, 2)).toEqual(['All', 'Tests: find your threshold']);
+    expect(options).toContain('At threshold');
+    expect(options).not.toContain('Threshold');
+    // Every category once, after All: the rest are all still offered.
+    expect(new Set(options).size).toBe(options.length);
+    expect(options.slice(2)).toEqual(
+      expect.arrayContaining(['Recovery', 'Endurance', 'Sweet spot', 'Race simulation']),
+    );
+  });
+
+  it('chooses the tests by the second option, and lists the threshold tests', async () => {
+    await open();
+    const category = select('Category');
+    await chooseOption(category, category.options[1]?.value ?? '');
+    await settle();
+    expect(globalThis.location.hash).toBe('#/workouts?list=built-in&category=test');
+    expect(cardNames()).toEqual(
+      BUILT_IN_CARDS.filter((card) => card.category === 'test').map((card) => card.name),
+    );
+    expect(cardNames().length).toBeGreaterThan(0);
+  });
+});
+
 describe('filtering changes which cards render — #2304', () => {
   it('leaves the sweet-spot sessions of about 45 minutes, and clearing brings back every one', async () => {
     await open();

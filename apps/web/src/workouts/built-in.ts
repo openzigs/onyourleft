@@ -58,13 +58,18 @@ export const BUILT_IN_ID_PREFIX = 'built-in:';
 /**
  * Each category's plain name, as a filter and a card say it. A `Record`, so a
  * category added to the domain's type is a compile error here until it has one.
+ *
+ * #3838, Owner decision D4 of 2026-12-06: the tests are "Tests: find your
+ * threshold" and the training ridden at threshold is "At threshold". Before
+ * it the two were "Threshold tests" and "Threshold", and the owner chose
+ * Threshold looking for the test and found a list of training sessions.
  */
 export const CATEGORY_NAMES: Readonly<Record<WorkoutCategory, string>> = {
   recovery: 'Recovery',
   endurance: 'Endurance',
   tempo: 'Tempo',
   'sweet-spot': 'Sweet spot',
-  threshold: 'Threshold',
+  threshold: 'At threshold',
   'over-under': 'Over-unders',
   vo2: 'VO2 max',
   anaerobic: 'Anaerobic',
@@ -72,7 +77,7 @@ export const CATEGORY_NAMES: Readonly<Record<WorkoutCategory, string>> = {
   pyramid: 'Pyramids',
   cadence: 'Cadence drills',
   'race-simulation': 'Race simulation',
-  test: 'Threshold tests',
+  test: 'Tests: find your threshold',
 };
 
 /**
@@ -185,10 +190,17 @@ export function builtInCard(template: WorkoutTemplate): BuiltInCard {
 /** Every built-in as a card, in the library's own order (easiest category first). */
 export const BUILT_IN_CARDS: readonly BuiltInCard[] = BUILT_IN_WORKOUTS.map(builtInCard);
 
-/** The categories the library holds, in its order: only those a filter can find. */
+/**
+ * The categories the library holds: only those a filter can find. The tests
+ * first, then the rest in the library's order (easiest first).
+ *
+ * #3838, Owner decision D4: the tests come straight after "All". Last of 14,
+ * they were off the screen when the tablet's native list opened under the
+ * filter row (#3825), and the owner could not find the threshold test.
+ */
 export const BUILT_IN_CATEGORIES: readonly WorkoutCategory[] = [
   ...new Set(BUILT_IN_CARDS.map((card) => card.category)),
-];
+].sort((a, b) => Number(b === 'test') - Number(a === 'test'));
 
 /** Whether a selection id names a built-in rather than a saved workout. */
 export function isBuiltInId(id: string | undefined): boolean {

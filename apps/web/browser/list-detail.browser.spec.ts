@@ -2726,12 +2726,13 @@ test.describe('#3648 — Files’ jobs', () => {
  * - **The first built-in clears the tablet's first screen**: at 1280×800 its
  *   card starts above y = {@link FIRST_BUILT_IN_ABOVE} (it was at y = 700 with
  *   the filters on three rows and the zone key over the list), with the three
- *   filters on one row — for a rider with no threshold too, whose #3683 link
- *   "No threshold? Find it" sits on the caption's own line (the owner's
- *   rulings of 2026-12-05), and for one with a threshold, who has no link
- *   there. On the tests filter that rider has "Retest your threshold" on the
- *   same line, and since #3784 the first card is held to y = 480 there too:
- *   before it the filters' two rows and *Clear filters* put it at y 576.
+ *   filters on one row — for a rider with no threshold and for one with a
+ *   threshold, and since #3838 with the screen's threshold card in the header
+ *   for both ("Find your threshold" and "Test my threshold", Owner decision
+ *   D4), on the screen and on the title's row. It replaced #3683's and
+ *   #3721's links beside the list's caption. Since #3784 the first card is
+ *   held to y = 480 on the tests filter too: before it the filters' two rows
+ *   and *Clear filters* put it at y 576.
  * - **#3784: with any ONE filter chosen** (each category, each length, the
  *   heart-rate box) the filters stay on one row and the first card above
  *   y = 480, for both riders, with *Clear filters* on the list heading's line.
@@ -2762,7 +2763,11 @@ async function builtInList(page: Page) {
     const filters = [...document.querySelectorAll('main .oyl-filters > p')].map(
       (row) => row.getBoundingClientRect().bottom,
     );
-    const find = document.querySelector('main [data-oyl-find-threshold-aside]');
+    const thresholdCard = document.querySelector<HTMLElement>(
+      'main > .oyl-view-head [data-oyl-threshold-card]',
+    );
+    const cardBox = thresholdCard?.getBoundingClientRect();
+    const title = document.querySelector('main > .oyl-view-head > h1')?.getBoundingClientRect();
     const caption = document.querySelector<HTMLElement>(
       `main [id="${list?.getAttribute('aria-labelledby') ?? ''}"]`,
     );
@@ -2783,9 +2788,12 @@ async function builtInList(page: Page) {
       svgHeight: svg?.getBoundingClientRect().height ?? Number.NaN,
       labelBottom: label?.getBoundingClientRect().bottom ?? Number.NaN,
       labelText: label?.textContent ?? '',
-      findLink: find?.textContent ?? null,
-      findBottom: find?.getBoundingClientRect().bottom ?? Number.NaN,
-      captionBottom: caption?.getBoundingClientRect().bottom ?? Number.NaN,
+      captionText: caption?.parentElement?.textContent ?? '',
+      cardLink: thresholdCard?.querySelector('a')?.textContent ?? null,
+      cardTop: cardBox?.top ?? Number.NaN,
+      cardBottom: cardBox?.bottom ?? Number.NaN,
+      titleTop: title?.top ?? Number.NaN,
+      titleBottom: title?.bottom ?? Number.NaN,
     };
   });
 }
@@ -2813,20 +2821,24 @@ async function pressesOnFirstCard(page: Page): Promise<{ facts: boolean; art: bo
 
 test.describe('#3665 — the Workouts lists’ compact cards', () => {
   /**
-   * The #3683 link is on the caption's line, all of it: the foot of its last
-   * line box is the caption's foot. "Find it" wrapping on its own would put
-   * it a line lower. (Its text is smaller, so its top is a few pixels lower
-   * than the caption's and cannot be the check.)
+   * #3838: the threshold card is in the screen's header, on the title's row:
+   * its box inside the title's, so it costs the row nothing and the first
+   * built-in nothing. A card that wrapped under the title, or one taller than
+   * the title's line, would be outside it.
    */
-  function onTheCaptionsLine(read: Awaited<ReturnType<typeof builtInList>>): void {
-    expect(Math.abs(read.findBottom - read.captionBottom)).toBeLessThanOrEqual(2);
+  function cardOnTheTitlesRow(read: Awaited<ReturnType<typeof builtInList>>, link: string): void {
+    expect(read.cardLink, 'the threshold card').toBe(link);
+    expect(read.cardTop).toBeGreaterThanOrEqual(read.titleTop - 1);
+    expect(read.cardBottom).toBeLessThanOrEqual(read.titleBottom + 1);
   }
 
-  for (const [rider, query, link] of [
-    ['with no threshold', 'data=populated', 'No threshold? Find it'],
-    ['with a threshold', 'data=populated&threshold=230', null],
-  ] as const) {
-    test(`the first built-in starts on the tablet’s first screen, the filters on one row, ${rider}`, async ({
+  const RIDERS = [
+    ['with no threshold', 'data=populated', 'Find your threshold'],
+    ['with a threshold', 'data=populated&threshold=230', 'Test my threshold'],
+  ] as const;
+
+  for (const [rider, query, link] of RIDERS) {
+    test(`the first built-in starts on the tablet’s first screen with the threshold card, the filters on one row, ${rider}`, async ({
       page,
     }) => {
       await open(page, TABLET_IN_THE_SHELL, query);
@@ -2834,30 +2846,41 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
       const read = await builtInList(page);
       console.log(
         `[#3665] 1280×800, ${rider}: first built-in at y ${read.firstTop.toFixed(0)} ` +
-          `(700 before), filters on ${String(read.filterRows)} row(s)`,
+          `(700 before), filters on ${String(read.filterRows)} row(s); [#3838] the ` +
+          `threshold card at y ${read.cardTop.toFixed(0)}–${read.cardBottom.toFixed(0)}, the ` +
+          `title at y ${read.titleTop.toFixed(0)}–${read.titleBottom.toFixed(0)}`,
       );
       expect(read.cards).toBeGreaterThan(50);
       expect(read.filterRows, 'the filters are not on one row').toBe(1);
-      expect(read.findLink).toBe(link);
+      cardOnTheTitlesRow(read, link);
       expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
-      if (link !== null) onTheCaptionsLine(read);
     });
   }
 
-  test('a rider with a threshold has “Retest your threshold” on the caption’s line of the tests filter', async ({
+  /*
+   * #3838: the whole threshold card is its link's target, as a workout card
+   * is: a press on its threshold, beside the link, lands on the link. The
+   * control strips the link's `::after` cover, and the same press must miss.
+   */
+  test('#3838: a press anywhere on the threshold card opens it; without the link’s cover it would not', async ({
     page,
   }) => {
     await open(page, TABLET_IN_THE_SHELL, 'data=populated&threshold=230');
-    await visit(page, routeById('workouts'), `${BUILT_INS}&category=test`);
-    const read = await builtInList(page);
-    console.log(
-      `[#3665] 1280×800, with a threshold, tests filter: first built-in at y ` +
-        `${read.firstTop.toFixed(0)}, filters on ${String(read.filterRows)} row(s)`,
-    );
-    expect(read.findLink).toBe('Retest your threshold');
-    onTheCaptionsLine(read);
-    expect(read.filterRows, 'the filters are not on one row').toBe(1);
-    expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    const pressOnFact = () =>
+      page.evaluate(() => {
+        const fact = document.querySelector('main [data-oyl-threshold-fact]');
+        const link = document.querySelector('main [data-oyl-threshold-card] a');
+        if (fact === null || link === null) return false;
+        const box = fact.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && link.contains(hit);
+      });
+    expect(await pressOnFact()).toBe(true);
+    await page.addStyleTag({
+      content: '.oyl-threshold-card > a::after { content: none !important; }',
+    });
+    expect(await pressOnFact()).toBe(false);
   });
 
   /*
@@ -2874,10 +2897,7 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
     'heart-rate=yes',
   ];
 
-  for (const [rider, query] of [
-    ['with no threshold', 'data=populated'],
-    ['with a threshold', 'data=populated&threshold=230'],
-  ] as const) {
+  for (const [rider, query, link] of RIDERS) {
     test(`#3784: with any one filter chosen the first built-in stays on the tablet’s first screen, ${rider}`, async ({
       page,
     }) => {
@@ -2897,10 +2917,12 @@ test.describe('#3665 — the Workouts lists’ compact cards', () => {
         // the screen above it, or the bound held over nothing.
         expect(read.cards, `${filter}: no card`).toBeGreaterThan(0);
         expect(await clear.count(), `${filter}: no Clear filters`).toBe(1);
+        // #3838: and the threshold card stays in the header with every one.
         if (
           !(read.firstTop < FIRST_BUILT_IN_ABOVE) ||
           read.filterRows !== 1 ||
-          !(clearTop < read.firstTop)
+          !(clearTop < read.firstTop) ||
+          read.cardLink !== link
         ) {
           below.push(line);
         }

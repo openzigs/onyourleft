@@ -59,6 +59,7 @@ import { Wordmark } from '../brand/Brand';
 import { ScreenHelp, ScreenNotes } from '../design/ScreenHelp';
 import { HomeView } from '../views/HomeView';
 import { NotFoundView } from '../views/NotFoundView';
+import { ThresholdCard } from '../workouts/ThresholdCard';
 import type { RoutingProvider } from '@onyourleft/domain';
 
 import { RideSession } from '../ride/RideSession';
@@ -1467,6 +1468,15 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
                 {/* #2362: a built-in level's card chosen in the setup is a Delivery round's, not a saved route's. */}
                 {route.id === 'game' && levelChosen ? LEVEL_GAME_SUMMARY : route.summary}
               </p>
+            )}
+            {/*
+              #3838, Owner decision D4: Workouts' threshold card, on the
+              title's row — the way to Find your threshold with no filter
+              chosen, and the rider's threshold. After the line, so the order
+              is still title, line, help, and `h1 + p` is still the line.
+            */}
+            {immersive || route.id !== 'workouts' ? null : (
+              <ThresholdCard analysis={props.analysis} />
             )}
             {/*
               #993: one line under the title, and the rest one press away.

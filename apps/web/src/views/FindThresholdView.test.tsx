@@ -20,7 +20,7 @@ import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis, type StubAnalysis, type StubAnalysisRide } from '../analysis/testing';
 import type { RideController } from '../ride/controller';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
-import { FIND_THRESHOLD_ROUTE, hrefFor, matchHash } from '../shell/routes';
+import { matchHash } from '../shell/routes';
 import { useRoute } from '../shell/useRoute';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import {
@@ -30,12 +30,9 @@ import {
 } from '../workouts/built-in-ride';
 import {
   CHOOSE_OTHER,
-  FIND_IT_BEFORE,
-  FIND_IT_LINK,
   GO_TO_RIDE,
   NEXT_BEFORE_YOU_START,
   PACED_CHOICES,
-  RETEST_LINK,
   RIDING_CHOICES,
   SUGGESTION_HEADING,
   TIME_CHOICES,
@@ -46,7 +43,6 @@ import { workoutStub } from '../workouts/testing';
 import { THRESHOLD_TEMPLATES } from './find-threshold/BeforeYouStart';
 import { FindThresholdView } from './FindThresholdView';
 import { RideView } from './RideView';
-import { WorkoutsView } from './WorkoutsView';
 
 const OWNER = athleteId('athlete-a');
 
@@ -488,58 +484,5 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     await follow({ ...athlete(), mass: kilograms(70) });
     expect(globalThis.location.hash).toContain('from=175');
     expect(rideTest()).toBeDefined();
-  });
-});
-
-describe('the way in from the Workouts screen — #3683', () => {
-  /** The Workouts screen's built-in list, with or without a threshold set. */
-  async function builtIns(query: string, thresholdPower?: number): Promise<HTMLElement | null> {
-    globalThis.location.hash = `#/workouts?${query}`;
-    mounted = await mount(
-      <WorkoutsView
-        port={workoutStub(OWNER)}
-        query={query}
-        selected={undefined}
-        analysis={stubAnalysis(OWNER, [], athlete(thresholdPower))}
-      />,
-    );
-    await settle();
-    await settle();
-    return document.querySelector<HTMLElement>('[data-oyl-find-threshold-aside]');
-  }
-
-  it('puts a link to Find your threshold beside the list’s caption for a rider with none set', async () => {
-    const line = await builtIns('list=built-in');
-    expect(line?.textContent).toBe(`${FIND_IT_BEFORE} ${FIND_IT_LINK}`);
-    expect(line?.querySelector('a')?.getAttribute('href')).toBe(hrefFor(FIND_THRESHOLD_ROUTE));
-    // The owner's ruling of 2026-12-05 on #3721: on the caption's own line,
-    // and not in the name the caption gives the list.
-    const caption = line?.closest('p');
-    const list = document.querySelector('[data-oyl-built-ins] ul[aria-labelledby]');
-    const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
-    expect(caption?.contains(name ?? null)).toBe(true);
-    expect(name?.textContent).not.toContain(FIND_IT_BEFORE);
-    expect(name?.textContent).not.toContain(FIND_IT_LINK);
-  });
-
-  it('keeps it for a rider with none on the tests filter', async () => {
-    const line = await builtIns('list=built-in&category=test');
-    expect(line?.textContent).toBe(`${FIND_IT_BEFORE} ${FIND_IT_LINK}`);
-  });
-
-  it('leaves it out for a rider with a threshold, who has “Retest your threshold” on the tests filter only', async () => {
-    expect(await builtIns('list=built-in', 230)).toBeNull();
-    mounted?.unmount();
-    // The owner's ruling of 2026-12-05 on #3721: a rider with a threshold
-    // keeps a way in, in the same place, while the list is filtered to tests.
-    const retest = await builtIns('list=built-in&category=test', 230);
-    expect(retest?.textContent).toBe(RETEST_LINK);
-    const link = retest?.querySelector('a');
-    expect(link?.textContent).toBe(RETEST_LINK);
-    expect(link?.getAttribute('href')).toBe(hrefFor(FIND_THRESHOLD_ROUTE));
-    const list = document.querySelector('[data-oyl-built-ins] ul[aria-labelledby]');
-    const name = document.getElementById(list?.getAttribute('aria-labelledby') ?? '');
-    expect(retest?.closest('p')?.contains(name ?? null)).toBe(true);
-    expect(name?.textContent).not.toContain(RETEST_LINK);
   });
 });

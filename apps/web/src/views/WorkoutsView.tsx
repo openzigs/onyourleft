@@ -617,16 +617,7 @@ export function WorkoutsView({
       )}
       {/* #2304: after the way to the builder, so that keeps its place. */}
       <ListSwitch shown={shownList} />
-      {shownList === 'saved' ? (
-        listed
-      ) : (
-        <BuiltInWorkouts
-          filter={filter}
-          selected={selected}
-          // #3683: a line to Find your threshold for a rider with none set.
-          noThreshold={thresholds.power === undefined}
-        />
-      )}
+      {shownList === 'saved' ? listed : <BuiltInWorkouts filter={filter} selected={selected} />}
     </>
   );
 

@@ -69,9 +69,20 @@ describe('every built-in is a card — #2304', () => {
     for (const category of BUILT_IN_CATEGORIES) {
       expect(CATEGORY_NAMES[category]).toMatch(/^[A-Z]/);
     }
+    // #3838 (Owner decision D4): the tests first, then the library's order.
+    const library = [...new Set(BUILT_IN_WORKOUTS.map((template) => template.category))];
     expect(BUILT_IN_CATEGORIES).toEqual([
-      ...new Set(BUILT_IN_WORKOUTS.map((template) => template.category)),
+      'test',
+      ...library.filter((category) => category !== 'test'),
     ]);
+  });
+
+  it('names the tests and the training at threshold apart — #3838, Owner decision D4', () => {
+    const names = BUILT_IN_CATEGORIES.map((category) => CATEGORY_NAMES[category]);
+    expect(names[0]).toBe('Tests: find your threshold');
+    expect(names).toContain('At threshold');
+    expect(names).not.toContain('Threshold');
+    expect(names).not.toContain('Threshold tests');
   });
 
   it('marks a template with a heart-rate range anywhere, and none without one', () => {
