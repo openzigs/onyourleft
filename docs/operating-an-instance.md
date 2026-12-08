@@ -1068,7 +1068,9 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   your provider's daily limit). Every mail counts, confirmations and recovery codes alike, per UTC
   day, in the database, so a restart does not reset it. Over it, a send is refused before any
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
-  does. A send that fails still counts: the provider may have counted it.
+  does. A send that fails still counts: the provider may have counted it. Why the budget sits under
+  the provider's cap, what its refusal alert means and what to do about it are in
+  [vps.md 5.5](self-hosting/vps.md#55-email-recovery-optional) (#3735).
 - **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
   goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
   a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52

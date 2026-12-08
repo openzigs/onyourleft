@@ -25,6 +25,10 @@
 #   OYL_VPS_EXPECT_IPV6          the address the AAAA record must name
 #   OYL_VPS_VALIDATING_RESOLVER  the DNSSEC-validating resolver to ask
 #                                (default: one.one.one.one)
+#   OYL_VPS_MAIL_DOMAIN          the instance's sending subdomain (#3735), or
+#                                `none` when it sends no mail; unset is a FAIL
+#   OYL_VPS_NO_MAIL_NAMES        other names that send no mail, comma-separated
+#                                (optional): each must say v=spf1 -all
 # Run it from a network with IPv6: a TCP scan from one without finds every
 # IPv6 port closed and cannot tell that from a firewall. So before the IPv6
 # scan it connects to the validating resolver's name over IPv6 (port 443), and
@@ -189,6 +193,96 @@ dmarc_tag() {
     | sed -n "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*\([^[:space:]]*\)[[:space:]]*$/\1/p" | head -n 1
 }
 
+# dmarc_records <name>: the DMARC records published for the name, one per line.
+dmarc_records() {
+  txt_records "_dmarc.$1" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)'
+}
+
+# org_domain <host>: the host's organisational domain as dmarc_held_back's
+# climb ends on it, its last two labels (the public suffix list is not read).
+org_domain() {
+  local name="$1"
+  while :; do
+    case "${name}" in *.*.*) name="${name#*.}" ;; *) break ;; esac
+  done
+  printf '%s' "${name}"
+}
+
+# dmarc_one <name> <what>: the name's one DMARC record, printed. With none, or
+# two (RFC 7489 6.6.3: then neither applies), it prints why instead, naming the
+# name only as <what>, and fails.
+dmarc_one() {
+  local records
+  records="$(dmarc_records "$1")"
+  if [ -z "${records}" ]; then
+    printf 'no DMARC record on %s' "$2"
+    return 1
+  fi
+  if [ "$(grep -c '' <<< "${records}")" -ne 1 ]; then
+    printf 'two DMARC records on %s: neither applies' "$2"
+    return 1
+  fi
+  printf '%s' "${records}"
+}
+
+# dmarc_subdomains_rejected <host> (#3735): true when the organisational
+# domain's own DMARC record says sp=reject, applied to all mail. dmarc_held_back
+# lets quarantine, or a p= standing in for a missing sp=, hold mail back; this
+# line asks for the runbook's end state, written out, so it stays red while
+# the domain is still at quarantine. A host's own record does not stand in
+# for it: the domain's covers every other name below it. Prints the reason
+# for a FAIL and never a record.
+dmarc_subdomains_rejected() {
+  local record
+  record="$(dmarc_one "$(org_domain "$1")" 'the domain')" || {
+    printf '%s' "${record}"
+    return 1
+  }
+  if [ "$(dmarc_tag sp <<< "${record}")" != reject ]; then
+    printf "the domain's DMARC record has no sp=reject"
+    return 1
+  fi
+  case "$(dmarc_tag pct <<< "${record}")" in '' | 100) ;; *)
+    printf "the domain's DMARC record has pct= below 100"
+    return 1
+    ;;
+  esac
+}
+
+# dmarc_mail_aligned <mail subdomain> (#3735): true when the sending
+# subdomain's one DMARC record holds mail back (p= reject or quarantine, all
+# of it) with adkim=s, the DKIM signature the mail subdomain's own, and aspf
+# relaxed: a provider's bounce domain is a name below the mail subdomain,
+# which aligns only relaxed. A missing adkim= or aspf= is r (RFC 7489 6.3), so
+# adkim= must be written and aspf= may be left out. Prints the reason for a
+# FAIL and never a record or the name.
+dmarc_mail_aligned() {
+  local record
+  record="$(dmarc_one "$1" 'the mail subdomain')" || {
+    printf '%s' "${record}"
+    return 1
+  }
+  case "$(dmarc_tag p <<< "${record}")" in reject | quarantine) ;; *)
+    printf "the mail subdomain's DMARC p= is not reject or quarantine"
+    return 1
+    ;;
+  esac
+  case "$(dmarc_tag pct <<< "${record}")" in '' | 100) ;; *)
+    printf "the mail subdomain's DMARC record has pct= below 100"
+    return 1
+    ;;
+  esac
+  if [ "$(dmarc_tag adkim <<< "${record}")" != s ]; then
+    printf "the mail subdomain's DMARC record has no adkim=s"
+    return 1
+  fi
+  case "$(dmarc_tag aspf <<< "${record}")" in '' | r) ;; *)
+    printf "the mail subdomain's DMARC aspf= is not r"
+    return 1
+    ;;
+  esac
+}
+
 # dmarc_held_back <host> (#3906): true when mail forged from the host, or from
 # any name under its domain, is held back. A receiver takes the host's own
 # DMARC record, else its organisational domain's, whose sp= (or p= when it
@@ -201,7 +295,7 @@ dmarc_tag() {
 dmarc_held_back() {
   local name="$1" records found=0 policy subdomain pct
   while :; do
-    records="$(txt_records "_dmarc.${name}" | grep -iE '^v[[:space:]]*=[[:space:]]*DMARC1[[:space:]]*(;|$)')"
+    records="$(dmarc_records "${name}")"
     if [ -n "${records}" ]; then
       if [ "$(grep -c '' <<< "${records}")" -ne 1 ]; then
         printf 'two DMARC records on one name: neither applies'
@@ -252,6 +346,50 @@ cloudflare_ranges() {
   curl -fsS --proto '=https' --tlsv1.2 --max-time 20 https://www.cloudflare.com/ips-v4 \
     && printf '\n' \
     && curl -fsS --proto '=https' --tlsv1.2 --max-time 20 https://www.cloudflare.com/ips-v6
+}
+
+# check_mail_dns <host> (#3735): the mail runbook's records (vps.md 2.1 and
+# 5.5). The domain's DMARC says sp=reject; the mail subdomain's DMARC
+# (OYL_VPS_MAIL_DOMAIN) aligns DKIM strictly and SPF relaxed, a line that
+# FAILs while the variable is unset and is left out with it `none`, for an
+# instance that sends no mail; and every name in OYL_VPS_NO_MAIL_NAMES has
+# the one SPF record v=spf1 -all, a line printed only when it names any. No
+# line names a name: a FAIL gives a name's place in the list.
+check_mail_dns() {
+  local why mail="${OYL_VPS_MAIL_DOMAIN:-}" names name n=0 bad=0
+  local sp_line="outside: the domain's DMARC rejects mail forged from the names below it (sp=reject)"
+  local mail_line="outside: the mail subdomain's DMARC holds mail back with adkim=s and aspf=r"
+  local spf_line="outside: SPF says each other name that sends no mail sends none (v=spf1 -all)"
+
+  if why="$(dmarc_subdomains_rejected "$1")"; then
+    vps_pass "${sp_line}"
+  else
+    vps_fail "${sp_line}" "${why}"
+  fi
+
+  if [ -z "${mail}" ]; then
+    vps_fail "${mail_line}" "OYL_VPS_MAIL_DOMAIN is not set (none for an instance that sends no mail)"
+  elif [ "${mail}" != none ]; then
+    if why="$(dmarc_mail_aligned "${mail}")"; then
+      vps_pass "${mail_line}"
+    else
+      vps_fail "${mail_line}" "${why}"
+    fi
+  fi
+
+  names="${OYL_VPS_NO_MAIL_NAMES:-}"
+  [ -n "${names}" ] || return 0
+  for name in ${names//,/ }; do
+    n=$((n + 1))
+    if [ "${bad}" -eq 0 ] && ! spf_sends_none "${name}"; then bad="${n}"; fi
+  done
+  if [ "${n}" -eq 0 ]; then
+    vps_fail "${spf_line}" "OYL_VPS_NO_MAIL_NAMES names no name"
+  elif [ "${bad}" -ne 0 ]; then
+    vps_fail "${spf_line}" "name ${bad} of OYL_VPS_NO_MAIL_NAMES has an SPF record missing, doubled, or letting a server send"
+  else
+    vps_pass "${spf_line}"
+  fi
 }
 
 outside() {
@@ -329,6 +467,7 @@ outside() {
   else
     vps_fail "outside: SPF says the host sends no mail (v=spf1 -all)" "the host's SPF record is missing, doubled, or lets a server send"
   fi
+  check_mail_dns "${host}"
 
   check_edge "${host}"
   check_pq_tls "${host}"
