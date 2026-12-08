@@ -988,6 +988,50 @@ seal to such an instance, so the features above are not offered on it. Set the s
 a card, from any address — ADR 0047 D-13 lifted the home-network-only rule when phase 1 shipped. No
 plaintext key route exists. `model-key set`, the operator command, is unchanged.
 
+## Post-quantum sealing
+
+Since #3913 ([ADR 0109](adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md)) an instance
+can hold a third key, an **X-Wing** (MLKEM768-X25519) key, and an app from that build seals to it
+(`v: 2`, suite `0x647a / 0x0001 / 0x0002`) so that a request recorded through the tunnel stays
+sealed against a future quantum computer. It is made and rotated with the X25519 encryption key,
+under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others are.
+
+- **Making the first one (phase 1).** The instance does not make it by itself yet. Run
+  `node src/operator/cli.ts instance-key rotate --hybrid` (with `docker compose exec instance`
+  in front on a home or VPS deployment). It is a **rotation**: a new X25519 key and the X-Wing key
+  together, at a higher serial. From then on every rotation makes both, a `reset` included, and the
+  card that `instance-key show` prints ends `-hybrid`: a device that pins from it seals post-quantum
+  from its first request. An app older than the build cannot pin a card that ends `-hybrid`; apps
+  already pinned keep working, classically.
+- **The start check.** The instance needs Node's WebCrypto `MLKEM768-X25519` (Node 26.10 or later,
+  OpenSSL 3.5 or later; the image has it). Without it an instance that has never made an X-Wing
+  key starts and seals classically, and logs `instance-keys` `no-hybrid-algorithm`; one that
+  **holds** an X-Wing key **refuses to start**, naming the reason, because devices that hold the
+  key's mark would refuse to seal to it anyway. Restore a Node that has it.
+- **Refusing classical requests early: `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`** (`off` by default). On,
+  every classical (`v: 1`) sealed request is refused with the plaintext `sealed_version_refused`,
+  except the probe (below). At start, with the setting on and no X-Wing key, the instance makes one
+  first (a rotation), and refuses to start if it cannot. Turn it on only once every rider's app is
+  from the build: an app older than it shows its generic error, and telling those riders to update
+  is yours to do.
+- **What `/metrics` counts for that decision.** `oyl_sealed_classical_requests{app_version}` counts
+  the classical sealed requests of the **current UTC day** by the version the app states
+  (`older` for an app that states none, which is any app older than the build; `other` for a value
+  that is not three numbers of at most four digits, or a new value past the day's 64 distinct
+  ones). `oyl_sealed_probes{app_version}` counts probes, apart, under their own cap of 64.
+  `oyl_sealed_counts_period_start_seconds` says which UTC day the counts are for: **every count
+  starts again at 00:00 UTC.** The version is never logged.
+- **The probe.** A device pinned before your instance had an X-Wing key sends one sealed request
+  first, `POST /v1/sealed/probe`, with no session and no body, and learns from the sealed answer
+  whether to seal post-quantum. It counts against the same per-address limit as signing in, and the
+  app backs off when it gets no answer.
+- **The tripwire.** A device key that has sealed post-quantum once is refused, sealed, with
+  `sealed_downgrade_refused` if it ever seals classically again: an app reinstalled at a version
+  older than the build, on the same device key, is locked out until it is updated.
+- **A restore** from a backup older than the X-Wing key leaves an instance without one, and every
+  device that sealed post-quantum refuses to seal to it: rotate at once with
+  `instance-key rotate --hybrid` (phase 1).
+
 ## Email recovery
 
 Email recovery is off unless you configure SMTP; with `OYL_INSTANCE_SMTP_HOST` empty, every
@@ -1054,7 +1098,9 @@ is done, but never the values: no key, key ID, account ID or DNS record goes in 
 issue or a pull request.
 
 1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
-   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key.
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key, and keep
+   none in the account at all, nor any team member you do not need (#3906): such a key, or another
+   member, can read the sent mail the provider keeps, codes still live among them.
 2. Turn on **two-factor authentication or a passkey** on the provider account.
 3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
    provider's own check that all three pass before the first rider's mail.
@@ -1110,6 +1156,21 @@ or not the name exists. `required` is the project's hosted sign-up: a new rider 
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
+`required` needs mail: an instance with `required` and no `OYL_INSTANCE_SMTP_*` settings refuses to
+start and says so (#3918), since every sign-up would otherwise be refused.
+
+Who can learn that a name is taken depends on the registration mode (#3918). The count of tries is
+kept in memory, so **a restart resets it** ([#3514](https://github.com/openzigs/onyourleft/issues/3514)).
+
+| Registration mode | Who meets `username_taken` |
+| --- | --- |
+| `open`, `approval` | **Anyone on the internet**: whoever can sign up can ask, a few names a minute per client address |
+| `invite` | Only the holder of an invitation that can still be spent |
+| `closed` | Nobody but a moderator's key |
+| Any mode | A signed-in rider choosing a name (`POST /v1/auth/username`), rate-limited per athlete |
+
+**The project's hosted box runs `invite` with `required`**: a stranger with no invitation can never
+ask whether a name is taken.
 
 **Whoever carries the mail can read the code** (ADR 0047 D-8). Mail is outside the instance's
 sealing: the mail provider, every relay on the way and the rider's own mail host hold the code in
@@ -1514,7 +1575,10 @@ its digest (#2786), or builds the checkout, snapshots the data, starts the new b
 `/ready`, and **rolls itself back** — the previous build, with the snapshot restored — if the new one
 never becomes ready. `deploy.sh --rollback` does the same by hand. Every migration has a tested
 `down` (ADR 0037 D-6), but a rollback restores a snapshot rather than migrating down, because a
-`down` that drops a table drops its rows.
+`down` that drops a table drops its rows. ⚠️ **Migration 0055's `down` destroys consent evidence**
+(#3918): it drops every rider's username and the date each gave the explicit consent to health data,
+which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
+below 0055.
 
 ## Shutting down, sleeping and rebooting
 

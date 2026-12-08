@@ -40,7 +40,9 @@ import {
 import { createLocalModel, createLocalPictureModel } from './analysis/model.ts';
 import {
   createInstanceKeys,
+  hybridStartRefusal,
   InstanceKeysUnavailable,
+  NO_HYBRID_ALGORITHM_SENTENCE,
   type InstanceKeys,
 } from './keys/instance-keys.ts';
 import type { ModelConnection } from './analysis/model-turn.ts';
@@ -75,9 +77,16 @@ import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
 import { RoomRouter, type RoomLookup } from './room/node/router.ts';
 import { createRooms, ROOM_SWEEP_PERIOD_MS, type Rooms } from './rooms/rooms.ts';
 import { NOTICE_RETENTION_SWEEP_PERIOD_MS } from './moderation/notice-retention.ts';
+import { xwingAvailable } from './auth/crypto.ts';
 import { createSealed } from './sealed/sealed.ts';
+import { SealedVersionCounts } from './sealed/version-counts.ts';
 import { isTemplateOrigin, type ServerConfig } from './server-config.ts';
-import { MIGRATE_COMMAND, migrationState, openServingStore } from './store/serving.ts';
+import {
+  holdsHybridKeyAt,
+  MIGRATE_COMMAND,
+  migrationState,
+  openServingStore,
+} from './store/serving.ts';
 import type { SqlStore } from './store/sql-store.ts';
 import {
   createOperate,
@@ -165,6 +174,10 @@ export const NODE_DISK_PROBE: DiskProbe = {
 export class InstanceRefusal extends Error {
   override readonly name = 'InstanceRefusal';
 }
+
+/** Why an instance with `required` usernames and no mailer does not start (#3918). */
+export const USERNAMES_REQUIRED_WITHOUT_MAIL =
+  'OYL_INSTANCE_USERNAMES=required asks every new rider for an email address, and no mail is set up, so every sign-up would be refused: set the OYL_INSTANCE_SMTP_* settings (docs/self-hosting/vps.md, section 5.5), or set OYL_INSTANCE_USERNAMES to on or off.';
 
 export interface InstanceOptions {
   readonly config: Config;
@@ -339,6 +352,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
    */
   const exampleOrigin = isTemplateOrigin(options.server.origin);
   const server: ServerConfig = exampleOrigin ? { ...options.server, origin: null } : options.server;
+  // #3918: the `required` sign-up asks every new rider for an address it
+  // must mail, so with no mailer it would refuse every sign-up. Refused here,
+  // before anything is opened, with what to set.
+  if (options.config.usernames === 'required' && server.mail === undefined) {
+    throw new InstanceRefusal(USERNAMES_REQUIRED_WITHOUT_MAIL);
+  }
   const now = options.now ?? (() => Date.now());
   // #2604: what the owner's Status counts its uptime from.
   const startedAt = now();
@@ -352,6 +371,28 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   const initial = await migrationState(path);
   const refused = refusalFor(initial, path);
   if (refused !== undefined) throw new InstanceRefusal(refused);
+  // #3913 (ADR 0109 D-2, D-7): the X-Wing start check. An instance that holds
+  // a hybrid key and has no WebCrypto MLKEM768-X25519 does not start, nor does
+  // one whose operator refuses `v: 1` and that cannot hold such a key. One that
+  // has never made a hybrid key and lacks the algorithm goes on sealing
+  // classically, and says why.
+  const xwing = await xwingAvailable();
+  const refuseClassical = server.sealedRefuseV1 === true;
+  const hybridRefusal = hybridStartRefusal({
+    holdsHybridKey: initial === 'at-head' && (await holdsHybridKeyAt(path)),
+    xwing,
+    refuseClassical,
+    keyed: server.secretKey !== undefined && server.origin !== null,
+  });
+  if (hybridRefusal !== undefined) throw new InstanceRefusal(hybridRefusal);
+  if (!xwing) {
+    logEvent(log, 'instance-keys', {
+      state: 'no-hybrid-algorithm',
+      keysProblem: NO_HYBRID_ALGORITHM_SENTENCE,
+    });
+  }
+  /** The day's counts of classical sealed requests and probes (D-7), for `/metrics`. */
+  const sealedVersions = new SealedVersionCounts(now);
 
   let store: SqlStore | undefined;
   let identity: Identity | undefined;
@@ -562,6 +603,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 refusals: router.refusals(),
               },
               mailCounters,
+              server.origin === null ? undefined : sealedVersions.numbers(),
             );
           },
         }
@@ -763,6 +805,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       origin: server.origin,
       now: () => Math.floor(now() / 1000),
       log,
+      // #3913: X-Wing, and the early-refuse setting's first hybrid key.
+      xwing,
+      ensureHybrid: refuseClassical && xwing,
     });
     instanceKeys = keys;
     const maintainKeys = async (): Promise<void> => {
@@ -1285,7 +1330,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             identity,
             history,
             rooms,
-            sealed: createSealed({ store, now }),
+            sealed: createSealed({ store, now, refuseClassical, versions: sealedVersions }),
             ...(sync === undefined ? {} : { sync }),
             ...(segments === undefined ? {} : { segments }),
             // #2602: the owner's Operate area. Every route of it is sealed

@@ -1,0 +1,23 @@
+{
+  "provenance": {
+    "what": "POST /v1/sealed answering a sealed probe (inner path /v1/sealed/probe, no session, no body) on an instance that predates #3913",
+    "commit": "0e729b073c59749c8dd24c0120170b04d5bdfc56",
+    "commitNote": "main after e010f8da8; apps/instance/src/sealed/routes.ts is blob 76ead1209ccd0d23b59bb898388980c14eed4e4c, unchanged since e010f8da8",
+    "program": "pre-build-probe-reply.md (in this directory), run with vitest in apps/instance at that commit on Node 26.13.0",
+    "recordedAt": "2026-12-07T21:31:18.436Z",
+    "testOnlyKeys": "Both private keys are test keys made for this recording and used nowhere else."
+  },
+  "instanceOrigin": "https://ride.example",
+  "instanceKeyId": "60492d8624cbe298",
+  "instancePublicKey": "668a7268b8e145bff74020e11462494de54360ab892367fed73efbbdfa78c77f",
+  "instancePrivateKey": "a09e1e437cbdc62d9991cff4b8597a1cdaeec2ed6875c32d50e63a4ac0472073",
+  "serial": 1790000000,
+  "ephemeralPrivateKey": "7777777777777777777777777777777777777777777777777777777777777777",
+  "ephemeralPublicKey": "1cf579aba45a10ba1d1ef06d91fca2aa9ed0a1150515653155405d0b18cb9a67",
+  "status": 200,
+  "reply": {
+    "v": 1,
+    "nonce": "8gcU5jlkuUN8H7i-uASg9A",
+    "ct": "gtvTlWiBMM_WFlzjFlJQJIWxDoVylOWZ4tq2wswLpGDQ3NBue4oxocVFbudaIE-KlY1y4zXITsgegSq-XQ5EDBCSyO26k30nSyAyr21LD8FjuRxBGygE6eJWw1qyvb3-68iegu-6i1UhvS7wNhNJlM9h7FJuDQgxCq1efgtEc2l1rnflpTmGssqkfWnX_c9cJdr1aHAMKwggovgWVHZL9hlZ68scAmEUNLN2aYTYcfGyJg2N-N1kVsG2tNmgvEwPSINwNkQy5ZUGU8YaddQykW61XaMEtmTdBFsZA_x6Zz41_qXOrs5Ygw79SZ84enZiQC3X1GRUj65NvR1lx1aRUW1aidhLjucnZen1irZD-DA"
+  }
+}

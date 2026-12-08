@@ -17,10 +17,12 @@ import {
   AUTH_PURPOSE,
   deviceStatementBytes,
   instanceIdentityRotationBytes,
+  instanceHybridKeyStatementBytes,
   instanceKeyStatementBytes,
   instanceKeyId,
   toHex,
   type DeviceStatement,
+  type InstanceHybridKeyStatement,
   type InstanceKeyStatement,
 } from '@onyourleft/domain';
 
@@ -45,6 +47,15 @@ import {
 } from './instance-keys.ts';
 import { secretBytes } from './instance-keys-testing.ts';
 import { makeKey, sha256, unwrapPrivateKey, wrappingKeys, WRAP_IV_BYTES } from './wrap.ts';
+
+/** The bytes a served statement was signed over, by its purpose (#3913). */
+function statementBytesOf(
+  statement: InstanceKeyStatement | InstanceHybridKeyStatement,
+): Uint8Array {
+  return statement.purpose === 'oyl-instance-key-v2'
+    ? instanceHybridKeyStatementBytes(statement)
+    : instanceKeyStatementBytes(statement);
+}
 
 const ORIGIN = 'https://ride.example';
 const OTHER_ORIGIN = 'https://other.example';
@@ -95,11 +106,7 @@ async function rows(): Promise<readonly InstanceKeyRow[]> {
 async function verifies(served: ServedKeys, index = 0): Promise<boolean> {
   const each = served.statements[index];
   if (each === undefined) return false;
-  return verifyEd25519(
-    served.identityKey,
-    instanceKeyStatementBytes(each.statement),
-    each.signature,
-  );
+  return verifyEd25519(served.identityKey, statementBytesOf(each.statement), each.signature);
 }
 
 describe('no secret, no keys (#1189, ADR 0047 D-5)', () => {

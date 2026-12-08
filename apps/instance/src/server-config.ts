@@ -41,6 +41,7 @@ export interface RawServerConfig {
   readonly discordGuildId?: string | undefined;
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
+  readonly sealedRefuseV1?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
   readonly adminAddresses?: string | undefined;
   /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
@@ -138,6 +139,14 @@ export interface ServerConfig {
    * surface on the internet is the operator's choice to open.
    */
   readonly adminPages: boolean;
+  /**
+   * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
+   * operator says so. On, the instance refuses every classical (`v: 1`)
+   * sealed request but the probe with the plaintext `sealed_version_refused`,
+   * makes its X-Wing key at start if it has none (a rotation), and refuses to
+   * start if it cannot — for an instance whose riders have all updated.
+   */
+  readonly sealedRefuseV1: boolean;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
    * SECOND listener that serves `/admin` and nothing else, at
@@ -292,6 +301,11 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const compression = onOff(raw.compression, 'OYL_INSTANCE_WS_COMPRESSION', problems);
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
+  const sealedRefuseV1 = onOff(
+    raw.sealedRefuseV1,
+    'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
+    problems,
+  );
 
   let adminLoopbackPort: number | undefined;
   if (present(raw.adminLoopbackPort)) {
@@ -454,6 +468,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       discord,
       tunnelReadyUrl,
       adminPages,
+      sealedRefuseV1,
       adminLoopbackPort,
       adminAddresses,
       mail: mail.settings,

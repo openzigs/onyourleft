@@ -25,8 +25,9 @@ import {
   type SealedInstanceKey,
   type SigningKey,
 } from '@onyourleft/domain';
-import { webCryptoHpkePrimitives, webCryptoSha256 } from '@onyourleft/store';
+import { webCryptoHpkePrimitives, webCryptoSha256, webXWingEncapsulator } from '@onyourleft/store';
 
+import { HYBRID_STATE_STORAGE_KEY, ProbeBackoff, readHybridState } from './hybrid-sealing';
 import {
   clockOffsetNotice,
   createInstanceClock,
@@ -78,6 +79,8 @@ async function playInstance(
     openEnded?: boolean;
     /** #2776: every whole call is answered with this body, SEALED, status 400. */
     sealedRefusal?: unknown;
+    /** #3913: the instance holds a hybrid key, so every reply it seals carries the mark. */
+    marked?: boolean;
   } = {},
 ): Promise<Played> {
   const pair = await webCryptoHpkePrimitives.generateX25519KeyPair();
@@ -102,7 +105,9 @@ async function playInstance(
       played.seen.push(header as Played['seen'][number]);
       const now = played.clock;
       played.clock += options.advancePerRequest ?? 0;
-      const writer = await sealedReplyWriter(webCryptoHpkePrimitives, opened.context, binding);
+      const writer = await sealedReplyWriter(webCryptoHpkePrimitives, opened.context, binding, {
+        hybridRequired: options.marked === true,
+      });
       const reply = async (status: number, body: unknown) =>
         new Response(
           JSON.stringify(
@@ -620,5 +625,65 @@ describe('a key the instance no longer holds (#2776)', () => {
     const result = await http.stream('/v1/stream', { token: 't', onEvent: () => undefined });
     expect(result).toEqual({ outcome: 'cut', refused: { status: 400, body: KEY_UNKNOWN } });
     expect(sealedTo).toEqual([retired.keyId]);
+  });
+});
+
+describe('a stream and the hybrid state — #3913, ADR 0109 D-5', () => {
+  const SERIAL = 5;
+  const HYBRID_ORIGIN_STATE = () => {
+    const map = new Map<string, string>();
+    return {
+      map,
+      getItem: (key: string) => map.get(key) ?? null,
+      setItem: (key: string, value: string) => void map.set(key, value),
+    };
+  };
+  /** A device holding a negative probe answer for SERIAL: it seals `v: 1` with no probe. */
+  async function hybridClient(played: Played) {
+    const storage = HYBRID_ORIGIN_STATE();
+    storage.setItem(HYBRID_STATE_STORAGE_KEY, JSON.stringify({ [ORIGIN]: { n: SERIAL } }));
+    const http = sealedInstance(
+      ORIGIN,
+      {
+        instanceKey: { ...played.instanceKey, serial: SERIAL },
+        signingKey: await deviceKey(),
+        primitives: webCryptoHpkePrimitives,
+        sha256: webCryptoSha256,
+        clock: createInstanceClock(),
+        now: () => T0_SECONDS * 1000,
+        hybrid: {
+          xwing: webXWingEncapsulator,
+          storage,
+          refresh: () => Promise.resolve({}),
+          backoff: new ProbeBackoff(),
+        },
+      },
+      played.send,
+    );
+    return { http, state: () => readHybridState(storage, ORIGIN) };
+  }
+
+  it('takes the mark from a sealed event’s header', async () => {
+    const played = await playInstance({ marked: true });
+    const { http, state } = await hybridClient(played);
+    expect(state().hybridRequired).toBe(false);
+    const result = await http.stream('/v1/stream', { token: 't', onEvent: () => undefined });
+    expect(result.outcome).toBe('finished');
+    expect(state().hybridRequired).toBe(true);
+  });
+
+  it('a 200 event stream whose first event never opens is no readable reply: probes only', async () => {
+    const played = await playInstance({ streamFrames: () => ['not an event'] });
+    const { http, state } = await hybridClient(played);
+    const result = await http.stream('/v1/stream', { token: 't', onEvent: () => undefined });
+    expect(result.outcome).toBe('cut');
+    expect(state().probesOnly).toBe(true);
+  });
+
+  it('a stream that opened events does not set probes only', async () => {
+    const played = await playInstance();
+    const { http, state } = await hybridClient(played);
+    await http.stream('/v1/stream', { token: 't', onEvent: () => undefined });
+    expect(state().probesOnly).toBe(false);
   });
 });

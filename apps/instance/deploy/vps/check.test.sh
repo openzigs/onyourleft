@@ -189,6 +189,7 @@ case "$(basename "$0")" in
       '+short A '*) cat "${F}/dig-A" ;;
       '+short AAAA '*) cat "${F}/dig-AAAA" ;;
       '+short CAA '*) cat "${F}/dig-CAA-$3" 2> /dev/null || true ;;
+      '+short TXT '*) cat "${F}/dig-TXT-$3" 2> /dev/null || true ;;
       '+dnssec +adflag A '*) cat "${F}/dig-dnssec" ;;
     esac
     ;;
@@ -628,6 +629,7 @@ INSIDE_NAMES=(
   "inside: the backup and restic environments hold no secret"
   "inside: security.txt's Expires is more than 30 days away"
   "inside: sshd offers only hybrid post-quantum key exchange"
+  "inside: mail links off until the App Link is verified (#3909)"
 )
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
@@ -1175,6 +1177,33 @@ if grep -qF -- '-- it has passed or is 30 days away or less; set a later OYL_INS
 else
   bad "inside: security.txt's Expires FAIL names the setting and never the date"
 fi
+INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
+
+# Mail links stay off until the App Link is verified (#3918, #3909): the
+# running instance's OYL_INSTANCE_TLS_ENDS_ON_BOX, read as the instance
+# reads it. Each way it can be on turns the line, and only it, red.
+MAIL_LINKS_NAME="${INSIDE_NAMES[36]}"
+INSIDE_ONLY='check_mail_links_off'
+for case in 'true|true|x' 'TRUE|in capitals|x' ' true |with spaces|x' 'false|false|' '|empty|'; do
+  IFS='|' read -r value what fails <<< "${case}"
+  new_inside
+  printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=%s\n' "${value}" >> "${F}/container-c2.env"
+  run_inside
+  if [ -n "${fails}" ]; then
+    expect "inside: mail links ${what}" "${MAIL_LINKS_NAME}"
+  else
+    expect "inside: mail links ${what}"
+  fi
+done
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: mail links set on a container that is not the instance"
+new_inside
+printf 'OYL_INSTANCE_TLS_ENDS_ON_BOX=true\n' >> "${F}/container-c2.env"
+printf 'c1\nc3\nc4\n' | put docker-ps-stack
+run_inside
+expect "inside: mail links with no instance running"
 INSIDE_ONLY="${LINES_BEFORE_BACKUP}"
 
 # Alerting (#3732): each line has fixtures that turn it, and only it, red.
@@ -1853,6 +1882,13 @@ new_outside() {
     | put dig-CAA-example.org
   printf ';; ->>HEADER<<- opcode: QUERY, status: NOERROR, id: 1\n;; flags: qr rd ra ad; QUERY: 1, ANSWER: 2, AUTHORITY: 0, ADDITIONAL: 1\n' \
     | put dig-dnssec
+  # Mail forged from the host is held back (#3906): DMARC on the
+  # organisational domain covers the host and every name below it, and the
+  # host's SPF says it sends no mail. Other TXT records sit beside them, as
+  # they do on a real name. The reports address must never be printed.
+  printf '"v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s; rua=mailto:dmarc-reports@reports.example.net"\n' \
+    | put dig-TXT-_dmarc.example.org
+  printf '"site-verification=synthetic-token"\n"v=spf1 -all"\n' | put "dig-TXT-${HOST}"
   printf '198.51.100.0/24\n' | put cf-v4
   printf '2001:db8:cf::/48\n' | put cf-v6
   # The last line is the IPv6 route probe: the validating resolver's name, 443.
@@ -1918,6 +1954,8 @@ OUTSIDE_H3="outside: no Alt-Svc offering h3"
 OUTSIDE_404="outside: /metrics, /admin and /setup answer 404"
 OUTSIDE_SECURITY_TXT="outside: security.txt is valid and more than 30 days from expiry"
 OUTSIDE_PQ="outside: TLS key exchange is hybrid post-quantum (X25519MLKEM768)"
+OUTSIDE_DMARC="outside: DMARC rejects or quarantines mail forged from the host and its domain"
+OUTSIDE_SPF="outside: SPF says the host sends no mail (v=spf1 -all)"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
@@ -1928,8 +1966,8 @@ run_outside() {
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 16 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (16)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 18 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (18)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
@@ -2145,6 +2183,84 @@ new_outside
 printf ';; flags: qr aa rd; QUERY: 1, ANSWER: 1, AUTHORITY: 0, ADDITIONAL: 1\n' | put dig-dnssec
 run_outside
 expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSSEC}"
+
+# DMARC and SPF for the host (#3906). Each fixture turns its one line red,
+# and no FAIL line names a record or the reports address.
+new_outside
+rm -f "${F}/dig-TXT-_dmarc.example.org"
+run_outside
+expect "outside: no DMARC record for the host or its domain" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=none; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: the domain's DMARC policy is none" "${OUTSIDE_DMARC}"
+if grep -qF 'reports.example.net' <<< "${out}"; then bad "outside: a DMARC FAIL names the reports address"; fi
+
+new_outside
+printf '"v=DMARC1; p=reject; sp=none"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: the domain's DMARC subdomain policy is none" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=reject; pct=50; sp=reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC applied to only half the mail (pct=50)" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=reject; sp=reject"\n"v=DMARC1; p=quarantine"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: two DMARC records on one name, so neither applies" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=none"\n' | put "dig-TXT-_dmarc.${HOST}"
+run_outside
+expect "outside: the host's own DMARC record says none, whatever its domain's says" "${OUTSIDE_DMARC}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; sp=quarantine"\n' | put "dig-TXT-_dmarc.${HOST}"
+run_outside
+expect "outside: the host's own quarantine record and the domain's reject record"
+
+new_outside
+printf '"v=DMARC1; P=Reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC with no sp= takes p= for names below, in any case"
+
+new_outside
+printf '"v=DMARC1; " "p=reject; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: a DMARC record in two strings is read as one"
+
+new_outside
+printf '"v=DMARC1;p=quarantine;sp=reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: DMARC tags with no spaces between them"
+
+new_outside
+printf '"site-verification=synthetic-token"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: no SPF record on the host" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 include:_spf.example.net -all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF lets another server send" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 ~all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF soft-fails rather than fails" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1 -all"\n"v=spf1 -all"\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: two SPF records on the host, a permerror" "${OUTSIDE_SPF}"
+
+new_outside
+printf '"v=spf1  -all "\n' | put "dig-TXT-${HOST}"
+run_outside
+expect "outside: the host's SPF with extra spaces is still -all"
 
 # The edge (#3729): each line has a fixture that turns it, and only it, red.
 new_outside

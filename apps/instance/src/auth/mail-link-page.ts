@@ -33,7 +33,7 @@ import { CONFIRM_LINK_PATH, RECOVER_LINK_PATH } from './recovery-mail.ts';
 
 /**
  * The page's one script, exactly as served: its SHA-256 is in the policy, so
- * a changed byte stops it running (`mail-link-page.test.ts` holds the two
+ * a changed byte stops it running (`username-sign-in.test.ts` holds the two
  * together).
  */
 export const PAGE_SCRIPT = `(function () {

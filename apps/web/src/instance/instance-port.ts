@@ -57,11 +57,25 @@ import {
   type Sha256,
   type SignatureVerifier,
   type SigningKey,
+  type XWingEncapsulator,
 } from '@onyourleft/domain';
-import { webCryptoHpkePrimitives, webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
+import {
+  webCryptoHpkePrimitives,
+  webCryptoSha256,
+  webCryptoVerifier,
+  webXWingEncapsulator,
+} from '@onyourleft/store';
 
 import type { AccountChangeEntry } from './account-change-notices';
 import { addressRefusalText, instanceAddress } from './address';
+import { APP_VERSION } from './app-version';
+import {
+  HYBRID_STATE_STORAGE_KEY,
+  HYBRID_TEXT,
+  ProbeBackoff,
+  readHybridState,
+  writeHybridState,
+} from './hybrid-sealing';
 import {
   createInstanceClock,
   instanceHttp,
@@ -69,6 +83,7 @@ import {
   sealedInstance,
   type InstanceClock,
   type InstanceHttp,
+  type HybridSealing,
   type InstanceSend,
   type SealedInstance,
 } from './instance-transport';
@@ -82,6 +97,7 @@ import {
   olderKeyText,
   readCodeWithCard,
   sealedBuildOffered,
+  sealedHybridKeyOf,
   sealedKeyOf,
   sealedRouteGate,
   WEB_BUILD_TEXT,
@@ -443,6 +459,16 @@ export interface InstancePort {
   dismissRecoveryNudge(): void;
   /** A link code for another device, shown with this device's card (#773, D-6). */
   linkCode(): Promise<LinkCodeOutcome>;
+  /**
+   * #3913 (ADR 0109 D-5): the instance has not answered this device's probe,
+   * so nothing else is sent to it — the sentence to show, or `undefined`.
+   */
+  probeWaiting?(): string | undefined;
+  /**
+   * #3913: the rider's tap — one probe at once, the back-off started again.
+   * `too-soon` when the last tap was under ten seconds ago: nothing was sent.
+   */
+  probeNow?(): Promise<'sent' | 'too-soon' | 'unavailable'>;
   /** This athlete's devices on the instance (#773). */
   devices(): Promise<DevicesOutcome>;
   /**
@@ -511,6 +537,8 @@ export interface SealingDependencies {
   readonly primitives?: HpkePrimitives<unknown>;
   /** The offset to each instance's clock (#1191, D-9): one per port unless a test hands its own. */
   readonly clock?: InstanceClock;
+  /** X-Wing's `Encaps` (#3913): `@onyourleft/store`'s `webXWingEncapsulator` unless a test says otherwise. */
+  readonly xwing?: XWingEncapsulator;
 }
 
 export interface InstancePortDependencies extends SealingDependencies {
@@ -1031,6 +1059,8 @@ function sealedTransport(sealed: SealedInstance): InstanceTransport {
 interface Judged {
   readonly outcome: KeysOutcome;
   readonly instanceKey?: SealedInstanceKey;
+  /** The X-Wing key of a trusted `oyl-instance-key-v2` statement (#3913, ADR 0109 D-5). */
+  readonly hybridKey?: SealedInstanceKey;
   /**
    * With {@link instanceKey}: when this device stops trusting it, Unix
    * milliseconds — the statement's `notAfter` or 48 hours after the device
@@ -1088,6 +1118,11 @@ async function judgeAccount(
       unreachable: true,
     };
   }
+  // A hybrid statement the pinned key signed is one of the three things that
+  // set the mark (#3913, ADR 0109 D-5 source 2), whatever else the verdict says.
+  if (verdict.kind !== 'mismatch' && verdict.kind !== 'new-card' && verdict.hybridSeen) {
+    writeHybridState(storage, account.origin, { hybridRequired: true });
+  }
   // The verdict was judged against `pinned`: if the rider replaced the pin, or
   // another read found an endorsement, while the request was in flight, it says
   // nothing about what is held now, so nothing is written and nothing sealed
@@ -1127,6 +1162,7 @@ async function judgeAccount(
       return {
         outcome: { kind: 'trusted', pinned, serial: verdict.statement.serial },
         instanceKey: sealedKeyOf(verdict.statement),
+        ...(verdict.hybrid === undefined ? {} : { hybridKey: sealedHybridKeyOf(verdict.hybrid) }),
         trustedUntil:
           seen === undefined
             ? 0
@@ -1224,6 +1260,14 @@ export type HeldSealedSession =
 interface SealingKit {
   readonly clock: InstanceClock;
   readonly crypto: PinCrypto;
+  /** The probe's back-off (#3913, ADR 0109 D-5): one per port, so every call shares it. */
+  readonly backoff: ProbeBackoff;
+  /**
+   * What is learnt of an instance this device holds no pin for yet — a claim,
+   * a sign-in, a link before it is kept (#3913): in memory, for the port's
+   * life, so nothing names an instance on the device before the rider keeps it.
+   */
+  readonly unpinned: Map<string, string>;
   /** The keys' judgement this port keeps for its sign-in (#2776, {@link trustedKeyFor}). */
   readonly held: { judgement?: HeldJudgement | undefined };
 }
@@ -1236,7 +1280,80 @@ function sealingKit(dependencies: SealingDependencies): SealingKit {
       verifier: dependencies.verifier ?? webCryptoVerifier,
       now: dependencies.now ?? (() => Date.now()),
     },
+    backoff: new ProbeBackoff(),
+    unpinned: new Map(),
     held: {},
+  };
+}
+
+/**
+ * Where `origin`'s post-quantum state is kept (#3913, ADR 0109 D-5): with the
+ * pin in `storage` once this device holds one for that origin; before it, in
+ * the port's memory — read through to `storage`, so a mark a card's flag set
+ * there is seen.
+ */
+function hybridStorageFor(
+  dependencies: SealingDependencies,
+  kit: SealingKit,
+  origin: string,
+): HybridSealing['storage'] {
+  const pinned = () => readInstanceAccount(dependencies.storage)?.origin === origin;
+  return {
+    getItem: (key) => {
+      if (!pinned()) return kit.unpinned.get(key) ?? dependencies.storage.getItem(key);
+      // Once the pin is kept, what was learnt before it is kept with it.
+      const learnt = kit.unpinned.get(key);
+      if (learnt !== undefined && dependencies.storage.getItem(key) === null) {
+        dependencies.storage.setItem(key, learnt);
+      }
+      kit.unpinned.delete(key);
+      return dependencies.storage.getItem(key);
+    },
+    setItem: (key, value) => {
+      if (pinned()) dependencies.storage.setItem(key, value);
+      else kit.unpinned.set(key, value);
+    },
+  };
+}
+
+/**
+ * Move what {@link hybridStorageFor} learnt in memory into `storage` once
+ * the pin it was for is kept (#3913): a sign-in, a link or a recovery that
+ * succeeded. Anything already in `storage` stays: the mark is never undone.
+ */
+function keepLearnt(kit: SealingKit, storage: InstanceStorage): void {
+  for (const [key, learnt] of kit.unpinned) {
+    if (storage.getItem(key) === null) storage.setItem(key, learnt);
+  }
+  kit.unpinned.clear();
+}
+
+/**
+ * ADR 0109 D-5's half of a sealed call (#3913): X-Wing, the app's version,
+ * the per-origin state, the hybrid key trusted now, and how to read the keys
+ * again — under the pin, through `judgeAccount`, which keeps the mark.
+ */
+function hybridSealingFor(
+  dependencies: SealingDependencies,
+  kit: SealingKit,
+  origin: string,
+  hybridKey: SealedInstanceKey | undefined,
+): HybridSealing {
+  return {
+    xwing: dependencies.xwing ?? webXWingEncapsulator,
+    ...(APP_VERSION === undefined ? {} : { appVersion: APP_VERSION }),
+    storage: hybridStorageFor(dependencies, kit, origin),
+    ...(hybridKey === undefined ? {} : { hybridKey }),
+    backoff: kit.backoff,
+    refresh: async () => {
+      const account = readInstanceAccount(dependencies.storage);
+      if (account?.origin !== origin) return {};
+      const judged = await judgeAccount(dependencies.storage, account, dependencies, kit.crypto);
+      return {
+        ...(judged.instanceKey === undefined ? {} : { classical: judged.instanceKey }),
+        ...(judged.hybridKey === undefined ? {} : { hybrid: judged.hybridKey }),
+      };
+    },
   };
 }
 
@@ -1276,6 +1393,7 @@ async function sealedSessionOf(
         sha256: kit.crypto.sha256,
         clock: kit.clock,
         ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+        hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
         // #2776: the instance refused the kept key — read the keys again, as this sign-in.
         refreshKey: async (used) => {
           const now = readInstanceAccount(dependencies.storage);
@@ -1429,6 +1547,7 @@ export function sessionlessSealed(
         sha256: kit.crypto.sha256,
         clock: kit.clock,
         ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+        hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
       },
       dependencies.send,
     );
@@ -1490,7 +1609,12 @@ function servedKeysOf(origin: string, send: InstanceSend | undefined): ServedKey
  */
 function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
   const kept = new Map<string, string>();
-  for (const key of [INSTANCE_ACCOUNT_STORAGE_KEY, INSTANCE_SESSION_STORAGE_KEY]) {
+  for (const key of [
+    INSTANCE_ACCOUNT_STORAGE_KEY,
+    INSTANCE_SESSION_STORAGE_KEY,
+    // #3913: the sign-out is sealed under the same mark and probe answer.
+    HYBRID_STATE_STORAGE_KEY,
+  ]) {
     const value = storage.getItem(key);
     if (value !== null) kept.set(key, value);
   }
@@ -1520,7 +1644,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
    * (#1192). The key is asked for at the first request, so after sign-in has
    * made sure the local athlete it belongs to exists.
    */
-  const sealedFor = (origin: string, instanceKey: SealedInstanceKey): InstanceTransport => ({
+  const sealedFor = (
+    origin: string,
+    instanceKey: SealedInstanceKey,
+    hybridKey?: SealedInstanceKey,
+  ): InstanceTransport => ({
     post: async (path, body) =>
       sealedTransport(
         sealedInstance(
@@ -1532,11 +1660,25 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
             sha256: crypto.sha256,
             clock: kit.clock,
             ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+            hybrid: hybridSealingFor(dependencies, kit, origin, hybridKey),
           },
           dependencies.send,
         ),
       ).post(path, body),
   });
+
+  /**
+   * {@link checkCard}, and a verified card's mark kept as it is read (#3913,
+   * ADR 0109 D-5 source 1): a device that pins from a flagged card holds the
+   * mark before it sends anything — registration, link, recovery included.
+   */
+  const checkedCard = async (...args: Parameters<typeof checkCard>) => {
+    const checked = await checkCard(...args);
+    if (checked.kind === 'verified' && checked.hybridRequired) {
+      writeHybridState(storage, args[1], { hybridRequired: true });
+    }
+    return checked;
+  };
 
   /** The terms an instance names, and whether this device has marked them read (#909). */
   const termsOf = (
@@ -1614,13 +1756,13 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       let pin: SignInDependencies['pin'];
       let sealed: InstanceTransport | undefined;
       if (cardText !== '') {
-        const checked = await checkCard(cardText, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(cardText, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         pin = { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust };
         if (checked.instanceKey === undefined) {
           sealedRequired = checked.sealingText ?? sealedRequired;
         } else if (sealedBuildOffered(dependencies.loadedFrom)) {
-          sealed = sealedFor(decision.origin, checked.instanceKey);
+          sealed = sealedFor(decision.origin, checked.instanceKey, checked.hybridKey);
         }
       }
       // #2826: an instance with a card registers only sealed (ADR 0047 D-7),
@@ -1647,6 +1789,8 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           ...signingUp,
         },
       );
+      // #3913: what was learnt before the pin was kept is kept with it now.
+      keepLearnt(kit, storage);
       storage.setItem(
         INSTANCE_SESSION_STORAGE_KEY,
         JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
@@ -1800,7 +1944,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
       try {
         const http = instanceHttp(decision.origin, dependencies.send);
-        const checked = await checkCard(read.card, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(read.card, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         if (checked.instanceKey === undefined) {
           return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
@@ -1809,10 +1953,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           {
             ...signIn(decision.origin, http),
             pin: { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust },
-            sealed: sealedFor(decision.origin, checked.instanceKey),
+            sealed: sealedFor(decision.origin, checked.instanceKey, checked.hybridKey),
           },
           read.code,
         );
+        // #3913: what was learnt before the pin was kept is kept with it now.
+        keepLearnt(kit, storage);
         storage.setItem(
           INSTANCE_SESSION_STORAGE_KEY,
           JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
@@ -1843,7 +1989,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       try {
         const http = instanceHttp(decision.origin, dependencies.send);
         // The card first (D-6): a card the served keys do not verify under sends nothing more.
-        const checked = await checkCard(cardText, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(cardText, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         if (checked.instanceKey === undefined) {
           return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
@@ -1852,11 +1998,13 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           {
             ...signIn(decision.origin, http),
             pin: { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust },
-            sealed: sealedFor(decision.origin, checked.instanceKey),
+            sealed: sealedFor(decision.origin, checked.instanceKey, checked.hybridKey),
           },
           typed.code,
           { reset },
         );
+        // #3913: what was learnt before the pin was kept is kept with it now.
+        keepLearnt(kit, storage);
         if (recovered.kind === 'key-added') {
           return {
             kind: 'refused',
@@ -1988,7 +2136,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       try {
         const http = instanceHttp(decision.origin, dependencies.send);
         // The card first (D-3): a card the served keys do not verify under sends nothing more.
-        const checked = await checkCard(read.card, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(read.card, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         if (checked.instanceKey === undefined) {
           return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
@@ -2003,10 +2151,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           // A fault on this device, before anything was sent: the code is not spent.
           return { kind: 'refused', text: CLAIM_REFUSAL_TEXT['this-device'] };
         }
-        const answer = await sealedFor(decision.origin, checked.instanceKey).post(
-          '/v1/auth/owner-claim',
-          { publicKey, claimCode: read.code },
-        );
+        const answer = await sealedFor(
+          decision.origin,
+          checked.instanceKey,
+          checked.hybridKey,
+        ).post('/v1/auth/owner-claim', { publicKey, claimCode: read.code });
         if (
           answer.status === 200 &&
           (answer.body as { claim?: unknown } | null)?.claim === 'pending'
@@ -2061,7 +2210,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       if (account.expectedFingerprint !== undefined && offered !== account.expectedFingerprint) {
         return { kind: 'refused', text: INSTANCE_KEY_TEXT['not-the-endorsed-card'] };
       }
-      const checked = await checkCard(
+      const checked = await checkedCard(
         card,
         account.origin,
         servedKeysOf(account.origin, dependencies.send),
@@ -2099,7 +2248,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       ) {
         return { kind: 'refused', text: INSTANCE_KEY_TEXT['not-the-endorsed-card'] };
       }
-      const checked = await checkCard(
+      const checked = await checkedCard(
         card,
         account.origin,
         servedKeysOf(account.origin, dependencies.send),
@@ -2116,6 +2265,20 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       return { kind: 'pinned' };
     },
 
+    probeWaiting: () => (kit.backoff.waiting ? HYBRID_TEXT.waiting : undefined),
+
+    probeNow: async () => {
+      const session = await sealedSessionOf(dependencies, kit);
+      if (session.kind !== 'open') return 'unavailable';
+      try {
+        return (await session.sealed.probeNow()) ? 'sent' : 'too-soon';
+      } catch (error) {
+        // Sent, and not answered: the back-off has it, and the notice stays.
+        if (error instanceof InstanceUnreachableError) return 'sent';
+        throw error;
+      }
+    },
+
     linkCode: async () => {
       const account = readInstanceAccount(storage);
       if (held() === undefined || account === undefined) {
@@ -2123,7 +2286,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
       // ⚠️ The card is composed HERE, from this device's own pin (D-6): never
       // from anything the instance answers below.
-      const card = cardFromPin(account);
+      const card = cardFromPin(account, readHybridState(storage, account.origin).hybridRequired);
       if (card === undefined) {
         const gate = sealedRouteGate(account, dependencies.loadedFrom);
         return {
@@ -2328,6 +2491,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       storage.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
       // #1106: what was agreed to is the signed-in rider's, not the next account's.
       for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) storage.removeItem(key);
+      // #3913: and so is what this device knew of the instance's post-quantum
+      // key: a disconnect forgets the instance, its address included. The mark
+      // comes back from the next card's flag, a verified hybrid statement, or
+      // the probe (ADR 0109 D-5).
+      storage.removeItem(HYBRID_STATE_STORAGE_KEY);
       try {
         // #1210: signing out is sealed and device-signed, so the token alone
         // ends no session; a device with no pin signs out in plaintext.

@@ -696,8 +696,9 @@ export type HostedKeyPut =
 export interface InstanceKeyRow {
   /** 16 lowercase hex: the first 8 bytes of SHA-256 over the public key. */
   readonly keyId: string;
-  readonly role: 'identity' | 'encryption';
-  /** The raw 32-byte public key. */
+  /** `hybrid`: the X-Wing key (#3913, ADR 0109 D-4), serialled with the encryption key. */
+  readonly role: 'identity' | 'encryption' | 'hybrid';
+  /** The raw public key: 32 bytes, or a hybrid key's 1,216. */
   readonly publicKey: Uint8Array;
   readonly iv: Uint8Array;
   readonly wrapped: Uint8Array;
@@ -1996,6 +1997,13 @@ export interface SqlStore {
     forgetBefore: number,
   ): Promise<'recorded' | 'replayed'>;
   /**
+   * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
+   * request at `at`. Idempotent: the first time is kept.
+   */
+  recordHybridDevice(deviceKey: string, at: number): Promise<void>;
+  /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
+  sealedHybridBefore(deviceKey: string): Promise<boolean>;
+  /**
    * Revoke one of this athlete's keys, and every session and unspent link
    * code it holds. `not_found` when the athlete holds no such key.
    *
@@ -2062,8 +2070,19 @@ export interface SqlStore {
     heldSince: number,
     session: Omit<BillingSession, 'athleteId'>,
   ): Promise<Take<{ athleteId: string }> | { readonly outcome: 'unbound' }>;
-  /** A billing session by its SHA-256 (#3509), or `undefined`. Read by billing alone (#3517). */
-  findBillingSession(tokenSha256: string): Promise<BillingSession | undefined>;
+  /**
+   * A billing session by its SHA-256 (#3509), or `undefined`. Read by billing
+   * alone (#3517). Answered only while it is good, all checked here so no
+   * caller can forget one (#3918): not expired at `at`, its athlete not
+   * suspended, and the address its token was mailed to still bound to that
+   * athlete and established at `heldSince` (ADR 0047 D-8). A session from
+   * before migration 0057 names no address, and is never answered.
+   */
+  findBillingSession(
+    tokenSha256: string,
+    at: number,
+    heldSince: number,
+  ): Promise<BillingSession | undefined>;
 
   /**
    * Hold the instance's ONE hosted model key (#1097), sealed, for `athleteId`
@@ -4544,6 +4563,25 @@ function storeOver(
           .execute();
       }),
 
+    recordHybridDevice: (deviceKey, at) =>
+      exclusive(async () => {
+        await db
+          .insertInto('sealed_hybrid_device')
+          .values({ device_key: deviceKey, first_at: at })
+          .onConflict((conflict) => conflict.column('device_key').doNothing())
+          .execute();
+      }),
+
+    sealedHybridBefore: (deviceKey) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('sealed_hybrid_device')
+          .select('device_key')
+          .where('device_key', '=', deviceKey)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
     recordSealedRequest: (encSha256, at, forgetBefore) =>
       exclusive(async () => {
         await db.deleteFrom('sealed_replay').where('seen_at', '<', forgetBefore).execute();
@@ -4786,21 +4824,46 @@ function storeOver(
               token_sha256: session.tokenSha256,
               athlete_id: row.athlete_id,
               expires_at: session.expiresAt,
+              address: row.address,
             })
             .execute();
           return { outcome: 'taken', athleteId: row.athlete_id } as const;
         }),
       ),
 
-    findBillingSession: async (tokenSha256) => {
+    findBillingSession: async (tokenSha256, at, heldSince) => {
+      // Inner joins: a session whose athlete is gone, or whose address is no
+      // longer bound to that athlete (or is NULL), finds no row.
       const row = await db
         .selectFrom('billing_session')
-        .selectAll()
-        .where('token_sha256', '=', tokenSha256)
+        .innerJoin('athlete', 'athlete.id', 'billing_session.athlete_id')
+        .innerJoin('recovery_email', (join) =>
+          join
+            .onRef('recovery_email.athlete_id', '=', 'billing_session.athlete_id')
+            .onRef('recovery_email.address', '=', 'billing_session.address'),
+        )
+        .select([
+          'billing_session.token_sha256',
+          'billing_session.athlete_id',
+          'billing_session.expires_at',
+          'athlete.suspended_at',
+          'recovery_email.confirmed_at',
+        ])
+        .where('billing_session.token_sha256', '=', tokenSha256)
         .executeTakeFirst();
-      return row === undefined
-        ? undefined
-        : { tokenSha256: row.token_sha256, athleteId: row.athlete_id, expiresAt: row.expires_at };
+      if (
+        row === undefined ||
+        row.expires_at <= at ||
+        row.suspended_at !== null ||
+        !isEstablished({ confirmedAt: row.confirmed_at }, heldSince)
+      ) {
+        return undefined;
+      }
+      return {
+        tokenSha256: row.token_sha256,
+        athleteId: row.athlete_id,
+        expiresAt: row.expires_at,
+      };
     },
 
     putChallenge: (challenge) =>
@@ -9231,10 +9294,12 @@ function storeOver(
     addEncryptionKey: (key) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
+          // An encryption key supersedes the current encryption key, and a
+          // hybrid key the current hybrid key (#3913): never each other.
           await trx
             .updateTable('instance_key')
             .set({ superseded_at: key.createdAt })
-            .where('role', '=', 'encryption')
+            .where('role', '=', key.role)
             .where('superseded_at', 'is', null)
             .execute();
           await trx.insertInto('instance_key').values(instanceKeyValues(key)).execute();

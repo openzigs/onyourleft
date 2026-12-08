@@ -265,7 +265,9 @@ describe('recovering an account with a recovery code — #3742', () => {
 
 /**
  * Every request handed to the instance, by path, where the answer to the
- * first sealed one is lost on the way back: the instance has acted on it.
+ * first sealed REQUEST is lost on the way back: the instance has acted on it.
+ * Since #3913 the first sealed post of a new pin is its probe (ADR 0109 D-5),
+ * which is answered; the one lost is the next.
  */
 function losingFirstSealedAnswer(world: RecoverWorld): InstanceSend & { readonly paths: string[] } {
   const paths: string[] = [];
@@ -274,7 +276,7 @@ function losingFirstSealedAnswer(world: RecoverWorld): InstanceSend & { readonly
     const path = new URL(url).pathname;
     paths.push(path);
     const answer = await world.instance.handler(new Request(url, init));
-    if (path === '/v1/sealed' && ++sealed === 1) throw new TypeError('the answer was lost');
+    if (path === '/v1/sealed' && ++sealed === 2) throw new TypeError('the answer was lost');
     return answer;
   }) as InstanceSend & { paths: string[] };
   send.paths = paths;

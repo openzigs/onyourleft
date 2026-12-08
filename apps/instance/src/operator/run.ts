@@ -40,7 +40,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   model-key set --url https://… --model <name>   (the key on standard input)
   model-key status
   model-key clear
-  instance-key init | show | rotate [--drop-old] [--serial-above <n>] | rotate-identity [--compromised] | reset
+  instance-key init | show | rotate [--drop-old] [--serial-above <n>] [--hybrid] | rotate-identity [--compromised] | reset
   load-accounts add     (the public keys \`race-load keys\` printed, on standard input)
   load-accounts erase
   account-erase [--confirm]   (the rider's recovery code on standard input)
@@ -201,6 +201,7 @@ export async function runCommand(
         const keys = { secret: env.secret, origin: env.origin };
         if (action === 'rotate') {
           const dropOld = has(args, '--drop-old');
+          const hybrid = has(args, '--hybrid');
           const above = flag(args, '--serial-above');
           if (args.length > 0) throw new CommandError(USAGE);
           report = await instanceKey(
@@ -208,6 +209,7 @@ export async function runCommand(
             {
               action,
               dropOld,
+              ...(hybrid ? { hybrid } : {}),
               ...(above === undefined
                 ? {}
                 : { serialAbove: /^[0-9]+$/.test(above) ? Number(above) : Number.NaN }),

@@ -20,7 +20,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { startInstance, type StartedInstance } from '../src/instance.ts';
-import { freeLoopbackPort, testConfig } from '../src/instance-testing.ts';
+import { heldLoopbackPort, testConfig, type HeldLoopbackPort } from '../src/instance-testing.ts';
 import { roomOpen } from '../src/operator/commands.ts';
 import { readServerConfig } from '../src/server-config.ts';
 import { migrateForDeploy } from '../src/store/serving.ts';
@@ -40,10 +40,13 @@ const SOAK_MS = 2_800;
 const PING_MS = 200;
 
 let running: StartedInstance | undefined;
+let held: HeldLoopbackPort | undefined;
 let directory: string | undefined;
 afterEach(async () => {
   await running?.stop();
   running = undefined;
+  await held?.close();
+  held = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
 });
 
@@ -62,18 +65,20 @@ async function instance(room: string, kind: 'ride' | 'race', pingIntervalMs = 0)
     countdownMs: 0,
   });
   // The origin is filled in once the port is known: a device signs it. The
-  // port is the operating system's choice, never a random one (#954).
-  const port = await freeLoopbackPort();
-  const origin = `http://127.0.0.1:${String(port)}`;
+  // port is the operating system's choice, never a random one (#954), and
+  // held for the whole test with the instance on 0 behind it (#3939).
+  held = await heldLoopbackPort();
+  const origin = `http://127.0.0.1:${String(held.port)}`;
   const server = readServerConfig({ database: path, origin, roomWorkers: '1' }, 1);
   if (!server.ok) throw new Error(server.problems.join(' '));
   running = await startInstance({
-    config: testConfig({ port, bodyLimitBytes: 16_384, registration: 'open' }),
+    config: testConfig({ bodyLimitBytes: 16_384, registration: 'open' }),
     server: { ...server.config, pingIntervalMs },
     version: '0',
     notices: '',
     log: () => undefined,
   });
+  held.forwardTo(running.url);
   return origin;
 }
 

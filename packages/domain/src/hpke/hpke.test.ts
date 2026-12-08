@@ -15,14 +15,23 @@ import { describe, expect, it } from 'vitest';
 
 import { HpkeError } from './errors';
 import {
+  HPKE_RESPONSE_LABEL,
   HPKE_RESPONSE_NONCE_BYTES,
+  HPKE_SUITES,
+  replyKeys,
+  isWellFormedXWingPublicKey,
   openReply,
   sealReply,
   setupBaseRecipient,
   setupBaseSender,
+  setupXWingRecipient,
+  setupXWingSender,
+  XWING_ENC_BYTES,
 } from './hpke';
-import { assertMessageLimitRaises } from './hpke-testing';
-import type { HpkePrimitives } from './primitives';
+import { assertMessageLimitRaises, malformedXWingPublicKey } from './hpke-testing';
+import { XWING_DRAFT_VECTORS } from './hpke-xwing-vectors-testing';
+import { fromHex, toHex } from '../identity/hex';
+import type { HpkePrimitives, XWingEncapsulator } from './primitives';
 
 /** A deterministic, non-cryptographic byte mixer: every input byte matters. */
 function mix(...parts: readonly Uint8Array[]): Uint8Array {
@@ -83,6 +92,8 @@ function standIn(dh: (privateKey: number, publicKey: Uint8Array) => Uint8Array):
       counter += 1;
       return new Uint8Array(count).fill(counter);
     },
+    aes256GcmSeal: () => Promise.reject(new Error('the x25519 suite never runs AES-256')),
+    aes256GcmOpen: () => Promise.reject(new Error('the x25519 suite never runs AES-256')),
   };
 }
 
@@ -217,5 +228,127 @@ describe('HPKE over a stand-in port — #1188', () => {
 
   it('raises at a lowered sequence limit rather than wrapping (RFC 9180 §5.2)', async () => {
     await expect(assertMessageLimitRaises(standIn(workingDh))).resolves.toBeUndefined();
+  });
+});
+
+describe('the X-Wing suite’s plumbing, over a stand-in port — #3913, ADR 0109 D-1, D-3', () => {
+  /** A stand-in whose AES-256 members are its AES-128 ones without the length check. */
+  function wide(): StandIn & { readonly wideCalls: number[] } {
+    const port = standIn(workingDh);
+    const wideCalls: number[] = [];
+    return {
+      ...port,
+      wideCalls,
+      aes256GcmSeal: (key, nonce, aad, plaintext) => {
+        wideCalls.push(key.length);
+        return port.aes128GcmSeal(key, nonce, aad, plaintext);
+      },
+      aes256GcmOpen: (key, nonce, aad, ciphertext) => {
+        wideCalls.push(key.length);
+        return port.aes128GcmOpen(key, nonce, aad, ciphertext);
+      },
+    };
+  }
+  /** A stand-in X-Wing whose secret is a mix of the key, so both sides agree. */
+  const encapsulator = (accept = true): XWingEncapsulator => ({
+    xwingEncapsulate: (publicKey) =>
+      accept
+        ? Promise.resolve({
+            enc: new Uint8Array(XWING_ENC_BYTES).fill(7),
+            sharedSecret: mix(publicKey),
+          })
+        : Promise.reject(new Error('refused')),
+  });
+  const genuine = fromHex(XWING_DRAFT_VECTORS[0]?.pk ?? '', 'pk');
+
+  it('names its suite_id as the ten bytes 48 50 4b 45 64 7a 00 01 00 02, and Nk 32', () => {
+    expect(toHex(HPKE_SUITES.xwing.suiteId)).toBe('48504b45647a00010002');
+    expect(HPKE_SUITES.xwing.nk).toBe(32);
+    expect(toHex(HPKE_SUITES.x25519.suiteId)).toBe('48504b45002000010001');
+    expect(HPKE_SUITES.x25519.nk).toBe(16);
+  });
+
+  it('seals with a 32-byte AES-256 key, and its reply with a 32-byte response nonce', async () => {
+    const port = wide();
+    const sender = await setupXWingSender(port, encapsulator(), genuine, INFO);
+    expect(sender.suite).toBe('xwing');
+    const recipient = await setupXWingRecipient(
+      port,
+      { xwingDecapsulate: () => Promise.resolve(mix(genuine)) },
+      0,
+      sender.enc,
+      INFO,
+    );
+    const aad = Uint8Array.of(9);
+    const opened = await recipient.open(aad, await sender.seal(aad, Uint8Array.of(1, 2)));
+    expect(opened).toEqual(Uint8Array.of(1, 2));
+    const reply = await sealReply(port, recipient);
+    expect(reply.responseNonce).toHaveLength(32);
+    const replyCt = await reply.seal(aad, Uint8Array.of(3));
+    expect(await (await openReply(port, sender, reply.responseNonce)).open(aad, replyCt)).toEqual(
+      Uint8Array.of(3),
+    );
+    expect(new Set(port.wideCalls)).toEqual(new Set([32]));
+    // A 16-byte response nonce, the x25519 suite's, is not this suite's.
+    expect((await refusal(openReply(port, sender, new Uint8Array(16)))).reason).toBe(
+      'invalid-length',
+    );
+  });
+
+  it('refuses a malformed ML-KEM half itself, even from a port that would encapsulate to it', async () => {
+    const malformed = malformedXWingPublicKey();
+    expect(isWellFormedXWingPublicKey(genuine)).toBe(true);
+    expect(isWellFormedXWingPublicKey(malformed)).toBe(false);
+    expect(isWellFormedXWingPublicKey(genuine.slice(0, 1215))).toBe(false);
+    expect((await refusal(setupXWingSender(wide(), encapsulator(), malformed, INFO))).reason).toBe(
+      'invalid-public-key',
+    );
+    expect(
+      (await refusal(setupXWingSender(wide(), encapsulator(false), genuine, INFO))).reason,
+    ).toBe('invalid-public-key');
+  });
+
+  it('accepts every coefficient up to q − 1 and checks no X25519 half (ADR 0109 D-3 item 2)', () => {
+    const edge = genuine.slice();
+    // 3328 = 0xd00 in the first coefficient: the largest reduced value.
+    edge[0] = 0x00;
+    edge[1] = ((edge[1] ?? 0) & 0xf0) | 0x0d;
+    expect(isWellFormedXWingPublicKey(edge)).toBe(true);
+    edge[0] = 0x01; // 3329, not reduced
+    expect(isWellFormedXWingPublicKey(edge)).toBe(false);
+    // The X25519 half all zeros: the draft specifies no check, so none is made.
+    const zeroX = genuine.slice();
+    zeroX.fill(0, 1184);
+    expect(isWellFormedXWingPublicKey(zeroX)).toBe(true);
+  });
+
+  it('derives the reply from Export("oyl response v1", 32): Nk of AES-256 (ADR 0109 D-1)', async () => {
+    const asked: number[] = [];
+    const request = {
+      suite: 'xwing' as const,
+      enc: new Uint8Array(XWING_ENC_BYTES),
+      export: (_context: Uint8Array, length: number) => {
+        asked.push(length);
+        return Promise.resolve(new Uint8Array(length));
+      },
+    };
+    const keys = await replyKeys(wide(), request, new Uint8Array(32), HPKE_RESPONSE_LABEL);
+    expect(asked).toEqual([32]);
+    expect(keys.key).toHaveLength(32);
+    expect(keys.baseNonce).toHaveLength(12);
+  });
+
+  it('refuses an enc that is not 1,120 bytes before any Decaps', async () => {
+    let called = false;
+    const kem = {
+      xwingDecapsulate: () => {
+        called = true;
+        return Promise.resolve(new Uint8Array(32));
+      },
+    };
+    expect(
+      (await refusal(setupXWingRecipient(wide(), kem, 0, new Uint8Array(32), INFO))).reason,
+    ).toBe('invalid-public-key');
+    expect(called).toBe(false);
   });
 });
