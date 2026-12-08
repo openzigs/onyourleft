@@ -251,6 +251,20 @@ describe('the restore drill’s client — #3731', () => {
       code: 1,
       lines: ['FAIL read-back -- the instance could not be reached for a challenge'],
     });
+    // enroll asks first how the instance signs riders up (#3951).
+    const enroll = await drill(w, [
+      'enroll',
+      '--url',
+      'http://127.0.0.1:9',
+      '--origin',
+      TEST_ORIGIN,
+      '--key',
+      key,
+    ]);
+    expect(enroll).toEqual({
+      code: 1,
+      lines: ['FAIL enroll -- the instance could not be reached for its sign-up settings'],
+    });
     const missing = await drill(w, ['read-back', ...against(w, join(dir, 'absent.pem'))]);
     expect(missing).toEqual({ code: 1, lines: ['FAIL key -- the key file could not be read'] });
   });
