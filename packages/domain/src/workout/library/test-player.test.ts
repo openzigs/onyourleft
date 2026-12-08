@@ -350,6 +350,20 @@ describe('the player around the end', () => {
     expect(player.state().test.endedBy).toBe('done');
   });
 
+  it('stops the clock for a suspended app, in the effort and in the cool-down — #3842', () => {
+    const player = playerFor(TWENTY_MINUTE_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(1200));
+    expect(player.suspended(seconds(1200), seconds(1380)).elapsed).toBe(1200);
+    expect(player.tick(seconds(1380)).elapsed).toBe(1200);
+    // Once the effort has ended, the cool-down's own player is the one stopped.
+    // The effort ends at 1210 s of the test's clock, the cool-down's 0 s.
+    expect(player.done(seconds(1390)).elapsed).toBe(1210);
+    player.tick(seconds(1400));
+    expect(player.suspended(seconds(1400), seconds(1600)).elapsed).toBe(1220);
+    expect(player.tick(seconds(1601)).elapsed).toBe(1221);
+  });
+
   it('is made for every built-in test, and refuses one with no cool-down to end into', () => {
     for (const test of THRESHOLD_TESTS) {
       expect(() => playerFor(test)).not.toThrow();

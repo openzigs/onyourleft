@@ -313,6 +313,22 @@ export interface WorkoutPlayer {
   tick(now: Seconds, rider?: RiderSample): PlayerState;
   pause(now: Seconds): PlayerState;
   resume(now: Seconds): PlayerState;
+  /**
+   * Nothing ran between `from` and `now` — #3842: the app was suspended, so
+   * nothing ticked and nothing was written, and the trainer held the last
+   * target. The clock stops at `from` and runs on from `now`, so the next
+   * tick asks for the target it would have asked for at `from`, not one
+   * several blocks on.
+   *
+   * ⚠️ Not a {@link pause}: it writes nothing and forgets nothing. A pause
+   * eases the trainer and forgets the last target so that a resume writes it
+   * again; here the trainer never stopped holding it, so an unchanged target
+   * is not written again. Only the part of the gap the player was running
+   * for is taken off — a resume inside it began a stretch the clock has
+   * not yet run, so a `from` before that resume never winds the clock back.
+   * Does nothing unless running.
+   */
+  suspended(from: Seconds, now: Seconds): PlayerState;
   /** The trainer answered. `written` is what it actually holds. */
   acknowledge(written: Watts): PlayerState;
   /** The write failed. The player will ask again on the next tick. */
@@ -715,6 +731,20 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // (D-9: no failure raises a target).
       activeHold?.hold.resumed(now);
       holdStatus = undefined;
+      return snapshot();
+    },
+
+    suspended(from: Seconds, now: Seconds): PlayerState {
+      if (status !== 'running' || runningSince === undefined) {
+        return snapshot();
+      }
+      const since = Math.max(from, runningSince);
+      if (now > since) {
+        // `elapsed` is `elapsedAtResume + (now - runningSince)`, so moving the
+        // stretch's start on by the gap stops the clock for it without a
+        // second place that rebases the offset (@see resume).
+        runningSince += now - since;
+      }
       return snapshot();
     },
 

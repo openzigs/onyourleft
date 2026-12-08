@@ -792,6 +792,55 @@ describe('pausing and resuming', () => {
   });
 });
 
+describe('a suspended app stops the clock and writes nothing — #3842', () => {
+  // ⚠️ Trainer control (CLAUDE.md §6). Nothing ticked from `from` to `now`, so
+  // the trainer held the last target; the clock must not run on through that.
+
+  it('stops the clock for the gap, and runs it on from the end of the gap', () => {
+    const subject = player();
+    subject.start(seconds(0));
+    subject.tick(seconds(30));
+    subject.suspended(seconds(30), seconds(210));
+    expect(subject.tick(seconds(210)).elapsed).toBe(30);
+    expect(subject.tick(seconds(215)).elapsed).toBe(35);
+  });
+
+  it('asks for nothing on the first tick back: the trainer still holds the target', () => {
+    const subject = player();
+    subject.start(seconds(0));
+    expect(wroteWatts(subject.tick(seconds(0)).intent)).toBe(150);
+    subject.acknowledge(watts(150));
+    subject.tick(seconds(30));
+    subject.suspended(seconds(30), seconds(210));
+    // The control is the clock that ran on: 210 s is in the 250 W block. And
+    // unlike a resume, an unchanged target is not written again.
+    const back = subject.tick(seconds(210));
+    expect(back.intent.kind).toBe('hold');
+    expect(back.segment?.block).toBe(0);
+  });
+
+  it('never winds the clock back across a resume inside the gap', () => {
+    const subject = player();
+    subject.start(seconds(0));
+    subject.tick(seconds(10));
+    subject.pause(seconds(10));
+    subject.resume(seconds(100));
+    // Running again from 100 s; only 100 s to 150 s is a gap it ran for.
+    subject.suspended(seconds(10), seconds(150));
+    expect(subject.tick(seconds(150)).elapsed).toBe(10);
+    expect(subject.tick(seconds(160)).elapsed).toBe(20);
+  });
+
+  it('does nothing to a paused workout, whose clock is already stopped', () => {
+    const subject = player();
+    subject.start(seconds(0));
+    subject.pause(seconds(20));
+    subject.suspended(seconds(20), seconds(200));
+    subject.resume(seconds(300));
+    expect(subject.tick(seconds(310)).elapsed).toBe(30);
+  });
+});
+
 describe('the end of the workout', () => {
   it('finishes at the total length, not one tick after it', () => {
     const subject = player();
