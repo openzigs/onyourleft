@@ -131,6 +131,26 @@ export const KNOWN_USAGE_KEYS: readonly string[] = Object.values(PROTECTED_RESOU
   (resource) => resource.keys,
 );
 
+/**
+ * A word every match of every {@link ProtectedResource.web} pattern contains.
+ *
+ * {@link typeScriptCode} only turns characters other than line breaks into
+ * spaces, so a word in its output is in the source at the same place: a web
+ * source that names none of these cannot match a pattern, and
+ * {@link usedResources} skips parsing it. Most of the client names none, which
+ * keeps the whole-tree scan of the WebView's ~2,600 files short (#3995).
+ */
+export const WEB_WORDS: readonly string[] = [
+  'getUserMedia',
+  'audio',
+  'getDisplayMedia',
+  'MediaRecorder',
+  'geolocation',
+  'getCurrentPosition',
+  'watchPosition',
+  'SpeechRecognition',
+];
+
 /** One use the scan found. */
 export interface ResourceUse {
   readonly resource: string;
@@ -193,13 +213,15 @@ export function typeScriptCode(source: string, fileName = 'source.tsx'): string 
  * Swift's for a native source, TypeScript's for a web one (`fileName` says
  * whether it is TSX). A web file reaches the camera or the microphone only if
  * it calls `getUserMedia` (or records), so the `audio:` and `video:` reads are
- * confined to such a file.
+ * confined to such a file. A web source naming none of {@link WEB_WORDS} is
+ * not parsed.
  */
 export function usedResources(
   source: string,
   kind: SourceKind,
   fileName = 'source.tsx',
 ): ResourceUse[] {
+  if (kind === 'web' && !WEB_WORDS.some((word) => source.includes(word))) return [];
   const code = kind === 'native' ? swiftCode(source) : typeScriptCode(source, fileName);
   const capturesMedia = kind === 'web' && /\bgetUserMedia\s*\(|\bgetDisplayMedia\b/.test(code);
   const uses: ResourceUse[] = [];
