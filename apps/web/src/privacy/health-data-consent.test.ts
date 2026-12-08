@@ -12,6 +12,7 @@
  * proved against the real instance in `instance-port.sign-up.test.ts`.
  */
 
+import { createHash } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -39,6 +40,24 @@ function versionBlock(page: string, version: string): string {
 }
 
 const PAGE = read(CONSUMER_HEALTH_DATA_PATH);
+
+/** Every `### Version …` heading on the page, in the order it gives them. */
+const PUBLISHED_VERSIONS = [...PAGE.matchAll(/^### Version (\S+)$/gm)].map(
+  (match) => match[1] ?? '',
+);
+
+const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
+
+/**
+ * **The words of each published version, by hash** (the delivery review's
+ * finding 3). A version a rider agreed to is the evidence of what they agreed
+ * to, so its words never change: a new wording is a new version, with a new
+ * line here. Changing a hash here to make this test pass is changing what
+ * riders agreed to.
+ */
+const PUBLISHED_WORDS: Readonly<Record<string, string>> = {
+  '2026-12-08': 'db15f3e981ea7046dd5105a11ca4d78b720a49b59e1e16214d0980c5c6d71cfc',
+};
 const POLICY = asProse(read('docs/privacy-policy.md'));
 
 describe('the consent to health data, as published (#3515)', () => {
@@ -69,16 +88,20 @@ describe('the consent to health data, as published (#3515)', () => {
     const { hint } = HEALTH_DATA_CONSENT;
     expect(hint).not.toContain('only when you sync');
     expect(hint).toContain(
-      'This server collects it when you sync, and while you ride in a room or race you join',
+      'This server collects it when you sync and when you ask for a write-up of a ride, and while you ride in a room or race you join',
     );
     expect(hint).toContain(
       'your declared weight as you join, and the result of a race, which it keeps',
     );
     expect(hint).not.toContain('each time you send one');
+    expect(hint).not.toContain('switched that on');
+    expect(hint).toContain(
+      "sent only while you have switched on sending the side camera's pictures to this server",
+    );
     expect(hint).toContain('is looked at only by a service you hold your own key for');
   });
 
-  it('has a section on the page for every version the instance accepts, and the app sends the newest', () => {
+  it('has a section on the page for every version the instance accepts, and no other, and the app sends the newest', () => {
     const instance = read('apps/instance/src/auth/health-data-consent.ts');
     const list = /HEALTH_DATA_CONSENT_VERSIONS: readonly string\[\] = \[([^\]]*)\]/.exec(instance);
     const versions = [...(list?.[1] ?? '').matchAll(/'([^']+)'/g)].map((match) => match[1]);
@@ -87,6 +110,16 @@ describe('the consent to health data, as published (#3515)', () => {
     for (const version of versions) {
       expect(versionBlock(PAGE, version ?? ''), `no "### Version ${version}" on the page`).not.toBe(
         '',
+      );
+    }
+    expect(PUBLISHED_VERSIONS).toEqual(versions);
+  });
+
+  it('keeps every published version’s words unchanged: a later edit to one goes red (review finding 3)', () => {
+    expect(Object.keys(PUBLISHED_WORDS)).toEqual(PUBLISHED_VERSIONS);
+    for (const version of PUBLISHED_VERSIONS) {
+      expect(sha256(asProse(versionBlock(PAGE, version))), `the words of version ${version}`).toBe(
+        PUBLISHED_WORDS[version],
       );
     }
   });

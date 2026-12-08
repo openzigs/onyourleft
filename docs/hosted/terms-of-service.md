@@ -44,7 +44,8 @@
 # Terms of service
 
 These are the rules for using this On Your Left server, which Zylos Labs LLC runs for the On Your
-Left project ("we", "us" and "the project" in these terms). By signing up you agree to them. They are short on purpose. If anything here is unclear, write to us (section 12).
+Left project ("we", "us" and "the project" in these terms). By signing up you agree to them. They
+are short on purpose. If anything here is unclear, write to us (section 12).
 
 ## 1. What this server is
 
@@ -156,8 +157,9 @@ take an intimate image down within 48 hours of a report.
 ## 9. Ending your account
 
 - **You can leave at any time**: press **Delete my account on this instance** on the Instance screen.
-  This server deletes your account and what it holds about you at once, and the copies in its
-  backups within 30 days. Your rides stay on your device.
+  This server deletes your account and what it holds about you at once, and the copies in our own
+  backups within 30 days; the privacy policy says how long the server host's own daily backup keeps
+  them. Your rides stay on your device.
 - **We can suspend or close an account** that breaks these terms (section 7 says how, and how to
   appeal).
 - **If we close the server**, we tell every rider by email at least **30 days** before, so that you
@@ -184,4 +186,5 @@ you mark them as read. If you do not agree to new terms, you can delete your acc
 Write to the address on the legal page (`/legal`). A person reads every message. Do not put a request
 about your own data in a public issue.
 
-Parts of these terms are adapted from the Basecamp open-source policies (github.com/basecamp/policies), under the CC BY 4.0 licence. Basecamp does not endorse them.
+Parts of these terms are adapted from the Basecamp open-source policies
+(github.com/basecamp/policies), under the CC BY 4.0 licence. Basecamp does not endorse them.

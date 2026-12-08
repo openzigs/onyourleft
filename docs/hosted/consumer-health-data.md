@@ -37,6 +37,10 @@ it**, as consumer health data, whether or not a court would. That is:
 - **What a room or race you ride in sends**, with no sync: your power and cadence while you ride in
   it, your declared weight once as you join, and a race's result — your place, your time and your
   power for your weight — which the hosted instance keeps.
+- **The route of a room you make**: its roads and heights, which the hosted instance keeps while the
+  room is open, and deletes when it is over.
+- **A segment you publish**: its name, sport and path — a stretch of your own ride — which the hosted
+  instance keeps with your account until you withdraw it.
 - **What you send for an AI feature you ask for**: a ride's numbers for a write-up, your words to
   mask and your privacy zones (so they can be masked before anything leaves), block summaries for a
   re-plan, and what the AI pacer and AI bots are sent during a ride.
@@ -53,8 +57,8 @@ field for any of them.
 
 From you, through the On Your Left app on your own devices: your Bluetooth sensors and trainer, files
 you import, routes and notes you write, and the side camera you pair. **Nothing is collected until
-you sync**, make or join a room, ask for an AI feature, or switch on sending the side camera's
-pictures, and each of those is a button you press or a switch you turn on.
+you sync**, make or join a room, publish a segment, ask for an AI feature, or switch on sending the
+side camera's pictures, and each of those is a button you press or a switch you turn on.
 
 ## Why we collect it, and how we use it
 
@@ -70,15 +74,19 @@ Only to give you what you ask for:
 **We do not** read it for any other reason, sell it, use it for advertising, or use it to train any
 AI model. The people who run the hosted instance can technically read what you sync to it: sealing
 protects it on the way, not on the server. Access to the server is limited to the project's owner.
-Every change made through the server's operator command, its admin pages or the owner's screens in
-the app is written to the server's operator log. **Reading is not logged**, and the owner, who signs
-in to the server itself, can also read its database and backup files directly, which leaves no
-entry anywhere.
+A change made through the server's operator command, its admin pages or the app's Operate area is
+written to the server's operator log; if that entry cannot be written, the change still happens and
+the command says so where it ran. A moderation decision, such as a suspension, is written to the
+server's moderation log instead. **Reading is not logged**, and the owner, who signs in to the server
+itself, can also read its database and backup files directly, which leaves no entry anywhere.
 
 ## Who we share it with
 
-**We share it with no third party and no affiliate.** We have no affiliates. These companies process
-it **for us**, as our processors, under a data processing agreement, and only to run the service:
+**We share it with no third party and no affiliate.** We have no affiliates. **At your direction**,
+on a key you hold yourself, the hosted instance passes a ride for a write-up, or a picture, to the
+service you named: that service is yours, not our processor, and works under its own terms. These
+companies process it **for us**, as our processors, under a data processing agreement, and only to
+run the service:
 
 | Processor | What it does for us | What of your consumer health data it receives |
 | --- | --- | --- |
@@ -111,31 +119,15 @@ and the hosted instance keeps that version beside the time you consented, as the
 you agreed to. It refuses a version it does not know. Each version's words are below, in full; a
 version is never changed or removed from this page.
 
-### Version 2026-12-09
-
-Beside the box:
-
-> I consent to this server collecting and keeping my consumer health data
-
-Under it:
-
-> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, and while you ride in a room or race you join: your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you is sent only while you have switched that on, is not kept by this server, and is looked at only by a service you hold your own key for. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
-
-With a link to this page.
-
 ### Version 2026-12-08
 
-Replaced by version 2026-12-09 before the beta's first invite: it said that this server collects
-only when you sync, and that a picture is sent only with your agreement each time, and neither was
-true of the software.
-
 Beside the box:
 
 > I consent to this server collecting and keeping my consumer health data
 
 Under it:
 
-> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it only when you sync, keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service, and a picture of you only when you agree, each time you send one. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
+> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync and when you ask for a write-up of a ride, and while you ride in a room or race you join it collects your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you is sent only while you have switched on sending the side camera's pictures to this server, is not kept by this server, and is looked at only by a service you hold your own key for. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
 
 With a link to this page.
 
@@ -171,10 +163,10 @@ about you:
   withdrawing your consent means it may keep none of it: withdrawing is **deleting your account
   there**. Until you do, you can stop sending anything more by not syncing.
 - **To have it deleted.** Delete your account on the Instance screen, and the hosted instance deletes
-  your consumer health data at once. We also tell every processor that holds a copy to delete it.
-  Copies in backups age out: an erased account is gone from every backup we keep within 30 days,
-  and the server host's own daily backup within the time its plan keeps it, and never more than six
-  months after your request.
+  your consumer health data at once. The only copies our processors still hold are in whole-server
+  backups, which cannot be edited one account at a time, so they age out: an erased account is gone
+  from every backup we keep within 30 days, and the server host's own daily backup within the time
+  its plan keeps it, and never more than six months after your request.
 - **Not to be treated worse for using them.** Using any of these rights changes nothing else about
   how we treat you.
 

@@ -43,13 +43,13 @@ class.
 **If you connect to the project's hosted instance.** The project runs one instance itself, operated
 by Zylos Labs LLC, on a rented server in the United States, for riders who do not run their own. It
 is in a beta: by invitation only, for adults in the United States, and not offered in the European
-Union or the United Kingdom. **The project runs it, and the project can read what you sync to it**: sealing keeps
-your rides from anybody on the way, not from the server's operator, and on that server the operator
-is us. We read it only to run the service you asked for, to answer your own request, or where the
-law requires it. We never sell it, never use it for advertising and never train an AI model on it.
-Before your first sync it asks for your separate consent to keeping your health data, and a few
-companies run the service for us, each receiving only what it needs. It is all described under
-**The project's hosted instance** below, and how it treats your health data on its own
+Union or the United Kingdom. **The project runs it, and the project can read what you sync to it**:
+sealing keeps your rides from anybody on the way, not from the server's operator, and on that server
+the operator is us. We read it only to run the service you asked for, to answer your own request, or
+where the law requires it. We never sell it, never use it for advertising and never train an AI
+model on it. Before your first sync it asks for your separate consent to keeping your health data,
+and a few companies run the service for us, each receiving only what it needs. It is all described
+under **The project's hosted instance** below, and how it treats your health data on its own
 [Consumer Health Data page](hosted/consumer-health-data.md).
 
 That is not a promise about our intentions. It is a property of the software: the code this project
@@ -477,10 +477,11 @@ earlier names without erasing your account: ask the instance's operator to do th
 **The short version.** The project runs one instance itself, on a rented server in the United
 States, for riders who do not run their own. **Zylos Labs LLC**, a US company, operates it for the
 project: on the hosted instance, "we" and "the project" mean Zylos Labs LLC. **The project runs it,
-and the project can read what you sync to it.** Sealing keeps what you sync from anybody between your device and that server; it
-does not keep it from the server's operator, and there the operator is us. Everything in **An
-instance you connect to** above is true of it too; this section says what is different. Connecting
-to it is optional: the app needs no instance, and a rider with none loses nothing it does on its own.
+and the project can read what you sync to it.** Sealing keeps what you sync from anybody between
+your device and that server; it does not keep it from the server's operator, and there the operator
+is us. Everything in **An instance you connect to** above is true of it too; this section says what
+is different. Connecting to it is optional: the app needs no instance, and a rider with none loses
+nothing it does on its own.
 
 **Who it is for.** It is in a **beta**: **by invitation only**, for **adults aged 18 or over**, in
 the **United States only**. It is **not offered in the European Union or the United Kingdom**.
@@ -492,11 +493,13 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
 - We read what you sync only **to run the service you asked for**, **to answer your own request**
   (an export, a deletion, a question you sent us), or **where the law requires it of us**.
 - We **never sell** it, never use it for **advertising**, and never use it to **train an AI model**.
-- Only the project's owner can reach the server. Every change made through its operator command,
-  its admin pages or the owner's screens in the app is written to the server's operator log: a
-  migration, a backup or restore, a change to a key or a setting, an account erased, and the like.
-  **Reading is not logged**, and the owner, who signs in to the server itself, can also read its
-  database and backup files directly, which leaves no entry anywhere.
+- Only the project's owner can reach the server. A change made through its operator command, its
+  admin pages or the app's Operate area is written to the server's operator log: a migration, a
+  backup or restore, a change to a key or a setting, an account erased, and the like. If that entry
+  cannot be written, the change still happens and the command says so where it ran. A moderation
+  decision, such as a suspension, is written to the server's moderation log instead. **Reading is
+  not logged**, and the owner, who signs in to the server itself, can also read its database and
+  backup files directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.

@@ -277,7 +277,9 @@ pull request or your private notes; never the raw output.
       rights request, appeal and question in the hosted pages is sent to `/legal`.
 - [ ] Every promise the hosted pages make is true of the build on the box, read against them line by
       line: among them, that write-ups are the only AI on the project's key, that no picture is ever
-      sent on it, and the 30-day backup bound.
+      sent on it, with no local picture model configured on the box, and the 30-day backup bound,
+      which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of
+      pre-deploy snapshots is merged and on the box.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and

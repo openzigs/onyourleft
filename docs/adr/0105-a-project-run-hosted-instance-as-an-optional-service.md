@@ -735,3 +735,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
     carries the paid entitlement"* names nobody until then.
   - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
+- **2026-12-08** — **Points 8 and 9 of the 2026-12-04 amendment are narrowed, for the beta, to
+  write-ups only on the project's key.** The owner ruled on 2026-12-08, on the security review of
+  [#3977](https://github.com/openzigs/onyourleft/pull/3977) (which resolves #3515), that the hosted
+  pages list only what #3976 and #3979 build. Recorded here in the author's words. During the beta
+  the project's key pays for **a new account's free write-ups, given once**, and nothing else: no
+  allowance of AI-pacer or AI-bot minutes (point 8) and no fit checks (point 9) run on it. A picture
+  of the rider is looked at only by a hosted service the rider holds their own key for, under the
+  rider's standing switch on the Camera page; the project's key is never used for a picture, and
+  the hosted instance runs no picture model of its own. Point 9's *"explicit consent each time …
+  never a standing setting"* therefore describes no path the beta has. The privacy policy, the
+  Consumer Health Data page and the hosted terms say this. Putting minutes or fit checks on the
+  project's key later is a new owner ruling, with the pages and the consent changed first.

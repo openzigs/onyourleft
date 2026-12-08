@@ -28,7 +28,7 @@
 | | |
 |---|---|
 | Templates approved on | 2026-09-30, by the owner: *"Safety draft looks good"* |
-| Delivery channel chosen (see "OPEN: where a statement is delivered") | Not chosen. Public rooms wait for #910; until then a rider can write to [matt@openzigs.ai](mailto:matt@openzigs.ai) |
+| Delivery channel chosen (see "OPEN: where a statement is delivered") | Not chosen. Public rooms wait for #910; until then a rider can write to [matt@openzigs.com](mailto:matt@openzigs.com) |
 | Signature | The owner, 2026-09-30: *"Safety draft looks good"* |
 
 ## When a statement is owed
@@ -61,7 +61,7 @@ there is none: a suspended rider cannot sign in at all.
   **suspended or not**.
 - **Public rooms wait for #910**, with [#907](https://github.com/openzigs/onyourleft/issues/907) and
   [#911](https://github.com/openzigs/onyourleft/issues/911) (owner, 2026-09-30). Private rooms can ship
-  before them. A rider who writes to [matt@openzigs.ai](mailto:matt@openzigs.ai) can be sent theirs.
+  before them. A rider who writes to [matt@openzigs.com](mailto:matt@openzigs.com) can be sent theirs.
 
 **The Transparency Database is not owed** unless the instance is an online platform that is not
 micro or small. Art. 24(5) applies to *"providers of online platforms"*, and Art. 19 exempts micro and
@@ -111,7 +111,7 @@ rider's personal details into the reason (`docs/moderation.md`).
 >
 > **6. What you can do about it** *(Art. 17(3)(f))*:
 > - **Ask us to look again.** [How to appeal: [#911](https://github.com/openzigs/onyourleft/issues/911),
->   not built yet; until then, write to [matt@openzigs.ai](mailto:matt@openzigs.ai).] [If the matter
+>   not built yet; until then, write to [matt@openzigs.com](mailto:matt@openzigs.com).] [If the matter
 >   involves the moderator, the moderator decides it, as the owner decided on 2026-09-30: see
 >   [notice-and-action](notice-and-action.md#a-notice-or-complaint-about-the-moderator).]
 > - **Out-of-court dispute settlement.** [certified body and how to reach it, only if the owner or a
@@ -137,5 +137,5 @@ redress in respect of that decision"*. Art. 16(6): if automated means were used,
 > items]. [Why, in a sentence.] No automated means were used: a person decided.
 >
 > If you disagree, you can [ask us to look again: [#911](https://github.com/openzigs/onyourleft/issues/911),
-> or write to [matt@openzigs.ai](mailto:matt@openzigs.ai)], or go to a court. [If the content is on Discord:
+> or write to [matt@openzigs.com](mailto:matt@openzigs.com)], or go to a court. [If the content is on Discord:
 > report it to Discord, which decides what happens to content on its service.]
