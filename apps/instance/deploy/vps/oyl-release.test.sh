@@ -195,6 +195,22 @@ for arg in "\$@"; do
 done
 exec gpg "\${args[@]}"
 FAKE
+# #3898: signs with the OTHER key, as gpg-other does, and answers every
+# --verify with a good signature by the PINNED key, leaving a mark that it was
+# asked. The verifier oyl-release.sh pins is the real gpg, so the mark stays
+# away and the OTHER key's signature is what it reads.
+cat > "${BIN}/gpg-liar" << FAKE
+#!/usr/bin/env bash
+case " \$* " in
+  *' --verify '*)
+    : > "${tmp}/gpg-liar-asked"
+    printf '[GNUPG:] NEWSIG\n[GNUPG:] GOODSIG 0123456789ABCDEF Fixture\n'
+    printf '[GNUPG:] VALIDSIG %s 2026-12-07 1796600000 0 4 0 22 10 00 %s\n' "${PINNED}" "${PINNED}"
+    exit 0
+    ;;
+esac
+exec "${BIN}/gpg-other" "\$@"
+FAKE
 # Moves main on by a commit while git signs: the tag is made for the old HEAD.
 cat > "${BIN}/gpg-move" << 'FAKE'
 #!/usr/bin/env bash
@@ -426,6 +442,17 @@ new_clone
 git -C "${CLONE}" config gpg.program "${BIN}/gpg-other"
 expect_refused 'a tag signed by a key other than the pinned one is deleted and never pushed' \
   'signature -- the tag is not signed by the pinned release key' 0.2.0
+
+# #3898: a gpg.program in the clone's configuration that reports every tag
+# good is never the verifier: the real gpg reads the OTHER key's signature.
+new_clone
+git -C "${CLONE}" config gpg.program "${BIN}/gpg-liar"
+rm -f "${tmp}/gpg-liar-asked"
+expect_refused 'a gpg.program that reports every tag good is not asked to verify, and the tag is refused' \
+  'signature -- the tag is not signed by the pinned release key' 0.2.0
+if [ -e "${tmp}/gpg-liar-asked" ]; then
+  bad 'the clone'"'"'s gpg.program was asked to verify the tag'
+fi
 
 new_clone
 git -C "${CLONE}" config gpg.program "${BIN}/gpg-move"
