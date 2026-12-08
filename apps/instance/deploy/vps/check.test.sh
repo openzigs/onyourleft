@@ -168,6 +168,9 @@ case "$(basename "$0")" in
       # The hybrid post-quantum handshake (#3902): its arguments kept, and
       # the answer the case wrote. The issuer's s_client prints nothing.
       s_client)
+        # ${F}/s_client-hang: a server that takes the connection and never
+        # answers (#3919). exec, so the bound's kill reaches the wait itself.
+        [ -e "${F}/s_client-hang" ] && exec sleep 30
         case "$*" in
           *' -groups '*)
             printf '%s\n' "$*" > "${F}/pq-args"
@@ -1940,6 +1943,7 @@ new_outside() {
   printf 'OpenSSL 3.5.0 8 Apr 2025 (Library: OpenSSL 3.5.0 8 Apr 2025)\n' | put openssl-version
   pq_handshake X25519MLKEM768
   PQ_OPENSSL=''
+  TLS_WAIT=''
 }
 
 # pq_handshake <group>: what `openssl s_client` prints when the handshake
@@ -1988,7 +1992,8 @@ OUTSIDE_SPF="outside: SPF says the host sends no mail (v=spf1 -all)"
 
 run_outside() {
   out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
-    OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" bash "${CHECK}" --outside "${HOST}" 2>&1)"
+    OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" OYL_VPS_TLS_WAIT_SECONDS="${TLS_WAIT:-}" \
+    bash "${CHECK}" --outside "${HOST}" 2>&1)"
   code=$?
 }
 
@@ -2027,10 +2032,27 @@ new_outside
 run_outside
 expect "outside: no answer to the post-quantum handshake" "${OUTSIDE_PQ}"
 
+# #3919: a server that takes the connection and never answers. Both
+# s_client calls, the hybrid handshake's and the issuer's, are cut off at the
+# bound, so the run ends in seconds, not when the server lets go (30 s here).
+new_outside
+: > "${F}/s_client-hang"
+TLS_WAIT=1
+started="${SECONDS}"
+run_outside
+elapsed=$((SECONDS - started))
+expect "outside: a server that never answers the handshake" "${OUTSIDE_PQ}"
+if [ "${elapsed}" -lt 15 ]; then
+  ok "outside: each s_client is cut off at its bound (${elapsed} s)"
+else
+  bad "outside: each s_client is cut off at its bound (${elapsed} s)"
+fi
+
 # No client that knows the group: a Mac's own LibreSSL, whatever its number,
 # an OpenSSL before 3.5, and an OYL_VPS_OPENSSL that is not there. Each FAILs
 # without asking the server.
-for version in 'LibreSSL 3.3.6' 'OpenSSL 3.4.1 11 Feb 2025 (Library: OpenSSL 3.4.1 11 Feb 2025)' 'OpenSSL 1.1.1w  11 Sep 2023'; do
+# LibreSSL 4.1.0 is past 3.5 by number (#3919): refused by its name.
+for version in 'LibreSSL 3.3.6' 'LibreSSL 4.1.0' 'OpenSSL 3.4.1 11 Feb 2025 (Library: OpenSSL 3.4.1 11 Feb 2025)' 'OpenSSL 1.1.1w  11 Sep 2023'; do
   new_outside
   printf '%s\n' "${version}" | put openssl-version
   run_outside

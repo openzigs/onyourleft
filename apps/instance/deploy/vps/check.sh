@@ -339,6 +339,29 @@ outside() {
 # get (#3902): X25519 with ML-KEM-768, the group the Caddyfile names first.
 PQ_TLS_GROUP=X25519MLKEM768
 
+# How long one `openssl s_client` may take, answer and all (#3919): it has no
+# bound of its own, and a server that takes the connection and says nothing
+# holds it until the connection drops. OYL_VPS_TLS_WAIT_SECONDS is for the
+# suite; anything but a whole number of seconds is the default.
+TLS_WAIT_SECONDS=15
+[[ "${OYL_VPS_TLS_WAIT_SECONDS:-}" =~ ^[1-9][0-9]{0,2}$ ]] && TLS_WAIT_SECONDS="${OYL_VPS_TLS_WAIT_SECONDS}"
+
+# bounded <command...>: the command, its input /dev/null, killed if it has not
+# ended after TLS_WAIT_SECONDS. Its status, or the kill's. A Mac has no
+# `timeout`, and --outside runs there.
+bounded() {
+  local pid watchdog status
+  "$@" < /dev/null &
+  pid=$!
+  (sleep "${TLS_WAIT_SECONDS}" && kill "${pid}") > /dev/null 2>&1 &
+  watchdog=$!
+  wait "${pid}"
+  status=$?
+  kill "${watchdog}" 2> /dev/null
+  wait "${watchdog}" 2> /dev/null
+  return "${status}"
+}
+
 # pq_openssl: the OpenSSL to ask with, OYL_VPS_OPENSSL or else `openssl` on
 # PATH, when it is OpenSSL 3.5 or later (the first that knows the group).
 # False otherwise: a Mac's own openssl is LibreSSL, whatever its number, and
@@ -362,8 +385,8 @@ check_pq_tls() {
     vps_fail "${name}" "no OpenSSL 3.5 or later to ask with: put one first on PATH, or name it in OYL_VPS_OPENSSL"
     return
   fi
-  said="$("${client}" s_client -connect "${host}:443" -servername "${host}" -tls1_3 -groups "${PQ_TLS_GROUP}" \
-    < /dev/null 2> /dev/null | tr -d '\r')"
+  said="$(bounded "${client}" s_client -connect "${host}:443" -servername "${host}" -tls1_3 \
+    -groups "${PQ_TLS_GROUP}" 2> /dev/null | tr -d '\r')"
   if grep -qx "Negotiated TLS1.3 group: ${PQ_TLS_GROUP}" <<< "${said}"; then
     vps_pass "${name}"
   else
@@ -384,7 +407,7 @@ check_edge() {
     *) vps_fail "outside: HTTP redirects to HTTPS" ;;
   esac
 
-  issuer="$(openssl s_client -connect "${host}:443" -servername "${host}" < /dev/null 2> /dev/null \
+  issuer="$(bounded openssl s_client -connect "${host}:443" -servername "${host}" 2> /dev/null \
     | openssl x509 -noout -issuer 2> /dev/null)"
   if grep -qE "O ?= ?Let's Encrypt" <<< "${issuer}"; then
     vps_pass "outside: the certificate is issued by Let's Encrypt"
