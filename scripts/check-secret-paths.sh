@@ -81,6 +81,7 @@ fi
 # shellcheck source=scripts/deploy-values.sh
 if ! . "${SCRIPT_DIR}/deploy-values.sh" 2> /dev/null \
   || ! declare -F deploy_value_findings > /dev/null \
+  || ! declare -F deploy_value_path_findings > /dev/null \
   || ! declare -F deploy_value_read_whole > /dev/null; then
   fail_closed "scripts/deploy-values.sh could not be loaded"
 fi
@@ -142,7 +143,7 @@ check_content() {
       "${path}" "${where}" >&2
     found=$((found + 1))
   fi
-  if ! findings="$(deploy_value_findings "${blob}" "${kinds[@]+"${kinds[@]}"}")"; then
+  if ! findings="$(deploy_value_path_findings "${path}" "${blob}" "${kinds[@]+"${kinds[@]}"}")"; then
     rm -f "${blob}"
     fail_closed "the deployment-value patterns failed on ${path} (${where})"
   fi

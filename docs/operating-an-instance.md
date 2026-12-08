@@ -819,7 +819,10 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   `docs/self-hosting/`, this guide, `docs/agents/`, `.github/` and the files directly inside
   `apps/instance/` are host-neutral: rule `REL004` fails on a public IP address, a healthchecks
   ping URL, an ntfy.sh topic, a `*.ts.net` or `*.grafana.net` name, a Backblaze or Resend key, or
-  the project's real hostname there, and on that hostname anywhere in source and tests. A file
+  the project's real hostname there, and on that hostname anywhere in source and tests. The one
+  exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
+  the hostname is admitted there on the file's one card line, when that line is a well-formed card,
+  and nowhere else in it (#3965). A file
   there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
   byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
