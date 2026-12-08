@@ -7,7 +7,8 @@
 **Last updated: 2026-12-08.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
-server that this project runs for riders who do not run their own. It is the page Washington's
+server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
+for the project, and "we" on this page means Zylos Labs LLC. It is the page Washington's
 **My Health My Data Act** (RCW 19.373) asks for, and it is separate from the
 [privacy policy](../privacy-policy.md), which says everything else, including what the app does with
 no instance at all. Where the two overlap, they say the same thing; the privacy policy's section
@@ -24,8 +25,8 @@ instance.
 
 ## The consumer health data we collect
 
-We treat **everything you sync to the hosted instance** as consumer health data, whether or not a
-court would. That is:
+We treat **everything you sync to the hosted instance**, and **what a room or race you ride in sends
+it**, as consumer health data, whether or not a court would. That is:
 
 - **Your rides**: time, power, cadence, speed, distance and **heart rate**, and the positions of a
   ride that has them — where and when you rode — with each ride's write-up and side-camera report,
@@ -33,12 +34,15 @@ court would. That is:
 - **What you wrote**: notes on your rides, your goals and the documents you added for an analysis.
 - **Your training settings**: your saved workouts, your workout goals (heart rates included) and
   the threshold power and threshold heart rate a feature uses.
+- **What a room or race you ride in sends**, with no sync: your power and cadence while you ride in
+  it, your declared weight once as you join, and a race's result — your place, your time and your
+  power for your weight — which the hosted instance keeps.
 - **What you send for an AI feature you ask for**: a ride's numbers for a write-up, your words to
   mask and your privacy zones (so they can be masked before anything leaves), block summaries for a
   re-plan, and what the AI pacer and AI bots are sent during a ride.
-- **Pictures of your body**, from the side camera, **only during an AI bike-fit check that you
-  agree to, each time**. They are sent through the hosted instance to the AI service it names and
-  are **never stored** on the hosted instance: see **Pictures of your body** below.
+- **Pictures of your body**, from the side camera, **only if you switch on sending them to a hosted
+  service you hold your own key for**. They pass through the hosted instance and are **never
+  stored** there: see **Pictures of your body** below.
 - **The evidence of your consent**: when you gave it, and which wording you agreed to (its version,
   below).
 
@@ -49,8 +53,8 @@ field for any of them.
 
 From you, through the On Your Left app on your own devices: your Bluetooth sensors and trainer, files
 you import, routes and notes you write, and the side camera you pair. **Nothing is collected until
-you sync**, ask for an AI feature, or start an AI bike-fit check, and each of those is a button you
-press.
+you sync**, make or join a room, ask for an AI feature, or switch on sending the side camera's
+pictures, and each of those is a button you press or a switch you turn on.
 
 ## Why we collect it, and how we use it
 
@@ -58,16 +62,18 @@ Only to give you what you ask for:
 
 - to keep a copy of your rides and notes, so that your other devices can have them;
 - to run rooms and races you join;
-- to run the AI features you ask for — write-ups, re-plans, the AI pacer, AI bots and the AI
-  bike-fit check — within your allowance;
+- to run the AI features you ask for — write-ups (on the project's key, 3 free write-ups, given
+  once), and the AI features you use on your own key;
 - to answer your own requests, such as an export or a deletion;
 - where the law requires it of us.
 
 **We do not** read it for any other reason, sell it, use it for advertising, or use it to train any
 AI model. The people who run the hosted instance can technically read what you sync to it: sealing
-protects it on the way, not on the server. Access to the server is limited to the project's owner,
-through the server's own operator command and admin pages, and every action there is written to the
-server's operator log.
+protects it on the way, not on the server. Access to the server is limited to the project's owner.
+Every change made through the server's operator command, its admin pages or the owner's screens in
+the app is written to the server's operator log. **Reading is not logged**, and the owner, who signs
+in to the server itself, can also read its database and backup files directly, which leaves no
+entry anywhere.
 
 ## Who we share it with
 
@@ -78,13 +84,14 @@ it **for us**, as our processors, under a data processing agreement, and only to
 | --- | --- | --- |
 | **OVHcloud** (US) | the server the hosted instance runs on, in the United States, and the daily backup of that server it keeps | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of our backups | an **encrypted** copy of everything the hosted instance holds, which it cannot read |
-| **The AI model service** the hosted instance names when you agree to it | write-ups, the AI pacer, AI bots and the AI bike-fit check (never a re-plan) | only what an AI feature you asked for sends, after you agreed to that service: a ride's numbers, masked; the parts of your history the model looks up; a picture of you during a bike-fit check you agreed to. It is called with **zero data retention** |
+| **The AI model service** the hosted instance names when you agree to it | write-ups only: never the AI pacer, the AI bots, a picture or a re-plan | only what a write-up you asked for sends, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, masked. It is called with **zero data retention** |
 
 Two more companies serve the hosted instance and receive **none** of your consumer health data:
-**Resend**, which sends its mail (your email address and the codes it mails you), and the
-monitoring services that watch the server from outside (Grafana Cloud, healthchecks.io and Better
-Stack), which receive the server's own numbers — whether it is up, how busy it is — and no rider's
-data. **Paddle**, which would sell the paid plan, is not in use: no checkout is open.
+**Resend**, which sends its mail (your email address, the codes it mails you, and notices that
+something about your account changed), and the services that watch the server from outside and
+alert the owner (Grafana Cloud, healthchecks.io, Better Stack and the ntfy push service), which
+receive the server's own numbers and fixed sentences about it — whether it is up, how busy it is —
+and no rider's data. **Paddle**, which would sell the paid plan, is not in use: no checkout is open.
 
 The privacy policy lists each of them, with what it receives, under **The project's hosted
 instance**.
@@ -104,7 +111,23 @@ and the hosted instance keeps that version beside the time you consented, as the
 you agreed to. It refuses a version it does not know. Each version's words are below, in full; a
 version is never changed or removed from this page.
 
+### Version 2026-12-09
+
+Beside the box:
+
+> I consent to this server collecting and keeping my consumer health data
+
+Under it:
+
+> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, and while you ride in a room or race you join: your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you goes only to a service you hold your own key for, and only while you have switched that on. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
+
+With a link to this page.
+
 ### Version 2026-12-08
+
+Replaced by version 2026-12-09 before the beta's first invite: it said that this server collects
+only when you sync, and that a picture is sent only with your agreement each time, and neither was
+true of the software.
 
 Beside the box:
 
@@ -118,19 +141,22 @@ With a link to this page.
 
 ## Pictures of your body
 
-Pictures of your body are consumer health data. On the hosted instance they leave your device only
-during an **AI bike-fit check**, and only like this:
+Pictures of your body are consumer health data. On the hosted instance this is how they are
+treated:
 
-- **You agree each time**, naming the service, before any picture of that check is sent. It is never
-  a standing setting.
-- The pictures are sealed on your device for the hosted instance, which passes them to the AI model
-  service it names and **never stores them**: not in its database, not in a file and not in its
-  logs.
-- That service is called with **zero data retention**.
-- The app shows you exactly which pictures were sent.
-- Your pose and the measurements worked out from it stay on your device. Only the pictures you
-  choose leave it.
-- Each rider has **2 fit checks a month** on the hosted beta.
+- **The project's key is never used for a picture**, and the hosted instance runs no picture model
+  of its own.
+- A picture of you is looked at only if you switch on **both** of the Camera page's switches for
+  your instance: sending the side camera's pictures to your instance, and sending them on to a
+  hosted service **you hold your own key for**, which the app names before you agree.
+- That is a **standing setting**, not a consent at each check: while it is on, about one picture a
+  second is sent while the side camera films, until you switch it off.
+- The pictures are sealed on your device for the hosted instance, which passes each one on with one
+  fixed question and **never stores it**: not in its database, not in a file and not in its logs.
+- That service is **yours, not our processor**. What it does with your pictures, and how long it
+  keeps them, is under its terms; we do not ask it for zero data retention, and we cannot delete a
+  picture there.
+- Your pose and the measurements worked out from it stay on your device.
 
 ## Your rights
 
@@ -175,7 +201,9 @@ State Attorney General, at <https://www.atg.wa.gov/file-complaint>.
 - **What you synced**: until you delete it on your device and sync, or delete your account.
 - **What an AI feature was sent**: a write-up's job and the ride's numbers it was written from until
   your account is deleted; a re-plan's request and answer for 7 days; nothing of the AI pacer, AI
-  bots or a bike-fit check's pictures.
+  bots or the side camera's pictures.
+- **A race's result**: until your account is deleted. The other riders' results for that race stay,
+  and show you as "a rider", with no name.
 - **The evidence of your consent** — when, and which version — for as long as your account is kept,
   because it is what lets the hosted instance hold the rest. It goes with your account.
 - **Backups**: as above, within 30 days of a deletion for our own backups.

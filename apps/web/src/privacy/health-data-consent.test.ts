@@ -65,6 +65,32 @@ describe('the consent to health data, as published (#3515)', () => {
     expect(hint).toContain('To withdraw your consent, delete your account');
   });
 
+  it('says what the server really collects: rooms and races without a sync, and pictures only on the rider’s own key (Fable findings 2 and 3)', () => {
+    const { hint } = HEALTH_DATA_CONSENT;
+    expect(hint).not.toContain('only when you sync');
+    expect(hint).toContain(
+      'This server collects it when you sync, and while you ride in a room or race you join',
+    );
+    expect(hint).toContain(
+      'your declared weight as you join, and the result of a race, which it keeps',
+    );
+    expect(hint).not.toContain('each time you send one');
+    expect(hint).toContain('A picture of you goes only to a service you hold your own key for');
+  });
+
+  it('has a section on the page for every version the instance accepts, and the app sends the newest', () => {
+    const instance = read('apps/instance/src/auth/health-data-consent.ts');
+    const list = /HEALTH_DATA_CONSENT_VERSIONS: readonly string\[\] = \[([^\]]*)\]/.exec(instance);
+    const versions = [...(list?.[1] ?? '').matchAll(/'([^']+)'/g)].map((match) => match[1]);
+    expect(versions.length).toBeGreaterThan(0);
+    expect(versions.at(-1)).toBe(HEALTH_DATA_CONSENT_VERSION);
+    for (const version of versions) {
+      expect(versionBlock(PAGE, version ?? ''), `no "### Version ${version}" on the page`).not.toBe(
+        '',
+      );
+    }
+  });
+
   it('is named by the privacy policy and the policy links the page', () => {
     expect(read('docs/privacy-policy.md')).toContain('(hosted/consumer-health-data.md)');
   });
@@ -100,6 +126,7 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     'Paddle',
     'Cloudflare',
     'Grafana Cloud, healthchecks.io and Better Stack',
+    'ntfy',
   ])('names the processor %s in its section, with what it receives', (company) => {
     const start = POLICY.indexOf("## The project's hosted instance");
     const section = POLICY.slice(start, POLICY.indexOf('## ', start + 3));
@@ -110,12 +137,59 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     for (const fact of [
       'by invitation only, for adults aged 18 or over, in the United States only',
       'not offered in the European Union or the United Kingdom',
-      'pictures of your body are consumer health data',
-      'only with your explicit consent at every check',
+      'Pictures of your body are consumer health data',
+      "The project's key is never used for a picture",
       'zero data retention',
       'when you consented and which version',
     ]) {
       expect(POLICY).toContain(fact);
     }
+  });
+
+  it('names Zylos Labs LLC as the operator, in the short version and in the hosted section', () => {
+    const short = POLICY.slice(0, POLICY.indexOf('## What the app holds'));
+    expect(short).toContain('operated by Zylos Labs LLC');
+    expect(POLICY).toContain('Zylos Labs LLC, a US company, operates it for the project');
+    expect(asProse(PAGE)).toContain('Zylos Labs LLC operates it for the project');
+  });
+
+  it('says reading is not logged, on the policy and the page (Fable finding 1)', () => {
+    for (const text of [POLICY, asProse(PAGE)]) {
+      expect(text).not.toContain('every action taken there is written');
+      expect(text).not.toContain('every action there is written');
+      expect(text).toContain('Reading is not logged');
+    }
+  });
+
+  it('puts only write-ups on the project’s key: no pacer, bot minutes or fit checks (Fable finding 4)', () => {
+    const terms = asProse(read('docs/hosted/terms-of-service.md'));
+    const record = asProse(read('docs/hosted/processing-agreements.md'));
+    for (const text of [POLICY, asProse(PAGE), terms, record]) {
+      expect(text).not.toMatch(/bike-fit check|fit checks a month|allowance of minutes/);
+    }
+    expect(POLICY).toContain(
+      'write-ups only; never the AI pacer, the AI bots, a picture or a re-plan',
+    );
+    expect(asProse(PAGE)).toContain(
+      'write-ups only: never the AI pacer, the AI bots, a picture or a re-plan',
+    );
+    expect(record).toContain("write-ups on the project's key, and nothing else");
+  });
+
+  it('lists every mail Resend sends, not only codes (Fable finding 8)', () => {
+    const row = read('docs/privacy-policy.md')
+      .split('\n')
+      .find((line) => line.startsWith('| **Resend** |'));
+    expect(row).toContain('a code for your account page');
+    expect(row).toContain('a device key was added');
+    expect(row).toContain('a link on the hosted instance');
+  });
+
+  it('gates the first invite on dated agreements, the named service and the contact address (Fable finding 6)', () => {
+    const runbook = asProse(read('docs/self-hosting/vps-runbooks.md'));
+    const goNoGo = runbook.slice(runbook.indexOf('## 4. Go/no-go before the first invite'));
+    expect(goNoGo).toContain('has its agreement dated');
+    expect(goNoGo).toContain('zero data retention setting was read back');
+    expect(goNoGo).toContain('/legal` on the hosted instance shows a contact address');
   });
 });

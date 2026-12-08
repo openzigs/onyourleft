@@ -713,7 +713,7 @@ export const SECTION_ANSWERS_PLAY_HELP = {
 } as const;
 
 /** Where a rider sends a request to delete what this project holds. #562. */
-export const DELETION_REQUEST_EMAIL = 'matt@openzigs.ai';
+export const DELETION_REQUEST_EMAIL = 'matt@openzigs.com';
 
 /**
  * The web page for requesting account deletion (#906 item 4), which Play

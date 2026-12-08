@@ -10,7 +10,7 @@ agreement's text, an account, a key ID, a bucket name or anything else from the 
 by a pull request that changes that row and nothing else. A row with no date is an agreement not
 yet recorded; the go/no-go list before the first invite
 ([`vps-runbooks.md` section 4](../self-hosting/vps-runbooks.md#4-gono-go-before-the-first-invite))
-should find every row that receives rider data dated.
+has a line that every row that receives rider data is dated.
 
 The [privacy policy](../privacy-policy.md#the-projects-hosted-instance) says what each one receives;
 this table repeats only enough to say why it needs an agreement.
@@ -19,11 +19,15 @@ this table repeats only enough to say why it needs an agreement.
 | --- | --- | --- | --- |
 | OVHcloud (US) | the server, and its provider-side daily backup | yes: everything the hosted instance holds | not yet recorded |
 | Backblaze (B2) | off-server backups | yes, encrypted before it leaves the server | not yet recorded |
-| Resend | mail | yes: a rider's email address and the codes mailed to it, kept 30 days | not yet recorded |
-| The AI model service | write-ups, the AI pacer and AI bots, the AI bike-fit check | yes, what an AI feature a rider asked for and agreed to sends, with zero data retention | not yet recorded: the provider is not chosen yet (ADR 0105 Q1) |
+| Resend | mail | yes: a rider's email address, and the codes, links and account notices mailed to it, kept 30 days | not yet recorded |
+| The AI model service | write-ups on the project's key, and nothing else | yes, what a write-up a rider asked for and agreed to sends, masked, with zero data retention | not yet recorded: the provider is not chosen yet (ADR 0105 Q1) |
 | Paddle | merchant of record for the paid plan | yes, once checkout opens: a payer's email, payment details and country, never ride data | not needed until the owner's recorded risk acceptance opens checkout (ADR 0106, amendment of 2026-12-04) |
 | Grafana Cloud, healthchecks.io, Better Stack | monitoring from off the server | **no**: the server's own metrics, pings and uptime checks only | not needed while they receive no rider data |
+| ntfy | pushes the server's alerts, and a notice of each sign-in to the server, to the owner | **no**: fixed sentences about the server | not needed while it receives no rider data |
 | Cloudflare | DNS for the hosted instance's name, **DNS only**, never proxied | **no**: it answers lookups of the name and never sees a request to the instance | not needed while it is DNS only |
+
+The VPN the owner reaches the server through, and the certificate authority that issues its TLS
+certificate, receive no rider data either, and need no agreement.
 
 **A new processor** is added here, and to the privacy policy and the
 [Consumer Health Data page](consumer-health-data.md), **before** it receives any rider's data. A

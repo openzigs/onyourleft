@@ -24,8 +24,8 @@
 
 # Terms of sale
 
-These terms cover paying for the paid plan of the On Your Left project's hosted server. The terms of
-service still apply to everything else.
+These terms cover paying for the paid plan of the On Your Left project's hosted server, which Zylos
+Labs LLC runs for the project. The terms of service still apply to everything else.
 
 ## 1. Who sells it
 

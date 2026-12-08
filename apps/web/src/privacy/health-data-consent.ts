@@ -26,13 +26,13 @@
  */
 
 /** The date of this wording, which the app sends beside the consent. */
-export const HEALTH_DATA_CONSENT_VERSION = '2026-12-08';
+export const HEALTH_DATA_CONSENT_VERSION = '2026-12-09';
 
 /** What the rider reads and ticks. */
 export const HEALTH_DATA_CONSENT = {
   label: 'I consent to this server collecting and keeping my consumer health data',
   /** What is collected, why, with whom it is shared, and how to withdraw: the Act's four. */
-  hint: 'We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it only when you sync, keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service, and a picture of you only when you agree, each time you send one. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.',
+  hint: 'We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, and while you ride in a room or race you join: your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you goes only to a service you hold your own key for, and only while you have switched that on. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.',
   /** The link beside it, to the page that says the rest. */
   pageLink: 'Consumer health data: what this server does with it',
 } as const;

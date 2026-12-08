@@ -18,7 +18,7 @@
  * and the old one stays listed so that an older app that still shows it can
  * still sign a rider up.
  */
-export const HEALTH_DATA_CONSENT_VERSIONS: readonly string[] = ['2026-12-08'];
+export const HEALTH_DATA_CONSENT_VERSIONS: readonly string[] = ['2026-12-08', '2026-12-09'];
 
 /** The newest wording: what the operator's own drill sends (`operator/drill-client.ts`). */
 export const CURRENT_HEALTH_DATA_CONSENT_VERSION = HEALTH_DATA_CONSENT_VERSIONS.at(-1) as string;

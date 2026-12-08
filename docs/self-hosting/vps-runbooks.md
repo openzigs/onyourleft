@@ -268,6 +268,16 @@ pull request or your private notes; never the raw output.
       and the monthly AI spend ceiling, with its alarm seen to fire.
 - [ ] [#3515](https://github.com/openzigs/onyourleft/issues/3515)'s privacy policy section, consent and
       breach runbook published.
+- [ ] Every row of [the processing record](../hosted/processing-agreements.md) that receives rider data
+      has its agreement **dated**: OVHcloud, Backblaze, Resend, and the AI model service.
+- [ ] The AI model service is **named** in the privacy policy's hosted section, and its **zero data
+      retention** setting was read back in that provider's console, before Share mode is turned on.
+- [ ] `/legal` on the hosted instance shows a contact address, and `/terms` serves the hosted terms
+      ([`docs/hosted/terms-of-service.md`](../hosted/terms-of-service.md)) with their version: every
+      rights request, appeal and question in the hosted pages is sent to `/legal`.
+- [ ] Every promise the hosted pages make is true of the build on the box, read against them line by
+      line: among them, that write-ups are the only AI on the project's key, that no picture is ever
+      sent on it, and the 30-day backup bound.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and

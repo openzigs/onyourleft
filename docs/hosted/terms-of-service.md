@@ -30,8 +30,8 @@
     any rider outside the US is invited. The UK intimate-image rule is kept in section 6 because it
     costs nothing and protects anyone.
 - **Open for the owner.**
-  1. **Who "we" is.** Section 1 says *the On Your Left project*. If the owner chooses a legal entity
-     to name, it replaces those words there and nowhere else, and no person is named.
+  1. **Who "we" is.** The owner ruled on 2026-12-08 that **Zylos Labs LLC** is named as the
+     operator of the hosted service. The opening paragraph names it, and no person is named.
   2. The governing law is New York's, as on the project's instance (owner, 2026-10-23).
 - **Adapted in part** from the [Basecamp open-source policies](https://github.com/basecamp/policies),
   licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/): the shape of sections 3
@@ -43,8 +43,8 @@
 
 # Terms of service
 
-These are the rules for using this On Your Left server, run by the On Your Left project. By signing up
-you agree to them. They are short on purpose. If anything here is unclear, write to us (section 12).
+These are the rules for using this On Your Left server, which Zylos Labs LLC runs for the On Your
+Left project ("we", "us" and "the project" in these terms). By signing up you agree to them. They are short on purpose. If anything here is unclear, write to us (section 12).
 
 ## 1. What this server is
 
@@ -82,10 +82,8 @@ you agree to them. They are short on purpose. If anything here is unclear, write
 ## 4. What is free, and what is not
 
 - **Signing up is free during the beta.** Sync, history and private rooms are free within this
-  server's limits, and each rider has a small allowance of AI features on our key: 3 free
-  write-ups, given once, a monthly allowance of minutes with the AI pacer and AI bots, and 2 AI
-  bike-fit checks a month. When an allowance is used up, the ride carries on without it, and you can still use your own
-  AI key.
+  server's limits, and each rider has 3 free AI write-ups on our key, given once. Nothing else runs
+  on our key. When they are used up, you can still use your own AI key.
 - **There is no paid plan yet.** No checkout is open, and we will not charge you anything under these
   terms. If a paid plan opens, it comes with its own terms of sale, which you would read and accept
   before paying anything.

@@ -40,10 +40,10 @@ heart rate included, with the heart rates you chose for the workout and in your 
 all described under **An instance you connect to** below, class by
 class.
 
-**If you connect to the project's hosted instance.** The project runs one instance itself, on a
-rented server in the United States, for riders who do not run their own. It is in a beta: by
-invitation only, for adults in the United States, and not offered in the European Union or the
-United Kingdom. **The project runs it, and the project can read what you sync to it**: sealing keeps
+**If you connect to the project's hosted instance.** The project runs one instance itself, operated
+by Zylos Labs LLC, on a rented server in the United States, for riders who do not run their own. It
+is in a beta: by invitation only, for adults in the United States, and not offered in the European
+Union or the United Kingdom. **The project runs it, and the project can read what you sync to it**: sealing keeps
 your rides from anybody on the way, not from the server's operator, and on that server the operator
 is us. We read it only to run the service you asked for, to answer your own request, or where the
 law requires it. We never sell it, never use it for advertising and never train an AI model on it.
@@ -88,10 +88,10 @@ numbers there when you ask it for a write-up by that service, with the parts of 
 model looks up, masked first. A ride analysis never sends it a picture. Nothing is set up to begin
 with, and nothing is sent until you have stored a key and agreed. On an instance you run yourself or
 on anybody else's, the operator's key is never used for you. **The project's hosted instance is the
-exception**: there the project's own key is used for a new account's free write-ups, for the AI
-pacer and AI bots within a monthly allowance of minutes, for AI bike-fit checks and, if a paid plan
-ever opens, for a paying rider's write-ups, each only after you agree to the service it names (see
-**The project's hosted instance** below). It is described under **Questions your instance sends to
+exception**: there the project's own key is used for a new account's free write-ups and, if a paid
+plan ever opens, for a paying rider's write-ups, each only after you agree to the service it names
+(see **The project's hosted instance** below). Nothing else uses it: not the AI pacer, not the AI
+bots and not a picture. It is described under **Questions your instance sends to
 a service you agreed to** below.
 
 **The fourth thing you can switch on: re-plans during a ride.** If you are signed in to an instance,
@@ -448,7 +448,7 @@ your devices is hidden on the instance and kept on this one.
 
 **Deleting what an instance holds.** You can erase your account on an instance from the app, as the
 next paragraph says, or ask the instance's operator to erase it. For the project's own instance,
-that is this project's maintainer: ask privately by email, to **matt@openzigs.ai**, as described
+that is this project's maintainer: ask privately by email, to **matt@openzigs.com**, as described
 under **Contact** below and not in a public issue. For anybody else's instance, ask whoever runs it.
 The page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says both ways, for anybody who no longer has the app.
 
@@ -475,8 +475,9 @@ earlier names without erasing your account: ask the instance's operator to do th
 ## The project's hosted instance
 
 **The short version.** The project runs one instance itself, on a rented server in the United
-States, for riders who do not run their own. **The project runs it, and the project can read what
-you sync to it.** Sealing keeps what you sync from anybody between your device and that server; it
+States, for riders who do not run their own. **Zylos Labs LLC**, a US company, operates it for the
+project: on the hosted instance, "we" and "the project" mean Zylos Labs LLC. **The project runs it,
+and the project can read what you sync to it.** Sealing keeps what you sync from anybody between your device and that server; it
 does not keep it from the server's operator, and there the operator is us. Everything in **An
 instance you connect to** above is true of it too; this section says what is different. Connecting
 to it is optional: the app needs no instance, and a rider with none loses nothing it does on its own.
@@ -491,16 +492,21 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
 - We read what you sync only **to run the service you asked for**, **to answer your own request**
   (an export, a deletion, a question you sent us), or **where the law requires it of us**.
 - We **never sell** it, never use it for **advertising**, and never use it to **train an AI model**.
-- Only the project's owner can reach the server, through its own operator command and admin pages,
-  and every action taken there is written to the server's operator log.
+- Only the project's owner can reach the server. Every change made through its operator command,
+  its admin pages or the owner's screens in the app is written to the server's operator log: a
+  migration, a backup or restore, a change to a key or a setting, an account erased, and the like.
+  **Reading is not logged**, and the owner, who signs in to the server itself, can also read its
+  database and backup files directly, which leaves no entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.
 
 **Your consent to your health data.** At sign-up the hosted instance asks for a username, an email
 address, that you are 18 or over, and — **in a separate box, unticked, apart from the terms** — your
-consent to it collecting and keeping your **consumer health data**: everything you sync, which it
-treats as health data. You cannot sign up there without it, because keeping what you sync is what it
+consent to it collecting and keeping your **consumer health data**: everything you sync, and what a
+room or race you ride in sends it without a sync — your power and cadence while you ride, your
+declared weight as you join, and a race's result, which it keeps — all of which it treats as health
+data. You cannot sign up there without it, because keeping what you sync is what it
 is for; you can use the app with no instance and lose nothing. The app sends the version of the words
 you were shown, and the hosted instance keeps **when you consented and which version**, as the
 evidence of what you agreed to. Its own [Consumer Health Data page](hosted/consumer-health-data.md)
@@ -508,19 +514,24 @@ has every version's words, what it collects and why, who receives it, and your r
 Washington's My Health My Data Act asks.
 
 **AI on the project's key.** On every other instance, an AI service gets a ride only on your own key.
-On the hosted instance the project's own key may be used instead, within an allowance: a new
-account's 3 free write-ups, given once; a monthly allowance of minutes with the AI pacer and AI bots;
-and 2 AI bike-fit checks a month. Each runs only after you agree to the AI service the hosted
-instance names, and what each sends is what this policy already lists for it (**Questions your
-instance sends to a service you agreed to**, and the AI pacer and AI bots rows of the instance table),
-with every input masked. When an allowance is used up, the ride carries on without it.
+On the hosted instance the project's own key may be used instead for **write-ups, and nothing
+else**: a new account's 3 free write-ups, given once. A write-up runs on it only after you agree to
+the AI service the hosted instance names, and what it sends is what this policy already lists under
+**Questions your instance sends to a service you agreed to**, with every word masked. The AI pacer,
+the AI bots and the side camera's pictures never use the project's key. If that ever changes, you
+are asked again first.
 
-**Pictures of your body.** An AI bike-fit check sends side-camera pictures of you, and **pictures of
-your body are consumer health data**. On the hosted instance they are sent **only with your explicit
-consent at every check**, never by a standing setting, to an AI service called with **zero data
-retention**. The hosted instance passes them on and **never stores them** — not in its database, a
-file or its logs — and the app shows you exactly which pictures were sent. Your pose and the
-measurements worked out from it stay on your device.
+**Pictures of your body.** **Pictures of your body are consumer health data.** The project's key is
+never used for a picture, and the hosted instance runs no picture model of its own, so with only the
+first switch described under **Side-camera pictures sent to your instance** on, no picture of you is
+looked at there. A picture of you is looked at only if you also switch on the second: sending the
+side camera's pictures on to a hosted service **you hold your own key for**. That is a **standing
+setting**, not a consent at each check: while it is on, about one picture a second goes, for as long
+as the side camera films, until you switch it off. The hosted instance passes each picture on and
+**never stores it** — not in its database, a file or its logs. That service is yours, not our
+processor: what it does with your pictures, and how long it keeps them, is under its terms, and we
+do not ask it for **zero data retention**. Your pose and the measurements worked out from it stay on
+your device.
 
 **The companies that run it for us.** Each is our processor, receives only what it needs to do its
 job for us, and is under a data processing agreement before it receives any rider's data (recorded,
@@ -530,11 +541,12 @@ the fact and the date, in [processing agreements](hosted/processing-agreements.m
 | --- | --- | --- |
 | **OVHcloud**, in the United States | the server the hosted instance runs on, and a daily backup of that server it keeps itself | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of the hosted instance's backups | an encrypted copy of everything the hosted instance holds, encrypted before it leaves the server, which Backblaze cannot read |
-| **Resend** | sends the hosted instance's mail | your email address and each mail's plain-text body: a one-time sign-in, recovery or confirmation code, or a notice that your account was recovered. It keeps sent mail, body included, for 30 days |
-| **The AI model service** the hosted instance names when you agree to it | write-ups, the AI pacer, AI bots and AI bike-fit checks; never a re-plan, which this app asks only of a model on an instance's own machine | only what an AI feature you asked for sends, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, masked; the race or the pacer's view of your ride; a picture of you during a bike-fit check. Called with zero data retention. The service is named here before the first rider's data is sent to it |
+| **Resend** | sends the hosted instance's mail | your email address and each mail's plain-text body: a one-time sign-in, recovery or confirmation code (and a link on the hosted instance's own address that carries the same code), a code for your account page, or a notice that something about your account changed — it was recovered, a device key was added, your recovery codes were replaced or a recovery address was removed — with when. A notice of a breach would come this way too. It keeps sent mail, body included, for 30 days |
+| **The AI model service** the hosted instance names when you agree to it | write-ups only; never the AI pacer, the AI bots, a picture or a re-plan, which this app asks only of a model on an instance's own machine | only what a write-up you asked for sends, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, masked. Called with zero data retention. The service is named here before the first rider's data is sent to it |
 | **Paddle**, the seller of the paid plan | none yet: **no checkout is open**, and none opens until the owner records a decision to open one | if a paid plan opens: a payer's email address, payment details and country, which it needs as the seller, and an opaque reference; never a ride |
 | **Cloudflare** | answers the lookup of the hosted instance's name (DNS) only | none of your requests: the connection does not pass through Cloudflare |
 | **Grafana Cloud, healthchecks.io and Better Stack** | watch the server from outside and alert the owner | no rider's data: the server's own numbers, whether its jobs ran, and whether it answers |
+| **ntfy**, a push service | carries the server's alerts to the owner's phone, including one at every sign-in to the server itself | no rider's data: fixed sentences about the server |
 
 The server runs **no error tracker** that records requests and **no tool that bans internet
 addresses by reading logs**, because either would keep the internet address this policy says the
@@ -1058,7 +1070,7 @@ project's own instance or on its hosted instance, if you connected to either: it
 names, your account id and any Discord id you linked, which private rooms you made or joined, and
 your results in any race you rode there — and, while a room you made is open, its route — and
 everything you synced to it. Erasing your account there ends every room you made and deletes its route. Delete it yourself with
-*Delete my account on this instance* on the Instance screen, or email **matt@openzigs.ai** to have it
+*Delete my account on this instance* on the Instance screen, or email **matt@openzigs.com** to have it
 deleted, as the page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says.
 For the hosted instance, the address on its legal page (`/legal`) is the one to write to, and its
 [Consumer Health Data page](hosted/consumer-health-data.md) says how a request is answered and how
@@ -1080,7 +1092,7 @@ commit in the repository above. The date at the top is the date of the last subs
 ## Contact
 
 For a request to delete what the project's own instance holds, a notice of illegal content, or a
-complaint, write to [matt@openzigs.ai](mailto:matt@openzigs.ai). Do not put a request about your own
+complaint, write to [matt@openzigs.com](mailto:matt@openzigs.com). Do not put a request about your own
 data in a public issue.
 
 For anything that is not personal, open an issue at <https://github.com/openzigs/onyourleft/issues>.
