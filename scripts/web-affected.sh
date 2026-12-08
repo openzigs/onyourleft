@@ -104,6 +104,8 @@ DOCS_READ=(
   docs/adr/0085-ggbotnets-psx-style-cars-for-the-realistic-worlds-cars.md
   docs/adr/0099-model-sources-for-modern-buildings-trees-and-track-and-what-a-new-model-owes.md
   docs/agents/ci.md
+  docs/hosted/consumer-health-data.md
+  docs/hosted/terms-of-service.md
   docs/moderation/terms-of-service.md
   docs/self-hosting/home-machine.md
   docs/self-hosting/vps.md
