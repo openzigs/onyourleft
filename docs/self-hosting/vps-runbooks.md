@@ -270,6 +270,8 @@ pull request or your private notes; never the raw output.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
       read back, and the first real mail read (the code as typed text, no link, SPF, DKIM and DMARC
       passing).
+- [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
+      step 7), so the first rider invited gives the health-data consent and its date.
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console
       and in the agent's user-scope config.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.
