@@ -527,6 +527,22 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     expect((await guess({ token })).status).toBe(200);
   });
 
+  it('forgets the client address it counted once its window ends, with no further request (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const window = DEFAULT_LIMITS.confirmationsPerAddress.windowMs;
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
+    const tried = await w.call('POST', '/v1/billing/session', {
+      body: { token: 'wrong-wrong-wrong' },
+      plain: true,
+    });
+    expect(codeIn(tried)).toBe('code_unknown');
+    // The billing try's count of the client address, and nothing else.
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    w.clock.ms += window + w.identity.rateLimitSweepPeriodMs;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
+  });
+
   it('is redeemed by a POST alone, once: a GET spends nothing', async () => {
     const w = await start({ tlsEndsOnBox: true });
     const { anna, token } = await billed(w);
@@ -537,12 +553,74 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     const session = spent.body as { billingSession: string; expiresAt: number };
     // Read back through the store billing will read (#3517): the athlete's.
     const held = await w.freshRead(async (store) =>
-      store.findBillingSession(createHash('sha256').update(session.billingSession).digest('hex')),
+      store.findBillingSession(
+        createHash('sha256').update(session.billingSession).digest('hex'),
+        Math.floor(w.clock.ms / 1000),
+        Math.floor(w.clock.ms / 1000) - RECOVERY_ADDRESS_HOLD_SECONDS,
+      ),
     );
     expect(held?.athleteId).toBe(anna.athleteId);
     expect(
       codeIn(await w.call('POST', '/v1/billing/session', { body: { token }, plain: true })),
     ).toBe('code_used');
+  });
+
+  it('opens a session the store answers only while it is good: unexpired, not suspended, its address still bound and established (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const session = spent.body as { billingSession: string; expiresAt: number };
+    const sha = createHash('sha256').update(session.billingSession).digest('hex');
+    const openedAt = Math.floor(w.clock.ms / 1000);
+    const heldSinceNow = () => Math.floor(w.clock.ms / 1000) - RECOVERY_ADDRESS_HOLD_SECONDS;
+    const find = (at = openedAt, heldSince = heldSinceNow()) =>
+      w.freshRead((store) => store.findBillingSession(sha, at, heldSince));
+
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    // Expired: at its expiry and after.
+    expect(await find(session.expiresAt - 1)).toMatchObject({ athleteId: anna.athleteId });
+    expect(await find(session.expiresAt)).toBeUndefined();
+    // Its address inside a hold, as one bound again after a clear would be.
+    expect(await find(openedAt, 0)).toBeUndefined();
+
+    // A second address of hers, established: it is not the one the session
+    // was opened by, so it does not keep the session alive.
+    await establish(w, anna, 'anna.second@example.org');
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    // Its own address cleared: no longer bound to her.
+    await w.call('POST', '/v1/auth/recover/email', { body: { address: 'anna@example.org' } });
+    await w.identity.mailSettled();
+    const cleared = await call(w, anna, 'POST', '/v1/auth/recovery-email/clear', {
+      address: 'anna@example.org',
+      emailToken: w.mail.at(-1)!.token,
+    });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(204);
+    expect(await find()).toBeUndefined();
+  });
+
+  it('opens a session the store stops answering once its athlete is suspended (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const bea = await register(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    const session = spent.body as { billingSession: string };
+    const sha = createHash('sha256').update(session.billingSession).digest('hex');
+    const at = Math.floor(w.clock.ms / 1000);
+    const find = () =>
+      w.freshRead((store) => store.findBillingSession(sha, at, at - RECOVERY_ADDRESS_HOLD_SECONDS));
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    await w.freshRead((store) =>
+      store.moderate({
+        action: 'suspend',
+        actorAthleteId: bea.athleteId,
+        targetAthleteId: anna.athleteId,
+        reportId: null,
+        reason: 'Synthetic',
+        at,
+      }),
+    );
+    expect(await find()).toBeUndefined();
   });
 
   it('expires', async () => {
@@ -575,25 +653,27 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     ).toBe('code_unknown');
   });
 
-  it('opens a session no sync, history, analysis or account route accepts', async () => {
+  it('opens a session that no route taking a session accepts, read from the route table (#3918)', async () => {
     const w = await start({ tlsEndsOnBox: true });
     const { anna, token } = await billed(w);
     const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
     const billingSession = (spent.body as { billingSession: string }).billingSession;
-    for (const [method, path, body] of [
-      ['GET', '/v1/sync/manifest', undefined],
-      ['POST', '/v1/history/search', { query: 'hills' }],
-      ['GET', '/v1/analysis/jobs/job-1', undefined],
-      ['GET', '/v1/auth/session', undefined],
-      ['POST', '/v1/auth/link-codes', {}],
-    ] as const) {
-      const answered = await w.call(method, path, {
+    // Every route the table says takes a session: sync, history, analysis,
+    // account, rooms and the rest, so a route added later is walked too.
+    const sessionRoutes = ROUTES.filter((route) => route.auth === 'session');
+    expect(sessionRoutes.length).toBeGreaterThan(50);
+    for (const route of sessionRoutes) {
+      const path = route.path.replace(/\{[^}]+\}/g, 'x');
+      const answered = await w.call(route.method, path, {
         token: billingSession,
         signer: anna.device,
-        ...(body === undefined ? {} : { body }),
+        ...(route.method === 'GET' || route.method === 'DELETE' ? {} : { body: {} }),
       });
-      expect(answered.status, `${method} ${path}`).toBe(401);
+      expect(answered.status, `${route.method} ${route.path}`).toBe(401);
     }
+    // And the rider's own session is still accepted, so the 401s are the
+    // billing session's and not the harness's.
+    expect((await call(w, anna, 'GET', '/v1/auth/session')).status).toBe(200);
   });
 
   it('re-checks its address when spent, as every mailed token is', async () => {
@@ -678,6 +758,29 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     await w.identity.mailSettled();
     expect(sent).toHaveLength(1);
     expect(capped).toBe(1);
+  });
+
+  it('is not asked for by username where the instance takes none, even for a name the store still holds (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true, usernames: 'off' });
+    const anna = await register(w);
+    await establish(w, anna, 'anna@example.org');
+    // A name kept from when usernames were on.
+    expect(await w.freshRead((store) => store.setUsername(anna.athleteId, 'anna', 1))).toBe('set');
+    const asked = await w.call('POST', '/v1/billing/mail', {
+      body: { username: 'anna' },
+      plain: true,
+    });
+    expect(asked.status).toBe(400);
+    expect(fieldIn(asked)).toBe('username');
+    await w.identity.mailSettled();
+    expect(w.mail).toEqual([]);
+    // By address it still goes.
+    await w.call('POST', '/v1/billing/mail', {
+      body: { address: 'anna@example.org' },
+      plain: true,
+    });
+    await w.identity.mailSettled();
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
   });
 
   it('is not served where mail links are off', async () => {
@@ -778,7 +881,8 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
   it('refuses, in the schema itself, a name that is not folded or not of the alphabet', async () => {
     harness = await createStoreHarness();
     await harness.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
-    for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31)]) {
+    // A name starting with - or _ too (#3918, migration 0057).
+    for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31), '-abc', '_abc']) {
       await expect(
         harness.write((store) => store.setUsername(ATHLETE_A, name, 9)),
         name,

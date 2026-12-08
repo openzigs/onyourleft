@@ -353,6 +353,8 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
 
   it('registers by invitation, keeps rooms private, and takes its origin from the environment', () => {
     expect(instance.get('OYL_INSTANCE_REGISTRATION')).toBe('invite');
+    // #3918: usernames from `.env`, so the hosted box can run `required`.
+    expect(instance.get('OYL_INSTANCE_USERNAMES')).toBe('${OYL_INSTANCE_USERNAMES:-}');
     expect(instance.get('OYL_INSTANCE_PUBLIC_ROOMS')).toBe('off');
     expect(instance.get('OYL_INSTANCE_ORIGIN')).toMatch(
       /^https:\/\/\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,

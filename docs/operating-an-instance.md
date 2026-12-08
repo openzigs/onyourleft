@@ -1156,6 +1156,21 @@ or not the name exists. `required` is the project's hosted sign-up: a new rider 
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
+`required` needs mail: an instance with `required` and no `OYL_INSTANCE_SMTP_*` settings refuses to
+start and says so (#3918), since every sign-up would otherwise be refused.
+
+Who can learn that a name is taken depends on the registration mode (#3918). The count of tries is
+kept in memory, so **a restart resets it** ([#3514](https://github.com/openzigs/onyourleft/issues/3514)).
+
+| Registration mode | Who meets `username_taken` |
+| --- | --- |
+| `open`, `approval` | **Anyone on the internet**: whoever can sign up can ask, a few names a minute per client address |
+| `invite` | Only the holder of an invitation that can still be spent |
+| `closed` | Nobody but a moderator's key |
+| Any mode | A signed-in rider choosing a name (`POST /v1/auth/username`), rate-limited per athlete |
+
+**The project's hosted box runs `invite` with `required`**: a stranger with no invitation can never
+ask whether a name is taken.
 
 **Whoever carries the mail can read the code** (ADR 0047 D-8). Mail is outside the instance's
 sealing: the mail provider, every relay on the way and the rider's own mail host hold the code in
@@ -1560,7 +1575,10 @@ its digest (#2786), or builds the checkout, snapshots the data, starts the new b
 `/ready`, and **rolls itself back** — the previous build, with the snapshot restored — if the new one
 never becomes ready. `deploy.sh --rollback` does the same by hand. Every migration has a tested
 `down` (ADR 0037 D-6), but a rollback restores a snapshot rather than migrating down, because a
-`down` that drops a table drops its rows.
+`down` that drops a table drops its rows. ⚠️ **Migration 0055's `down` destroys consent evidence**
+(#3918): it drops every rider's username and the date each gave the explicit consent to health data,
+which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
+below 0055.
 
 ## Shutting down, sleeping and rebooting
 

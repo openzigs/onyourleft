@@ -976,6 +976,29 @@ check_security_txt_expiry() {
   fi
 }
 
+# check_mail_links_off (#3918): the running instance does not have
+# OYL_INSTANCE_TLS_ENDS_ON_BOX set to true. With it a mailed code carries a
+# link that is meant to open the app, which is untrue until the link is
+# verified as an Android App Link (#3909, ADR 0105 D-2.3's condition), so it
+# stays off until #3909 lands and changes this line. No instance running has
+# no mail links. Read as the instance reads it: trimmed, in any case.
+check_mail_links_off() {
+  local name="inside: mail links off until the App Link is verified (#3909)"
+  local id service rest on=''
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = instance ] || continue
+    on="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null |
+      sed -n 's/^OYL_INSTANCE_TLS_ENDS_ON_BOX=//p' | head -n 1 | tr -d '[:space:]' | tr '[:upper:]' '[:lower:]')"
+    break
+  done
+  if [ "${on}" = true ]; then
+    vps_fail "${name}" "the instance has OYL_INSTANCE_TLS_ENDS_ON_BOX=true; unset it in .env until #3909 lands (docs/self-hosting/vps.md, section 5.5)"
+  else
+    vps_pass "${name}"
+  fi
+}
+
 # --- inside: alerting (#3732) --------------------------------------------------
 
 # Where alerting.sh puts the host's side of alerting. The defaults are the
@@ -1392,6 +1415,7 @@ inside() {
   check_stack_secrets
   check_stack_environment
   check_security_txt_expiry
+  check_mail_links_off
   check_no_trackers
   check_login_pushes
   check_alerting_timers

@@ -83,6 +83,11 @@ services:
       OYL_INSTANCE_NAME: ${OYL_INSTANCE_NAME:-}
       # The hosted beta is by invitation (ADR 0105).
       OYL_INSTANCE_REGISTRATION: invite
+      # Usernames (#3509, #3918): `required` is the hosted sign-up (ADR 0105
+      # D-7), with an address, 18+ and the health-data consent, and it needs
+      # mail: the instance refuses to start with `required` and no
+      # OYL_INSTANCE_SMTP_* settings (docs/self-hosting/vps.md, 5.5). Empty: off.
+      OYL_INSTANCE_USERNAMES: ${OYL_INSTANCE_USERNAMES:-}
       # ADR 0105 D-9: rooms on the hosted instance are private.
       OYL_INSTANCE_PUBLIC_ROOMS: 'off'
       # The owner's rulings of 2026-12-05 on #3729 (#3749's ceilings): 200 room

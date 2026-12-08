@@ -161,7 +161,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
-  billing_session: `INSERT INTO billing_session VALUES ('${'c'.repeat(64)}', 'a', 52)`,
+  // The columns named, so migration 0057's `address` is NULL (#3918).
+  billing_session: `INSERT INTO billing_session (token_sha256, athlete_id, expires_at) VALUES ('${'c'.repeat(64)}', 'a', 52)`,
 };
 
 /**
@@ -719,6 +720,48 @@ describe('the migrations (#769)', () => {
     expect(snapshot(path)).toEqual(held);
     await withKysely(path, async (db) => {
       expect((await appliedMigrations(db)).at(-1)).toBe('0050-setup-tailnet-step');
+    });
+  });
+
+  it('narrows 0057’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0056-hybrid-instance-key');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active'), ('b', 'B', 1, 'active')`);
+      seed.exec(`INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`);
+    } finally {
+      seed.close();
+    }
+    await withKysely(path, (db) => migrateUpOne(db));
+    const narrowed = openDatabase(path);
+    try {
+      expect(narrowed.prepare('SELECT * FROM athlete_username').all()).toEqual([
+        { athlete_id: 'a', username: 'rider_a', set_at: 50 },
+      ]);
+      for (const name of ['-rider', '_rider']) {
+        expect(() =>
+          narrowed.exec(`INSERT INTO athlete_username VALUES ('b', '${name}', 51)`),
+        ).toThrow(/CHECK constraint failed/);
+      }
+    } finally {
+      narrowed.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      undone.exec(`INSERT INTO athlete_username VALUES ('b', '-rider', 51)`);
+    } finally {
+      undone.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateUpOne(db))).rejects.toThrow(
+      /a stored username starts with - or _/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    await withKysely(path, async (db) => {
+      expect((await appliedMigrations(db)).at(-1)).toBe('0056-hybrid-instance-key');
     });
   });
 
