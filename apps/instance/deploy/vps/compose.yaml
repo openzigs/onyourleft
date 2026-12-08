@@ -152,6 +152,18 @@ services:
       OYL_INSTANCE_SMTP_USER: ${OYL_INSTANCE_SMTP_USER:-}
       OYL_INSTANCE_SMTP_FROM: ${OYL_INSTANCE_SMTP_FROM:-}
       OYL_INSTANCE_MAIL_DAILY_BUDGET: ${OYL_INSTANCE_MAIL_DAILY_BUDGET:-}
+      # The hosted AI allowance (#3513, ADR 0105 D-3.3 and D-6.4 as amended
+      # 2026-12-04): the owner's figures, fixed here because changing one is an
+      # owner ruling. The ceiling is the month's total, hosting plus model; an
+      # unset re-plan quota is zero (ADR 0105 Q5). The hosting bill and the
+      # provider's prices come from .env: until both prices are set, every job
+      # on the operator's key is refused.
+      OYL_INSTANCE_AI_SPEND_CEILING: '20'
+      OYL_INSTANCE_AI_FREE_WRITE_UPS: '3'
+      OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH: '30'
+      OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
+      OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
+      OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
     volumes:
       - data:/data
       # The instance's secrets, on THIS service only: not `backup` (so no

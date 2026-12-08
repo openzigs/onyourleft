@@ -67,6 +67,7 @@ describe('a rider’s own hosted key (#1199)', () => {
       },
       consent: null,
       offered: OFFERED,
+      allowance: null,
     };
     expect(set.body).toEqual(expected);
     expect(await world.call('GET', '/v1/analysis/hosted', { token })).toEqual({
@@ -132,10 +133,10 @@ describe('a rider’s own hosted key (#1199)', () => {
     await world.call('POST', '/v1/analysis/hosted/key', { token: a!.token, body: KEY_BODY });
     expect(await world.call('GET', '/v1/analysis/hosted', { token: b!.token })).toEqual({
       status: 200,
-      body: { key: null, consent: null, offered: OFFERED },
+      body: { key: null, consent: null, offered: OFFERED, allowance: null },
     });
     const cleared = await world.call('DELETE', '/v1/analysis/hosted/key', { token: b!.token });
-    expect(cleared.body).toEqual({ key: null, consent: null, offered: OFFERED });
+    expect(cleared.body).toEqual({ key: null, consent: null, offered: OFFERED, allowance: null });
     expect(
       ((await world.call('GET', '/v1/analysis/hosted', { token: a!.token })).body as HostedStatus)
         .key,
@@ -226,10 +227,11 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
         key: null,
         consent: { origin: 'https://models.example', recordedAt: 1_790_000_456 },
         offered: OFFERED,
+        allowance: null,
       },
     });
     const withdrawn = await world.call('DELETE', '/v1/analysis/hosted/consent', { token });
-    expect(withdrawn.body).toEqual({ key: null, consent: null, offered: OFFERED });
+    expect(withdrawn.body).toEqual({ key: null, consent: null, offered: OFFERED, allowance: null });
   });
 
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {

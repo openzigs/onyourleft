@@ -62,6 +62,11 @@
  * accept. Failing at start-up is the only place that is cheap.
  */
 
+import {
+  readAllowanceSettings,
+  type AllowanceSettings,
+  type RawAllowanceSettings,
+} from './analysis/allowance-settings.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
 import { configuredHostProblem, isAddressLiteral } from './history/address.ts';
@@ -123,7 +128,8 @@ export const DEFAULT_USERNAMES: UsernameMode = 'off';
 export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
 /** The raw values, as the environment gives them. */
-export interface RawConfig extends RawLegalSettings, RawTermsSettings, RawSecurityTxtSettings {
+export interface RawConfig
+  extends RawLegalSettings, RawTermsSettings, RawSecurityTxtSettings, RawAllowanceSettings {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
@@ -341,6 +347,12 @@ export interface Config {
    * route answers `404` from it on (#3882).
    */
   readonly securityTxt: SecurityTxtSettings | null;
+  /**
+   * The hosted instance's AI allowance (#3513, `analysis/allowance-settings.ts`):
+   * absent on an instance whose operator set no `OYL_INSTANCE_AI_SPEND_CEILING`,
+   * which meters nothing.
+   */
+  readonly allowance?: AllowanceSettings;
 }
 
 /**
@@ -550,6 +562,8 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
   const legal = readLegalSettings(raw, problems);
   const terms = readTermsSettings(raw, problems);
   const securityTxt = readSecurityTxtSettings(raw, problems, now);
+  // #3513: the hosted instance's AI allowance; unset, nothing is metered.
+  const allowance = readAllowanceSettings(raw, problems);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -588,6 +602,7 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       legal,
       terms,
       securityTxt,
+      ...(allowance === undefined ? {} : { allowance }),
     },
   };
 }

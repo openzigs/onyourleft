@@ -482,6 +482,30 @@ rider and the box. The DMARC aggregate reports (`rua`) carry no mail and no code
 addresses of the servers that sent as your names, so that reason does not reach them: send them to
 any mailbox you read.
 
+### 5.6 The hosted AI allowance
+
+Hosted AI on the operator's key is metered here (ADR 0105 D-6.4,
+[#3513](https://github.com/openzigs/onyourleft/issues/3513)). `compose.yaml` fixes the owner's figures:
+a ceiling of **$20 a month in total**, hosting plus model (`OYL_INSTANCE_AI_SPEND_CEILING`), **3 free
+write-ups** given once to a new account, and **30 write-ups a month** for a rider holding the paid
+entitlement, which nobody does while checkout is closed. Re-plans on the operator's key are off: their
+quota is unset, and on a metered instance unset is zero. Changing any of these is an owner ruling, not
+a configuration change.
+
+In `.env` you set three figures:
+
+- `OYL_INSTANCE_HOSTING_BILL`: the month's hosting bill in dollars (the box, backups and mail). Hosted
+  AI may spend what is left of the ceiling after it.
+- `OYL_INSTANCE_AI_INPUT_PRICE` and `OYL_INSTANCE_AI_OUTPUT_PRICE`: your provider's prices in dollars a
+  million tokens. **Until both are set, every job on the operator's key is refused**, because its worst
+  case cannot be priced.
+
+A job is admitted only if its worst case fits: its token wall (40,000 for a write-up) with every
+token at the higher of the two prices. It is reserved against the month and the rider's quota in one
+transaction, and settled to what the job reported when it ends. The provider's prepaid balance stays
+the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
+with no rider in them.
+
 ## 6. Deploy a signed tag: `deploy.sh`
 
 `apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,
@@ -908,8 +932,10 @@ addresses. `check.sh --inside` fails if one is installed or running.
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
 listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
-stale, a mail send failure and a mail budget refusal. **Every rule alerts on no data**: a metric that stops
-arriving is an alert. The file has no contact point, receiver or notification policy; you set those in
+stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
+settled hosted AI and open reservations) at **50%, 80% and 100%** of the ceiling (section 5.6). **Every
+rule alerts on no data**: a metric that stops arriving is an alert, so a dead instance cannot hide
+spend. The file has no contact point, receiver or notification policy; you set those in
 the stack.
 
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source

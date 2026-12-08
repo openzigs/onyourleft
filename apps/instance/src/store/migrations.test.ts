@@ -159,6 +159,11 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   mail_send_budget: `INSERT INTO mail_send_budget VALUES ('2026-12-05', 3)`,
   // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
+  // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
+  hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
+  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
+  hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month VALUES ('a', '2026-12', 2, 0)`,
+  hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
   // The columns named, so migration 0057's `address` is NULL (#3918).

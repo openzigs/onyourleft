@@ -87,6 +87,10 @@ export const ERROR_STATUS = {
   job_running: 409,
   picture_source_unavailable: 409,
   hosted_unavailable: 409,
+  // #3513 (ADR 0105 D-6.4): a job on the project's key refused before it is
+  // queued and before any key is read — the rider's quota, or the month's ceiling.
+  hosted_quota_used: 409,
+  hosted_ceiling_reached: 409,
   local_unavailable: 409,
   tactics_consent_required: 409,
   tactics_busy: 409,
@@ -204,6 +208,10 @@ const MESSAGES: Record<ErrorCode, string> = {
     'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.',
   local_unavailable:
     'This instance’s own model is not offered to you now: its operator has turned it off, or has not let riders other than themselves use it. Nothing was queued.',
+  hosted_quota_used:
+    'You have used the hosted write-ups or re-plans this instance gives you on its own key for now: a new account’s free write-ups are given once, and a monthly allowance starts again next month. Nothing was read or sent. A key of your own still works.',
+  hosted_ceiling_reached:
+    'This instance’s hosted model has reached its spending limit for this month. Nothing was read or sent. It is offered again next month, and a key of your own still works.',
   tactics_consent_required:
     'You have not agreed to this instance’s own model choosing your bots’ tactics, or the model’s address has changed since you did. Nothing was sent to a model; your bots ride their usual tactics.',
   tactics_busy:

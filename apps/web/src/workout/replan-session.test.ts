@@ -918,6 +918,8 @@ describe('every failure is the plan already on the device', () => {
     'unauthenticated',
     'local_unavailable',
     'hosted_unavailable',
+    'hosted_quota_used',
+    'hosted_ceiling_reached',
   ])('asks nothing more for this workout once the instance refuses with %s', async (code) => {
     const r = rig();
     r.scripted.startAnswer = { status: 429, body: { error: { code } } };
@@ -931,6 +933,8 @@ describe('every failure is the plan already on the device', () => {
   it('ends the asking for exactly the refusals the instance’s start names as permanent', () => {
     expect([...PERMANENT_REFUSALS].sort()).toEqual([
       'analysis_off',
+      'hosted_ceiling_reached',
+      'hosted_quota_used',
       'hosted_unavailable',
       'local_unavailable',
       'rate_limited',

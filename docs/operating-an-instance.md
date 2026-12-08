@@ -651,6 +651,23 @@ is that athlete's own). Erasing your account (`DELETE /v1/account`) erases the k
 account export says only `"hostedModelKey": "a hosted model key is held"`; another rider's says
 `null` unless they stored one of their own.
 
+**Metering the operator's key** (#3513, ADR 0105 D-6.4). Leave this off on your own instance: it is
+for the project's hosted instance, whose operator's key the project pays for. Setting
+`OYL_INSTANCE_AI_SPEND_CEILING` turns it on (`.env.example` lists the seven settings). A hosted job on
+the operator's key — never a rider's own key, never a local model — is then admitted only if its
+worst case fits: its token wall (40,000 for a write-up, 16,000 for a re-plan) with every token at the
+higher of `OYL_INSTANCE_AI_INPUT_PRICE` and `OYL_INSTANCE_AI_OUTPUT_PRICE`. In one transaction it is
+reserved against what is left of the month's ceiling after `OYL_INSTANCE_HOSTING_BILL` and counted in
+the rider's quota: a new account's free write-ups (given once), a paying rider's write-ups a month,
+or the month's re-plans. A job that would pass either is refused `hosted_quota_used` or
+`hosted_ceiling_reached` before it is queued and before any key is read. When the job ends, its
+reservation settles to the tokens it reported, and the rest is released; a job that sent nothing
+gives everything back, and one whose spend cannot be known (a re-plan, or one a restart interrupted)
+keeps its whole worst case. **With the ceiling set, an unset quota is zero.** The reservations and
+counters are in the database (migration 0059), so a restart keeps them. `GET /v1/analysis/hosted`
+tells each rider what they have left (`allowance`), and `/metrics` carries the month's figures as
+`oyl_hosted_ai_*`, with no rider in them.
+
 **The secret.** The key is encrypted at rest with AES-256-GCM under `OYL_INSTANCE_SECRET_KEY`, 32
 bytes of base64. On the home deployment the instance makes it on its first start
 ([The instance's secrets](#the-instances-secrets)). Making it yourself is **optional, for an

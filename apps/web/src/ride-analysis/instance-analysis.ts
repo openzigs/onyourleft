@@ -201,6 +201,11 @@ export const INSTANCE_FAILURE_TEXT = {
     'You have asked your instance for many write-ups in the last hour, so it is not taking another yet. Nothing was kept; try again later.',
   validation_failed:
     'Your instance could not read this ride as this app sent it, so nothing was kept. Updating the app or the instance may help.',
+  // #3513: a write-up on the instance's own key, refused before it was queued.
+  hosted_quota_used:
+    'You have used the write-ups your instance gives you on its own key for now, so nothing was sent and nothing was kept. A key of your own still works.',
+  hosted_ceiling_reached:
+    'Your instance has reached its spending limit for write-ups this month, so nothing was sent and nothing was kept. It offers them again next month, and a key of your own still works.',
   // How a job ended (#1095, #1096, #1098).
   'out-of-steps':
     'The model took more steps than your instance allows, so the write-up was stopped and nothing was kept.',

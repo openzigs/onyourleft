@@ -20,6 +20,7 @@ import {
   type SecretKey,
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
+import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
 import type { SourceOptions, SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
@@ -400,6 +401,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let analysisModel: ModelConnection | undefined;
   let analysisJobs: AnalysisJobs | undefined;
   let hostedSettings: HostedSettings | undefined;
+  /** #3513: the hosted instance's AI allowance, once the store is open. */
+  let hostedAllowance: HostedAllowance | undefined;
   let tactics: Tactics | undefined;
   let sidePose: SidePose | undefined;
   let routing: InstanceRouting | undefined;
@@ -604,6 +607,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               },
               mailCounters,
               server.origin === null ? undefined : sealedVersions.numbers(),
+              await hostedAllowance?.numbers(),
             );
           },
         }
@@ -1068,7 +1072,26 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
       };
-      hostedSettings = createHostedSettings({ store, secret: () => secretKey, now, sources });
+      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
+      // one key, while no key of the rider's own is held — is admitted
+      // against the rider's quota and the month's ceiling before it is
+      // queued. Unset on a self-hosted instance: nothing is metered.
+      const allowance = createHostedAllowance({
+        settings: options.config.allowance,
+        store,
+        onProjectKey: async (athleteId) =>
+          (await reading.getAthleteHostedKey(athleteId)) === undefined &&
+          (await reading.getHostedModelKey())?.athleteId === athleteId,
+        now,
+      });
+      hostedAllowance = allowance;
+      hostedSettings = createHostedSettings({
+        store,
+        secret: () => secretKey,
+        now,
+        sources,
+        allowance,
+      });
       // #2709 (ADR 0071): model-chosen lap-race bot tactics, on the LOCAL model
       // only, as the settings offer it to this athlete now (the switch for
       // other riders included, D-5.5), under their own consent naming its
@@ -1156,6 +1179,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         heartbeatMs: server.analysisHeartbeatMs,
         // #2709: write-ups wait while a model race holds the slot; re-plans do not.
         hold,
+        allowance,
       });
       analysisJobs = jobs;
       jobsRecovered = jobs.recover().then(

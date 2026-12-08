@@ -451,6 +451,25 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   reserveMailSend: {
     notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
   },
+  reserveHostedAi: {
+    notAScopedRead:
+      'a write; scoping is sql-store.hosted-ai.test.ts’s, with three athletes (#3513)',
+  },
+  settleHostedAi: {
+    notAScopedRead:
+      'a write filtered on the athlete AND the job; sql-store.hosted-ai.test.ts settles as the wrong athlete and finds nothing (#3513)',
+  },
+  settleOpenHostedAi: {
+    notAScopedRead:
+      'a write, instance-wide at start: every reservation a stopped instance left open (#3513)',
+  },
+  hostedAiMonth: {
+    notAScopedRead: 'instance-wide: the month’s spend, two numbers, no athlete (#3513)',
+  },
+  hostedAiUsage: {
+    notAScopedRead:
+      'one athlete’s counters; read as each of three athletes in sql-store.hosted-ai.test.ts, which the world seeded here holds none of (#3513)',
+  },
   mailSendsOn: {
     notAScopedRead: 'instance-wide: the day’s count of mail sends (#3781), a number, no athlete',
   },

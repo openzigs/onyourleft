@@ -74,6 +74,14 @@ const http = readConfig({
   // #3733: security.txt, its Canonical on the origin `readServerConfig` owns.
   securityContact: process.env.OYL_INSTANCE_SECURITY_CONTACT,
   securityExpires: process.env.OYL_INSTANCE_SECURITY_EXPIRES,
+  // #3513: the hosted instance's AI allowance. Unset on a self-hosted instance.
+  aiSpendCeiling: process.env.OYL_INSTANCE_AI_SPEND_CEILING,
+  hostingBill: process.env.OYL_INSTANCE_HOSTING_BILL,
+  aiInputPrice: process.env.OYL_INSTANCE_AI_INPUT_PRICE,
+  aiOutputPrice: process.env.OYL_INSTANCE_AI_OUTPUT_PRICE,
+  aiFreeWriteUps: process.env.OYL_INSTANCE_AI_FREE_WRITE_UPS,
+  aiWriteUpsPerMonth: process.env.OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH,
+  aiReplansPerMonth: process.env.OYL_INSTANCE_AI_REPLANS_PER_MONTH,
   origin: process.env.OYL_INSTANCE_ORIGIN,
 });
 // #2781 (ADR 0080 D-4): the secrets from the environment, else from their
@@ -179,6 +187,14 @@ if (http.config.pictures.kind === 'off' && http.config.pictures.code !== 'not-se
 // riders' planners draw straight lines.
 if (http.config.routing.kind === 'off' && http.config.routing.code !== 'not-set') {
   process.stderr.write(`instance: routing is off: ${http.config.routing.reason}\n`);
+}
+
+// #3513: metered, with no price to reserve a job's worst case at — every job
+// on the operator's key is refused `hosted_unavailable` until both are set.
+if (http.config.allowance !== undefined && http.config.allowance.price === undefined) {
+  process.stderr.write(
+    'instance: hosted AI is metered and OYL_INSTANCE_AI_INPUT_PRICE and OYL_INSTANCE_AI_OUTPUT_PRICE are not set: every job on the operator’s key is refused until they are.\n',
+  );
 }
 
 const notices = readFileSync(new URL('../third-party.txt', import.meta.url), 'utf8');

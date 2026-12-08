@@ -19,7 +19,8 @@
 # To import it: replace ${OYL_GRAFANA_PROMETHEUS_UID} with the UID of the
 # stack's Prometheus data source (its settings page shows it), then
 # Alerting > Alert rules > Import in the stack. docs/self-hosting/vps.md says
-# more. The AI spend alarm joins these once #3513's series exists.
+# more. The AI spend alarms (#3513) read oyl_hosted_ai_*, which the instance
+# writes only where its operator set a spend ceiling.
 {
   "apiVersion": 1,
   "groups": [
@@ -404,6 +405,108 @@
             "summary": "The day's send budget was spent and a mail was refused in the last 15 minutes."
           },
           "labels": { "area": "outage" }
+        },
+        {
+          "uid": "oyl-ai-spend-over-50",
+          "title": "Half the month's spend ceiling is committed",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "(max(oyl_hosted_ai_hosting_bill_dollars) + max(oyl_hosted_ai_spent_dollars) + max(oyl_hosted_ai_reserved_dollars)) / max(oyl_hosted_ai_spend_ceiling_dollars)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0.5] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The hosting bill, settled hosted AI and open reservations are over 50% of the month's ceiling. No series at all means the instance stopped writing them."
+          },
+          "labels": { "area": "spend" }
+        },
+        {
+          "uid": "oyl-ai-spend-over-80",
+          "title": "80% of the month's spend ceiling is committed",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "(max(oyl_hosted_ai_hosting_bill_dollars) + max(oyl_hosted_ai_spent_dollars) + max(oyl_hosted_ai_reserved_dollars)) / max(oyl_hosted_ai_spend_ceiling_dollars)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0.8] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The hosting bill, settled hosted AI and open reservations are over 80% of the month's ceiling."
+          },
+          "labels": { "area": "spend" }
+        },
+        {
+          "uid": "oyl-ai-ceiling-reached",
+          "title": "The month's spend ceiling is reached",
+          "condition": "B",
+          "data": [
+            {
+              "refId": "A",
+              "relativeTimeRange": { "from": 600, "to": 0 },
+              "datasourceUid": "${OYL_GRAFANA_PROMETHEUS_UID}",
+              "model": {
+                "refId": "A",
+                "expr": "max(oyl_hosted_ai_ceiling_reached)",
+                "instant": true
+              }
+            },
+            {
+              "refId": "B",
+              "datasourceUid": "__expr__",
+              "model": {
+                "refId": "B",
+                "type": "threshold",
+                "expression": "A",
+                "conditions": [{ "evaluator": { "type": "gt", "params": [0] } }]
+              }
+            }
+          ],
+          "noDataState": "Alerting",
+          "execErrState": "Alerting",
+          "for": "0s",
+          "annotations": {
+            "summary": "The month has no room for another write-up on the project's key: every such job is refused until the month ends."
+          },
+          "labels": { "area": "spend" }
         }
       ]
     }

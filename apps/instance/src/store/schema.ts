@@ -956,6 +956,47 @@ export interface MailSendBudgetTable {
   readonly sent: number;
 }
 
+/** Which of a rider's counters a hosted-AI reservation was counted in (#3513, migration 0059). */
+export type HostedAiCounter = 'free-write-ups' | 'write-ups' | 're-plans';
+
+/**
+ * The hosted instance's AI spend a UTC month (#3513, migration 0059), in
+ * micro-dollars: what admitted jobs hold reserved, and what settled ones spent.
+ * No rider is in it.
+ */
+export interface HostedAiMonthTable {
+  /** `2026-12`. */
+  readonly month: string;
+  readonly reserved: number;
+  readonly spent: number;
+}
+
+/** One job admitted on the project's key and not yet settled (#3513, migration 0059). */
+export interface HostedAiReservationTable {
+  readonly job_id: string;
+  readonly athlete_id: string;
+  readonly month: string;
+  readonly counter: HostedAiCounter;
+  /** Micro-dollars: the job's worst case at the configured price. */
+  readonly reserved: number;
+  /** Unix milliseconds. */
+  readonly created_at: number;
+}
+
+/** A rider's write-ups and re-plans on the project's key, a UTC month (#3513, migration 0059). */
+export interface HostedAiRiderMonthTable {
+  readonly athlete_id: string;
+  readonly month: string;
+  readonly write_ups: number;
+  readonly re_plans: number;
+}
+
+/** How many of a new account's free write-ups a rider has used (#3513, migration 0059). */
+export interface HostedAiFreeWriteUpsTable {
+  readonly athlete_id: string;
+  readonly used: number;
+}
+
 /**
  * A notice of recovery the day's mail budget refused (#3743, migration 0053):
  * one row an athlete and an address, deleted once it has been sent.
@@ -1147,6 +1188,10 @@ export interface InstanceDatabase {
   readonly setup_session: SetupSessionTable;
   readonly instance_setting: InstanceSettingTable;
   readonly mail_send_budget: MailSendBudgetTable;
+  readonly hosted_ai_month: HostedAiMonthTable;
+  readonly hosted_ai_reservation: HostedAiReservationTable;
+  readonly hosted_ai_rider_month: HostedAiRiderMonthTable;
+  readonly hosted_ai_free_write_ups: HostedAiFreeWriteUpsTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly athlete_username: AthleteUsernameTable;
   readonly billing_token: BillingTokenTable;

@@ -203,6 +203,40 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
     // The host's numbers going stale is an alert of its own.
     expect(ruleFor('oyl_host_metrics_written_seconds').rule).toBeDefined();
   });
+
+  it('alerts on the month’s committed spend at 50% and 80% of the ceiling, and when the ceiling refuses (#3513)', () => {
+    const thresholdOf = (rule: Rule) =>
+      rule.data.find((query) => query.refId === rule.condition)?.model.conditions?.[0]?.evaluator;
+    // The share: the hosting bill, settled spend and open reservations, over the ceiling.
+    const share = ALL_RULES.filter((rule) => {
+      const read = ruleMetrics(rule);
+      return [
+        'oyl_hosted_ai_hosting_bill_dollars',
+        'oyl_hosted_ai_spent_dollars',
+        'oyl_hosted_ai_reserved_dollars',
+        'oyl_hosted_ai_spend_ceiling_dollars',
+      ].every((metric) => read.includes(metric));
+    });
+    expect(
+      share
+        .map((rule) => thresholdOf(rule))
+        .sort((a, b) => (a?.params[0] ?? 0) - (b?.params[0] ?? 0)),
+    ).toEqual([
+      { type: 'gt', params: [0.5] },
+      { type: 'gt', params: [0.8] },
+    ]);
+    for (const rule of share) {
+      expect(rule.data[0]?.model.expr, rule.uid).toMatch(
+        /\)\s*\/\s*max\(oyl_hosted_ai_spend_ceiling_dollars\)$/,
+      );
+    }
+    // At 100%: the instance's own word that the ceiling refuses now.
+    expect(ruleFor('oyl_hosted_ai_ceiling_reached').threshold).toEqual({ type: 'gt', params: [0] });
+    // And a metric that stops arriving alerts, as every rule does: a dead instance cannot hide spend.
+    for (const rule of [...share, ruleFor('oyl_hosted_ai_ceiling_reached').rule]) {
+      expect(rule?.noDataState).toBe('Alerting');
+    }
+  });
 });
 
 describe('deploy/vps/alloy/config.alloy — what leaves the box (#3732)', () => {

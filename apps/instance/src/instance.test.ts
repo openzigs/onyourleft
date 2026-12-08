@@ -692,6 +692,60 @@ describe('the SMTP mailer, wired — #3734', () => {
     expect(refused.status).toBe(404);
     expect(await scrape(plain.url)).not.toContain('oyl_mail_');
   });
+
+  it('writes the month’s hosted-AI spend where a ceiling is set, and none where it is not — #3513', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    // A settled job and an open reservation this month, written before the instance starts: a restart reads them.
+    const now = Date.now();
+    const month = new Date(now).toISOString().slice(0, 7);
+    const athleteId = 'athlete-spend';
+    const store = openServingStore(path);
+    await store.registerAthlete(registrationFixture(athleteId));
+    const reservation = {
+      athleteId,
+      month,
+      counter: 'free-write-ups' as const,
+      limit: 3,
+      amount: 160_000,
+      budget: 14_650_000,
+      at: now,
+    };
+    await store.reserveHostedAi({ ...reservation, jobId: 'settled' });
+    await store.settleHostedAi(athleteId, 'settled', { spent: 250_000 });
+    await store.reserveHostedAi({ ...reservation, jobId: 'open' });
+    await store.close();
+    const allowance = {
+      ceiling: 20_000_000,
+      hostingBill: 5_350_000,
+      price: { input: 1_000_000, output: 4_000_000 },
+      freeWriteUps: 3,
+      writeUpsPerMonth: 30,
+      replansPerMonth: 0,
+    };
+    await start(path, { metrics: true, metricsToken: token }, { config: { allowance } });
+    const lines = (await scrape(running!.url)).split('\n');
+    for (const expected of [
+      'oyl_hosted_ai_spend_ceiling_dollars 20',
+      'oyl_hosted_ai_hosting_bill_dollars 5.35',
+      // The open reservation's job did not survive the restart, so the start
+      // settled it at its whole worst case: $0.25 + $0.16.
+      'oyl_hosted_ai_spent_dollars 0.41',
+      'oyl_hosted_ai_reserved_dollars 0',
+      'oyl_hosted_ai_ceiling_reached 0',
+    ]) {
+      expect(lines).toContain(expected);
+    }
+    // No rider in them: not the athlete, and no label at all.
+    expect(lines.filter((line) => line.startsWith('oyl_hosted_ai_')).join('\n')).not.toMatch(
+      /[{}]|athlete/,
+    );
+    await running?.stop();
+    running = undefined;
+
+    await start(path, { metrics: true, metricsToken: token });
+    expect(await scrape(running!.url)).not.toContain('oyl_hosted_ai_');
+  });
 });
 
 describe('an instance’s ceilings on rooms, on the running instance — #3749', () => {
@@ -2365,6 +2419,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly athleteId?: string;
     /** The service the start names (#1796): the key's own origin unless said. */
     readonly endpoint?: string;
+    /** The hosted allowance the instance meters with (#3513): none unless said. */
+    readonly allowance?: Config['allowance'];
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2432,8 +2488,24 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       const { instance } = await start(
         path,
         { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
-        { hosted: { hostedFetch } },
+        {
+          hosted: { hostedFetch },
+          ...(options.allowance === undefined ? {} : { config: { allowance: options.allowance } }),
+        },
       );
+      /** What the store holds of this month's hosted spend and the athlete's counters (#3513). */
+      const metered = async () => {
+        const read = openServingStore(path);
+        try {
+          const month = new Date().toISOString().slice(0, 7);
+          return {
+            month: await read.hostedAiMonth(month),
+            usage: await read.hostedAiUsage(athleteId, month),
+          };
+        } finally {
+          await read.close();
+        }
+      };
       await instance.jobsRecovered;
       expect((await instance.hostedModelKey()).kind).toBe(options.key === 'own' ? 'none' : 'held');
       const jobs = instance.analysisJobs();
@@ -2445,10 +2517,11 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         endpoint: options.endpoint ?? HOSTED.origin,
       });
       if (!started.ok) {
-        if (options.endpoint === undefined)
+        if (options.endpoint === undefined && options.allowance === undefined)
           throw new Error(`not started: ${JSON.stringify(started)}`);
         return {
           refused: started,
+          metered: await metered(),
           events: [],
           bodies: [...bodies],
           requests: [...model.requests],
@@ -2465,6 +2538,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       const tested = await instance.hostedSettings()?.testQuestion(caller);
       return {
         refused: undefined,
+        metered: await metered(),
         events,
         ...sent,
         tested,
@@ -2524,6 +2598,54 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     });
     expect(outcome.bodies).toStrictEqual([]);
     expect(outcome.requests).toStrictEqual([]);
+  });
+
+  /** The beta's figures (#3513): $20 less a $5.35 bill, at $1 and $4 a million tokens. */
+  const ALLOWANCE = {
+    ceiling: 20_000_000,
+    hostingBill: 5_350_000,
+    price: { input: 1_000_000, output: 4_000_000 },
+    freeWriteUps: 3,
+    writeUpsPerMonth: 30,
+    replansPerMonth: 0,
+  };
+
+  it('meters the operator’s job on the operator’s key: one free write-up, settled to what it spent (#3513)', async () => {
+    const { events, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: ALLOWANCE,
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(requests).toHaveLength(2);
+    expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+    // Settled: nothing left reserved, and what it spent is less than its $0.16 worst case.
+    expect(metered.month.reserved).toBe(0);
+    expect(metered.month.spent).toBeGreaterThan(0);
+    expect(metered.month.spent).toBeLessThan(160_000);
+  });
+
+  it('refuses the operator’s job once the free write-ups are used, before the key is read, and sends nothing (#3513)', async () => {
+    const outcome = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
+    expect(outcome.bodies).toStrictEqual([]);
+    expect(outcome.requests).toStrictEqual([]);
+  });
+
+  it('never meters a rider’s job on the key THEY stored (#3513)', async () => {
+    const { events, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'own',
+      athleteId: RIDER,
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
   });
 
   it('runs a rider’s job on the key THEY stored, with their own consent, masked (#1199)', async () => {
