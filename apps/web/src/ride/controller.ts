@@ -437,7 +437,8 @@ export interface RideTestSnapshot {
    * while the effort has not ended early.
    *
    * ⚠️ **The one sentence about the trainer in a test's cool-down — #3832.**
-   * Set only once the trainer has CONFIRMED the release (@see testOf), and
+   * Set only once the trainer has CONFIRMED the release — its flat road
+   * (#3619) or its floor (#441), @see testOf — and
    * then `TrainerPanel` says it in its target sentence's place, and nothing
    * else on the screen says what the trainer holds. Until then the trainer
    * card's own sentence stands ("Holding 270 W.", "Asked for 50 W — …"),
@@ -4359,19 +4360,28 @@ export function createRideController(options: RideControllerOptions): RideContro
     // is a free ride (the ramp's). The 20-minute test's is an ERG ramp: the
     // trainer holds a target, so saying it has eased off is false.
     const releases = test.template.coolDown[0]?.kind === 'free-ride';
-    // #3832: and only once the trainer has confirmed it. The release is the
-    // free ride's ease to the machine's floor (`session.ts` §`ease`), so it is
-    // confirmed when nothing is on the wire, the cool-down is asking for a
-    // release, and the control client vouches that the trainer holds the
-    // floor now. Before that the trainer card's own sentence is the one said.
+    // #3832: and only once the trainer has confirmed it. Since #3619 the
+    // free ride is ridden one of two ways (`session.ts` §"A free ride on a
+    // flat road"), and either is the trainer easing off:
+    // - the flat road, where the machine takes one: confirmed once the
+    //   session says it landed (`flatRoad`). The session clears it on any
+    //   later write and on any loss of control (`linkLost`, from
+    //   `onControlLost` and `holdWorkoutForReconnect`), so it is never said
+    //   of a trainer this app no longer controls;
+    // - the ease to the machine's floor (`session.ts` §`ease`), where it does
+    //   not or refused the flat road: confirmed when nothing is on the wire,
+    //   the cool-down is asking for a release, and the control client vouches
+    //   that the trainer holds the floor now.
+    // Before that the trainer card's own sentence is the one said.
     const floor = current.trainer.current?.powerRange.minimum;
-    const released =
+    const atFloor =
       !state.writing &&
       state.player.intent.kind === 'release' &&
       floor !== undefined &&
       state.holding !== undefined &&
       state.holding <= floor &&
       vouchedHolding(state.holding) !== undefined;
+    const released = state.flatRoad || atFloor;
     const over =
       (endedBy === 'stalled' || endedBy === 'done') && releases && released
         ? TEST_OVER_REASON
