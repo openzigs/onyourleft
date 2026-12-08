@@ -12,8 +12,9 @@
  *   requests can each add a row. With it the prune reads only the rows past
  *   the cut-off.
  *
- * One statement, run inside the migrator's transaction once #3942 has merged. `down` drops
- * the index and nothing else: no row changes either way.
+ * One statement, run inside the migrator's transaction once #3942's fix
+ * (#3952) has merged, and in Kysely's own statements until then. `down`
+ * drops the index and nothing else: no row changes either way.
  */
 
 import type { Kysely } from 'kysely';
