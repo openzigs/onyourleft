@@ -24,6 +24,7 @@ import {
   KNOWN_USAGE_KEYS,
   PROTECTED_RESOURCES,
   usageDescriptionFaults,
+  typeScriptCode,
   usedResources,
   type SourceKind,
 } from './usage-descriptions';
@@ -68,9 +69,32 @@ const NATIVE_FILES = [
   join(CAPACITOR_IOS, 'CapacitorCordova', 'CapacitorCordova'),
 ].flatMap((directory) => walk(directory, NATIVE));
 /**
- * The `packages/*` sources the client bundles: each `@onyourleft/<name>` in
- * `apps/web`'s `dependencies` that is a package of this repository.
+ * Each workspace package's directory, by its `name`: the globs
+ * `pnpm-workspace.yaml` lists under `packages:`, each a `<dir>/*`.
  */
+function workspacePackages(): Map<string, string> {
+  const yaml = readFileSync(join(ROOT, 'pnpm-workspace.yaml'), 'utf8');
+  const list = /^packages:\n((?:\s+-\s+.+\n)+)/m.exec(yaml)?.[1] ?? '';
+  const globs = [...list.matchAll(/-\s+'?([^'\n]+?)\/\*'?\s*$/gm)].map((match) => match[1] ?? '');
+  if (globs.length === 0) throw new Error('pnpm-workspace.yaml lists no packages/* glob');
+  const packages = new Map<string, string>();
+  for (const glob of globs) {
+    for (const entry of readdirSync(join(ROOT, glob), { withFileTypes: true })) {
+      const manifest = join(ROOT, glob, entry.name, 'package.json');
+      if (!entry.isDirectory() || !existsSync(manifest)) continue;
+      const { name } = JSON.parse(readFileSync(manifest, 'utf8')) as { name: string };
+      packages.set(name, join(ROOT, glob, entry.name));
+    }
+  }
+  return packages;
+}
+
+/**
+ * The workspace sources the client bundles: the `src` of each `@onyourleft/*`
+ * in `apps/web`'s `dependencies`, found where the workspace puts it. One that
+ * resolves to nothing throws: a filter that dropped it would hide a use.
+ */
+const WORKSPACE = workspacePackages();
 const PACKAGE_SRCS = Object.keys(
   (
     JSON.parse(readFileSync(join(ROOT, 'apps', 'web', 'package.json'), 'utf8')) as {
@@ -78,16 +102,30 @@ const PACKAGE_SRCS = Object.keys(
     }
   ).dependencies,
 )
-  .flatMap((name) => /^@onyourleft\/(.+)$/.exec(name)?.[1] ?? [])
-  .map((name) => join(ROOT, 'packages', name, 'src'))
-  .filter((directory) => existsSync(directory));
-const WEB_FILES = [WEB_SRC, ...PACKAGE_SRCS].flatMap((directory) => walk(directory, WEB));
+  .filter((name) => name.startsWith('@onyourleft/'))
+  .map((name) => {
+    const directory = WORKSPACE.get(name);
+    const src = directory === undefined ? undefined : join(directory, 'src');
+    if (src === undefined || !existsSync(src)) {
+      throw new Error(`${name}, a dependency of apps/web, resolves to no workspace src`);
+    }
+    return src;
+  });
+/**
+ * `apps/mobile/src/ios` is this check and its siblings: Node-side tests of the
+ * Xcode project that no `exports` entry of `@onyourleft/mobile` reaches, and
+ * whose pattern tables would read as uses.
+ */
+const NODE_ONLY = join(ROOT, 'apps', 'mobile', 'src', 'ios');
+const WEB_FILES = [WEB_SRC, ...PACKAGE_SRCS]
+  .flatMap((directory) => walk(directory, WEB))
+  .filter((file) => dirname(file) !== NODE_ONLY);
 
 /** `resource → the first place found`, over `files` of one kind. */
 function scan(files: readonly string[], kind: SourceKind): Map<string, string> {
   const found = new Map<string, string>();
   for (const file of files) {
-    for (const use of usedResources(readFileSync(file, 'utf8'), kind)) {
+    for (const use of usedResources(readFileSync(file, 'utf8'), kind, file)) {
       if (!found.has(use.resource)) {
         found.set(use.resource, `${relative(ROOT, file)}:${String(use.line)}`);
       }
@@ -119,6 +157,23 @@ describe('Info.plist usage descriptions — what the app reaches', () => {
     // The packages the client bundles run in the WebView too.
     expect(web.some((file) => file.startsWith('packages/sensors/src/'))).toBe(true);
     expect(web.some((file) => file.startsWith('packages/store/src/'))).toBe(true);
+    // `@onyourleft/mobile` is an app, not a package: found where the workspace puts it.
+    expect(web).toContain('apps/mobile/src/camera/camera.ts');
+  });
+
+  it('resolves every workspace dependency of the client to its real directory', () => {
+    expect(WORKSPACE.get('@onyourleft/mobile')).toBe(join(ROOT, 'apps', 'mobile'));
+    expect(WORKSPACE.get('@onyourleft/sensors')).toBe(join(ROOT, 'packages', 'sensors'));
+    expect(PACKAGE_SRCS).toContain(join(ROOT, 'apps', 'mobile', 'src'));
+  });
+
+  it('sees the code of a real file a Swift comment stripper blanked', () => {
+    // `application/*+xml` in a JSDoc at :191 hid the rest of this file from
+    // the Swift lexer, `safeFileStem` near its end included.
+    const path = join(WEB_SRC, 'transfer', 'export-activity.ts');
+    const source = readFileSync(path, 'utf8');
+    expect(source).toContain('application/*+xml');
+    expect(typeScriptCode(source, path)).toContain('export function safeFileStem(');
   });
 
   it('finds what the app uses on 2026-12-08: Bluetooth natively, the camera through WebKit', () => {
@@ -181,6 +236,25 @@ describe('usedResources', () => {
       'location',
     );
     expect(usedResources('new webkitSpeechRecognition()', 'web')[0]?.resource).toBe('speech');
+  });
+
+  // Each probe hid a later use from the Swift comment stripper (#3989).
+  it.each([
+    ["export const ACCEPT = 'image/*';"],
+    ['/** Reads any image/* file. */'],
+    ['/** Saves as application/*+xml. */'],
+    ['const re = /a\\/*/;'],
+    ['const t = `a/* ${1}`;'],
+  ])('finds a use after %s', (before) => {
+    const source = `${before}\nexport function where(): void {\n  navigator.geolocation.watchPosition(() => undefined);\n}\n/** A later comment. */\n`;
+    expect(usedResources(source, 'web')).toEqual([{ resource: 'location', line: 3 }]);
+  });
+
+  it('keeps each line where it was, and reads no use in a comment', () => {
+    const source =
+      '/* navigator.geolocation\n * .watchPosition */\n// getUserMedia(\nconst s = "// not a comment";\nnavigator.geolocation.getCurrentPosition(f);\n';
+    expect(usedResources(source, 'web')).toEqual([{ resource: 'location', line: 5 }]);
+    expect(typeScriptCode(source).split('\n')[3]).toBe('const s = "// not a comment";');
   });
 });
 

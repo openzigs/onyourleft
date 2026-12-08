@@ -78,6 +78,16 @@ const MEDIA_EXTENSIONS = new Set([
   '.m4a',
   '.wav',
   '.aac',
+  // iOS gives each a UTI that conforms to public.image, public.movie or
+  // public.audio, so WebKit offers the media menu for it too.
+  '.svg',
+  '.avif',
+  '.3gp',
+  '.mpg',
+  '.mpeg',
+  '.mkv',
+  '.ogg',
+  '.flac',
 ]);
 
 /**
@@ -337,21 +347,42 @@ function scan(text: string, where: string): { inputs: number; faults: string[] }
       ) {
         found.push(`${where}: makes an input with ${callee}(), which this check cannot read`);
       }
+      // HTML attribute names are case-insensitive: `setAttribute('TYPE', …)` too.
       if (
         callee === 'setAttribute' &&
         first !== undefined &&
         second !== undefined &&
-        stringOf(first) === 'type' &&
+        stringOf(first)?.toLowerCase() === 'type' &&
         stringOf(second)?.toLowerCase() === 'file'
       ) {
         found.push(`${where}: makes a file input outside JSX, which this check cannot read`);
       }
+      // `Object.assign(element, { type: 'file' })`.
+      if (
+        callee === 'assign' &&
+        node.arguments.slice(1).some((source) => {
+          const at = unwrap(source);
+          return (
+            ts.isObjectLiteralExpression(at) &&
+            at.properties.some(
+              (property) =>
+                ts.isPropertyAssignment(property) &&
+                property.name.getText(file).replace(/^['"`]|['"`]$/g, '') === 'type' &&
+                stringOf(property.initializer)?.toLowerCase() === 'file',
+            )
+          );
+        })
+      ) {
+        found.push(`${where}: makes a file input outside JSX, which this check cannot read`);
+      }
     }
+    // `element.type = 'file'` and `element['type'] = 'file'`.
     if (
       ts.isBinaryExpression(node) &&
       node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.isPropertyAccessExpression(node.left) &&
-      node.left.name.text === 'type' &&
+      ((ts.isPropertyAccessExpression(node.left) && node.left.name.text === 'type') ||
+        (ts.isElementAccessExpression(node.left) &&
+          stringOf(node.left.argumentExpression) === 'type')) &&
       stringOf(node.right)?.toLowerCase() === 'file'
     ) {
       found.push(`${where}: makes a file input outside JSX, which this check cannot read`);
@@ -398,6 +429,8 @@ describe('iosOffersCameraOrPhotos — WebKit’s rule', () => {
     // WebKit has no MIME type for these, so the set is empty: the menu.
     ['.fit,.gpx,.tcx', true],
     ['.json,.jpg', true],
+    ['.svg,application/json', true],
+    ['.avif,application/json', true],
     ['.json,application/json', false],
     ['.txt,.md,.markdown,text/plain,text/markdown', false],
     ['application/octet-stream', false],
@@ -472,14 +505,19 @@ describe('the scan, on fixtures', () => {
     ]);
   });
 
-  it.each([`element.type = 'file'`, `element.setAttribute('type', 'file')`])(
-    'refuses %s',
-    (code) => {
-      expect(of(`{ ${code}; }`).faults).toEqual([
-        'fixture.tsx: makes a file input outside JSX, which this check cannot read',
-      ]);
-    },
-  );
+  it.each([
+    `element.type = 'file'`,
+    `element.setAttribute('type', 'file')`,
+    `element['type'] = 'file'`,
+    `element.setAttribute('TYPE', 'file')`,
+    `element.setAttribute('Type', 'File')`,
+    `Object.assign(element, { type: 'file' })`,
+    `Object.assign(element, { 'type': 'file' })`,
+  ])('refuses %s', (code) => {
+    expect(of(`{ ${code}; }`).faults).toEqual([
+      'fixture.tsx: makes a file input outside JSX, which this check cannot read',
+    ]);
+  });
 
   it.each([
     ['<input type="file" accept={fileOnlyAccept(shellKind(platformCapacitor()))} />', '', 1],

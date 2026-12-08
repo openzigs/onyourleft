@@ -15,8 +15,9 @@
  *
  * {@link usedResources} is a text scan, deliberately wide, as `swift-network.ts`
  * and `privacy-manifest.ts` are: it names an API in code with the comments
- * removed and does not decide whether a use is reachable. It reads two kinds
- * of source:
+ * removed, by Swift's rules for Swift and TypeScript's own parser for the web
+ * client ({@link typeScriptCode}), and does not decide whether a use is
+ * reachable. It reads two kinds of source:
  *
  * - **native**: Swift and Objective-C — the app's own, each plugin
  *   `CapApp-SPM/Package.swift` names, and `@capacitor/ios`;
@@ -37,6 +38,8 @@
  * the same file as the `getUserMedia` call: `audio: true` built in another
  * module and passed in is not seen.
  */
+
+import ts from 'typescript';
 
 import { swiftCode } from './swift-network';
 
@@ -135,13 +138,69 @@ export interface ResourceUse {
 }
 
 /**
- * Each protected resource `source` reaches, by line, with comments removed.
- * A web file reaches the camera or the microphone only if it calls
- * `getUserMedia` (or records), so the `audio:` and `video:` reads are confined
- * to such a file.
+ * `source`, TypeScript or TSX, with every comment blanked and each line break
+ * kept, so a line number still points at the source.
+ *
+ * The literals are read from TypeScript's own syntax tree, not by a lexer of
+ * another language: the Swift one ({@link swiftCode}) nests block comments and
+ * knows no `'…'` string, so a `'image/*'` or a JSDoc naming
+ * `application/*+xml` would blank the code after it up to a later `*\/`
+ * (#3989). Outside a string, template, regular expression or JSX text, a `//`
+ * or a `/*` can only open a comment.
  */
-export function usedResources(source: string, kind: SourceKind): ResourceUse[] {
-  const code = swiftCode(source);
+export function typeScriptCode(source: string, fileName = 'source.tsx'): string {
+  const file = ts.createSourceFile(fileName, source, ts.ScriptTarget.Latest, false);
+  const literals = new Map<number, number>();
+  const visit = (node: ts.Node): void => {
+    if (
+      ts.isStringLiteralLike(node) ||
+      ts.isTemplateLiteralToken(node) ||
+      ts.isRegularExpressionLiteral(node) ||
+      ts.isJsxText(node)
+    ) {
+      literals.set(node.getStart(file), node.end);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  let out = '';
+  let at = 0;
+  const blank = (end: number): void => {
+    out += source.slice(at, end).replace(/[^\r\n]/g, ' ');
+    at = end;
+  };
+  while (at < source.length) {
+    const literalEnd = literals.get(at);
+    if (literalEnd !== undefined && literalEnd > at) {
+      out += source.slice(at, literalEnd);
+      at = literalEnd;
+    } else if (source.startsWith('//', at)) {
+      const end = source.indexOf('\n', at);
+      blank(end === -1 ? source.length : end);
+    } else if (source.startsWith('/*', at)) {
+      const end = source.indexOf('*/', at + 2);
+      blank(end === -1 ? source.length : end + 2);
+    } else {
+      out += source[at] ?? '';
+      at += 1;
+    }
+  }
+  return out;
+}
+
+/**
+ * Each protected resource `source` reaches, by line, with comments removed:
+ * Swift's for a native source, TypeScript's for a web one (`fileName` says
+ * whether it is TSX). A web file reaches the camera or the microphone only if
+ * it calls `getUserMedia` (or records), so the `audio:` and `video:` reads are
+ * confined to such a file.
+ */
+export function usedResources(
+  source: string,
+  kind: SourceKind,
+  fileName = 'source.tsx',
+): ResourceUse[] {
+  const code = kind === 'native' ? swiftCode(source) : typeScriptCode(source, fileName);
   const capturesMedia = kind === 'web' && /\bgetUserMedia\s*\(|\bgetDisplayMedia\b/.test(code);
   const uses: ResourceUse[] = [];
   code.split('\n').forEach((text, index) => {
