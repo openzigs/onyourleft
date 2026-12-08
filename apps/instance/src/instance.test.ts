@@ -2669,13 +2669,16 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     });
 
     it('runs a rider’s job on the operator’s key under their own consent, masked, and counts a free write-up', async () => {
-      const { events, bodies, requests, metered } = await hostedJob({
+      const { events, bodies, requests, metered, tested, testRequests } = await hostedJob({
         consent: true,
         masking: GUARD_BODY,
         athleteId: RIDER,
         allowance: ALLOWANCE,
         share: true,
       });
+      // The test question is never sent on the shared key: it would be the project's spend, unmetered.
+      expect(tested).toEqual({ result: 'not-ready', reasoned: false });
+      expect(testRequests).toStrictEqual([]);
       expect(events.at(-1)?.data).toEqual({
         status: 'succeeded',
         writeUp: 'A steady ride.',

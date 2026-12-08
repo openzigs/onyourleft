@@ -23,6 +23,7 @@ import {
   sealHostedKey,
 } from './hosted-key.ts';
 import { MARKER, MARKER_KEY, secretText } from './hosted-key-testing.ts';
+import { jobHostedKeyState } from './hosted-key.ts';
 
 async function secret(fill: number) {
   const read = readSecretKey(secretText(fill));
@@ -304,5 +305,34 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
     expect(hostedOriginOf('http://models.example')).toBeUndefined();
     expect(hostedOriginOf('models.example')).toBeUndefined();
     expect(hostedOriginOf('https://user:pass@models.example')).toBeUndefined();
+  });
+});
+
+describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
+  /** The operator's one key, held for `op`; no rider has a key of their own. With no secret, a key that WOULD be opened reads `no-secret`. */
+  const store = {
+    getAthleteHostedKey: () => Promise.resolve(undefined),
+    getHostedModelKey: () =>
+      Promise.resolve({
+        athleteId: 'op',
+        url: 'https://models.example/v1',
+        model: 'a-model',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 1,
+      }),
+  };
+
+  it('never reaches for the operator’s key on another rider’s behalf while Share mode is off', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', false)).toEqual({ kind: 'none' });
+    expect((await jobHostedKeyState(store, undefined, 'op', false)).kind).toBe('no-secret');
+  });
+
+  it('reaches for it for any rider with no key of their own while Share mode is on', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', true)).toEqual({
+      kind: 'no-secret',
+      url: 'https://models.example/v1',
+      model: 'a-model',
+    });
   });
 });
