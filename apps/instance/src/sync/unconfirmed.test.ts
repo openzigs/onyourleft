@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { ERASE_ACCOUNT_PURPOSE } from '@onyourleft/domain';
 
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from '../auth/health-data-consent.ts';
 import {
   startIdentityInstance,
   testDevice,
@@ -61,6 +62,7 @@ const HOSTED_FIELDS = (name: string) => ({
   recoveryEmail: `${name}@example.org`,
   confirmsAdult: true,
   consentsToHealthData: true,
+  healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
 });
 
 async function signUp(w: IdentityInstance, extra: Record<string, unknown> = {}): Promise<Rider> {
@@ -392,7 +394,10 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
     const owner = await testDevice();
     const w = await start({ moderators: { owner: owner.publicKey } });
     // A moderator's key registers without an address; this one gave the consent.
-    const signed = await w.signIn(owner, { consentsToHealthData: true });
+    const signed = await w.signIn(owner, {
+      consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+    });
     expect(signed.status, JSON.stringify(signed.body)).toBe(200);
     const moderator: Rider = {
       device: owner,
