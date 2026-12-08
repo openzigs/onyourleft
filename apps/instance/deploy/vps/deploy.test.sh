@@ -2110,6 +2110,74 @@ for bit in skip-worktree assume-unchanged; do
   fi
 done
 
+# --- the checked-out tree is the signed one (#3921) ---------------------------
+
+# git does not hash-check an object it reads from .git/objects, at checkout
+# or anywhere else: whoever can write there can put one object's bytes under
+# another's id, and the signature and the HEAD check still pass. Each case
+# puts another object's bytes under an id the deploy of hosted-v1.0.0 reads,
+# and the deploy must stop before the build. The objects are loose in the
+# box (a clone of a local origin pushed fewer objects than receive's unpack
+# limit), and git reads a loose object only when no pack holds it, so a case
+# whose object is not loose says so and fails rather than pass vacuously.
+
+# loose_path <id>: where the box keeps that loose object.
+loose_path() { printf '%s/.git/objects/%s/%s' "${BOX}" "${1:0:2}" "${1:2}"; }
+
+# swap_object <id> <with id>: <with id>'s loose bytes under <id>. A copy and a
+# rename, never a write in place: the box's objects are hard links to origin's.
+swap_object() {
+  local at with
+  at="$(loose_path "$1")"
+  with="$(loose_path "$2")"
+  [ -f "${at}" ] && [ -f "${with}" ] || return 1
+  cp "${with}" "${at}.swap" && mv -f "${at}.swap" "${at}"
+}
+
+TREE_REFUSAL="checkout -- the files checked out are not the signed commit's tree: an object in the clone is not what its id says (git fsck names it); nothing was built"
+
+# The commit's root tree, with hosted-v1.1.0's root tree's bytes: the probe
+# the issue reproduced on git 2.43.0 and 2.50.1, where the build read the
+# other tree's Dockerfile and every check said PASS.
+new_box
+if swap_object "$(git -C "${SEED}" rev-parse "${GOOD}^{tree}")" "$(git -C "${SEED}" rev-parse "${GOOD2}^{tree}")"; then
+  expect_refused "a root tree object swapped for another tree's is refused before the build" "${TREE_REFUSAL}" hosted-v1.0.0
+else
+  bad "a root tree object swapped for another tree's: the fixture's trees are not loose"
+fi
+
+# One file: compose.yaml's blob at hosted-v1.0.0, with hosted-v1.1.0's bytes.
+new_box
+if swap_object "$(git -C "${SEED}" rev-parse "${GOOD}:apps/instance/deploy/vps/compose.yaml")" \
+  "$(git -C "${SEED}" rev-parse "${GOOD2}:apps/instance/deploy/vps/compose.yaml")"; then
+  expect_refused "a blob swapped for another file's bytes is refused before the build" "${TREE_REFUSAL}" hosted-v1.0.0
+else
+  bad "a blob swapped for another file's bytes: the fixture's blobs are not loose"
+fi
+
+# The commit itself, with hosted-v1.1.0's commit's bytes: its tree line would
+# name hosted-v1.1.0's tree, and the files checked out would be that tree,
+# exactly, so the tree proof alone could not see it. git hash-checks a commit
+# it parses, and step 2 parses this one: this case holds that it does, under
+# the box's git as under a newer one, which the tree proof relies on.
+new_box
+if swap_object "${GOOD}" "${GOOD2}"; then
+  expect_refused "a commit object swapped for another commit's is refused before the build" "tag -- its commit could not be read" hosted-v1.0.0
+else
+  bad "a commit object swapped for another commit's: the fixture's commits are not loose"
+fi
+
+# An untouched clone with files git does not track (.env, secrets/) deploys,
+# its tree proved: the proof reads the files the index names, and only them.
+new_box
+printf 'not tracked\n' > "${BOX}/untracked.txt"
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF "PASS checkout -- the files checked out are the signed commit's tree" <<< "${out}"; then
+  ok "an untouched clone's checked-out tree is proved the signed one, untracked files beside it"
+else
+  bad "an untouched clone's checked-out tree is proved the signed one, untracked files beside it"
+fi
+
 # --- no workflow reaches the box ----------------------------------------------
 
 # workflow_findings <dir>: one line per workflow line that calls the VPS deploy
