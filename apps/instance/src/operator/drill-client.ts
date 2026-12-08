@@ -12,6 +12,12 @@
  *       one) and sync one synthetic ride, once, on the instance the drill will
  *       restore. On the hosted sign-up (usernames `required`, #3951) it
  *       registers as {@link hostedSignUp} says, with the operator's address.
+ *       There the instance keeps nothing the athlete syncs until that address
+ *       is confirmed (#3910): the first `enroll` signs up and stops, and
+ *       `confirm`, then `enroll` again, syncs the ride.
+ *   confirm --url <url> --origin <origin> --key <file>   (#3910) sign in as
+ *       the enrolled drill athlete and confirm its address with the code
+ *       mailed to it, read from standard input
  *   read-back --url <url> --origin <origin> --key <file>   sign in, list every
  *       synced ride, and read each record and file back, checking both
  *   room --url <url> --origin <origin> --key <file> --second-key <file>   (#3862)
@@ -456,10 +462,51 @@ async function enroll(
     body: { record, file: toBase64(file) },
     token: session.token,
   });
+  if (answer.status === 403 && why(answer) === '403 account_unconfirmed') {
+    // #3910: the hosted sign-up keeps nothing before the address is confirmed.
+    throw new DrillFailure(
+      'enroll -- the instance keeps nothing this athlete syncs until its address is confirmed: run confirm with the mailed code on standard input, then enroll again',
+    );
+  }
   if (answer.status !== 200) {
     throw new DrillFailure(`enroll -- the ride did not sync: ${why(answer)}`);
   }
   out.line('PASS enroll -- one synthetic ride synced');
+}
+
+// --- confirm -------------------------------------------------------------------
+
+/**
+ * Confirm the drill athlete's address with the code mailed to it (#3910), so
+ * that the hosted sign-up keeps what it syncs. Signs in as the athlete
+ * `enroll` made; a key the instance does not know is a FAIL, as in
+ * `read-back`. The code is never printed.
+ */
+async function confirm(
+  instance: Instance,
+  stdin: () => Promise<string>,
+  out: DrillOutput,
+): Promise<void> {
+  const code = (await stdin()).trim();
+  if (code === '') {
+    throw new DrillFailure('confirm -- give the code mailed to the address on standard input');
+  }
+  const session = await signIn(instance, 'confirm');
+  if (session.registered) {
+    throw new DrillFailure(
+      'confirm -- this key was not enrolled on the instance (it signed up afresh): enroll it first',
+    );
+  }
+  const answer = await sealed(instance, 'confirm', {
+    method: 'POST',
+    path: '/v1/auth/recovery-email/confirm',
+    body: { token: code },
+    token: session.token,
+  });
+  if (answer.status !== 204) {
+    throw new DrillFailure(`confirm -- the address was not confirmed: ${why(answer)}`);
+  }
+  out.line('PASS confirm -- the drill athlete’s address is confirmed');
 }
 
 // --- read back -----------------------------------------------------------------
@@ -798,6 +845,8 @@ const USAGE =
   'usage: drill.ts keygen <file>\n' +
   '       drill.ts enroll --url <url> --origin <origin> --key <file> [--email <address>]\n' +
   '           (an invite code on stdin, if needed; --email where usernames are required)\n' +
+  '       drill.ts confirm --url <url> --origin <origin> --key <file>\n' +
+  '           (the code mailed to the --email address on stdin)\n' +
   '       drill.ts read-back --url <url> --origin <origin> --key <file>\n' +
   '       drill.ts room --url <url> --origin <origin> --key <file> --second-key <file>';
 
@@ -835,6 +884,7 @@ function flags(
 /** Each command that talks to an instance, and its flags. */
 const COMMANDS: Readonly<Record<string, Flags>> = {
   enroll: { needed: ['--url', '--origin', '--key'], optional: ['--email'] },
+  confirm: { needed: ['--url', '--origin', '--key'] },
   'read-back': { needed: ['--url', '--origin', '--key'] },
   room: { needed: ['--url', '--origin', '--key', '--second-key'] },
 };
@@ -844,8 +894,9 @@ const COMMANDS: Readonly<Record<string, Flags>> = {
  * in a header outside the sealed envelope, so plain http is refused unless
  * the request stays on this computer (loopback) or, with `serviceName` (for
  * `read-back` and `room`), goes to a one-label name, as the drill's Compose
- * service `http://instance:8787` is. `enroll` runs by hand against the real
- * instance, so a mistyped `http://` there is refused, not sent in clear.
+ * service `http://instance:8787` is. `enroll` and `confirm` run by hand
+ * against the real instance, so a mistyped `http://` there is refused, not
+ * sent in clear.
  *
  * This is about the token in clear and nothing else: it does NOT confine a
  * command to the restored instance, since any https URL passes. `room` is
@@ -889,7 +940,7 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
     }
     const url = (given.get('--url') ?? '').replace(/\/+$/, '');
     // `read-back` and `room` are run by restore-drill.sh, over its Compose network.
-    const restored = command !== 'enroll';
+    const restored = command !== 'enroll' && command !== 'confirm';
     if (!urlAllowed(url, restored)) {
       throw new DrillFailure(
         restored
@@ -912,6 +963,7 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       requestWaitMs: options.requestWaitMs ?? REQUEST_WAIT_MS,
     };
     if (command === 'enroll') await enroll(instance, options.stdin, given.get('--email'), out);
+    else if (command === 'confirm') await confirm(instance, options.stdin, out);
     else if (command === 'read-back') await readBack(instance, out);
     else {
       const second = { ...instance, key: await signingKeyFrom(given.get('--second-key') ?? '') };

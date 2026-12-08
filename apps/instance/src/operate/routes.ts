@@ -503,6 +503,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/rooms/{roomId}/end',
     sealed: 'only',
     operationId: 'endOperateRoom',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: #2649's Rooms page ends one, behind a fresh passkey and
     // the typed code, logged under the channel's own source.
@@ -616,6 +617,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/keys/rotate',
     sealed: 'only',
     operationId: 'rotateOperateKey',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: #2650's Keys page rotates it, behind a fresh passkey and
     // the typed word, logged under the channel's own source.
@@ -731,6 +733,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/analysis',
     sealed: 'only',
     operationId: 'setOperateAnalysis',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: a change the admin AI backend page makes (#2648), after
     // #2642's fresh passkey, logged with the channel's own source.
@@ -770,6 +773,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/analysis',
     sealed: 'only',
     operationId: 'clearOperateAnalysis',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: a change the admin AI backend page makes (#2648), after
     // #2642's fresh passkey, logged with the channel's own source.
@@ -803,6 +807,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/analysis/check',
     sealed: 'only',
     operationId: 'checkOperateAnalysisModel',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: a change the admin AI backend page makes (#2648), after
     // #2642's fresh passkey, logged with the channel's own source.
@@ -1010,6 +1015,7 @@ export const OPERATE_ROUTES: readonly Route[] = [
     path: '/v1/operate/backups',
     sealed: 'only',
     operationId: 'requestOperateBackup',
+    whileUnconfirmed: 'open',
     reaches: 'owner',
     // ADR 0069 D-2: #2647's Backups page asks for one, behind a fresh
     // passkey, logged under the channel's own source.

@@ -1302,9 +1302,9 @@ standard input. Each signs in and syncs one synthetic ride, placed at 0 °N 0 °
 
 ```bash
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-athlete.pem --email <your address> < <file holding the first invite code>
+  --key ~/drill-keys/drill-athlete.pem --email <an address of yours> < <file holding the first invite code>
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-second-athlete.pem --email <your address> < <file holding the second invite code>
+  --key ~/drill-keys/drill-second-athlete.pem --email <another address of yours> < <file holding the second invite code>
 ```
 
 With `OYL_INSTANCE_USERNAMES=required` (5.5 step 7) the hosted sign-up asks every new rider for a
@@ -1312,11 +1312,23 @@ username, an address, 18+ and the health-data consent, and `enroll` gives them f
 ([#3951](https://github.com/openzigs/onyourleft/issues/3951)): a username of its own (`drill-` and ten
 random characters), the address you give with `--email`, and both confirmations, which are yours to
 give for a synthetic athlete of your own. So a drill athlete enrolls on the hosted box with `required`
-on, and a lost one is replaced without turning it off. The instance mails that address a confirmation
-code: do not confirm it, and it recovers nothing. Without `required`, `--email` is not sent and may be
-left out; with it and no `--email`, `enroll` stops before it signs anything up.
+on, and a lost one is replaced without turning it off. Without `required`, `--email` is not sent and may
+be left out; with it and no `--email`, `enroll` stops before it signs anything up.
 
-`enroll` is the only command you run against the box. `room` refuses any origin but the restored
+With `required` the instance also keeps nothing an athlete syncs until its address is confirmed
+([#3910](https://github.com/openzigs/onyourleft/issues/3910)), so the first `enroll` signs the athlete
+up and stops with `FAIL`, saying so. The instance mails that address a confirmation code: give it to
+`confirm`, then run the same `enroll` again, which signs in as the athlete it already is and syncs the
+ride. An address is one account's recovery address, so give each drill athlete an address of its own
+that no other account here holds (a `+` alias of yours, where your mail takes one). A confirmed
+address recovers its drill athlete after a week, so give only addresses you alone read.
+
+```bash
+node apps/instance/src/operator/drill.ts confirm --url https://<host> --origin https://<host> \
+  --key ~/drill-keys/drill-athlete.pem < <file holding the code mailed to the first address>
+```
+
+`enroll` and `confirm` are the only commands you run against the box. `room` refuses any origin but the restored
 instance's own, so it cannot open a room on the live instance (#3885).
 
 **Each month:**

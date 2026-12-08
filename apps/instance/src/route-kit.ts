@@ -341,6 +341,39 @@ export interface Route {
    * past the choke point, for a session that ends on its own (#926's review).
    */
   readonly admitsSuspended?: true;
+  /**
+   * What the hosted sign-up's hold does to this route (#3910, ADR 0105 D-7).
+   * Every non-GET session route says one or the other, and
+   * `sync/unconfirmed.test.ts` fails a new one that does not. One that says
+   * neither is held by the handler all the same (fail closed).
+   *
+   * - `'held'`: the route stores rider content, widens who may see or use it,
+   *   or spends the operator's money (a model, a room). On an instance whose
+   *   sign-up requires usernames — the hosted one — the handler answers it
+   *   `account_unconfirmed` while the caller's account has no confirmed
+   *   recovery address or no consent to health data (`identity.ts`
+   *   §`writesHeld`), unless {@link narrows} says this request only narrows.
+   * - `'open'`: the route keeps nothing new of the rider's and spends nothing:
+   *   signing in and setting up the account, confirming the address (the way
+   *   out of the hold), deletes, the erase, withdrawals, reports and blocks,
+   *   moderation and the operator's own settings.
+   */
+  readonly whileUnconfirmed?: 'held' | 'open';
+  /**
+   * For a `'held'` route whose request can also only NARROW exposure — a ride
+   * made private, a race consent withdrawn, an offer withdrawn (#3910's
+   * owner ruling): `true` lets that request through for a held account, so a
+   * rider who lost their address (a recovery reset, say) can still pull back
+   * what is out there. Read from the parsed body; a body that is not a JSON
+   * object is held.
+   *
+   * ⚠️ The predicate passes the WHOLE body, so a narrowing route's handler
+   * may read only the one field its predicate tests: a handler that also
+   * read a second field would let `{ visibility: 'private', <a widening
+   * field> }` past the hold and widen. `sync/unconfirmed.test.ts` sends
+   * such a body to two narrowing sync routes and reads back that nothing widened.
+   */
+  readonly narrows?: (json: Readonly<Record<string, unknown>>) => boolean;
   /** The route needs a signed-in device: `Authorization: Bearer <session token>`. */
   readonly auth?: 'session';
   /**
