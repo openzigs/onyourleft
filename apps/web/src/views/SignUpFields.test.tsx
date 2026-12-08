@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { SignUpDetails } from '../instance/instance-port';
 import { SCRIPTED_FINGERPRINT, scriptedInstance } from '../instance/testing';
 import { fieldLabelled, pasteCode, pressNamed, typeName } from '../testing/connect-flow';
+import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
 import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/mount';
 import { InstanceView } from './InstanceView';
 import { SIGN_UP_TEXT } from './SignUpFields';
@@ -72,6 +73,11 @@ describe('the sign-up on the Connect screen — #3509', () => {
     // D-2.6, where the address is given.
     expect(text()).toContain(SIGN_UP_TEXT.mailboxSignsIn);
     expect(text()).toContain(SIGN_UP_TEXT.consentHint);
+    // #3515: the Consumer Health Data page is one press from the consent.
+    const pageLinks = queryAll<HTMLAnchorElement>(document.body, 'a[href]').filter(
+      (link) => link.textContent === SIGN_UP_TEXT.consentPageLink,
+    );
+    expect(pageLinks.map((link) => link.href)).toEqual([CONSUMER_HEALTH_DATA_URL]);
     await typeName('Anna');
     await typeInto(fieldLabelled<HTMLInputElement>(SIGN_UP_TEXT.usernameLabel), 'anna');
     await typeInto(fieldLabelled<HTMLInputElement>(SIGN_UP_TEXT.emailLabel), 'anna@example.org');

@@ -202,9 +202,12 @@ for the disk image, from another machine.
    The old certificates were revoked and the old account deactivated in step 3. Once DNS points at the
    new box and the edge is open, start Caddy, `sudo docker compose start caddy`: a fresh start asks for
    its certificate at once. Run `check.sh` both ways, then delete the old box once its image is kept.
-8. **Notify** as the breach runbook says ([#3515](https://github.com/openzigs/onyourleft/issues/3515)):
-   the supervisory authority within 72 hours of becoming aware where the law requires it, and riders
-   without undue delay when the breach is likely to put them at high risk. Write what happened, what
+8. **Notify** as the breach runbook says ([`docs/hosted/breach-notification.md`](../hosted/breach-notification.md)
+   for the project's hosted instance, [#3515](https://github.com/openzigs/onyourleft/issues/3515)):
+   for a US service holding riders' health data, the riders and the FTC within 60 days at most, and
+   sooner where a state's law says so; elsewhere, the supervisory authority within 72 hours of
+   becoming aware where the law requires it, and riders without undue delay when the breach is
+   likely to put them at high risk. Write what happened, what
    data, and what was done, with no value from the deployment in any public text.
 
 ## 3. Egress allow-list
@@ -270,6 +273,20 @@ pull request or your private notes; never the raw output.
       and the monthly AI spend ceiling, with its alarm seen to fire.
 - [ ] [#3515](https://github.com/openzigs/onyourleft/issues/3515)'s privacy policy section, consent and
       breach runbook published.
+- [ ] Every row of [the processing record](../hosted/processing-agreements.md) that receives rider data
+      has its agreement **dated**: OVHcloud, Backblaze, Resend, and the AI model service.
+- [ ] The AI model service is **named** in the privacy policy's hosted section, and its **zero data
+      retention** setting was read back in that provider's console, before Share mode is turned on.
+- [ ] `/legal` on the hosted instance shows a contact address, and `/terms` serves the hosted terms
+      ([`docs/hosted/terms-of-service.md`](../hosted/terms-of-service.md)) with their version: every
+      rights request, appeal and question in the hosted pages is sent to `/legal`.
+- [ ] Every promise the hosted pages make is true of the build on the box, read against them line by
+      line: among them, that write-ups are the only AI on the project's key, that no picture is ever
+      sent on it, with no local picture model configured on the box, and the 30-day backup bound,
+      which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of
+      pre-deploy snapshots is merged and on the box.
+- [ ] A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day
+      of each month, and you know where OVHcloud, Backblaze and the AI model service each take one.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
@@ -282,3 +299,33 @@ pull request or your private notes; never the raw output.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.
 - [ ] The setup log is in your private notes, and nothing of it is in the repository, an issue or a
       pull request.
+
+## 5. A deletion request
+
+The instance deletes an account at once: a rider's own *Delete my account on this instance*, or
+`account-erase --confirm` for a request sent to the address on `/legal`. What it cannot reach is the
+copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data
+Act (RCW 19.373.040; a reading, not legal advice, and not yet checked by a lawyer), each processor
+the data was shared with is to be told of each deletion request, and the hosted pages promise it
+([Consumer Health Data page](../hosted/consumer-health-data.md), **To have it deleted**).
+
+1. **On each deletion request, send each processor we shared the data with a notice that names no
+   rider**: for the project's hosted instance, OVHcloud (the server and its own daily backup),
+   Backblaze (the encrypted backup copy) and the AI model service
+   ([the processing record](../hosted/processing-agreements.md)). Say that a deletion request was
+   received on that date, and that the copies they hold for the instance, backups included, are to
+   be gone as their backups age out, and never more than six months after the request, as the
+   hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
+2. **A rider's own deletion in the app tells you neither who nor, reliably, whether**, by design:
+   the database keeps no record of it. On an instance that holds keys, as the hosted one does, the
+   request reaches the server sealed, so the request log and the `oyl_http_requests_total` metric
+   record it only as `POST /v1/sealed`, the same as every other sealed request. A `/v1/account` line
+   or count is an unsealed attempt that was refused, not a deletion. So every month, whether or not
+   you know of a deletion, send a notice on the first day of the month as well: say that accounts
+   may have been deleted in the app between the first and the last day of the month before, naming
+   those dates, and that their copies go the same way as in step 1.
+3. **Record the fact and the date** of each notice, and to whom it went, in your private notes, with
+   the date of the request or the period it answers. Nothing that names the rider.
+
+Resend, the mail provider, gets no notice: it receives no consumer health data (an email address,
+the codes it mails and notices about the account), and it deletes its sent mail after 30 days.

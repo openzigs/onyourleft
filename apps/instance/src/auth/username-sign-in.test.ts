@@ -44,6 +44,7 @@ import {
   recoveryMailText,
 } from './recovery-mail.ts';
 import { checkUsername, RESERVED_USERNAMES } from './username.ts';
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from './health-data-consent.ts';
 
 let world: IdentityInstance | undefined;
 afterEach(async () => {
@@ -116,7 +117,11 @@ async function recoverWith(w: IdentityInstance, emailToken: string): Promise<Ans
 async function account(w: IdentityInstance, key: Key) {
   const read = await call(w, key, 'GET', '/v1/auth/account');
   expect(read.status).toBe(200);
-  return read.body as { username: string | null; healthDataConsentedAt: number | null };
+  return read.body as {
+    username: string | null;
+    healthDataConsentedAt: number | null;
+    healthDataConsentVersion: string | null;
+  };
 }
 
 describe('a username’s rules (#3509, ADR 0105 D-2.2)', () => {
@@ -249,12 +254,17 @@ describe('a username at sign-up and after (#3509)', () => {
       recoveryEmail: 'cat@example.org',
       confirmsAdult: true,
       consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
     };
     for (const [field, without] of [
       ['username', { ...full, username: undefined }],
       ['recoveryEmail', { ...full, recoveryEmail: undefined }],
       ['confirmsAdult', { ...full, confirmsAdult: false }],
       ['consentsToHealthData', { ...full, consentsToHealthData: undefined }],
+      // #3515: a consent names the wording it was given to, and one the instance knows.
+      ['healthDataConsentVersion', { ...full, healthDataConsentVersion: undefined }],
+      ['healthDataConsentVersion', { ...full, healthDataConsentVersion: '1999-01-01' }],
+      ['healthDataConsentVersion', { ...full, healthDataConsentVersion: 20261208 }],
     ] as const) {
       // Through JSON, as the wire carries it: a field set to undefined is not sent.
       const sent = JSON.parse(JSON.stringify(without)) as Record<string, unknown>;
@@ -268,6 +278,26 @@ describe('a username at sign-up and after (#3509)', () => {
     const read = await account(w, cat);
     expect(read.username).toBe('cat');
     expect(read.healthDataConsentedAt).toBe(Math.floor(w.clock.ms / 1000));
+    // #3515: the wording beside the time, read back through the rider's own account.
+    expect(read.healthDataConsentVersion).toBe(CURRENT_HEALTH_DATA_CONSENT_VERSION);
+  });
+
+  it('refuses an unknown wording on any instance, and keeps no version without a consent (#3515)', async () => {
+    const w = await start({ usernames: 'on' });
+    const refused = await w.signIn(await testDevice(), {
+      consentsToHealthData: true,
+      healthDataConsentVersion: 'not-a-version',
+    });
+    expect(codeIn(refused)).toBe('validation_failed');
+    expect(fieldIn(refused)).toBe('healthDataConsentVersion');
+    expect(await w.freshRead((store) => store.anyAthlete())).toBe(false);
+
+    const without = await register(w, {
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+    });
+    const read = await account(w, without);
+    expect(read.healthDataConsentedAt).toBeNull();
+    expect(read.healthDataConsentVersion).toBeNull();
   });
 
   it('lets a moderator’s key register on the hosted sign-up without it, as it registers in every mode', async () => {
@@ -850,6 +880,7 @@ describe('the account export and deletion (#3509)', () => {
       recoveryEmail: 'anna@example.org',
       confirmsAdult: true,
       consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
     });
     await call(w, anna, 'POST', '/v1/auth/recovery-email/confirm', {
       token: w.confirmations.at(-1)!.token,
@@ -857,11 +888,16 @@ describe('the account export and deletion (#3509)', () => {
     const exported = await call(w, anna, 'GET', '/v1/account/export');
     expect(exported.status).toBe(200);
     const body = exported.body as {
-      athlete: { username: unknown; healthDataConsentedAt: unknown };
+      athlete: {
+        username: unknown;
+        healthDataConsentedAt: unknown;
+        healthDataConsentVersion: unknown;
+      };
       recoveryEmails: { address: string }[];
     };
     expect(body.athlete.username).toBe('anna');
     expect(body.athlete.healthDataConsentedAt).toEqual(expect.any(Number));
+    expect(body.athlete.healthDataConsentVersion).toBe(CURRENT_HEALTH_DATA_CONSENT_VERSION);
     expect(body.recoveryEmails.map((each) => each.address)).toEqual(['anna@example.org']);
 
     const device = anna.device;

@@ -21,6 +21,7 @@ import {
   TEST_ORIGIN,
   type IdentityInstance,
 } from '../auth/identity-testing.ts';
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from '../auth/health-data-consent.ts';
 import { runDrill, urlAllowed, why } from './drill-client.ts';
 
 let world: IdentityInstance | undefined;
@@ -125,6 +126,7 @@ describe('the restore drill’s client — #3731', () => {
         return {
           username: details.username,
           healthDataConsentedAt: details.healthDataConsentedAt,
+          healthDataConsentVersion: details.healthDataConsentVersion,
           adultConfirmedAt: athlete?.adultConfirmedAt,
         };
       });
@@ -148,6 +150,7 @@ describe('the restore drill’s client — #3731', () => {
       expect(athlete?.username).toMatch(/^drill-[0-9a-f]{10}$/);
       expect(athlete?.adultConfirmedAt).toEqual(expect.any(Number));
       expect(athlete?.healthDataConsentedAt).toEqual(expect.any(Number));
+      expect(athlete?.healthDataConsentVersion).toBe(CURRENT_HEALTH_DATA_CONSENT_VERSION);
       expect(w.confirmations.map((mail) => mail.address)).toEqual(['operator@example.org']);
 
       await w.identity.mailSettled();

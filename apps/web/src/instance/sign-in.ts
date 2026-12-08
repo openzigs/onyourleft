@@ -296,6 +296,8 @@ export async function signInToInstance(
     readonly recoveryEmail?: string;
     readonly confirmsAdult?: boolean;
     readonly consentsToHealthData?: boolean;
+    /** #3515: which wording of that consent the rider was shown. */
+    readonly healthDataConsentVersion?: string;
   } = {},
 ): Promise<SignedIn> {
   refuseUnconfirmedPin(dependencies);
@@ -321,6 +323,9 @@ export async function signInToInstance(
     ...(registration.consentsToHealthData === undefined
       ? {}
       : { consentsToHealthData: registration.consentsToHealthData }),
+    ...(registration.healthDataConsentVersion === undefined
+      ? {}
+      : { healthDataConsentVersion: registration.healthDataConsentVersion }),
   });
   const body = answer.body as Partial<Record<string, unknown>> | null;
   if (
