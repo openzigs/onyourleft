@@ -40,7 +40,8 @@ export interface Sealed {
   readonly versions: SealedVersionCounts;
   /**
    * The tripwire (D-5): remember a device key that sealed `v: 2`, and forget
-   * those no athlete has held live for {@link HYBRID_DEVICE_UNHELD_KEPT_SECONDS}.
+   * those no athlete has held live for {@link HYBRID_DEVICE_UNHELD_KEPT_SECONDS},
+   * at most once every {@link HYBRID_DEVICE_PRUNE_PERIOD_SECONDS} (#3950).
    */
   recordHybridDevice(deviceKey: string): Promise<void>;
   /** Whether a device key has sealed `v: 2` here before. */
@@ -79,12 +80,25 @@ export interface SealedOptions {
  */
 export const HYBRID_DEVICE_UNHELD_KEPT_SECONDS = 86_400;
 
+/**
+ * How often the tripwire's record is pruned (#3950): at most once a minute,
+ * by the first `v: 2` request after the last prune, not by every one. The
+ * prune is a write transaction on the instance's one synchronous `node:sqlite`
+ * thread, and throwaway keys signing sessionless `v: 2` requests can send as
+ * many as the per-address limit lets them. A key no athlete holds live is
+ * therefore forgotten at the first prune after its day is up, up to a minute
+ * later, or later still while no `v: 2` request comes. *The author's choice.*
+ */
+export const HYBRID_DEVICE_PRUNE_PERIOD_SECONDS = 60;
+
 /** SHA-256 over the platform's WebCrypto: what the domain's sealing reads `bodySha256` with. */
 export const sha256: Sha256 = async (bytes) =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
 
 export function createSealed(options: SealedOptions): Sealed {
   const nowSeconds = (): number => Math.floor(options.now() / 1000);
+  /** When this process last asked the store to prune the tripwire's record. */
+  let prunedAt: number | undefined;
   return {
     primitives: options.primitives ?? instanceHpkePrimitives,
     xwing: instanceXWing,
@@ -92,6 +106,20 @@ export function createSealed(options: SealedOptions): Sealed {
     versions: options.versions ?? new SealedVersionCounts(options.now),
     recordHybridDevice: (deviceKey) => {
       const at = nowSeconds();
+      // A clock set back prunes at once rather than waiting for it to catch up.
+      if (
+        prunedAt !== undefined &&
+        at >= prunedAt &&
+        at - prunedAt < HYBRID_DEVICE_PRUNE_PERIOD_SECONDS
+      ) {
+        return options.store.recordHybridDevice(
+          deviceKey,
+          at,
+          at - HYBRID_DEVICE_UNHELD_KEPT_SECONDS,
+          false,
+        );
+      }
+      prunedAt = at;
       return options.store.recordHybridDevice(
         deviceKey,
         at,

@@ -346,7 +346,7 @@ export {
 // as `@onyourleft/domain/hpke-testing`, from tests.
 
 export type { HpkeRefusal } from './hpke/errors';
-export { HpkeError } from './hpke/errors';
+export { HpkeError, XWingUnavailableError } from './hpke/errors';
 export type {
   HpkePrimitives,
   X25519KeyPair,

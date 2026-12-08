@@ -343,11 +343,19 @@ const NOBLE_IMPORT_RESTRICTIONS = [
  * which the published vectors need and a production sender must never use —
  * beside the production `webXWingEncapsulator`, because no other file may
  * import the library. So only `packages/store/src/index.ts` (which re-exports
- * the production name alone), a test and test support may name the module:
- * imported, re-exported or dynamically imported. By `no-restricted-syntax`,
- * beside {@link NOBLE_IMPORT_RESTRICTIONS}, for the dynamic half.
+ * the production name alone) and a test may name the module: imported,
+ * re-exported or dynamically imported. By `no-restricted-syntax`, beside
+ * {@link NOBLE_IMPORT_RESTRICTIONS}, for the dynamic half.
+ *
+ * Not test support (#3950): a `*-testing.ts` module is imported by browser
+ * harnesses, tools and fixtures that are not tests, so one that named this
+ * module could hand `xwingKemTesting` on to them. Nothing imports a test:
+ * {@link TEST_MODULE_IMPORT_RESTRICTIONS} (#3953).
+ *
+ * A query or a fragment after the name (`./hpke-xwing?raw`, a bundler's
+ * spelling) still names the module (#3953).
  */
-const HPKE_XWING_SPECIFIER = '/(?:^|\\x2F)hpke-xwing(?:\\.ts|\\.js)?$/';
+const HPKE_XWING_SPECIFIER = '/(?:^|\\x2F)hpke-xwing(?:\\.ts|\\.js)?(?:[?#].*)?$/';
 const HPKE_XWING_IMPORT_RESTRICTIONS = [
   `ImportDeclaration[source.value=${HPKE_XWING_SPECIFIER}]`,
   `ExportNamedDeclaration[source.value=${HPKE_XWING_SPECIFIER}]`,
@@ -358,7 +366,29 @@ const HPKE_XWING_IMPORT_RESTRICTIONS = [
 ].map((selector) => ({
   selector,
   message:
-    'hpke-xwing.ts exports deterministic X-Wing encapsulation for the vectors (xwingKemTesting). Only packages/store/src/index.ts, tests and *-testing.ts may import it; use webXWingEncapsulator from @onyourleft/store (#3935, ADR 0109 D-2).',
+    'hpke-xwing.ts exports deterministic X-Wing encapsulation for the vectors (xwingKemTesting). Only packages/store/src/index.ts and tests may import it, not test support (#3950); use webXWingEncapsulator from @onyourleft/store (#3935, ADR 0109 D-2).',
+}));
+
+/**
+ * A test module, by name (#3953): `*.test.*` or `*.spec.*`, with or without an
+ * extension, a query or a fragment. Only a test may import one. A test may name
+ * `hpke-xwing.ts` ({@link HPKE_XWING_IMPORT_RESTRICTIONS}), so a test that
+ * re-exported `xwingKemTesting` would otherwise hand it to any module that
+ * imported that test. By `no-restricted-syntax`, beside the X-Wing half, so a
+ * re-export and a dynamic `import()` are caught too.
+ */
+const TEST_MODULE_SPECIFIER = '/\\.(?:test|spec)(?:\\.[cm]?[jt]sx?)?(?:[?#].*)?$/';
+const TEST_MODULE_IMPORT_RESTRICTIONS = [
+  `ImportDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ExportNamedDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ExportAllDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ImportExpression[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ImportExpression[source.quasis.0.value.cooked=${TEST_MODULE_SPECIFIER}]`,
+  `TSImportType[argument.literal.value=${TEST_MODULE_SPECIFIER}]`,
+].map((selector) => ({
+  selector,
+  message:
+    'Only a test may import a test module (*.test.*, *.spec.*) (#3953): a test may name hpke-xwing.ts, so importing one could hand xwingKemTesting on (#3935, ADR 0109 D-2).',
 }));
 
 const HPKE_TESTING_IMPORT_PATTERNS = [
@@ -414,8 +444,14 @@ const TEST_AND_TEST_SUPPORT_FILES = [
   '**/testing.ts',
 ];
 
-/** The files that may name `hpke-xwing.ts` (#3935): the package's index, tests and test support. */
-const HPKE_XWING_IMPORTERS = ['packages/store/src/index.ts', ...TEST_AND_TEST_SUPPORT_FILES];
+/** A test, not test support: what may import a test module (#3953). */
+const TEST_FILES = ['**/*.test.{ts,tsx,mjs}', '**/*.spec.ts'];
+
+/**
+ * The files that may name `hpke-xwing.ts` (#3935): the package's index and
+ * tests. Not test support (#3950): see {@link HPKE_XWING_IMPORT_RESTRICTIONS}.
+ */
+const HPKE_XWING_IMPORTERS = ['packages/store/src/index.ts', ...TEST_FILES];
 
 /**
  * The instance's SQL driver and query builder, by name (#769). Only
@@ -711,16 +747,29 @@ export default tseslint.config(
         ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
         ...NOBLE_IMPORT_RESTRICTIONS,
         ...HPKE_XWING_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
       ],
     },
   },
-  // #3935: the X-Wing port file's importers — the store's index, tests and
-  // test support — keep the two halves above and lose its name alone. Before
+  // #3935: the X-Wing port file's importers — the store's index and tests
+  // (not test support, #3950) — keep the two halves above and lose its name alone. Before
   // `model.ts`'s block, so `model.test.ts` keeps that block's setting.
   // Probed: `import { xwingKemTesting } from '../hpke-xwing'` in
   // `packages/store/src/hpke-web-crypto.ts` is an error, in `hpke-xwing.test.ts` it is not.
+  // #3953: the store's index still may not import a test; a test may.
   {
     files: HPKE_XWING_IMPORTERS,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...NOBLE_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  {
+    files: TEST_FILES,
     rules: {
       'no-restricted-syntax': [
         'error',
@@ -742,6 +791,7 @@ export default tseslint.config(
         'error',
         ...NOBLE_IMPORT_RESTRICTIONS,
         ...HPKE_XWING_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
       ],
     },
   },
@@ -749,7 +799,11 @@ export default tseslint.config(
   {
     files: [NOBLE_IMPORT_FILE],
     rules: {
-      'no-restricted-syntax': ['error', ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS],
+      'no-restricted-syntax': [
+        'error',
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
+      ],
     },
   },
   {

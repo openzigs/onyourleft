@@ -132,6 +132,10 @@ export interface XWingEncapsulator {
    * The HPKE module checks it too ({@link HpkePrimitives} is not trusted with
    * it alone), and the X-Wing draft specifies no X25519 check, so neither is
    * added here.
+   *
+   * When the implementation itself cannot be had (a library that failed to
+   * load), it throws `XWingUnavailableError` and nothing else (#3950), so the
+   * failure is not reported as a refused key.
    */
   xwingEncapsulate(publicKey: Uint8Array): Promise<XWingEncapsulation>;
 }

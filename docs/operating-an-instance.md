@@ -903,7 +903,12 @@ node src/operator/cli.ts instance-key reset
 - `rotate-identity` makes a new identity key and deletes the old one. Planned, the old key signs an
   endorsement of the new one; `--compromised`, nothing does. **Either way every device pins again
   from the new card** (D-14 Q8).
-- `reset` deletes every key and makes new ones. **Every device pins again.**
+- `reset` deletes every key and makes new ones. **Every device pins again.** It is several writes,
+  not one (#3950): a crash or a kill part-way can leave the identity key alone, or no key at all,
+  and with no X-Wing key where there was one. Run `instance-key show`: with no keys, run
+  `instance-key init` first; then, if the instance held an X-Wing key before ([Post-quantum
+  sealing](#post-quantum-sealing)), run `instance-key rotate --hybrid`. Devices pin from the card `show` prints
+  then, as after any reset.
 
 ⚠️ **A lost operator secret loses the keys.** Without it neither private half can be unwrapped: the
 instance logs `unreadable` and serves no keys. The remedy is a new secret and `instance-key reset`,
@@ -1032,9 +1037,12 @@ under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others
   `sealed_downgrade_refused` if it ever seals classically again: an app reinstalled at a version
   older than the build, on the same device key, is locked out until it is updated. The instance
   keeps those device public keys in `sealed_hybrid_device`, recorded only for a request that
-  passed the freshness and replay checks; a key no account holds live (revoked, or never
-  registered) is forgotten a day after it was first recorded, and an erased account's keys go
-  with the account.
+  passed the freshness and replay checks. A key no account holds live (revoked, or never
+  registered) is forgotten once a day has passed since it was first recorded — or since it next
+  sealed `v: 2` after that day was up (#3953) — at the next `v: 2`
+  request after that, and not exactly a day on: the instance prunes the record at most once a
+  minute, at a `v: 2` request, so with no such request a key stays until one comes (#3950). An
+  erased account's keys go with the account.
 - **A restore** from a backup older than the X-Wing key leaves an instance without one, and every
   device that sealed post-quantum refuses to seal to it: rotate at once with
   `instance-key rotate --hybrid` (phase 1).

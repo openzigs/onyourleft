@@ -45,7 +45,7 @@
  */
 
 import { utf8Encode } from '../identity/utf8';
-import { HpkeError } from './errors';
+import { HpkeError, XWingUnavailableError } from './errors';
 import { isWellFormedXWingPublicKey } from './xwing-public-key';
 import type {
   HpkePrimitives,
@@ -200,6 +200,7 @@ export async function setupBaseRecipient<PrivateKey>(
  * schedule over `info` with `Nk` 32.
  *
  * @throws {HpkeError} `invalid-public-key`.
+ * @throws {XWingUnavailableError} as `kem` threw it: the library did not load (#3950).
  */
 export async function setupXWingSender<PrivateKey>(
   port: HpkePrimitives<PrivateKey>,
@@ -211,7 +212,8 @@ export async function setupXWingSender<PrivateKey>(
   let encapsulation: XWingEncapsulation;
   try {
     encapsulation = await kem.xwingEncapsulate(recipientPublicKey);
-  } catch {
+  } catch (error) {
+    if (error instanceof XWingUnavailableError) throw error;
     throw new HpkeError(
       'invalid-public-key',
       'the public key was refused by X-Wing: it is not a usable MLKEM768-X25519 key',

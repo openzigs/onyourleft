@@ -16,8 +16,8 @@
  * about an import's specifier.
  *
  * Since #3935 it holds a second rule the same way, from the same load: only
- * `packages/store/src/index.ts`, a test and test support may name
- * `packages/store/src/hpke-xwing.ts`, which exports deterministic X-Wing
+ * `packages/store/src/index.ts` and a test (not test support, since #3950)
+ * may name `packages/store/src/hpke-xwing.ts`, which exports deterministic X-Wing
  * encapsulation for the vectors (`xwingKemTesting`). That one is
  * `no-restricted-syntax`, so a dynamic `import()` is held too.
  */
@@ -43,6 +43,8 @@ const FILES = {
   storeSource: 'packages/store/src/hpke-web-crypto.ts',
   storeTest: 'packages/store/src/hpke-xwing.test.ts',
   domainTestSupport: 'packages/domain/src/hpke/hpke-testing.ts',
+  noblePortFile: 'packages/store/src/hpke-xwing.ts',
+  browserSpec: 'apps/web/browser/brand.browser.spec.ts',
 } as const;
 
 type FileKind = keyof typeof FILES;
@@ -132,10 +134,24 @@ describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
     "export * from './hpke-xwing';\n",
     "await import('./hpke-xwing');\n",
     'await import(`./hpke-xwing.ts`);\n',
+    // A query or a fragment still names the module (#3953).
+    "import { xwingKemTesting } from './hpke-xwing?x';\n",
+    "export * from './hpke-xwing.ts#x';\n",
+    "await import('./hpke-xwing.js?raw');\n",
   ];
 
-  it('may not be named by production code, in a package or an app', () => {
-    for (const kind of ['storeSource', 'webSource', 'instanceSource', 'modelModule'] as const) {
+  it('may not be named by production code, in a package or an app, nor by test support (#3950)', () => {
+    // Test support is imported by browser harnesses, tools and fixtures that
+    // are not tests: one that named the module could re-export
+    // `xwingKemTesting` to them.
+    for (const kind of [
+      'storeSource',
+      'webSource',
+      'instanceSource',
+      'modelModule',
+      'webTestSupport',
+      'domainTestSupport',
+    ] as const) {
       for (const source of NAMINGS) {
         expect(syntaxRefusals(kind, source), `${kind}: ${source}`).toEqual([
           expect.stringContaining('#3935'),
@@ -144,14 +160,13 @@ describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
     }
   });
 
-  it('may be named by the store’s index, a test and test support', () => {
+  it('may be named by the store’s index and a test', () => {
     for (const kind of [
       'storeIndex',
       'storeTest',
       'instanceTest',
       'webTest',
       'modelTest',
-      'domainTestSupport',
     ] as const) {
       for (const source of NAMINGS) expect(syntaxRefusals(kind, source), kind).toEqual([]);
     }
@@ -171,5 +186,63 @@ describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
       expect(syntaxRefusals(kind, "await import('ai');\n"), kind).toHaveLength(1);
     }
     expect(syntaxRefusals('modelModule', "await import('ai');\n")).toEqual([]);
+  });
+});
+
+describe('a test module, imported — #3953', () => {
+  // A test may name hpke-xwing.ts, so a test that re-exported xwingKemTesting
+  // would hand it to anything that imported the test.
+  const NAMINGS = [
+    "import { xwingKemTesting } from './hpke-xwing.test';\n",
+    "import { x } from './scene.test.ts';\n",
+    "import { x } from '../game/scene.test.tsx';\n",
+    "export { xwingKemTesting } from './hpke-xwing.test.js';\n",
+    "export * from './journey.spec';\n",
+    "await import('./hpke-xwing.test');\n",
+    'await import(`./hpke-xwing.test.ts?raw`);\n',
+  ];
+
+  it('is refused in every file that is not a test, test support and the store’s index included', () => {
+    for (const kind of [
+      'webSource',
+      'instanceSource',
+      'modelModule',
+      'storeIndex',
+      'storeSource',
+      'noblePortFile',
+      'webTestSupport',
+      'domainTestSupport',
+    ] as const) {
+      for (const source of NAMINGS) {
+        expect(syntaxRefusals(kind, source), `${kind}: ${source}`).toEqual([
+          expect.stringContaining('#3953'),
+        ]);
+      }
+    }
+  });
+
+  it('is allowed in a test and a spec', () => {
+    for (const kind of [
+      'storeTest',
+      'instanceTest',
+      'webTest',
+      'modelTest',
+      'browserSpec',
+    ] as const) {
+      for (const source of NAMINGS) expect(syntaxRefusals(kind, source), kind).toEqual([]);
+    }
+  });
+
+  it('leaves a module whose name only contains test or spec alone', () => {
+    for (const source of [
+      "import { x } from './test-support';\n",
+      "import { x } from './spec';\n",
+      "import { x } from './latest';\n",
+      "import { x } from './hpke-xwing-vectors-testing';\n",
+      "import { test } from '@playwright/test';\n",
+      "import { x } from './contest.ts';\n",
+    ]) {
+      expect(syntaxRefusals('webSource', source), source).toEqual([]);
+    }
   });
 });
