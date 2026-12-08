@@ -78,7 +78,9 @@
 #   4. Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
 #      image from the tagged commit, and REFUSES TO START IT when its CVE scan
-#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix).
+#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix
+#      that neither that document nor the project's own,
+#      apps/instance/deploy/instance.vex.json, marks not_affected).
 #   5. Reads how many rooms are running and riders seated from the running
 #      instance's /metrics, inside its container. An interrupted race does not
 #      resume, and a group ride survives a restart only if its riders are
@@ -598,7 +600,7 @@ check_out() {
 # --- 4. build and scan --------------------------------------------------------
 
 build_and_scan() {
-  local commit="$1" image="$2" base document vex=()
+  local commit="$1" image="$2" base document scan vex=()
   WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
   # The final stage's base, as scan-instance-image.yml reads it.
   base="$(awk 'tolower($1) == "from" { for (i = 2; i <= NF; i++) if ($i !~ /^--/) { image = $i; break } } END { print image }' \
@@ -616,8 +618,16 @@ build_and_scan() {
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
   [ "${#vex[@]}" -gt 0 ] || stop 'CVE scan -- no VEX document was kept for the base image'
-  bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" "${image}" > /dev/null 2>&1 9>&- ||
+  # #3934: and the project's own VEX document, as scan-instance-image.yml passes it.
+  # Its output is kept only to tell a refused VEX document from a CVE; none of
+  # it is printed.
+  if ! scan="$(bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
+    --project-vex "${ROOT}/apps/instance/deploy/instance.vex.json" "${image}" 2>&1 9>&-)"; then
+    case "${scan}" in
+      *'scan-image-cves: CVE003 '*) stop 'CVE scan -- the project VEX document was refused (CVE003): not started' ;;
+    esac
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
+  fi
   pass 'CVE scan -- no critical or high CVE with a fix'
 }
 

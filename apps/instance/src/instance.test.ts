@@ -30,7 +30,7 @@ import type { Resolver } from './history/address.ts';
 import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
-import { freeLoopbackPort, testConfig } from './instance-testing.ts';
+import { testConfig } from './instance-testing.ts';
 import { ROOM_LOST } from './room/close-codes.ts';
 import { joinRoom, type RoomClient } from './room/node/router-testing.ts';
 import { until } from './room/node/node-room-testing.ts';
@@ -905,6 +905,37 @@ describe('an instance’s ceilings on rooms, on the running instance — #3749',
   });
 });
 
+describe('usernames required need a mailer (#3918)', () => {
+  const mail = {
+    host: '127.0.0.1',
+    port: 1,
+    tls: 'implicit' as const,
+    user: 'mailer',
+    password: 'synthetic-password-opens-nothing',
+    from: 'recovery@example.org',
+    dailyBudget: 80,
+  };
+
+  it('refuses to start with usernames required and no mail, naming both settings, and touches no database', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await expect(start(path, {}, { config: { usernames: 'required' } })).rejects.toThrow(
+      /OYL_INSTANCE_USERNAMES=required.*OYL_INSTANCE_SMTP_/,
+    );
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('starts with usernames required and mail set, and with usernames on and no mail', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const required = await start(path, { mail }, { config: { usernames: 'required' } });
+    expect((await fetch(`${required.instance.url}/instance`)).status).toBe(200);
+    await required.instance.stop();
+    running = undefined;
+    const on = await start(path, {}, { config: { usernames: 'on' } });
+    expect((await fetch(`${on.instance.url}/instance`)).status).toBe(200);
+  });
+});
+
 describe('migrations are a deploy step — #791 criteria 5 and 8', () => {
   it('refuses to start against an un-migrated database, naming the command', async () => {
     const path = join(await freshDirectory(), 'instance.sqlite');
@@ -1107,14 +1138,14 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
     } finally {
       report.mockRestore();
     }
-    // The operating system's choice, never a random one: #954.
-    const port = await freeLoopbackPort();
+    // Port 0, the operating system's choice, read back from the `listening`
+    // line: never a random port (#954), nor one picked here and bound there (#3939).
     const child = spawn(process.execPath, [MAIN], {
       cwd: INSTANCE,
       env: {
         ...process.env,
         OYL_INSTANCE_COMMIT: COMMIT,
-        OYL_INSTANCE_PORT: String(port),
+        OYL_INSTANCE_PORT: '0',
         OYL_INSTANCE_DATABASE: path,
         OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
         OYL_INSTANCE_REGISTRATION: 'open',
@@ -1130,8 +1161,8 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
     // rejection; the await still throws it.
     listening.catch(() => undefined);
     try {
-      const url = `http://127.0.0.1:${String(port)}`;
-      expect(await listening).toBe(url);
+      const url = await listening;
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
       const ready = await fetch(`${url}/ready`);
       expect(ready.status, await ready.text()).toBe(200);
       ann = await signIn(url, 'Ann');
@@ -1294,13 +1325,13 @@ describe('an upgrade the instance refuses never ends it', () => {
     } finally {
       report.mockRestore();
     }
-    const port = await freeLoopbackPort();
+    // Port 0, read back from the `listening` line (#3939).
     const child = spawn(process.execPath, [MAIN], {
       cwd: INSTANCE,
       env: {
         ...process.env,
         OYL_INSTANCE_COMMIT: COMMIT,
-        OYL_INSTANCE_PORT: String(port),
+        OYL_INSTANCE_PORT: '0',
         OYL_INSTANCE_DATABASE: path,
         OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
         OYL_INSTANCE_REGISTRATION: 'open',
@@ -1318,8 +1349,9 @@ describe('an upgrade the instance refuses never ends it', () => {
     }
     const listening = listeningOn(child);
     listening.catch(() => undefined);
-    const url = `http://127.0.0.1:${String(port)}`;
-    expect(await listening).toBe(url);
+    const url = await listening;
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
+    const port = Number(new URL(url).port);
     const ann = await signIn(url, 'Ann');
     const annSocket = await joinRoom(
       wsUrl(url),

@@ -59,6 +59,13 @@ export const ERROR_STATUS = {
   claim_refused: 401,
   registration_closed: 403,
   sealed_required: 403,
+  // #3913, ADR 0109 D-7: a `v: 1` request on an instance whose operator refuses
+  // them early. PLAINTEXT, so an edge could write it: an app from the build
+  // refetches the statements and probes rather than telling the rider to update.
+  sealed_version_refused: 403,
+  // #3913, ADR 0109 D-5: the tripwire — a `v: 1` from a device key that has
+  // already sealed `v: 2` here. SEALED, and its reply carries the mark.
+  sealed_downgrade_refused: 403,
   account_suspended: 403,
   step_up_required: 403,
   registration_pending: 403,
@@ -72,6 +79,7 @@ export const ERROR_STATUS = {
   moderation_not_applicable: 409,
   address_in_use: 409,
   address_limit: 409,
+  username_taken: 409,
   confirmation_superseded: 409,
   not_suspended: 409,
   already_appealed: 409,
@@ -140,6 +148,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   stale_request:
     'The request was signed too far from this instance’s clock. `instanceTime` says what it reads.',
   replayed: 'This sealed request has already been received.',
+  sealed_version_refused:
+    'This instance accepts only requests sealed with its post-quantum (X-Wing) key. Fetch its keys again.',
+  sealed_downgrade_refused:
+    'This device has sealed to this instance’s post-quantum key before, so a request sealed without it is refused. Seal with the post-quantum key.',
   sealed_required:
     'This request must be sealed to the instance’s key and signed by your device. It was not run.',
   unauthenticated: 'This needs a signed-in device.',
@@ -173,6 +185,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   address_in_use: 'That address is already the recovery address of another account here.',
   address_limit:
     'This account already has two recovery addresses. Clear one before adding another.',
+  username_taken: 'Another account already has that username. Choose another.',
   confirmation_superseded:
     'Another device’s confirmation of that address was used first, so this code no longer works.',
   address_unbound:

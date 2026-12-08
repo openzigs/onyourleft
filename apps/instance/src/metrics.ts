@@ -16,6 +16,8 @@
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
  * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
+ * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`) |
+ * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -26,6 +28,8 @@
  * `oyl_http_requests_total` over the `/v1/` routes: the sync API itself is
  * #776's, and its routes will be counted here by pattern with no edit.
  */
+
+import type { SealedVersionNumbers } from './sealed/version-counts.ts';
 
 export interface WorkerNumbers {
   readonly index: number;
@@ -106,13 +110,16 @@ export interface MailNumbers {
 
 /**
  * The whole document. A label value that is not safe throws, and the endpoint answers 500.
- * `mail` is the mailer's counters, only where the operator configured one.
+ * `mail` is the mailer's counters, only where the operator configured one;
+ * `sealed` the day's counts of classical sealed requests and probes by app
+ * version (#3913), only where the instance takes sealed requests.
  */
 export function renderMetrics(
   workers: readonly WorkerNumbers[],
   http: HttpCounters,
   instance?: InstanceNumbers,
   mail?: MailNumbers,
+  sealed?: SealedVersionNumbers,
 ): string {
   const out: string[] = [];
   const gauge = (name: string, help: string) => {
@@ -210,6 +217,27 @@ export function renderMetrics(
       'Recovery codes not mailed because one athlete reached the day’s cap while the recovery share was under pressure.',
     );
     out.push(`oyl_mail_recovery_capped_total ${String(mail.capped)}`);
+  }
+  if (sealed !== undefined) {
+    gauge(
+      'oyl_sealed_classical_requests',
+      'Sealed v: 1 requests this UTC day, by the app version their frame header names (older: none; other: not a version, or past the day’s 64).',
+    );
+    for (const [version, count] of sealed.classical) {
+      out.push(line('oyl_sealed_classical_requests', { app_version: version }, count));
+    }
+    gauge(
+      'oyl_sealed_probes',
+      'Sealed probes this UTC day, by app version, counted apart from the v: 1 requests.',
+    );
+    for (const [version, count] of sealed.probes) {
+      out.push(line('oyl_sealed_probes', { app_version: version }, count));
+    }
+    gauge(
+      'oyl_sealed_counts_period_start_seconds',
+      'When the UTC day the sealed counts are for began, Unix seconds.',
+    );
+    out.push(`oyl_sealed_counts_period_start_seconds ${String(sealed.periodStart)}`);
   }
   return `${out.join('\n')}\n`;
 }

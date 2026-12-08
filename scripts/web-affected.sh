@@ -127,6 +127,9 @@ affects() {
     apps/instance/deploy/home/*) return 0 ;;
     # A web test reads the image exception list (#3776), so a change to it counts.
     apps/instance/deploy/image-exceptions.txt) return 0 ;;
+    # home-compose.test.ts lists apps/instance/deploy/ (#3776), so the derived
+    # check counts every file directly in it as read: the scan's VEX (#3934).
+    apps/instance/deploy/instance.vex.json) return 0 ;;
     # vps-compose.test.ts reads these (#3729).
     apps/instance/deploy/vps/compose.yaml | apps/instance/deploy/vps/caddy/Caddyfile) return 0 ;;
     apps/instance/deploy/vps/instance.env.example) return 0 ;;

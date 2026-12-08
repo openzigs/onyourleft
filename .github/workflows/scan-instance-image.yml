@@ -22,6 +22,17 @@
 # fix and no VEX statement is still red: the remedy is a newer DHI digest,
 # mirrored by the owner (mirror-base-image.yml, `dhi_images`) and pinned.
 #
+# #3934: the scan also passes the project's own VEX document,
+# apps/instance/deploy/instance.vex.json, with --project-vex: a not_affected
+# statement this project wrote and reviewed, each with its justification, for
+# a base-image package pinned to one version. scan-image-cves.sh refuses the
+# document (CVE003) if a statement says more than that, so a newer base with
+# another version of the package is scanned, and judged, again.
+#
+# #3944: scan-image-cves.sh reads no `.trivyignore`, no `trivy.yaml` and no
+# TRIVY_* variable, so neither file can clear a finding; both are in `paths:`
+# all the same, so a pull request that adds one runs this scan.
+#
 # No secret: `contents: read`. Trivy, cosign and regctl are pinned by version
 # and SHA-256, read on 2026-12-05 from each release's own checksum list.
 # Standard runner label only (CLAUDE.md section 8).
@@ -36,8 +47,11 @@ on:
       - apps/instance/package.json
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
+      - apps/instance/deploy/instance.vex.json
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
+      - .trivyignore
+      - trivy.yaml
       - .github/workflows/scan-instance-image.yml
   pull_request:
     paths:
@@ -45,8 +59,11 @@ on:
       - apps/instance/package.json
       - pnpm-lock.yaml
       - scripts/scan-image-cves.sh
+      - apps/instance/deploy/instance.vex.json
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
+      - .trivyignore
+      - trivy.yaml
       - .github/workflows/scan-instance-image.yml
   schedule:
     - cron: '17 6 * * *'
@@ -121,4 +138,5 @@ jobs:
           vex=()
           for document in "${RUNNER_TEMP}"/vex/*.vex.json; do vex+=(--vex "${document}"); done
           [ "${#vex[@]}" -gt 0 ] || { echo '::error::No VEX document was kept for the base image.'; exit 1; }
-          bash scripts/scan-image-cves.sh "${vex[@]}" onyourleft-instance:scan
+          bash scripts/scan-image-cves.sh "${vex[@]}" \
+            --project-vex apps/instance/deploy/instance.vex.json onyourleft-instance:scan

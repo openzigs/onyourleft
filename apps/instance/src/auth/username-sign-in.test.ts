@@ -1,0 +1,892 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **A username, sign-in by email, mail links and the billing token** (#3509,
+ * ADR 0105 D-2.2, D-2.3, D-2.6), every case through the route a client uses
+ * and read back through the store or the route a consumer reads.
+ */
+
+import { afterEach, describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
+
+import { ERASE_ACCOUNT_PURPOSE, RECOVER_PURPOSE } from '@onyourleft/domain';
+
+import { ROUTES } from '../routes.ts';
+import { UsernameTakenError } from '../store/sql-store.ts';
+import {
+  ATHLETE_A,
+  ATHLETE_B,
+  createStoreHarness,
+  registrationFixture,
+  type StoreHarness,
+} from '../store/testing/index.ts';
+import type { Schema } from '../route-kit.ts';
+import {
+  BILLING_TOKEN_LIFETIME_SECONDS,
+  DEFAULT_LIMITS,
+  mailLinkBase,
+  RECOVERY_ADDRESS_HOLD_SECONDS,
+} from './identity.ts';
+import {
+  startIdentityInstance,
+  TEST_ORIGIN,
+  testDevice,
+  type IdentityInstance,
+  type TestDevice,
+} from './identity-testing.ts';
+import { startModerationWorld } from '../moderation/moderation-testing.ts';
+import { MAIL_LINK_PAGE_HEADERS, PAGE_SCRIPT, PAGE_SCRIPT_SHA256 } from './mail-link-page.ts';
+import {
+  billingMailText,
+  CONFIRM_LINK_PATH,
+  confirmationMailText,
+  RECOVER_LINK_PATH,
+  recoveryMailText,
+} from './recovery-mail.ts';
+import { checkUsername, RESERVED_USERNAMES } from './username.ts';
+
+let world: IdentityInstance | undefined;
+afterEach(async () => {
+  await world?.close();
+  world = undefined;
+});
+
+type Options = Parameters<typeof startIdentityInstance>[0];
+
+async function start(options: Options = {}): Promise<IdentityInstance> {
+  world = await startIdentityInstance({ emailRecovery: true, usernames: 'on', ...options });
+  return world;
+}
+
+const HOLD_MS = RECOVERY_ADDRESS_HOLD_SECONDS * 1000;
+
+interface Answer {
+  readonly status: number;
+  readonly body: unknown;
+}
+
+interface Key {
+  readonly device: TestDevice;
+  readonly token: string;
+  readonly athleteId: string;
+}
+
+const codeIn = (answer: Answer): unknown =>
+  (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
+
+const fieldIn = (answer: Answer): unknown =>
+  (answer.body as { error?: { fields?: { field?: unknown }[] } } | null)?.error?.fields?.[0]?.field;
+
+async function register(w: IdentityInstance, extra: Record<string, unknown> = {}): Promise<Key> {
+  const device = await testDevice();
+  const signed = await w.signIn(device, extra);
+  expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+  return {
+    device,
+    token: signed.body.sessionToken as string,
+    athleteId: signed.body.athleteId as string,
+  };
+}
+
+function call(w: IdentityInstance, key: Key, method: string, path: string, body?: unknown) {
+  return w.call(method, path, { token: key.token, ...(body === undefined ? {} : { body }) });
+}
+
+/** `key` gives and confirms `address`, then the hold is waited out: established. */
+async function establish(w: IdentityInstance, key: Key, address: string): Promise<void> {
+  const given = await call(w, key, 'POST', '/v1/auth/recovery-email', { address });
+  expect(given.status, JSON.stringify(given.body)).toBe(204);
+  const confirmed = await call(w, key, 'POST', '/v1/auth/recovery-email/confirm', {
+    token: w.confirmations.at(-1)!.token,
+  });
+  expect(confirmed.status, JSON.stringify(confirmed.body)).toBe(204);
+  w.clock.ms += HOLD_MS + 60_000;
+}
+
+/** `recover` on a NEW device with a mailed token. */
+async function recoverWith(w: IdentityInstance, emailToken: string): Promise<Answer> {
+  const device = await testDevice();
+  const statement = await device.statement(await w.nonceFor(device), {
+    purpose: RECOVER_PURPOSE,
+    issuedAt: Math.floor(w.clock.ms / 1000),
+  });
+  return w.call('POST', '/v1/auth/recover', { body: { ...statement, emailToken } });
+}
+
+async function account(w: IdentityInstance, key: Key) {
+  const read = await call(w, key, 'GET', '/v1/auth/account');
+  expect(read.status).toBe(200);
+  return read.body as { username: string | null; healthDataConsentedAt: number | null };
+}
+
+describe('a username’s rules (#3509, ADR 0105 D-2.2)', () => {
+  it('takes 3 to 30 of a-z 0-9 - _, case-folded, and refuses the rest', () => {
+    expect(checkUsername('Anna_Rides-2')).toEqual({ ok: true, username: 'anna_rides-2' });
+    expect(checkUsername('  bea  ')).toEqual({ ok: true, username: 'bea' });
+    expect(checkUsername('ab')).toEqual({ ok: false, problem: 'length' });
+    expect(checkUsername('a'.repeat(31))).toEqual({ ok: false, problem: 'length' });
+    expect(checkUsername('a'.repeat(30))).toEqual({ ok: true, username: 'a'.repeat(30) });
+    expect(checkUsername('anna rides')).toEqual({ ok: false, problem: 'characters' });
+    expect(checkUsername('anna.r')).toEqual({ ok: false, problem: 'characters' });
+    expect(checkUsername('ánna')).toEqual({ ok: false, problem: 'characters' });
+    expect(checkUsername('-anna')).toEqual({ ok: false, problem: 'characters' });
+  });
+
+  it('refuses every reserved word, folded and with its separators taken out', () => {
+    for (const word of RESERVED_USERNAMES) {
+      expect(checkUsername(word.toUpperCase())).toEqual({ ok: false, problem: 'reserved' });
+    }
+    expect(checkUsername('on-your-left')).toEqual({ ok: false, problem: 'reserved' });
+    expect(checkUsername('admin_')).toEqual({ ok: false, problem: 'reserved' });
+    expect(checkUsername('ad_min')).toEqual({ ok: false, problem: 'reserved' });
+  });
+});
+
+describe('a username at sign-up and after (#3509)', () => {
+  it('is kept folded at registration, read back by the rider’s own account, and unique case-folded', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'Anna_R' });
+    expect((await account(w, anna)).username).toBe('anna_r');
+    expect(await w.freshRead((store) => store.findAthleteByUsername('anna_r'))).toBe(
+      anna.athleteId,
+    );
+
+    const again = await w.signIn(await testDevice(), { username: 'ANNA_r' });
+    expect(codeIn(again)).toBe('username_taken');
+    expect(again.status).toBe(409);
+  });
+
+  it('is refused where the instance takes none, and is off unless the operator turns it on', async () => {
+    const w = await start({ usernames: undefined });
+    const refused = await w.signIn(await testDevice(), { username: 'anna' });
+    expect(codeIn(refused)).toBe('validation_failed');
+    expect(fieldIn(refused)).toBe('username');
+    const rider = await register(w);
+    expect(codeIn(await call(w, rider, 'POST', '/v1/auth/username', { username: 'anna' }))).toBe(
+      'not_found',
+    );
+    expect(
+      codeIn(await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } })),
+    ).toBe('not_found');
+  });
+
+  it('rate-limits the taken answer per client address, counting every try before the look', async () => {
+    const w = await start({
+      limits: {
+        ...DEFAULT_LIMITS,
+        registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
+        sealedPerSession: { limit: 10_000, windowMs: 60_000 },
+        sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        usernameChecksPerAddress: { limit: 2, windowMs: 60 * 60_000 },
+      },
+    });
+    await register(w, { username: 'anna' });
+    expect(codeIn(await w.signIn(await testDevice(), { username: 'anna' }))).toBe('username_taken');
+    // Over the limit, a free name and a taken one answer alike.
+    expect(codeIn(await w.signIn(await testDevice(), { username: 'anna' }))).toBe('rate_limited');
+    expect(codeIn(await w.signIn(await testDevice(), { username: 'free-name' }))).toBe(
+      'rate_limited',
+    );
+  });
+
+  it('on an invite-only instance tells a taken name to the holder of a spendable invitation and to nobody else', async () => {
+    const w = await startModerationWorld({
+      emailRecovery: true,
+      usernames: 'on',
+      registration: 'invite',
+    });
+    world = w;
+    expect((await w.as(w.owner, 'POST', '/v1/auth/username', { username: 'anna' })).status).toBe(
+      200,
+    );
+    // No invitation: a name that is held and one that is free answer alike.
+    const bogus = 'aaaa-bbbb-cccc-dddd';
+    const taken = await w.signIn(await testDevice(), { username: 'anna', inviteCode: bogus });
+    const free = await w.signIn(await testDevice(), { username: 'free-name', inviteCode: bogus });
+    expect(codeIn(taken)).toBe('code_unknown');
+    expect(codeIn(free)).toBe('code_unknown');
+    // A spendable invitation reaches the name, and a refusal spends nothing.
+    const { inviteCode } = (
+      await w.as(w.owner, 'POST', '/v1/moderation/invites', { reason: 'Tuesday group' })
+    ).body as { inviteCode: string };
+    const held = await w.signIn(await testDevice(), { username: 'anna', inviteCode });
+    expect(codeIn(held)).toBe('username_taken');
+    const used = await w.signIn(await testDevice(), { username: 'free-name', inviteCode });
+    expect(used.status, JSON.stringify(used.body)).toBe(200);
+  });
+
+  it('is chosen or changed later by the rider, and another’s name is refused, rate-limited per athlete', async () => {
+    const w = await start({
+      limits: {
+        ...DEFAULT_LIMITS,
+        registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
+        sealedPerSession: { limit: 10_000, windowMs: 60_000 },
+        sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        usernameChecksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
+      },
+    });
+    await register(w, { username: 'anna' });
+    const bea = await register(w);
+    const set = await call(w, bea, 'POST', '/v1/auth/username', { username: 'Bea' });
+    expect(set).toEqual({ status: 200, body: { username: 'bea' } });
+    const changed = await call(w, bea, 'POST', '/v1/auth/username', { username: 'bea-2' });
+    expect(changed.status).toBe(200);
+    expect((await account(w, bea)).username).toBe('bea-2');
+    expect(await w.freshRead((store) => store.findAthleteByUsername('bea'))).toBeUndefined();
+    expect(codeIn(await call(w, bea, 'POST', '/v1/auth/username', { username: 'ANNA' }))).toBe(
+      'username_taken',
+    );
+    expect(codeIn(await call(w, bea, 'POST', '/v1/auth/username', { username: 'bea-3' }))).toBe(
+      'rate_limited',
+    );
+    expect((await account(w, bea)).username).toBe('bea-2');
+  });
+
+  it('on the hosted sign-up, asks for a username, an address, 18+ and the health-data consent, and writes nothing without one', async () => {
+    const w = await start({ usernames: 'required' });
+    const full = {
+      username: 'cat',
+      recoveryEmail: 'cat@example.org',
+      confirmsAdult: true,
+      consentsToHealthData: true,
+    };
+    for (const [field, without] of [
+      ['username', { ...full, username: undefined }],
+      ['recoveryEmail', { ...full, recoveryEmail: undefined }],
+      ['confirmsAdult', { ...full, confirmsAdult: false }],
+      ['consentsToHealthData', { ...full, consentsToHealthData: undefined }],
+    ] as const) {
+      // Through JSON, as the wire carries it: a field set to undefined is not sent.
+      const sent = JSON.parse(JSON.stringify(without)) as Record<string, unknown>;
+      const refused = await w.signIn(await testDevice(), sent);
+      expect(codeIn(refused), field).toBe('validation_failed');
+      expect(fieldIn(refused), field).toBe(field);
+    }
+    expect(await w.freshRead((store) => store.anyAthlete())).toBe(false);
+
+    const cat = await register(w, full);
+    const read = await account(w, cat);
+    expect(read.username).toBe('cat');
+    expect(read.healthDataConsentedAt).toBe(Math.floor(w.clock.ms / 1000));
+  });
+
+  it('lets a moderator’s key register on the hosted sign-up without it, as it registers in every mode', async () => {
+    const owner = await testDevice();
+    const w = await start({ usernames: 'required', moderators: { owner: owner.publicKey } });
+    const signed = await w.signIn(owner);
+    expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+  });
+});
+
+/** Every property name anywhere in a schema. */
+function propertyNames(schema: Schema | undefined): string[] {
+  if (schema === undefined || !('type' in schema)) return [];
+  if (schema.type === 'array' && 'items' in schema) return propertyNames(schema.items);
+  if ('properties' in schema) {
+    return Object.entries(schema.properties).flatMap(([name, inner]) => [
+      name,
+      ...propertyNames(inner),
+    ]);
+  }
+  return [];
+}
+
+describe('the username is never shown to another rider (#3509, D-2.2)', () => {
+  it('is in no answer of any route that reaches another athlete, read from the route table', () => {
+    const crossAthlete = ROUTES.filter((route) => route.reaches !== 'own');
+    expect(crossAthlete.length).toBeGreaterThan(0);
+    for (const route of crossAthlete) {
+      const schema =
+        route.response.contentType === 'application/json' || route.response.contentType === 'sealed'
+          ? route.response.schema
+          : undefined;
+      expect(propertyNames(schema), `${route.method} ${route.path}`).not.toContain('username');
+    }
+  });
+
+  it('is answered by exactly the rider’s own routes that say so, and no other', () => {
+    const naming = ROUTES.filter((route) =>
+      propertyNames(
+        route.response.contentType === 'application/json' ? route.response.schema : undefined,
+      ).includes('username'),
+    ).map((route) => `${route.method} ${route.path}`);
+    // Each answers the rider's own account, the caller's and nobody else's.
+    expect(naming.sort()).toEqual([
+      'GET /v1/auth/account',
+      'POST /v1/auth/adult',
+      'POST /v1/auth/username',
+    ]);
+  });
+
+  it('is not in what another rider reads of an athlete, nor in the room ticket’s name', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna-secret-name' });
+    const bea = await register(w);
+    const seen = await call(w, bea, 'GET', `/v1/athletes/${anna.athleteId}`);
+    expect(seen.status).toBe(200);
+    expect(JSON.stringify(seen.body)).not.toContain('anna-secret-name');
+    // The ONE public projection every room, board and page is built on.
+    const profile = await w.identity.profile(anna.athleteId);
+    expect(JSON.stringify(profile)).not.toContain('anna-secret-name');
+  });
+});
+
+describe('sign in by email on a new device (#3509, ADR 0105 D-2.3)', () => {
+  it('mails a code to the established addresses of a username, which adds a key through the recovery route', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    const asked = await w.call('POST', '/v1/auth/recover/email', { body: { username: 'ANNA' } });
+    expect(asked.status).toBe(204);
+    await w.identity.mailSettled();
+    const mailed = w.mail.at(-1)!;
+    expect(mailed.address).toBe('anna@example.org');
+    expect(mailed.text).toContain(mailed.token);
+
+    const recovered = await recoverWith(w, mailed.token);
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+    expect((recovered.body as { athleteId: string }).athleteId).toBe(anna.athleteId);
+    // Read back: the athlete now holds two keys.
+    expect(await w.freshRead((store) => store.listDeviceKeys(anna.athleteId))).toHaveLength(2);
+  });
+
+  it('answers a username nobody holds exactly as one somebody does, and mails nobody', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    const known = await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    const unknown = await w.call('POST', '/v1/auth/recover/email', {
+      body: { username: 'nobody-here' },
+    });
+    expect(unknown).toEqual(known);
+    await w.identity.mailSettled();
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
+  });
+
+  it('mails nothing to an address in its 7-day hold', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    // A second address, given and confirmed, and still held.
+    await call(w, anna, 'POST', '/v1/auth/recovery-email', { address: 'new@example.org' });
+    await call(w, anna, 'POST', '/v1/auth/recovery-email/confirm', {
+      token: w.confirmations.at(-1)!.token,
+    });
+    await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    await w.identity.mailSettled();
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
+  });
+
+  it('re-checks the address at redemption: a code mailed to an address since cleared adds nothing', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    await w.identity.mailSettled();
+    const token = w.mail.at(-1)!.token;
+    // Cleared with the step-up of a code mailed to that very address.
+    const another = (await w.call('POST', '/v1/auth/recover/email', {
+      body: { address: 'anna@example.org' },
+    })) as Answer;
+    expect(another.status).toBe(204);
+    await w.identity.mailSettled();
+    const cleared = await call(w, anna, 'POST', '/v1/auth/recovery-email/clear', {
+      address: 'anna@example.org',
+      emailToken: w.mail.at(-1)!.token,
+    });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(204);
+    expect(codeIn(await recoverWith(w, token))).toBe('address_unbound');
+    expect(await w.freshRead((store) => store.listDeviceKeys(anna.athleteId))).toHaveLength(1);
+  });
+
+  it('refuses a body with both an address and a username, or neither', async () => {
+    const w = await start();
+    for (const body of [{}, { address: 'a@example.org', username: 'anna' }]) {
+      expect(codeIn(await w.call('POST', '/v1/auth/recover/email', { body }))).toBe(
+        'validation_failed',
+      );
+    }
+  });
+});
+
+describe('a mail’s link (#3509, ADR 0105 D-2.3)', () => {
+  it('is an https: link on the instance’s own origin with the code in the fragment, only where TLS ends on the box', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const anna = await register(w, { username: 'anna' });
+    await call(w, anna, 'POST', '/v1/auth/recovery-email', { address: 'anna@example.org' });
+    const confirmation = w.confirmations.at(-1)!;
+    const confirmLink = new URL(/https:\/\/\S+/.exec(confirmation.text)![0]);
+    expect(confirmLink.origin).toBe(TEST_ORIGIN);
+    expect(confirmLink.pathname).toBe(CONFIRM_LINK_PATH);
+    expect(confirmLink.search).toBe('');
+    expect(confirmLink.hash).toBe(`#${confirmation.token}`);
+    expect(confirmation.text).toContain(`Your confirmation code: ${confirmation.token}`);
+
+    await call(w, anna, 'POST', '/v1/auth/recovery-email/confirm', { token: confirmation.token });
+    w.clock.ms += HOLD_MS + 60_000;
+    await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    await w.identity.mailSettled();
+    const recovery = w.mail.at(-1)!;
+    const recoverLink = new URL(/https:\/\/\S+/.exec(recovery.text)![0]);
+    expect(`${recoverLink.origin}${recoverLink.pathname}${recoverLink.search}`).toBe(
+      `${TEST_ORIGIN}${RECOVER_LINK_PATH}`,
+    );
+    expect(recoverLink.hash).toBe(`#${recovery.token}`);
+    expect(recovery.text).toContain(`Your recovery code: ${recovery.token}`);
+  });
+
+  it('is in no mail where the operator did not declare TLS on the box', async () => {
+    const w = await start();
+    const anna = await register(w);
+    await call(w, anna, 'POST', '/v1/auth/recovery-email', { address: 'anna@example.org' });
+    expect(w.confirmations.at(-1)!.text).not.toMatch(/https?:|\/\//);
+  });
+
+  it('is never on an origin that is not https:, whatever the operator declares', () => {
+    expect(mailLinkBase('https://ride.example', true)).toBe('https://ride.example');
+    expect(mailLinkBase('https://ride.example', false)).toBeUndefined();
+    expect(mailLinkBase('http://127.0.0.1:8080', true)).toBeUndefined();
+    expect(mailLinkBase('not a url', true)).toBeUndefined();
+  });
+});
+
+describe('the page a link opens (#3509, ADR 0105 D-2.3)', () => {
+  it('sends no-referrer, no-store and a policy that runs only its own script, and loads nothing from another origin', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    for (const path of [RECOVER_LINK_PATH, CONFIRM_LINK_PATH]) {
+      const response = await fetch(`${w.url}${path}`);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('referrer-policy')).toBe('no-referrer');
+      expect(response.headers.get('cache-control')).toBe('no-store');
+      const policy = response.headers.get('content-security-policy') ?? '';
+      expect(policy).toContain("default-src 'none'");
+      expect(policy).toContain(`script-src 'sha256-${PAGE_SCRIPT_SHA256}'`);
+      expect(policy).toContain("form-action 'none'");
+      const html = await response.text();
+      // No resource of any kind from anywhere: no src, no href, no URL, no form.
+      expect(html).not.toMatch(/\ssrc=|\shref=|https?:|\/\/|<form|<link|<img|<iframe/i);
+      expect(html).toContain(`<script>${PAGE_SCRIPT}</script>`);
+    }
+  });
+
+  it('allows exactly the script it serves: the policy’s hash is the script’s', () => {
+    const hash = createHash('sha256').update(PAGE_SCRIPT).digest('base64');
+    expect(hash).toBe(PAGE_SCRIPT_SHA256);
+    expect(MAIL_LINK_PAGE_HEADERS['content-security-policy']).toContain(hash);
+  });
+
+  it('changes nothing when a link is opened: a GET writes no byte, and the code still works after', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    await w.identity.mailSettled();
+    const mailed = w.mail.at(-1)!;
+    const link = /https:\/\/\S+/.exec(mailed.text)![0];
+    const before = await w.databaseBytes();
+    const opened = await fetch(`${w.url}${new URL(link).pathname}${new URL(link).hash}`);
+    expect(opened.status).toBe(200);
+    expect(await opened.text()).not.toContain(mailed.token);
+    expect(await w.databaseBytes()).toBe(before);
+    expect(
+      (await w.freshRead((store) => store.listEmailRecoveryTokens(anna.athleteId))).every(
+        (token) => token.usedAt === null,
+      ),
+    ).toBe(true);
+    expect((await recoverWith(w, mailed.token)).status).toBe(200);
+  });
+});
+
+describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
+  async function billed(w: IdentityInstance): Promise<{ anna: Key; token: string }> {
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    const asked = await w.call('POST', '/v1/billing/mail', {
+      body: { username: 'anna' },
+      plain: true,
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+    await w.identity.mailSettled();
+    const mailed = w.mail.at(-1)!;
+    expect(mailed.subject).toBe(billingMailText(mailed.token).subject);
+    return { anna, token: mailed.token };
+  }
+
+  it('counts every try at a code per client address, so a flood of guesses is refused before the store', async () => {
+    const w = await start({
+      tlsEndsOnBox: true,
+      limits: { ...DEFAULT_LIMITS, confirmationsPerAddress: { limit: 2, windowMs: 10 * 60_000 } },
+    });
+    const { token } = await billed(w);
+    const guess = (body: unknown) => w.call('POST', '/v1/billing/session', { body, plain: true });
+    expect(codeIn(await guess({ token: 'wrong-wrong-wrong' }))).toBe('code_unknown');
+    expect(codeIn(await guess({ token: 'wrong-wrong-wrong' }))).toBe('code_unknown');
+    // Over the limit even the right code is refused, and spent nothing.
+    expect(codeIn(await guess({ token }))).toBe('rate_limited');
+    w.clock.ms += 10 * 60_000 + 1;
+    expect((await guess({ token })).status).toBe(200);
+  });
+
+  it('forgets the client address it counted once its window ends, with no further request (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const window = DEFAULT_LIMITS.confirmationsPerAddress.windowMs;
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
+    const tried = await w.call('POST', '/v1/billing/session', {
+      body: { token: 'wrong-wrong-wrong' },
+      plain: true,
+    });
+    expect(codeIn(tried)).toBe('code_unknown');
+    // The billing try's count of the client address, and nothing else.
+    expect(w.identity.heldRateLimitKeys()).toBe(1);
+    w.clock.ms += window + w.identity.rateLimitSweepPeriodMs;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
+  });
+
+  it('is redeemed by a POST alone, once: a GET spends nothing', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const got = await fetch(`${w.url}/v1/billing/session#${token}`);
+    expect(got.status).not.toBe(200);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const session = spent.body as { billingSession: string; expiresAt: number };
+    // Read back through the store billing will read (#3517): the athlete's.
+    const held = await w.freshRead(async (store) =>
+      store.findBillingSession(
+        createHash('sha256').update(session.billingSession).digest('hex'),
+        Math.floor(w.clock.ms / 1000),
+        Math.floor(w.clock.ms / 1000) - RECOVERY_ADDRESS_HOLD_SECONDS,
+      ),
+    );
+    expect(held?.athleteId).toBe(anna.athleteId);
+    expect(
+      codeIn(await w.call('POST', '/v1/billing/session', { body: { token }, plain: true })),
+    ).toBe('code_used');
+  });
+
+  it('opens a session the store answers only while it is good: unexpired, not suspended, its address still bound and established (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    expect(spent.status, JSON.stringify(spent.body)).toBe(200);
+    const session = spent.body as { billingSession: string; expiresAt: number };
+    const sha = createHash('sha256').update(session.billingSession).digest('hex');
+    const openedAt = Math.floor(w.clock.ms / 1000);
+    const heldSinceNow = () => Math.floor(w.clock.ms / 1000) - RECOVERY_ADDRESS_HOLD_SECONDS;
+    const find = (at = openedAt, heldSince = heldSinceNow()) =>
+      w.freshRead((store) => store.findBillingSession(sha, at, heldSince));
+
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    // Expired: at its expiry and after.
+    expect(await find(session.expiresAt - 1)).toMatchObject({ athleteId: anna.athleteId });
+    expect(await find(session.expiresAt)).toBeUndefined();
+    // Its address inside a hold, as one bound again after a clear would be.
+    expect(await find(openedAt, 0)).toBeUndefined();
+
+    // A second address of hers, established: it is not the one the session
+    // was opened by, so it does not keep the session alive.
+    await establish(w, anna, 'anna.second@example.org');
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    // Its own address cleared: no longer bound to her.
+    await w.call('POST', '/v1/auth/recover/email', { body: { address: 'anna@example.org' } });
+    await w.identity.mailSettled();
+    const cleared = await call(w, anna, 'POST', '/v1/auth/recovery-email/clear', {
+      address: 'anna@example.org',
+      emailToken: w.mail.at(-1)!.token,
+    });
+    expect(cleared.status, JSON.stringify(cleared.body)).toBe(204);
+    expect(await find()).toBeUndefined();
+  });
+
+  it('opens a session the store stops answering once its athlete is suspended (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const bea = await register(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    const session = spent.body as { billingSession: string };
+    const sha = createHash('sha256').update(session.billingSession).digest('hex');
+    const at = Math.floor(w.clock.ms / 1000);
+    const find = () =>
+      w.freshRead((store) => store.findBillingSession(sha, at, at - RECOVERY_ADDRESS_HOLD_SECONDS));
+    expect((await find())?.athleteId).toBe(anna.athleteId);
+    await w.freshRead((store) =>
+      store.moderate({
+        action: 'suspend',
+        actorAthleteId: bea.athleteId,
+        targetAthleteId: anna.athleteId,
+        reportId: null,
+        reason: 'Synthetic',
+        at,
+      }),
+    );
+    expect(await find()).toBeUndefined();
+  });
+
+  it('expires', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { token } = await billed(w);
+    w.clock.ms += BILLING_TOKEN_LIFETIME_SECONDS * 1000;
+    expect(
+      codeIn(await w.call('POST', '/v1/billing/session', { body: { token }, plain: true })),
+    ).toBe('code_expired');
+  });
+
+  it('cannot add a device key, recover, or confirm an address', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    expect(codeIn(await recoverWith(w, token))).toBe('code_unknown');
+    expect(codeIn(await call(w, anna, 'POST', '/v1/auth/recovery-email/confirm', { token }))).toBe(
+      'code_unknown',
+    );
+    expect(await w.freshRead((store) => store.listDeviceKeys(anna.athleteId))).toHaveLength(1);
+    // And a recovery code is no billing code.
+    await w.call('POST', '/v1/auth/recover/email', { body: { username: 'anna' } });
+    await w.identity.mailSettled();
+    expect(
+      codeIn(
+        await w.call('POST', '/v1/billing/session', {
+          body: { token: w.mail.at(-1)!.token },
+          plain: true,
+        }),
+      ),
+    ).toBe('code_unknown');
+  });
+
+  it('opens a session that no route taking a session accepts, read from the route table (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    const spent = await w.call('POST', '/v1/billing/session', { body: { token }, plain: true });
+    const billingSession = (spent.body as { billingSession: string }).billingSession;
+    // Every route the table says takes a session: sync, history, analysis,
+    // account, rooms and the rest, so a route added later is walked too.
+    const sessionRoutes = ROUTES.filter((route) => route.auth === 'session');
+    expect(sessionRoutes.length).toBeGreaterThan(50);
+    for (const route of sessionRoutes) {
+      const path = route.path.replace(/\{[^}]+\}/g, 'x');
+      const answered = await w.call(route.method, path, {
+        token: billingSession,
+        signer: anna.device,
+        ...(route.method === 'GET' || route.method === 'DELETE' ? {} : { body: {} }),
+      });
+      expect(answered.status, `${route.method} ${route.path}`).toBe(401);
+    }
+    // And the rider's own session is still accepted, so the 401s are the
+    // billing session's and not the harness's.
+    expect((await call(w, anna, 'GET', '/v1/auth/session')).status).toBe(200);
+  });
+
+  it('re-checks its address when spent, as every mailed token is', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const { anna, token } = await billed(w);
+    await w.call('POST', '/v1/auth/recover/email', { body: { address: 'anna@example.org' } });
+    await w.identity.mailSettled();
+    await call(w, anna, 'POST', '/v1/auth/recovery-email/clear', {
+      address: 'anna@example.org',
+      emailToken: w.mail.at(-1)!.token,
+    });
+    expect(
+      codeIn(await w.call('POST', '/v1/billing/session', { body: { token }, plain: true })),
+    ).toBe('address_unbound');
+  });
+
+  it('answers an unknown username or address as a known one, and mails nobody', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    const known = await w.call('POST', '/v1/billing/mail', {
+      body: { address: 'anna@example.org' },
+      plain: true,
+    });
+    const unknown = await w.call('POST', '/v1/billing/mail', {
+      body: { address: 'nobody@example.org' },
+      plain: true,
+    });
+    expect(unknown).toEqual(known);
+    await w.identity.mailSettled();
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
+  });
+
+  it('is held to the per-athlete daily cap while the day’s recovery share is under pressure', async () => {
+    const sent: string[] = [];
+    let capped = 0;
+    const w = await start({
+      tlsEndsOnBox: true,
+      limits: {
+        ...DEFAULT_LIMITS,
+        registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
+        sealedPerSession: { limit: 10_000, windowMs: 60_000 },
+        sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        confirmationRequestsPerAthletePerDay: 10_000,
+        recoveryMailsPerAthletePerDay: 1,
+      },
+      emailRecovery: () => ({
+        send: (_address, token) => {
+          sent.push(token);
+          return Promise.resolve();
+        },
+        confirm: () => Promise.resolve(),
+        notice: () => Promise.resolve(),
+        recoveryUnderPressure: () => Promise.resolve(true),
+        recoveryCapped: () => {
+          capped += 1;
+        },
+      }),
+    });
+    const anna = await register(w, { username: 'anna' });
+    await w.freshRead(async (store) => {
+      // Bound and established without a mail: the store's own confirmation.
+      await store.putEmailConfirmation({
+        tokenSha256: 'f'.repeat(64),
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        expiresAt: Math.floor(w.clock.ms / 1000) + 60,
+        requestedByKey: anna.device.publicKey,
+      });
+      await store.confirmRecoveryEmail(
+        anna.athleteId,
+        'f'.repeat(64),
+        Math.floor(w.clock.ms / 1000),
+        anna.device.publicKey,
+        2,
+      );
+    });
+    w.clock.ms += HOLD_MS + 60_000;
+    for (const body of [{ username: 'anna' }, { address: 'anna@example.org' }]) {
+      await w.call('POST', '/v1/billing/mail', { body, plain: true });
+    }
+    await w.identity.mailSettled();
+    expect(sent).toHaveLength(1);
+    expect(capped).toBe(1);
+  });
+
+  it('is not asked for by username where the instance takes none, even for a name the store still holds (#3918)', async () => {
+    const w = await start({ tlsEndsOnBox: true, usernames: 'off' });
+    const anna = await register(w);
+    await establish(w, anna, 'anna@example.org');
+    // A name kept from when usernames were on.
+    expect(await w.freshRead((store) => store.setUsername(anna.athleteId, 'anna', 1))).toBe('set');
+    const asked = await w.call('POST', '/v1/billing/mail', {
+      body: { username: 'anna' },
+      plain: true,
+    });
+    expect(asked.status).toBe(400);
+    expect(fieldIn(asked)).toBe('username');
+    await w.identity.mailSettled();
+    expect(w.mail).toEqual([]);
+    // By address it still goes.
+    await w.call('POST', '/v1/billing/mail', {
+      body: { address: 'anna@example.org' },
+      plain: true,
+    });
+    await w.identity.mailSettled();
+    expect(w.mail.map((each) => each.address)).toEqual(['anna@example.org']);
+  });
+
+  it('is not served where mail links are off', async () => {
+    const w = await start();
+    expect(
+      codeIn(await w.call('POST', '/v1/billing/mail', { body: { username: 'anna' }, plain: true })),
+    ).toBe('not_found');
+    expect(
+      codeIn(await w.call('POST', '/v1/billing/session', { body: { token: 'x' }, plain: true })),
+    ).toBe('not_found');
+  });
+});
+
+describe('every mail carries the typed code (#3509)', () => {
+  it('with a link and without', () => {
+    const link = `${TEST_ORIGIN}${RECOVER_LINK_PATH}#abcd-efgh-jkmn`;
+    for (const mail of [
+      recoveryMailText('abcd-efgh-jkmn'),
+      recoveryMailText('abcd-efgh-jkmn', link),
+      confirmationMailText('abcd-efgh-jkmn', 1_790_000_000),
+      confirmationMailText('abcd-efgh-jkmn', 1_790_000_000, link),
+      billingMailText('abcd-efgh-jkmn'),
+    ]) {
+      expect(mail.text).toMatch(/code: abcd-efgh-jkmn$/m);
+    }
+    expect(billingMailText('abcd-efgh-jkmn').text).not.toMatch(/https?:|\/\//);
+  });
+});
+
+describe('the account export and deletion (#3509)', () => {
+  it('exports the username, the consent and the addresses, and deleting the account frees the name', async () => {
+    const w = await start({ usernames: 'required' });
+    const anna = await register(w, {
+      username: 'anna',
+      recoveryEmail: 'anna@example.org',
+      confirmsAdult: true,
+      consentsToHealthData: true,
+    });
+    await call(w, anna, 'POST', '/v1/auth/recovery-email/confirm', {
+      token: w.confirmations.at(-1)!.token,
+    });
+    const exported = await call(w, anna, 'GET', '/v1/account/export');
+    expect(exported.status).toBe(200);
+    const body = exported.body as {
+      athlete: { username: unknown; healthDataConsentedAt: unknown };
+      recoveryEmails: { address: string }[];
+    };
+    expect(body.athlete.username).toBe('anna');
+    expect(body.athlete.healthDataConsentedAt).toEqual(expect.any(Number));
+    expect(body.recoveryEmails.map((each) => each.address)).toEqual(['anna@example.org']);
+
+    const device = anna.device;
+    const erase = await device.statement(await w.nonceFor(device), {
+      purpose: ERASE_ACCOUNT_PURPOSE,
+      issuedAt: Math.floor(w.clock.ms / 1000),
+    });
+    const deleted = await call(w, anna, 'DELETE', '/v1/account', { statement: erase });
+    expect(deleted.status, JSON.stringify(deleted.body)).toBe(204);
+    expect(await w.freshRead((store) => store.findAthleteByUsername('anna'))).toBeUndefined();
+    expect(
+      await w.freshRead((store) => store.findRecoveryEmail('anna@example.org')),
+    ).toBeUndefined();
+  });
+});
+
+describe('the store holds a username to its rules (#3509, migration 0055)', () => {
+  let harness: StoreHarness | undefined;
+  afterEach(async () => {
+    await harness?.destroy();
+    harness = undefined;
+  });
+
+  it('refuses a registration whose name another holds, and writes no athlete for it', async () => {
+    harness = await createStoreHarness();
+    await harness.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
+    const taken = { ...registrationFixture(ATHLETE_B), username: ATHLETE_A };
+    await expect(harness.write((store) => store.registerAthlete(taken))).rejects.toBeInstanceOf(
+      UsernameTakenError,
+    );
+    expect(await harness.read((store) => store.getAthlete(ATHLETE_B))).toBeUndefined();
+  });
+
+  it('sets a free name, refuses a held one, and answers a gone athlete not_found', async () => {
+    harness = await createStoreHarness();
+    await harness.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_A));
+      await store.registerAthlete(registrationFixture(ATHLETE_B));
+    });
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, ATHLETE_A, 9))).toBe(
+      'taken',
+    );
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 9))).toBe('set');
+    expect(await harness.read((store) => store.findAthleteByUsername('bea'))).toBe(ATHLETE_B);
+    expect(await harness.read((store) => store.findAthleteByUsername(ATHLETE_B))).toBeUndefined();
+    expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9))).toBe('not_found');
+  });
+
+  it('refuses, in the schema itself, a name that is not folded or not of the alphabet', async () => {
+    harness = await createStoreHarness();
+    await harness.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
+    // A name starting with - or _ too (#3918, migration 0057).
+    for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31), '-abc', '_abc']) {
+      await expect(
+        harness.write((store) => store.setUsername(ATHLETE_A, name, 9)),
+        name,
+      ).rejects.toThrow();
+    }
+  });
+});

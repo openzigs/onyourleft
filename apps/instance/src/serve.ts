@@ -42,6 +42,8 @@ const http = readConfig({
   commit: process.env.OYL_INSTANCE_COMMIT,
   sourceUrl: process.env.OYL_INSTANCE_SOURCE_URL,
   registration: process.env.OYL_INSTANCE_REGISTRATION,
+  usernames: process.env.OYL_INSTANCE_USERNAMES,
+  tlsEndsOnBox: process.env.OYL_INSTANCE_TLS_ENDS_ON_BOX,
   ownerKey: process.env.OYL_INSTANCE_OWNER_KEY,
   deputyKey: process.env.OYL_INSTANCE_DEPUTY_KEY,
   publicRoomMinAccountDays: process.env.OYL_INSTANCE_PUBLIC_ROOM_MIN_ACCOUNT_DAYS,
@@ -132,6 +134,7 @@ const server = readServerConfig(
     discordGuildId: process.env.OYL_INSTANCE_DISCORD_GUILD_ID,
     tunnelReadyUrl: process.env.OYL_INSTANCE_TUNNEL_READY_URL,
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
+    sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,
     mail: {

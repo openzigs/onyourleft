@@ -412,6 +412,8 @@ describe('recovery addresses — #3742', () => {
     expect(text()).toContain(LOSING_THE_KEY_TEXT);
     expect(text()).toContain(RECOVERY_ADDRESSES_TEXT.none);
     await openDisclosure(RECOVERY_ADDRESSES_TEXT.add);
+    // #3509 (ADR 0105 D-2.6): said where an address is added.
+    expect(text()).toContain(RECOVERY_ADDRESSES_TEXT.mailboxSignsIn);
     await typeInto(
       fieldLabelled<HTMLInputElement>(RECOVERY_ADDRESSES_TEXT.addressLabel),
       'anna@example.org',

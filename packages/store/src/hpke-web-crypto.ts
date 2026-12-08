@@ -48,6 +48,7 @@ const X25519 = { name: 'X25519' } as const;
 const HMAC_SHA_256 = { name: 'HMAC', hash: 'SHA-256' } as const;
 const AES_GCM = 'AES-GCM';
 const AES_128_KEY_BYTES = 16;
+const AES_256_KEY_BYTES = 32;
 const X25519_BYTES = 32;
 
 /** A copy over a fresh `ArrayBuffer`, which every `subtle` call accepts. */
@@ -55,9 +56,13 @@ function bytes(view: Uint8Array): Uint8Array<ArrayBuffer> {
   return new Uint8Array(view);
 }
 
-async function aesKey(key: Uint8Array, usage: 'encrypt' | 'decrypt'): Promise<WebCryptoKey> {
-  if (key.length !== AES_128_KEY_BYTES) {
-    throw new RangeError(`an AES-128-GCM key is ${String(AES_128_KEY_BYTES)} bytes`);
+async function aesKey(
+  key: Uint8Array,
+  usage: 'encrypt' | 'decrypt',
+  length: typeof AES_128_KEY_BYTES | typeof AES_256_KEY_BYTES = AES_128_KEY_BYTES,
+): Promise<WebCryptoKey> {
+  if (key.length !== length) {
+    throw new RangeError(`an AES-${String(8 * length)}-GCM key is ${String(length)} bytes`);
   }
   return crypto.subtle.importKey('raw', bytes(key), AES_GCM, false, [usage]);
 }
@@ -75,7 +80,7 @@ function isOperationError(error: unknown): boolean {
   return error instanceof Error && error.name === 'OperationError';
 }
 
-/** The six HPKE primitives over `crypto.subtle`. */
+/** The HPKE primitives over `crypto.subtle`: ADR 0047's six and ADR 0109's AES-256-GCM. */
 const hpkePrimitives: HpkePrimitives<WebCryptoKey> = {
   async generateX25519KeyPair() {
     const pair = await crypto.subtle.generateKey(X25519, false, ['deriveBits']);
@@ -132,6 +137,24 @@ const hpkePrimitives: HpkePrimitives<WebCryptoKey> = {
 
   randomBytes(count) {
     return crypto.getRandomValues(new Uint8Array(count));
+  },
+
+  async aes256GcmSeal(key, nonce, aad, plaintext) {
+    const sealed = await crypto.subtle.encrypt(
+      { name: AES_GCM, iv: bytes(nonce), additionalData: bytes(aad), tagLength: 128 },
+      await aesKey(key, 'encrypt', AES_256_KEY_BYTES),
+      bytes(plaintext),
+    );
+    return new Uint8Array(sealed);
+  },
+
+  async aes256GcmOpen(key, nonce, aad, ciphertext) {
+    const opened = await crypto.subtle.decrypt(
+      { name: AES_GCM, iv: bytes(nonce), additionalData: bytes(aad), tagLength: 128 },
+      await aesKey(key, 'decrypt', AES_256_KEY_BYTES),
+      bytes(ciphertext),
+    );
+    return new Uint8Array(opened);
   },
 };
 

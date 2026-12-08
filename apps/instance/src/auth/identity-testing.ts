@@ -72,7 +72,7 @@ import { createRecentProblems } from '../log.ts';
 import { createOperate, type OperateRoomSources } from '../operate/operate.ts';
 import { diskSpace, keysState, tunnelReadiness, type StatusSources } from '../operate/status.ts';
 import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
-import { sealFor } from '../sealed/sealed-testing.ts';
+import { currentHybridKey, sealFor } from '../sealed/sealed-testing.ts';
 import { matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
 import {
@@ -302,6 +302,8 @@ export async function startIdentityInstance(
     roomCode?: () => string;
     /** `/v1/sealed`'s HPKE port: the instance's own unless a test counts its calls (#1191). */
     sealedPrimitives?: Sealed['primitives'];
+    /** `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913): off unless a test turns it on. */
+    refuseClassical?: boolean;
     /** The route table: the production one unless a test adds a route of its own (#1191). */
     routes?: readonly Route[];
     /**
@@ -421,6 +423,7 @@ export async function startIdentityInstance(
     roomLimits,
     roomCode,
     sealedPrimitives,
+    refuseClassical,
     routes,
     keyless,
     startsAt,
@@ -548,6 +551,8 @@ export async function startIdentityInstance(
       secret: keyless === true ? undefined : secretBytes(7),
       origin,
       now: () => Math.floor(clock.ms / 1000),
+      // #3913: the test runtime is Node 26, which has MLKEM768-X25519.
+      xwing: true,
     });
     if (keyless !== true) await keys.maintain();
     return keys;
@@ -573,6 +578,7 @@ export async function startIdentityInstance(
     store,
     now: () => clock.ms,
     ...(sealedPrimitives === undefined ? {} : { primitives: sealedPrimitives }),
+    ...(refuseClassical === true ? { refuseClassical } : {}),
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
@@ -708,6 +714,7 @@ export async function startIdentityInstance(
                     secret: keyless === true ? undefined : secretBytes(7),
                     origin: keyOrigin.value ?? TEST_ORIGIN,
                     now: () => Math.floor(clock.ms / 1000),
+                    xwing: true,
                   }),
               },
               ...(operateRooms === undefined ? {} : { rooms: { ...operateRooms, rooms, nameFor } }),
@@ -799,6 +806,8 @@ export async function startIdentityInstance(
       ...(raw === undefined ? {} : { body: raw }),
       ...(callOptions.token === undefined ? {} : { token: callOptions.token }),
       signer: signer?.signingKey ?? null,
+      // #3913: a world that refuses `v: 1` seals its own calls to the hybrid key.
+      ...(refuseClassical === true ? { instanceKey: await currentHybridKey(world) } : {}),
     });
     const headers: Record<string, string> = {
       ...callOptions.headers,

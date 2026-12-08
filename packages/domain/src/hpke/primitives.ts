@@ -7,9 +7,14 @@
  * This is `identity/seam.ts`'s shape again: this package owns the algorithm —
  * RFC 9180's key schedule, `Seal`, `Open`, `Export`, the sequence counter and
  * the reply derivation of ADR 0047 D-2 — and cannot name `crypto`, so the
- * caller injects the primitive. The port has **exactly six members** and must
- * not grow a seventh: each member is a place two platforms can disagree, and
- * RFC 9180 Appendix A.1 is what proves they do not.
+ * caller injects the primitive. ADR 0047 D-3 gave the port **exactly six
+ * members**; ADR 0109 D-3 (#3913) changed that rule, and only by the second
+ * suite: two AES-256-GCM members ({@link HpkePrimitives.aes256GcmSeal},
+ * {@link HpkePrimitives.aes256GcmOpen}) for its AEAD, and the X-Wing KEM in
+ * two halves of its own — {@link XWingEncapsulator} (the device's, and the
+ * instance's in tests) and {@link XWingRecipientKem} (the instance's only).
+ * Nothing else may join: each member is a place two platforms can disagree,
+ * and a published vector is what proves they do not.
  *
  * HKDF is not a member. WebCrypto's HKDF fuses Extract and Expand, and RFC
  * 9180's `LabeledExtract` and `LabeledExpand` are called separately with a PRK
@@ -33,7 +38,7 @@ export interface X25519KeyPair<PrivateKey> {
   readonly privateKey: PrivateKey;
 }
 
-/** The six primitives HPKE is assembled from. See the file header. */
+/** The primitives HPKE is assembled from: ADR 0047's six and ADR 0109's AES-256-GCM. */
 export interface HpkePrimitives<PrivateKey> {
   /** 1. A fresh X25519 key pair, from the platform's own randomness. */
   generateX25519KeyPair(): Promise<X25519KeyPair<PrivateKey>>;
@@ -81,4 +86,70 @@ export interface HpkePrimitives<PrivateKey> {
 
   /** 6. `count` bytes from a cryptographically secure generator. */
   randomBytes(count: number): Uint8Array;
+
+  /**
+   * 7. AES-256-GCM encryption with a 16-byte tag (ADR 0109 D-1). Must refuse a
+   * key that is not 32 bytes, rather than quietly running AES-128.
+   */
+  aes256GcmSeal(
+    key: Uint8Array,
+    nonce: Uint8Array,
+    aad: Uint8Array,
+    plaintext: Uint8Array,
+  ): Promise<Uint8Array>;
+
+  /** 8. AES-256-GCM decryption. **Throws** when the tag does not verify. */
+  aes256GcmOpen(
+    key: Uint8Array,
+    nonce: Uint8Array,
+    aad: Uint8Array,
+    ciphertext: Uint8Array,
+  ): Promise<Uint8Array>;
+}
+
+/** What X-Wing's `Encaps` gives: the 32-byte shared secret and the 1,120-byte ciphertext. */
+export interface XWingEncapsulation {
+  readonly sharedSecret: Uint8Array;
+  /** The ciphertext, which HPKE sends as `enc`. */
+  readonly enc: Uint8Array;
+}
+
+/**
+ * X-Wing's sending half (ADR 0109 D-2, D-3): MLKEM768-X25519, KEM `0x647a`.
+ *
+ * The device's comes from `@onyourleft/store`'s one client port file
+ * (`hpke-xwing.ts`, `@noble/post-quantum`); the instance's from Node's
+ * WebCrypto (`apps/instance/src/auth/crypto.ts`). Neither name reaches this
+ * package.
+ */
+export interface XWingEncapsulator {
+  /**
+   * X-Wing `Encaps` to a 1,216-byte public key, from the platform's own
+   * randomness: a fresh encapsulation every call.
+   *
+   * **Contract: it must refuse a public key whose ML-KEM-768 half fails FIPS
+   * 203 §7.2's encapsulation-key check** (a coefficient not reduced modulo q).
+   * The HPKE module checks it too ({@link HpkePrimitives} is not trusted with
+   * it alone), and the X-Wing draft specifies no X25519 check, so neither is
+   * added here.
+   */
+  xwingEncapsulate(publicKey: Uint8Array): Promise<XWingEncapsulation>;
+}
+
+/** An X-Wing key pair: the 1,216-byte public key, and an opaque private half. */
+export interface XWingKeyPair<PrivateKey> {
+  readonly publicKey: Uint8Array;
+  readonly privateKey: PrivateKey;
+}
+
+/** X-Wing's receiving half: the instance's only (ADR 0109 D-2). */
+export interface XWingRecipientKem<PrivateKey> {
+  /** A fresh X-Wing key pair, from the platform's own randomness. */
+  generateXWingKeyPair(): Promise<XWingKeyPair<PrivateKey>>;
+  /**
+   * X-Wing `Decaps` of a 1,120-byte ciphertext. ML-KEM rejects implicitly: a
+   * ciphertext that is not the one sent gives another secret, not a throw, so
+   * a tampered `enc` is refused by the AEAD after it (ADR 0109 D-3 item 6).
+   */
+  xwingDecapsulate(privateKey: PrivateKey, enc: Uint8Array): Promise<Uint8Array>;
 }

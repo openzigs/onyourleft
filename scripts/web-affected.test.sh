@@ -70,6 +70,7 @@ assert_classify false apps/instance/deploy/vps/bootstrap.sh
 assert_classify false apps/instance/deploy/vps/check.test.sh
 assert_classify true apps/instance/deploy/home/compose.yaml
 assert_classify true apps/instance/deploy/image-exceptions.txt
+assert_classify true apps/instance/deploy/instance.vex.json
 assert_classify true apps/instance/deploy/home/deploy.sh
 assert_classify true apps/instance/deploy/home/instance.env.example
 assert_classify true apps/instance/deploy/home/tailscale/serve-funnel.json

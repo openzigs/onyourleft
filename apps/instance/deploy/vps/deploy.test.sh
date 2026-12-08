@@ -142,6 +142,7 @@ cat > "${SEED}/scripts/scan-image-cves.sh" << 'STUB'
 printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
 { : >&9; } 2> /dev/null && printf 'fd9-open scan\n' >> "${FAKE_LOG}"
 [ "${FAKE_CVE:-}" = fail ] && exit 1
+[ "${FAKE_CVE:-}" = vex ] && { printf 'scan-image-cves: CVE003 x is not a project VEX document\n' >&2; exit 1; }
 exit 0
 STUB
 printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/instance/deploy/vps/secrets-alloy/\napps/instance/deploy/vps/.deployed\n' > "${SEED}/.gitignore"
@@ -405,6 +406,12 @@ if [ -n "${first_build}" ] && [ -n "${first_scan}" ] && [ -n "${first_up}" ] &&
 else
   bad "the image is scanned, with the base's VEX document, before it is started (${order})"
 fi
+# #3934: and with the project's own VEX document, from the checked-out tag.
+if grep -qE '^scan .*--project-vex [^ ]*/apps/instance/deploy/instance\.vex\.json onyourleft-instance:' "${FAKE_LOG}"; then
+  ok "the image is scanned with the project's own VEX document too"
+else
+  bad "the image is scanned with the project's own VEX document too"
+fi
 if log_has 'exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/caddy/admin.sock' &&
   ! log_has 'restart caddy' && ! grep -q ' up [^|]*--force-recreate[^|]*caddy' "${FAKE_LOG}"; then
   ok "Caddy's config is reloaded, never restarted"
@@ -419,6 +426,22 @@ if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan --' <<< "${out}" && ! log_has 
   ok 'an image whose CVE scan fails is not started'
 else
   bad 'an image whose CVE scan fails is not started'
+fi
+if ! grep -qF 'CVE003' <<< "${out}"; then
+  ok 'and a CVE is not reported as a refused VEX document'
+else
+  bad 'and a CVE is not reported as a refused VEX document'
+fi
+
+# #3934: a refused project VEX document says so, apart from a CVE.
+new_box
+FAKE_CVE=vex run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan -- the project VEX document was refused (CVE003)' <<< "${out}" &&
+  ! grep -qF 'holds a critical or high CVE' <<< "${out}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose project VEX document is refused is not started, and says why'
+else
+  bad 'an image whose project VEX document is refused is not started, and says why'
 fi
 
 new_box

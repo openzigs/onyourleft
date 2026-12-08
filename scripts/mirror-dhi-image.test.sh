@@ -16,6 +16,8 @@
 # (JSON descriptors) for a subject; GHCR lists the digests of the referrer
 # list the script PUT for it, ${tmp}/fake/put-<hex>, except for the first
 # ${tmp}/fake/stale-reads reads, which list nothing (GHCR serving a stale tag).
+# A fake `timeout` (#3922) records each bound and holds only a copy made to
+# hang to it, with the real `timeout`; every other command runs unbounded.
 #
 # Run: bash scripts/mirror-dhi-image.test.sh
 
@@ -154,6 +156,24 @@ case "$1 $2" in
 esac
 FAKE
   chmod +x "${tmp}/bin/regctl"
+  # #3922: a fake `timeout` too, which records the bound it was given and
+  # holds to it ONLY the copy made to hang. A healthy copy runs unbounded:
+  # with DHI_COPY_TIMEOUT=1 the real one also bounded every healthy copy, and
+  # on a loaded runner one of those crossed the second and was the one named.
+  # The hung copy still gets the real `timeout`, at the script's own bound.
+  cat > "${tmp}/bin/timeout" <<FAKE
+#!/usr/bin/env bash
+REAL_TIMEOUT='$(command -v timeout)'
+FAKE
+  cat >> "${tmp}/bin/timeout" <<'FAKE'
+printf 'timeout %s\n' "$*" >> "${OYL_FAKE_DIR}/calls"
+for argument in "$@"; do
+  if grep -qxF -- "${argument}" "${OYL_FAKE_DIR}/copy-referrers-hangs"; then exec "${REAL_TIMEOUT}" "$@"; fi
+done
+shift
+exec "$@"
+FAKE
+  chmod +x "${tmp}/bin/timeout"
 }
 
 set_fake() { printf '%s\n' "$2" > "${tmp}/fake/$1"; }
@@ -302,6 +322,8 @@ DHI_COPY_TIMEOUT=1 run_mirror node:26.14.0-debian13
 assert_exit 'a referrer copy that hangs fails' 1
 if [ "$((SECONDS - started))" -lt 20 ]; then ok 'within its timeout, not the job'"'"'s'; else bad 'within its timeout, not the job'"'"'s'; fi
 assert_says 'naming the referrer' "referrer ${VEX1} TIMED OUT after 1s"
+assert_asked 'the bound given to the healthy copies too' \
+  "timeout 1 regctl image copy --referrers --force-recursive dhi.io/node@${SIG}"
 assert_says 'as DHM004' 'DHM004'
 
 new_fixture
