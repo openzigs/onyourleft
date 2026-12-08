@@ -71,7 +71,8 @@ SECRET_VALUES=(203.0.113.9 192.0.2.10 192.0.2.53 192.0.2.1 198.51.100.123 198.51
   your-tailnet OpenSSH_9 acme.example.org your-topic your-check fixture-metrics-token-value
   fixture-remote-write-token prometheus.example.org
   K004fixturekeyid fixture-application-key-value fixture-restic-password fixtureaccount fixturebucketid
-  fixture-bucket fixture-session-token hc-ping.example.org code.example.org security@example.org)
+  fixture-bucket fixture-session-token hc-ping.example.org code.example.org security@example.org
+  mail.example.org spare.example.org)
 
 # The fake for every command check.sh runs: it prints a fixture file.
 write_fake() {
@@ -1921,6 +1922,16 @@ new_outside() {
   printf '"v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s; rua=mailto:dmarc-reports@reports.example.net"\n' \
     | put dig-TXT-_dmarc.example.org
   printf '"site-verification=synthetic-token"\n"v=spf1 -all"\n' | put "dig-TXT-${HOST}"
+  # The mail (#3735): a sending subdomain whose DMARC aligns DKIM strictly
+  # and SPF relaxed, still at quarantine as the runbook starts it, and the
+  # organisational domain, which sends no mail, says so in SPF. Neither name
+  # nor the reports address may be printed.
+  MAIL_DOMAIN=mail.example.org
+  NO_MAIL_NAMES=example.org
+  printf '"v=DMARC1; p=quarantine; adkim=s; aspf=r; rua=mailto:dmarc-reports@reports.example.net"\n' \
+    | put dig-TXT-_dmarc.mail.example.org
+  printf '"site-verification=synthetic-token"\n"v=spf1 -all"\n' | put dig-TXT-example.org
+  printf '"v=spf1 -all"\n' | put dig-TXT-spare.example.org
   printf '198.51.100.0/24\n' | put cf-v4
   printf '2001:db8:cf::/48\n' | put cf-v6
   # The last line is the IPv6 route probe: the validating resolver's name, 443.
@@ -1989,19 +2000,27 @@ OUTSIDE_SECURITY_TXT="outside: security.txt is valid and more than 30 days from 
 OUTSIDE_PQ="outside: TLS key exchange is hybrid post-quantum (X25519MLKEM768)"
 OUTSIDE_DMARC="outside: DMARC rejects or quarantines mail forged from the host and its domain"
 OUTSIDE_SPF="outside: SPF says the host sends no mail (v=spf1 -all)"
+OUTSIDE_SP="outside: the domain's DMARC rejects mail forged from the names below it (sp=reject)"
+OUTSIDE_MAIL="outside: the mail subdomain's DMARC holds mail back with adkim=s and aspf=r"
+OUTSIDE_NO_MAIL="outside: SPF says each other name that sends no mail sends none (v=spf1 -all)"
 
+# MAIL_DOMAIN and NO_MAIL_NAMES unset (`unset MAIL_DOMAIN`) leave their
+# variable out of check.sh's environment altogether.
 run_outside() {
-  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_EXPECT_IPV4="${EXPECT4}" \
-    OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" OYL_VPS_TLS_WAIT_SECONDS="${TLS_WAIT:-}" \
-    bash "${CHECK}" --outside "${HOST}" 2>&1)"
+  local mail=()
+  [ -z "${MAIL_DOMAIN+x}" ] || mail+=("OYL_VPS_MAIL_DOMAIN=${MAIL_DOMAIN}")
+  [ -z "${NO_MAIL_NAMES+x}" ] || mail+=("OYL_VPS_NO_MAIL_NAMES=${NO_MAIL_NAMES}")
+  out="$(env -u OYL_VPS_MAIL_DOMAIN -u OYL_VPS_NO_MAIL_NAMES PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" \
+    OYL_VPS_EXPECT_IPV4="${EXPECT4}" OYL_VPS_EXPECT_IPV6="${EXPECT6}" OYL_VPS_OPENSSL="${PQ_OPENSSL}" \
+    OYL_VPS_TLS_WAIT_SECONDS="${TLS_WAIT:-}" ${mail[@]+"${mail[@]}"} bash "${CHECK}" --outside "${HOST}" 2>&1)"
   code=$?
 }
 
 new_outside
 run_outside
 expect "outside: the all-good fixture is green"
-if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 18 ]; then
-  ok "outside: the all-good fixture prints one PASS per check (18)"
+if [ "$(grep -c '^PASS ' <<< "${out}")" -eq 21 ]; then
+  ok "outside: the all-good fixture prints one PASS per check (21)"
 else
   bad "outside: the all-good fixture prints one PASS per check"
 fi
@@ -2240,7 +2259,7 @@ expect "outside: an authoritative answer is not a validated one" "${OUTSIDE_DNSS
 new_outside
 rm -f "${F}/dig-TXT-_dmarc.example.org"
 run_outside
-expect "outside: no DMARC record for the host or its domain" "${OUTSIDE_DMARC}"
+expect "outside: no DMARC record for the host or its domain" "${OUTSIDE_DMARC}" "${OUTSIDE_SP}"
 
 new_outside
 printf '"v=DMARC1; p=none; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
@@ -2251,17 +2270,17 @@ if grep -qF 'reports.example.net' <<< "${out}"; then bad "outside: a DMARC FAIL 
 new_outside
 printf '"v=DMARC1; p=reject; sp=none"\n' | put dig-TXT-_dmarc.example.org
 run_outside
-expect "outside: the domain's DMARC subdomain policy is none" "${OUTSIDE_DMARC}"
+expect "outside: the domain's DMARC subdomain policy is none" "${OUTSIDE_DMARC}" "${OUTSIDE_SP}"
 
 new_outside
 printf '"v=DMARC1; p=reject; pct=50; sp=reject"\n' | put dig-TXT-_dmarc.example.org
 run_outside
-expect "outside: DMARC applied to only half the mail (pct=50)" "${OUTSIDE_DMARC}"
+expect "outside: DMARC applied to only half the mail (pct=50)" "${OUTSIDE_DMARC}" "${OUTSIDE_SP}"
 
 new_outside
 printf '"v=DMARC1; p=reject; sp=reject"\n"v=DMARC1; p=quarantine"\n' | put dig-TXT-_dmarc.example.org
 run_outside
-expect "outside: two DMARC records on one name, so neither applies" "${OUTSIDE_DMARC}"
+expect "outside: two DMARC records on one name, so neither applies" "${OUTSIDE_DMARC}" "${OUTSIDE_SP}"
 
 new_outside
 printf '"v=DMARC1; p=none"\n' | put "dig-TXT-_dmarc.${HOST}"
@@ -2276,7 +2295,9 @@ expect "outside: the host's own quarantine record and the domain's reject record
 new_outside
 printf '"v=DMARC1; P=Reject"\n' | put dig-TXT-_dmarc.example.org
 run_outside
-expect "outside: DMARC with no sp= takes p= for names below, in any case"
+# The missing-sp fixture (#3735): it holds mail back, so the host's line
+# passes, but it says no sp=reject.
+expect "outside: DMARC with no sp= takes p= for names below, in any case, but is no sp=reject" "${OUTSIDE_SP}"
 
 new_outside
 printf '"v=DMARC1; " "p=reject; sp=reject; rua=mailto:dmarc-reports@reports.example.net"\n' | put dig-TXT-_dmarc.example.org
@@ -2312,6 +2333,137 @@ new_outside
 printf '"v=spf1  -all "\n' | put "dig-TXT-${HOST}"
 run_outside
 expect "outside: the host's SPF with extra spaces is still -all"
+
+# The organisational domain's sp=reject (#3735). The missing-sp fixture is
+# the one above (`P=Reject` alone); these are the rest.
+new_outside
+printf '"v=DMARC1; p=reject; sp=quarantine"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: the domain's sp=quarantine holds mail back but is not sp=reject" "${OUTSIDE_SP}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; SP=Reject"\n' | put dig-TXT-_dmarc.example.org
+run_outside
+expect "outside: sp=reject in any case, beside a p=quarantine"
+
+new_outside
+rm -f "${F}/dig-TXT-_dmarc.example.org"
+printf '"v=DMARC1; p=reject; sp=reject"\n' | put "dig-TXT-_dmarc.${HOST}"
+run_outside
+expect "outside: the host's own sp=reject does not stand in for its domain's" "${OUTSIDE_SP}"
+
+# The mail subdomain's DMARC (#3735). Each fixture turns its one line red,
+# and no FAIL line names the mail subdomain or the reports address.
+new_outside
+printf '"v=DMARC1; p=quarantine; adkim=r; aspf=r; rua=mailto:dmarc-reports@reports.example.net"\n' \
+  | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC says adkim=r" "${OUTSIDE_MAIL}"
+if grep -qF 'reports.example.net' <<< "${out}"; then bad "outside: a mail DMARC FAIL names the reports address"; fi
+
+new_outside
+printf '"v=DMARC1; p=quarantine; aspf=r"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC has no adkim=, which is relaxed" "${OUTSIDE_MAIL}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; adkim=s; aspf=s"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC says aspf=s, which a provider's bounce domain fails" "${OUTSIDE_MAIL}"
+
+new_outside
+printf '"v=DMARC1; p=reject; adkim=s"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: no aspf= is relaxed, and p=reject is the policy it moves to"
+
+new_outside
+printf '"v=DMARC1;P=Quarantine;ADKIM=S;ASPF=R"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC tags in any case, with no spaces"
+
+new_outside
+printf '"v=DMARC1; p=none; adkim=s; aspf=r"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC policy is none" "${OUTSIDE_MAIL}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; pct=10; adkim=s; aspf=r"\n' | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: the mail subdomain's DMARC applied to a tenth of the mail" "${OUTSIDE_MAIL}"
+
+new_outside
+rm -f "${F}/dig-TXT-_dmarc.mail.example.org"
+run_outside
+expect "outside: no DMARC record on the mail subdomain" "${OUTSIDE_MAIL}"
+
+new_outside
+printf '"v=DMARC1; p=quarantine; adkim=s; aspf=r"\n"v=DMARC1; p=reject; adkim=s; aspf=r"\n' \
+  | put dig-TXT-_dmarc.mail.example.org
+run_outside
+expect "outside: two DMARC records on the mail subdomain, so neither applies" "${OUTSIDE_MAIL}"
+
+new_outside
+unset MAIL_DOMAIN
+run_outside
+expect "outside: OYL_VPS_MAIL_DOMAIN unset is a FAIL, never a skipped line" "${OUTSIDE_MAIL}"
+if grep -qF 'OYL_VPS_MAIL_DOMAIN is not set' <<< "${out}"; then
+  ok "outside: OYL_VPS_MAIL_DOMAIN unset says so"
+else
+  bad "outside: OYL_VPS_MAIL_DOMAIN unset says so"
+fi
+
+new_outside
+MAIL_DOMAIN=none
+run_outside
+expect "outside: OYL_VPS_MAIL_DOMAIN=none, an instance that sends no mail"
+if grep -qF "${OUTSIDE_MAIL}" <<< "${out}"; then
+  bad "outside: OYL_VPS_MAIL_DOMAIN=none prints no mail DMARC line"
+else
+  ok "outside: OYL_VPS_MAIL_DOMAIN=none prints no mail DMARC line"
+fi
+
+# The other names that send no mail (#3735): one line for all of them, which
+# never names one.
+new_outside
+NO_MAIL_NAMES=example.org,spare.example.org
+run_outside
+expect "outside: two names that send no mail, both -all"
+
+new_outside
+NO_MAIL_NAMES=example.org,spare.example.org
+printf '"v=spf1 ~all"\n' | put dig-TXT-spare.example.org
+run_outside
+expect "outside: the second name that sends no mail soft-fails" "${OUTSIDE_NO_MAIL}"
+if grep -qF 'name 2 of OYL_VPS_NO_MAIL_NAMES' <<< "${out}"; then
+  ok "outside: the SPF FAIL says which name by its place in the list"
+else
+  bad "outside: the SPF FAIL says which name by its place in the list"
+fi
+
+new_outside
+printf '"site-verification=synthetic-token"\n' | put dig-TXT-example.org
+run_outside
+expect "outside: no SPF record on a name that sends no mail" "${OUTSIDE_NO_MAIL}"
+
+new_outside
+printf '"v=spf1 include:_spf.example.net -all"\n' | put dig-TXT-example.org
+run_outside
+expect "outside: a name that sends no mail lets another server send" "${OUTSIDE_NO_MAIL}"
+
+new_outside
+NO_MAIL_NAMES=' , '
+run_outside
+expect "outside: OYL_VPS_NO_MAIL_NAMES that names no name" "${OUTSIDE_NO_MAIL}"
+
+new_outside
+unset NO_MAIL_NAMES
+run_outside
+expect "outside: OYL_VPS_NO_MAIL_NAMES unset, a domain that sends mail"
+if grep -qF "${OUTSIDE_NO_MAIL}" <<< "${out}"; then
+  bad "outside: OYL_VPS_NO_MAIL_NAMES unset prints no line for it"
+else
+  ok "outside: OYL_VPS_NO_MAIL_NAMES unset prints no line for it"
+fi
 
 # The edge (#3729): each line has a fixture that turns it, and only it, red.
 new_outside

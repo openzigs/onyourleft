@@ -547,6 +547,11 @@ describe('an instance’s ceilings, through the router and its workers — #3749
     const refused = riders.filter((r) => !welcomed(r));
     expect(refused).toHaveLength(3);
     for (const client of refused) await refusedFull(client);
+    // A worker tells the router its seats over IPC in the same turn it writes
+    // the welcome to the rider's socket, and the rider can read the welcome
+    // first (#3969). Each worker reads its messages in order, so once both
+    // have answered this the router has read every seats report sent before.
+    await harness.router.metrics();
     expect(harness.router.counts().seated).toBe(3);
   });
 

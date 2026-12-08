@@ -2962,6 +2962,41 @@ out="$(fixture_git commit -q -m notes 2>&1)"
 expect_status "the pre-commit hook leaves an address outside REL004's every-kind paths alone" 0 $? "${out}"
 cleanup_fixture
 
+# The hosted instance's card (#3965): the hooks admit the hostname on the card
+# file's one card line, as REL004 does, and refuse it anywhere else in the file.
+# The synthetic hostname is the cases table's, assembled from pieces there.
+# shellcheck source=scripts/deploy-values.cases.sh
+. "${SCRIPT_DIR}/deploy-values.cases.sh"
+hook_card="oyl-instance:https://${_dv_project_host}#ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS""A"
+new_fixture
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+mkdir -p "${fixture_root}/apps/web"
+printf '# The hosted instance card.\n%s\n' "${hook_card}" > "${fixture_root}/apps/web/hosted-instance.card"
+git -C "${fixture_root}" add apps/web/hosted-instance.card
+out="$(fixture_git commit -q -m card 2>&1)"
+expect_status "the pre-commit hook admits a well-formed card in apps/web/hosted-instance.card" 0 $? "${out}"
+printf '# Served at https://%s.\n%s\n' "${_dv_project_host}" "${hook_card}" \
+  > "${fixture_root}/apps/web/hosted-instance.card"
+git -C "${fixture_root}" add apps/web/hosted-instance.card
+out="$(fixture_git commit -q -m comment 2>&1)"
+expect_status "the pre-commit hook refuses the hostname in a comment of the card file" 1 $? "${out}" \
+  "REL004: apps/web/hosted-instance.card:1: staged"
+if grep -qF -- "${_dv_host_label}" <<< "${out}" || grep -qF -- "hosted-instance.card:2:" <<< "${out}"; then
+  not_ok "the pre-commit hook reports the comment alone, without the value" "${out}"
+else
+  ok "the pre-commit hook reports the comment alone, without the value"
+fi
+# The exception is the one path: the same card at another path is refused.
+git -C "${fixture_root}" reset -q
+mkdir -p "${fixture_root}/apps/mobile"
+printf '%s\n' "${hook_card}" > "${fixture_root}/apps/mobile/hosted-instance.card"
+git -C "${fixture_root}" add apps/mobile/hosted-instance.card
+out="$(fixture_git commit -q -m elsewhere 2>&1)"
+expect_status "the pre-commit hook refuses the same card at another path" 1 $? "${out}" \
+  "REL004: apps/mobile/hosted-instance.card:1: staged"
+cleanup_fixture
+
 # pre-push: a value added in one commit and taken out in the next is refused,
 # by the commit that added it.
 new_fixture
@@ -3657,6 +3692,111 @@ new_fixture
 rm -f "${fixture_root}/docs/operating-an-instance.md"
 assert_violation "REL004 reports a missing operator's guide" REL004 \
   "docs/operating-an-instance.md: not found"
+
+# --- REL004 admits the hosted instance's card, and only it (#3965) -----------
+#
+# The owner's ruling of 2026-12-08: apps/web/hosted-instance.card, the card the
+# app compiles in (#3510), may name the project's hostname on its one card line,
+# when that line is a well-formed card. The hostname anywhere else in the file,
+# and in any other file, still fails; and the file is read for every kind. The
+# fingerprint is synthetic: 51 base32 characters and an A, padding bits zero.
+card_fp='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS''A'
+card_line="oyl-instance:https://${_dv_project_host}#${card_fp}"
+card_path='apps/web/hosted-instance.card'
+# write_card <line...>: a fixture whose card file is a three-line comment header
+# and then the lines given, one per line, so the first given is line 4.
+write_card() {
+  new_fixture
+  write_good_app web
+  {
+    printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n#\n# The hosted instance card.\n'
+    printf '%s\n' "$@"
+  } > "${fixture_root}/${card_path}"
+}
+
+write_card "${card_line}"
+assert_clean "REL004 admits a well-formed card in ${card_path}"
+
+write_card "${card_line}-hybrid" ''
+assert_clean "REL004 admits a well-formed hybrid card, with a blank line after it"
+
+write_card 'oyl-instance:https://hosted.example#PLACEHOLDER'
+assert_clean "REL004 passes the committed placeholder card"
+
+# The hostname in a comment of the same file is refused on its line, and the
+# card line beside it is still admitted.
+new_fixture
+write_good_app web
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n# Served at https://%s.\n\n%s\n' \
+  "${_dv_project_host}" "${card_line}" > "${fixture_root}/${card_path}"
+out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] \
+  && grep -qF -- "REL004: ${card_path}:2: the project's real hostname; this file admits it only as its one card line" <<< "${out}" \
+  && ! grep -qF -- "${card_path}:4:" <<< "${out}" \
+  && ! grep -qF -- "${_dv_host_label}" <<< "${out}"; then
+  ok "REL004 refuses the hostname in a comment of ${card_path}, and admits the card line"
+else
+  not_ok "REL004 refuses the hostname in a comment of ${card_path}, and admits the card line" \
+    "expected a REL004 line for :2 alone, without the value; got exit ${status}: ${out}"
+fi
+cleanup_fixture
+
+# Two card lines are not the file's one card line: neither is admitted.
+write_card "${card_line}" "${card_line}"
+assert_rel004 "REL004 refuses the hostname when ${card_path} holds two card lines" \
+  "${card_path}:4: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# A line that is not, whole, a well-formed card is not admitted. Each is the
+# real hostname inside something a card parser would refuse, or a card with
+# something more on its line.
+card_malformed=(
+  "oyl-instance:https://${_dv_project_host}#${card_fp:1}"
+  "oyl-instance:https://${_dv_project_host}#${card_fp%A}B"
+  "oyl-instance:https://${_dv_project_host}#${card_fp}-hybrid-x"
+  "oyl-instance:http://${_dv_project_host}#${card_fp}"
+  "oyl-instance:https://${_dv_project_host}:8443#${card_fp}"
+  "oyl-instance:https://${_dv_project_host}/x#${card_fp}"
+  "oyl-instance:https://a.${_dv_project_host}#${card_fp}"
+  "oyl-instance:https://${_dv_project_host_upper}#${card_fp}"
+  "card: ${card_line}"
+  "${card_line} https://${_dv_project_host}"
+  " ${card_line}"
+  "${card_line}"$'\r'
+)
+for malformed in "${card_malformed[@]}"; do
+  write_card "${malformed}"
+  assert_rel004 "REL004 refuses the hostname in a malformed card: ${malformed:0:60}" \
+    "${card_path}:4: $(deploy_value_describe hostname);" "${card_fp}"
+done
+
+# A NUL byte on the card line: the shell would drop it and see a card, so a
+# file that is not plain text admits nothing.
+new_fixture
+write_good_app web
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n%s\000\n' "${card_line}" \
+  > "${fixture_root}/${card_path}"
+assert_rel004 "REL004 admits no card in a ${card_path} holding a NUL byte" \
+  "${card_path}:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# The file is read for every kind, not for the hostname alone.
+write_card '# Box: 203.0.114.7' "${card_line}"
+assert_rel004 "REL004 reads every kind in ${card_path}" \
+  "${card_path}:4: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# The exception is one path. The hostname in any other file still fails while
+# a card is admitted, and so does the same card under another app.
+write_card "${card_line}"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nconst origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/apps/web/src/origin.ts"
+assert_rel004 "REL004 refuses the hostname elsewhere under apps/ beside an admitted card" \
+  "apps/web/src/origin.ts:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+write_card "${card_line}"
+mkdir -p "${fixture_root}/apps/mobile"
+printf '%s\n' "${card_line}" > "${fixture_root}/apps/mobile/hosted-instance.card"
+assert_rel004 "REL004 refuses the same card under another path" \
+  "apps/mobile/hosted-instance.card:1: $(deploy_value_describe hostname);" "${_dv_host_label}"
 
 # A pattern library that does not load is a finding, not a rule with no
 # patterns: a copy of the checker beside every script but that one.
