@@ -41,6 +41,7 @@
  * This package names no `crypto`: SHA-256 is handed in (`seam.ts` §`Sha256`).
  */
 
+import { isWellFormedXWingPublicKey, XWING_PUBLIC_KEY_BYTES } from '../hpke/xwing-public-key';
 import { canonicalBytes } from './canonical';
 import { fromHex, isHexOfLength, toHex } from './hex';
 import type { Sha256 } from './seam';
@@ -48,6 +49,16 @@ import { utf8Encode } from './utf8';
 
 /** An instance publishing one of its encryption keys. */
 export const INSTANCE_KEY_PURPOSE = 'oyl-instance-key-v1';
+
+/**
+ * An instance publishing its X-Wing **hybrid** key (#3913, ADR 0109 D-4): a
+ * purpose an app older than the build cannot parse, so it skips the statement
+ * and goes on sealing `v: 1` to the classical key.
+ */
+export const INSTANCE_HYBRID_KEY_PURPOSE = 'oyl-instance-key-v2';
+
+/** The `kem` member of a hybrid key statement. */
+export const INSTANCE_HYBRID_KEM = 'MLKEM768-X25519';
 
 /** An old identity key endorsing its successor: a planned identity rotation (D-5). */
 export const INSTANCE_IDENTITY_ROTATION_PURPOSE = 'oyl-instance-identity-rotation-v1';
@@ -90,6 +101,71 @@ export interface InstanceKeyStatement {
   readonly issuedAt: number;
   /** When this statement stops verifying, Unix seconds. */
   readonly notAfter: number;
+}
+
+/**
+ * The nine members an instance signs about its X-Wing key (ADR 0109 D-4):
+ * {@link InstanceKeyStatement}'s, its own purpose, and `kem`. `encryptionKey`
+ * is the 1,216-byte public key in hex, `keyId` the first 8 bytes of its
+ * SHA-256, and `serial` the SAME as the classical key made with it.
+ */
+export interface InstanceHybridKeyStatement extends Omit<InstanceKeyStatement, 'purpose'> {
+  readonly purpose: typeof INSTANCE_HYBRID_KEY_PURPOSE;
+  readonly kem: typeof INSTANCE_HYBRID_KEM;
+}
+
+/** The bytes the identity key signs for a hybrid key statement: its RFC 8785 form. */
+export function instanceHybridKeyStatementBytes(statement: InstanceHybridKeyStatement): Uint8Array {
+  return canonicalBytes({
+    purpose: statement.purpose,
+    kem: statement.kem,
+    instanceOrigin: statement.instanceOrigin,
+    keyId: statement.keyId,
+    encryptionKey: statement.encryptionKey,
+    serial: statement.serial,
+    notBefore: statement.notBefore,
+    issuedAt: statement.issuedAt,
+    notAfter: statement.notAfter,
+  });
+}
+
+/**
+ * A hybrid key statement as a device received it, or `undefined`: exactly the
+ * nine members, {@link INSTANCE_HYBRID_KEY_PURPOSE} and {@link INSTANCE_HYBRID_KEM},
+ * and an `encryptionKey` that is a WELL-FORMED X-Wing key — 1,216 bytes whose
+ * ML-KEM-768 half passes FIPS 203 §7.2 (ADR 0109 D-3 item 2: a device never
+ * trusts a statement carrying a malformed key, signed or not).
+ */
+export function parseInstanceHybridKeyStatement(
+  value: unknown,
+): InstanceHybridKeyStatement | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const record = value as Readonly<Record<string, unknown>>;
+  const keys = Object.keys(record);
+  if (keys.length !== STATEMENT_MEMBERS.length + 1 || !keys.includes('kem')) return undefined;
+  if (!STATEMENT_MEMBERS.every((member) => keys.includes(member))) return undefined;
+  if (record.purpose !== INSTANCE_HYBRID_KEY_PURPOSE || record.kem !== INSTANCE_HYBRID_KEM) {
+    return undefined;
+  }
+  if (typeof record.instanceOrigin !== 'string' || record.instanceOrigin === '') return undefined;
+  if (!isLowerHex(record.keyId, INSTANCE_KEY_ID_BYTES)) return undefined;
+  if (!isLowerHex(record.encryptionKey, XWING_PUBLIC_KEY_BYTES)) return undefined;
+  if (!isWellFormedXWingPublicKey(fromHex(record.encryptionKey, 'the hybrid key'))) {
+    return undefined;
+  }
+  const { serial, notBefore, issuedAt, notAfter } = record;
+  if (![serial, notBefore, issuedAt, notAfter].every(isWholeSeconds)) return undefined;
+  return {
+    purpose: INSTANCE_HYBRID_KEY_PURPOSE,
+    kem: INSTANCE_HYBRID_KEM,
+    instanceOrigin: record.instanceOrigin,
+    keyId: record.keyId,
+    encryptionKey: record.encryptionKey,
+    serial: serial as number,
+    notBefore: notBefore as number,
+    issuedAt: issuedAt as number,
+    notAfter: notAfter as number,
+  };
 }
 
 /** The bytes the identity key signs for a key statement: its RFC 8785 form. */
@@ -184,8 +260,12 @@ export function instanceIdentityRotationBytes(rotation: InstanceIdentityRotation
   });
 }
 
-/** Which of the instance's two keys a wrapped private half is. */
-export type InstanceKeyRole = 'identity' | 'encryption';
+/**
+ * Which of the instance's keys a wrapped private half is: the identity key,
+ * the X25519 encryption key, or (ADR 0109 D-4) the X-Wing hybrid key, wrapped
+ * under a role of its own so it cannot be unwrapped as another.
+ */
+export type InstanceKeyRole = 'identity' | 'encryption' | 'hybrid';
 
 /**
  * The additional data a wrapped private half is sealed with: the RFC 8785
@@ -247,8 +327,25 @@ export function base32Unpadded(bytes: Uint8Array): string {
   return out;
 }
 
-/** The instance card for an origin and a full fingerprint (D-6). Never truncated. */
-export function instanceCard(instanceOrigin: string, fingerprint: Uint8Array): string {
+/**
+ * What a card of an instance that holds a hybrid key ends with (ADR 0109 D-5
+ * source 1): `oyl-instance:<origin>#<52 base32>-hybrid`. Not base32, so it
+ * cannot be read as part of the fingerprint; and an app older than the build,
+ * whose card reader wants exactly 52 characters after `#`, refuses the card
+ * loudly rather than pinning it without the mark.
+ */
+export const INSTANCE_CARD_HYBRID_SUFFIX = '-hybrid';
+
+/**
+ * The instance card for an origin and a full fingerprint (D-6). Never
+ * truncated. With `hybridRequired`, the card carries the hybrid-required flag.
+ */
+export function instanceCard(
+  instanceOrigin: string,
+  fingerprint: Uint8Array,
+  options: { readonly hybridRequired?: boolean } = {},
+): string {
   if (fingerprint.length !== 32) throw new RangeError('a fingerprint is the whole 32-byte SHA-256');
-  return `${INSTANCE_CARD_PREFIX}${instanceOrigin}#${base32Unpadded(fingerprint)}`;
+  const flag = options.hybridRequired === true ? INSTANCE_CARD_HYBRID_SUFFIX : '';
+  return `${INSTANCE_CARD_PREFIX}${instanceOrigin}#${base32Unpadded(fingerprint)}${flag}`;
 }

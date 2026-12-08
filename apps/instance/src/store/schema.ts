@@ -94,7 +94,7 @@ export interface BillingSessionTable {
   readonly expires_at: number;
   /**
    * The established address whose token opened it, or `null` for a session
-   * opened before migration 0056 (#3918), which answers nobody.
+   * opened before migration 0057 (#3918), which answers nobody.
    */
   readonly address: Generated<string | null>;
 }
@@ -986,7 +986,8 @@ export interface InstanceOwnerTable {
 export interface InstanceKeyTable {
   /** The first 8 bytes of SHA-256 over the public key, lowercase hex. */
   readonly key_id: string;
-  readonly role: 'identity' | 'encryption';
+  /** `hybrid` since migration 0056 (#3913, ADR 0109 D-4): the X-Wing key. */
+  readonly role: 'identity' | 'encryption' | 'hybrid';
   /** The raw 32-byte public key. */
   readonly public_key: Uint8Array;
   /** The 12-byte nonce of this one wrap: fresh for every key. */
@@ -1034,6 +1035,17 @@ export interface InstanceKeyLeaseTable {
  * A sealed request's `enc`, as the instance saw it (#1191, ADR 0047 D-9).
  * Added by migration 0017; kept ten minutes.
  */
+/**
+ * A device key that has sealed a `v: 2` request to this instance (#3913, ADR
+ * 0109 D-5's tripwire). Added by migration 0056.
+ */
+export interface SealedHybridDeviceTable {
+  /** The device's Ed25519 public key, lowercase hex. */
+  readonly device_key: string;
+  /** Unix seconds, by the box's clock: when it first sealed `v: 2`. */
+  readonly first_at: number;
+}
+
 export interface SealedReplayTable {
   /** SHA-256 of the request's `enc`, lowercase hex. */
   readonly enc_sha256: string;
@@ -1120,6 +1132,7 @@ export interface InstanceDatabase {
   readonly instance_key_statement: InstanceKeyStatementTable;
   readonly instance_key_lease: InstanceKeyLeaseTable;
   readonly sealed_replay: SealedReplayTable;
+  readonly sealed_hybrid_device: SealedHybridDeviceTable;
   readonly account_change: AccountChangeTable;
   readonly account_change_mark: AccountChangeMarkTable;
   readonly analysis_job: AnalysisJobTable;

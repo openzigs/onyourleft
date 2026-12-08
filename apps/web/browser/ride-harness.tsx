@@ -98,7 +98,7 @@ import {
 import { scriptedSidePairing } from '../src/camera/testing';
 import { roomPortOver } from '../src/net/room-port';
 import { frameRider, lapFrameRider, ScriptedRoom, standingsRider } from '../src/net/testing';
-import { FLAG_COASTING, FLAG_PLAUSIBILITY } from '@onyourleft/protocol';
+import { FLAG_COASTING, FLAG_PLAUSIBILITY, FRAME_INTERVAL_MS } from '@onyourleft/protocol';
 import type { GamePort } from '../src/game/GameView';
 import type { ModelTacticsPort, TacticsStatus } from '../src/game/lap-race/model-tactics-port';
 import type { PacerPort, PacerStatus } from '../src/instance/pacer-port';
@@ -1034,7 +1034,7 @@ const RECORD_CAUSE: GameNotRecordedReason | undefined =
 const ROOM_QUERY = new URLSearchParams(window.location.search).get('room');
 /**
  * `ride.html?room=standings` — #1347: the same race RUNNING, its room having
- * named nine riders and sent a frame and its standings, so the HUD carries
+ * named nine riders and sent its standings and a frame a second (#3853), so the HUD carries
  * the race's standings panel at its widest: seven lines, the longest names a
  * room admits beside realistic ones, a flag and a coaster among them.
  * `ride-room.browser.spec.ts` §"#1347" measures it.
@@ -1063,6 +1063,8 @@ const LAP_RACE =
   ROOM_QUERY === 'lap-race-following' ||
   ROOM_QUERY === 'lap-race-report';
 const WITH_STANDINGS = ROOM_QUERY === 'standings' || FOLLOWING || LAP_RACE;
+/** How fast the running race's riders go, in metres a second, frame after frame (#3853). */
+const RACE_FRAME_SPEED = 10;
 /**
  * `ride.html?room=race-voice` — #875: `?room=race`'s race waiting on its line,
  * its welcome carrying the room's Discord voice link, so the notice slot holds
@@ -2007,17 +2009,32 @@ async function run(): Promise<void> {
       });
       // In the room's order: this rider (0) fifth.
       const order = [1, 2, 3, 4, 0, 5, 6, 7, 8];
-      RACE_ROOM.frame(
-        1,
-        order.map((riderId, index) =>
-          LAP_RACE
-            ? lapFrameRider(riderId, 400 - index * 15, {
-                held: riderId === 0 ? 'tailwind' : 'none',
-                lapsDone: 1,
-              })
-            : frameRider(riderId, 400 - index * 15),
-        ),
-      );
+      /** Tick `tick`'s frame: every rider where tick 1 put them, carried on at the frame's speed. */
+      const frameAt = (tick: number) =>
+        order.map((riderId, index) => {
+          const metres =
+            400 - index * 15 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000;
+          return LAP_RACE
+            ? lapFrameRider(
+                riderId,
+                metres,
+                { held: riderId === 0 ? 'tailwind' : 'none', lapsDone: 1 },
+                RACE_FRAME_SPEED,
+              )
+            : frameRider(riderId, metres, RACE_FRAME_SPEED);
+        });
+      RACE_ROOM.frame(1, frameAt(1));
+      // #3853: and a frame every interval after it, as a running room sends
+      // them. Since #3750 a joined session takes `FRAME_SILENCE_INTERVALS`
+      // intervals without one as a lost link, and a lost room has no
+      // standings: a room that fell silent after its first frame took the
+      // standings, and the lap splits' *Show standings*, off this page 4 s in —
+      // which a loaded runner reached in the middle of a case.
+      let tick = 1;
+      setInterval(() => {
+        tick += 1;
+        RACE_ROOM.frame(tick, frameAt(tick));
+      }, FRAME_INTERVAL_MS);
       RACE_ROOM.standings(
         1,
         order.map((riderId, index) =>

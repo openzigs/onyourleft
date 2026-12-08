@@ -38,7 +38,7 @@ import {
 } from '../keys/instance-keys.ts';
 import { ADMIN_CODE_LIFETIME_SECONDS, newAdminCode } from '../admin/code.ts';
 import { clearAnalysisSettings, saveAnalysisSettings } from '../analysis/settings.ts';
-import { randomHex } from '../auth/crypto.ts';
+import { randomHex, xwingAvailable } from '../auth/crypto.ts';
 import { recoveryCodeSha256 } from '../auth/identity.ts';
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
 import { createRooms } from '../rooms/rooms.ts';
@@ -1186,8 +1186,10 @@ async function withInstanceKeys<T>(
   const { secret, origin } = keyEnvironment(environment);
   const store = openServingStore(paths.database);
   const now = environment.now ?? (() => Math.floor(Date.now() / 1000));
+  // #3913: whether this Node can make and use the X-Wing key.
+  const xwing = await xwingAvailable();
   const keysOver = (over: SqlStore): InstanceKeys =>
-    createInstanceKeys({ store: over, secret, origin, now });
+    createInstanceKeys({ store: over, secret, origin, now, xwing });
   try {
     if (action === undefined) return await operation(keysOver(store));
     return await asOperatorAction(
@@ -1252,7 +1254,13 @@ async function rotateAfterRestore(paths: DataPaths, environment: KeyEnvironment)
 export type InstanceKeyAction =
   | { readonly action: 'init' }
   | { readonly action: 'show' }
-  | { readonly action: 'rotate'; readonly dropOld: boolean; readonly serialAbove?: number }
+  | {
+      readonly action: 'rotate';
+      readonly dropOld: boolean;
+      readonly serialAbove?: number;
+      /** `--hybrid` (#3913, ADR 0109 D-7 phase 1): make the first X-Wing key in this rotation. */
+      readonly hybrid?: boolean;
+    }
   | { readonly action: 'rotate-identity'; readonly compromised: boolean }
   | { readonly action: 'reset' };
 
@@ -1294,6 +1302,7 @@ export async function instanceKey(
             ...(await keys.rotate({
               dropOld: action.dropOld,
               ...(action.serialAbove === undefined ? {} : { serialAbove: action.serialAbove }),
+              ...(action.hybrid === true ? { hybrid: true } : {}),
             })),
           };
         case 'rotate-identity':

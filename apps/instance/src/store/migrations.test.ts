@@ -108,6 +108,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   instance_key_statement: `INSERT INTO instance_key_statement VALUES ('0123456789abcdef', 'key', 19, 172819, '{}', '${'cd'.repeat(64)}')`,
   instance_key_lease: `INSERT INTO instance_key_lease VALUES ('keys', 'holder', 20)`,
   sealed_replay: `INSERT INTO sealed_replay VALUES ('${'ef'.repeat(32)}', 20)`,
+  sealed_hybrid_device: `INSERT INTO sealed_hybrid_device VALUES ('${'a1'.repeat(32)}', 21)`,
   account_change: `INSERT INTO account_change (id, athlete_id, at, kind, actor_key, subject_key, via, address) VALUES (1, 'a', 21, 'key_added', 'key-a', 'key-a', 'link_code', NULL)`,
   account_change_mark: `INSERT INTO account_change_mark VALUES ('a', 'key-a', 1, 22)`,
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).
@@ -160,7 +161,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
-  // The columns named, so migration 0056's `address` is NULL (#3918).
+  // The columns named, so migration 0057's `address` is NULL (#3918).
   billing_session: `INSERT INTO billing_session (token_sha256, athlete_id, expires_at) VALUES ('${'c'.repeat(64)}', 'a', 52)`,
 };
 
@@ -722,9 +723,9 @@ describe('the migrations (#769)', () => {
     });
   });
 
-  it('narrows 0056’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
+  it('narrows 0057’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
     const path = await freshPath();
-    await migratedThrough(path, '0055-hosted-sign-in');
+    await migratedThrough(path, '0056-hybrid-instance-key');
     const seed = openDatabase(path);
     try {
       seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
@@ -760,7 +761,7 @@ describe('the migrations (#769)', () => {
     );
     expect(snapshot(path)).toEqual(held);
     await withKysely(path, async (db) => {
-      expect((await appliedMigrations(db)).at(-1)).toBe('0055-hosted-sign-in');
+      expect((await appliedMigrations(db)).at(-1)).toBe('0056-hybrid-instance-key');
     });
   });
 

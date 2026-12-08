@@ -114,6 +114,8 @@ services:
       # answers /admin and /setup 404.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: '8788'
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
+      # #3913: refuse classical sealed requests early, off unless .env says on.
+      OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
       # On, for the alerting piece of #3507 to scrape from inside the box; the
       # public origin answers /metrics 404 (the Caddyfile). The token is made
       # in the secrets folder below, never set here.

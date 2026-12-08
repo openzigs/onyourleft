@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0056 (#3918, the Fable 5.2 review of #3912): **a billing
+ * Migration 0057 (#3918, the Fable 5.2 review of #3912): **a billing
  * session's address, and a username's first character**.
  *
  * - **`billing_session.address`**: the established address whose billing
@@ -41,12 +41,12 @@ async function createUsernames(db: Kysely<unknown>, check: typeof USERNAME_BEFOR
 
 /** The table rebuilt under `check`, every row copied across. */
 async function rebuildUsernames(db: Kysely<unknown>, check: typeof USERNAME_BEFORE): Promise<void> {
-  await sql`create table athlete_username_0056_copy as select * from athlete_username`.execute(db);
+  await sql`create table athlete_username_0057_copy as select * from athlete_username`.execute(db);
   await sql`drop table athlete_username`.execute(db);
   await createUsernames(db, check);
   await sql`insert into athlete_username (athlete_id, username, set_at)
-    select athlete_id, username, set_at from athlete_username_0056_copy`.execute(db);
-  await sql`drop table athlete_username_0056_copy`.execute(db);
+    select athlete_id, username, set_at from athlete_username_0057_copy`.execute(db);
+  await sql`drop table athlete_username_0057_copy`.execute(db);
 }
 
 /** What `up` throws while a stored username starts with `-` or `_`. */
@@ -59,7 +59,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
     where username not glob '[a-z0-9]*'`.execute(db);
   if (Number(held.rows[0]?.n ?? 0) > 0) {
     throw new UsernameShapeError(
-      'Migration 0056 cannot be applied: a stored username starts with - or _, which the instance never writes. Change it with `sqlite3` first. Nothing was changed.',
+      'Migration 0057 cannot be applied: a stored username starts with - or _, which the instance never writes. Change it with `sqlite3` first. Nothing was changed.',
     );
   }
   await db.schema.alterTable('billing_session').addColumn('address', 'text').execute();

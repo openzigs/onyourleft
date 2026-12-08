@@ -311,6 +311,22 @@ const AI_SDK_IMPORT_PATTERNS = [
  * `packages/domain/src/hpke/hpke-surface.test.ts` holds with
  * `@ts-expect-error`.
  */
+/** The one file that may import `@noble/*` (#3913, ADR 0109 D-2 condition 2). */
+const NOBLE_IMPORT_FILE = 'packages/store/src/hpke-xwing.ts';
+
+/** `@noble/*` imported, re-exported or dynamically imported, anywhere but {@link NOBLE_IMPORT_FILE}. */
+const NOBLE_IMPORT_RESTRICTIONS = [
+  'ImportDeclaration[source.value=/^@noble\\x2F/]',
+  'ExportNamedDeclaration[source.value=/^@noble\\x2F/]',
+  'ExportAllDeclaration[source.value=/^@noble\\x2F/]',
+  'ImportExpression[source.value=/^@noble\\x2F/]',
+  'ImportExpression[source.quasis.0.value.cooked=/^@noble\\x2F/]',
+  'TSImportType[argument.literal.value=/^@noble\\x2F/]',
+].map((selector) => ({
+  selector,
+  message: `Only ${NOBLE_IMPORT_FILE} may import @noble/* — the device's X-Wing — and apps/instance never does (#3913, ADR 0109 D-2 condition 2).`,
+}));
+
 const HPKE_TESTING_IMPORT_PATTERNS = [
   {
     group: [
@@ -633,6 +649,15 @@ export default tseslint.config(
       ],
     },
   },
+  // #3913 (ADR 0109 D-2 condition 2): `@noble/*` — the device's X-Wing — is
+  // imported by ONE client port file, `packages/store/src/hpke-xwing.ts`, and
+  // nowhere else: not another client module, not a test, and never anything in
+  // `apps/instance`, which uses Node's WebCrypto. By `no-restricted-syntax`, so
+  // a static import, a re-export and a dynamic `import()` are all caught, and so
+  // the rule is not restated in every `no-restricted-imports` list above.
+  // Probed: `import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'`
+  // and `await import('@noble/hashes/sha3.js')` in
+  // `apps/instance/src/auth/crypto.ts` are errors, in `hpke-xwing.ts` they are not.
   // `no-restricted-imports` reads static imports only, so `import('ai')` and
   // `import('@ai-sdk/openai-compatible')` linted clean (#1187). This is the
   // dynamic half, by `no-restricted-syntax`, which no other block sets. A
@@ -643,6 +668,29 @@ export default tseslint.config(
   {
     files: ['**/*.{js,mjs,cjs,ts,tsx}'],
     ignores: ['apps/instance/src/analysis/model.ts', 'apps/instance/src/analysis/model.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'ImportExpression[source.value=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
+          'ImportExpression[source.quasis.0.value.cooked=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
+        ].map((selector) => ({
+          selector,
+          message:
+            'Only apps/instance/src/analysis/model.ts may import the AI SDK, dynamically or not (#1096, #1187, ADR 0046 D-8).',
+        })),
+        ...NOBLE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  // The AI SDK's file is outside the block above, so it gets the noble half here.
+  {
+    files: ['apps/instance/src/analysis/model.ts', 'apps/instance/src/analysis/model.test.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...NOBLE_IMPORT_RESTRICTIONS] },
+  },
+  // ...and the one port file gets the AI SDK's half alone.
+  {
+    files: [NOBLE_IMPORT_FILE],
     rules: {
       'no-restricted-syntax': [
         'error',

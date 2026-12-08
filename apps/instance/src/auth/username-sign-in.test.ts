@@ -881,7 +881,7 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
   it('refuses, in the schema itself, a name that is not folded or not of the alphabet', async () => {
     harness = await createStoreHarness();
     await harness.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
-    // A name starting with - or _ too (#3918, migration 0056).
+    // A name starting with - or _ too (#3918, migration 0057).
     for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31), '-abc', '_abc']) {
       await expect(
         harness.write((store) => store.setUsername(ATHLETE_A, name, 9)),
