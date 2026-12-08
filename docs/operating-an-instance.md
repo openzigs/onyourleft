@@ -915,6 +915,23 @@ instance logs `unreadable` and serves no keys. The remedy is a new secret and `i
 after which **every device must pin again from the new card**, and every hosted model key must be
 set again. Keep the secret somewhere other than the backups, and somewhere you will not lose it.
 
+### Refusing old apps after a compromised rotation
+
+`OYL_INSTANCE_MINIMUM_APP_VERSION` (#3510, [ADR 0105](adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
+D-2.5), empty by default. It names the oldest app version whose sealed requests the instance serves.
+Once it is set, every sealed request from an older app, or from an app that states no version (any
+app from before #3913), is refused with `app_update_required`. The refusal is sealed, the probe is
+refused as well, and the app tells its rider to update. The request is still counted in `/metrics`
+under the version it states, so you can see which old builds still call. Set it after
+`rotate-identity --compromised` on an instance whose card is compiled into the app, to the first
+app build that carries the new card. A build that carries the old card stays pinned to the
+compromised key until its rider updates, and this stops it from syncing with the real instance
+until then. ⚠️ **It is not an attestation.** The version is whatever the app states, so it holds
+back an honest old build and nothing else. Whoever holds the compromised key and can also answer for
+the instance's address can still fool an old build, and your breach notice says so. A value that is
+not an app version (three numbers separated by dots, such as `1.4.0`) stops the instance from
+starting, naming the setting.
+
 **A restore rotates the encryption key** as its last step, once the data is checked and in place:
 a snapshot from before the latest rotation would otherwise bring back a key older than one every
 device has already seen. The identity key comes back unchanged, so every pin holds. `restore`

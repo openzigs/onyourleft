@@ -6,8 +6,10 @@ import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 're
 import type { CameraController } from '../camera/session';
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
+import { HOSTED_CHOICE_TEXT, type HostedChoice } from '../instance/hosted-card';
 import { cardRefusalText, codeWithCard, readCodeWithCard } from '../instance/instance-pin';
 import type { ConnectOutcome, InstancePort, SignUpAsks } from '../instance/instance-port';
+import { PRIVACY_POLICY_URL } from '../privacy/policy';
 import { CardScanner, CONNECT_CHOICE_CLASS } from './CardScanner';
 import { type ClaimProgress, OWNER_CLAIM_TEXT, OwnerClaim } from './OwnerClaim';
 import {
@@ -37,6 +39,12 @@ import {
  * 3. **the answer's step** — its one button, with the refusal directly under
  *    it, and the address taken from the card (an expert may change it in the
  *    step's own *Enter the address yourself*).
+ *
+ * **The project's hosted server** (#3510, ADR 0105 D-1.2, D-7, Q8) is one
+ * named choice on the start step, under the scan, when this build carries its
+ * card ({@link HostedChoice}): never pre-selected, and pressing it sends
+ * nothing — it opens the same Connect step a scanned card does, with the
+ * compiled card, so the card is checked and pinned exactly as a scanned one.
  *
  * ## Nothing is sent before a press that says so
  *
@@ -132,6 +140,12 @@ type Step =
   | { readonly kind: 'start' }
   | { readonly kind: 'question'; readonly line: string; readonly origin: string }
   | { readonly kind: 'card'; readonly card: string; readonly origin: string }
+  | {
+      readonly kind: 'hosted';
+      readonly card: string;
+      readonly origin: string;
+      readonly host: string;
+    }
   | { readonly kind: 'claim'; readonly line: string }
   | { readonly kind: 'invite'; readonly line: string; readonly origin: string }
   | { readonly kind: 'device'; readonly line: string; readonly origin: string };
@@ -199,10 +213,13 @@ function PasteBox({
 export function ConnectFlow({
   port,
   camera,
+  hosted,
   onConnected,
 }: {
   readonly port: InstancePort;
   readonly camera?: CameraController | undefined;
+  /** The project's hosted server, from the card this build carries (#3510), or `undefined`: not offered. */
+  readonly hosted?: HostedChoice | undefined;
   /** Signed in: `claimed` when by the owner's claim, so the screen says whether it owns the server. */
   readonly onConnected: (
     outcome: Extract<ConnectOutcome, { kind: 'connected' }>,
@@ -233,7 +250,11 @@ export function ConnectFlow({
   const [asks, setAsks] = useState<SignUpAsks | undefined>(undefined);
   const [signUp, setSignUp] = useState<SignUpDraft>(EMPTY_SIGN_UP);
   const stepCard =
-    step.kind === 'card' ? step.card : step.kind === 'invite' ? step.line : undefined;
+    step.kind === 'card' || step.kind === 'hosted'
+      ? step.card
+      : step.kind === 'invite'
+        ? step.line
+        : undefined;
   useEffect(() => {
     setAsks(undefined);
     setSignUp(EMPTY_SIGN_UP);
@@ -258,13 +279,16 @@ export function ConnectFlow({
   const pasteId = useId();
   const addressId = useId();
   const nameId = useId();
+  const hostedId = useId();
 
   function go(next: Step): void {
     setRefusal(undefined);
     setMismatch(false);
     setClaim({ busy: false, pending: false });
     setMoved(true);
-    if (next.kind === 'card' || next.kind === 'invite') setAddress(next.origin);
+    if (next.kind === 'card' || next.kind === 'invite' || next.kind === 'hosted') {
+      setAddress(next.origin);
+    }
     setStep(next);
   }
 
@@ -363,14 +387,37 @@ export function ConnectFlow({
     </p>
   );
 
-  /** A step that connects with what was read: a plain card, or an invite (#2826). */
-  function connectStep(heading: string, lead: string, card: string): JSX.Element {
+  /** Where the policy is, beside who runs the project's server (ADR 0105 D-7). */
+  const policyLine = (
+    <p>
+      <a
+        className="oyl-button oyl-button--tertiary"
+        href={PRIVACY_POLICY_URL}
+        target="_blank"
+        rel="noreferrer"
+      >
+        {HOSTED_CHOICE_TEXT.policyLink}
+      </a>
+    </p>
+  );
+
+  /**
+   * A step that connects with what was read: a plain card, an invite (#2826),
+   * or the card of the project's server (#3510), with `after` under its lead.
+   */
+  function connectStep(
+    heading: string,
+    lead: string,
+    card: string,
+    after: ReactNode = null,
+  ): JSX.Element {
     return (
       <div key={heading}>
         <StepHeading id={headingId} focus={moved}>
           {heading}
         </StepHeading>
         <p>{lead}</p>
+        {after}
         <form
           className="oyl-connect__form"
           aria-labelledby={headingId}
@@ -438,6 +485,13 @@ export function ConnectFlow({
         CONNECT_FLOW_TEXT.cardHeading,
         CONNECT_FLOW_TEXT.cardFor(step.origin),
         step.card,
+      );
+    case 'hosted':
+      return connectStep(
+        HOSTED_CHOICE_TEXT.stepHeading,
+        HOSTED_CHOICE_TEXT.runBy(step.host),
+        step.card,
+        policyLine,
       );
     case 'invite':
       return connectStep(
@@ -559,6 +613,32 @@ export function ConnectFlow({
             {CONNECT_FLOW_TEXT.pasteInstead}
           </Button>
         </p>
+      )}
+      {hosted === undefined ? null : (
+        // #3510, ADR 0105 D-1.2: one named choice, never pre-selected; its
+        // press opens the Connect step and sends nothing.
+        <div role="group" aria-labelledby={hostedId}>
+          <h3 id={hostedId}>{HOSTED_CHOICE_TEXT.heading}</h3>
+          <p>{HOSTED_CHOICE_TEXT.runBy(hosted.host)}</p>
+          {policyLine}
+          <p>
+            <Button
+              variant="secondary"
+              className={CONNECT_CHOICE_CLASS}
+              disabled={busy}
+              onClick={() => {
+                go({
+                  kind: 'hosted',
+                  card: hosted.card,
+                  origin: hosted.origin,
+                  host: hosted.host,
+                });
+              }}
+            >
+              {HOSTED_CHOICE_TEXT.choice}
+            </Button>
+          </p>
+        </div>
       )}
       <details className="oyl-details">
         <summary>{CONNECT_FLOW_TEXT.expert}</summary>

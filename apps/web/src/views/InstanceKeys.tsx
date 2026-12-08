@@ -6,6 +6,7 @@ import { PairingCode } from '../camera/PairingCode';
 import type { CameraController } from '../camera/session';
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
+import { HOSTED_KEY_TEXT, type HostedChoice } from '../instance/hosted-card';
 import { groupedFingerprint, readCodeWithCard } from '../instance/instance-pin';
 import type {
   CardOutcome,
@@ -27,6 +28,10 @@ import { HYBRID_TEXT } from '../instance/hybrid-sealing';
  * - **the confirm-new-card screen** — a card that differs from the pin is
  *   shown beside it, both fingerprints whole, and kept only when the rider
  *   presses *Confirm the new card* (D-6, D-14 Q8);
+ * - **the card this app carries** (#3510, ADR 0105 D-2.5) — for the project's
+ *   hosted instance only, while this device's pin is not that card's: offered
+ *   as a press, and read exactly as a pasted card is, so a card that differs
+ *   from the pin still waits for *Confirm the new card* (ADR 0047 D-5, D-6);
  * - **Add another device** — a link code with THIS device's card beside it,
  *   as one line and one QR code (#773, D-6 source 2). The card is the port's,
  *   composed from the stored pin, never from an instance answer.
@@ -210,8 +215,11 @@ export function InstanceKeys({
   port,
   onChange,
   camera,
+  hosted,
 }: {
   readonly port: InstancePort;
+  /** The card this build carries, when it is for this device's instance (#3510). */
+  readonly hosted?: HostedChoice | undefined;
   /** The device's camera, to scan a card with (#2785). */
   readonly camera?: CameraController | undefined;
   /** Called once a card is pinned or confirmed (#1210): the screen re-reads the sign-in it opens. */
@@ -359,6 +367,24 @@ export function InstanceKeys({
         <StatusMessage tone="danger" label="Card not used" live>
           {refusal}
         </StatusMessage>
+      )}
+      {hosted === undefined ||
+      keys.kind === 'trusted' ||
+      (keys.kind !== 'no-card' && keys.pinned === hosted.fingerprint) ? null : (
+        // #3510: a rotation ships the new card in the next build; using it is
+        // the same offer as a pasted card, so a different card still asks.
+        <p>
+          {HOSTED_KEY_TEXT.lead(hosted.host)}{' '}
+          <Button
+            variant="secondary"
+            disabled={busy}
+            onClick={() => {
+              void offer(hosted.card);
+            }}
+          >
+            {HOSTED_KEY_TEXT.button}
+          </Button>
+        </p>
       )}
       <CardEntry
         busy={busy}

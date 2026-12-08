@@ -37,6 +37,6 @@ describe('the app version every sealed request carries — #3913, ADR 0109 D-7',
     expect(isAppVersion(APP_VERSION)).toBe(true);
     expect(JSON.parse(appVersionDefine(ROOT).__OYL_APP_VERSION__ ?? 'null')).toBe(APP_VERSION);
     const config = readFileSync(join(ROOT, 'apps/web/vite.config.ts'), 'utf8');
-    expect(config).toMatch(/define:\s*appVersionDefine\(/);
+    expect(config).toMatch(/define:\s*\{[^}]*\.\.\.appVersionDefine\(/);
   });
 });

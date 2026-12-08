@@ -22,6 +22,7 @@ import { build, defineConfig, type Plugin } from 'vite';
 
 import { POSE_DIRECTORY, POSE_WORKER_CHUNK } from './src/camera/pose-files';
 import { appVersionDefine } from './tools/app-version/app-version';
+import { hostedCardDefine } from './tools/hosted-card/hosted-card';
 import { lazyViewsStayLazy } from './tools/bundle/entry-graph';
 import { captureOutDir, captureStaysOut } from './tools/capture/capture-stays-out';
 import { demoStaysOut } from './tools/demo/demo-stays-out';
@@ -198,8 +199,13 @@ function byteSize(
 }
 
 export default defineConfig({
-  // #3913, ADR 0109 D-7: the release version every sealed request carries.
-  define: appVersionDefine(join(ROOT, '../..')),
+  define: {
+    // #3913, ADR 0109 D-7: the release version every sealed request carries.
+    ...appVersionDefine(join(ROOT, '../..')),
+    // #3510, ADR 0105 D-2.5: the hosted instance's card, from the reviewed
+    // file; a release build refuses the placeholder.
+    ...hostedCardDefine(join(ROOT, '../..'), process.env),
+  },
   // #530: the pose model's runtime, from this origin. Before the service
   // worker's plugin, which is `enforce: 'post'` anyway, so the file it emits
   // is in the list the precache is derived from — and excluded from it by

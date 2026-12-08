@@ -59,8 +59,15 @@
  *   then, ADR 0047 D-8). A signed `v: 2` request records its key once it has
  *   passed the freshness and replay checks (#3935).
  * - **`appVersion`**, in the frame header, is counted for every `v: 1`
- *   request and, apart, for every probe (`version-counts.ts`); it is never
- *   refused, and never logged.
+ *   request and, apart, for every probe (`version-counts.ts`), and never
+ *   logged. It is refused only by the minimum below.
+ * - **The minimum app version** (`OYL_INSTANCE_MINIMUM_APP_VERSION`, #3510,
+ *   ADR 0105 D-2.5): once set, every sealed request whose `appVersion` is
+ *   older, absent or not a version — the probe included — is the SEALED
+ *   `app_update_required`, after it opened (only then is the version read)
+ *   and after it was counted, before every other refusal that follows the
+ *   open, `sealed_version_refused` included: an old app is told to update
+ *   rather than sent to probe again (`minimum-version.ts`).
  */
 
 import {
@@ -90,6 +97,7 @@ import { isSignature, verifyEd25519 } from '../auth/crypto.ts';
 import type { Caller } from '../auth/identity.ts';
 import { errorBody, errorResponse, JSON_TYPE, type ErrorCode } from '../errors.ts';
 import { json, type Route, type RouteContext, type Schema } from '../route-kit.ts';
+import { belowMinimumAppVersion } from './minimum-version.ts';
 
 /**
  * The inner paths a request with no session may reach (D-9): phase 1's, and
@@ -416,10 +424,15 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   }
   if (header === undefined) return sealedError(writer, 'validation_failed');
   const pathname = header.path.split('?')[0] ?? header.path;
+  /** #3510 (ADR 0105 D-2.5): an app older than the operator's minimum. */
+  const tooOld =
+    sealed.minimumAppVersion !== undefined &&
+    belowMinimumAppVersion(header.appVersion, sealed.minimumAppVersion);
   // The probe (ADR 0109 D-5): admitted here, beside the sessionless routes,
   // and answered here — it is no route of the table.
   if (pathname === SEALED_PROBE_PATH) {
     sealed.versions.countProbe(header.appVersion);
+    if (tooOld) return sealedError(writer, 'app_update_required');
     if (
       caller !== undefined ||
       header.method !== 'POST' ||
@@ -447,6 +460,10 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     // ⚠️ Counted before the signature is checked (#3935): anyone who can seal
     // can fill the day's 64 distinct versions. `version-counts.ts` says so.
     sealed.versions.countClassical(header.appVersion);
+  }
+  // #3510: counted first, so the owner still sees the old builds that call.
+  if (tooOld) return sealedError(writer, 'app_update_required');
+  if (!hybrid) {
     // D-7: the operator refuses `v: 1` early. Plaintext, by the ADR's word —
     // and only once the hybrid key is held (#3935, "make the key first"):
     // before the first maintenance pass has made it, refusing `v: 1` would
@@ -524,7 +541,7 @@ export const SEALED_ROUTES: readonly Route[] = [
     operationId: 'sealedRequest',
     reaches: 'own',
     summary:
-      'A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`, `sealed_downgrade_refused`), is sealed and sent with 200, except `sealed_version_refused`, the plaintext answer to a `v: 1` request on an instance whose operator refuses them (ADR 0109 D-7). `v: 2` is sealed to the instance’s X-Wing key (suite `0x647a/0x0001/0x0002`), and while the instance holds one every sealed answer’s frame header carries `hybridRequired: true`. The inner path `/v1/sealed/probe` (no body, no session) answers, sealed, `{ hybrid, serial }` (ADR 0109 D-5). An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.',
+      'A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`, `sealed_downgrade_refused`, and `app_update_required` from an app older than the operator’s minimum version, ADR 0105 D-2.5), is sealed and sent with 200, except `sealed_version_refused`, the plaintext answer to a `v: 1` request on an instance whose operator refuses them (ADR 0109 D-7). `v: 2` is sealed to the instance’s X-Wing key (suite `0x647a/0x0001/0x0002`), and while the instance holds one every sealed answer’s frame header carries `hybridRequired: true`. The inner path `/v1/sealed/probe` (no body, no session) answers, sealed, `{ hybrid, serial }` (ADR 0109 D-5). An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.',
     identity: true,
     errors: [
       'validation_failed',

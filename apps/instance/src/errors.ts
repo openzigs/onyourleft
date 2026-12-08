@@ -102,6 +102,11 @@ export const ERROR_STATUS = {
   model_without_pictures: 422,
   no_route: 422,
   unpaved_endpoint: 422,
+  // #3510, ADR 0105 D-2.5: the app that sealed this request is older than the
+  // operator's minimum (`OYL_INSTANCE_MINIMUM_APP_VERSION`), set after a
+  // compromised identity-key rotation. SEALED, so an edge cannot write it and
+  // the app may say "update the app".
+  app_update_required: 426,
   rate_limited: 429,
   too_many: 429,
   internal: 500,
@@ -152,6 +157,8 @@ const MESSAGES: Record<ErrorCode, string> = {
     'This instance accepts only requests sealed with its post-quantum (X-Wing) key. Fetch its keys again.',
   sealed_downgrade_refused:
     'This device has sealed to this instance’s post-quantum key before, so a request sealed without it is refused. Seal with the post-quantum key.',
+  app_update_required:
+    'This instance no longer accepts sealed requests from this version of the app. Update the app.',
   sealed_required:
     'This request must be sealed to the instance’s key and signed by your device. It was not run.',
   unauthenticated: 'This needs a signed-in device.',

@@ -432,7 +432,50 @@ these before the tag, not after:
 - land all of it in one pull request, because the policy, the app and the form
   must agree (§4).
 
-**To cut a release:** push a `v*` tag, **after the step above**. The same job runs, and the GitHub Release
+### Before every release build — the hosted instance's card ([#3510](https://github.com/openzigs/onyourleft/issues/3510))
+
+⚠️ **A release build refuses to build until this is done.** Every app build
+compiles the project's hosted instance's card (`oyl-instance:<origin>#<fingerprint>`)
+from one reviewed file, `apps/web/hosted-instance.card`, so that a new rider can
+pin the hosted instance without a box or a friend's device to read the card from
+([ADR 0105](../../docs/adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
+D-2.5). The committed file holds a placeholder. A development or pull-request
+build compiles no card, and the app then offers no hosted instance. A build with
+`VITE_OYL_RELEASE_CHANNEL` set (both Android release builds once the upload key
+is present, and every iOS build) fails on the placeholder, naming this section
+(`apps/web/tools/hosted-card/hosted-card.ts`).
+
+1. **On the hosted instance**, run `operator instance-key show`. The owner does
+   this by hand: no agent session runs on the box once the first invite is sent.
+   Copy the card line it prints, whole, never truncated.
+2. **Replace the placeholder line** in `apps/web/hosted-instance.card` with that
+   card, in a pull request of its own, before the release tag or the iOS
+   workflow run. A reviewer compares the fingerprint in the diff with the one the
+   box's own screen shows. It is never compared with anything fetched over the
+   network: the card's whole worth is that no edge could have written it
+   (ADR 0047 D-6).
+3. ⚠️ **The real card names the project's hostname, and `REL004` refuses that
+   hostname anywhere under `apps/`** (`scripts/deploy-values.sh`,
+   `HOSTNAME_TREES`). The pull request in step 2 cannot pass CI until the owner
+   rules how that one file is admitted
+   ([#3965](https://github.com/openzigs/onyourleft/issues/3965)). Until then no
+   release build can be made.
+
+**After a planned rotation** of the hosted instance's identity key
+(`instance-key rotate-identity`), do steps 1 and 2 for the next build. Devices
+that pinned the old card are asked before the new one replaces it (ADR 0047 D-5),
+and the Instance screen offers the card the new build carries for them to confirm.
+
+**After a compromised rotation** (`rotate-identity --compromised`), do steps 1
+and 2 at once, raise the version, and release. Once that build is in the stores,
+set `OYL_INSTANCE_MINIMUM_APP_VERSION` on the hosted instance to its version
+(`docs/operating-an-instance.md`, "Refusing old apps after a compromised
+rotation"). From then on every older build is refused, and its rider is told to
+update. An old build can still be fooled by whoever holds the compromised key
+**and** can answer for the hosted instance's address until its rider updates.
+The breach notice says so (ADR 0105 D-2.5, D-4.5).
+
+**To cut a release:** push a `v*` tag, **after the steps above**. The same job runs, and the GitHub Release
 step publishes the APK as a release asset — the AGPL-native distribution path,
 independent of any store (#95's sixth criterion), and the one §5 says is under
 threat. ⚠️ Nobody has done this yet, so the release step itself is the one part

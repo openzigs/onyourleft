@@ -1330,7 +1330,14 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             identity,
             history,
             rooms,
-            sealed: createSealed({ store, now, refuseClassical, versions: sealedVersions }),
+            sealed: createSealed({
+              store,
+              now,
+              refuseClassical,
+              versions: sealedVersions,
+              // #3510 (ADR 0105 D-2.5): refuse apps older than the operator's minimum.
+              minimumAppVersion: server.minimumAppVersion,
+            }),
             ...(sync === undefined ? {} : { sync }),
             ...(segments === undefined ? {} : { segments }),
             // #2602: the owner's Operate area. Every route of it is sealed

@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { browserSecureWindow } from '../camera/secure-window-testing';
 import { CameraController } from '../camera/session';
 import { scriptedCamera } from '../camera/testing';
+import { HOSTED_CHOICE_TEXT, hostedChoiceOf, type HostedChoice } from '../instance/hosted-card';
 import { codeWithCard, INSTANCE_KEY_TEXT } from '../instance/instance-pin';
 import { SCRIPTED_FINGERPRINT, scriptedInstance } from '../instance/testing';
 import {
@@ -282,10 +283,18 @@ describe('the Connect flow’s words — #2828', () => {
   /** Reach each step a rider can, and `check` it while it is on the screen. */
   async function eachStep(check: (step: string, shown: HTMLElement) => void): Promise<string[]> {
     const seen: string[] = [];
-    const visit = async (step: string, drive: () => Promise<void>): Promise<void> => {
+    const visit = async (
+      step: string,
+      drive: () => Promise<void>,
+      hosted?: HostedChoice,
+    ): Promise<void> => {
       mounted?.unmount();
       mounted = await mount(
-        <ConnectFlow port={scriptedInstance().port} onConnected={() => undefined} />,
+        <ConnectFlow
+          port={scriptedInstance().port}
+          hosted={hosted}
+          onConnected={() => undefined}
+        />,
       );
       await settle();
       await drive();
@@ -308,6 +317,10 @@ describe('the Connect flow’s words — #2828', () => {
       await answer('claim');
       await pressNamed(OWNER_CLAIM_TEXT.claim);
     });
+    // #3510: the project's server, as the named choice and as its step.
+    const hosted = hostedChoiceOf(CARD);
+    await visit('hosted choice', () => Promise.resolve(), hosted);
+    await visit('hosted', () => pressNamed(HOSTED_CHOICE_TEXT.choice), hosted);
     return seen;
   }
 
@@ -315,7 +328,7 @@ describe('the Connect flow’s words — #2828', () => {
     const seen = await eachStep((step) => {
       expect(text(), step).not.toMatch(/instance/i);
     });
-    expect(seen).toHaveLength(7);
+    expect(seen).toHaveLength(9);
     expect(CONNECT_FLOW_TEXT.cardHeading).toBe('Connect with this code');
   });
 

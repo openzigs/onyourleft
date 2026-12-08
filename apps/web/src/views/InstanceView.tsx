@@ -360,6 +360,12 @@ export function InstanceView({
     return <p className="oyl-muted">Reading this device’s connection…</p>;
   }
 
+  /**
+   * #3510 (ADR 0105 D-1.2, D-2.5): the project's hosted instance, from the
+   * card this build carries — read on this device, asking nothing of anyone.
+   */
+  const hosted = port.hostedChoice?.();
+
   // #3742: the codes stay until the rider has typed one back — never dismissed by a glance.
   const codesPanel =
     recoveryCodes === undefined || recoveryCodes.length === 0 ? null : (
@@ -385,6 +391,7 @@ export function InstanceView({
         <ConnectFlow
           port={port}
           camera={camera}
+          hosted={hosted}
           onConnected={(outcome, byClaim) => {
             setErased(false);
             setClaimed(byClaim);
@@ -536,7 +543,13 @@ export function InstanceView({
 
       {/* #1210: a sign-in this device cannot read is opened again by a card given here. */}
       {state.kind === 'connected' || state.kind === 'unreadable' ? (
-        <InstanceKeys port={port} camera={camera} onChange={() => void read()} />
+        <InstanceKeys
+          port={port}
+          camera={camera}
+          // #3510: the card this app carries, for the instance it is for only.
+          hosted={hosted?.origin === state.origin ? hosted : undefined}
+          onChange={() => void read()}
+        />
       ) : null}
 
       {sync === undefined ? null : <SyncPanel port={sync} />}
