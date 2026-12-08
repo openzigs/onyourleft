@@ -230,7 +230,31 @@ describe('a job’s source (#1097)', () => {
         guard: () => Promise.resolve(PLANTED_GUARD),
         behindMasking: () => LOCAL,
       });
-      expect(hostedKey).toHaveBeenCalledWith('a');
+      expect(hostedKey).toHaveBeenCalledWith('a', undefined);
+    });
+
+    it('hands the key the job’s id, and refuses a job not admitted on the project’s key, keeping the rider’s list (#3513)', async () => {
+      const hostedKey = vi.fn(() => Promise.resolve({ kind: 'unadmitted' } as const));
+      const behindMasking = vi.fn(() => LOCAL);
+      const forgot = vi.fn(() => Promise.resolve());
+      expect(
+        await modelForSource(
+          'instance-hosted',
+          'a',
+          {
+            local: LOCAL,
+            hostedKey,
+            recordedConsent: consentTo(ORIGIN),
+            guard: () => Promise.resolve(PLANTED_GUARD),
+            behindMasking,
+            refusedForNoConsentOrKey: forgot,
+          },
+          'job-1',
+        ),
+      ).toEqual({ ok: false, failure: 'hosted_unavailable' });
+      expect(hostedKey).toHaveBeenCalledWith('a', 'job-1');
+      expect(behindMasking).not.toHaveBeenCalled();
+      expect(forgot).not.toHaveBeenCalled();
     });
 
     it('refuses a consent that names another origin than the held key’s endpoint', async () => {

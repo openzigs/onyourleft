@@ -25,8 +25,9 @@
  * run reported, at the configured price, and the rest is released; a job that
  * sent nothing (cancelled while queued, or refused by its source's own gate)
  * releases all of it and gives the quota back. A job whose spend cannot be
- * known — a re-plan, which reports no tokens, or one a restart interrupted —
- * keeps its whole worst case. The ceiling is then a bound, not a count kept
+ * known — a re-plan, which reports no tokens, one a restart interrupted, or
+ * one the rider cancelled after its engine started, whose last turn may have
+ * been billed unreported — keeps its whole worst case. The ceiling is then a bound, not a count kept
  * afterwards. The provider's prepaid balance stays a second, hard cap.
  *
  * ## Who may use what
@@ -106,7 +107,7 @@ export interface SpendNumbers {
 }
 
 export interface HostedAllowance extends JobAllowance {
-  /** `athleteId`'s allowance now, or `null` where nothing is metered. */
+  /** `athleteId`'s allowance now, or `null` where nothing is metered or their jobs are not on the project's key. */
   status(athleteId: string): Promise<AllowanceStatus | null>;
   /** This month's spend for `/metrics`, or `undefined` where nothing is metered. */
   numbers(): Promise<SpendNumbers | undefined>;
@@ -236,6 +237,10 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
 
     async status(athleteId) {
       if (settings === undefined) return null;
+      // Only a rider whose jobs run on the project's key has an allowance on
+      // it to read, the month's state of the ceiling included (the Fable
+      // review of #3976): anybody else's is `null`, as on an unmetered instance.
+      if (!(await options.onProjectKey(athleteId))) return null;
       const at = now();
       const month = monthOf(at);
       const used = await store.hostedAiUsage(athleteId, month);

@@ -498,7 +498,8 @@ In `.env` you set three figures:
   AI may spend what is left of the ceiling after it.
 - `OYL_INSTANCE_AI_INPUT_PRICE` and `OYL_INSTANCE_AI_OUTPUT_PRICE`: your provider's prices in dollars a
   million tokens. **Until both are set, every job on the operator's key is refused**, because its worst
-  case cannot be priced.
+  case cannot be priced. A price of `0` stops the instance starting, because it would let the ceiling
+  admit everything.
 
 A job is admitted only if its worst case fits: its token wall (40,000 for a write-up) with every
 token at the higher of the two prices. It is reserved against the month and the rider's quota in one

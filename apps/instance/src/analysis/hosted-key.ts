@@ -261,18 +261,53 @@ export async function ownHostedKeyState(
   secret: SecretKey | undefined,
   athleteId: string,
 ): Promise<HostedKeyState> {
-  const own = await store.getAthleteHostedKey(athleteId);
-  if (own !== undefined) return opened(own, secret);
-  const operators = await store.getHostedModelKey();
-  return opened(operators?.athleteId === athleteId ? operators : undefined, secret);
+  const holder = await jobKeyHolder(store, athleteId);
+  return opened(holder.on === 'none' ? undefined : holder.row, secret);
 }
 
 /**
- * The key a hosted JOB of `athleteId`'s runs on (#3512): the one they stored;
- * else the operator's one key — for the operator's own jobs, and, where
- * `shared` (ADR 0105 D-6.1's Share mode, on the hosted instance only), for
- * any rider. The state's `athleteId` stays the key's own athlete, so a reader
+ * Whose key a hosted job of `athleteId`'s would run on, read from the rows
+ * and no key opened (#3513): `own`, the key the rider stored; `project`, the
+ * operator's one key, which the project pays for — for the operator's own
+ * jobs, and, where `shared` (#3512, ADR 0105 D-6.1's Share mode, on the
+ * hosted instance only), for any rider with no key of their own; or `none`.
+ * The ONE place this is decided: the allowance's admission asks it (is this
+ * job metered?), and so does the key a job is run on
+ * ({@link ownHostedKeyState}, {@link jobHostedKeyState}), so the two cannot
+ * drift apart. The row's `athleteId` stays the key's own athlete, so a reader
  * can tell a shared key from a rider's.
+ */
+export type JobKeyHolder =
+  { readonly on: 'own' | 'project'; readonly row: HeldHostedModelKey } | { readonly on: 'none' };
+
+export async function jobKeyHolder(
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  athleteId: string,
+  shared = false,
+): Promise<JobKeyHolder> {
+  const own = await store.getAthleteHostedKey(athleteId);
+  if (own !== undefined) return { on: 'own', row: own };
+  const operators = await store.getHostedModelKey();
+  return operators !== undefined && (shared || operators.athleteId === athleteId)
+    ? { on: 'project', row: operators }
+    : { on: 'none' };
+}
+
+/** A job that would run on the project's key, and was not admitted on it: no reservation (#3513). */
+export interface UnadmittedKey {
+  readonly kind: 'unadmitted';
+}
+
+/**
+ * The key a hosted JOB runs on (#3513, #3512): {@link jobKeyHolder}'s, opened,
+ * except that the project's key is opened only for a job holding a
+ * reservation — admitted, and so counted, on it — on an instance that meters
+ * it (`reservations` given), and ALWAYS for another rider's job on the shared
+ * key. Anything else is `unadmitted`, and the key is not opened: a job queued
+ * on a key the rider then removed, or no job at all (the test question),
+ * never runs on the project's key unmetered. Fails closed: no job id is no
+ * reservation, and a shared key with nothing to check a reservation in is
+ * refused.
  *
  * ⚠️ Only the job sources read this. A side-camera picture stays on
  * {@link ownHostedKeyState}: the owner's ruling of 2026-10-12 sends a picture
@@ -282,15 +317,20 @@ export async function jobHostedKeyState(
   store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
   secret: SecretKey | undefined,
   athleteId: string,
-  shared: boolean,
-): Promise<HostedKeyState> {
-  const own = await store.getAthleteHostedKey(athleteId);
-  if (own !== undefined) return opened(own, secret);
-  const operators = await store.getHostedModelKey();
-  return opened(
-    operators !== undefined && (shared || operators.athleteId === athleteId)
-      ? operators
-      : undefined,
-    secret,
-  );
+  jobId: string | undefined,
+  reservations: Pick<SqlStore, 'hasHostedAiReservation'> | undefined,
+  shared = false,
+): Promise<HostedKeyState | UnadmittedKey> {
+  const holder = await jobKeyHolder(store, athleteId, shared);
+  if (holder.on === 'none') return { kind: 'none' };
+  if (
+    holder.on === 'project' &&
+    (reservations !== undefined || holder.row.athleteId !== athleteId) &&
+    (jobId === undefined ||
+      reservations === undefined ||
+      !(await reservations.hasHostedAiReservation(athleteId, jobId)))
+  ) {
+    return { kind: 'unadmitted' };
+  }
+  return opened(holder.row, secret);
 }

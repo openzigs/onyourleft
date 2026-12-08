@@ -667,8 +667,15 @@ export async function startIdentityInstance(
     keyless === true ? Promise.resolve(undefined) : importSecretKey(secretBytes(7));
   const ownKey = async (athleteId: string) =>
     ownHostedKeyState(store, await hostedSecret, athleteId);
-  const jobKey = async (athleteId: string) =>
-    jobHostedKeyState(store, await hostedSecret, athleteId, shareModelKey === true);
+  const jobKey = async (athleteId: string, jobId?: string) =>
+    jobHostedKeyState(
+      store,
+      await hostedSecret,
+      athleteId,
+      jobId,
+      allowanceOptions?.settings === undefined ? undefined : store,
+      shareModelKey === true,
+    );
   const hostedSettings = createHostedSettings({
     store,
     secret: () => hostedSecret,

@@ -99,7 +99,8 @@ export interface HostedStatus {
   /**
    * What you have left of the hosted allowance on this instance's own key
    * (#3513, `allowance.ts` §`AllowanceStatus`), or `null` where the
-   * instance meters nothing. A key of your own is never metered.
+   * instance meters nothing or your jobs do not run on its own key. A key of
+   * your own is never metered.
    */
   readonly allowance: AllowanceStatus | null;
 }

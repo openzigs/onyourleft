@@ -80,6 +80,20 @@ describe('the hosted allowance’s settings (#3513)', () => {
     ]);
   });
 
+  it.each([
+    ['aiInputPrice', '0', 'OYL_INSTANCE_AI_INPUT_PRICE'],
+    ['aiOutputPrice', '0.000', 'OYL_INSTANCE_AI_OUTPUT_PRICE'],
+  ] as const)(
+    'refuses to start on %s = %s, which would make the ceiling admit everything (the Fable review of #3976)',
+    (field, value, name) => {
+      const { settings, problems } = read({ ...HOSTED, [field]: value });
+      expect(settings).toBeUndefined();
+      expect(problems).toEqual([
+        `${name} must be more than 0 while OYL_INSTANCE_AI_SPEND_CEILING is set: a price of 0 would let the ceiling admit everything. Leave it empty until the price is known.`,
+      ]);
+    },
+  );
+
   it('refuses one price without the other', () => {
     expect(read({ ...HOSTED, aiOutputPrice: undefined }).problems).toEqual([
       'OYL_INSTANCE_AI_INPUT_PRICE and OYL_INSTANCE_AI_OUTPUT_PRICE are set together or not at all.',

@@ -662,11 +662,14 @@ the rider's quota: a new account's free write-ups (given once), a paying rider's
 or the month's re-plans. A job that would pass either is refused `hosted_quota_used` or
 `hosted_ceiling_reached` before it is queued and before any key is read. When the job ends, its
 reservation settles to the tokens it reported, and the rest is released; a job that sent nothing
-gives everything back, and one whose spend cannot be known (a re-plan, or one a restart interrupted)
-keeps its whole worst case. **With the ceiling set, an unset quota is zero.** The reservations and
+gives everything back, and one whose spend cannot be known (a re-plan, one a restart interrupted, or
+one the rider cancelled after it started) keeps its whole worst case. **With the ceiling set, an unset
+quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
+in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
+the operator's key is opened only for a job that holds a reservation on it. The reservations and
 counters are in the database (migration 0059), so a restart keeps them. `GET /v1/analysis/hosted`
-tells each rider what they have left (`allowance`), and `/metrics` carries the month's figures as
-`oyl_hosted_ai_*`, with no rider in them.
+tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
+anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted

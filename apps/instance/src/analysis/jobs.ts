@@ -686,13 +686,15 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     if (stopping) return;
     // #3513: what the run came to. Refused by its source's own gate, it sent
     // nothing; a run that reported its tokens settles to them; any other keeps
-    // its whole worst case.
+    // its whole worst case. So does a run the rider cancelled: the agent
+    // counts a turn only once it returns, so a turn in flight when the signal
+    // aborted was sent, and billed, without being reported.
     await settle(
       job,
       outcome.kind === 'failed' &&
         (outcome.why === 'hosted_unavailable' || outcome.why === 'local_unavailable')
         ? 'nothing-sent'
-        : usage === undefined
+        : usage === undefined || controller.signal.aborted
           ? 'unknown'
           : { tokensIn: usage.tokensIn, tokensOut: usage.tokensOut },
     );

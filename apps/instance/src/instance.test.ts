@@ -2756,6 +2756,35 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     });
   });
 
+  it('never runs a job of a rider who does not hold the operator’s key on it, on a metered instance, and sends nothing (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      athleteId: RIDER,
+      allowance: ALLOWANCE,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
+    // Not on the project's key for this rider: nothing reserved and nothing counted.
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+  });
+
+  it('never runs a job queued unmetered on a key the operator stored on the project’s key once that key is gone: no reservation, nothing sent (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'both',
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+      dropOwnKeyAfterQueue: true,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
   it('never meters a rider’s job on the key THEY stored (#3513)', async () => {
     const { events, metered } = await hostedJob({
       consent: true,

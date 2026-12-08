@@ -17,6 +17,7 @@ import {
   importSecretKey,
   ownHostedKeyState,
   jobHostedKeyState,
+  jobKeyHolder,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
@@ -1034,8 +1035,19 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // operator's one key. Only the job sources read it; a picture stays on
       // the rider's own key.
       const shared = options.config.shareModelKey === true;
-      const jobKey = async (athleteId: string): Promise<HostedKeyState> =>
-        jobHostedKeyState(reading, await secretKey, athleteId, shared);
+      // #3513: a JOB's key. Where the project's key is metered, it is opened
+      // only for a job holding a reservation on it; `jobKeyHolder` decides
+      // whose key it is, here and in the admission below alike.
+      const metered = options.config.allowance !== undefined;
+      const jobKey = async (athleteId: string, jobId?: string) =>
+        jobHostedKeyState(
+          reading,
+          await secretKey,
+          athleteId,
+          jobId,
+          metered ? reading : undefined,
+          shared,
+        );
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
       const indexed = history;
@@ -1098,12 +1110,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       const allowance = createHostedAllowance({
         settings: options.config.allowance,
         store,
-        onProjectKey: async (athleteId) => {
-          if ((await reading.getAthleteHostedKey(athleteId)) !== undefined) return false;
-          const operators = await reading.getHostedModelKey();
-          // #3512: the operator's key serves other riders only in Share mode.
-          return operators !== undefined && (shared || operators.athleteId === athleteId);
-        },
+        // #3512: the operator's key serves other riders only in Share mode.
+        onProjectKey: async (athleteId) =>
+          (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
         now,
       });
       hostedAllowance = allowance;
