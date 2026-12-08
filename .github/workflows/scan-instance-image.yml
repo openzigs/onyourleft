@@ -29,6 +29,10 @@
 # document (CVE003) if a statement says more than that, so a newer base with
 # another version of the package is scanned, and judged, again.
 #
+# #3944: scan-image-cves.sh reads no `.trivyignore`, no `trivy.yaml` and no
+# TRIVY_* variable, so neither file can clear a finding; both are in `paths:`
+# all the same, so a pull request that adds one runs this scan.
+#
 # No secret: `contents: read`. Trivy, cosign and regctl are pinned by version
 # and SHA-256, read on 2026-12-05 from each release's own checksum list.
 # Standard runner label only (CLAUDE.md section 8).
@@ -46,6 +50,8 @@ on:
       - apps/instance/deploy/instance.vex.json
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
+      - .trivyignore
+      - trivy.yaml
       - .github/workflows/scan-instance-image.yml
   pull_request:
     paths:
@@ -56,6 +62,8 @@ on:
       - apps/instance/deploy/instance.vex.json
       - scripts/verify-dhi-image.sh
       - scripts/dhi/dhi-2.pub
+      - .trivyignore
+      - trivy.yaml
       - .github/workflows/scan-instance-image.yml
   schedule:
     - cron: '17 6 * * *'

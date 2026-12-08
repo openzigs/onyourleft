@@ -9,6 +9,14 @@
 # given as ${tmp}/fake/vex-<n>, so a case can read what Trivy itself read. No
 # image, no database, no network.
 #
+# It also does what Trivy does by default with the files and variables it reads
+# without being asked (#3944): it reads `.trivyignore` and `trivy.yaml` from the
+# working directory, or the files TRIVY_IGNOREFILE and TRIVY_CONFIG name, unless
+# --ignorefile or --config names another, and a TRIVY_<FLAG> variable sets any
+# flag not given on the command line. Any of those that narrows the scan clears
+# every finding, as each did in the probes on #3944. The scan runs in
+# ${tmp}/cwd, as CI runs it from the repository root.
+#
 # Run: bash scripts/scan-image-cves.test.sh
 
 set -uo pipefail
@@ -48,29 +56,56 @@ report() {
 new_fixture() {
   cleanup
   tmp="$(mktemp -d)"
-  mkdir -p "${tmp}/bin" "${tmp}/fake"
+  mkdir -p "${tmp}/bin" "${tmp}/fake" "${tmp}/cwd"
   : > "${tmp}/fake/calls"
   printf '0\n' > "${tmp}/fake/exit"
   report
   cat > "${tmp}/bin/trivy" <<'FAKE'
 #!/usr/bin/env bash
 printf 'trivy %s\n' "$*" >> "${OYL_FAKE_DIR}/calls"
+args=" $* "
+ignorefile="${TRIVY_IGNOREFILE:-.trivyignore}"
+config="${TRIVY_CONFIG:-trivy.yaml}"
+output=''
 n=0
 while [ "$#" -gt 0 ]; do
-  [ "$1" = --output ] && cp "${OYL_FAKE_DIR}/report.json" "$2"
-  if [ "$1" = --vex ]; then
-    n=$((n + 1))
-    [ -f "$2" ] && cp "$2" "${OYL_FAKE_DIR}/vex-${n}"
-  fi
+  case "$1" in
+    --output) output="$2" ;;
+    --ignorefile) ignorefile="$2" ;;
+    --config) config="$2" ;;
+    --vex)
+      n=$((n + 1))
+      [ -f "$2" ] && cp "$2" "${OYL_FAKE_DIR}/vex-${n}"
+      ;;
+  esac
   shift
 done
+narrowed=0
+[ -s "${ignorefile}" ] && narrowed=1
+[ -s "${config}" ] && narrowed=1
+for name in $(compgen -e); do
+  case "${name}" in
+    TRIVY_IGNOREFILE | TRIVY_CONFIG) ;;
+    TRIVY_*)
+      flag="$(printf '%s' "${name#TRIVY_}" | tr 'A-Z_' 'a-z-')"
+      case "${args}" in *" --${flag} "*) ;; *) narrowed=1 ;; esac
+      ;;
+  esac
+done
+if [ -n "${output}" ]; then
+  if [ "${narrowed}" -eq 1 ]; then
+    printf '{"Results":[]}\n' > "${output}"
+  else
+    cp "${OYL_FAKE_DIR}/report.json" "${output}"
+  fi
+fi
 exit "$(cat "${OYL_FAKE_DIR}/exit")"
 FAKE
   chmod +x "${tmp}/bin/trivy"
 }
 
 run_scan() {
-  out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" bash "${SCRIPT_DIR}/scan-image-cves.sh" "$@" 2>&1)"
+  out="$(cd "${tmp}/cwd" && OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" bash "${SCRIPT_DIR}/scan-image-cves.sh" "$@" 2>&1)"
   code=$?
 }
 assert_exit() {
@@ -88,7 +123,9 @@ run_scan img:t
 assert_exit 'an image with no fixable critical or high CVE passes' 0
 assert_says 'with the counts' 'scan-image-cves: img:t: 0 critical, 0 high with a fix'
 assert_asked 'asking for critical and high only, with a fix, vulnerabilities only' \
-  'trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed'
+  '--scanners vuln --severity HIGH,CRITICAL --ignore-unfixed'
+assert_asked 'reading no ignore or config file of its own' \
+  'trivy image --quiet --config /dev/null --ignorefile /dev/null --scanners'
 assert_asked 'and deciding the verdict itself' '--exit-code 0 img:t'
 
 new_fixture
@@ -267,6 +304,76 @@ dup_key 'duplicate vulnerability, the first with aliases' \
   "{\"statements\":[{\"vulnerability\":{\"aliases\":[\"CVE-0000-2\"]},\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample@1.2.3-1\"}],${good}}]}"
 dup_key 'duplicate statements, the first name-only' \
   "{\"statements\":[{\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample\"}],${good}}],\"statements\":[{\"vulnerability\":{\"name\":\"CVE-0000-1\"},\"products\":[{\"@id\":\"pkg:deb/debian/libexample@1.2.3-1\"}],${good}}]}"
+
+# The document is read once (#3944): judged and handed to Trivy from one read,
+# so a FIFO or a concurrent writer cannot show the rule one document and Trivy
+# another. The writer serves a compliant document on the first open and a
+# name-only one on the next; a second read of the path would take the second.
+# Its writes are builtins, so killing it leaves nothing blocked on the FIFO.
+new_fixture
+statement
+mkfifo "${tmp}/fifo.vex.json"
+compliant="$(cat "${tmp}/project.vex.json")"
+name_only='{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-0000-1"},"products":[{"@id":"pkg:deb/debian/libexample"}],"status":"not_affected","justification":"vulnerable_code_not_in_execute_path","impact_statement":"x"}]}'
+(
+  printf '%s\n' "${compliant}" > "${tmp}/fifo.vex.json"
+  sleep 1
+  printf '%s\n' "${name_only}" > "${tmp}/fifo.vex.json"
+) &
+writer=$!
+run_scan --project-vex "${tmp}/fifo.vex.json" img:t
+kill "${writer}" 2> /dev/null
+wait "${writer}" 2> /dev/null
+if [ "${code}" -eq 0 ] && [ -f "${tmp}/fake/vex-1" ] &&
+  [ "$(cat "${tmp}/fake/vex-1")" = "$(jq -c . "${tmp}/project.vex.json")" ]; then
+  ok 'a project VEX document on a FIFO is judged and passed on from one read'
+else
+  bad 'a project VEX document on a FIFO is judged and passed on from one read'
+fi
+
+# Trivy's own ignore and config files, and TRIVY_* variables, must not clear a
+# finding CVE003 never saw (#3944). Each route below cleared all four findings
+# in the probes on #3944; the scan must still count them.
+narrowing() {
+  if [ "${code}" -eq 1 ] && grep -qF 'img:t: 1 critical, 3 high with a fix' <<< "${out}"; then
+    ok "$1"
+  else
+    bad "$1"
+  fi
+}
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+printf 'CVE-0000-1\n' > "${tmp}/cwd/.trivyignore"
+run_scan img:t
+narrowing 'a .trivyignore in the working directory clears nothing'
+
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+printf 'pkg:\n  types: [library]\n' > "${tmp}/cwd/trivy.yaml"
+run_scan img:t
+narrowing 'a trivy.yaml in the working directory clears nothing'
+
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+printf 'CVE-0000-1\n' > "${tmp}/ignore"
+TRIVY_IGNOREFILE="${tmp}/ignore" run_scan img:t
+narrowing 'an ignore file named by TRIVY_IGNOREFILE clears nothing'
+
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+printf 'pkg:\n  types: [library]\n' > "${tmp}/config.yaml"
+TRIVY_CONFIG="${tmp}/config.yaml" run_scan img:t
+narrowing 'a config file named by TRIVY_CONFIG clears nothing'
+
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+TRIVY_PKG_TYPES=library run_scan img:t
+narrowing 'TRIVY_PKG_TYPES clears nothing'
+
+new_fixture
+report CRITICAL HIGH HIGH HIGH
+TRIVY_SKIP_DIRS=/usr TRIVY_IGNORE_POLICY="${tmp}/policy.rego" run_scan img:t
+narrowing 'no other TRIVY_* variable reaches Trivy either'
 
 # The document the instance's scan and deploy pass (#3934) meets the rule.
 new_fixture
