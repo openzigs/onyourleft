@@ -972,7 +972,8 @@ bash scripts/make-instance-bundle.test.sh
 # --vex document clears, printing counts only (CVE001-002); --project-vex
 # passes the project's own apps/instance/deploy/instance.vex.json, refused
 # unless every statement is a justified not_affected for a versioned package
-# URL (CVE003, #3934); it needs Trivy and
+# URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
+# TRIVY_* variable (#3944); it needs Trivy and
 # is run by scan-instance-image.yml. The three suites fake their tools and
 # run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
 # of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin

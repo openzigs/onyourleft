@@ -13,8 +13,8 @@
 # --project-vex is the project's own VEX document (#3934),
 # apps/instance/deploy/instance.vex.json: a not_affected statement this
 # project wrote, for a CVE in the base that cannot reach this service.
-# CVE003 reads it first, and Trivy is then given jq's own re-serialisation of
-# what CVE003 read, never the original bytes: every
+# It is read ONCE, into jq's own re-serialisation (#3944), and CVE003 judges
+# that copy, which is what Trivy is given, never the original bytes: every
 # statement must be `not_affected` with an OpenVEX justification and a
 # written impact statement, and name its products as package URLs WITH A
 # VERSION and nothing else. So a statement can never clear a package by name
@@ -33,6 +33,14 @@
 #   CVE002  the image holds a critical or high CVE with a fix
 #   CVE003  a --project-vex document is missing or states more than a
 #           justified not_affected for a versioned package URL
+#
+# Trivy reads no ignore or config file and no TRIVY_* variable (#3944). By
+# default it reads `.trivyignore` and `trivy.yaml` from the working directory,
+# and a TRIVY_<FLAG> variable sets any flag the command line does not; a
+# `.trivyignore`, a `trivy.yaml` with `pkg.types: [library]`, TRIVY_IGNOREFILE
+# or TRIVY_PKG_TYPES each cleared every finding without CVE003 seeing why. So
+# the scan passes --ignorefile /dev/null and --config /dev/null, and unsets
+# every TRIVY_* variable first: what the scan clears is what --vex says.
 #
 # Its own suite, with a fake `trivy` on PATH:
 #   bash scripts/scan-image-cves.test.sh
@@ -74,7 +82,9 @@ image="$1"
 # -- that clears a package by name alone. A key that is not one of these,
 # letter for letter, refuses the document, so a case variant does too.
 #
-# And Trivy never reads the original bytes. jq judges the LAST of several JSON
+# And Trivy never reads the original bytes, and they are read once: judging
+# one read and copying another lets a FIFO or a concurrent writer show the
+# rule one document and Trivy another (#3944). jq judges the LAST of several JSON
 # values in a file while Trivy reads the FIRST, and of two identical keys jq
 # keeps the last while Trivy's decoder merges both, so fields the second copy
 # omits survive from the first (an `identifiers` beside `products`, an
@@ -104,8 +114,8 @@ PROJECT_VEX_RULE='
 n=0
 for document in ${project_vex[@]+"${project_vex[@]}"}; do
   n=$((n + 1))
-  if ! jq -e -s "length == 1 and (.[0] | ${PROJECT_VEX_RULE})" "${document}" > /dev/null 2>&1 ||
-    ! jq -c -s '.[0]' "${document}" > "${work}/project-${n}.vex.json" 2> /dev/null; then
+  if ! jq -c -s 'if length == 1 then .[0] else error end' "${document}" > "${work}/project-${n}.vex.json" 2> /dev/null ||
+    ! jq -e "${PROJECT_VEX_RULE}" "${work}/project-${n}.vex.json" > /dev/null 2>&1; then
     printf 'scan-image-cves: CVE003 %s is not a project VEX document this scan accepts: every statement must be not_affected, with a justification and an impact statement, for package URLs with a version only.\n' "${document}" >&2
     exit 1
   fi
@@ -113,7 +123,11 @@ done
 
 report="${report:-${work}/report.json}"
 
-if ! trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+for name in $(compgen -e); do
+  case "${name}" in TRIVY_*) unset "${name}" ;; esac
+done
+if ! trivy image --quiet --config /dev/null --ignorefile /dev/null \
+  --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
   ${vex[@]+"${vex[@]}"} --format json --output "${report}" --exit-code 0 "${image}" >&2; then
   printf 'scan-image-cves: CVE001 the scan of %s did not run.\n' "${image}" >&2
   exit 1
