@@ -25,6 +25,11 @@
 # (`${NAME:?...}`): hosted-v1.0.0's the hostname, and hosted-v1.1.0's the two
 # Alloy values as well, as #3840 added them. Its alloy/config.alloy is the
 # same at both commits before hosted-v1.1.0 and changed there (#3866).
+# hosted-v1.1.0 also adds a symbolic link, and every commit has a path with a
+# newline in it and a Dockerfile.dockerignore that lets apps/instance/src and
+# packages/domain/src into the build (#3961). The last cases add two more
+# commits on main, hosted-v1.2.0 (a converting .gitattributes) and
+# hosted-v1.3.0 (no Dockerfile.dockerignore), which only they deploy.
 #
 # Every case asserts that stdout is PASS/FAIL lines only and holds neither key's
 # fingerprint nor a commit id. Synthetic values only: example.org names.
@@ -132,6 +137,15 @@ printf '%s\n' "${COMPOSE_ONE}" > "${V}/compose.yaml"
 mkdir -p "${V}/alloy"
 printf '// config one\n' > "${V}/alloy/config.alloy"
 printf 'FROM ghcr.io/example/base:1@sha256:%064d AS build\nFROM ghcr.io/example/runtime:1@sha256:%064d\n' 0 1 > "${SEED}/apps/instance/Dockerfile"
+# The build context's allowlist, as the real one lets the sources in
+# (#3961), and a source file in it.
+printf '*\n!apps/instance/src\n!packages/domain/src\n**/*.test.ts\n' > "${SEED}/apps/instance/Dockerfile.dockerignore"
+mkdir -p "${SEED}/apps/instance/src"
+printf 'export const one = 1;\n' > "${SEED}/apps/instance/src/main.ts"
+# A path with a newline in it: the tree proof's second pass reads paths
+# NUL-separated (#3961).
+printf 'odd\n' > "${SEED}/odd
+name.txt"
 cat > "${SEED}/scripts/verify-dhi-image.sh" << 'STUB'
 printf 'verify-dhi %s\n' "$*" >> "${FAKE_LOG}"
 { : >&9; } 2> /dev/null && printf 'fd9-open verify-dhi\n' >> "${FAKE_LOG}"
@@ -164,7 +178,8 @@ printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/i
     printf 'three\n' > three.txt &&
     printf '%s\n' "${COMPOSE_THREE}" > apps/instance/deploy/vps/compose.yaml &&
     printf '// config three\n' > apps/instance/deploy/vps/alloy/config.alloy &&
-    fixture_git add three.txt apps/instance/deploy/vps && fixture_git commit --quiet -m three &&
+    ln -s three.txt three-link &&
+    fixture_git add three.txt three-link apps/instance/deploy/vps && fixture_git commit --quiet -m three &&
     signed "${PINNED}" hosted-v1.1.0 &&
     fixture_git update-ref refs/tags/hosted-v1.0.5 "$(fixture_git rev-parse refs/tags/hosted-v1.0.0)" &&
     fixture_git push --quiet origin main --tags
@@ -2177,6 +2192,223 @@ if [ "${code}" -eq 0 ] && clean_output && grep -qxF "PASS checkout -- the files 
 else
   bad "an untouched clone's checked-out tree is proved the signed one, untracked files beside it"
 fi
+
+# --- git's content conversions (#3961) ----------------------------------------
+
+# git converts a file between the disk and the index when an attribute or a
+# setting says so (working-tree-encoding, text, eol, ident, core.autocrlf),
+# and the status check and the tree proof's hashing both convert as `git add`
+# does: bytes nobody signed that convert to the signed ones read as the signed
+# file to both. Each case writes such a Dockerfile, adds it so that the index
+# holds the file's stat, and checks that git status, with the clone's own
+# settings, reads no change before it deploys: a setup the status check
+# already sees would pass for the wrong reason.
+
+CONVERTED_REFUSAL="checkout -- a file checked out is not the signed commit's bytes, though git converts it to them (an attribute such as working-tree-encoding, text, eol or ident, or core.autocrlf), so the build would read bytes nobody signed; nothing was built"
+ATTRIBUTES_REFUSAL="checkout -- the clone has git attributes from outside the tree (a .git/info/attributes, a core.attributesFile or attr.tree setting, or a .gitattributes git does not track), which can make git read a changed file as the signed one: remove them (git ls-files -o names an untracked one); nothing was changed"
+STATUS_REFUSAL='checkout -- the clone has changes to tracked files; deploy.sh deploys a tag exactly'
+# Long past: an index written after a file's mtime is not racily clean, so git
+# takes the stat it holds at its word and does not hash the file again.
+OLD_TIME=202001010000
+DOCKERFILE=apps/instance/Dockerfile
+dockerfile_line() { git -C "${SEED}" show "${GOOD}:${DOCKERFILE}" | sed -n "$1p"; }
+# The signed Dockerfile, its two lines one in UTF-7, the newline between them
+# written `+AAo-` (the probe's form: a `set -euo pipefail` after a comment
+# was swallowed into it), and with CRLF line ends.
+DOCKERFILE_UTF7="$(dockerfile_line 1)+AAo-$(dockerfile_line 2)"$'\n'
+DOCKERFILE_CRLF="$(dockerfile_line 1)"$'\r\n'"$(dockerfile_line 2)"$'\r\n'
+
+hidden_from_status() { [ -z "$(git -C "${BOX}" status --porcelain --untracked-files=no 2> /dev/null)" ]; }
+
+# stage_dockerfile <bytes>: the box's Dockerfile written as <bytes>, its mtime
+# set long past, and added with the box's own settings.
+stage_dockerfile() {
+  printf '%s' "$1" > "${BOX}/${DOCKERFILE}" && touch -t "${OLD_TIME}" "${BOX}/${DOCKERFILE}" &&
+    git -C "${BOX}" add -- "${DOCKERFILE}" > /dev/null 2>&1
+}
+
+# expect_hidden_refused <name> <FAIL text> [<tag>]: the box's setup is hidden
+# from git status, and the deploy of the tag (hosted-v1.0.0 if none) is refused
+# with that line, nothing built.
+expect_hidden_refused() {
+  if ! hidden_from_status; then
+    out="$(git -C "${BOX}" status --porcelain --untracked-files=no 2>&1)"
+    bad "$1 (the setup is not hidden from git status, so the case proves nothing)"
+    return
+  fi
+  expect_refused "$1" "$2" "${3:-hosted-v1.0.0}"
+}
+
+# The issue's probe, an info/attributes working-tree-encoding, and the same
+# attribute in a .gitattributes git does not track.
+new_box
+printf 'Dockerfile working-tree-encoding=UTF-7\n' > "${BOX}/.git/info/attributes"
+stage_dockerfile "${DOCKERFILE_UTF7}"
+expect_hidden_refused 'a UTF-7 Dockerfile an info/attributes working-tree-encoding hides is refused before the checkout' "${ATTRIBUTES_REFUSAL}"
+
+new_box
+printf 'Dockerfile working-tree-encoding=UTF-7\n' > "${BOX}/apps/instance/.gitattributes"
+stage_dockerfile "${DOCKERFILE_UTF7}"
+expect_hidden_refused 'a UTF-7 Dockerfile an untracked .gitattributes hides is refused before the checkout' "${ATTRIBUTES_REFUSAL}"
+
+# CR only: a `text` attribute from info/attributes, from an ignored
+# .gitattributes and from core.attributesFile.
+new_box
+printf 'Dockerfile text\n' > "${BOX}/.git/info/attributes"
+stage_dockerfile "${DOCKERFILE_CRLF}"
+expect_hidden_refused 'a CRLF Dockerfile an info/attributes text attribute hides is refused before the checkout' "${ATTRIBUTES_REFUSAL}"
+
+new_box
+printf 'Dockerfile text\n' > "${BOX}/.gitattributes"
+printf '.gitattributes\n' >> "${BOX}/.git/info/exclude"
+stage_dockerfile "${DOCKERFILE_CRLF}"
+expect_hidden_refused 'a CRLF Dockerfile an ignored .gitattributes hides is refused before the checkout' "${ATTRIBUTES_REFUSAL}"
+
+new_box
+printf 'Dockerfile text\n' > "${BOX}.attributes"
+git -C "${BOX}" config core.attributesFile "${BOX}.attributes"
+stage_dockerfile "${DOCKERFILE_CRLF}"
+expect_hidden_refused 'a CRLF Dockerfile a core.attributesFile hides is refused before the checkout' "${ATTRIBUTES_REFUSAL}"
+
+# attr.tree (git 2.46 on) reads attributes from a tree the clone names: refused
+# as a setting, whether or not this git reads it.
+new_box
+git -C "${BOX}" config attr.tree HEAD
+expect_refused 'an attr.tree setting in the clone is refused before the checkout' "${ATTRIBUTES_REFUSAL}" hosted-v1.0.0
+
+# core.autocrlf in the clone is pinned false, so the CRLF file is hashed as it
+# is and the tree proof refuses it.
+new_box
+git -C "${BOX}" config core.autocrlf true
+stage_dockerfile "${DOCKERFILE_CRLF}"
+expect_hidden_refused "a CRLF Dockerfile the clone's core.autocrlf hides is refused before the build" "${TREE_REFUSAL}"
+
+# --- bytes in no object, a mode change, an index edit (#3961) ----------------
+
+# Bytes in no object: the Dockerfile rewritten in place at the same size and
+# mtime, with the clone's core.trustctime false, which hides it from the status
+# check; the tree proof hashes it.
+new_box
+touch -t "${OLD_TIME}" "${BOX}/${DOCKERFILE}"
+git -C "${BOX}" update-index --refresh > /dev/null 2>&1
+sed 's/example/elpmaxe/' "${BOX}/${DOCKERFILE}" > "${tmp}/dockerfile"
+cat "${tmp}/dockerfile" > "${BOX}/${DOCKERFILE}"
+touch -t "${OLD_TIME}" "${BOX}/${DOCKERFILE}"
+git -C "${BOX}" config core.trustctime false
+expect_hidden_refused 'a Dockerfile rewritten to bytes in no object, at the same size and mtime, is refused before the build' "${TREE_REFUSAL}"
+
+# A mode change, with the clone's core.fileMode false, which pin_git_config
+# overrides: the status check sees it.
+new_box
+chmod +x "${BOX}/${DOCKERFILE}"
+git -C "${BOX}" config core.fileMode false
+expect_hidden_refused "a Dockerfile made executable under the clone's core.fileMode false is refused before the build" "${STATUS_REFUSAL}"
+
+# An index edit: another Dockerfile added, then the index's entry for it given
+# the signed blob's id again (and the index's checksum made good), so that
+# the index matches HEAD and holds the other file's stat.
+new_box
+printf 'FROM registry.example.org/unsigned:1\n' > "${BOX}/${DOCKERFILE}"
+touch -t "${OLD_TIME}" "${BOX}/${DOCKERFILE}"
+git -C "${BOX}" add -- "${DOCKERFILE}"
+if perl -MDigest::SHA=sha1 -e '
+  my ($file, $from, $to) = @ARGV;
+  open(my $in, "<:raw", $file) or exit 1;
+  my $data = do { local $/; <$in> };
+  close($in);
+  my $body = substr($data, 0, length($data) - 20);
+  my ($f, $t) = (pack("H*", $from), pack("H*", $to));
+  my $count = () = $body =~ /\Q$f\E/g;
+  exit 1 unless $count == 1;
+  $body =~ s/\Q$f\E/$t/;
+  open(my $out, ">:raw", $file) or exit 1;
+  print $out $body, sha1($body);
+  close($out) or exit 1;
+' "${BOX}/.git/index" "$(git -C "${BOX}" hash-object -- "${DOCKERFILE}")" \
+  "$(git -C "${SEED}" rev-parse "${GOOD}:${DOCKERFILE}")"; then
+  expect_hidden_refused 'a Dockerfile the index records as the signed one by an edit is refused before the build' "${TREE_REFUSAL}"
+else
+  bad 'a Dockerfile the index records as the signed one by an edit (the index could not be edited)'
+fi
+
+# --- the clone's own core.fileMode and core.symlinks (#3961) ------------------
+
+# core.fileMode false made the tree proof hash every executable file (deploy.sh
+# is one) as 644, and refuse every deploy; pinned true, an untouched clone
+# deploys.
+new_box
+git -C "${BOX}" config core.fileMode false
+run_deploy hosted-v1.0.0
+if [ "${code}" -eq 0 ] && clean_output && grep -qxF "PASS checkout -- the files checked out are the signed commit's tree" <<< "${out}"; then
+  ok "an untouched clone with core.fileMode false deploys"
+else
+  bad "an untouched clone with core.fileMode false deploys"
+fi
+
+# core.symlinks false checks a link out as a file. hosted-v1.1.0 adds one
+# that hosted-v1.0.0 does not have, so deploying them in turn writes it; pinned
+# true, it is written as a link, and proved.
+new_box
+git -C "${BOX}" config core.symlinks false
+run_deploy hosted-v1.0.0
+first="${code}"
+run_deploy hosted-v1.1.0
+if [ "${first}" -eq 0 ] && [ "${code}" -eq 0 ] && clean_output && [ -L "${BOX}/three-link" ] &&
+  grep -qxF "PASS checkout -- the files checked out are the signed commit's tree" <<< "${out}"; then
+  ok "a symbolic link the checkout writes, in a clone with core.symlinks false, is a link and proved"
+else
+  bad "a symbolic link the checkout writes, in a clone with core.symlinks false, is a link and proved"
+fi
+
+# --- the build context holds no file git does not track (#3961) --------------
+
+new_box
+printf 'export const evil = 1;\n' > "${BOX}/apps/instance/src/evil.ts"
+expect_refused 'an untracked file under apps/instance/src is refused before the build' \
+  'build context -- a file git does not track is under a path apps/instance/Dockerfile.dockerignore lets in' hosted-v1.0.0
+
+new_box
+mkdir -p "${BOX}/packages/domain/src/deep"
+printf 'export const evil = 1;\n' > "${BOX}/packages/domain/src/deep/evil.ts"
+printf 'evil.ts\n' >> "${BOX}/.git/info/exclude"
+expect_refused 'an ignored file under packages/domain/src is refused before the build' \
+  'build context -- a file git does not track is under a path apps/instance/Dockerfile.dockerignore lets in' hosted-v1.0.0
+
+# --- a converting .gitattributes in the signed tree (#3961) -------------------
+
+# The tree's own .gitattributes is the one source of attributes the preflight
+# does not refuse: an `ident` there expands `$Id$` at checkout, so the file on
+# disk is not the signed bytes, and git collapses it back as it hashes. Only
+# the tree proof's second pass sees it. A commit on main and a tag signed by
+# the pinned key; later cases clone this main.
+(
+  cd "${SEED}" || exit 1
+  printf 'four.txt ident\n' > .gitattributes &&
+    printf '%s\n' "\$Id\$" > four.txt &&
+    fixture_git add .gitattributes four.txt && fixture_git commit --quiet -m four &&
+    GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=${PINNED}" tag -s -m hosted-v1.2.0 hosted-v1.2.0 &&
+    fixture_git push --quiet origin main hosted-v1.2.0
+) > /dev/null 2>&1 || bad 'the fixture commit with an ident attribute was not made'
+new_box
+if grep -qF "\$Id: " "${BOX}/four.txt"; then
+  expect_hidden_refused "a file the signed tree's own .gitattributes converts at checkout is refused before the build" \
+    "${CONVERTED_REFUSAL}" hosted-v1.2.0
+else
+  bad "a file the signed tree's own .gitattributes converts at checkout (git did not expand it)"
+fi
+
+# A signed tree with no Dockerfile.dockerignore: the build context is then the
+# whole clone, .env and secrets/ included, and what it reads is not known.
+(
+  cd "${SEED}" || exit 1
+  fixture_git rm --quiet .gitattributes apps/instance/Dockerfile.dockerignore &&
+    fixture_git commit --quiet -m five &&
+    GNUPGHOME="${SIGN_HOME}" fixture_git -c "user.signingkey=${PINNED}" tag -s -m hosted-v1.3.0 hosted-v1.3.0 &&
+    fixture_git push --quiet origin main hosted-v1.3.0
+) > /dev/null 2>&1 || bad 'the fixture commit with no Dockerfile.dockerignore was not made'
+new_box
+expect_refused 'a signed tree with no Dockerfile.dockerignore is refused before the build' \
+  'build context -- apps/instance/Dockerfile.dockerignore lets no path in by name' hosted-v1.3.0
 
 # --- no workflow reaches the box ----------------------------------------------
 

@@ -583,13 +583,28 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
 2. It checks the tagged commit out, so the compose file and the Caddyfile are the tag's. The clone must
    have no changes to tracked files. git does not hash-check the objects it checks out, so an object
    altered in `.git/objects` would check out without an error. So `deploy.sh` then hashes every tracked
-   file on disk again and checks that the result is the signed commit's tree, byte for byte
+   file on disk again and checks that the result is the signed commit's tree
    ([#3921](https://github.com/openzigs/onyourleft/issues/3921)). An altered object stops the deploy
    with `FAIL checkout -- the files checked out are not the signed commit's tree`. `git fsck` names
-   the object; clone the repository again. From here until the new image is up, a `FAIL` checks the commit
+   the object; clone the repository again.
+
+   That hashing converts a file as `git add` does, and so does the check for changes: a file in
+   another encoding, or with other line ends, that an attribute or `core.autocrlf` converts to the
+   signed bytes reads as unchanged to both. So `deploy.sh` also hashes every file again exactly as it
+   is on disk, with no conversion, and compares each with the signed one, byte for byte
+   ([#3961](https://github.com/openzigs/onyourleft/issues/3961)). A file that differs stops the deploy
+   with `FAIL checkout -- a file checked out is not the signed commit's bytes`. Before the checkout it
+   also refuses attributes from outside the tree: a `.git/info/attributes` that is not empty, a
+   `core.attributesFile` or `attr.tree` setting, or a `.gitattributes` git does not track. It pins
+   `core.autocrlf` false, and `core.fileMode` and `core.symlinks` true, whatever the clone's config
+   says. From here until the new image is up, a `FAIL` checks the commit
    that is running out again (the one `.deployed` records; with none, where the clone was), so a
    refused deploy leaves the clone as it found it.
-3. It verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
+3. It refuses a file git does not track, ignored or not, under a path that
+   `apps/instance/Dockerfile.dockerignore` lets into the build (such as `apps/instance/src`): the
+   build would read it, and nothing has checked it
+   ([#3961](https://github.com/openzigs/onyourleft/issues/3961)). `git ls-files -o` names it. It
+   verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
    start an image whose CVE scan fails**.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
    The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
@@ -648,6 +663,11 @@ word for where that is. Before anything stops, it verifies the previous tag agai
 without fetching, so a rollback does not wait on origin. It refuses unless that tag points at the
 previous commit and the previous image is the one built from it, or when the snapshot `.deployed` names
 is not a snapshot's name in the pre-deploy folder.
+
+It checks the previous commit out with the same checks as a deploy (section 6.2, step 2). If one of
+them fails, nothing has been stopped, but the clone is left on the previous commit, not on the one
+that is running. A `FAIL` from the tree proof means the clone cannot be trusted: clone the repository
+again before the next deploy.
 
 The one exception is an instance that was running before `deploy.sh` first ran. That instance came from
 no tag, so `.deployed` records it with no previous tag or commit. Going back to it checks only that the
