@@ -281,6 +281,28 @@ describe('the tripwire — #3913, ADR 0109 D-5', () => {
     expect(counter.runs).toBe(runs);
   });
 
+  it('records nothing for a v: 2 request refused as stale, which never ran (#3935)', async () => {
+    const { w, counter } = await start();
+    await withHybridKey(w);
+    const a = await rider(w);
+    const stale = await sealedCall(w, {
+      ...COUNT,
+      token: a.token,
+      signer: a.device.signingKey,
+      instanceKey: await currentHybridKey(w),
+      issuedAt: Math.floor(w.clock.ms / 1000) - 600,
+    });
+    expect(stale.body).toMatchObject({ error: { code: 'stale_request' } });
+    expect(counter.runs).toBe(0);
+    expect(await w.freshRead((store) => store.sealedHybridBefore(a.device.publicKey))).toBe(false);
+    const classical = await sealedCall(w, {
+      ...COUNT,
+      token: a.token,
+      signer: a.device.signingKey,
+    });
+    expect(classical.reply?.status).toBe(204);
+  });
+
   it('lets another device that never sealed v: 2 go on with v: 1', async () => {
     const { w } = await start();
     await withHybridKey(w);
@@ -296,6 +318,22 @@ describe('the tripwire — #3913, ADR 0109 D-5', () => {
 });
 
 describe('the early-refuse setting — #3913, ADR 0109 D-7', () => {
+  it('serves v: 1 until the hybrid key is held, and refuses it from then on (#3935, "make the key first")', async () => {
+    const { w, counter } = await start({ refuseClassical: true });
+    const a = await rider(w);
+    // Before the first maintenance pass has made the key: no `v: 2` key to
+    // send anything to, so refusing `v: 1` would refuse every sealed request.
+    expect(await w.instanceKeys.holdsHybridKey()).toBe(false);
+    const served = await sealedCall(w, { ...COUNT, token: a.token, signer: a.device.signingKey });
+    expect(served.reply?.status).toBe(204);
+    expect(counter.runs).toBe(1);
+    await withHybridKey(w);
+    const refused = await sealedCall(w, { ...COUNT, token: a.token, signer: a.device.signingKey });
+    expect(refused.status).toBe(403);
+    expect(refused.body).toMatchObject({ error: { code: 'sealed_version_refused' } });
+    expect(counter.runs).toBe(1);
+  });
+
   it('refuses a content-bearing v: 1 request in PLAINTEXT, and still answers the v: 1 probe sealed', async () => {
     const { w, counter } = await start({ refuseClassical: true });
     await withHybridKey(w);

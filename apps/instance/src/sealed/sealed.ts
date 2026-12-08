@@ -38,7 +38,10 @@ export interface Sealed {
   readonly refuseClassical: boolean;
   /** The day's counts of `v: 1` requests and probes by app version (D-7). */
   readonly versions: SealedVersionCounts;
-  /** The tripwire (D-5): remember a device key that sealed `v: 2`. */
+  /**
+   * The tripwire (D-5): remember a device key that sealed `v: 2`, and forget
+   * those no athlete has held live for {@link HYBRID_DEVICE_UNHELD_KEPT_SECONDS}.
+   */
   recordHybridDevice(deviceKey: string): Promise<void>;
   /** Whether a device key has sealed `v: 2` here before. */
   sealedHybridBefore(deviceKey: string): Promise<boolean>;
@@ -65,6 +68,17 @@ export interface SealedOptions {
   readonly versions?: SealedVersionCounts;
 }
 
+/**
+ * How long the tripwire keeps a device key that no athlete holds live (#3935):
+ * a key revoked, erased with its account, or never registered (a sign-in or a
+ * link that failed). A day, *the author's choice*: a sessionless `v: 2`
+ * request that adds its key does so in the same request, so a key still
+ * unheld a day later never will be, and a revoked key can sign nothing the
+ * tripwire guards. Its row is a device's public key, so it is not kept for
+ * nothing; an erasure deletes the athlete's own at once (`eraseAthlete`).
+ */
+export const HYBRID_DEVICE_UNHELD_KEPT_SECONDS = 86_400;
+
 /** SHA-256 over the platform's WebCrypto: what the domain's sealing reads `bodySha256` with. */
 export const sha256: Sha256 = async (bytes) =>
   new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)));
@@ -76,7 +90,14 @@ export function createSealed(options: SealedOptions): Sealed {
     xwing: instanceXWing,
     refuseClassical: options.refuseClassical === true,
     versions: options.versions ?? new SealedVersionCounts(options.now),
-    recordHybridDevice: (deviceKey) => options.store.recordHybridDevice(deviceKey, nowSeconds()),
+    recordHybridDevice: (deviceKey) => {
+      const at = nowSeconds();
+      return options.store.recordHybridDevice(
+        deviceKey,
+        at,
+        at - HYBRID_DEVICE_UNHELD_KEPT_SECONDS,
+      );
+    },
     sealedHybridBefore: (deviceKey) => options.store.sealedHybridBefore(deviceKey),
     sha256,
     nowSeconds,

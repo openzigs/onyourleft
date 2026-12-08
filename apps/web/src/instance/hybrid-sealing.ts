@@ -169,6 +169,31 @@ export class ProbeBackoff {
   }
 }
 
+/**
+ * A port's probe back-offs, ONE PER ORIGIN (#3935): a probe to one instance
+ * that went unanswered must not hold back the first probe to another — after
+ * the rider moves to a new instance, say — and probes to one instance share
+ * its bucket there, so every call to that origin shares one back-off.
+ */
+export class ProbeBackoffs {
+  readonly #byOrigin = new Map<string, ProbeBackoff>();
+  readonly #random: (() => number) | undefined;
+
+  constructor(random?: () => number) {
+    this.#random = random;
+  }
+
+  /** `origin`'s back-off, made on first use. */
+  for(origin: string): ProbeBackoff {
+    let backoff = this.#byOrigin.get(origin);
+    if (backoff === undefined) {
+      backoff = new ProbeBackoff(this.#random);
+      this.#byOrigin.set(origin, backoff);
+    }
+    return backoff;
+  }
+}
+
 /** What the rider is told. ⚠️ Draft wording, for the owner (ADR 0109 D-5). */
 export const HYBRID_TEXT = {
   /** The probe went unanswered: the app is waiting, and offers a tap. */

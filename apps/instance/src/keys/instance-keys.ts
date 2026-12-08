@@ -455,7 +455,9 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
   /** The store's writes, each behind {@link fence}. */
   const writer = {
     putInstanceKey: fenced((key: InstanceKeyRow) => store.putInstanceKey(key)),
-    addEncryptionKey: fenced((key: InstanceKeyRow) => store.addEncryptionKey(key)),
+    addEncryptionKey: fenced((key: InstanceKeyRow, hybrid?: InstanceKeyRow) =>
+      store.addEncryptionKey(key, hybrid),
+    ),
     putInstanceKeyStatement: fenced((statement: InstanceKeyStatementRow, now: number) =>
       store.putInstanceKeyStatement(statement, now),
     ),
@@ -525,7 +527,8 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
   /**
    * A rotation (#3913): a new classical key, and with it a hybrid key when
    * `withHybrid`. The hybrid key is made FIRST, before anything is written, so
-   * a runtime without X-Wing writes nothing at all.
+   * a runtime without X-Wing writes nothing at all; the two are written in ONE
+   * transaction (#3935), so a crash between them cannot leave them out of step.
    */
   async function rotateWith(
     highestIssued: number,
@@ -537,8 +540,7 @@ export function createInstanceKeys(options: InstanceKeysOptions): InstanceKeys {
     }
     const classical = await makeEncryption(highestIssued, serialAbove);
     const hybrid = withHybrid ? await makeHybrid(classical) : undefined;
-    await writer.addEncryptionKey(classical);
-    if (hybrid !== undefined) await writer.addEncryptionKey(hybrid);
+    await writer.addEncryptionKey(classical, hybrid);
     return { classical, hybrid };
   }
 

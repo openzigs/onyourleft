@@ -1999,8 +1999,13 @@ export interface SqlStore {
   /**
    * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
    * request at `at`. Idempotent: the first time is kept.
+   *
+   * Pruned as it records (#3935), as `recordSealedRequest` is: every row first
+   * recorded before `forgetUnheldBefore` whose key is no live key of any
+   * athlete — revoked, or never registered — is deleted first, in the same
+   * transaction. `eraseAthlete` deletes an erased athlete's rows itself.
    */
-  recordHybridDevice(deviceKey: string, at: number): Promise<void>;
+  recordHybridDevice(deviceKey: string, at: number, forgetUnheldBefore: number): Promise<void>;
   /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
   sealedHybridBefore(deviceKey: string): Promise<boolean>;
   /**
@@ -2161,8 +2166,13 @@ export interface SqlStore {
   /**
    * Hold a new ENCRYPTION key and, in the same transaction, mark every
    * encryption key without a successor as superseded at `key.createdAt`.
+   *
+   * With `hybrid` (#3935, ADR 0109 D-4): the hybrid key made with it, at its
+   * serial, held — and the current hybrid key superseded — in that SAME
+   * transaction, so a crash cannot leave the classical key rotated and the
+   * hybrid key not, which nothing would repair.
    */
-  addEncryptionKey(key: InstanceKeyRow): Promise<void>;
+  addEncryptionKey(key: InstanceKeyRow, hybrid?: InstanceKeyRow): Promise<void>;
   /** Keep a signed statement, and drop every key statement whose `notAfter` is at or before `expiredBy`. */
   putInstanceKeyStatement(statement: InstanceKeyStatementRow, expiredBy: number): Promise<void>;
   /**
@@ -4563,14 +4573,23 @@ function storeOver(
           .execute();
       }),
 
-    recordHybridDevice: (deviceKey, at) =>
-      exclusive(async () => {
-        await db
-          .insertInto('sealed_hybrid_device')
-          .values({ device_key: deviceKey, first_at: at })
-          .onConflict((conflict) => conflict.column('device_key').doNothing())
-          .execute();
-      }),
+    recordHybridDevice: (deviceKey, at, forgetUnheldBefore) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          await trx
+            .deleteFrom('sealed_hybrid_device')
+            .where('first_at', '<', forgetUnheldBefore)
+            .where('device_key', 'not in', (eb) =>
+              eb.selectFrom('device_key').select('public_key').where('revoked_at', 'is', null),
+            )
+            .execute();
+          await trx
+            .insertInto('sealed_hybrid_device')
+            .values({ device_key: deviceKey, first_at: at })
+            .onConflict((conflict) => conflict.column('device_key').doNothing())
+            .execute();
+        }),
+      ),
 
     sealedHybridBefore: (deviceKey) =>
       exclusive(async () => {
@@ -8519,6 +8538,18 @@ function storeOver(
                 eb.selectFrom('segment').select('id').where('athlete_id', '=', athleteId),
               )
               .execute();
+            // The tripwire's rows for this athlete's device keys, revoked
+            // ones included (#3935): a device's public key, which names no
+            // athlete by a foreign key, so the loop below would leave it.
+            await trx
+              .deleteFrom('sealed_hybrid_device')
+              .where('device_key', 'in', (eb) =>
+                eb
+                  .selectFrom('device_key')
+                  .select('public_key')
+                  .where('athlete_id', '=', athleteId),
+              )
+              .execute();
             for (const table of await athleteTablesInErasureOrder(trx)) {
               // Every table here has `athlete_id`: the derivation refuses one that does not.
               await trx
@@ -9291,18 +9322,20 @@ function storeOver(
         await db.insertInto('instance_key').values(instanceKeyValues(key)).execute();
       }),
 
-    addEncryptionKey: (key) =>
+    addEncryptionKey: (key, hybrid) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
           // An encryption key supersedes the current encryption key, and a
           // hybrid key the current hybrid key (#3913): never each other.
-          await trx
-            .updateTable('instance_key')
-            .set({ superseded_at: key.createdAt })
-            .where('role', '=', key.role)
-            .where('superseded_at', 'is', null)
-            .execute();
-          await trx.insertInto('instance_key').values(instanceKeyValues(key)).execute();
+          for (const each of hybrid === undefined ? [key] : [key, hybrid]) {
+            await trx
+              .updateTable('instance_key')
+              .set({ superseded_at: each.createdAt })
+              .where('role', '=', each.role)
+              .where('superseded_at', 'is', null)
+              .execute();
+            await trx.insertInto('instance_key').values(instanceKeyValues(each)).execute();
+          }
         }),
       ),
 

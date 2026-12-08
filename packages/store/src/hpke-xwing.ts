@@ -31,28 +31,47 @@
  * ## Loaded only when a sealed request is made
  *
  * The library is imported dynamically, on the first encapsulation, so the
- * ~17 KB it costs (ADR 0109 D-6) is not in the app's first load.
+ * ~17 KB it costs (ADR 0109 D-6) is not in the app's first load. An import
+ * that FAILS — a chunk the network dropped — is not kept (#3935): the next
+ * encapsulation imports again, rather than every `v: 2` request failing until
+ * the app is reloaded ({@link loadOnce}).
  *
  * ## What is test-only here
  *
  * {@link xwingKemTesting} — keygen from a seed, deterministic encapsulation
  * and decapsulation, which the published vectors need — lives in this file
  * because no other file may import the library, and `src/index.ts` does not
- * export it. `eslint.config.js` refuses an import of this module from anything
- * but `src/index.ts` and tests, as it does `hpke/hpke` in the domain.
+ * export it. **`eslint.config.js` §`HPKE_XWING_IMPORT_RESTRICTIONS` refuses an
+ * import of this module from anything but `src/index.ts`, a test or test
+ * support (`*-testing.ts`)** (#3935) — statically, re-exported or
+ * dynamically — so deterministic encapsulation cannot reach production code
+ * by an import; `apps/web/tools/package-src-imports.test.ts` holds the rule.
  */
 
 import type { XWingEncapsulator, XWingKeyPair } from '@onyourleft/domain';
 
 type XWing = (typeof import('@noble/post-quantum/hybrid.js'))['ml_kem768_x25519'];
 
-let loading: Promise<XWing> | undefined;
-
-/** The library, imported on first use and kept. */
-function xwing(): Promise<XWing> {
-  loading ??= import('@noble/post-quantum/hybrid.js').then((module) => module.ml_kem768_x25519);
-  return loading;
+/**
+ * `load`, run on the first call and its result kept for every later one —
+ * unless it FAILED (#3935): a rejected load is forgotten, so the next call
+ * runs it again. Calls made while a load is in flight share it.
+ */
+export function loadOnce<T>(load: () => Promise<T>): () => Promise<T> {
+  let loading: Promise<T> | undefined;
+  return () => {
+    loading ??= load().catch((error: unknown) => {
+      loading = undefined;
+      throw error;
+    });
+    return loading;
+  };
 }
+
+/** The library, imported on first use and kept once it has loaded. */
+const xwing: () => Promise<XWing> = loadOnce(() =>
+  import('@noble/post-quantum/hybrid.js').then((module) => module.ml_kem768_x25519),
+);
 
 /**
  * The device's X-Wing `Encaps`: a fresh encapsulation from the platform's
