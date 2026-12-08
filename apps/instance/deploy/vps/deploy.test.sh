@@ -1718,6 +1718,49 @@ else
   bad '--rollback whose pre-deploy snapshot is still there restores it'
 fi
 
+# #3986: one whose name says it is 21 days old or more is refused too, while
+# it is still there and with no folder named at all: the backup timer could
+# remove it mid-restore.
+deployed_pair
+aged="${tmp}/aged-$((pass + fail))"
+mkdir -p "${aged}/pre-deploy/snapshot-2026-01-01T00-00-00-000Z"
+backups_env "${aged}"
+set_state snapshot snapshot-2026-01-01T00-00-00-000Z
+expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused, though it is still there' \
+  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more, so the backup timer may remove it during the restore; nothing was changed'
+deployed_pair
+set_state snapshot snapshot-2026-01-01T00-00-00-000Z
+expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused with no folder to look in' \
+  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more'
+
+deployed_pair
+young="$(date -u +snapshot-%Y-%m-%dT%H-%M-%S-000Z)"
+mkdir -p "${tmp}/young-$((pass + fail))/pre-deploy/${young}"
+backups_env "${tmp}/young-$((pass + fail))"
+set_state snapshot "${young}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && log_has "cli.ts restore /backups/pre-deploy/${young} --force"; then
+  ok '--rollback whose pre-deploy snapshot is younger than 21 days by its name restores it'
+else
+  bad '--rollback whose pre-deploy snapshot is younger than 21 days by its name restores it'
+fi
+
+# The automatic rollback after a deploy that did not come up shares these
+# refusals, but by then the new image has been started: its FAIL never says
+# that nothing was changed.
+new_box
+run_deploy hosted-v1.0.0
+mkdir -p "${tmp}/auto-$((pass + fail))/pre-deploy"
+backups_env "${tmp}/auto-$((pass + fail))"
+FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy hosted-v1.1.0
+if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
+  grep -qxF 'FAIL rollback -- the pre-deploy snapshot .deployed names is gone (one is removed 21 days after the deploy); the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it: docs/self-hosting/vps.md section 6.3' <<< "${out}" &&
+  ! grep -qF 'nothing was changed' <<< "${out}" && ! log_has 'cli.ts restore'; then
+  ok 'a refused automatic rollback does not say that nothing was changed'
+else
+  bad 'a refused automatic rollback does not say that nothing was changed'
+fi
+
 if [ "$(id -u)" != 0 ]; then
   deployed_pair
   closed="${tmp}/closed-$((pass + fail))"

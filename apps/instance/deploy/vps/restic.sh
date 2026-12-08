@@ -60,8 +60,10 @@
 # by the time in its name, a partial one too, before anything else it checks:
 # deploy.sh keeps the last three by count however old, and with rare deploys
 # they would hold erased data for months. lib.sh works the 30-day bound out.
-# A prune that fails is a FAIL line; the backup still runs, and its check is
-# not pinged, so a prune that keeps failing is a missed ping.
+# A prune that fails is a FAIL line, and so (#3986) is a listing of
+# pre-deploy/ that fails and an entry in it that cannot be dated, which is
+# left; the backup still runs, and its check is not pinged, so a prune that
+# keeps failing is a missed ping.
 #
 # OYL_VPS_TEST_ROOT is for the suite (restic.test.sh) and empty on the box: a
 # directory standing in for `/`.
@@ -163,13 +165,18 @@ env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 
 # prune_pre_deploy <the snapshot folder>: removes from its pre-deploy/ every
 # snapshot, and partial snapshot, whose name says it was taken
-# VPS_PRE_DEPLOY_KEEP_DAYS days ago or more; a name the backup command does
-# not write is left alone. Root removes in a folder uid 1000 writes, so
-# pre-deploy/ must be a real folder, and the names are removed from inside it,
-# once it is checked to be the folder meant, never through a path a symlink
-# could redirect. False, after a FAIL line, when one is still there.
+# VPS_PRE_DEPLOY_KEEP_DAYS days ago or more. Root removes in a folder uid 1000
+# writes, so pre-deploy/ must be a real folder, and the names are removed from
+# inside it, once it is checked to be the folder meant, never through a path a
+# symlink could redirect. False, after a FAIL line, when one may still be
+# there (#3986): one could not be removed; the folder could not be listed; or
+# an entry could not be dated (a name the backup command does not write, a
+# time it could not have written, such as 30 February or one still ahead of
+# the clock, or anything that is not a folder). Such an entry is left, since
+# root does not remove what it cannot identify, but the 30-day bound no
+# longer holds for it, so it is a FAIL and the check is not pinged.
 prune_pre_deploy() {
-  local base folder name taken now old=() left=0
+  local base folder name taken now old=() left=0 undated=0 listed='' status=0
   base="$(cd -P -- "$1" 2> /dev/null && pwd -P)" || {
     printf 'FAIL pre-deploy -- the snapshot folder could not be read\n'
     return 1
@@ -184,26 +191,51 @@ prune_pre_deploy() {
     return 0
   fi
   now="$(date +%s)"
-  while IFS= read -r name; do
-    taken="$(vps_snapshot_epoch "${name#.partial-}")" || continue
-    [ $((now - taken)) -ge $((VPS_PRE_DEPLOY_KEEP_DAYS * 86400)) ] && old+=("${name}")
-  done < <(cd -P -- "${folder}" && find . -mindepth 1 -maxdepth 1 -type d \
-    \( -name 'snapshot-*' -o -name '.partial-snapshot-*' \) | sed 's#^\./##')
-  if [ "${#old[@]}" -eq 0 ]; then
+  # NUL-separated, so a name holding a newline is one name. Every name find
+  # prints starts `./`; the record `listed` comes last, and only when the
+  # cd, the check that it is the folder meant and the find all succeeded, so
+  # a listing that failed is a FAIL below and never reads as "none".
+  while IFS= read -r -d '' name; do
+    if [ "${name}" = listed ]; then
+      listed=1
+      continue
+    fi
+    name="${name#./}"
+    if [ ! -L "${folder}/${name}" ] && [ -d "${folder}/${name}" ] &&
+      taken="$(vps_snapshot_epoch "${name#.partial-}")" && [ "${taken}" -le "${now}" ]; then
+      [ $((now - taken)) -ge $((VPS_PRE_DEPLOY_KEEP_DAYS * 86400)) ] && old+=("${name}")
+    else
+      undated=$((undated + 1))
+    fi
+  done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(pwd -P)" = "${folder}" ] &&
+    find . -mindepth 1 -maxdepth 1 -print0 2> /dev/null && printf 'listed\0')
+  if [ "${#old[@]}" -gt 0 ]; then
+    (cd -P -- "${folder}" && [ "$(pwd -P)" = "${folder}" ] && rm -rf -- "${old[@]}") > /dev/null 2>&1
+    # Read back: what is still there failed, whatever rm said.
+    for name in "${old[@]}"; do
+      [ ! -e "${folder}/${name}" ] || left=$((left + 1))
+    done
+    if [ "${left}" -gt 0 ]; then
+      printf 'FAIL pre-deploy -- %s of %s snapshot(s) taken %s days ago or more could not be removed\n' \
+        "${left}" "${#old[@]}" "${VPS_PRE_DEPLOY_KEEP_DAYS}"
+      status=1
+    else
+      pass "pre-deploy -- ${#old[@]} snapshot(s) taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more removed"
+    fi
+  elif [ -n "${listed}" ]; then
     pass "pre-deploy -- none taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more"
-    return 0
   fi
-  (cd -P -- "${folder}" && [ "$(pwd -P)" = "${folder}" ] && rm -rf -- "${old[@]}") > /dev/null 2>&1
-  # Read back: what is still there failed, whatever rm said.
-  for name in "${old[@]}"; do
-    [ ! -e "${folder}/${name}" ] || left=$((left + 1))
-  done
-  if [ "${left}" -gt 0 ]; then
-    printf 'FAIL pre-deploy -- %s of %s snapshot(s) taken %s days ago or more could not be removed\n' \
-      "${left}" "${#old[@]}" "${VPS_PRE_DEPLOY_KEEP_DAYS}"
-    return 1
+  if [ -z "${listed}" ]; then
+    printf 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken %s days ago or more may still be there\n' \
+      "${VPS_PRE_DEPLOY_KEEP_DAYS}"
+    status=1
   fi
-  pass "pre-deploy -- ${#old[@]} snapshot(s) taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more removed"
+  if [ "${undated}" -gt 0 ]; then
+    printf 'FAIL pre-deploy -- %s item(s) in pre-deploy/ could not be dated as a snapshot and were left: docs/self-hosting/vps.md section 8\n' \
+      "${undated}"
+    status=1
+  fi
+  return "${status}"
 }
 
 # backup: the pre-deploy prune; then the newest complete local snapshot, and

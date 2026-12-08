@@ -341,18 +341,14 @@ P_PARTIAL=.partial-snapshot-2026-10-01T00-00-00-000Z
 P_RECENT=snapshot-2026-11-25T00-00-00-000Z  # the fixture's own: kept
 
 # pre_deploy_case: the fixture with old, edge, young and partial pre-deploy
-# snapshots, a folder of another name, and a symlink named as a snapshot
-# that points outside the folder.
+# snapshots, every one of them dated.
 pre_deploy_case() {
   new_case
   local name
-  for name in "${P_EDGE}" "${P_YOUNG}" "${P_MONTHS}" "${P_PARTIAL}" not-a-snapshot; do
+  for name in "${P_EDGE}" "${P_YOUNG}" "${P_MONTHS}" "${P_PARTIAL}"; do
     mkdir -p "${B}/pre-deploy/${name}"
     printf 'erased rider\n' > "${B}/pre-deploy/${name}/instance.sqlite"
   done
-  mkdir -p "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z"
-  printf 'not the backup folder\n' > "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f"
-  ln -s "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z" "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z"
 }
 
 pre_deploy_case
@@ -370,16 +366,87 @@ if [ -f "${B}/pre-deploy/${P_YOUNG}/instance.sqlite" ] && [ -f "${B}/pre-deploy/
 else
   bad "backup: a pre-deploy snapshot younger than 21 days is kept, a second under the bound too"
 fi
-if [ -f "${B}/pre-deploy/not-a-snapshot/instance.sqlite" ] && [ -L "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z" ] &&
-  [ -f "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f" ]; then
-  ok "backup: the prune leaves a name the backup command does not write, and never follows a symlink"
-else
-  bad "backup: the prune leaves a name the backup command does not write, and never follows a symlink"
-fi
 if [ "$(grep -n '^PASS pre-deploy' <<< "${out}" | cut -d : -f 1)" = 1 ]; then
   ok "backup: the prune is the first thing it reports"
 else
   bad "backup: the prune is the first thing it reports"
+fi
+
+# #3986: what cannot be dated is left, but it is a FAIL and holds the ping:
+# the 30-day bound no longer holds for it. A name the backup command does not
+# write, a hand copy, a time ahead of the clock, a day the month does not
+# have, a plain file, and a symlink named as a snapshot that points outside.
+P_UNDATED=(snapshot-old "${P_MONTHS}.bak" snapshot-2099-01-01T00-00-00-000Z snapshot-2026-02-30T00-00-00-000Z)
+undated_case() {
+  pre_deploy_case
+  local name
+  for name in "${P_UNDATED[@]}"; do
+    mkdir -p "${B}/pre-deploy/${name}"
+    printf 'erased rider\n' > "${B}/pre-deploy/${name}/instance.sqlite"
+  done
+  printf 'erased rider\n' > "${B}/pre-deploy/snapshot-2026-01-03T00-00-00-000Z"
+  mkdir -p "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z"
+  printf 'not the backup folder\n' > "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f"
+  ln -s "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z" "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z"
+}
+undated_case
+run backup
+expect "backup: an entry the prune cannot date is a FAIL at the end, and the check is not pinged" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if grep -qxF 'FAIL pre-deploy -- 6 item(s) in pre-deploy/ could not be dated as a snapshot and were left: docs/self-hosting/vps.md section 8' <<< "${out}" &&
+  grep -qxF 'PASS pre-deploy -- 3 snapshot(s) taken 21 days ago or more removed' <<< "${out}" &&
+  grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: undated entries are counted, the dated old ones still go, the backup still runs, nothing is pinged"
+else
+  bad "backup: undated entries are counted, the dated old ones still go, the backup still runs, nothing is pinged"
+fi
+left_all=1
+for name in "${P_UNDATED[@]}"; do
+  [ -f "${B}/pre-deploy/${name}/instance.sqlite" ] || left_all=''
+done
+if [ -n "${left_all}" ] && [ -f "${B}/pre-deploy/snapshot-2026-01-03T00-00-00-000Z" ] &&
+  [ -L "${B}/pre-deploy/snapshot-2026-01-02T00-00-00-000Z" ] && [ -f "${tmp}/elsewhere/snapshot-2026-01-01T00-00-00-000Z/f" ]; then
+  ok "backup: the prune removes nothing it cannot date, and never follows a symlink"
+else
+  bad "backup: the prune removes nothing it cannot date, and never follows a symlink"
+fi
+
+# A name holding a newline is one name (NUL-separated): its second line, the
+# name of a symlink beside it, is never read as a name of its own, so the
+# symlink stays and the count is true.
+pre_deploy_case
+mkdir -p "${B}/pre-deploy/snapshot-x
+snapshot-2026-01-01T00-00-00-000Z"
+mkdir -p "${tmp}/elsewhere/target"
+ln -s "${tmp}/elsewhere/target" "${B}/pre-deploy/snapshot-2026-01-01T00-00-00-000Z"
+run backup
+if [ "${code}" -eq 1 ] && [ -L "${B}/pre-deploy/snapshot-2026-01-01T00-00-00-000Z" ] &&
+  grep -qxF 'PASS pre-deploy -- 3 snapshot(s) taken 21 days ago or more removed' <<< "${out}" &&
+  grep -qxF 'FAIL pre-deploy -- 2 item(s) in pre-deploy/ could not be dated as a snapshot and were left: docs/self-hosting/vps.md section 8' <<< "${out}"; then
+  ok "backup: a name holding a newline is one name, so nothing beside it is removed under its second line"
+else
+  bad "backup: a name holding a newline is one name, so nothing beside it is removed under its second line"
+fi
+
+# A listing that fails is a FAIL, never "none": a folder it cannot enter, and
+# one it can enter but not read (find fails).
+if [ "$(id -u)" != 0 ]; then
+  for mode in 000 300; do
+    pre_deploy_case
+    chmod "${mode}" "${B}/pre-deploy"
+    run backup
+    chmod 755 "${B}/pre-deploy"
+    expect "backup: a pre-deploy listing that fails (mode ${mode}) is a FAIL at the end" 1 \
+      '^FAIL backup -- done, but pre-deploy/ was not pruned'
+    if grep -qxF 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken 21 days ago or more may still be there' <<< "${out}" &&
+      ! grep -q '^PASS pre-deploy' <<< "${out}" && grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+      ok "backup: a failed listing (mode ${mode}) is not read as none, the backup still runs, nothing is pinged"
+    else
+      bad "backup: a failed listing (mode ${mode}) is not read as none, the backup still runs, nothing is pinged"
+    fi
+  done
+else
+  printf 'SKIP backup: a pre-deploy listing that fails (root reads every folder)\n'
 fi
 
 # It does not wait on restic: no credentials, and the old snapshot still goes.
