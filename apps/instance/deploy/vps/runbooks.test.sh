@@ -1063,13 +1063,16 @@ fi
 # model service named with zero retention read back, and /legal and /terms
 # served; and, from the re-review's finding A and the delivery review's 5,
 # that the 30-day backup bound waits on #3980 and no local picture model is
-# configured. Read as one line of words, so a re-wrap does not turn it red.
+# configured; and, from the Fable check of the third push (finding 3), that
+# section 5's monthly notice has a reminder. Read as one line of words, so a
+# re-wrap does not turn it red.
 go_no_go="$(awk '/^## 4\. Go\/no-go before the first invite/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
 # shellcheck disable=SC2016 # the backticks are the document's own, not a command
 for line in 'has its agreement **dated**' '**zero data retention** setting was read back' \
   '`/legal` on the hosted instance shows a contact address' 'Every promise the hosted pages make is true of the build on the box' \
   'no local picture model configured on the box' \
-  "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box"; do
+  "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box" \
+  "A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day of each month"; do
   if grep -qF -- "${line}" <<< "${go_no_go}"; then
     ok "go/no-go: ${line}"
   else
@@ -1080,13 +1083,17 @@ done
 # Section 5 is the step behind the Consumer Health Data page's promise to
 # tell each processor of a deletion request (#3515, the owner's ruling of
 # 2026-12-08 on the Fable 5.2 check's finding 1): a notice naming no rider,
-# to each processor holding a copy, also for deletions made in the app, with
-# the fact and the date recorded. Read as one line of words, like section 4.
+# to each processor the data was shared with, also every month for deletions
+# made in the app, with the fact and the date recorded and the rider kept out
+# of both (the Fable check of the third push, findings 3 and 7). Read as one
+# line of words, like section 4.
 deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
-for line in 'send each processor that holds a copy a notice that names no rider' \
+for line in 'send each processor we shared the data with a notice that names no rider' \
   'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
-  'send the same notice on the first day of each month as well' \
-  '**Record the fact and the date** of each notice' 'Resend, the mail provider, gets no notice'; do
+  'Never put a name, an email address, an account id or a recovery code in it.' \
+  'every month, whether or not you know of a deletion, send a notice on the first day of the month' \
+  '**Record the fact and the date** of each notice' 'Nothing that names the rider.' \
+  'Resend, the mail provider, gets no notice'; do
   if grep -qF -- "${line}" <<< "${deletion}"; then
     ok "deletion request: ${line}"
   else

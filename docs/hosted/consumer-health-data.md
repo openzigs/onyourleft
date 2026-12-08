@@ -79,20 +79,26 @@ written to the server's operator log. From the app or the admin pages, a change 
 its entry: if the entry cannot be written, neither is the change. Only the operator command's
 migrations, backups and restores still stand if their entry cannot be written, and the command says
 so where it ran. A moderation decision, such as a suspension, is written to the server's moderation
-log instead, and a registration decision made from the admin pages is written to both logs.
-**Reading is not logged**, and the owner, who signs in to the server itself, can also read its
-database and backup files directly, which leaves no entry anywhere.
+log and not to the operator log, except a registration decision made from the admin pages, which is
+written to both logs. **Reading is not logged**, and the owner, who signs in to the server itself,
+can also read its database and backup files directly, which leaves no entry anywhere.
 
 ## Who we share it with
 
 **We share it with no third party and no affiliate.** We have no affiliates. **At your direction**,
-on a key you hold yourself, the hosted instance passes what an AI feature you use sends (a ride for
-a write-up, a re-plan's blocks, the numbers the AI pacer and AI bots are sent during a ride), or a
-picture, to the service you named: that service is yours, not our processor, and works under its
-own terms. **What you choose to show other riders is seen by them**: a segment you publish, by every
-rider on the hosted instance; the route of a room you make, by the riders you share its code with;
-and a race's result, by the riders in that race. These companies process it **for us**, as our
-processors, under a data processing agreement, and only to run the service:
+on a key you hold yourself, the hosted instance passes a ride for a write-up, or a picture, to the
+service you named: that service is yours, not our processor, and works under its own terms. A
+re-plan, the AI pacer and the AI bots never go to it, or to any other service: they run only on a
+model on the instance's own machine. **What you choose to show other riders is seen by them**, and
+the privacy policy's tables list each thing and who sees it. Among them: in a room, where you are on
+the room's road, and in a race also your name and, every second while it runs, your
+power-to-weight, by the riders in it; your display name and fastest time on a segment's board, once
+you share your efforts on it, by every rider on the hosted instance but those you blocked or who
+blocked you; a segment you publish, by every rider on the hosted instance; the route of a room you
+make, by the riders you share its code with; a race's result, by the riders in that race; and a
+ride you say may be raced, as your display name and speed, by a rider who races it as a ghost.
+These companies process it **for us**, as our processors, under a data processing agreement, and
+only to run the service:
 
 | Processor | What it does for us | What of your consumer health data it receives |
 | --- | --- | --- |
@@ -173,7 +179,7 @@ about you:
   backups, which cannot be edited one account at a time, so they age out: an erased account is gone
   from every backup we keep within 30 days, and the server host's own daily backup within the time
   its plan keeps it, and never more than six months after your request. We also tell each processor
-  that holds a copy (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in
+  we shared it with (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in
   a notice that names no rider, and record that we did and when.
 - **Not to be treated worse for using them.** Using any of these rights changes nothing else about
   how we treat you.

@@ -52,7 +52,10 @@ const sha256 = (text: string): string => createHash('sha256').update(text).diges
  * Only the quoted lines of a version's block: the words the app shows. The
  * lines between them ("Beside the box:", a later "replaced by" note) are the
  * page's own, and may change without changing what anyone agreed to (the
- * delivery review's finding 3 of the second fix round).
+ * delivery review's finding 3 of the second fix round). So a later note under
+ * an old version must be plain text, not a blockquote: a quoted line is
+ * hashed, and quoting the note turns this test red (the delivery review's
+ * nit 3 of the third fix round).
  */
 const quotedWords = (block: string): string =>
   asProse(
@@ -247,29 +250,50 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
         "Only the operator command's migrations, backups and restores still stand if their entry cannot be written",
       );
       expect(text).toContain(
-        'a registration decision made from the admin pages is written to both logs',
+        'a registration decision made from the admin pages, which is written to both logs',
       );
     }
   });
 
-  it('names every own-key AI path in the at-your-direction sentence, and says what other riders see (delivery review 2, owner ruling 3)', () => {
+  it('sends only a write-up or a picture to a rider’s own-key service, never a re-plan, the pacer or the bots, and says what other riders see (Fable check of the third push, findings 1 and 2)', () => {
     const page = asProse(PAGE);
     expect(page).toContain(
-      "passes what an AI feature you use sends (a ride for a write-up, a re-plan's blocks, the numbers the AI pacer and AI bots are sent during a ride), or a picture, to the service you named",
+      'on a key you hold yourself, the hosted instance passes a ride for a write-up, or a picture, to the service you named',
     );
-    expect(page).toContain('What you choose to show other riders is seen by them');
+    expect(page).toContain(
+      "A re-plan, the AI pacer and the AI bots never go to it, or to any other service: they run only on a model on the instance's own machine.",
+    );
+    expect(page).not.toContain("a re-plan's blocks");
+    expect(page).not.toContain('the numbers the AI pacer and AI bots are sent');
+    expect(page).toContain(
+      "What you choose to show other riders is seen by them, and the privacy policy's tables list each thing and who sees it.",
+    );
     for (const shown of [
+      "in a room, where you are on the room's road, and in a race also your name and, every second while it runs, your power-to-weight, by the riders in it",
+      "your display name and fastest time on a segment's board, once you share your efforts on it",
       'a segment you publish, by every rider on the hosted instance',
       'the route of a room you make, by the riders you share its code with',
       "a race's result, by the riders in that race",
+      'a ride you say may be raced, as your display name and speed, by a rider who races it as a ghost',
     ]) {
       expect(page).toContain(shown);
     }
   });
 
-  it('promises the processor notice on each deletion, which runbooks.test.sh holds the runbook step for (owner ruling 1)', () => {
-    expect(asProse(PAGE)).toContain(
-      'We also tell each processor that holds a copy (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in a notice that names no rider, and record that we did and when.',
+  it('puts a moderation decision in the moderation log and not the operator log, but a registration decision in both (delivery review nit 4 of the third fix round)', () => {
+    for (const text of [POLICY, asProse(PAGE)]) {
+      expect(text).not.toContain("written to the server's moderation log instead");
+      expect(text).toContain(
+        "is written to the server's moderation log and not to the operator log, except a registration decision made from the admin pages, which is written to both logs.",
+      );
+    }
+  });
+
+  it('promises the processor notice on each deletion to each processor it was shared with, which runbooks.test.sh holds the runbook step for (owner ruling 1; Fable check of the third push, finding 5)', () => {
+    const page = asProse(PAGE);
+    expect(page).not.toContain('each processor that holds a copy');
+    expect(page).toContain(
+      'We also tell each processor we shared it with (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in a notice that names no rider, and record that we did and when.',
     );
   });
 

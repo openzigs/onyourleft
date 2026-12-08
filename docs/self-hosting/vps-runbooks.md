@@ -285,6 +285,8 @@ pull request or your private notes; never the raw output.
       sent on it, with no local picture model configured on the box, and the 30-day backup bound,
       which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of
       pre-deploy snapshots is merged and on the box.
+- [ ] A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day
+      of each month, and you know where OVHcloud, Backblaze and the AI model service each take one.
 - [ ] [#3508](https://github.com/openzigs/onyourleft/issues/3508)'s mail budget set, and a mail
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
@@ -302,22 +304,27 @@ pull request or your private notes; never the raw output.
 
 The instance deletes an account at once: a rider's own *Delete my account on this instance*, or
 `account-erase --confirm` for a request sent to the address on `/legal`. What it cannot reach is the
-copy a processor holds, in a backup above all. Washington's My Health My Data Act asks that each
-processor holding a copy be told of each deletion request, and the hosted pages promise it
+copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data
+Act (RCW 19.373.040; a reading, not legal advice, and not yet checked by a lawyer), each processor
+the data was shared with is to be told of each deletion request, and the hosted pages promise it
 ([Consumer Health Data page](../hosted/consumer-health-data.md), **To have it deleted**).
 
-1. **On each deletion request, send each processor that holds a copy a notice that names no rider**:
-   for the project's hosted instance, OVHcloud (the server and its own daily backup), Backblaze (the
-   encrypted backup copy) and the AI model service
+1. **On each deletion request, send each processor we shared the data with a notice that names no
+   rider**: for the project's hosted instance, OVHcloud (the server and its own daily backup),
+   Backblaze (the encrypted backup copy) and the AI model service
    ([the processing record](../hosted/processing-agreements.md)). Say that a deletion request was
    received on that date, and that the copies they hold for the instance, backups included, are to
    be gone as their backups age out, and never more than six months after the request, as the
    hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
-2. **A rider's own deletion in the app tells you nothing**, by design: the instance keeps no record
-   of it. So send the same notice on the first day of each month as well, for any deletion made in
-   the app in the month before.
+2. **A rider's own deletion in the app does not tell you who, or reliably whether**, by design: the
+   database keeps no record of it. The request log keeps one line for the call, with its time and
+   no rider, but Docker keeps that log by size (10 MB a file, five files, from `bootstrap.sh`'s
+   `daemon.json`), not by date, and drops it when a deploy replaces the container. So every month,
+   whether or not you know of a deletion, send a notice on the first day of the month as well: say
+   that accounts may have been deleted in the app between the first and the last day of the month
+   before, naming those dates, and that their copies go the same way as in step 1.
 3. **Record the fact and the date** of each notice, and to whom it went, in your private notes, with
-   the date of the request it answers. Nothing that names the rider.
+   the date of the request or the period it answers. Nothing that names the rider.
 
 Resend, the mail provider, gets no notice: it receives no consumer health data (an email address,
 the codes it mails and notices about the account), and it deletes its sent mail after 30 days.
