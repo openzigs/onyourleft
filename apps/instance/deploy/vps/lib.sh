@@ -423,13 +423,18 @@ VPS_B2_HIDDEN_DAYS=21
 # deploy.sh keeps the last three pre-deploy/ snapshots by count, however old;
 # restic.sh backup, every 6 hours from its timer, removes one this many days
 # after the deploy that took it (the time in its name). The box's own disk is
-# copied by the provider's daily disk backup, which must keep 7 days of images
-# or fewer (docs/self-hosting/vps.md section 8). So data erased from the
-# instance after a deploy is on the box, or in a disk image of it, for at most
-# 21 days + 6 hours (until the next backup run removes the snapshot) + 7 days
-# (the newest image holding it, taken before that run) + 1 day (until the
-# provider deletes that image) = 29 days and 6 hours, inside the privacy
-# policy's 30 days. Raise it only with that sum still under 30.
+# copied by the provider's daily disk backup, which must keep images by age, 7
+# days or fewer (docs/self-hosting/vps.md section 8): one that keeps 7 images
+# by count, and skips a day, holds the oldest for longer. So data erased from
+# the instance after a deploy is on the box, or in a disk image of it, for at
+# most 21 days + 6 hours 10 minutes (until the next backup run removes the
+# snapshot: the timer's RandomizedDelaySec=10m can put two runs that far
+# apart) + 7 days (the newest image holding it, taken before that run) + 1 day
+# (until the provider deletes that image) = 29 days 6 hours 10 minutes, inside
+# the privacy policy's 30 days. That holds only when the prune succeeds on its
+# first due run: one that FAILs is a missed ping, and the time to notice and
+# fix it comes out of the 17 hours 50 minutes left. Raise it only with that
+# sum still under 30.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_PRE_DEPLOY_KEEP_DAYS=21
 

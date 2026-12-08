@@ -795,8 +795,9 @@ The rollback restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
 long it took. **A rollback is possible for 21 days after the deploy**: then the snapshot is removed
-(section 8), a rollback that finds it gone is refused before anything stops, with a `FAIL` naming
-that, and going back after that is a restore by hand
+(section 8), a rollback that finds it gone, or whose snapshot's name says it is 21 days old or more and
+so may be removed mid-restore, is refused before anything stops, with a `FAIL` naming that, and going
+back after that is a restore by hand
 ([Restore](../operating-an-instance.md#restore)).
 
 Once the previous image is up, the rollback is recorded in `.deployed` before Caddy and Alloy are
@@ -1079,8 +1080,8 @@ There are three places the data is, and they are kept apart:
 1. **The local snapshots**, in the backup directory on the box (`OYL_BACKUP_DIR`).
 2. **The restic set** on B2, encrypted with the restic password.
 3. **The provider's daily disk backup** of the whole box. Keep it on: it is the fastest way back from a
-   broken box, and it is not a replacement for the other two. **Set it to keep 7 days of images or
-   fewer**: it copies the local snapshots and `pre-deploy/` with the rest of the disk, and the 30-day
+   broken box, and it is not a replacement for the other two. **Set it to keep images by age, 7 days
+   or fewer** (not 7 images by count: one that skips a day then holds the oldest for longer): it copies the local snapshots and `pre-deploy/` with the rest of the disk, and the 30-day
    bound below counts on it. Nothing on the box can read that setting back, so check it in the
    provider's console when you set the box up and whenever you change the plan.
 
@@ -1110,19 +1111,26 @@ count, however old, and with rare deploys they would hold an erased rider for mo
 `restic.sh backup`, every 6 hours from its timer, first removes each one in `pre-deploy/` taken 21 days
 ago or more (the time is in its name; a partial one too), before it checks restic's credentials or the
 local snapshots. The setting is `VPS_PRE_DEPLOY_KEEP_DAYS` in `lib.sh`. It prints a `PASS pre-deploy`
-line saying how many it removed. One it cannot remove, or a `pre-deploy` that is a symlink, is a
-`FAIL pre-deploy` line: the backup still runs, and its check is not pinged, so it reaches you as a
-missed ping. Data erased from the instance after a deploy is then on the box, or in a disk image of it,
-for at most **29 days and 6 hours**, inside the privacy policy's 30 days:
+line saying how many it removed. One it cannot remove, a `pre-deploy` that is a symlink, a
+`pre-deploy` it cannot list, and anything in it that it cannot date
+([#3986](https://github.com/openzigs/onyourleft/issues/3986)) are each a `FAIL pre-deploy` line: the
+backup still runs, and its check is not pinged, so it reaches you as a missed ping. "Cannot date" means
+a name `deploy.sh` does not write (a hand copy such as `snapshot-…Z.bak`), a time that cannot be (30
+February) or is still ahead of the clock, or anything that is not a folder. It is left there, because
+nothing is removed that cannot be identified: move it off the box or delete it by hand. Data erased
+from the instance after a deploy is then on the box, or in a disk image of it, for at most **29 days 6
+hours 10 minutes**, inside the privacy policy's 30 days:
 
 | From the erasure | At most |
 | --- | --- |
-| in a pre-deploy snapshot taken before it: 21 days after the deploy, then until the next `restic.sh backup` | 21 days 6 hours |
+| in a pre-deploy snapshot taken before it: 21 days after the deploy, then until the next `restic.sh backup` (its timer adds up to 10 minutes at random) | 21 days 6 hours 10 minutes |
 | in the provider's newest disk image taken before that run, kept 7 days | 7 days |
 | until the provider deletes that image | 1 day |
 
-That holds while the backup timer runs (a stopped one is a missed ping) and while the provider keeps 7
-days of images or fewer. The local snapshots are held for a day and are well inside it.
+That holds while the backup timer runs (a stopped one is a missed ping), while the prune succeeds on
+its first due run (a `FAIL pre-deploy` is a missed ping, and the time it takes to fix comes out of the
+17 hours 50 minutes left), and while the provider keeps images by age, 7 days or fewer. The local
+snapshots are held for a day and are well inside it.
 
 ### 8.1 Once: the bucket and its key
 
