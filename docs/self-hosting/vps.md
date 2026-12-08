@@ -92,11 +92,17 @@ At your DNS provider, for the hostname riders reach (`<host>`):
    ```
 
    `sp=` covers every name below `<your domain>` with no DMARC record of its own, `<host>` among them.
-   If `<your domain>` already sends mail you have not checked, start both policies at `quarantine` and
-   move to `reject` once the reports show it passing. `check.sh --outside` reads them back: it fails
-   unless a DMARC record is found from `<host>` up to its domain and each one found holds mail back
-   (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), and unless `<host>` has one SPF
-   record, `v=spf1 -all`.
+   If `<your domain>` already sends mail you have not checked, start its `p=` at `quarantine` and move
+   it to `reject` once the reports show it passing. `sp=reject` can stand from the start: a name below
+   `<your domain>` that does send mail, as the mail subdomain of section 5.5 does, gets a DMARC record
+   of its own first, and that record governs it. Give the same `v=spf1 -all` record to **every
+   other name that sends no mail**, `<your domain>` itself among them if no mailbox sends from it
+   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)). `check.sh --outside` reads them back:
+   it fails unless a DMARC record is found from `<host>` up to its domain and each one found holds mail
+   back (`p=` and `sp=` `reject` or `quarantine`, no `pct=` below 100), unless `<host>` has one SPF
+   record, `v=spf1 -all`, and unless the domain's own record says `sp=reject` in so many words: that
+   line stays red while its `sp=` is still `quarantine` or left to `p=`. Name the other names that send no mail
+   in `OYL_VPS_NO_MAIL_NAMES` (section 4.1) and it checks each of them for `v=spf1 -all` too.
 
 ## 3. Bootstrap the box
 
@@ -193,8 +199,14 @@ your shell for the run, never in a file you commit:
 
 ```bash
 OYL_VPS_EXPECT_IPV4=<box address> OYL_VPS_EXPECT_IPV6=<box IPv6 address> \
+  OYL_VPS_MAIL_DOMAIN=<mail subdomain> OYL_VPS_NO_MAIL_NAMES=<your domain> \
   bash apps/instance/deploy/vps/check.sh --outside <host>
 ```
+
+`OYL_VPS_MAIL_DOMAIN` is the sending subdomain of section 5.5, or `none` while the instance sends no
+mail; left unset, its line fails. `OYL_VPS_NO_MAIL_NAMES` lists, comma-separated, the names besides
+`<host>` that send no mail (section 2.1); leave it out if there are none, and leave `<your domain>` out
+of it if a mailbox sends from it.
 
 It checks that:
 
@@ -207,6 +219,9 @@ It checks that:
   `one.one.one.one`);
 - DMARC holds back mail forged from the host and from the names under its domain, and the host's SPF
   record is `v=spf1 -all` (section 2.1). A FAIL never prints a record, which may name an address;
+- the domain's own DMARC record says `sp=reject`, the sending subdomain's DMARC record holds mail back
+  with `adkim=s` and `aspf=r` (section 5.5), and each name in `OYL_VPS_NO_MAIL_NAMES` has the SPF
+  record `v=spf1 -all`. No line names a name: a FAIL gives its place in the list;
 - once the stack runs (section 5): HTTP redirects to HTTPS, the certificate is issued by Let's Encrypt,
   HSTS is sent without `includeSubDomains` or `preload`, no `Alt-Svc` header offers HTTP/3, and
   `/metrics`, `/admin` and `/setup` answer 404. It needs `openssl` for the certificate;
@@ -410,10 +425,36 @@ never in the repository, an issue or a pull request.
    ```text
    <mail subdomain>._report._dmarc.<reports domain>.  TXT  "v=DMARC1"
    ```
+
+   The whole set, written out for a domain `example.org` whose instance is `box.example.org` and
+   whose mail goes from `mail.example.org`, with reports to a mailbox on `example.net`
+   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)). The provider's two records are
+   placeholders: copy them from its domain page as they are.
+
+   ```text
+   ; Section 2.1: nothing sends as these names, and forged mail from any name below is refused.
+   _dmarc.example.org.                     TXT  "v=DMARC1; p=reject; sp=reject"
+   box.example.org.                        TXT  "v=spf1 -all"
+   example.org.                            TXT  "v=spf1 -all"   ; only if no mailbox sends from it
+   ; This step: the sending subdomain alone.
+   <SPF or return-path name it lists>      TXT  "<the SPF record it lists>"
+   <DKIM name it lists>                    TXT  "<the DKIM key it lists>"
+   _dmarc.mail.example.org.                TXT  "v=DMARC1; p=quarantine; adkim=s; aspf=r; rua=mailto:dmarc@example.net"
+   mail.example.org._report._dmarc.example.net.  TXT  "v=DMARC1"
+   ```
+
+   `check.sh --outside` reads the DMARC and `-all` records back (section 4.1) with
+   `OYL_VPS_MAIL_DOMAIN` set to the sending subdomain and `OYL_VPS_NO_MAIL_NAMES` to the names that send
+   no mail. Its `sp=reject` line is red until the domain's record says so; its mail line passes at
+   `p=quarantine` and at `p=reject` alike.
 3. **Click and open tracking off** on the sending domain, and read the setting back. Click tracking
    rewrites links through the provider's own domain. The mail has no link today, but a sign-in link
    added later must never leave the instance's origin. Open tracking adds a picture that tells the
-   provider when a rider read it.
+   provider when a rider read it. To read it back, open the sending domain's page in the provider's
+   console: both settings show off. At Resend tracking also needs a tracking subdomain of its own, so
+   the domain's page names none, and your DNS holds no record the provider listed for tracking (a
+   `CNAME` to its link domain). The first real mail (step 6) is the proof that holds whatever the console
+   says.
 4. **A sending-only key**, restricted to the sending domain: never an account-wide one. It is the SMTP
    password. Put it in `secrets/smtp-password` beside `compose.yaml`, typed or pasted from the
    password manager, then make it the instance's own (uid 1000, mode 0600):
@@ -452,7 +493,20 @@ never in the repository, an issue or a pull request.
    first.
 6. **Read the first real mail.** Ask for a recovery code to an address of your own, and read the mail
    as it arrived: the code is there as typed text, nothing in the body is a link, the headers say SPF,
-   DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Record `PASS` or `FAIL` for each.
+   DKIM and DMARC passed, and `oyl_mail_sent_total` rose by one. Then open its raw source (the mail
+   client's "show original" or "view source") and check that **the provider changed nothing**
+   ([#3735](https://github.com/openzigs/onyourleft/issues/3735)):
+   - it is one `text/plain` part, as the instance sends it, with no `text/html` part the provider
+     added;
+   - the subject and the text read as `apps/instance/src/auth/recovery-mail.ts` writes them, word for
+     word, and the code in it is whole, unwrapped and unchanged. A confirmation mail proves the last
+     at no cost: confirm a recovery address of your own in the app, type the mailed code in, and see
+     the address confirmed;
+   - nothing in the source is a rewritten link or a tracking picture: no `http`, no `href`, no `<img`,
+     and no name of the provider's own link domain.
+
+   Record `PASS` or `FAIL` for each. A `FAIL` on the last means tracking is on whatever step 3 read:
+   turn it off and send again before any rider's mail.
 7. **Usernames, before the first rider is invited.** Once a real mail has come through, set
    `OYL_INSTANCE_USERNAMES=required` in `.env` and apply it as step 5 does: the hosted sign-up asks
    every new rider for a username, an address, 18+ and the health-data consent, and this box registers
@@ -471,9 +525,12 @@ never in the repository, an issue or a pull request.
    App Link that is not true (ADR 0105 D-2.3's condition). `compose.yaml` does not pass the setting to
    the instance, and `check.sh --inside` fails if any instance container has it on, a one-off
    `docker compose run instance` among them.
-9. **The processing agreement.** Accept the provider's data processing agreement, and record the fact
-   and the date for the privacy policy ([#3515](https://github.com/openzigs/onyourleft/issues/3515)),
-   never its text.
+9. **The processing agreement and the trust path.** Accept the provider's data processing agreement,
+   and record for the privacy policy ([#3515](https://github.com/openzigs/onyourleft/issues/3515)),
+   each with its date and never the agreement's text: that the agreement was accepted; that the
+   provider keeps sent mail, body included, and for how long (Resend: 30 days), which puts its account
+   in the sign-in trust path; and that the account signs in with a passkey or hardware key and has no
+   SMS fallback (step 1). Facts and dates only: no account, address or key ID.
 
 ⚠️ **Never route the instance's mail through your DNS provider's or your edge's own mail service**
 (Cloudflare Email Routing among them), even where its DNS records are DNS only. A company that both
@@ -481,6 +538,50 @@ carries the mail and answers for the instance's name can read the code and put i
 rider and the box. The DMARC aggregate reports (`rua`) carry no mail and no code, only counts and the
 addresses of the servers that sent as your names, so that reason does not reach them: send them to
 any mailbox you read.
+
+**The daily send budget** ([#3735](https://github.com/openzigs/onyourleft/issues/3735)).
+`OYL_INSTANCE_MAIL_DAILY_BUDGET` (80 unless set) is how many mails the instance sends in a UTC day,
+every kind counted, kept in the database so a restart does not reset it. Its shares keep a part of it
+for recovery codes and a part for notices
+([Operating, "Email recovery"](../operating-an-instance.md#email-recovery)). It sits **under the
+provider's daily cap**, never at it (80 under Resend's 100, and 80 a day for a month is under its
+3,000), because only the instance's own budget knows those shares. Over the instance's budget a send
+is refused before any connection: confirmations stop first, a recovery code still goes, and a notice
+the budget refuses is kept owed and sent later. Over the provider's cap the provider refuses every
+mail alike, a rider's recovery code among them, and the instance logs it as `failed` and keeps
+nothing owed. The gap also covers what the instance cannot see: the provider's day may not be a UTC
+day, and a test you send from the provider's console, or any other mail through the same account,
+counts there and not here. Changing the budget is the owner's decision; never
+raise it to the provider's cap to clear an alert.
+
+**What a refusal alert means.** The rule `oyl-mail-budget-refused` (section 7.2) fires when
+`oyl_mail_budget_refused_total` rose in the last 15 minutes: the day's count reached a share and a
+mail was refused without being sent. Confirmations stop first (52 of 80), so the first refusal of a
+day is nearly always a confirmation. The rider who asked for it was answered `rate_limited`; a refused
+recovery code is answered as an unknown address is, so its rider sees nothing but a mail that never
+comes. Then:
+
+1. Over the tailnet, read the instance's `mail` log lines for the day (they hold no address and no
+   code): how many `sent`, and which `refused` codes. `budget` alone, spread across the day, is real
+   use. `athlete-cap` beside it, or `oyl_mail_recovery_capped_total` rising, is somebody asking for
+   recovery mail to other riders' addresses or usernames to spend the recovery codes' share.
+2. Either way it stops at 00:00 UTC on its own, and the shares mean recovery codes and notices are
+   the last to be refused. Notices refused now go out within the first hour of the next UTC day.
+3. If it is use, tell the owner: a higher budget is their call, and only while it stays under the
+   provider's cap. If it is abuse, record it for #3514, and tell any rider who is locked out today to
+   use their recovery codes on paper.
+4. The rule also fires on no data, when the metric stops arriving: read that as the instance or Alloy
+   being down (the other alerts say which), not as a spent budget.
+
+**Before the beta grows past its first invites**, [#3514](https://github.com/openzigs/onyourleft/issues/3514)'s
+per-address and per-account limits that survive a restart must land. The budget is one count for the
+whole instance. What stands between a stranger and it today is the per-client-address hourly limit,
+which is kept in memory and resets with every restart, and the per-account caps: three new addresses
+a day, and three recovery codes a day once the day's count is past half the recovery share (36 of 80).
+The recovery route needs no sign-in, so a stranger who knows riders' addresses or usernames can spend
+36 recovery codes three per rider: with fewer than about a dozen riders that never reaches the
+recovery share's 72, and past a dozen it does, every day, and then no rider can be mailed a code. The
+invite-only first beta stays under that line; growing past it waits for #3514.
 
 ### 5.6 The hosted AI allowance
 

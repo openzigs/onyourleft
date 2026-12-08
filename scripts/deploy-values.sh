@@ -68,10 +68,27 @@ DEPLOY_VALUE_TOP_DIRS=(apps/instance)
 DEPLOY_VALUE_FILES=(docs/operating-an-instance.md)
 HOSTNAME_TREES=(apps packages scripts)
 
+# ⚠️ THE ONE EXCEPTION (#3965, owner ruling 2026-12-08). The hosted instance's
+# card is compiled into every app build from this one reviewed file (#3510, ADR
+# 0105 D-2.5), and the real card, `oyl-instance:https://<host>#<fingerprint>`,
+# names the project's hostname, which ADR 0105 already puts in every signed
+# binary. So this file is read for EVERY kind, like DEPLOY_VALUE_FILES, and the
+# hostname is admitted on exactly one line of it: the file's one card line
+# (every line but blank ones and `#` comments, as the build reads it), and only
+# when that line is a well-formed card whose host is the hostname
+# (deploy_value_card_line). The hostname anywhere else in the file -- a comment,
+# a second line, a malformed card -- and in every other file is still refused.
+#
+# It is not asserted present, unlike DEPLOY_VALUE_FILES: an exception that is
+# not there admits nothing, and a renamed card file is under HOSTNAME_TREES, so
+# the hostname in it is refused there.
+DEPLOY_VALUE_CARD_FILE='apps/web/hosted-instance.card'
+
 # deploy_value_read_whole <relative path>: true when the path is read for every
 # kind.
 deploy_value_read_whole() {
   local tree
+  [ "$1" = "${DEPLOY_VALUE_CARD_FILE}" ] && return 0
   for tree in "${DEPLOY_VALUE_TREES[@]}"; do
     case "$1" in "${tree}"/*) return 0 ;; esac
   done
@@ -366,5 +383,44 @@ deploy_value_findings() {
   for kind in "$@"; do
     "_dv_${kind}" "${file}" || status=2
   done
+  return "${status}"
+}
+
+# deploy_value_card_line <file>: print the number of the line on which the
+# hostname is admitted in DEPLOY_VALUE_CARD_FILE (#3965), or nothing. A line is
+# admitted only when the file is plain text, holds exactly one line that is not
+# blank or a `#` comment, and that line is, whole, `oyl-instance:https://`, one
+# lower-case label under the project's domain, `#`, and a fingerprint: 52
+# characters of unpadded base32 whose last is A or Q (its padding bits zero),
+# with `-hybrid` optionally after it (the grammar of
+# apps/web/tools/hosted-card/hosted-card.ts). Nothing else is allowed on the
+# line: no space, no carriage return, no port, no path.
+deploy_value_card_line() {
+  local lines
+  deploy_value_nontext "$1" && return 0
+  lines="$(grep -anvE '^[[:space:]]*(#|$)' "$1" 2> /dev/null)" || return 0
+  case "${lines}" in *$'\n'*) return 0 ;; esac
+  grep -qaE "^[0-9]+:oyl-instance:https://[a-z0-9-]+\\.${DEPLOY_VALUE_PROJECT_DOMAIN}#[A-Z2-7]{51}[AQ](-hybrid)?\$" \
+    <<< "${lines}" || return 0
+  printf '%s' "${lines%%:*}"
+}
+
+# deploy_value_path_findings <relative path> <file> [kind...]: what
+# deploy_value_findings prints for the file, less the one hostname finding the
+# card exception admits when the path is DEPLOY_VALUE_CARD_FILE (#3965). The
+# file is read from <file>, which may be a copy (a staged blob); the exception
+# follows <relative path>. Status as deploy_value_findings.
+deploy_value_path_findings() {
+  local relative="$1" file="$2" out status=0 admitted="" line kind
+  shift 2
+  out="$(deploy_value_findings "${file}" "$@")" || status=$?
+  if [ "${relative}" = "${DEPLOY_VALUE_CARD_FILE}" ]; then
+    admitted="$(deploy_value_card_line "${file}")"
+  fi
+  while IFS=$'\t' read -r line kind; do
+    [ -n "${line}" ] || continue
+    [ "${kind}" = hostname ] && [ "${line}" = "${admitted}" ] && continue
+    printf '%s\t%s\n' "${line}" "${kind}"
+  done <<< "${out}"
   return "${status}"
 }

@@ -855,7 +855,10 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   `docs/self-hosting/`, this guide, `docs/agents/`, `.github/` and the files directly inside
   `apps/instance/` are host-neutral: rule `REL004` fails on a public IP address, a healthchecks
   ping URL, an ntfy.sh topic, a `*.ts.net` or `*.grafana.net` name, a Backblaze or Resend key, or
-  the project's real hostname there, and on that hostname anywhere in source and tests. A file
+  the project's real hostname there, and on that hostname anywhere in source and tests. The one
+  exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
+  the hostname is admitted there on the file's one card line, when that line is a well-formed card,
+  and nowhere else in it (#3965). A file
   there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
   byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
@@ -1101,7 +1104,9 @@ each one takes. Anything wrong refuses to start, naming the variable and never i
   your provider's daily limit). Every mail counts, confirmations and recovery codes alike, per UTC
   day, in the database, so a restart does not reset it. Over it, a send is refused before any
   connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
-  does. A send that fails still counts: the provider may have counted it.
+  does. A send that fails still counts: the provider may have counted it. Why the budget sits under
+  the provider's cap, what its refusal alert means and what to do about it are in
+  [vps.md 5.5](self-hosting/vps.md#55-email-recovery-optional) (#3735).
 - **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
   goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
   a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52

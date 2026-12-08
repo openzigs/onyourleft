@@ -254,7 +254,9 @@ or a package changes, so measure again before you rely on it.
 pull request or your private notes; never the raw output.
 
 - [ ] `check.sh --outside <host>`: every line `PASS`, from a network with IPv6, including
-      `security.txt is valid and more than 30 days from expiry`.
+      `security.txt is valid and more than 30 days from expiry`, and with `OYL_VPS_MAIL_DOMAIN` and
+      `OYL_VPS_NO_MAIL_NAMES` set ([vps.md 4.1](vps.md#41-from-outside-the-box)), the mail lines among
+      them.
 - [ ] `check.sh --inside`: every line `PASS`.
 - [ ] `smoke.sh` on the box with the real stack down: every line `PASS`, the Caddy error-log test
       among them ([vps.md 5.4](vps.md#54-prove-it-smokesh)).
@@ -269,7 +271,7 @@ pull request or your private notes; never the raw output.
       budget refusal seen to alert.
 - [ ] With email recovery on, [vps.md 5.5](vps.md#55-email-recovery-optional) done: tracking off and
       read back, and the first real mail read (the code as typed text, no link, SPF, DKIM and DMARC
-      passing).
+      passing, and in its raw source the text and code unchanged and no rewritten link).
 - [ ] `OYL_INSTANCE_USERNAMES=required` applied ([vps.md 5.5](vps.md#55-email-recovery-optional),
       step 7), so the first rider invited gives the health-data consent and its date.
 - [ ] Every MCP connection and API token an agent used during setup revoked, in each provider's console

@@ -1327,6 +1327,10 @@ notice_hooks_path
 #   * the project's real hostname alone over HOSTNAME_TREES, source and tests,
 #     which stay host-neutral for self-hosters. ADRs and issues may name it,
 #     and docs/ outside the paths above is not read.
+#   * one exception (#3965): DEPLOY_VALUE_CARD_FILE, the hosted instance's card
+#     compiled into the app, is read for every kind, and the hostname is
+#     admitted on its one card line alone, when that line is a well-formed card
+#     (deploy_value_card_line in scripts/deploy-values.sh).
 #
 # The patterns, the placeholders that pass and the addresses that are allowed
 # are in scripts/deploy-values.sh, which scripts/check-pr-text.sh reads too, so
@@ -1367,11 +1371,15 @@ _rel004_every_kind() {
   if deploy_value_nontext "${file}"; then
     report REL004 "${relative}: not plain text (it holds a NUL byte, as UTF-16 does), so no deployment value in it can be checked; save it as UTF-8 text (#3737)"
   fi
-  if ! out="$(deploy_value_findings "${file}")"; then
+  if ! out="$(deploy_value_path_findings "${relative}" "${file}")"; then
     report REL004 "${relative}: the deployment-value patterns failed on this file, so it was not checked (#3726)"
   fi
   while IFS=$'\t' read -r line kind; do
     [ -n "${line}" ] || continue
+    if [ "${relative}" = "${DEPLOY_VALUE_CARD_FILE}" ] && [ "${kind}" = hostname ]; then
+      report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); this file admits it only as its one card line, a well-formed oyl-instance:https://<host>#<52 base32> card with nothing else on the line, and nowhere else in it (#3965)"
+      continue
+    fi
     report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); the hosted deploy, its guides, the agent docs and the workflows are host-neutral, so write a placeholder (<...>, \${...} or your-...) in its place, and treat a real value that reached a pushed commit as leaked (#3726)"
   done < <(printf '%s\n' "${out}" | LC_ALL=C sort -n -k1,1)
 }
@@ -1393,7 +1401,7 @@ _rel004_every_kind_paths() {
     [ -d "${ROOT}/${tree}" ] || continue
     find "${ROOT}/${tree}" -mindepth 1 -maxdepth 1 -type f -print
   done
-  for tree in "${DEPLOY_VALUE_FILES[@]}"; do
+  for tree in "${DEPLOY_VALUE_FILES[@]}" "${DEPLOY_VALUE_CARD_FILE}"; do
     if [ -f "${ROOT}/${tree}" ]; then printf '%s\n' "${ROOT}/${tree}"; fi
   done
 }
