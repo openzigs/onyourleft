@@ -162,7 +162,8 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
   published rather than when the tree does, so it runs on image-changing pull requests, on `main`
   and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
-  verified by `verify-dhi-image.sh --vex-dir`.
+  verified by `verify-dhi-image.sh --vex-dir`; since #3934 also the project's own,
+  `apps/instance/deploy/instance.vex.json` (`--project-vex`, held to `CVE003`).
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the

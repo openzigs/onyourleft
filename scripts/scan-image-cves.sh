@@ -10,6 +10,17 @@
 # for that (scripts/verify-dhi-image.sh --vex-dir keeps it); pass it with
 # --vex.
 #
+# --project-vex is the project's own VEX document (#3934),
+# apps/instance/deploy/instance.vex.json: a not_affected statement this
+# project wrote, for a CVE in the base that cannot reach this service.
+# CVE003 reads it first, and Trivy is then given jq's own re-serialisation of
+# what CVE003 read, never the original bytes: every
+# statement must be `not_affected` with an OpenVEX justification and a
+# written impact statement, and name its products as package URLs WITH A
+# VERSION and nothing else. So a statement can never clear a package by name
+# alone: a base image that carries any other version of it is scanned, and
+# judged, again.
+#
 # It prints one summary line, COUNTS ONLY -- `<image>: N critical, M high
 # with a fix` -- because it runs in a public CI log and on a pull request, and
 # the CVE list is a map of what to attack (SECURITY.md). Trivy's JSON report
@@ -20,28 +31,86 @@
 # Rules:
 #   CVE001  the scan did not run (no Trivy, no image, no database)
 #   CVE002  the image holds a critical or high CVE with a fix
+#   CVE003  a --project-vex document is missing or states more than a
+#           justified not_affected for a versioned package URL
 #
 # Its own suite, with a fake `trivy` on PATH:
 #   bash scripts/scan-image-cves.test.sh
 #
-# Run: bash scripts/scan-image-cves.sh [--vex FILE]... [--report FILE] <image>
+# Run: bash scripts/scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... [--report FILE] <image>
 
 set -uo pipefail
 
+work="$(mktemp -d)" || exit 1
+trap 'rm -rf "${work}"' EXIT
+
 vex=()
+project_vex=()
 report=''
 while [ "$#" -gt 1 ]; do
   case "$1" in
     --vex) vex+=(--vex "$2"); shift 2 ;;
+    # Trivy reads the copy CVE003 writes below, in the place the original was given.
+    --project-vex)
+      project_vex+=("$2")
+      vex+=(--vex "${work}/project-${#project_vex[@]}.vex.json")
+      shift 2
+      ;;
     --report) report="$2"; shift 2 ;;
     *) break ;;
   esac
 done
-[ "$#" -eq 1 ] || { printf 'usage: scan-image-cves.sh [--vex FILE]... [--report FILE] <image>\n' >&2; exit 2; }
+[ "$#" -eq 1 ] || { printf 'usage: scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... [--report FILE] <image>\n' >&2; exit 2; }
 image="$1"
 
-work="$(mktemp -d)" || exit 1
-trap 'rm -rf "${work}"' EXIT
+# CVE003: what a project-written statement may say. The justifications are
+# OpenVEX v0.2.0's five; `fixed` is refused because Trivy honours it too.
+#
+# Every object's keys are allowlisted EXACTLY, at every level. jq reads a key
+# case-sensitively, but Trivy's JSON decoder matches one case-insensitively
+# and the later key wins, so a document whose `statements`, `products`,
+# `status` or `vulnerability.name` read well to jq could hand Trivy a later
+# `Statements`, `Products`, `Status` or `Name` -- or a `vulnerability.aliases`
+# -- that clears a package by name alone. A key that is not one of these,
+# letter for letter, refuses the document, so a case variant does too.
+#
+# And Trivy never reads the original bytes. jq judges the LAST of several JSON
+# values in a file while Trivy reads the FIRST, and of two identical keys jq
+# keeps the last while Trivy's decoder merges both, so fields the second copy
+# omits survive from the first (an `identifiers` beside `products`, an
+# `aliases` beside `vulnerability`). So the file must hold exactly one value,
+# judged as jq parsed it, and Trivy is given jq's re-serialisation of that one
+# value: one value, each key once, exactly what the rule passed.
+PROJECT_VEX_RULE='
+  (type == "object")
+  and (keys - ["@context", "@id", "author", "role", "timestamp", "last_updated",
+    "version", "tooling", "statements"] == [])
+  and (.statements | type == "array" and length > 0)
+  and all(.statements[];
+    type == "object"
+    and (keys - ["vulnerability", "products", "status", "justification",
+      "impact_statement", "timestamp"] == [])
+    and (.vulnerability | type == "object" and keys == ["name"])
+    and (.vulnerability.name | type == "string" and length > 0)
+    and .status == "not_affected"
+    and (.justification | IN("component_not_present", "vulnerable_code_not_present",
+      "vulnerable_code_not_in_execute_path", "vulnerable_code_cannot_be_controlled_by_adversary",
+      "inline_mitigations_already_exist"))
+    and (.impact_statement | type == "string" and test("[^[:space:]]"))
+    and (.products | type == "array" and length > 0)
+    and all(.products[];
+      type == "object" and keys == ["@id"]
+      and (.["@id"] | type == "string" and test("^pkg:[a-z]+/[^@?#]+@[^@?#/]+([?#].*)?$"))))'
+n=0
+for document in ${project_vex[@]+"${project_vex[@]}"}; do
+  n=$((n + 1))
+  if ! jq -e -s "length == 1 and (.[0] | ${PROJECT_VEX_RULE})" "${document}" > /dev/null 2>&1 ||
+    ! jq -c -s '.[0]' "${document}" > "${work}/project-${n}.vex.json" 2> /dev/null; then
+    printf 'scan-image-cves: CVE003 %s is not a project VEX document this scan accepts: every statement must be not_affected, with a justification and an impact statement, for package URLs with a version only.\n' "${document}" >&2
+    exit 1
+  fi
+done
+
 report="${report:-${work}/report.json}"
 
 if ! trivy image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
