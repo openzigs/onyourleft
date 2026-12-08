@@ -36,6 +36,19 @@
 # adds none of them, so a skipped test shard fails there. The list is
 # space-separated, and a leading or doubled space is no entry.
 #
+# And ONE cancel is a pass, since #3924: a shard named in NEVER_ACQUIRED may
+# end as `cancelled`, and passes then. The `rules` job sets it from
+# scripts/never-acquired.sh, which names `ios` only on a MERGE-QUEUE run, only
+# when `ios` ended as `cancelled`, and only when GitHub's own record of the job
+# says no runner ever took it: runner id 0 and no step. That is the
+# `macos-latest` pool giving up after about fifteen minutes ("The job was not
+# acquired by Runner of type hosted even after multiple attempts"), which ran
+# no line of the app and so cannot be a failure of it; the pull request's own
+# run, which the queue requires to be green, built it. It allows `cancelled`
+# and nothing else: a named shard that failed, or was skipped without
+# SKIP_ALLOWED, still fails here, and a shard a runner took and then cancelled
+# at its stop is never named. Unset or empty, a cancel fails as before.
+#
 # ⚠️ No shard at all fails as well (SHARD002). An aggregating job whose `needs:`
 # was emptied would otherwise succeed over nothing, which is the vacuous pass.
 #
@@ -49,7 +62,7 @@
 #   SHARD001  a shard's result is not `success`
 #   SHARD002  no shard result could be read, or part of NEEDS could not be read
 #
-# Usage: NEEDS='<toJSON(needs)>' [SKIP_ALLOWED='<shard> ...'] scripts/check-shard-results.sh
+# Usage: NEEDS='<toJSON(needs)>' [SKIP_ALLOWED='<shard> ...'] [NEVER_ACQUIRED='<shard> ...'] scripts/check-shard-results.sh
 # Exit:  0 when every shard succeeded and there is at least one; 1 otherwise.
 
 set -uo pipefail
@@ -69,6 +82,16 @@ may_skip() {
   local allowed
   for allowed in "${skip_allowed[@]+"${skip_allowed[@]}"}"; do
     [ "${allowed}" = "$1" ] && return 0
+  done
+  return 1
+}
+
+# The shards no runner ever took, whose `cancelled` is a pass (#3924).
+read -r -a never_acquired <<< "${NEVER_ACQUIRED:-}"
+never_ran() {
+  local named
+  for named in "${never_acquired[@]+"${never_acquired[@]}"}"; do
+    [ "${named}" = "$1" ] && return 0
   done
   return 1
 }
@@ -97,6 +120,10 @@ while IFS= read -r entry; do
     printf '%s: skipped, as allowed: the change cannot affect what it checks (SKIP_ALLOWED, #3615)\n' "${shard}"
     continue
   fi
+  if [ "${result}" = 'cancelled' ] && never_ran "${shard}"; then
+    printf '%s: cancelled before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)\n' "${shard}"
+    continue
+  fi
   printf '%s: %s\n' "${shard}" "${result:-(empty)}"
   if [ "${result}" != 'success' ]; then
     report SHARD001 "the shard '${shard}' ended as '${result:-(empty)}', not 'success'"
@@ -107,4 +134,4 @@ if [ "${findings}" -ne 0 ]; then
   printf '\nRepository rules: FAILED. Open the shard named above for what went red.\n' >&2
   exit 1
 fi
-printf '\nRepository rules: every one of %s shards succeeded or was skipped as allowed.\n' "${entry_count}"
+printf '\nRepository rules: every one of %s shards succeeded, or was skipped or never acquired as allowed.\n' "${entry_count}"

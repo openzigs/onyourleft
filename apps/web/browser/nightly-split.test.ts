@@ -1127,6 +1127,12 @@ describe('the required check is one job over every shard — #1285', () => {
    */
   const SKIP_ALLOWED =
     "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
+  /**
+   * #3924: the lookup that names `ios` when GitHub cancelled it with no runner
+   * on a merge-queue run, and the allowance the verdict reads it through.
+   */
+  const NEVER_ACQUIRED_LOOKUP = "bash scripts/never-acquired.sh ios 'iOS simulator build'";
+  const NEVER_ACQUIRED = '${{ steps.acquired.outputs.shards }}';
   const working = new Map([...shards].filter(([id]) => id !== FILTER));
   /**
    * #3874: the shards that run bash and nothing else, so install nothing:
@@ -1212,8 +1218,12 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(jobField(aggregate, 'if')).toBe('always()');
     // The verdict is the checker over ALL of `needs`, so a shard added to
     // `needs:` is judged without a second edit; its suite holds that failure,
-    // cancelled and skipped each fail, and so does no shard at all.
-    expect(commandsOf(aggregate)).toEqual(['bash scripts/check-shard-results.sh']);
+    // cancelled and skipped each fail, and so does no shard at all. Before it,
+    // since #3924, the one lookup that may name a cancel it then passes.
+    expect(commandsOf(aggregate)).toEqual([
+      NEVER_ACQUIRED_LOOKUP,
+      'bash scripts/check-shard-results.sh',
+    ]);
     expect(aggregate).toMatch(/^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
     expect([...shards.values()].flatMap(commandsOf)).toContain(
       'bash scripts/check-shard-results.test.sh',
@@ -1287,6 +1297,44 @@ describe('the required check is one job over every shard — #1285', () => {
     // passes a skip and still fails a failure or a cancel.
     expect(aggregate).toContain(`          SKIP_ALLOWED: ${SKIP_ALLOWED}\n`);
     expect(uncommented(workflow).match(/SKIP_ALLOWED/g)).toHaveLength(1);
+  });
+
+  it('passes a cancelled iOS build only when no runner took it, in the queue — #3924', () => {
+    // The lookup is a step of the required job, with no condition of its own
+    // (the test above holds that), before the verdict that reads its output.
+    const steps = stepsOf(aggregate);
+    const lookupAt = steps.findIndex((step) => step.includes(NEVER_ACQUIRED_LOOKUP));
+    const verdictAt = steps.findIndex((step) => step.includes('check-shard-results.sh'));
+    expect(lookupAt).toBeGreaterThan(-1);
+    expect(lookupAt).toBeLessThan(verdictAt);
+    const lookup = steps[lookupAt] ?? '';
+    // Its output is read by the id it is written under.
+    expect(lookup).toMatch(/^ {8}id: acquired$/m);
+    // It is told the event, so a pull request or a push is never looked up,
+    // and the shard's own result, so only a cancel is.
+    expect(lookup).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    expect(lookup).toMatch(/^ {10}RESULT: \$\{\{ needs\.ios\.result \}\}$/m);
+    // The job's own token, not a secret: the file holds one secret reference.
+    expect(lookup).toMatch(/^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m);
+    // The job name it looks up is the `ios` shard's.
+    expect(jobField(jobs.get('ios') ?? '', 'name')).toBe('iOS simulator build');
+    // The verdict reads the allowance from that step and from nowhere else.
+    const verdict = steps[verdictAt] ?? '';
+    expect(verdict).toContain(`          NEVER_ACQUIRED: ${NEVER_ACQUIRED}\n`);
+    expect(uncommented(workflow).match(/NEVER_ACQUIRED/g)).toHaveLength(1);
+    // The lookup lists this run's jobs, so the required job, and only it, may
+    // read Actions; nothing in the file writes.
+    expect(/^ {4}permissions:\n((?: {6}.+\n)+)/m.exec(aggregate)?.[1]).toBe(
+      '      contents: read\n      actions: read\n',
+    );
+    for (const [id, job] of shards) {
+      expect(job, id).not.toMatch(/^ {4}permissions:/m);
+    }
+    expect(uncommented(workflow)).not.toMatch(/^ +[\w-]+: write *$/m);
+    // Its suite runs in a shard.
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/never-acquired.test.sh',
+    );
   });
 
   it('skips the Vitest and browser shards only on a pull request, on the filter’s word — #3767', () => {

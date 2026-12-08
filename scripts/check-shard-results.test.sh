@@ -23,8 +23,9 @@ CHECKER="${SCRIPT_DIR}/check-shard-results.sh"
 pass=0
 fail=0
 
-# Each case sets SKIP_ALLOWED for itself (#3615); none inherits one.
-unset SKIP_ALLOWED
+# Each case sets SKIP_ALLOWED (#3615) and NEVER_ACQUIRED (#3924) for itself;
+# none inherits one.
+unset SKIP_ALLOWED NEVER_ACQUIRED
 
 # needs_json <shard> <result> [<shard> <result> ...] -- as toJSON(needs) prints.
 needs_json() {
@@ -41,7 +42,7 @@ needs_json() {
 # assert_clean <name> <NEEDS>
 assert_clean() {
   local name="$1" out status
-  out="$(NEEDS="$2" SKIP_ALLOWED="${SKIP_ALLOWED:-}" bash "${CHECKER}" 2>&1)"
+  out="$(NEEDS="$2" SKIP_ALLOWED="${SKIP_ALLOWED:-}" NEVER_ACQUIRED="${NEVER_ACQUIRED:-}" bash "${CHECKER}" 2>&1)"
   status=$?
   if [ "${status}" -eq 0 ]; then
     pass=$((pass + 1))
@@ -55,7 +56,7 @@ assert_clean() {
 # assert_violation <name> <rule> <expected-substring> <NEEDS>
 assert_violation() {
   local name="$1" rule="$2" needle="$3" out status
-  out="$(NEEDS="$4" SKIP_ALLOWED="${SKIP_ALLOWED:-}" bash "${CHECKER}" 2>&1)"
+  out="$(NEEDS="$4" SKIP_ALLOWED="${SKIP_ALLOWED:-}" NEVER_ACQUIRED="${NEVER_ACQUIRED:-}" bash "${CHECKER}" 2>&1)"
   status=$?
   if [ "${status}" -eq 1 ] \
      && grep -qF -- "${needle}" <<< "$(grep "^${rule}: " <<< "${out}")"; then
@@ -233,6 +234,49 @@ SKIP_ALLOWED=' ' assert_violation 'with both halves empty, a skipped web shard f
 
 SKIP_ALLOWED=" ${WEB_SHARDS}" assert_clean 'a filter with two outputs is read as one result (#3767)' \
   '{"changes":{"result":"success","outputs":{"ios":"true","web":"false"}},"checks":{"result":"success","outputs":{}},"tests-1":{"result":"skipped","outputs":{}}}'
+
+# --- #3924: the shard no runner ever took --------------------------------------
+#
+# The `rules` job sets NEVER_ACQUIRED=ios only on a merge-queue run whose `ios`
+# GitHub cancelled with no runner and no step (scripts/never-acquired.sh). It
+# passes that CANCEL and nothing else: the cases it must still fail on are the
+# `ios` that ran and went red, a skip the filter did not allow, and every other
+# shard's cancel.
+
+NEVER_ACQUIRED=ios assert_clean 'a shard no runner took, cancelled, passes (#3924)' \
+  "$(needs_json changes success checks success ios cancelled)"
+
+out="$(NEEDS="$(needs_json checks success ios cancelled)" NEVER_ACQUIRED=ios bash "${CHECKER}" 2>&1)"
+if grep -qxF 'ios: cancelled before any runner took it, as allowed: none of it ran (NEVER_ACQUIRED, #3924)' <<< "${out}"; then
+  pass=$((pass + 1)); printf 'ok   %s\n' 'the log names the shard that never ran (#3924)'
+else
+  fail=$((fail + 1)); printf 'FAIL %s\n%s\n' 'the log names the shard that never ran (#3924)' "${out}"
+fi
+
+NEVER_ACQUIRED=ios assert_violation 'a named shard that ran and FAILED still fails (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'failure'" \
+  "$(needs_json changes success checks success ios failure)"
+
+NEVER_ACQUIRED=ios assert_violation 'a named shard SKIPPED without SKIP_ALLOWED still fails (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'skipped'" \
+  "$(needs_json changes success checks success ios skipped)"
+
+NEVER_ACQUIRED=ios assert_violation 'the allowance is for that shard alone: another cancelled fails (#3924)' SHARD001 \
+  "the shard 'browser-2' ended as 'cancelled'" \
+  "$(needs_json changes success browser-2 cancelled ios cancelled)"
+
+NEVER_ACQUIRED=ios assert_violation 'an allowance matches the whole id, not part of it (#3924)' SHARD001 \
+  "the shard 'ios-2' ended as 'cancelled'" \
+  "$(needs_json checks success ios-2 cancelled)"
+
+# The workflow renders an empty step output when nothing was named.
+NEVER_ACQUIRED='' assert_violation 'with nothing named, a cancelled ios fails as any shard does (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'cancelled'" \
+  "$(needs_json changes success checks success ios cancelled)"
+
+SKIP_ALLOWED=ios NEVER_ACQUIRED=ios assert_violation 'both allowances still fail a failed ios (#3924)' SHARD001 \
+  "the shard 'ios' ended as 'failure'" \
+  "$(needs_json changes success checks success ios failure)"
 
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
