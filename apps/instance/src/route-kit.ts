@@ -341,6 +341,16 @@ export interface Route {
    * past the choke point, for a session that ends on its own (#926's review).
    */
   readonly admitsSuspended?: true;
+  /**
+   * The route puts a rider's data on the instance, or says what may be done
+   * with it there (#3910, ADR 0105 D-7): a sync WRITE. On an instance whose sign-up
+   * requires usernames — the hosted one — the handler answers such a route
+   * `account_unconfirmed` until the caller's account has a confirmed recovery
+   * address and a consent to health data (`identity.ts` §`syncWritesHeld`).
+   * Reads, the export and every deletion do not declare it, so a held rider
+   * can still see, take out and delete what is there. Moderators are never held.
+   */
+  readonly keepsRiderData?: true;
   /** The route needs a signed-in device: `Authorization: Bearer <session token>`. */
   readonly auth?: 'session';
   /**

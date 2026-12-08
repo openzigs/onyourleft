@@ -712,6 +712,16 @@ export interface Identity {
   account(caller: Caller): Promise<Outcome<Account>>;
   /** Record the caller's confirmation that they are 18 or over (#775). */
   confirmAdult(caller: Caller, confirmed: unknown): Promise<Outcome<Account>>;
+  /**
+   * Whether the caller's sync writes are held (#3910, ADR 0105 D-7): only
+   * where the sign-up requires usernames (`required`, the hosted instance),
+   * and there until the account has a CONFIRMED recovery address — one
+   * still in its week's hold counts — and a consent to health data. A
+   * moderator's account is never held: a moderator's key registers without
+   * either. Every other mode holds nobody, so a self-hosted instance does
+   * not start refusing its riders' sync (ADR 0036 D-3 (a)).
+   */
+  syncWritesHeld(caller: Caller): Promise<boolean>;
   /** A moderator mints a single-use invitation, logged (#775). */
   mintInvite(
     caller: Caller,
@@ -1814,6 +1824,16 @@ export function createIdentity(options: IdentityOptions): Identity {
     async account(caller) {
       const held = await account(caller.athleteId);
       return held === undefined ? refuse('not_found') : { ok: true, value: held };
+    },
+
+    async syncWritesHeld(caller) {
+      if (usernames !== 'required') return false;
+      if ((await moderation.roleOf(caller.athleteId)) !== undefined) return false;
+      const details = await store.accountDetails(caller.athleteId);
+      if (details.healthDataConsentedAt === null) return true;
+      // A row here is an address `/confirm` bound: one given and not yet
+      // confirmed is a waiting confirmation, not a recovery address.
+      return (await store.listRecoveryEmails(caller.athleteId)).length === 0;
     },
 
     async confirmAdult(caller, confirmed) {

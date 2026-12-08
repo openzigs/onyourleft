@@ -136,36 +136,80 @@ describe('the restore drill’s client — #3731', () => {
       await drill(w, ['keygen', key]);
 
       const args = ['enroll', ...against(w, key), '--email', 'operator@example.org'];
+      // #3910: signed up, and the ride held until the address is confirmed.
       expect(await drill(w, args)).toEqual({
-        code: 0,
+        code: 1,
         lines: [
           'PASS enroll -- signed in as the drill athlete (registered now)',
-          'PASS enroll -- one synthetic ride synced',
+          'FAIL enroll -- the instance keeps nothing this athlete syncs until its address is confirmed: run confirm with the mailed code on standard input, then enroll again',
         ],
       });
       const athlete = await athleteOf(w, key);
       expect(athlete?.username).toMatch(/^drill-[0-9a-f]{10}$/);
       expect(athlete?.adultConfirmedAt).toEqual(expect.any(Number));
       expect(athlete?.healthDataConsentedAt).toEqual(expect.any(Number));
-      // The address is given, never confirmed by the drill: it recovers nothing.
       expect(w.confirmations.map((mail) => mail.address)).toEqual(['operator@example.org']);
 
-      // A second drill athlete gets a name of its own, not the first's.
+      await w.identity.mailSettled();
+      const mailed = w.confirmations.at(-1)?.token ?? '';
+      const confirmed = await drill(w, ['confirm', ...against(w, key)], `${mailed}\n`);
+      expect(confirmed).toEqual({
+        code: 0,
+        lines: ['PASS confirm -- the drill athlete’s address is confirmed'],
+      });
+      // The code is never printed.
+      expect(confirmed.lines.join('\n')).not.toContain(mailed);
+
+      // Enrolled again, it signs in as the athlete it already is, and syncs.
+      expect(await drill(w, args)).toEqual({
+        code: 0,
+        lines: [
+          'PASS enroll -- signed in as the drill athlete (already registered)',
+          'PASS enroll -- one synthetic ride synced',
+        ],
+      });
+      expect((await drill(w, ['read-back', ...against(w, key)])).code).toBe(0);
+
+      // A second drill athlete gets a name of its own, not the first's, and
+      // an address of its own: one address is one account's.
       const second = join(dir, 'drill-second-athlete.pem');
       await drill(w, ['keygen', second]);
-      expect(
-        (await drill(w, ['enroll', ...against(w, second), '--email', 'operator@example.org'])).code,
-      ).toBe(0);
+      await drill(w, ['enroll', ...against(w, second), '--email', 'operator+2@example.org']);
       const other = await athleteOf(w, second);
       expect(other?.username).toMatch(/^drill-[0-9a-f]{10}$/);
       expect(other?.username).not.toBe(athlete?.username);
+    });
 
-      // Enrolled again, it signs in as the athlete it already is.
-      const again = await drill(w, args);
-      expect(again.lines[0]).toBe(
-        'PASS enroll -- signed in as the drill athlete (already registered)',
-      );
-      expect((await drill(w, ['read-back', ...against(w, key)])).code).toBe(0);
+    it('confirms nothing without a code, or with a code the instance did not mail, and names neither', async () => {
+      const { world: w, directory: dir } = await hosted();
+      const key = join(dir, 'drill-athlete.pem');
+      await drill(w, ['keygen', key]);
+      await drill(w, ['enroll', ...against(w, key), '--email', 'operator@example.org']);
+
+      expect(await drill(w, ['confirm', ...against(w, key)])).toEqual({
+        code: 1,
+        lines: ['FAIL confirm -- give the code mailed to the address on standard input'],
+      });
+      expect(await drill(w, ['confirm', ...against(w, key)], 'abcd-efgh-jkmn')).toEqual({
+        code: 1,
+        lines: ['FAIL confirm -- the address was not confirmed: 401 code_unknown'],
+      });
+      // Still held: nothing synced.
+      expect(
+        (await drill(w, ['enroll', ...against(w, key), '--email', 'operator@example.org'])).code,
+      ).toBe(1);
+    });
+
+    it('confirms nothing for a key that was never enrolled', async () => {
+      const { world: w, directory: dir } = await setUp();
+      const key = join(dir, 'drill-athlete.pem');
+      await drill(w, ['keygen', key]);
+      expect(await drill(w, ['confirm', ...against(w, key)], 'abcd-efgh-jkmn')).toEqual({
+        code: 1,
+        lines: [
+          'FAIL confirm -- this key was not enrolled on the instance (it signed up afresh): enroll it first',
+        ],
+      });
     });
 
     it('fails with no --email, before it signs anybody up, and says what to give', async () => {
