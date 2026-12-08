@@ -7,9 +7,11 @@
  * instance; `drill.ts` is how it is called.
  *
  *   keygen <file>                                   the athlete's key, owner-only
- *   enroll --url <url> --origin <origin> --key <file>      sign in (an invite
- *       code on standard input, if the instance asks for one) and sync one
- *       synthetic ride, once, on the instance the drill will restore
+ *   enroll --url <url> --origin <origin> --key <file> [--email <address>]
+ *       sign in (an invite code on standard input, if the instance asks for
+ *       one) and sync one synthetic ride, once, on the instance the drill will
+ *       restore. On the hosted sign-up (usernames `required`, #3951) it
+ *       registers as {@link hostedSignUp} says, with the operator's address.
  *   read-back --url <url> --origin <origin> --key <file>   sign in, list every
  *       synced ride, and read each record and file back, checking both
  *   room --url <url> --origin <origin> --key <file> --second-key <file>   (#3862)
@@ -42,7 +44,13 @@
  * count of looks.
  */
 
-import { createPrivateKey, createPublicKey, generateKeyPairSync, sign } from 'node:crypto';
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  randomBytes,
+  sign,
+} from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 
 import {
@@ -359,10 +367,61 @@ function drillRide(startedAt: number): Uint8Array {
   );
 }
 
-async function enroll(instance: Instance, stdin: () => Promise<string>, out: DrillOutput) {
+/** The prefix of the username a drill athlete registers under on the hosted sign-up (#3951). */
+export const DRILL_USERNAME_PREFIX = 'drill-';
+
+/**
+ * What the drill athlete registers with beyond its name (#3951): nothing, unless
+ * the instance's sign-up is the hosted one (`GET /instance` says usernames
+ * are `required`), which refuses a new rider without a username, an address,
+ * the 18+ declaration and the consent to health data. There the athlete is the
+ * operator's own, so the operator answers for it: a synthetic username,
+ * {@link DRILL_USERNAME_PREFIX} and ten random hex characters, so each drill
+ * athlete has its own and none says anything of its key; `email`, the
+ * operator's own address, which the instance mails a confirmation to and the
+ * drill never confirms, so it recovers nothing; and both confirmations, for a
+ * synthetic athlete whose one ride is placed at 0 °N 0 °E. So every athlete on
+ * such an instance has its consent dates, the drill's as much as a rider's,
+ * and a lost drill athlete is replaced without turning `required` off.
+ */
+async function hostedSignUp(
+  instance: Instance,
+  email: string | undefined,
+): Promise<Readonly<Record<string, unknown>>> {
+  let usernames: unknown;
+  try {
+    const answer = await ask(instance, 'enroll', '/instance');
+    usernames =
+      answer.status === 200 ? json<{ usernames?: unknown } | null>(answer)?.usernames : undefined;
+  } catch (error) {
+    if (error instanceof DrillFailure) throw error;
+    throw new DrillFailure('enroll -- the instance could not be reached for its sign-up settings');
+  }
+  if (usernames !== 'required') return {};
+  if (email === undefined) {
+    throw new DrillFailure(
+      'enroll -- this instance asks every new rider for an email address: give one of yours with --email',
+    );
+  }
+  return {
+    username: `${DRILL_USERNAME_PREFIX}${randomBytes(5).toString('hex')}`,
+    recoveryEmail: email,
+    confirmsAdult: true,
+    consentsToHealthData: true,
+  };
+}
+
+async function enroll(
+  instance: Instance,
+  stdin: () => Promise<string>,
+  email: string | undefined,
+  out: DrillOutput,
+) {
+  const hosted = await hostedSignUp(instance, email);
   const inviteCode = (await stdin()).trim();
   const session = await signIn(instance, 'enroll', {
     displayName: DRILL_ATHLETE_NAME,
+    ...hosted,
     ...(inviteCode === '' ? {} : { inviteCode }),
   });
   if (session.pending) {
@@ -737,29 +796,47 @@ async function room(
 
 const USAGE =
   'usage: drill.ts keygen <file>\n' +
-  '       drill.ts enroll --url <url> --origin <origin> --key <file>   (an invite code on stdin, if needed)\n' +
+  '       drill.ts enroll --url <url> --origin <origin> --key <file> [--email <address>]\n' +
+  '           (an invite code on stdin, if needed; --email where usernames are required)\n' +
   '       drill.ts read-back --url <url> --origin <origin> --key <file>\n' +
   '       drill.ts room --url <url> --origin <origin> --key <file> --second-key <file>';
 
-/** `--name value` pairs, each of `names` once and nothing else; `undefined` for anything else. */
-function flags(args: readonly string[], names: readonly string[]): Map<string, string> | undefined {
+interface Flags {
+  /** Each given once. */
+  readonly needed: readonly string[];
+  /** Each given at most once (#3951). */
+  readonly optional?: readonly string[];
+}
+
+/**
+ * `--name value` pairs: each needed flag once, each optional one at most once,
+ * and nothing else; `undefined` for anything else.
+ */
+function flags(
+  args: readonly string[],
+  { needed, optional = [] }: Flags,
+): Map<string, string> | undefined {
   const found = new Map<string, string>();
   for (let index = 0; index < args.length; index += 2) {
     const name = args[index] ?? '';
     const value = args[index + 1];
-    if (!names.includes(name) || value === undefined || found.has(name)) {
+    if (
+      !(needed.includes(name) || optional.includes(name)) ||
+      value === undefined ||
+      found.has(name)
+    ) {
       return undefined;
     }
     found.set(name, value);
   }
-  return found.size === names.length ? found : undefined;
+  return needed.every((name) => found.has(name)) ? found : undefined;
 }
 
 /** Each command that talks to an instance, and its flags. */
-const COMMANDS: Readonly<Record<string, readonly string[]>> = {
-  enroll: ['--url', '--origin', '--key'],
-  'read-back': ['--url', '--origin', '--key'],
-  room: ['--url', '--origin', '--key', '--second-key'],
+const COMMANDS: Readonly<Record<string, Flags>> = {
+  enroll: { needed: ['--url', '--origin', '--key'], optional: ['--email'] },
+  'read-back': { needed: ['--url', '--origin', '--key'] },
+  room: { needed: ['--url', '--origin', '--key', '--second-key'] },
 };
 
 /**
@@ -834,7 +911,7 @@ export async function runDrill(args: readonly string[], options: DrillOptions): 
       now,
       requestWaitMs: options.requestWaitMs ?? REQUEST_WAIT_MS,
     };
-    if (command === 'enroll') await enroll(instance, options.stdin, out);
+    if (command === 'enroll') await enroll(instance, options.stdin, given.get('--email'), out);
     else if (command === 'read-back') await readBack(instance, out);
     else {
       const second = { ...instance, key: await signingKeyFrom(given.get('--second-key') ?? '') };

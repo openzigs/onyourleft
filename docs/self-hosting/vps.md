@@ -462,7 +462,8 @@ never in the repository, an issue or a pull request.
    ([#3942](https://github.com/openzigs/onyourleft/issues/3942)): a rider who registers while it is
    unset gives no health-data consent and has no consent date, and nothing yet holds their sync back
    for one ([#3910](https://github.com/openzigs/onyourleft/issues/3910)). Section 8.5's two drill
-   athletes are not riders and sign up with no username, which `required` refuses: enroll them first.
+   athletes enroll with `required` on, as any rider does, so there is no need to enroll them first
+   ([#3951](https://github.com/openzigs/onyourleft/issues/3951)).
 8. **Mail links stay off until the App Link is verified**
    ([#3909](https://github.com/openzigs/onyourleft/issues/3909), [#3918](https://github.com/openzigs/onyourleft/issues/3918)).
    Leave `OYL_INSTANCE_TLS_ENDS_ON_BOX` unset on this box until #3909 lands. With it on, a mail says
@@ -1134,10 +1135,19 @@ standard input. Each signs in and syncs one synthetic ride, placed at 0 °N 0 °
 
 ```bash
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-athlete.pem < <file holding the first invite code>
+  --key ~/drill-keys/drill-athlete.pem --email <your address> < <file holding the first invite code>
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-second-athlete.pem < <file holding the second invite code>
+  --key ~/drill-keys/drill-second-athlete.pem --email <your address> < <file holding the second invite code>
 ```
+
+With `OYL_INSTANCE_USERNAMES=required` (5.5 step 7) the hosted sign-up asks every new rider for a
+username, an address, 18+ and the health-data consent, and `enroll` gives them for its athlete
+([#3951](https://github.com/openzigs/onyourleft/issues/3951)): a username of its own (`drill-` and ten
+random characters), the address you give with `--email`, and both confirmations, which are yours to
+give for a synthetic athlete of your own. So a drill athlete enrolls on the hosted box with `required`
+on, and a lost one is replaced without turning it off. The instance mails that address a confirmation
+code: do not confirm it, and it recovers nothing. Without `required`, `--email` is not sent and may be
+left out; with it and no `--email`, `enroll` stops before it signs anything up.
 
 `enroll` is the only command you run against the box. `room` refuses any origin but the restored
 instance's own, so it cannot open a room on the live instance (#3885).

@@ -8,8 +8,9 @@
  * athlete with no ride, are each a FAIL. No line it prints holds a value.
  */
 
+import { createPublicKey } from 'node:crypto';
 import { stat } from 'node:fs/promises';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -101,6 +102,97 @@ describe('the restore drill’s client — #3731', () => {
     }
   });
 
+  describe('on the hosted sign-up, usernames required (#3951)', () => {
+    async function hosted() {
+      world = await startIdentityInstance({
+        emailRecovery: true,
+        usernames: 'required',
+        config: { usernames: 'required' },
+      });
+      directory = await mkdtemp(join(tmpdir(), 'oyl-drill-'));
+      return { world, directory };
+    }
+
+    /** The athlete `pem`'s key signs in as, read back from the store: its username and consent dates. */
+    async function athleteOf(w: IdentityInstance, pem: string) {
+      const jwk = createPublicKey(await readFile(pem, 'utf8')).export({ format: 'jwk' });
+      const publicKey = Buffer.from(jwk.x ?? '', 'base64url').toString('hex');
+      return w.freshRead(async (store) => {
+        const key = await store.findDeviceKey(publicKey);
+        if (key === undefined) return undefined;
+        const athlete = await store.getAthlete(key.athleteId);
+        const details = await store.accountDetails(key.athleteId);
+        return {
+          username: details.username,
+          healthDataConsentedAt: details.healthDataConsentedAt,
+          adultConfirmedAt: athlete?.adultConfirmedAt,
+        };
+      });
+    }
+
+    it('enrolls with a synthetic username, the operator’s address and both confirmations, and reads back', async () => {
+      const { world: w, directory: dir } = await hosted();
+      const key = join(dir, 'drill-athlete.pem');
+      await drill(w, ['keygen', key]);
+
+      const args = ['enroll', ...against(w, key), '--email', 'operator@example.org'];
+      expect(await drill(w, args)).toEqual({
+        code: 0,
+        lines: [
+          'PASS enroll -- signed in as the drill athlete (registered now)',
+          'PASS enroll -- one synthetic ride synced',
+        ],
+      });
+      const athlete = await athleteOf(w, key);
+      expect(athlete?.username).toMatch(/^drill-[0-9a-f]{10}$/);
+      expect(athlete?.adultConfirmedAt).toEqual(expect.any(Number));
+      expect(athlete?.healthDataConsentedAt).toEqual(expect.any(Number));
+      // The address is given, never confirmed by the drill: it recovers nothing.
+      expect(w.confirmations.map((mail) => mail.address)).toEqual(['operator@example.org']);
+
+      // A second drill athlete gets a name of its own, not the first's.
+      const second = join(dir, 'drill-second-athlete.pem');
+      await drill(w, ['keygen', second]);
+      expect(
+        (await drill(w, ['enroll', ...against(w, second), '--email', 'operator@example.org'])).code,
+      ).toBe(0);
+      const other = await athleteOf(w, second);
+      expect(other?.username).toMatch(/^drill-[0-9a-f]{10}$/);
+      expect(other?.username).not.toBe(athlete?.username);
+
+      // Enrolled again, it signs in as the athlete it already is.
+      const again = await drill(w, args);
+      expect(again.lines[0]).toBe(
+        'PASS enroll -- signed in as the drill athlete (already registered)',
+      );
+      expect((await drill(w, ['read-back', ...against(w, key)])).code).toBe(0);
+    });
+
+    it('fails with no --email, before it signs anybody up, and says what to give', async () => {
+      const { world: w, directory: dir } = await hosted();
+      const key = join(dir, 'drill-athlete.pem');
+      await drill(w, ['keygen', key]);
+      expect(await drill(w, ['enroll', ...against(w, key)])).toEqual({
+        code: 1,
+        lines: [
+          'FAIL enroll -- this instance asks every new rider for an email address: give one of yours with --email',
+        ],
+      });
+      expect(await athleteOf(w, key)).toBeUndefined();
+    });
+
+    it('sends none of it to an instance that does not ask, --email or not', async () => {
+      const { world: w, directory: dir } = await setUp();
+      const key = join(dir, 'drill-athlete.pem');
+      await drill(w, ['keygen', key]);
+      // This world takes no usernames and has no mailer: either field is refused.
+      expect(
+        (await drill(w, ['enroll', ...against(w, key), '--email', 'operator@example.org'])).code,
+      ).toBe(0);
+      expect((await athleteOf(w, key))?.username).toBeNull();
+    });
+  });
+
   it('fails a key the instance does not know: it signed up afresh, so the athlete was not restored', async () => {
     const { world: w, directory: dir } = await setUp();
     const key = join(dir, 'stranger.pem');
@@ -158,6 +250,20 @@ describe('the restore drill’s client — #3731', () => {
     expect(unreachable).toEqual({
       code: 1,
       lines: ['FAIL read-back -- the instance could not be reached for a challenge'],
+    });
+    // enroll asks first how the instance signs riders up (#3951).
+    const enroll = await drill(w, [
+      'enroll',
+      '--url',
+      'http://127.0.0.1:9',
+      '--origin',
+      TEST_ORIGIN,
+      '--key',
+      key,
+    ]);
+    expect(enroll).toEqual({
+      code: 1,
+      lines: ['FAIL enroll -- the instance could not be reached for its sign-up settings'],
     });
     const missing = await drill(w, ['read-back', ...against(w, join(dir, 'absent.pem'))]);
     expect(missing).toEqual({ code: 1, lines: ['FAIL key -- the key file could not be read'] });
@@ -243,6 +349,10 @@ describe('the restore drill’s client — #3731', () => {
       ['read-back', '--url', w.url],
       ['keygen'],
       ['enroll', '--x', 'y'],
+      // --email is enroll's alone, once, and no stand-in for a flag it needs (#3951).
+      ['read-back', ...against(w, 'k.pem'), '--email', 'operator@example.org'],
+      ['enroll', ...against(w, 'k.pem'), '--email', 'a@example.org', '--email', 'b@example.org'],
+      ['enroll', '--url', w.url, '--origin', TEST_ORIGIN, '--email', 'operator@example.org'],
     ]) {
       const answer = await drill(w, args);
       expect(answer.code, args.join(' ')).toBe(2);
