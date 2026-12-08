@@ -806,8 +806,11 @@ export async function startIdentityInstance(
       ...(raw === undefined ? {} : { body: raw }),
       ...(callOptions.token === undefined ? {} : { token: callOptions.token }),
       signer: signer?.signingKey ?? null,
-      // #3913: a world that refuses `v: 1` seals its own calls to the hybrid key.
-      ...(refuseClassical === true ? { instanceKey: await currentHybridKey(world) } : {}),
+      // #3913: a world that refuses `v: 1` seals its own calls to the hybrid
+      // key — once it holds one; before, it serves `v: 1` (#3935).
+      ...(refuseClassical === true && (await world.instanceKeys.holdsHybridKey())
+        ? { instanceKey: await currentHybridKey(world) }
+        : {}),
     });
     const headers: Record<string, string> = {
       ...callOptions.headers,

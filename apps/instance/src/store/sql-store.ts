@@ -1999,8 +1999,13 @@ export interface SqlStore {
   /**
    * ADR 0109 D-5's tripwire (#3913): remember that `deviceKey` sealed a `v: 2`
    * request at `at`. Idempotent: the first time is kept.
+   *
+   * Pruned as it records (#3935), as `recordSealedRequest` is: every row first
+   * recorded before `forgetUnheldBefore` whose key is no live key of any
+   * athlete — revoked, or never registered — is deleted first, in the same
+   * transaction. `eraseAthlete` deletes an erased athlete's rows itself.
    */
-  recordHybridDevice(deviceKey: string, at: number): Promise<void>;
+  recordHybridDevice(deviceKey: string, at: number, forgetUnheldBefore: number): Promise<void>;
   /** Whether `deviceKey` has ever sealed a `v: 2` request to this instance. */
   sealedHybridBefore(deviceKey: string): Promise<boolean>;
   /**
@@ -2161,8 +2166,13 @@ export interface SqlStore {
   /**
    * Hold a new ENCRYPTION key and, in the same transaction, mark every
    * encryption key without a successor as superseded at `key.createdAt`.
+   *
+   * With `hybrid` (#3935, ADR 0109 D-4): the hybrid key made with it, at its
+   * serial, held — and the current hybrid key superseded — in that SAME
+   * transaction, so a crash cannot leave the classical key rotated and the
+   * hybrid key not, which nothing would repair.
    */
-  addEncryptionKey(key: InstanceKeyRow): Promise<void>;
+  addEncryptionKey(key: InstanceKeyRow, hybrid?: InstanceKeyRow): Promise<void>;
   /** Keep a signed statement, and drop every key statement whose `notAfter` is at or before `expiredBy`. */
   putInstanceKeyStatement(statement: InstanceKeyStatementRow, expiredBy: number): Promise<void>;
   /**
@@ -2901,13 +2911,14 @@ export interface SqlStore {
   resetOwnerClaim(): Promise<{ readonly claimed: boolean; readonly sessionsEnded: number }>;
   /**
    * `operator rider-tokens revoke` (#3886): in ONE transaction every rider
-   * session not yet revoked revoked at `at`, and every invite neither spent
-   * nor past its life voided by ending its life at `at`, so registration
-   * refuses it as expired. A session already revoked keeps its moment, and a
-   * spent invite is left as it was. Every unused link code is spent at `at`
-   * too (#3889), as a key revocation spends one, whatever its expiry (#3894):
-   * a fast clock cannot leave one to revive. Answers how many sessions and
-   * invites it changed. Admin and setup sessions are `resetOwnerClaim`'s.
+   * session not yet revoked revoked at `at`, and every unspent invite voided
+   * by ending its life at 0, whatever its expiry (#3900), so registration
+   * refuses it as expired however fast the clock ran. A session already
+   * revoked keeps its moment, and a spent or already voided invite is left as
+   * it was. Every unused link code is spent at `at` too (#3889), as a key
+   * revocation spends one, whatever its expiry (#3894): a fast clock cannot
+   * leave one to revive. Answers how many sessions and invites it changed.
+   * Admin and setup sessions are `resetOwnerClaim`'s.
    */
   revokeRiderTokens(
     at: number,
@@ -4563,14 +4574,23 @@ function storeOver(
           .execute();
       }),
 
-    recordHybridDevice: (deviceKey, at) =>
-      exclusive(async () => {
-        await db
-          .insertInto('sealed_hybrid_device')
-          .values({ device_key: deviceKey, first_at: at })
-          .onConflict((conflict) => conflict.column('device_key').doNothing())
-          .execute();
-      }),
+    recordHybridDevice: (deviceKey, at, forgetUnheldBefore) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          await trx
+            .deleteFrom('sealed_hybrid_device')
+            .where('first_at', '<', forgetUnheldBefore)
+            .where('device_key', 'not in', (eb) =>
+              eb.selectFrom('device_key').select('public_key').where('revoked_at', 'is', null),
+            )
+            .execute();
+          await trx
+            .insertInto('sealed_hybrid_device')
+            .values({ device_key: deviceKey, first_at: at })
+            .onConflict((conflict) => conflict.column('device_key').doNothing())
+            .execute();
+        }),
+      ),
 
     sealedHybridBefore: (deviceKey) =>
       exclusive(async () => {
@@ -8519,6 +8539,18 @@ function storeOver(
                 eb.selectFrom('segment').select('id').where('athlete_id', '=', athleteId),
               )
               .execute();
+            // The tripwire's rows for this athlete's device keys, revoked
+            // ones included (#3935): a device's public key, which names no
+            // athlete by a foreign key, so the loop below would leave it.
+            await trx
+              .deleteFrom('sealed_hybrid_device')
+              .where('device_key', 'in', (eb) =>
+                eb
+                  .selectFrom('device_key')
+                  .select('public_key')
+                  .where('athlete_id', '=', athleteId),
+              )
+              .execute();
             for (const table of await athleteTablesInErasureOrder(trx)) {
               // Every table here has `athlete_id`: the derivation refuses one that does not.
               await trx
@@ -8732,11 +8764,17 @@ function storeOver(
             .set({ revoked_at: at })
             .where('revoked_at', 'is', null)
             .executeTakeFirst();
+          // #3900: an unused invite is voided by ending its life at 0, which
+          // every clock has passed, and whatever its expiry: on a new box whose
+          // clock runs fast, `at` is later than the true time, so an end at
+          // `at`, or a skip of an invite `at` counts as expired, would leave it
+          // spendable once the clock is put right. One voided already (0) is
+          // left alone, so the count is of invites this run voided.
           const invites = await trx
             .updateTable('invite_code')
-            .set({ expires_at: at })
+            .set({ expires_at: 0 })
             .where('used_at', 'is', null)
-            .where('expires_at', '>', at)
+            .where('expires_at', '>', 0)
             .executeTakeFirst();
           // #3889: an unused link code is spent at `at`, as a key revocation
           // spends one, so a stolen session cannot have minted a way back in.
@@ -9291,18 +9329,20 @@ function storeOver(
         await db.insertInto('instance_key').values(instanceKeyValues(key)).execute();
       }),
 
-    addEncryptionKey: (key) =>
+    addEncryptionKey: (key, hybrid) =>
       exclusive(() =>
         db.transaction().execute(async (trx) => {
           // An encryption key supersedes the current encryption key, and a
           // hybrid key the current hybrid key (#3913): never each other.
-          await trx
-            .updateTable('instance_key')
-            .set({ superseded_at: key.createdAt })
-            .where('role', '=', key.role)
-            .where('superseded_at', 'is', null)
-            .execute();
-          await trx.insertInto('instance_key').values(instanceKeyValues(key)).execute();
+          for (const each of hybrid === undefined ? [key] : [key, hybrid]) {
+            await trx
+              .updateTable('instance_key')
+              .set({ superseded_at: each.createdAt })
+              .where('role', '=', each.role)
+              .where('superseded_at', 'is', null)
+              .execute();
+            await trx.insertInto('instance_key').values(instanceKeyValues(each)).execute();
+          }
         }),
       ),
 

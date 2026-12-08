@@ -14,6 +14,12 @@
  * run, by ESLint's own `Linter`, over a one-line import: the type-aware rules
  * the full configuration carries need a TypeScript program and say nothing
  * about an import's specifier.
+ *
+ * Since #3935 it holds a second rule the same way, from the same load: only
+ * `packages/store/src/index.ts`, a test and test support may name
+ * `packages/store/src/hpke-xwing.ts`, which exports deterministic X-Wing
+ * encapsulation for the vectors (`xwingKemTesting`). That one is
+ * `no-restricted-syntax`, so a dynamic `import()` is held too.
  */
 
 import { join } from 'node:path';
@@ -32,17 +38,24 @@ const FILES = {
   instanceSource: 'apps/instance/src/auth/crypto.ts',
   instanceTest: 'apps/instance/src/auth/hpke.test.ts',
   modelModule: 'apps/instance/src/analysis/model.ts',
+  modelTest: 'apps/instance/src/analysis/model.test.ts',
+  storeIndex: 'packages/store/src/index.ts',
+  storeSource: 'packages/store/src/hpke-web-crypto.ts',
+  storeTest: 'packages/store/src/hpke-xwing.test.ts',
+  domainTestSupport: 'packages/domain/src/hpke/hpke-testing.ts',
 } as const;
 
 type FileKind = keyof typeof FILES;
 
 const ruleFor = new Map<FileKind, Linter.RuleEntry | undefined>();
+const syntaxRuleFor = new Map<FileKind, Linter.RuleEntry | undefined>();
 
 beforeAll(async () => {
   const eslint = new ESLint({ cwd: ROOT });
   for (const [kind, file] of Object.entries(FILES) as [FileKind, string][]) {
     const config = (await eslint.calculateConfigForFile(join(ROOT, file))) as Linter.Config;
     ruleFor.set(kind, config.rules?.['no-restricted-imports']);
+    syntaxRuleFor.set(kind, config.rules?.['no-restricted-syntax']);
   }
 }, 30_000);
 
@@ -97,5 +110,66 @@ describe('a relative import of a package’s src/ from apps/ — #2147', () => {
     expect(refusals('instanceSource', '@ai-sdk/openai-compatible')).toHaveLength(1);
     expect(refusals('webTest', 'ai')).toHaveLength(1);
     expect(refusals('modelModule', 'ai')).toEqual([]);
+  });
+});
+
+/** The `no-restricted-syntax` messages for `source` in a file of `kind` (#3935). */
+function syntaxRefusals(kind: FileKind, source: string): string[] {
+  const rule = syntaxRuleFor.get(kind);
+  if (rule === undefined) return [];
+  const messages = new Linter().verify(source, {
+    languageOptions: { ecmaVersion: 'latest', sourceType: 'module' },
+    rules: { 'no-restricted-syntax': rule },
+  });
+  return messages.map((message) => message.message);
+}
+
+describe('the X-Wing port file, hpke-xwing.ts — #3935, ADR 0109 D-2', () => {
+  const NAMINGS = [
+    "import { xwingKemTesting } from './hpke-xwing';\n",
+    "import { xwingKemTesting } from '../../../../packages/store/src/hpke-xwing.ts';\n",
+    "export { xwingKemTesting } from './hpke-xwing.js';\n",
+    "export * from './hpke-xwing';\n",
+    "await import('./hpke-xwing');\n",
+    'await import(`./hpke-xwing.ts`);\n',
+  ];
+
+  it('may not be named by production code, in a package or an app', () => {
+    for (const kind of ['storeSource', 'webSource', 'instanceSource', 'modelModule'] as const) {
+      for (const source of NAMINGS) {
+        expect(syntaxRefusals(kind, source), `${kind}: ${source}`).toEqual([
+          expect.stringContaining('#3935'),
+        ]);
+      }
+    }
+  });
+
+  it('may be named by the store’s index, a test and test support', () => {
+    for (const kind of [
+      'storeIndex',
+      'storeTest',
+      'instanceTest',
+      'webTest',
+      'modelTest',
+      'domainTestSupport',
+    ] as const) {
+      for (const source of NAMINGS) expect(syntaxRefusals(kind, source), kind).toEqual([]);
+    }
+  });
+
+  it('leaves the vectors’ own test support, whose name only begins the same, alone', () => {
+    expect(
+      syntaxRefusals('storeSource', "import { X } from './hpke-xwing-vectors-testing';\n"),
+    ).toEqual([]);
+  });
+
+  it('keeps @noble/* refused in the files it frees, and the AI SDK’s dynamic import', () => {
+    for (const kind of ['storeIndex', 'storeTest', 'domainTestSupport'] as const) {
+      expect(syntaxRefusals(kind, "await import('@noble/hashes/sha3.js');\n"), kind).toHaveLength(
+        1,
+      );
+      expect(syntaxRefusals(kind, "await import('ai');\n"), kind).toHaveLength(1);
+    }
+    expect(syntaxRefusals('modelModule', "await import('ai');\n")).toEqual([]);
   });
 });
