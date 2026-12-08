@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The hosted instance's AI allowance in the store (#3513, migration 0059, ADR
+ * The hosted instance's AI allowance in the store (#3513, migration 0060, ADR
  * 0105 D-6.4): a job's reservation is taken in one transaction against the
  * rider's counter and the month's budget, settled to what it spent, and read
  * back on a fresh connection (`StoreHarness.read`), which is what a restart
@@ -71,7 +71,7 @@ describe('hosted AI reservations (#3513)', () => {
     });
   });
 
-  it('says a job holds a reservation only for its own athlete, and only until it is settled (#3512)', async () => {
+  it('says a job holds a reservation only for its own athlete, and only until it is settled (#3513)', async () => {
     harness = await registered();
     const h = harness;
     await h.write((store) => store.reserveHostedAi(reservation('job-1')));

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Migration 0059 (#3513, ADR 0105 D-6.4): **the hosted instance's AI
+ * Migration 0060 (#3513, ADR 0105 D-6.4): **the hosted instance's AI
  * allowance** — what jobs on the project's key have spent this month, what is
  * reserved for jobs still running, and how much of each rider's quota they
  * have used. Every amount is in micro-dollars (a millionth of a dollar), a

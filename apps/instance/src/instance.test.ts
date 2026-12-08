@@ -2424,9 +2424,9 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly allowance?: Config['allowance'];
     /** Share mode (#3512): the operator's key offered to other riders. Off unless said. */
     readonly share?: boolean;
-    /** Remove the rider's own key right after the job is queued, before it runs (#3512). */
+    /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
     readonly dropOwnKeyAfterQueue?: boolean;
-    /** After the job, ask for a hosted side-camera look at the same service (#3512). */
+    /** After the job, ask for a hosted side-camera look at the same service (#3512, #3513). */
     readonly look?: boolean;
   }) {
     const model = await startFakeModelServer([
@@ -2550,8 +2550,9 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       // settings — which must pass the gate that job just did.
       const tested = await instance.hostedSettings()?.testQuestion(caller);
       const testRequests = model.requests.slice(sent.requests.length);
-      // #3512: then a side-camera picture to the same service, through the
-      // running instance's own look, which must never reach the shared key.
+      // #3512, #3513: then a side-camera picture to the same service, through
+      // the running instance's own look, which must never reach the shared key,
+      // nor the project's key on a metered instance.
       const sentBefore = { bodies: bodies.length, requests: model.requests.length };
       const looked =
         options.look === true
@@ -2824,6 +2825,29 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     expect(bodies).toStrictEqual([]);
     expect(requests).toStrictEqual([]);
     expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  it('never shows the operator’s own side-camera picture on the project’s key on a metered instance, though their job runs on it (#3513)', async () => {
+    const { events, looked, lookSent } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: ALLOWANCE,
+      look: true,
+    });
+    // The job did run on the project's key: the consent and the service are good.
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(looked).toEqual({ ok: false, code: 'picture_source_unavailable' });
+    expect(lookSent).toStrictEqual([]);
+  });
+
+  it('still shows the operator’s side-camera picture on their key where nothing is metered (#1106)', async () => {
+    const { looked, lookSent } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      look: true,
+    });
+    expect(looked).not.toEqual({ ok: false, code: 'picture_source_unavailable' });
+    expect(lookSent).not.toStrictEqual([]);
   });
 
   it('never meters a rider’s job on the key THEY stored (#3513)', async () => {

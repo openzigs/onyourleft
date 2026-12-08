@@ -438,6 +438,52 @@ describe('a restart (#3513: limits and counters survive one)', () => {
     expect(order).toEqual(['recovered', 'admit']);
   });
 
+  it('admits no new re-plan until recover has settled what a stopped instance left open (the Fable review of #3976)', async () => {
+    const replans = scriptedReplanEngine();
+    replansInUse = replans;
+    const order: string[] = [];
+    let recovered: (() => void) | undefined;
+    const allowance: JobAllowance = {
+      admit: () => {
+        order.push('admit');
+        return Promise.resolve(undefined);
+      },
+      settle: () => Promise.resolve(),
+      recover: () =>
+        new Promise((resolve) => {
+          recovered = () => {
+            order.push('recovered');
+            resolve(1);
+          };
+        }),
+    };
+    const setup = await syncWorld(1, {
+      keyless: true,
+      analysis: {
+        engine: scriptedEngine().engine,
+        replan: replans.engine,
+        available: () => true,
+        hostedConsent: () => Promise.resolve(SERVICE),
+        allowance,
+      },
+    });
+    world = setup.world;
+    const w = setup.world;
+    const recovering = w.analysis?.recover();
+    const answer = w.call('POST', '/v1/analysis/replans', {
+      token: setup.riders[0]!.token,
+      body: { ...replanBody(), source: 'instance-hosted' },
+    });
+    await expect.poll(() => recovered).toBeDefined();
+    // The start is waiting: recover is still settling, so nothing is admitted yet.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(order).toEqual([]);
+    recovered?.();
+    await recovering;
+    expect((await answer).status, JSON.stringify((await answer).body)).toBe(202);
+    expect(order).toEqual(['recovered', 'admit']);
+  });
+
   it('settles a job the stop left running at its worst case, keeps its count, and admits against both after', async () => {
     const { world: w, engine, riders, month } = await meteredWorld(2);
     const [anna, ben] = riders;

@@ -667,7 +667,7 @@ one the rider cancelled after it started) keeps its whole worst case. **With the
 quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
 in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
 the operator's key is opened only for a job that holds a reservation on it. The reservations and
-counters are in the database (migration 0059), so a restart keeps them. `GET /v1/analysis/hosted`
+counters are in the database (migration 0060), so a restart keeps them. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
 anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 

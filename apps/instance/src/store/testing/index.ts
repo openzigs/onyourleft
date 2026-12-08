@@ -495,7 +495,7 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       modelAddress: `http://ollama-of-${athlete}:11434/v1`,
       recordedAt: 1_790_000_565,
     });
-    // Migration 0059's (#3513): a free write-up and a month's write-up each, both still reserved.
+    // Migration 0060's (#3513): a free write-up and a month's write-up each, both still reserved.
     for (const counter of ['free-write-ups', 'write-ups'] as const) {
       await store.reserveHostedAi({
         jobId: `hosted-ai-${counter}-of-${athlete}`,

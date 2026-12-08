@@ -2178,7 +2178,7 @@ takes an athlete, and nothing unscreened is streamed or kept.
 `jobs.ts` before it is queued, after `recover` has settled what a stopped instance left open. The
 store reserves the job's worst case (its token wall at the higher price) against the UTC month and
 counts it in the rider's counter in one transaction (`sql-store.ts` §`reserveHostedAi`, migration
-0059), keyed by the job's id; the job settles when it ends — to its reported tokens, to nothing (and
+0060), keyed by the job's id; the job settles when it ends — to its reported tokens, to nothing (and
 the counter back) when nothing was sent, or to its whole worst case when its spend is unknown. The
 month's figures reach `/metrics` with no rider in them, and the alert rules divide the committed
 spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits, the
