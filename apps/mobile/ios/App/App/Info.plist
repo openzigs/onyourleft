@@ -27,9 +27,9 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSBluetoothAlwaysUsageDescription</key>
-	<string>On Your Left connects to your smart trainer and sensors over Bluetooth.</string>
+	<string>On Your Left uses Bluetooth to connect to your smart trainer, heart rate monitor and other cycling sensors: for example, to show your power and heart rate and to set the trainer’s resistance as you ride. While a ride you started is recording, it keeps receiving readings when the screen locks.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>On Your Left opens the camera only when you turn it on.</string>
+	<string>On Your Left uses the camera only when you turn it on. For example, a phone beside your bike takes still pictures of you riding so the app can draw an outline of your position on the bike. No video is recorded, and a picture goes nowhere except to a computer of your own, if you set one up.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

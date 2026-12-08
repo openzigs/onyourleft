@@ -52,6 +52,8 @@ import {
   ROUTE_BUILDER_ROUTE,
   ROUTE_EDITOR_ROUTE,
 } from '../shell/routes';
+import { platformCapacitor, shellKind } from '../support/capacitor';
+import { fileOnlyAccept } from '../support/file-accept';
 import { useUnits } from '../units/context';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 
@@ -628,7 +630,13 @@ export function RoutesView({
                       GPX file
                     </label>
                     <FileDrop hint="Or drop a GPX file here" labelId="route-file-label">
-                      <input id="route-file" name={FILE_FIELD} type="file" />
+                      {/* No `accept` but in the iOS app, where it opens Files alone (`support/file-accept.ts`). */}
+                      <input
+                        id="route-file"
+                        name={FILE_FIELD}
+                        type="file"
+                        accept={fileOnlyAccept(shellKind(platformCapacitor()))}
+                      />
                     </FileDrop>
                   </p>
                   {/*

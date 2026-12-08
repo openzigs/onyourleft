@@ -140,7 +140,8 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   warning from the asset compiler, and `built-app` reads the icon sizes and both launch colours back
   from the built `Assets.car`. A cold start on a device is not proved here.
 - **Ours to maintain**, and carrying no extension the header rules scan: `App/App/Info.plist` (the
-  Bluetooth and camera usage strings, `UIBackgroundModes` holding `bluetooth-central` alone, and
+  Bluetooth and camera usage strings, which `src/ios/usage-descriptions.test.ts` holds to exactly
+  the protected resources the native code and the web client reach, #3989; `UIBackgroundModes` holding `bluetooth-central` alone, and
   `ITSAppUsesNonExemptEncryption`, which must match the answer [`RELEASE.md`](RELEASE.md) §12
   records, #1777) and
   `App/App.xcodeproj/project.pbxproj` (the deployment target, iOS 17.0 by D-9; iPhone and iPad by

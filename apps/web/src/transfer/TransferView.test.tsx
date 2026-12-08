@@ -14,7 +14,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { kilograms, metres, unixSeconds } from '@onyourleft/domain';
 import {
@@ -65,6 +65,7 @@ import { buttonsByView, onePrimaryViolations } from '../a11y/button-hierarchy';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
 import { hrefForFileJob } from '../shell/routes';
 import { answerTwoPanes } from '../testing/panes';
+import { IOS_FILE_ACCEPT } from '../support/file-accept';
 
 // `join` rather than `new URL(…, import.meta.url)`, which Vite rewrites into an asset URL.
 const themeCss = readFileSync(join(import.meta.dirname, '../design/theme.css'), 'utf8');
@@ -297,6 +298,24 @@ describe('TransferView — importing', () => {
     // rider to be able to select it in the first place.
     for (const selector of ['#oyl-import-files', '#oyl-import-folder']) {
       expect(document.querySelector(selector)?.hasAttribute('accept')).toBe(false);
+    }
+  });
+
+  it('in the iOS app, gives both pickers an accept that takes every file and offers no camera — App Review 2.1(a), 2026-12-08', async () => {
+    // App Review's crash: with no `accept`, iOS's WebKit offers *Take Photo or
+    // Video* here, and filming asks for the microphone, which the app declares
+    // no use of. `public.data` is every file, so #51 still holds on iOS.
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' });
+    try {
+      const port = await openPort();
+      mounted = await mount(<TransferView selection="import" port={port} />);
+      for (const selector of ['#oyl-import-files', '#oyl-import-folder']) {
+        expect(document.querySelector(selector)?.getAttribute('accept'), selector).toBe(
+          IOS_FILE_ACCEPT,
+        );
+      }
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 
