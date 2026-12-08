@@ -2182,7 +2182,10 @@ counts it in the rider's counter in one transaction (`sql-store.ts` §`reserveHo
 the counter back) when nothing was sent, or to its whole worst case when its spend is unknown. The
 month's figures reach `/metrics` with no rider in them, and the alert rules divide the committed
 spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits, the
-real-time AI minutes and the fit-check quota.
+real-time AI minutes and the fit-check quota. Since #3512 the operator's key may serve other riders
+on the declared hosted instance (`OYL_INSTANCE_SHARED_MODEL`, read only beside
+`OYL_INSTANCE_HOSTED=true` and a ceiling): `hosted-key.ts` §`jobHostedKeyState` for the job sources
+alone, and `source.ts` accepting that one other key under the rider's own consent and guard.
 
 #### Bot-tactics decisions and the model slot — #2709
 

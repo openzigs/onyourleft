@@ -199,6 +199,10 @@ services:
       OYL_INSTANCE_AI_FREE_WRITE_UPS: ${OYL_INSTANCE_AI_FREE_WRITE_UPS:-}
       OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH: ${OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH:-}
       OYL_INSTANCE_AI_REPLANS_PER_MONTH: ${OYL_INSTANCE_AI_REPLANS_PER_MONTH:-}
+      # #3512: the project's hosted instance only. A home instance leaves both
+      # empty: Share mode set anywhere else is a refusal to start.
+      OYL_INSTANCE_HOSTED: ${OYL_INSTANCE_HOSTED:-}
+      OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-}
     volumes:
       - data:/data
       # #2146: this box's secrets for the instance, on no other service — the

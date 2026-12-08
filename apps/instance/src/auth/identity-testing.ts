@@ -38,7 +38,7 @@ import {
   type AnalysisJobs,
   type AnalysisJobsOptions,
 } from '../analysis/jobs.ts';
-import { importSecretKey, ownHostedKeyState } from '../analysis/hosted-key.ts';
+import { importSecretKey, jobHostedKeyState, ownHostedKeyState } from '../analysis/hosted-key.ts';
 import { createHostedSettings } from '../analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowanceOptions } from '../analysis/allowance.ts';
 import { hostedBehindMasking, readMaskingGuard } from '../analysis/hosted.ts';
@@ -372,6 +372,11 @@ export async function startIdentityInstance(
      */
     allowance?: Omit<HostedAllowanceOptions, 'store' | 'now'>;
     /**
+     * Share mode (#3512): the operator's key offered to other riders, for the
+     * hosted settings' status and test question, as `instance.ts` builds it.
+     */
+    shareModelKey?: boolean;
+    /**
      * The side camera's pictures (#1106): the local picture model, and the
      * `fetch` a hosted one is reached through. The hosted key is the world's
      * own store's, opened with the world's secret, as a running instance's is.
@@ -476,6 +481,7 @@ export async function startIdentityInstance(
     startsAt,
     analysis,
     allowance: allowanceOptions,
+    shareModelKey,
     pictures,
     routing: routingOptions,
     tactics: tacticsOptions,
@@ -661,14 +667,20 @@ export async function startIdentityInstance(
     keyless === true ? Promise.resolve(undefined) : importSecretKey(secretBytes(7));
   const ownKey = async (athleteId: string) =>
     ownHostedKeyState(store, await hostedSecret, athleteId);
+  const jobKey = async (athleteId: string) =>
+    jobHostedKeyState(store, await hostedSecret, athleteId, shareModelKey === true);
   const hostedSettings = createHostedSettings({
     store,
     secret: () => hostedSecret,
+    ...(shareModelKey === true ? { sharedKey: true } : {}),
     now: () => clock.ms,
     // As `instance.ts` builds them: the store's consent, key and masking item.
     sources: {
       local: undefined,
-      hostedKey: ownKey,
+      hostedKey: jobKey,
+      ...(shareModelKey === true
+        ? { sharedOperatorKey: async () => (await store.getHostedModelKey())?.athleteId }
+        : {}),
       recordedConsent: async (athleteId) => (await store.getHostedConsent(athleteId))?.origin,
       guard: (athleteId) => readMaskingGuard(store, athleteId),
       refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, () => clock.ms),

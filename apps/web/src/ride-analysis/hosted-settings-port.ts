@@ -36,7 +36,8 @@ export interface HostedSettings {
     /** What the rider said a turn may spend reasoning (#1268), or `null`. */
     readonly reasoningTokens: number | null;
     /** `app`: the rider stored it. `operator-command`: the operator's own, for their own account. */
-    readonly setBy: 'app' | 'operator-command';
+    /** `instance-shared`: the operator's key, offered to you on the project's hosted instance (#3512). */
+    readonly setBy: 'app' | 'operator-command' | 'instance-shared';
   } | null;
   /** The origin the rider's recorded consent names, or `null` for none. */
   readonly consent: { readonly origin: string } | null;

@@ -644,3 +644,60 @@ describe('the test question (#1251, #1104 B1 question 2)', () => {
     expect((await ask()).status).toBe(200);
   });
 });
+
+describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', () => {
+  async function sharedWorld(share: boolean) {
+    const synced = await syncWorld(2, share ? { shareModelKey: true } : {});
+    world = synced.world;
+    const [operator, rider] = synced.riders;
+    await world.freshRead((store) =>
+      store.putHostedModelKey(operator!.athleteId, {
+        url: 'https://operator.example/v1',
+        model: 'operators',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 5,
+      }),
+    );
+    return { w: world, operator: operator!, rider: rider! };
+  }
+
+  it('shows a rider with no key of their own the service it would go to, by name, as instance-shared', async () => {
+    const { w, rider } = await sharedWorld(true);
+    const status = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(status.key).toEqual({
+      url: 'https://operator.example/v1',
+      model: 'operators',
+      setAt: 5,
+      reasoningTokens: null,
+      setBy: 'instance-shared',
+    });
+    // A key of their own takes its place.
+    await w.call('POST', '/v1/analysis/hosted/key', { token: rider.token, body: KEY_BODY });
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .key?.setBy,
+    ).toBe('app');
+  });
+
+  it('shows another rider nothing of the operator’s key where Share mode is off', async () => {
+    const { w, rider } = await sharedWorld(false);
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .key,
+    ).toBeNull();
+  });
+
+  it('never sends the test question on the shared key, even with a consent naming it', async () => {
+    const { w, rider } = await sharedWorld(true);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await w.call('POST', '/v1/analysis/hosted/test', { token: rider.token })).toEqual({
+      status: 200,
+      body: { result: 'not-ready', reasoned: false },
+    });
+  });
+});

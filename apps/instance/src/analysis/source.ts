@@ -125,6 +125,12 @@ export interface SourceOptions {
    * A throw here is swallowed: the refusal stands either way.
    */
   readonly refusedForNoConsentOrKey?: (athleteId: string) => Promise<void>;
+  /**
+   * The athlete whose key is the operator's one key, while it is offered to
+   * other riders (#3512, ADR 0105 D-6.1, the hosted instance only); absent or
+   * `undefined`, a key held for anybody else is refused, as before.
+   */
+  readonly sharedOperatorKey?: () => Promise<string | undefined>;
 }
 
 /** The athlete's guard, or `undefined` for any way it cannot be had. */
@@ -180,12 +186,17 @@ export async function modelForSource(
     return { ok: false, failure: 'hosted_unavailable' };
   }
   const held = await options.hostedKey(athleteId);
-  if (held.kind !== 'held' || held.athleteId !== athleteId) {
-    await forgetOnRefusal(options, athleteId);
-  }
+  // #3512: the operator's one key, offered to other riders on the hosted
+  // instance, is the one other key a job may run on.
+  const usable =
+    held.kind === 'held' &&
+    (held.athleteId === athleteId ||
+      (options.sharedOperatorKey !== undefined &&
+        held.athleteId === (await options.sharedOperatorKey())));
+  if (!usable) await forgetOnRefusal(options, athleteId);
   if (
     held.kind !== 'held' ||
-    held.athleteId !== athleteId ||
+    !usable ||
     hostedOriginOf(held.url) !== consented ||
     options.behindMasking === undefined
   ) {

@@ -65,6 +65,7 @@ import {
   hostedConsentMoved,
   hostedConsentWithoutKey,
   hostedInstanceConsent,
+  hostedSharedConsent,
   hostedKeyHeldText,
   hostedTestText,
   hostedWithdrawLabel,
@@ -191,7 +192,12 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
   const heldKey = settings?.key ?? null;
   const agreed = settings?.consent?.origin;
   const agreedHere = heldKey !== null && agreed === heldKey.origin;
-  const consent = heldKey === null ? undefined : hostedInstanceConsent(heldKey.origin);
+  const consent =
+    heldKey === null
+      ? undefined
+      : heldKey.setBy === 'instance-shared'
+        ? hostedSharedConsent(heldKey.origin)
+        : hostedInstanceConsent(heldKey.origin);
 
   return (
     <section className="oyl-panel" aria-labelledby="oyl-hosted-service">

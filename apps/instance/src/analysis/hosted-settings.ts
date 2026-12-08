@@ -81,7 +81,7 @@ export interface HostedStatus {
      * operator's one key (`operator model-key set`), which serves only the
      * operator's own jobs and is cleared only by that command.
      */
-    readonly setBy: 'app' | 'operator-command';
+    readonly setBy: 'app' | 'operator-command' | 'instance-shared';
   } | null;
   readonly consent: {
     readonly origin: string;
@@ -191,6 +191,12 @@ export interface HostedSettingsOptions {
    * Absent, every test question is `not-ready` and nothing is sent.
    */
   readonly sources?: SourceOptions;
+  /**
+   * The operator's one key is offered to other riders (#3512, ADR 0105
+   * D-6.1, the hosted instance only): a rider with no key of their own reads
+   * its URL and model as `instance-shared`, to agree to the service by name.
+   */
+  readonly sharedKey?: boolean;
   /** The hosted allowance (#3513); absent, {@link HostedStatus.allowance} is `null`. */
   readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
@@ -260,13 +266,17 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
             reasoningTokens: own.reasoningTokens ?? null,
             setBy: 'app' as const,
           }
-        : operators?.athleteId === athleteId
+        : operators !== undefined &&
+            (operators.athleteId === athleteId || options.sharedKey === true)
           ? {
               url: operators.url,
               model: operators.model,
               setAt: operators.setAt,
               reasoningTokens: null,
-              setBy: 'operator-command' as const,
+              setBy:
+                operators.athleteId === athleteId
+                  ? ('operator-command' as const)
+                  : ('instance-shared' as const),
             }
           : null;
     return {
@@ -372,6 +382,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       }
       // #2609: hosted not offered — refused before the limit, a consent or a key is read.
       if (!(await offered(caller.athleteId)).hosted) return 'not-offered';
+      // #3512: the test question runs on a key of the rider's own; never on
+      // the project's shared key, whose every request is metered as a job.
+      if ((await status(caller.athleteId)).key?.setBy === 'instance-shared') {
+        return { result: 'not-ready', reasoned: false };
+      }
       if (testing.has(caller.athleteId)) return undefined;
       testLimit.sweep();
       if (!testLimit.allow(caller.athleteId)) return undefined;

@@ -170,7 +170,9 @@ export function hostedSettingsFrom(body: unknown): HostedSettings | undefined {
     if (
       service === undefined ||
       typeof row.model !== 'string' ||
-      (row.setBy !== 'app' && row.setBy !== 'operator-command') ||
+      (row.setBy !== 'app' &&
+        row.setBy !== 'operator-command' &&
+        row.setBy !== 'instance-shared') ||
       (reasoning !== null && (typeof reasoning !== 'number' || !Number.isInteger(reasoning)))
     ) {
       return undefined;

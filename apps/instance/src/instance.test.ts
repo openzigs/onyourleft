@@ -2421,6 +2421,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly endpoint?: string;
     /** The hosted allowance the instance meters with (#3513): none unless said. */
     readonly allowance?: Config['allowance'];
+    /** Share mode (#3512): the operator's key offered to other riders. Off unless said. */
+    readonly share?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2490,7 +2492,10 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
         {
           hosted: { hostedFetch },
-          ...(options.allowance === undefined ? {} : { config: { allowance: options.allowance } }),
+          config: {
+            ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
+            ...(options.share === true ? { shareModelKey: true as const } : {}),
+          },
         },
       );
       /** What the store holds of this month's hosted spend and the athlete's counters (#3513). */
@@ -2645,6 +2650,88 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     });
     expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
     expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  describe('Share mode on the hosted instance (#3512, ADR 0105 D-6)', () => {
+    it('an instance with Share mode off never runs another rider’s job on the operator’s key, and sends nothing', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+      // Not the project's key for this rider, so nothing was reserved or counted.
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+    });
+
+    it('runs a rider’s job on the operator’s key under their own consent, masked, and counts a free write-up', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toEqual({
+        status: 'succeeded',
+        writeUp: 'A steady ride.',
+        templateVersion: '2',
+      });
+      expect(requests).toHaveLength(2);
+      // ADR 0046 D-10 on every such job: no planted word or privacy-zone point reaches the service.
+      for (const body of [...bodies, ...requests.map((request) => JSON.stringify(request))]) {
+        expect(personalDetailFaults(body)).toStrictEqual([]);
+      }
+      const last = JSON.stringify(requests.at(-1));
+      for (const placeholder of Object.values(MASK_PLACEHOLDER))
+        expect(last).toContain(placeholder);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+      expect(metered.month.spent).toBeGreaterThan(0);
+    });
+
+    it('refuses a rider with no consent of their own, before the key is read, and gives the free write-up back', async () => {
+      const { events, requests, metered } = await hostedJob({
+        consent: false,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses a rider whose free write-ups are used and who holds no entitlement, before it is queued, and sends nothing', async () => {
+      const outcome = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+      });
+      expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
+      expect(outcome.bodies).toStrictEqual([]);
+      expect(outcome.requests).toStrictEqual([]);
+    });
+
+    it('lets a free rider bring their own key, which is never metered (ADR 0105 D-6.3)', async () => {
+      const { events, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+      });
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
   });
 
   it('never meters a rider’s job on the key THEY stored (#3513)', async () => {

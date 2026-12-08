@@ -3528,6 +3528,15 @@ async function settleReservation(
     .execute();
 }
 
+/** A URL's origin, as a consent stores one (`hosted-key.ts` §`hostedOriginOf`), or `undefined`. */
+function originOf(url: string): string | undefined {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+}
+
 async function nextAnalysisSeq(trx: Transaction<InstanceDatabase>, jobId: string): Promise<number> {
   const last = await trx
     .selectFrom('analysis_event')
@@ -8748,21 +8757,52 @@ function storeOver(
 
     putHostedModelKey: (athleteId, key) =>
       exclusive(() =>
-        scrubbing(async () => {
-          // ONE statement: the athlete's existence and the write cannot be
-          // split by another connection erasing them in between (#1097).
-          const written = await sql<{ athlete_id: string }>`
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            const before = await trx
+              .selectFrom('hosted_model_key')
+              .select('url')
+              .where('slot', '=', 1)
+              .executeTakeFirst();
+            // ONE statement: the athlete's existence and the write cannot be
+            // split by another connection erasing them in between (#1097).
+            const written = await sql<{ athlete_id: string }>`
             insert into hosted_model_key (slot, athlete_id, url, model, iv, ciphertext, set_at)
             select 1, id, ${key.url}, ${key.model}, ${key.iv}, ${key.ciphertext}, ${key.setAt}
             from athlete where id = ${athleteId}
             on conflict (slot) do update set
               athlete_id = excluded.athlete_id, url = excluded.url, model = excluded.model,
               iv = excluded.iv, ciphertext = excluded.ciphertext, set_at = excluded.set_at
-            returning athlete_id`.execute(db);
-          return written.rows.length > 0
-            ? ({ outcome: 'stored' } as const)
-            : ({ outcome: 'no-athlete' } as const);
-        }),
+            returning athlete_id`.execute(trx);
+            if (written.rows.length === 0) return { outcome: 'no-athlete' } as const;
+            // #3512 (ADR 0105 D-6.2): the operator's key at ANOTHER endpoint
+            // withdraws every consent naming the old one, of every rider who
+            // has no key of their own — theirs was consent to the operator's
+            // service. Rotated at the same origin, nothing is withdrawn.
+            const was = before === undefined ? undefined : originOf(before.url);
+            if (was !== undefined && was !== originOf(key.url)) {
+              await trx
+                .deleteFrom('athlete_hosted_consent')
+                .where('origin', '=', was)
+                .where((eb) =>
+                  eb.not(
+                    eb.exists(
+                      eb
+                        .selectFrom('athlete_hosted_key')
+                        .select('athlete_hosted_key.athlete_id')
+                        .whereRef(
+                          'athlete_hosted_key.athlete_id',
+                          '=',
+                          'athlete_hosted_consent.athlete_id',
+                        ),
+                    ),
+                  ),
+                )
+                .execute();
+            }
+            return { outcome: 'stored' } as const;
+          }),
+        ),
       ),
 
     claimedOwnerKey: () =>

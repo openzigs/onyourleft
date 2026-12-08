@@ -506,6 +506,13 @@ transaction, and settled to what the job reported when it ends. The provider's p
 the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
 with no rider in them.
 
+**Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)). `compose.yaml`
+declares this the hosted instance (`OYL_INSTANCE_HOSTED=true`), so the operator's key, set with
+`operator model-key set`, may serve other riders. Turn it on in `.env` with
+`OYL_INSTANCE_SHARED_MODEL=on` once the provider is picked and both prices are set. Each rider's
+write-up then runs on it only under their own consent naming its service, masked, and within the
+allowance. Setting the key at another origin withdraws every rider's consent to the old one.
+
 ## 6. Deploy a signed tag: `deploy.sh`
 
 `apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,

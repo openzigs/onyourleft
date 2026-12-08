@@ -266,3 +266,31 @@ export async function ownHostedKeyState(
   const operators = await store.getHostedModelKey();
   return opened(operators?.athleteId === athleteId ? operators : undefined, secret);
 }
+
+/**
+ * The key a hosted JOB of `athleteId`'s runs on (#3512): the one they stored;
+ * else the operator's one key — for the operator's own jobs, and, where
+ * `shared` (ADR 0105 D-6.1's Share mode, on the hosted instance only), for
+ * any rider. The state's `athleteId` stays the key's own athlete, so a reader
+ * can tell a shared key from a rider's.
+ *
+ * ⚠️ Only the job sources read this. A side-camera picture stays on
+ * {@link ownHostedKeyState}: the owner's ruling of 2026-10-12 sends a picture
+ * only on the rider's own key, and Share mode does not change that.
+ */
+export async function jobHostedKeyState(
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  secret: SecretKey | undefined,
+  athleteId: string,
+  shared: boolean,
+): Promise<HostedKeyState> {
+  const own = await store.getAthleteHostedKey(athleteId);
+  if (own !== undefined) return opened(own, secret);
+  const operators = await store.getHostedModelKey();
+  return opened(
+    operators !== undefined && (shared || operators.athleteId === athleteId)
+      ? operators
+      : undefined,
+    secret,
+  );
+}

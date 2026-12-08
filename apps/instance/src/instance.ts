@@ -16,6 +16,7 @@ import {
   hostedKeyState,
   importSecretKey,
   ownHostedKeyState,
+  jobHostedKeyState,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
@@ -1028,6 +1029,13 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // one key for the operator's own jobs — and never anybody else's.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         ownHostedKeyState(reading, await secretKey, athleteId);
+      // #3512 (ADR 0105 D-6.1, D-6.7): on the hosted instance, with Share
+      // mode on, a JOB of a rider with no key of their own runs on the
+      // operator's one key. Only the job sources read it; a picture stays on
+      // the rider's own key.
+      const shared = options.config.shareModelKey === true;
+      const jobKey = async (athleteId: string): Promise<HostedKeyState> =>
+        jobHostedKeyState(reading, await secretKey, athleteId, shared);
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
       const indexed = history;
@@ -1062,7 +1070,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       const sources: SourceOptions = {
         local,
         forJob,
-        hostedKey,
+        hostedKey: jobKey,
+        ...(shared
+          ? { sharedOperatorKey: async () => (await reading.getHostedModelKey())?.athleteId }
+          : {}),
         // Q10 (#1199): the athlete's own recorded consent, naming an origin.
         recordedConsent: async (athleteId) => (await reading.getHostedConsent(athleteId))?.origin,
         // #1223: every hosted request masked by the athlete's own guard (#1101).
@@ -1079,9 +1090,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       const allowance = createHostedAllowance({
         settings: options.config.allowance,
         store,
-        onProjectKey: async (athleteId) =>
-          (await reading.getAthleteHostedKey(athleteId)) === undefined &&
-          (await reading.getHostedModelKey())?.athleteId === athleteId,
+        onProjectKey: async (athleteId) => {
+          if ((await reading.getAthleteHostedKey(athleteId)) !== undefined) return false;
+          const operators = await reading.getHostedModelKey();
+          // #3512: the operator's key serves other riders only in Share mode.
+          return operators !== undefined && (shared || operators.athleteId === athleteId);
+        },
         now,
       });
       hostedAllowance = allowance;
@@ -1091,6 +1105,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         now,
         sources,
         allowance,
+        sharedKey: shared,
       });
       // #2709 (ADR 0071): model-chosen lap-race bot tactics, on the LOCAL model
       // only, as the settings offer it to this athlete now (the switch for
