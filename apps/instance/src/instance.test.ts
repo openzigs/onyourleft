@@ -2414,7 +2414,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
      * Whose key is held: the operator's one key, set by `operator model-key
      * set` (the default), or a key the job's own athlete stored (#1199).
      */
-    readonly key?: 'operator' | 'own';
+    readonly key?: 'operator' | 'own' | 'both';
     /** Whose job it is: the operator's unless said. */
     readonly athleteId?: string;
     /** The service the start names (#1796): the key's own origin unless said. */
@@ -2456,7 +2456,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         if (options.consent) {
           await write.putHostedConsent({ athleteId, origin: HOSTED.origin, recordedAt: 1 });
         }
-        if (options.key === 'own') {
+        if (options.key === 'own' || options.key === 'both') {
           const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
           await write.putAthleteHostedKey(athleteId, {
             url: HOSTED.href,
@@ -2634,6 +2634,17 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
     expect(outcome.bodies).toStrictEqual([]);
     expect(outcome.requests).toStrictEqual([]);
+  });
+
+  it('never meters the operator’s job on a key they stored themselves, though the operator’s key is held too (#3513)', async () => {
+    const { events, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'both',
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
   });
 
   it('never meters a rider’s job on the key THEY stored (#3513)', async () => {
