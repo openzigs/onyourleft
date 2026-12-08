@@ -590,6 +590,66 @@ describe('a re-plan the operator does not offer the rider (#2609, ADR 0046 2026-
   });
 });
 
+describe('an instance that refuses hosted re-plans (#3992, OYL_INSTANCE_REFUSE_HOSTED_REPLANS)', () => {
+  const hostedReplan = { ...replanBody(), source: 'instance-hosted' };
+
+  it('refuses one on instance-hosted, any key, before the operator’s settings or a consent are read, and queues nothing', async () => {
+    const offered = vi.fn(() => Promise.resolve(true));
+    const hostedConsent = vi.fn(() => Promise.resolve('https://hosted.example'));
+    const { world: w, replans, riders } = await replanWorld(1, {
+      analysis: { refuseHostedReplans: true, offered, hostedConsent },
+    });
+    const answer = await startReplan(w, riders[0]!.token, hostedReplan);
+    expect([answer.status, codeOf(answer)]).toStrictEqual([409, 'hosted_unavailable']);
+    // It names no value: a code, and no field or text of the request.
+    expect(fieldsOf(answer)).toBeUndefined();
+    expect(JSON.stringify(answer.body)).not.toContain('instance-hosted');
+    expect(offered).not.toHaveBeenCalled();
+    expect(hostedConsent).not.toHaveBeenCalled();
+    expect(await w.freshRead((store) => store.claimAnalysisJob())).toBeUndefined();
+    expect(replans.runs).toEqual([]);
+
+    // Nor is the model warmed for one.
+    const warmed = await w.call('POST', '/v1/analysis/replans/warm', {
+      token: riders[0]!.token,
+      body: { source: 'instance-hosted' },
+    });
+    expect([warmed.status, codeOf(warmed)]).toStrictEqual([409, 'hosted_unavailable']);
+  });
+
+  it('still runs a re-plan on the instance’s own model, and a hosted write-up', async () => {
+    const { world: w, replans, writeUps, riders } = await replanWorld(1, {
+      analysis: { refuseHostedReplans: true },
+    });
+    const token = riders[0]!.token;
+    await started(w, token);
+    const run = await replans.next();
+    expect(run.job.source).toBe('instance-local');
+    run.finish({ kind: 'proposed', proposal: null });
+    await w.analysis?.idle();
+
+    const writeUp = await w.call('POST', '/v1/analysis/jobs', {
+      token,
+      body: { ...jobBody(), source: 'instance-hosted', endpoint: 'https://hosted.example' },
+    });
+    expect(writeUp.status, JSON.stringify(writeUp.body)).toBe(202);
+    const hosted = await writeUps.next();
+    expect(hosted.job.source).toBe('instance-hosted');
+    hosted.finish({ kind: 'failed', why: 'engine-error' });
+    await w.analysis?.idle();
+  });
+
+  it('is off unless set: an instance that does not refuse queues a hosted re-plan as before', async () => {
+    const { world: w, replans, riders } = await replanWorld(1);
+    const answer = await startReplan(w, riders[0]!.token, hostedReplan);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(202);
+    const run = await replans.next();
+    expect(run.job.source).toBe('instance-hosted');
+    run.finish({ kind: 'proposed', proposal: null });
+    await w.analysis?.idle();
+  });
+});
+
 describe('warming the model as a workout ride with re-plans starts (#2841)', () => {
   const warm = (w: IdentityInstance, token: string, body: unknown = { source: 'instance-local' }) =>
     w.call('POST', '/v1/analysis/replans/warm', { token, body });

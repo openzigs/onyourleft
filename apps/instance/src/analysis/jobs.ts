@@ -321,6 +321,14 @@ export interface AnalysisJobsOptions {
    * refuses a job with no consent.
    */
   readonly hostedConsent?: (athleteId: string) => Promise<string | undefined>;
+  /**
+   * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS` (#3992): `true`, a re-plan or its
+   * warm-up naming `instance-hosted` is refused `hosted_unavailable` at the
+   * start, before the operator's settings, a consent or a key is read, and
+   * nothing is queued — on the rider's own key as on any other, whichever
+   * client asks. A write-up is not touched. Absent or `false`, as before.
+   */
+  readonly refuseHostedReplans?: boolean;
   /** Unix milliseconds. */
   readonly now: () => number;
   readonly log?: LogSink;
@@ -789,6 +797,17 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     };
   }
 
+  /** {@link refusedSource} for a re-plan, after #3992's refusal of every hosted one. */
+  async function refusedReplanSource(
+    athleteId: string,
+    source: AnalysisSource,
+  ): Promise<Outcome<never> | undefined> {
+    if (source === 'instance-hosted' && options.refuseHostedReplans === true) {
+      return { ok: false, code: 'hosted_unavailable' };
+    }
+    return refusedSource(athleteId, source);
+  }
+
   return {
     async start(caller, body) {
       if (!(await options.available())) return { ok: false, code: 'analysis_off' };
@@ -884,7 +903,10 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       ) {
         return refused([{ field: 'source', problem: 'must be instance-local or instance-hosted' }]);
       }
-      const notOffered = await refusedSource(caller.athleteId, body.source as AnalysisSource);
+      const notOffered = await refusedReplanSource(
+        caller.athleteId,
+        body.source as AnalysisSource,
+      );
       if (notOffered !== undefined) return notOffered;
       const input = readReplanInput(body.input);
       if (!input.ok) return refused(input.fields);
@@ -916,7 +938,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       if (body.source !== 'instance-local' && body.source !== 'instance-hosted') {
         return refused([{ field: 'source', problem: 'must be instance-local or instance-hosted' }]);
       }
-      const notOffered = await refusedSource(caller.athleteId, body.source);
+      const notOffered = await refusedReplanSource(caller.athleteId, body.source);
       if (notOffered !== undefined) return notOffered;
       // A hosted model is never loaded by anyone but its service; one in flight is enough.
       if (body.source !== 'instance-local' || engine.warm === undefined || stopping) {
