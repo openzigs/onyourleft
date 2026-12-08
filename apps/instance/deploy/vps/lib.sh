@@ -419,6 +419,19 @@ VPS_B2_HIDDEN_DAYS_MIN=14
 # bound, and check.sh --inside FAILs a rule that keeps one longer.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_B2_HIDDEN_DAYS=21
+# ---- PRE-DEPLOY SNAPSHOTS: how old one may get (#3980) -----------------------
+# deploy.sh keeps the last three pre-deploy/ snapshots by count, however old;
+# restic.sh backup, every 6 hours from its timer, removes one this many days
+# after the deploy that took it (the time in its name). The box's own disk is
+# copied by the provider's daily disk backup, which must keep 7 days of images
+# or fewer (docs/self-hosting/vps.md section 8). So data erased from the
+# instance after a deploy is on the box, or in a disk image of it, for at most
+# 21 days + 6 hours (until the next backup run removes the snapshot) + 7 days
+# (the newest image holding it, taken before that run) + 1 day (until the
+# provider deletes that image) = 29 days and 6 hours, inside the privacy
+# policy's 30 days. Raise it only with that sum still under 30.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_PRE_DEPLOY_KEEP_DAYS=21
 
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project

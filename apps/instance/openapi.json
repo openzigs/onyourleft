@@ -1437,7 +1437,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -1735,7 +1742,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -1935,7 +1949,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2036,7 +2057,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2419,7 +2447,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2496,7 +2531,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2598,7 +2640,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2698,7 +2747,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2927,7 +2983,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -3131,7 +3194,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -3249,7 +3319,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -5941,7 +6018,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -6168,7 +6252,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -10977,7 +11068,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11116,7 +11207,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -11420,7 +11518,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11881,7 +11979,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -11979,7 +12084,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -12533,7 +12638,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -12938,7 +13050,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13044,7 +13163,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13140,7 +13266,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13780,7 +13913,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14150,7 +14290,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14330,7 +14477,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14426,7 +14580,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14535,7 +14696,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14592,6 +14760,7 @@
                   "sealed_version_refused",
                   "sealed_downgrade_refused",
                   "account_suspended",
+                  "account_unconfirmed",
                   "step_up_required",
                   "registration_pending",
                   "registration_refused",
@@ -14890,6 +15059,16 @@
       },
       "account_suspended": {
         "description": "`account_suspended` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "account_unconfirmed": {
+        "description": "`account_unconfirmed` (403), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

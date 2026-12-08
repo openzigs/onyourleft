@@ -101,7 +101,9 @@
 #      file of the commit that is running, saved before step 3's checkout,
 #      never the new tag's.
 #   6. Takes a snapshot of the data into OYL_BACKUP_DIR/pre-deploy, with the
-#      previous image, before anything changes: whenever a previous image is
+#      previous image, before anything changes (the last three are kept here;
+#      restic.sh backup removes one VPS_PRE_DEPLOY_KEEP_DAYS days old, lib.sh,
+#      #3980): whenever a previous image is
 #      recorded, whatever `ps` said (an instance stopped by hand still has
 #      data the migration will move on). A `ps` that failed with no image
 #      recorded leaves nothing to take it with, and is refused, even with
@@ -140,7 +142,10 @@
 # refuses unless the tag points at the previous commit and the previous image
 # is the one built from it. It checks what .deployed says before using it
 # (#3869): the snapshot must be a snapshot's name in the pre-deploy folder,
-# never a path. After a release-key change (a tag signed by the old key that
+# never a path, and (#3980) still in that folder when the folder can be read:
+# restic.sh removes one VPS_PRE_DEPLOY_KEEP_DAYS days after it was taken, and
+# a rollback that found it gone would fail after the instance had stopped.
+# After a release-key change (a tag signed by the old key that
 # pins a new one), the previous tag no longer verifies against the running
 # tree's key and the rollback is refused, by design: a key change usually
 # means the old key may be compromised. docs/self-hosting/vps.md section 6.3
@@ -1104,7 +1109,7 @@ verify_previous() {
 # after a deploy that did not come up ready. <from> is the commit whose Alloy
 # config is running (alloy_up).
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" tagged
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" tagged pre_deploy
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
   # #3869: what .deployed says, checked before anything uses it. Not the
   # image against the commit (#3898): both callers have refused a mismatch
@@ -1112,6 +1117,18 @@ back_to() {
   # the same .deployed, so a check here could never fail.
   [ -z "${snapshot}" ] || snapshot_name "${snapshot}" ||
     stop 'rollback -- .deployed records a snapshot that is not a snapshot name in the pre-deploy folder; nothing was changed: check .deployed by hand'
+  # #3980: restic.sh removes a pre-deploy snapshot VPS_PRE_DEPLOY_KEEP_DAYS
+  # days after it was taken (the privacy policy's 30 days). Checked here,
+  # before anything stops, where the ops user can read the folder; where it
+  # cannot, the restore below is still the check.
+  if [ -n "${snapshot}" ]; then
+    pre_deploy="$(env_value OYL_BACKUP_DIR)"
+    pre_deploy="${pre_deploy:+${pre_deploy}/pre-deploy}"
+    if [ -n "${pre_deploy}" ] && [ -d "${pre_deploy}" ] && [ -r "${pre_deploy}" ] && [ -x "${pre_deploy}" ] &&
+      [ ! -d "${pre_deploy}/${snapshot}" ]; then
+      stop "rollback -- the pre-deploy snapshot .deployed names is gone (one is removed ${VPS_PRE_DEPLOY_KEEP_DAYS} days after the deploy); nothing was changed: docs/self-hosting/vps.md section 6.3"
+    fi
+  fi
   tagged="$(state tagged)"
   docker image inspect "${image}" > /dev/null 2>&1 || stop 'rollback -- the previous image is no longer on this box'
   if [ -n "${commit}" ]; then

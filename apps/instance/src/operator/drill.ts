@@ -6,7 +6,7 @@ import { resolveExtensionless } from '../node-imports.ts';
 
 /**
  * `node src/operator/drill.ts <command> …` — the restore drill's client
- * (#3731): `keygen`, `enroll`, `read-back` and `room` (#3862).
+ * (#3731): `keygen`, `enroll`, `confirm` (#3910), `read-back` and `room` (#3862).
  * `drill-client.ts` says what each does. `restore-drill.sh` runs `read-back`
  * and `room` in the instance's own image, against the restored instance. The resolve hook goes first, as in `cli.ts`.
  */

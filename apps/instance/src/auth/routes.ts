@@ -253,6 +253,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'deleteSession',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary: 'Sign out: the session is revoked on the instance, not only forgotten by the device.',
@@ -271,6 +272,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'setDisplayName',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -304,6 +306,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'createRoomTicket',
+    whileUnconfirmed: 'held',
     reaches: {
       exempt:
         'a room’s riders see each other: blocking inside a room is room moderation, #789’s (ADR 0028 D-6.4)',
@@ -313,7 +316,13 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     identity: true,
     auth: 'session',
     request: object({ declaredMassKilograms: { type: 'number' } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_eligible', 'not_found'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'validation_failed',
+      'not_eligible',
+      'not_found',
+    ],
     response: {
       contentType: 'application/json',
       schema: object({ ticket: string, expiresAt: integer, rejoinToken: string }),
@@ -377,6 +386,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/devices/{publicKey}/revoke',
     sealed: 'only',
     operationId: 'revokeDevice',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -400,6 +410,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/link-codes',
     sealed: 'only',
     operationId: 'createLinkCode',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -439,6 +450,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/auth/account-changes/acknowledge',
     operationId: 'acknowledgeAccountChanges',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -574,6 +586,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/username',
     sealed: 'only',
     operationId: 'setUsername',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -653,6 +666,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'confirmAdult',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -670,6 +684,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/recovery-email',
     sealed: 'only',
     operationId: 'setRecoveryEmail',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -692,6 +707,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/recovery-email/confirm',
     sealed: 'only',
     operationId: 'confirmRecoveryEmail',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -723,6 +739,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/recovery-email/clear',
     sealed: 'only',
     operationId: 'clearRecoveryEmail',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
@@ -754,6 +771,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     path: '/v1/auth/recovery/reset',
     sealed: 'only',
     operationId: 'resetRecovery',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
