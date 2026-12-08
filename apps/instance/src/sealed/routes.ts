@@ -50,11 +50,14 @@
  *   it was opened under. The early-refuse setting never refuses it.
  * - **The early-refuse setting** (`OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`): a `v: 1`
  *   request that is not a probe is the PLAINTEXT `sealed_version_refused`,
- *   after it opened (only then is the probe told apart).
+ *   after it opened (only then is the probe told apart) — and only while the
+ *   instance holds a hybrid key (#3935): until the first maintenance pass has
+ *   made it, `v: 1` is served (D-7, "make the key first").
  * - **The tripwire**: a `v: 1` request signed by a device key that has
  *   already sealed `v: 2` here is the SEALED `sealed_downgrade_refused`,
  *   carrying the mark, after its signature verified (the device is known only
- *   then, ADR 0047 D-8). A signed `v: 2` request records its key.
+ *   then, ADR 0047 D-8). A signed `v: 2` request records its key once it has
+ *   passed the freshness and replay checks (#3935).
  * - **`appVersion`**, in the frame header, is counted for every `v: 1`
  *   request and, apart, for every probe (`version-counts.ts`); it is never
  *   refused, and never logged.
@@ -441,9 +444,14 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     );
   }
   if (!hybrid) {
+    // ⚠️ Counted before the signature is checked (#3935): anyone who can seal
+    // can fill the day's 64 distinct versions. `version-counts.ts` says so.
     sealed.versions.countClassical(header.appVersion);
-    // D-7: the operator refuses `v: 1` early. Plaintext, by the ADR's word.
-    if (sealed.refuseClassical) return errorResponse('sealed_version_refused');
+    // D-7: the operator refuses `v: 1` early. Plaintext, by the ADR's word —
+    // and only once the hybrid key is held (#3935, "make the key first"):
+    // before the first maintenance pass has made it, refusing `v: 1` would
+    // refuse every sealed request, with no `v: 2` key to send them to.
+    if (sealed.refuseClassical && hybridRequired) return errorResponse('sealed_version_refused');
   }
   // A request with no session reaches the named sessionless routes and nothing else.
   if (caller === undefined && (header.method !== 'POST' || !SESSIONLESS_PATHS.has(pathname))) {
@@ -451,6 +459,8 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   }
   // 4. The signature, under the SESSION's key, or the inner statement's.
   const unsigned = caller === undefined && pathname === UNSIGNED_PATH;
+  /** The device key whose signature verified: the tripwire's record names it. */
+  let signedBy: string | undefined;
   if (!unsigned) {
     const key = caller !== undefined ? caller.deviceKey : statementKey(body);
     if (
@@ -476,7 +486,7 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     if (!hybrid && (await sealed.sealedHybridBefore(key))) {
       return sealedError(writer, 'sealed_downgrade_refused');
     }
-    if (hybrid) await sealed.recordHybridDevice(key);
+    signedBy = key;
   }
   // 5. Freshness, before the replay record: a stale request leaves no record.
   const now = sealed.nowSeconds();
@@ -487,6 +497,9 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   if ((await sealed.record(envelope.enc)) === 'replayed') {
     return sealedError(writer, 'replayed');
   }
+  // The tripwire's record (D-5), only now (#3935): a stale or replayed `v: 2`
+  // leaves none, as it leaves no replay record.
+  if (hybrid && signedBy !== undefined) await sealed.recordHybridDevice(signedBy);
   if (caller !== undefined) await sealed.touch(caller);
   // 7. The inner route, through the same table.
   const headers = new Headers();

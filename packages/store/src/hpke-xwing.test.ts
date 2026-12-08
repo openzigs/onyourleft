@@ -24,7 +24,7 @@ import { fromHex } from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { webCryptoHpkePrimitives } from './hpke-web-crypto';
-import { webXWingEncapsulator, xwingKemTesting } from './hpke-xwing';
+import { loadOnce, webXWingEncapsulator, xwingKemTesting } from './hpke-xwing';
 
 const port = webCryptoHpkePrimitives;
 
@@ -70,6 +70,22 @@ describe('the device’s X-Wing — #3913, ADR 0109 D-2, D-3', () => {
     expect(first.sharedSecret).toHaveLength(32);
     expect(first.enc).not.toEqual(second.enc);
     expect(first.sharedSecret).not.toEqual(second.sharedSecret);
+  });
+});
+
+describe('the library’s lazy import — #3935', () => {
+  it('is kept once it loads, shared while in flight, and imported again after a failure', async () => {
+    const load = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error('the chunk did not load'))
+      .mockResolvedValue('the library');
+    const library = loadOnce(load);
+    await expect(library()).rejects.toThrow('the chunk did not load');
+    // Not memoised: the next call imports again, rather than failing until a reload.
+    const [a, b] = await Promise.all([library(), library()]);
+    expect([a, b]).toEqual(['the library', 'the library']);
+    await expect(library()).resolves.toBe('the library');
+    expect(load).toHaveBeenCalledTimes(2);
   });
 });
 

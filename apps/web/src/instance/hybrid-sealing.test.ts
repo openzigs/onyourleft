@@ -41,6 +41,7 @@ import {
   HYBRID_STATE_STORAGE_KEY,
   PROBE_BACKOFF,
   ProbeBackoff,
+  ProbeBackoffs,
   readHybridState,
   writeHybridState,
 } from './hybrid-sealing';
@@ -184,11 +185,30 @@ async function device(send: InstanceSend, w: World, card?: string, storage = map
       }
     };
   };
+  /**
+   * One port's sealed sessions, one per call as the app opens them (#3935):
+   * a new transport each time, and the port's kit — its kept judgement of the
+   * keys and its back-offs — shared by all of them.
+   */
+  const portSessions = () => {
+    const open = heldSealedSession(sealing);
+    return async (): Promise<number | string> => {
+      const held = await open();
+      if (held.kind === 'closed') return held.why;
+      try {
+        return (await held.sealed.call('GET', '/v1/auth/session', { token: held.token })).status;
+      } catch (error) {
+        if (error instanceof InstanceUnreachableError) return error.why;
+        throw error;
+      }
+    };
+  };
   return {
     port,
     storage,
     ask,
     session,
+    portSessions,
     state: () => readHybridState(storage, testing.TEST_ORIGIN),
   };
 }
@@ -285,6 +305,35 @@ describe('an unmarked pin: the probe first — #3913, ADR 0109 D-5', () => {
     // And while the back-off says wait, the same session sends nothing at all.
     expect(await held()).toBe('waiting-for-instance');
     expect(sealedPosts(seen, from)).toHaveLength(1);
+  });
+});
+
+describe('a device marked mid-session — #3935', () => {
+  it('reads the keys once for the hybrid key, and keeps that judgement for the sign-in after', async () => {
+    const { w, send, seen } = await world();
+    const rider = await device(send, w);
+    const call = rider.portSessions();
+    const keyReads = (from: number) =>
+      seen.slice(from).filter((each) => each.path === '/v1/instance/keys').length;
+    expect(await call()).toBe(200);
+    // The instance makes its hybrid key; the next answer to the kept key carries the mark.
+    await w.instanceKeys.rotate({ hybrid: true });
+    expect(await call()).toBe(200);
+    expect(rider.state().hybridRequired).toBe(true);
+    // Marked, and the kept judgement holds no hybrid key: the keys are read for it.
+    let from = seen.length;
+    expect(await call()).toBe(200);
+    expect(sealedPosts(seen, from)).toEqual([expect.objectContaining({ v: 2 })]);
+    expect(keyReads(from)).toBe(1);
+    // And never again for this sign-in: the port keeps what that read judged.
+    from = seen.length;
+    expect(await call()).toBe(200);
+    expect(await call()).toBe(200);
+    expect(sealedPosts(seen, from)).toEqual([
+      expect.objectContaining({ v: 2 }),
+      expect.objectContaining({ v: 2 }),
+    ]);
+    expect(keyReads(from)).toBe(0);
   });
 });
 
@@ -605,9 +654,36 @@ describe('a pre-build instance — #3913, ADR 0109 D-3 item 10', () => {
     // The recorded reply really is the pre-build dispatch's sealed refusal.
     expect(fromBase64url((FIXTURE.reply as { nonce: string }).nonce)).toHaveLength(16);
   });
+
+  it('keeps its two private keys marked as test-only keys, beside the keys themselves (#3935)', () => {
+    const raw = JSON.parse(
+      readFileSync(new URL('./fixtures/pre-build-probe-reply.json', import.meta.url), 'utf8'),
+    ) as { provenance: { testOnlyKeys?: unknown } } & Record<string, unknown>;
+    expect(raw.provenance.testOnlyKeys).toMatch(/test keys made for this recording/);
+    const notes = readFileSync(
+      new URL('./fixtures/pre-build-probe-reply.md', import.meta.url),
+      'utf8',
+    );
+    expect(notes).toMatch(/private keys in it are test keys/);
+    // The only private keys in it are the two it names.
+    expect(Object.keys(raw).filter((key) => /private/i.test(key))).toEqual([
+      'instancePrivateKey',
+      'ephemeralPrivateKey',
+    ]);
+  });
 });
 
 describe('the back-off and the rider’s tap — #3913, ADR 0109 D-5 limit 3', () => {
+  it('is kept per origin, not per port: one instance’s silence does not hold back another’s probe (#3935)', () => {
+    const backoffs = new ProbeBackoffs(() => 0.5);
+    const silent = backoffs.for('https://a.example');
+    silent.failed(0);
+    expect(backoffs.for('https://a.example')).toBe(silent);
+    expect(backoffs.for('https://a.example').mayProbe(1)).toBe(false);
+    expect(backoffs.for('https://b.example').mayProbe(1)).toBe(true);
+    expect(backoffs.for('https://b.example').waiting).toBe(false);
+  });
+
   it('doubles from 2 s to a 5-minute cap, with jitter between half and all of each wait', () => {
     const low = new ProbeBackoff(() => 0);
     const high = new ProbeBackoff(() => 1);

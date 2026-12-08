@@ -16,7 +16,7 @@
  * | `oyl_http_requests_total` | `route` (the PATTERN, `/v1/rooms/{roomId}/ticket`), `status` |
  * | `oyl_http_refusals_total` | `route`, `reason` (the error code, `errors.ts`) |
  * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
- * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`) |
+ * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`). ⚠️ A `v: 1` request is counted before its signature is checked, so anyone can fill the day's 64 versions (#3935) |
  * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a

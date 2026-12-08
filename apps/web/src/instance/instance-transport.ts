@@ -552,11 +552,11 @@ export interface SealedCallDependencies {
    */
   readonly refreshKey?: (used: SealedInstanceKey) => Promise<SealedInstanceKey | undefined>;
   /**
-   * The X-Wing suite and the probe (#3913, ADR 0109 D-5). Every app path
-   * hands it in; without it a call is sealed classically as before #3913,
-   * which only a test does.
+   * The X-Wing suite and the probe (#3913, ADR 0109 D-5). Required (#3935):
+   * a call without it would seal classically and ignore the mark, and nothing
+   * but the type stops a new path from leaving it out.
    */
-  readonly hybrid?: HybridSealing;
+  readonly hybrid: HybridSealing;
 }
 
 /** What a sealed call needs for ADR 0109 D-5: the suite, the mark and the probe. */
@@ -756,23 +756,22 @@ export function sealedInstance(
       ...(sealing.signingKey === null ? {} : { signer: sealing.signingKey }),
       ...(extra.lastEventId === undefined ? {} : { lastEventId: extra.lastEventId }),
       ...(extra.pastedKey === true ? { minimumPadding: PASTED_KEY_PAD_BYTES } : {}),
-      ...(hybrid === undefined ? {} : { xwing: hybrid.xwing }),
-      ...(hybrid?.appVersion === undefined ? {} : { appVersion: hybrid.appVersion }),
+      xwing: hybrid.xwing,
+      ...(hybrid.appVersion === undefined ? {} : { appVersion: hybrid.appVersion }),
     });
   }
 
   // --- ADR 0109 D-5: the suite, the mark and the probe (#3913) ----------------
 
   const hybrid = sealing.hybrid;
-  let hybridKey = hybrid?.hybridKey;
-  const state = () => (hybrid === undefined ? undefined : readHybridState(hybrid.storage, origin));
+  let hybridKey = hybrid.hybridKey;
+  const state = () => readHybridState(hybrid.storage, origin);
   const keep = (change: Parameters<typeof writeHybridState>[2]) => {
-    if (hybrid !== undefined) writeHybridState(hybrid.storage, origin, change);
+    writeHybridState(hybrid.storage, origin, change);
   };
 
   /** The keys read again: both kept for every later request. */
   async function refreshed(): Promise<void> {
-    if (hybrid === undefined) return;
     const keys = await hybrid.refresh();
     if (keys.classical !== undefined) instanceKey = keys.classical;
     hybridKey = keys.hybrid;
@@ -785,7 +784,6 @@ export function sealedInstance(
    * `waiting-for-instance` when there was none — or the back-off says wait.
    */
   async function probe(): Promise<void> {
-    if (hybrid === undefined) return;
     if (!hybrid.backoff.mayProbe(now())) throw new InstanceUnreachableError('waiting-for-instance');
     const key = instanceKey;
     const unanswered = (): never => {
@@ -837,22 +835,21 @@ export function sealedInstance(
 
   /** The key the next request is sealed to, after the probe when one is owed (D-5). */
   async function suiteKey(): Promise<SealedInstanceKey> {
-    if (hybrid === undefined) return instanceKey;
     for (let step = 0; step < 3; step += 1) {
       if (hybridKey !== undefined) {
         keep({ hybridRequired: true });
         return hybridKey;
       }
       const held = state();
-      if (held?.hybridRequired === true) {
+      if (held.hybridRequired) {
         await refreshed();
         if (hybridKey !== undefined) return hybridKey;
         throw new InstanceUnreachableError('no-hybrid-key');
       }
       if (
-        held?.probesOnly !== true &&
+        !held.probesOnly &&
         instanceKey.serial !== undefined &&
-        held?.negativeSerial === instanceKey.serial
+        held.negativeSerial === instanceKey.serial
       ) {
         return instanceKey;
       }
@@ -863,7 +860,6 @@ export function sealedInstance(
 
   /** What a request's answer says for D-5: the mark kept, or "probes only" after none. */
   function observed(key: SealedInstanceKey, answer: { sealed: boolean; hybridRequired?: boolean }) {
-    if (hybrid === undefined) return;
     if (answer.sealed && answer.hybridRequired === true) keep({ hybridRequired: true });
     else if (!answer.sealed && key.hybrid !== true) keep({ probesOnly: true });
   }
@@ -965,7 +961,6 @@ export function sealedInstance(
     if (answer.sealed || !keyUnknown(answer.body)) return false;
     if (used.hybrid === true) {
       // #3913: the hybrid key was refused: read both keys again.
-      if (hybrid === undefined) return false;
       await refreshed();
       return hybridKey !== undefined && hybridKey.keyId !== used.keyId;
     }
@@ -1017,12 +1012,7 @@ export function sealedInstance(
       }
       // D-7: plaintext, so maybe the edge's. Never "update the app": read the
       // keys again and probe — once — and send again under what that says.
-      if (
-        !answer.sealed &&
-        key.hybrid !== true &&
-        hybrid !== undefined &&
-        versionRefused(answer.body)
-      ) {
+      if (!answer.sealed && key.hybrid !== true && versionRefused(answer.body)) {
         keep({ negativeSerial: undefined, probesOnly: true });
         await refreshed();
         key = await suiteKey();
@@ -1119,7 +1109,7 @@ export function sealedInstance(
     },
 
     async probeNow() {
-      if (hybrid === undefined || !hybrid.backoff.retryNow(now())) return false;
+      if (!hybrid.backoff.retryNow(now())) return false;
       await probe();
       return true;
     },

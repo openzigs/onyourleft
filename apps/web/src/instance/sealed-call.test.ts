@@ -37,12 +37,35 @@ import {
   MAXIMUM_SEALED_CALL_MILLISECONDS,
   SEALED_CALL_CACHE,
   sealedInstance,
+  type HybridSealing,
   type InstanceSend,
 } from './instance-transport';
 
 const ORIGIN = 'https://ride.example';
 const KEY_ID = '0123456789abcdef';
 const T0_SECONDS = 1_790_000_000;
+/** The classical serial the played instance's key carries. */
+const CLASSICAL_SERIAL = 4;
+
+/**
+ * ADR 0109 D-5's half of a call, which every call takes since #3935: a device
+ * holding a negative probe answer for {@link CLASSICAL_SERIAL}, so it seals
+ * `v: 1` with no probe first — what every test outside the hybrid block is about.
+ */
+function negativeAnswer(): HybridSealing {
+  const map = new Map([
+    [HYBRID_STATE_STORAGE_KEY, JSON.stringify({ [ORIGIN]: { n: CLASSICAL_SERIAL } })],
+  ]);
+  return {
+    xwing: webXWingEncapsulator,
+    storage: {
+      getItem: (key) => map.get(key) ?? null,
+      setItem: (key, value) => void map.set(key, value),
+    },
+    refresh: () => Promise.resolve({}),
+    backoff: new ProbeBackoff(),
+  };
+}
 
 /** A device key that signs with WebCrypto and is never exported. */
 async function deviceKey(): Promise<SigningKey> {
@@ -62,7 +85,7 @@ interface Played {
   clock: number;
   /** What each request's inner header said. */
   readonly seen: { method: string; path: string; issuedAt: number; lastEventId?: string }[];
-  readonly instanceKey: { keyId: string; publicKey: Uint8Array };
+  readonly instanceKey: { keyId: string; publicKey: Uint8Array; serial: number };
 }
 
 /**
@@ -87,7 +110,7 @@ async function playInstance(
   const played: Played = {
     clock: T0_SECONDS,
     seen: [],
-    instanceKey: { keyId: KEY_ID, publicKey: pair.publicKey },
+    instanceKey: { keyId: KEY_ID, publicKey: pair.publicKey, serial: CLASSICAL_SERIAL },
     send: vi.fn(async (_url: string, init: RequestInit) => {
       const envelope = parseSealedEnvelope(
         JSON.parse(init.body as string) as Record<string, unknown>,
@@ -166,6 +189,7 @@ async function client(played: Played, deviceSecondsBehind = 0) {
       sha256: webCryptoSha256,
       clock,
       now: () => (T0_SECONDS - deviceSecondsBehind) * 1000,
+      hybrid: negativeAnswer(),
     },
     played.send,
   );
@@ -503,6 +527,8 @@ describe('a key the instance no longer holds (#2776)', () => {
     const retired = {
       keyId: 'fedcba9876543210',
       publicKey: (await webCryptoHpkePrimitives.generateX25519KeyPair()).publicKey,
+      // The serial the device holds a negative probe answer for: a key at it is sealed to at once.
+      serial: CLASSICAL_SERIAL,
     };
     const sealedTo: string[] = [];
     const refreshed: string[] = [];
@@ -525,6 +551,7 @@ describe('a key the instance no longer holds (#2776)', () => {
           refreshed.push(used.keyId);
           return refresh(retired);
         },
+        hybrid: negativeAnswer(),
       },
       send,
     );
@@ -541,7 +568,11 @@ describe('a key the instance no longer holds (#2776)', () => {
       body: { path: '/v1/auth/session' },
     });
     expect(refreshed).toEqual([retired.keyId]);
-    expect(sealedTo).toEqual([retired.keyId, KEY_ID]);
+    // The plaintext refusal was no readable sealed reply, so the device is in
+    // "probes only" (ADR 0109 D-5 limit 2): the new key is probed, then the
+    // call goes once (#3935: every call takes the hybrid half).
+    expect(sealedTo).toEqual([retired.keyId, KEY_ID, KEY_ID]);
+    expect(played.seen.map((each) => each.path)).toEqual(['/v1/sealed/probe', '/v1/auth/session']);
     sealedTo.length = 0;
     expect((await http.call('GET', '/v1/auth/session', { token: 't' })).status).toBe(200);
     expect(sealedTo).toEqual([KEY_ID]);
@@ -570,15 +601,18 @@ describe('a key the instance no longer holds (#2776)', () => {
       publicKey: (await webCryptoHpkePrimitives.generateX25519KeyPair()).publicKey,
     };
     const { http, sealedTo, retired } = await rekeying(played, async () => Promise.resolve(other));
-    expect((await http.call('GET', '/v1/x', { token: 't' })).status).toBe(400);
+    // The new key is probed first ("probes only" after a plaintext refusal),
+    // and refused too: no answer, so the call itself is never sent again.
+    await expect(http.call('GET', '/v1/x', { token: 't' })).rejects.toMatchObject({
+      why: 'waiting-for-instance',
+    });
     expect(sealedTo).toEqual([retired.keyId, other.keyId]);
     const streamed = await rekeying(played, async () => Promise.resolve(other));
-    const result = await streamed.http.stream('/v1/stream', {
-      token: 't',
-      onEvent: () => undefined,
-    });
-    expect(result).toMatchObject({ outcome: 'cut', refused: { status: 400 } });
+    await expect(
+      streamed.http.stream('/v1/stream', { token: 't', onEvent: () => undefined }),
+    ).rejects.toMatchObject({ why: 'waiting-for-instance' });
     expect(streamed.sealedTo).toEqual([streamed.retired.keyId, other.keyId]);
+    expect(played.seen).toEqual([]);
   });
 
   it('never acts on a SEALED `instance_key_unknown`: only a plaintext one is that refusal', async () => {
@@ -594,6 +628,7 @@ describe('a key the instance no longer holds (#2776)', () => {
         clock: createInstanceClock(),
         now: () => T0_SECONDS * 1000,
         refreshKey,
+        hybrid: negativeAnswer(),
       },
       played.send,
     );
@@ -614,7 +649,9 @@ describe('a key the instance no longer holds (#2776)', () => {
     });
     expect(result).toEqual({ outcome: 'finished', lastEventId: '3' });
     expect(events).toEqual(['1', '2', '3']);
-    expect(sealedTo).toEqual([retired.keyId, KEY_ID]);
+    // Probed first, as a call is ("probes only" after the plaintext refusal).
+    expect(sealedTo).toEqual([retired.keyId, KEY_ID, KEY_ID]);
+    expect(played.seen.map((each) => each.path)).toEqual(['/v1/sealed/probe', '/v1/stream']);
   });
 
   it('ends a stream cut with the refusal when no other key comes back', async () => {

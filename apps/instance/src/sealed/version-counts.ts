@@ -22,6 +22,15 @@
  *   SEPARATELY for probes and for `v: 1` requests. Anything else is
  *   {@link OTHER_VERSION}. A value is never refused because of this, and never
  *   logged as given: it reaches `/metrics` only as a label the grammar made.
+ * - ⚠️ **A `v: 1` request is counted BEFORE its signature is checked**
+ *   (#3935): the count is taken as soon as the request has opened and is told
+ *   apart from a probe, so the early-refuse setting can answer it. Anyone who
+ *   can seal to the instance's classical key — which it publishes — can
+ *   therefore fill the period's {@link APP_VERSION_CAP} distinct `v: 1`
+ *   values with versions no app has, after which a real new version counts
+ *   as {@link OTHER_VERSION} until the next UTC day. The counts are a guide
+ *   for the owner's phase-3 decision, never an attestation, and a cap that
+ *   fills early is itself a sign to read them with care.
  */
 
 import { isAppVersion } from '@onyourleft/domain';

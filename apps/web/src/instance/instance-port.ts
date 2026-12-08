@@ -72,7 +72,7 @@ import { APP_VERSION } from './app-version';
 import {
   HYBRID_STATE_STORAGE_KEY,
   HYBRID_TEXT,
-  ProbeBackoff,
+  ProbeBackoffs,
   readHybridState,
   writeHybridState,
 } from './hybrid-sealing';
@@ -1260,8 +1260,11 @@ export type HeldSealedSession =
 interface SealingKit {
   readonly clock: InstanceClock;
   readonly crypto: PinCrypto;
-  /** The probe's back-off (#3913, ADR 0109 D-5): one per port, so every call shares it. */
-  readonly backoff: ProbeBackoff;
+  /**
+   * The probe's back-offs (#3913, ADR 0109 D-5): one per origin (#3935), kept
+   * for the port's life, so every call to an instance shares its own.
+   */
+  readonly backoffs: ProbeBackoffs;
   /**
    * What is learnt of an instance this device holds no pin for yet — a claim,
    * a sign-in, a link before it is kept (#3913): in memory, for the port's
@@ -1280,7 +1283,7 @@ function sealingKit(dependencies: SealingDependencies): SealingKit {
       verifier: dependencies.verifier ?? webCryptoVerifier,
       now: dependencies.now ?? (() => Date.now()),
     },
-    backoff: new ProbeBackoff(),
+    backoffs: new ProbeBackoffs(),
     unpinned: new Map(),
     held: {},
   };
@@ -1344,11 +1347,18 @@ function hybridSealingFor(
     ...(APP_VERSION === undefined ? {} : { appVersion: APP_VERSION }),
     storage: hybridStorageFor(dependencies, kit, origin),
     ...(hybridKey === undefined ? {} : { hybridKey }),
-    backoff: kit.backoff,
+    backoff: kit.backoffs.for(origin),
     refresh: async () => {
       const account = readInstanceAccount(dependencies.storage);
       if (account?.origin !== origin) return {};
       const judged = await judgeAccount(dependencies.storage, account, dependencies, kit.crypto);
+      // #3935: what this read trusts replaces the port's kept judgement of
+      // the same pin, so the next sealed session seals to it and does not read
+      // the keys again. A judgement that trusts nothing replaces nothing.
+      const kept = kit.held.judgement;
+      if (judged.instanceKey !== undefined && kept?.origin === origin && kept.pin === account.pin) {
+        kit.held.judgement = { ...kept, judged: Promise.resolve(judged) };
+      }
       return {
         ...(judged.instanceKey === undefined ? {} : { classical: judged.instanceKey }),
         ...(judged.hybridKey === undefined ? {} : { hybrid: judged.hybridKey }),
@@ -2265,7 +2275,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       return { kind: 'pinned' };
     },
 
-    probeWaiting: () => (kit.backoff.waiting ? HYBRID_TEXT.waiting : undefined),
+    probeWaiting: () => {
+      const origin = readInstanceAccount(storage)?.origin;
+      return origin !== undefined && kit.backoffs.for(origin).waiting
+        ? HYBRID_TEXT.waiting
+        : undefined;
+    },
 
     probeNow: async () => {
       const session = await sealedSessionOf(dependencies, kit);

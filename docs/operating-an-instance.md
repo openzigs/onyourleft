@@ -1011,7 +1011,8 @@ under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others
 - **Refusing classical requests early: `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`** (`off` by default). On,
   every classical (`v: 1`) sealed request is refused with the plaintext `sealed_version_refused`,
   except the probe (below). At start, with the setting on and no X-Wing key, the instance makes one
-  first (a rotation), and refuses to start if it cannot. Turn it on only once every rider's app is
+  first (a rotation), and refuses to start if it cannot; until that key is made it still serves
+  classical requests, so nothing is refused while there is no X-Wing key to send them to. Turn it on only once every rider's app is
   from the build: an app older than it shows its generic error, and telling those riders to update
   is yours to do.
 - **What `/metrics` counts for that decision.** `oyl_sealed_classical_requests{app_version}` counts
@@ -1020,14 +1021,20 @@ under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others
   that is not three numbers of at most four digits, or a new value past the day's 64 distinct
   ones). `oyl_sealed_probes{app_version}` counts probes, apart, under their own cap of 64.
   `oyl_sealed_counts_period_start_seconds` says which UTC day the counts are for: **every count
-  starts again at 00:00 UTC.** The version is never logged.
+  starts again at 00:00 UTC.** The version is never logged. ⚠️ A classical request is counted
+  before its signature is checked, so anyone can fill the day's 64 distinct versions with made-up
+  ones: read a day whose `other` count jumps with care, and never as proof of what riders run.
 - **The probe.** A device pinned before your instance had an X-Wing key sends one sealed request
   first, `POST /v1/sealed/probe`, with no session and no body, and learns from the sealed answer
   whether to seal post-quantum. It counts against the same per-address limit as signing in, and the
   app backs off when it gets no answer.
 - **The tripwire.** A device key that has sealed post-quantum once is refused, sealed, with
   `sealed_downgrade_refused` if it ever seals classically again: an app reinstalled at a version
-  older than the build, on the same device key, is locked out until it is updated.
+  older than the build, on the same device key, is locked out until it is updated. The instance
+  keeps those device public keys in `sealed_hybrid_device`, recorded only for a request that
+  passed the freshness and replay checks; a key no account holds live (revoked, or never
+  registered) is forgotten a day after it was first recorded, and an erased account's keys go
+  with the account.
 - **A restore** from a backup older than the X-Wing key leaves an instance without one, and every
   device that sealed post-quantum refuses to seal to it: rotate at once with
   `instance-key rotate --hybrid` (phase 1).

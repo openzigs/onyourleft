@@ -131,6 +131,43 @@ describe('a first hybrid key, in phase 1 — #3913, ADR 0109 D-4, D-7', () => {
   });
 });
 
+describe('a rotation is one write — #3935, ADR 0109 D-4', () => {
+  it('leaves both keys as they were when the hybrid key cannot be written: never the classical key alone', async () => {
+    store = await openSqlStore(join(directory, 'instance.sqlite'));
+    const real = store;
+    let classicalId: string | undefined;
+    let armed = false;
+    // The hybrid row is refused INSIDE the store's write, as a crash between
+    // the two rows would stop it: it collides with the classical row's id.
+    const spoilt: SqlStore = {
+      ...real,
+      addEncryptionKey: (...written: Parameters<SqlStore['addEncryptionKey']>) => {
+        const [key, hybrid] = written.map((row) => {
+          if (row?.role === 'encryption') classicalId = row.keyId;
+          return armed && row?.role === 'hybrid'
+            ? { ...row, keyId: classicalId ?? row.keyId }
+            : row;
+        });
+        return real.addEncryptionKey(key!, hybrid);
+      },
+    };
+    const k = createInstanceKeys({
+      store: spoilt,
+      secret: SECRET,
+      origin: ORIGIN,
+      now: () => clock.s,
+      xwing: true,
+    });
+    await k.maintain();
+    await k.rotate({ hybrid: true });
+    const held = await rows();
+    clock.s += 60;
+    armed = true;
+    await expect(k.rotate()).rejects.toThrow(/UNIQUE/);
+    expect(await rows()).toEqual(held);
+  });
+});
+
 describe('once a hybrid key is held — #3913, ADR 0109 D-4, D-7', () => {
   it('every rotation of the rule makes a new one with the classical key, at the same serial', async () => {
     const k = await keys();
