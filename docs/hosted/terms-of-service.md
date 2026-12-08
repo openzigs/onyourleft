@@ -158,8 +158,8 @@ take an intimate image down within 48 hours of a report.
 
 - **You can leave at any time**: press **Delete my account on this instance** on the Instance screen.
   This server deletes your account and what it holds about you at once, and the copies in our own
-  backups within 30 days; the privacy policy says how long the server host's own daily backup keeps
-  them. Your rides stay on your device.
+  backups within 30 days; the server host's own daily backup keeps them for the time its plan keeps
+  it, as the privacy policy says. Your rides stay on your device.
 - **We can suspend or close an account** that breaks these terms (section 7 says how, and how to
   appeal).
 - **If we close the server**, we tell every rider by email at least **30 days** before, so that you

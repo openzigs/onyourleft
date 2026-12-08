@@ -49,14 +49,30 @@ const PUBLISHED_VERSIONS = [...PAGE.matchAll(/^### Version (\S+)$/gm)].map(
 const sha256 = (text: string): string => createHash('sha256').update(text).digest('hex');
 
 /**
+ * Only the quoted lines of a version's block: the words the app shows. The
+ * lines between them ("Beside the box:", a later "replaced by" note) are the
+ * page's own, and may change without changing what anyone agreed to (the
+ * delivery review's finding 3 of the second fix round).
+ */
+const quotedWords = (block: string): string =>
+  asProse(
+    block
+      .split('\n')
+      .filter((line) => line.startsWith('>'))
+      .join('\n'),
+  );
+
+/**
  * **The words of each published version, by hash** (the delivery review's
  * finding 3). A version a rider agreed to is the evidence of what they agreed
  * to, so its words never change: a new wording is a new version, with a new
  * line here. Changing a hash here to make this test pass is changing what
- * riders agreed to.
+ * riders agreed to. The one exception: a version not yet on `main` has been
+ * agreed to by nobody, so until it merges its words and its hash may change
+ * together, in the same commit.
  */
 const PUBLISHED_WORDS: Readonly<Record<string, string>> = {
-  '2026-12-08': 'db15f3e981ea7046dd5105a11ca4d78b720a49b59e1e16214d0980c5c6d71cfc',
+  '2026-12-08': '7b0466a6df56646860d7d1037a4df8968915bf3bee969a16786532bd565306f3',
 };
 const POLICY = asProse(read('docs/privacy-policy.md'));
 
@@ -88,7 +104,7 @@ describe('the consent to health data, as published (#3515)', () => {
     const { hint } = HEALTH_DATA_CONSENT;
     expect(hint).not.toContain('only when you sync');
     expect(hint).toContain(
-      'This server collects it when you sync and when you ask for a write-up of a ride, and while you ride in a room or race you join',
+      'This server collects it when you sync, when you make a room (its route) or publish a segment (its path), and when you ask for an AI feature, such as a write-up of a ride, a re-plan or the AI pacer and bots; and while you ride in a room or race you join',
     );
     expect(hint).toContain(
       'your declared weight as you join, and the result of a race, which it keeps',
@@ -118,10 +134,21 @@ describe('the consent to health data, as published (#3515)', () => {
   it('keeps every published version’s words unchanged: a later edit to one goes red (review finding 3)', () => {
     expect(Object.keys(PUBLISHED_WORDS)).toEqual(PUBLISHED_VERSIONS);
     for (const version of PUBLISHED_VERSIONS) {
-      expect(sha256(asProse(versionBlock(PAGE, version))), `the words of version ${version}`).toBe(
-        PUBLISHED_WORDS[version],
-      );
+      expect(
+        sha256(quotedWords(versionBlock(PAGE, version))),
+        `the words of version ${version}`,
+      ).toBe(PUBLISHED_WORDS[version]);
     }
+  });
+
+  it('hashes only the quoted words, so a note beside a version leaves its hash alone (delivery review finding 3)', () => {
+    const block = versionBlock(PAGE, HEALTH_DATA_CONSENT_VERSION);
+    const noted = block.replace('With a link to this page.', 'Replaced by a later version.');
+    expect(noted).not.toBe(block);
+    expect(sha256(quotedWords(noted))).toBe(sha256(quotedWords(block)));
+    expect(quotedWords(block)).toBe(
+      asProse(`${HEALTH_DATA_CONSENT.label}\n${HEALTH_DATA_CONSENT.hint}`),
+    );
   });
 
   it('is named by the privacy policy and the policy links the page', () => {
@@ -207,6 +234,57 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
       'write-ups only: never the AI pacer, the AI bots, a picture or a re-plan',
     );
     expect(record).toContain("write-ups on the project's key, and nothing else");
+  });
+
+  it('says an app or admin change is kept only with its log entry, and a registration decision goes to both logs (delivery review findings 1 and 5)', () => {
+    for (const text of [POLICY, asProse(PAGE)]) {
+      expect(text).not.toContain('If that entry cannot be written, the change still happens');
+      expect(text).not.toContain('if that entry cannot be written, the change still happens');
+      expect(text).toContain(
+        'From the app or the admin pages, a change is kept only with its entry: if the entry cannot be written, neither is the change.',
+      );
+      expect(text).toContain(
+        "Only the operator command's migrations, backups and restores still stand if their entry cannot be written",
+      );
+      expect(text).toContain(
+        'a registration decision made from the admin pages is written to both logs',
+      );
+    }
+  });
+
+  it('names every own-key AI path in the at-your-direction sentence, and says what other riders see (delivery review 2, owner ruling 3)', () => {
+    const page = asProse(PAGE);
+    expect(page).toContain(
+      "passes what an AI feature you use sends (a ride for a write-up, a re-plan's blocks, the numbers the AI pacer and AI bots are sent during a ride), or a picture, to the service you named",
+    );
+    expect(page).toContain('What you choose to show other riders is seen by them');
+    for (const shown of [
+      'a segment you publish, by every rider on the hosted instance',
+      'the route of a room you make, by the riders you share its code with',
+      "a race's result, by the riders in that race",
+    ]) {
+      expect(page).toContain(shown);
+    }
+  });
+
+  it('promises the processor notice the runbook sends on each deletion (owner ruling 1)', () => {
+    expect(asProse(PAGE)).toContain(
+      'We also tell each processor that holds a copy (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in a notice that names no rider, and record that we did and when.',
+    );
+    expect(asProse(read('docs/self-hosting/vps-runbooks.md'))).toContain(
+      'send each processor that holds a copy a notice that names no rider',
+    );
+  });
+
+  it('gives the host backup the same bound in the terms as in the policy (Fable nit 5)', () => {
+    const terms = asProse(read('docs/hosted/terms-of-service.md'));
+    expect(terms).not.toContain('the privacy policy says how long');
+    expect(terms).toContain(
+      "the server host's own daily backup keeps them for the time its plan keeps it, as the privacy policy says",
+    );
+    expect(POLICY).toContain(
+      "the server's host keeps its own daily backup of the server for the time its plan keeps it",
+    );
   });
 
   it('lists every mail Resend sends, not only codes (Fable finding 8)', () => {

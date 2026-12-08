@@ -28,7 +28,7 @@
 | | |
 |---|---|
 | Templates approved on | 2026-09-30, by the owner: *"Safety draft looks good"* |
-| Delivery channel chosen (see "OPEN: where a statement is delivered") | Not chosen. Public rooms wait for #910; until then a rider can write to [matt@openzigs.com](mailto:matt@openzigs.com) |
+| Delivery channel chosen (see "OPEN: where a statement is delivered") | Not chosen. Public rooms wait for #910; until then a rider can write to [matt@openzigs.com](mailto:matt@openzigs.com) (this address since 2026-12-08, owner ruling on [#3977](https://github.com/openzigs/onyourleft/pull/3977)) |
 | Signature | The owner, 2026-09-30: *"Safety draft looks good"* |
 
 ## When a statement is owed

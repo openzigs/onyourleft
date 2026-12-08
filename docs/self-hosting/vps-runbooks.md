@@ -292,3 +292,27 @@ pull request or your private notes; never the raw output.
 - [ ] **No agent session on the box from then on**: nothing but you reaches it, by any route.
 - [ ] The setup log is in your private notes, and nothing of it is in the repository, an issue or a
       pull request.
+
+## 5. A deletion request
+
+The instance deletes an account at once: a rider's own *Delete my account on this instance*, or
+`account-erase --confirm` for a request sent to the address on `/legal`. What it cannot reach is the
+copy a processor holds, in a backup above all. Washington's My Health My Data Act asks that each
+processor holding a copy be told of each deletion request, and the hosted pages promise it
+([Consumer Health Data page](../hosted/consumer-health-data.md), **To have it deleted**).
+
+1. **On each deletion request, send each processor that holds a copy a notice that names no rider**:
+   for the project's hosted instance, OVHcloud (the server and its own daily backup), Backblaze (the
+   encrypted backup copy) and the AI model service
+   ([the processing record](../hosted/processing-agreements.md)). Say that a deletion request was
+   received on that date, and that the copies they hold for the instance, backups included, are to
+   be gone as their backups age out, and never more than six months after the request, as the
+   hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
+2. **A rider's own deletion in the app tells you nothing**, by design: the instance keeps no record
+   of it. So send the same notice on the first day of each month as well, for any deletion made in
+   the app in the month before.
+3. **Record the fact and the date** of each notice, and to whom it went, in your private notes, with
+   the date of the request it answers. Nothing that names the rider.
+
+Resend, the mail provider, gets no notice: it receives no consumer health data (an email address,
+the codes it mails and notices about the account), and it deletes its sent mail after 30 days.

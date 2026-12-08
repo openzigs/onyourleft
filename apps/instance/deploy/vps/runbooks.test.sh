@@ -1077,5 +1077,22 @@ for line in 'has its agreement **dated**' '**zero data retention** setting was r
   fi
 done
 
+# Section 5 is the step behind the Consumer Health Data page's promise to
+# tell each processor of a deletion request (#3515, the owner's ruling of
+# 2026-12-08 on the Fable 5.2 check's finding 1): a notice naming no rider,
+# to each processor holding a copy, also for deletions made in the app, with
+# the fact and the date recorded. Read as one line of words, like section 4.
+deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
+for line in 'send each processor that holds a copy a notice that names no rider' \
+  'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
+  'send the same notice on the first day of each month as well' \
+  '**Record the fact and the date** of each notice' 'Resend, the mail provider, gets no notice'; do
+  if grep -qF -- "${line}" <<< "${deletion}"; then
+    ok "deletion request: ${line}"
+  else
+    bad "deletion request: ${line}" "section 5 of vps-runbooks.md has no such line"
+  fi
+done
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

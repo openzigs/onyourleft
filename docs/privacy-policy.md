@@ -495,11 +495,14 @@ share with them there. Its [terms of service](hosted/terms-of-service.md) say so
 - We **never sell** it, never use it for **advertising**, and never use it to **train an AI model**.
 - Only the project's owner can reach the server. A change made through its operator command, its
   admin pages or the app's Operate area is written to the server's operator log: a migration, a
-  backup or restore, a change to a key or a setting, an account erased, and the like. If that entry
-  cannot be written, the change still happens and the command says so where it ran. A moderation
-  decision, such as a suspension, is written to the server's moderation log instead. **Reading is
-  not logged**, and the owner, who signs in to the server itself, can also read its database and
-  backup files directly, which leaves no entry anywhere.
+  backup or restore, a change to a key or a setting, an account erased, and the like. From the app
+  or the admin pages, a change is kept only with its entry: if the entry cannot be written, neither
+  is the change. Only the operator command's migrations, backups and restores still stand if their
+  entry cannot be written, and the command says so where it ran. A moderation decision, such as a
+  suspension, is written to the server's moderation log instead, and a registration decision made
+  from the admin pages is written to both logs. **Reading is not logged**, and the owner, who signs
+  in to the server itself, can also read its database and backup files directly, which leaves no
+  entry anywhere.
 - The location rules of this policy hold there as everywhere: no coordinate in any log, error or
   message, your privacy zones trimmed from what is shared, and masking before anything goes to an
   AI service.

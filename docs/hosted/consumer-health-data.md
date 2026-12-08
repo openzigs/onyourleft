@@ -75,18 +75,24 @@ Only to give you what you ask for:
 AI model. The people who run the hosted instance can technically read what you sync to it: sealing
 protects it on the way, not on the server. Access to the server is limited to the project's owner.
 A change made through the server's operator command, its admin pages or the app's Operate area is
-written to the server's operator log; if that entry cannot be written, the change still happens and
-the command says so where it ran. A moderation decision, such as a suspension, is written to the
-server's moderation log instead. **Reading is not logged**, and the owner, who signs in to the server
-itself, can also read its database and backup files directly, which leaves no entry anywhere.
+written to the server's operator log. From the app or the admin pages, a change is kept only with
+its entry: if the entry cannot be written, neither is the change. Only the operator command's
+migrations, backups and restores still stand if their entry cannot be written, and the command says
+so where it ran. A moderation decision, such as a suspension, is written to the server's moderation
+log instead, and a registration decision made from the admin pages is written to both logs.
+**Reading is not logged**, and the owner, who signs in to the server itself, can also read its
+database and backup files directly, which leaves no entry anywhere.
 
 ## Who we share it with
 
 **We share it with no third party and no affiliate.** We have no affiliates. **At your direction**,
-on a key you hold yourself, the hosted instance passes a ride for a write-up, or a picture, to the
-service you named: that service is yours, not our processor, and works under its own terms. These
-companies process it **for us**, as our processors, under a data processing agreement, and only to
-run the service:
+on a key you hold yourself, the hosted instance passes what an AI feature you use sends (a ride for
+a write-up, a re-plan's blocks, the numbers the AI pacer and AI bots are sent during a ride), or a
+picture, to the service you named: that service is yours, not our processor, and works under its
+own terms. **What you choose to show other riders is seen by them**: a segment you publish, by every
+rider on the hosted instance; the route of a room you make, by the riders you share its code with;
+and a race's result, by the riders in that race. These companies process it **for us**, as our
+processors, under a data processing agreement, and only to run the service:
 
 | Processor | What it does for us | What of your consumer health data it receives |
 | --- | --- | --- |
@@ -127,7 +133,7 @@ Beside the box:
 
 Under it:
 
-> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync and when you ask for a write-up of a ride, and while you ride in a room or race you join it collects your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you is sent only while you have switched on sending the side camera's pictures to this server, is not kept by this server, and is looked at only by a service you hold your own key for. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
+> We treat everything you sync to this server as consumer health data: your rides, with your heart rate, power and cadence, and where and when you rode. This server collects it when you sync, when you make a room (its route) or publish a segment (its path), and when you ask for an AI feature, such as a write-up of a ride, a re-plan or the AI pacer and bots; and while you ride in a room or race you join it collects your power and cadence, your declared weight as you join, and the result of a race, which it keeps. It keeps it with your account, and uses it only to give you what you ask for: your rides on your other devices, rooms and races, and AI features you ask for. The companies that run this server for its operator store it for them, and an AI service is sent a ride only when you ask for an AI feature and have agreed to that service. A picture of you is sent only while you have switched on sending the side camera's pictures to this server, is not kept by this server, and is looked at only by a service you hold your own key for. It is never sold. The operator of this server can read it. To withdraw your consent, delete your account on the Instance screen, and this server deletes your health data; the rides on this device stay.
 
 With a link to this page.
 
@@ -166,7 +172,9 @@ about you:
   your consumer health data at once. The only copies our processors still hold are in whole-server
   backups, which cannot be edited one account at a time, so they age out: an erased account is gone
   from every backup we keep within 30 days, and the server host's own daily backup within the time
-  its plan keeps it, and never more than six months after your request.
+  its plan keeps it, and never more than six months after your request. We also tell each processor
+  that holds a copy (OVHcloud, Backblaze and the AI model service) that a deletion was asked for, in
+  a notice that names no rider, and record that we did and when.
 - **Not to be treated worse for using them.** Using any of these rights changes nothing else about
   how we treat you.
 

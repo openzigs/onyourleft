@@ -40,7 +40,7 @@
 | | |
 |---|---|
 | Procedure approved on | 2026-09-30, by the owner: *"Safety draft looks good"* |
-| Contact address chosen | [matt@openzigs.com](mailto:matt@openzigs.com) |
+| Contact address chosen | [matt@openzigs.com](mailto:matt@openzigs.com), changed on 2026-12-08 (owner ruling on [#3977](https://github.com/openzigs/onyourleft/pull/3977)) |
 | Conflict-of-interest option chosen (see "A notice or complaint about the moderator") | The owner decides it, declares the conflict in the statement of reasons, and logs it |
 | Target times chosen (see "Target times") | 48 hours for notices of illegal content; 7 days for other reports and complaints |
 | Signature | The owner, 2026-09-30: *"Safety draft looks good"* |
@@ -60,7 +60,7 @@ that criterion is superseded by #905.** This procedure is written for one person
 | **The notice page on the instance** (for example `/report`), for anybody, with or without an account | Anybody: users and people who are not users | **Not built.** Filed as [#907](https://github.com/openzigs/onyourleft/issues/907) |
 | **A link from the app** to that page, from the report control and from About | Riders | **Not built.** Filed as [#907](https://github.com/openzigs/onyourleft/issues/907) |
 | **The legal and contact page on the instance** (for example `/legal`), naming the points of contact and the notice page | Anybody | **Not built.** Filed as [#908](https://github.com/openzigs/onyourleft/issues/908) |
-| **The private contact address** [matt@openzigs.com](mailto:matt@openzigs.com) | Anybody | **Chosen** (owner, 2026-09-30). It is also the address for statements of reasons that cannot be delivered in the app, and for requests to delete |
+| **The private contact address** [matt@openzigs.com](mailto:matt@openzigs.com) | Anybody | **Chosen** (owner, 2026-09-30); this address since 2026-12-08 (owner ruling on [#3977](https://github.com/openzigs/onyourleft/pull/3977)). It is also the address for statements of reasons that cannot be delivered in the app, and for requests to delete |
 | **Reporting a rider** in the app (#83), and in a room (#789) | Signed-in riders only | #83's report exists. #789's in-room report is not built |
 
 ⚠️ **Until #907 exists, a person who is not a rider can write to [matt@openzigs.com](mailto:matt@openzigs.com) but has no in-app way; a person who is not a rider has no way to send a
