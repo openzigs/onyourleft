@@ -16,6 +16,7 @@ import {
   hostedKeyState,
   importSecretKey,
   ownHostedKeyState,
+  pictureHostedKeyState,
   jobHostedKeyState,
   jobKeyHolder,
   type HostedKeyState,
@@ -267,6 +268,13 @@ export interface StartedInstance {
    * open on an instance with accounts.
    */
   hostedSettings(): HostedSettings | undefined;
+  /**
+   * The side camera's look (#1106), as the route is handed it: what
+   * `instance.test.ts` reads to show a picture never reaches the project's
+   * key on a metered instance (#3513). `undefined` until the store is open on
+   * an instance with accounts.
+   */
+  sidePose(): SidePose | undefined;
   /**
    * The hosted model key (#1097), opened with `OYL_INSTANCE_SECRET_KEY` if it
    * can be — what `analysis/source.ts` §`modelForSource` is handed by the
@@ -1026,14 +1034,16 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // a hosted key under. A job a stopped instance left unended is failed `interrupted`
       // before any new one is queued, and is never run again.
       const reading = store;
-      // #1199: the athlete's OWN key — the one they stored, or the operator's
-      // one key for the operator's own jobs — and never anybody else's.
-      const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
-        ownHostedKeyState(reading, await secretKey, athleteId);
       // #3513: a JOB's key. Where the project's key is metered, it is opened
       // only for a job holding a reservation on it; `jobKeyHolder` decides
       // whose key it is, here and in the admission below alike.
       const metered = options.config.allowance !== undefined;
+      // #1199: a PICTURE's key — the athlete's OWN, the one they stored, or the
+      // operator's one key for the operator's own account, and never anybody
+      // else's. #3513: where the project's key is metered, never that key, the
+      // operator's own account included: a picture is not counted against it.
+      const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
+        pictureHostedKeyState(reading, await secretKey, athleteId, metered);
       const jobKey = async (athleteId: string, jobId?: string) =>
         jobHostedKeyState(
           reading,
@@ -1521,6 +1531,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     analysisModel: () => analysisModel,
     analysisJobs: () => analysisJobs,
     hostedSettings: () => hostedSettings,
+    sidePose: () => sidePose,
     jobsRecovered: opened.then(() => jobsRecovered),
     hostedModelKey: async () =>
       store === undefined ? { kind: 'none' } : hostedKeyState(store, await secretKey),

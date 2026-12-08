@@ -90,7 +90,7 @@ export interface OwedRecoveryNotice {
   readonly at: number;
 }
 
-/** One job's admission on the project's key (#3513, migration 0059). Amounts in micro-dollars. */
+/** One job's admission on the project's key (#3513, migration 0060). Amounts in micro-dollars. */
 export interface HostedAiReservation {
   readonly jobId: string;
   readonly athleteId: string;

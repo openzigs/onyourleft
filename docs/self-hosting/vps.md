@@ -1035,7 +1035,8 @@ addresses. `check.sh --inside` fails if one is installed or running.
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
 listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
 stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
-settled hosted AI and open reservations) at **50%, 80% and 100%** of the ceiling (section 5.6). **Every
+settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
+room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
 rule alerts on no data**: a metric that stops arriving is an alert, so a dead instance cannot hide
 spend. The file has no contact point, receiver or notification policy; you set those in
 the stack.

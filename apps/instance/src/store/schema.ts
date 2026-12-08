@@ -956,11 +956,11 @@ export interface MailSendBudgetTable {
   readonly sent: number;
 }
 
-/** Which of a rider's counters a hosted-AI reservation was counted in (#3513, migration 0059). */
+/** Which of a rider's counters a hosted-AI reservation was counted in (#3513, migration 0060). */
 export type HostedAiCounter = 'free-write-ups' | 'write-ups' | 're-plans';
 
 /**
- * The hosted instance's AI spend a UTC month (#3513, migration 0059), in
+ * The hosted instance's AI spend a UTC month (#3513, migration 0060), in
  * micro-dollars: what admitted jobs hold reserved, and what settled ones spent.
  * No rider is in it.
  */
@@ -971,7 +971,7 @@ export interface HostedAiMonthTable {
   readonly spent: number;
 }
 
-/** One job admitted on the project's key and not yet settled (#3513, migration 0059). */
+/** One job admitted on the project's key and not yet settled (#3513, migration 0060). */
 export interface HostedAiReservationTable {
   readonly job_id: string;
   readonly athlete_id: string;
@@ -983,7 +983,7 @@ export interface HostedAiReservationTable {
   readonly created_at: number;
 }
 
-/** A rider's write-ups and re-plans on the project's key, a UTC month (#3513, migration 0059). */
+/** A rider's write-ups and re-plans on the project's key, a UTC month (#3513, migration 0060). */
 export interface HostedAiRiderMonthTable {
   readonly athlete_id: string;
   readonly month: string;
@@ -991,7 +991,7 @@ export interface HostedAiRiderMonthTable {
   readonly re_plans: number;
 }
 
-/** How many of a new account's free write-ups a rider has used (#3513, migration 0059). */
+/** How many of a new account's free write-ups a rider has used (#3513, migration 0060). */
 export interface HostedAiFreeWriteUpsTable {
   readonly athlete_id: string;
   readonly used: number;

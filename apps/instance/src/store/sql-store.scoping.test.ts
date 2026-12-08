@@ -461,7 +461,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   hasHostedAiReservation: {
     notAScopedRead:
-      'filtered on the athlete AND the job; sql-store.hosted-ai.test.ts asks as the wrong athlete and finds none (#3512)',
+      'filtered on the athlete AND the job; sql-store.hosted-ai.test.ts asks as the wrong athlete and finds none (#3513)',
   },
   settleOpenHostedAi: {
     notAScopedRead:

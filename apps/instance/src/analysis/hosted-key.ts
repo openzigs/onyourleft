@@ -266,6 +266,25 @@ export async function ownHostedKeyState(
 }
 
 /**
+ * The key a side-camera PICTURE of `athleteId`'s may be shown to (#3513):
+ * {@link ownHostedKeyState}'s, except that on an instance that meters the
+ * project's key (`metered`), the project's key is never opened for a picture,
+ * the operator's own account included. A picture is not admitted or counted
+ * against the ceiling, and the privacy pages say the project's key is never
+ * used for one, so there it is `none` and only a key the rider stored serves.
+ */
+export async function pictureHostedKeyState(
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  secret: SecretKey | undefined,
+  athleteId: string,
+  metered: boolean,
+): Promise<HostedKeyState> {
+  const holder = await jobKeyHolder(store, athleteId);
+  if (holder.on === 'none' || (metered && holder.on === 'project')) return { kind: 'none' };
+  return opened(holder.row, secret);
+}
+
+/**
  * Whose key a hosted job of `athleteId`'s would run on, read from the rows
  * and no key opened (#3513): `own`, the key the rider stored; `project`, the
  * operator's one key, which the project pays for; or `none`. The ONE place
@@ -298,17 +317,26 @@ export interface UnadmittedKey {
  * admitted, and so counted, on it. Anything else is `unadmitted`, and the
  * key is not opened: a job queued on a key the rider then removed, or no job
  * at all (the test question), never runs on the project's key unmetered.
- * Fails closed: no job id is no reservation.
+ * Fails closed: no job id is no reservation. A job admitted on the project's
+ * key that runs on a key the rider stored since then releases its
+ * reservation here, so the project's month and the rider's counter carry
+ * nothing for a run the project did not pay for.
  */
 export async function jobHostedKeyState(
   store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
   secret: SecretKey | undefined,
   athleteId: string,
   jobId: string | undefined,
-  reservations: Pick<SqlStore, 'hasHostedAiReservation'> | undefined,
+  reservations: Pick<SqlStore, 'hasHostedAiReservation' | 'settleHostedAi'> | undefined,
 ): Promise<HostedKeyState | UnadmittedKey> {
   const holder = await jobKeyHolder(store, athleteId);
   if (holder.on === 'none') return { kind: 'none' };
+  if (holder.on === 'own' && reservations !== undefined && jobId !== undefined) {
+    // Nothing of this job goes on the project's key: no reservation of its is
+    // left open (a second release finds none and changes nothing). A release
+    // that fails leaves it open, to settle at its worst case at the next start.
+    await reservations.settleHostedAi(athleteId, jobId, 'released').catch(() => false);
+  }
   if (
     holder.on === 'project' &&
     reservations !== undefined &&

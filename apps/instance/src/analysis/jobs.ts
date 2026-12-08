@@ -187,7 +187,7 @@ export const JOB_FAILURES: readonly JobFailure[] = [
 
 /** The job, as an engine runs it: the session's athlete and the checked input. */
 export interface EngineJob {
-  /** The job's own id: what a reservation on the project's key is held under (#3512). */
+  /** The job's own id: what a reservation on the project's key is held under (#3513). */
   readonly id: string;
   readonly athleteId: string;
   readonly input: RideAnalysisInput;
@@ -202,7 +202,7 @@ export interface EngineJob {
 
 /** A re-plan job, as its engine runs it (#1243): the session's athlete and the checked input. */
 export interface ReplanEngineJob {
-  /** The job's own id (#3512), as {@link EngineJob.id}. */
+  /** The job's own id (#3513), as {@link EngineJob.id}. */
   readonly id: string;
   readonly athleteId: string;
   readonly input: ReplanInput;
