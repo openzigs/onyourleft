@@ -1615,6 +1615,17 @@ describe('a Delivery round on the HUD — #1812', () => {
     expect(detail(undefined)).toBe('Day 3 of 7');
   });
 
+  it('says a landing under a level round’s score too, and no day after it — #2577 with #2970', () => {
+    const detail = (landed: DeliveryHud['landed'], crashed?: boolean): string | undefined =>
+      hudReadings({ ...base, delivery: { ...delivery, onLevel: true, landed, crashed } }).find(
+        (each) => each.key === DELIVERY_SCORE_KEY,
+      )?.detail;
+    expect(detail({ kind: 'delivered', points: 1 })).toBe('Delivered +1');
+    expect(detail({ kind: 'missed', points: 0 })).toBe('Missed');
+    expect(detail({ kind: 'delivered', points: 1 }, true)).toBe(CRASHED_TEXT);
+    expect(detail(undefined)).toBeUndefined();
+  });
+
   it('shows the round’s score it is handed, a crash in it, rather than the deliveries counted — #1816', () => {
     // Two delivered and one crash: the round's score is 1 (`obstacles.ts` §`scoreAfter`).
     const shown = hudReadings({ ...base, delivery: { ...delivery, score: 1 } });
