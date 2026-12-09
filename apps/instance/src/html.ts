@@ -62,7 +62,7 @@ export const WORDMARK =
  * a token, and every pair drawn here is in {@link PAGE_CONTRAST_PAIRS}.
  */
 export const PAGE_RULES = `
-.shell-inner { padding-bottom: var(--oyl-space-sm); }
+.shell-inner { max-width: 52rem; padding-bottom: var(--oyl-space-sm); }
 main { max-width: 52rem; }
 input[type=email], textarea { font: inherit; width: 100%; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
 input[type=text] { max-width: 100%; }
