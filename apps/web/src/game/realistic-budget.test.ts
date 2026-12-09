@@ -1673,10 +1673,10 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'downtown-kit')).toBe(
       estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
-    // #618's criterion: it FALLS, from the ~167 MiB the RGBA8 set was estimated at, the
-    // building atlases on neither side. #3559: three 0.187's environment map is 8 MiB
-    // smaller than 0.185's (a mipmapped cube, not a cube-UV atlas), on both sides, so the
-    // "before" is ~159 MiB now and its floor 155.
+    // #618's criterion: it FALLS, from the ~159 MiB the RGBA8 set is estimated at, the
+    // building atlases on neither side; its floor is 155. #3559: three 0.187's environment
+    // map is 8 MiB smaller than 0.185's (a mipmapped cube, not a cube-UV atlas), on both
+    // sides, which is why the "before" is no longer the ~167 MiB #618 measured.
     const atlasBytes = sum(isBuildingAtlas);
     expect(before).toBeGreaterThan(155 * 2 ** 20);
     expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
