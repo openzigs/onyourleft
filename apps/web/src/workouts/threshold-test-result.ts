@@ -26,10 +26,23 @@
  * from the training literature, and the offer says so in words made from
  * `THRESHOLD_TEST_RULES` — the numbers it computes with — so the two cannot
  * disagree.
+ *
+ * ## What the ride tells the estimate about a ramp — #3679
+ *
+ * - **It reached the top**: the ramp's last step has a row that was ridden
+ *   to its end — `ridden`, or a row that ran its full length — and the stall
+ *   rescue never eased it. The best minute is then a floor on what the rider
+ *   could do, and the domain says `'at-least'`.
+ * - **The size of its steps**: the threshold the ride was ridden against ×
+ *   `RAMP_STEP_SHARE`, rounded to a whole watt, so the domain can say the
+ *   steps were small or large for the estimate it makes.
+ *
+ * Until #3687 the offer shows an `'at-least'` result as an estimate.
  */
 
 import {
   estimateThreshold,
+  RAMP_STEP_SHARE,
   THRESHOLD_TEST_RULES,
   THRESHOLD_TESTS,
   watts,
@@ -65,6 +78,11 @@ export interface RideOfTest {
   readonly sampleInterval: number;
   /** The ride's power, at its own spacing. */
   readonly power: Samples<'power'> | undefined;
+  /**
+   * The threshold the test was ridden against, in watts: its targets are
+   * shares of it. Absent, a ramp's steps have no size and get no caveat.
+   */
+  readonly thresholdWatts?: number | undefined;
 }
 
 /**
@@ -99,8 +117,26 @@ export function estimateFromRide(test: ThresholdTest, ride: RideOfTest): TestRid
     power: (ride.power ?? []).map((value) => (value === undefined ? undefined : watts(value))),
     effortStartsAt: first === undefined ? 0 : at(first.startedAt),
     effortEndsAt: last === undefined ? 0 : at(last.startedAt + last.elapsedTime),
+    ...(test.kind === 'ramp'
+      ? {
+          reachedTop: reachedTop(rows[effortFrom + plan.mainSet.blocks.length - 1]),
+          stepWatts:
+            ride.thresholdWatts === undefined
+              ? undefined
+              : Math.round(ride.thresholdWatts * RAMP_STEP_SHARE),
+        }
+      : {}),
   };
   return { test: test.kind, estimate: estimateThreshold(test.kind, recording) };
+}
+
+/**
+ * Whether the ramp's last step was ridden to its end: its row is `ridden`
+ * (a `cut-short` row's elapsed time is wall time, which a pause inflates) and
+ * the stall rescue never eased it.
+ */
+function reachedTop(row: WorkoutBlockFact | undefined): boolean {
+  return row !== undefined && row.outcome === 'ridden' && row.eased !== true;
 }
 
 /** What each test is called in a sentence. */

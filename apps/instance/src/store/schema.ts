@@ -53,6 +53,56 @@ export interface AthleteTable {
    * load run, or `null` for every rider's account (#1383). Added by migration 0032.
    */
   readonly load_run_at: number | null;
+  /**
+   * When the rider gave the explicit consent to health data at sign-up, or
+   * `null` (#3509, ADR 0105 D-4.5). Added by migration 0055.
+   */
+  readonly health_data_consented_at: Generated<number | null>;
+  /**
+   * Which wording of that consent the rider agreed to, or `null` (#3515):
+   * one of `auth/health-data-consent.ts` §`HEALTH_DATA_CONSENT_VERSIONS`.
+   * Added by migration 0059.
+   */
+  readonly health_data_consent_version: Generated<string | null>;
+}
+
+/**
+ * An athlete's username (#3509, ADR 0105 D-2.2), case-folded and unique on
+ * the instance. Its own table, so no read of an athlete carries it to another
+ * rider. Added by migration 0055.
+ */
+export interface AthleteUsernameTable {
+  readonly athlete_id: string;
+  readonly username: string;
+  readonly set_at: number;
+}
+
+/**
+ * A mailed billing token's SHA-256 (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1):
+ * single use, short-lived, its own kind. Added by migration 0055.
+ */
+export interface BillingTokenTable {
+  readonly token_sha256: string;
+  readonly athlete_id: string;
+  /** The address it was mailed to: re-checked when it is spent. */
+  readonly address: string;
+  readonly expires_at: number;
+  readonly used_at: number | null;
+}
+
+/**
+ * A billing session's SHA-256 (#3509): what a billing token's POST opens, and
+ * which reaches billing alone. Never in `session`. Added by migration 0055.
+ */
+export interface BillingSessionTable {
+  readonly token_sha256: string;
+  readonly athlete_id: string;
+  readonly expires_at: number;
+  /**
+   * The established address whose token opened it, or `null` for a session
+   * opened before migration 0057 (#3918), which answers nobody.
+   */
+  readonly address: Generated<string | null>;
 }
 
 /** An Ed25519 public key an athlete signs with (ADR 0014). */
@@ -314,6 +364,12 @@ export interface EmailRecoveryTokenTable {
   readonly used_at: number | null;
   /** The address it was mailed to (#1194, migration 0019). */
   readonly address: string | null;
+  /**
+   * The key a `recover` added with it, written on the one token it spent
+   * (#3795, migration 0054): what a reset retried after its answer was lost
+   * matches, since a token that reset voided has the same `used_at`.
+   */
+  readonly added_key: Generated<string | null>;
 }
 
 /**
@@ -896,6 +952,70 @@ export interface InstanceSettingTable {
   readonly updated_by: 'setup' | 'cli';
 }
 
+/**
+ * The SMTP mailer's sends a UTC day (#3734, migration 0052): today's row
+ * alone, earlier days deleted as a send is counted. No rider is in it.
+ */
+export interface MailSendBudgetTable {
+  /** `2026-12-05`. */
+  readonly day: string;
+  readonly sent: number;
+}
+
+/** Which of a rider's counters a hosted-AI reservation was counted in (#3513, migration 0060). */
+export type HostedAiCounter = 'free-write-ups' | 'write-ups' | 're-plans';
+
+/**
+ * The hosted instance's AI spend a UTC month (#3513, migration 0060), in
+ * micro-dollars: what admitted jobs hold reserved, and what settled ones spent.
+ * No rider is in it.
+ */
+export interface HostedAiMonthTable {
+  /** `2026-12`. */
+  readonly month: string;
+  readonly reserved: number;
+  readonly spent: number;
+}
+
+/** One job admitted on the project's key and not yet settled (#3513, migration 0060). */
+export interface HostedAiReservationTable {
+  readonly job_id: string;
+  readonly athlete_id: string;
+  readonly month: string;
+  readonly counter: HostedAiCounter;
+  /** Micro-dollars: the job's worst case at the configured price. */
+  readonly reserved: number;
+  /** Unix milliseconds. */
+  readonly created_at: number;
+}
+
+/** A rider's write-ups and re-plans on the project's key, a UTC month (#3513, migration 0060). */
+export interface HostedAiRiderMonthTable {
+  readonly athlete_id: string;
+  readonly month: string;
+  readonly write_ups: number;
+  readonly re_plans: number;
+}
+
+/** How many of a new account's free write-ups a rider has used (#3513, migration 0060). */
+export interface HostedAiFreeWriteUpsTable {
+  readonly athlete_id: string;
+  readonly used: number;
+}
+
+/**
+ * A notice of recovery the day's mail budget refused (#3743, migration 0053):
+ * one row an athlete and an address, deleted once it has been sent.
+ */
+export interface OwedRecoveryNoticeTable {
+  readonly athlete_id: string;
+  readonly address: string;
+  /** The `RecoveryChange`s, joined by commas. */
+  readonly changes: string;
+  /** Unix seconds: when the newest change still owed happened (#3781: the age limit goes by it). */
+  readonly at: number;
+}
+
 /** The owner key a confirmed claim set (#2782, migration 0047): at most one row, `slot` 1. */
 export interface InstanceOwnerTable {
   readonly slot: number;
@@ -913,7 +1033,8 @@ export interface InstanceOwnerTable {
 export interface InstanceKeyTable {
   /** The first 8 bytes of SHA-256 over the public key, lowercase hex. */
   readonly key_id: string;
-  readonly role: 'identity' | 'encryption';
+  /** `hybrid` since migration 0056 (#3913, ADR 0109 D-4): the X-Wing key. */
+  readonly role: 'identity' | 'encryption' | 'hybrid';
   /** The raw 32-byte public key. */
   readonly public_key: Uint8Array;
   /** The 12-byte nonce of this one wrap: fresh for every key. */
@@ -961,6 +1082,17 @@ export interface InstanceKeyLeaseTable {
  * A sealed request's `enc`, as the instance saw it (#1191, ADR 0047 D-9).
  * Added by migration 0017; kept ten minutes.
  */
+/**
+ * A device key that has sealed a `v: 2` request to this instance (#3913, ADR
+ * 0109 D-5's tripwire). Added by migration 0056.
+ */
+export interface SealedHybridDeviceTable {
+  /** The device's Ed25519 public key, lowercase hex. */
+  readonly device_key: string;
+  /** Unix seconds, by the box's clock: when it first sealed `v: 2`. */
+  readonly first_at: number;
+}
+
 export interface SealedReplayTable {
   /** SHA-256 of the request's `enc`, lowercase hex. */
   readonly enc_sha256: string;
@@ -1047,6 +1179,7 @@ export interface InstanceDatabase {
   readonly instance_key_statement: InstanceKeyStatementTable;
   readonly instance_key_lease: InstanceKeyLeaseTable;
   readonly sealed_replay: SealedReplayTable;
+  readonly sealed_hybrid_device: SealedHybridDeviceTable;
   readonly account_change: AccountChangeTable;
   readonly account_change_mark: AccountChangeMarkTable;
   readonly analysis_job: AnalysisJobTable;
@@ -1060,6 +1193,15 @@ export interface InstanceDatabase {
   readonly setup_code: SetupCodeTable;
   readonly setup_session: SetupSessionTable;
   readonly instance_setting: InstanceSettingTable;
+  readonly mail_send_budget: MailSendBudgetTable;
+  readonly hosted_ai_month: HostedAiMonthTable;
+  readonly hosted_ai_reservation: HostedAiReservationTable;
+  readonly hosted_ai_rider_month: HostedAiRiderMonthTable;
+  readonly hosted_ai_free_write_ups: HostedAiFreeWriteUpsTable;
+  readonly owed_recovery_notice: OwedRecoveryNoticeTable;
+  readonly athlete_username: AthleteUsernameTable;
+  readonly billing_token: BillingTokenTable;
+  readonly billing_session: BillingSessionTable;
   readonly notice: NoticeTable;
   readonly statement: StatementTable;
   readonly appeal: AppealTable;

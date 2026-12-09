@@ -1,3 +1,9 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+// `@capacitor/cli` 8.5.2's MIT iOS template (its notice is reproduced in
+// apps/mobile/README.md), edited for #1763: the ride restoration central is
+// re-created as the app launches.
+
 import UIKit
 import Capacitor
 
@@ -7,7 +13,10 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // #1763: first, before anything else. Apple's guide requires the
+        // central to be re-created here, with its restore identifier, for iOS
+        // to hand back the ride's sensors after it terminated the app.
+        RideRestorationCentral.shared.startAtLaunch(launchOptions)
         return true
     }
 

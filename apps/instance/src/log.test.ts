@@ -323,6 +323,10 @@ describe('which written lines are problems (#2614)', () => {
     ['voice on', { event: 'voice', state: 'on' }, false],
     ['room lost', { event: 'room-socket-closed', reason: 'room-lost' }, true],
     ['client-side close', { event: 'room-socket-closed', reason: 'server-stopping' }, false],
+    // #3734: a mail not sent, by the transport or by the day's budget.
+    ['mail failed', { event: 'mail', state: 'failed', code: 'tls' }, true],
+    ['mail refused by the budget', { event: 'mail', state: 'refused', code: 'budget' }, true],
+    ['mail sent', { event: 'mail', state: 'sent' }, false],
     ['an event not on the list', { event: 'listening' }, false],
   ];
 

@@ -6,9 +6,15 @@
  * ADR 0026 D-3 and D-7. `quality.ts` decides the two ladders and
  * `world-preference.ts` keeps the choice; this is the wiring between them, and
  * the one thing `realistic-offered.test.ts` cannot see by reading source: that
- * a ride which did not choose the realistic world never loads it, that one
- * which did is drawn in it, and that a failed load or a hot device lands on the
- * stylised world's TOP and says so.
+ * a ride which chose the stylised world never loads the realistic one, that one
+ * which did not choose it is drawn in it, and that a failed load or a hot device
+ * lands on the stylised world's TOP and says so.
+ *
+ * ⚠️ **Since #3523 a device that stored nothing rides the realistic world**
+ * ([ADR 0108](../../../../docs/adr/0108-new-installs-start-in-the-realistic-world.md)),
+ * so a case about the stylised world stores the Settings switch's "off" first,
+ * as a rider who turned it off has. §"a device that stored nothing" holds the
+ * default itself, read through this jsdom's own `localStorage`.
  */
 
 import { act } from 'react';
@@ -194,8 +200,64 @@ async function settleLoad(outcome: RealisticWorldOutcome): Promise<void> {
 
 const OFFLINE: RealisticWorldOutcome = { loaded: false, offline: true, detail: 'Failed to fetch' };
 
+describe('a device that stored nothing rides the realistic world — #3523', () => {
+  it('loads it once and draws the ride in it, with nothing in this device’s storage', async () => {
+    expect(localStorage.getItem(REALISTIC_WORLD_STORAGE_KEY)).toBeNull();
+    await open();
+    // The route picker says what a realistic ride is, before the ride.
+    expect(mounted?.container.textContent).toContain(realisticWorldChosenText(false));
+    await ride();
+    expect(asked).toBe(1);
+    await settleLoad({ loaded: true });
+    expect(told.at(-1)).toEqual(REALISTIC_LADDER[0]);
+    expect(mounted?.container.textContent).not.toContain('Standard world');
+    // …and nothing was written for it: the default is read, never stored.
+    expect(localStorage.getItem(REALISTIC_WORLD_STORAGE_KEY)).toBeNull();
+  });
+
+  it('falls back to the stylised top offline, in the words it always used — never a blank world', async () => {
+    await ride();
+    await settleLoad(OFFLINE);
+    expect(told.at(-1)).toEqual(qualitySettings(0));
+    expect(mounted?.container.textContent).toContain(
+      'The realistic world is not kept on this device for use offline, so this ride is in the standard world.',
+    );
+    // A frame after the fallback is still drawn, in the stylised world.
+    rendered = [];
+    await frames(1000 / 60, 3);
+    expect(rendered.length).toBeGreaterThan(0);
+  });
+
+  it('falls back to the stylised top when the load fails, in the words it always used', async () => {
+    await ride();
+    await act(async () => {
+      refuse(new Error('chunk failed'));
+      await Promise.resolve();
+    });
+    await settle();
+    expect(told.at(-1)).toEqual(qualitySettings(0));
+    expect(mounted?.container.textContent).toContain(
+      'The realistic world could not be loaded, so this ride is in the standard world.',
+    );
+  });
+
+  it('leaves realism for the stylised top on a device too slow for it, and says so', async () => {
+    await ride();
+    await settleLoad({ loaded: true });
+    told = [];
+    const slow = FRAME_MS_REDUCE_ABOVE + 10;
+    await frames(slow, REALISTIC_SETTLING_SAMPLES);
+    for (let rung = 0; rung < REALISTIC_LADDER.length; rung += 1) {
+      await frames(slow, SUSTAINED_SAMPLES + 2);
+    }
+    expect(told.at(-1)).toEqual(qualitySettings(0));
+    expect(mounted?.container.textContent).toContain(REALISTIC_WORLD_LEFT_NOTICE);
+  });
+});
+
 describe('which world a ride draws — #475', () => {
-  it('never loads the realistic world for a device that did not choose it', async () => {
+  it('never loads the realistic world for a device that chose the stylised one', async () => {
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     await open();
     expect(mounted?.container.textContent).not.toContain(realisticWorldChosenText(false));
     await ride();
@@ -214,7 +276,7 @@ describe('which world a ride draws — #475', () => {
     const link = queryAll<HTMLAnchorElement>(mounted?.container ?? document, 'a').find(
       (each) => each.textContent === 'Change in Settings',
     );
-    expect(link?.getAttribute('href')).toBe('#/settings');
+    expect(link?.getAttribute('href')).toBe('#/settings/selected/games-and-world');
   });
 
   it('loads it once and draws the ride in it, for a device that chose it', async () => {
@@ -245,6 +307,7 @@ describe('which world a ride draws — #475', () => {
       ).length;
     // Non-vacuity: this route, in the stylised world, carries more than the
     // realistic budget — or the equality below would hold with no budget at all.
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     await ride();
     await frames(1000 / 60, 5);
     const stylised = structuresIn(rendered.at(-1));
@@ -272,6 +335,7 @@ describe('which world a ride draws — #475', () => {
     const asked = (): readonly (number | undefined)[] =>
       vi.mocked(sceneFrame).mock.calls.map(([input]) => input.people);
     vi.mocked(sceneFrame).mockClear();
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     await ride();
     await frames(1000 / 60, 5);
     expect(told.every((each) => each.world === 'stylised')).toBe(true);
@@ -303,6 +367,7 @@ describe('which world a ride draws — #475', () => {
     const asked = (): readonly (boolean | undefined)[] =>
       vi.mocked(sceneFrame).mock.calls.map(([input]) => input.sceneryCyclists);
     vi.mocked(sceneFrame).mockClear();
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     await ride();
     await frames(1000 / 60, 5);
     expect(asked().length).toBeGreaterThan(0);
@@ -329,6 +394,33 @@ describe('which world a ride draws — #475', () => {
     const asked = (): readonly (boolean | undefined)[] =>
       vi.mocked(sceneFrame).mock.calls.map(([input]) => input.parkedCars);
     vi.mocked(sceneFrame).mockClear();
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
+    await ride();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+    mounted?.unmount();
+    mounted = undefined;
+    rendered = [];
+
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
+    await ride();
+    await settleLoad({ loaded: true });
+    vi.mocked(sceneFrame).mockClear();
+    await frames(1000 / 60, 5);
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+  });
+
+  it('says a free ride may put moving cars on the road, in either world — #3283', async () => {
+    // The consumer of `SceneInput.movingCars`, optional the unsafe way round:
+    // a `GameView` that forgot it would have no traffic, with every
+    // `moving-cars-scene.test.ts` case green. `delivery-wiring.test.tsx` reads
+    // that a Delivery round says it may not.
+    const asked = (): readonly (boolean | undefined)[] =>
+      vi.mocked(sceneFrame).mock.calls.map(([input]) => input.movingCars);
+    vi.mocked(sceneFrame).mockClear();
+    localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'off');
     await ride();
     await frames(1000 / 60, 5);
     expect(asked().length).toBeGreaterThan(0);

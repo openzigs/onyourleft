@@ -25,7 +25,8 @@ import { keyFingerprint, type SyncOutcome, type SyncPort } from '../instance/syn
  * {@link SyncPort.admitKey} is called from the confirmation dialog's own
  * confirm and from nowhere else, and the dialog opens on *Keep it untrusted*.
  *
- * Every sentence here is the wording the owner approved on 2026-10-09 (#1195).
+ * Every sentence here is the wording the owner approved on 2026-10-09 (#1195),
+ * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910).
  */
 
 /** The panel's heading. */
@@ -49,6 +50,25 @@ export function syncFailuresText(count: number): string {
     ? 'One thing did not sync. Nothing on this device was changed by it, and the next sync tries it again.'
     : `${String(count)} things did not sync. Nothing on this device was changed by them, and the ` +
         'next sync tries them again.';
+}
+
+/**
+ * #3910 (ADR 0105 D-7): the hosted sign-up keeps nothing a rider syncs until
+ * the address it mailed a code to is confirmed, and refuses each write
+ * `account_unconfirmed`. Said in place of {@link syncFailuresText}, because
+ * the rider has one thing to do, and it is not to wait. Owner-approved 2026-12-08.
+ */
+export const SYNC_UNCONFIRMED_TEXT =
+  'This instance keeps nothing you sync until you confirm your email address. Open the mail it ' +
+  'sent when you signed up and follow its link, or type its code under Recovery addresses on ' +
+  'this screen. If the code has expired, add the address there again for a new one. Everything ' +
+  'is still on this device, and the next sync sends it.';
+
+/** What a sync that left something unsynced says: why, where the rider can act on it. */
+export function syncFailureNotice(failures: SyncReport['failures']): string {
+  return failures.some((failure) => failure.reason === 'account_unconfirmed')
+    ? SYNC_UNCONFIRMED_TEXT
+    : syncFailuresText(failures.length);
 }
 
 /** The key question's heading and lead. */
@@ -235,7 +255,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
             )}
             {report === undefined || report.failures.length === 0 ? null : (
               <StatusMessage tone="warning" label="Partly synced">
-                {syncFailuresText(report.failures.length)}
+                {syncFailureNotice(report.failures)}
               </StatusMessage>
             )}
           </div>

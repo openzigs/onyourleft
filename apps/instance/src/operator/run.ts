@@ -23,6 +23,7 @@ import {
   ownerClaimReset,
   registrationMode,
   restore,
+  riderTokensRevoke,
   setupCode,
   roomOpen,
   verify,
@@ -39,7 +40,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   model-key set --url https://… --model <name>   (the key on standard input)
   model-key status
   model-key clear
-  instance-key init | show | rotate [--drop-old] [--serial-above <n>] | rotate-identity [--compromised] | reset
+  instance-key init | show | rotate [--drop-old] [--serial-above <n>] [--hybrid] | rotate-identity [--compromised] | reset
   load-accounts add     (the public keys \`race-load keys\` printed, on standard input)
   load-accounts erase
   account-erase [--confirm]   (the rider's recovery code on standard input)
@@ -47,6 +48,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   admin-code   (a one-time code for the admin pages, valid 10 minutes)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)
   owner-claim reset   (clear the owner the app claimed, so the instance can be claimed again)
+  rider-tokens revoke   (end every rider session and void every unused invite and link code: after a restore from a compromise)
   setup-code   (a code for the first-run setup page on this machine, valid 10 minutes)
   registration set approval|invite|open|closed | clear   (the mode a new rider meets; clear returns to .env)
 `;
@@ -199,6 +201,7 @@ export async function runCommand(
         const keys = { secret: env.secret, origin: env.origin };
         if (action === 'rotate') {
           const dropOld = has(args, '--drop-old');
+          const hybrid = has(args, '--hybrid');
           const above = flag(args, '--serial-above');
           if (args.length > 0) throw new CommandError(USAGE);
           report = await instanceKey(
@@ -206,6 +209,7 @@ export async function runCommand(
             {
               action,
               dropOld,
+              ...(hybrid ? { hybrid } : {}),
               ...(above === undefined
                 ? {}
                 : { serialAbove: /^[0-9]+$/.test(above) ? Number(above) : Number.NaN }),
@@ -280,6 +284,11 @@ export async function runCommand(
           secretsDirectory: env.secretsDirectory,
           port: env.loopbackPort,
         });
+        break;
+      }
+      case 'rider-tokens': {
+        if (args.length !== 1 || args[0] !== 'revoke') throw new CommandError(USAGE);
+        report = await riderTokensRevoke(paths);
         break;
       }
       case 'setup-code': {

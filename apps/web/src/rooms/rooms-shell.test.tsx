@@ -25,6 +25,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { kilograms, watts } from '@onyourleft/domain';
 import { encodeMessage, type RoomMessage } from '@onyourleft/protocol';
 
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { NO_CARD_DEVICE } from '../instance/testing';
 import type { GamePort, RidableRoute } from '../game/GameView';
 import type { GameRenderer } from '../game/port';
@@ -474,6 +475,18 @@ describe('a private race — #785', () => {
     });
   });
 
+  it('says to confirm the address when the hosted sign-up held the start (#3983)', async () => {
+    const { instance } = await inARace(undefined, true);
+    instance.started = HELD;
+    await frame(2);
+    await press('Start the race');
+    await frame(1);
+    expect(document.body.textContent).toContain(
+      `The race was not started. ${ACCOUNT_UNCONFIRMED_TEXT}`,
+    );
+    expect(document.body.textContent).not.toContain('it may have been started already');
+  });
+
   it('holds the rider on the line until the room starts the race, whatever they pedal, and its maker starts it', async () => {
     const { instance, sockets } = await inARaceTheyMade();
     await frame(5);
@@ -903,5 +916,53 @@ describe('public rooms — #788', () => {
     expect(LIST_ROOM_TEXT.tooMany).toMatch(
       /three public rooms a day.*ten rooms an hour.*five open/,
     );
+  });
+});
+
+/** The hosted sign-up's refusal of a held route, as `apps/instance` §`errors.ts` sends it (#3983). */
+const HELD = {
+  status: 403,
+  body: { error: { code: 'account_unconfirmed', message: 'Confirm your address.' } },
+};
+
+describe('an account the hosted sign-up still holds — #3983', () => {
+  it('says to confirm the address when making a room was held', async () => {
+    const instance = new ScriptedInstance();
+    instance.created = HELD;
+    await shell(instance, handPlayedSockets());
+    await press('Make a room');
+    await untilSaid(ROOMS_REFUSAL_TEXT['account-unconfirmed']);
+    expect(ROOMS_REFUSAL_TEXT['account-unconfirmed']).toBe(ACCOUNT_UNCONFIRMED_TEXT);
+  });
+
+  it('says to confirm the address when joining by a code was held', async () => {
+    const instance = new ScriptedInstance();
+    instance.joined = HELD;
+    await shell(instance, handPlayedSockets());
+    const input = [...document.querySelectorAll<HTMLInputElement>('input')].find(
+      (each) => each.closest('label')?.textContent?.startsWith('Room code') === true,
+    );
+    if (input === undefined) throw new Error('no room code box');
+    await typeInto(input, 'ABCDE-FGHJK-MNPQR');
+    const form = input.closest('form');
+    if (form === null) throw new Error('the code box is in no form');
+    await submitForm(form);
+    await untilSaid(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(button('Ride in the room')).toBeUndefined();
+  });
+
+  it('says to confirm the address when the room’s ticket was held, and rides on alone', async () => {
+    const instance = new ScriptedInstance();
+    const { gpx, sha256 } = await roomRoute(2_500);
+    instance.offer('room-joined', 'group', gpx, sha256);
+    instance.ticket = HELD;
+    const sockets = handPlayedSockets();
+    await shell(instance, sockets);
+    await joinByCode('ABCDE-FGHJK-MNPQR');
+    await press('Ride in the room');
+    await frame(2);
+    expect(document.body.textContent).toContain(ROOM_REFUSED_TEXT['account-unconfirmed']);
+    expect(ROOM_REFUSED_TEXT['account-unconfirmed']).toContain(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(sockets.urls).toEqual([]);
   });
 });

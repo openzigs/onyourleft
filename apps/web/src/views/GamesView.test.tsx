@@ -26,6 +26,7 @@ import { AppShell } from '../shell/AppShell';
 import { gamePlayFromHash, gameRouteFromHash, hrefFor, routeById } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
+import { pressSettingsLink } from '../testing/settings-link';
 
 import { GAME_COURSES_TEXT, GameCoursesView } from './GameCoursesView';
 import {
@@ -257,12 +258,26 @@ describe('a game’s course picker — #2292', () => {
   });
 
   it('says a Delivery round needs the realistic world, and offers no course, where it is not chosen', async () => {
+    // #3523: the realistic world is the default, so "not chosen" is the stylised one, stored.
+    writeRealisticWorldChoice(localStorage, false);
     await open('/games/delivery', [OUT]);
     expect(document.querySelector('main')?.textContent).toContain(
       GAME_COURSES_TEXT.deliveryNeedsWorld,
     );
-    expect(link(GAME_COURSES_TEXT.changeWorld)?.getAttribute('href')).toBe('#/settings');
+    expect(link(GAME_COURSES_TEXT.changeWorld)?.getAttribute('href')).toBe(
+      '#/settings/selected/games-and-world',
+    );
     expect(document.querySelector('.oyl-game-courses__course')).toBeNull();
+    // #3642: pressed, it opens the group that holds the world's switch.
+    expect(await pressSettingsLink(link(GAME_COURSES_TEXT.changeWorld))).toBe('Games and world');
+  });
+
+  it('offers every saved route for Delivery on a device that stored no world — #3523', async () => {
+    await open('/games/delivery', [OUT]);
+    expect(document.querySelector('main')?.textContent).not.toContain(
+      GAME_COURSES_TEXT.deliveryNeedsWorld,
+    );
+    expect(link(`${GAME_COURSES_TEXT.choose}: ${OUT.name}`)).toBeDefined();
   });
 
   it('offers every saved route for Delivery with the realistic world chosen, leading to the setup with the round on', async () => {

@@ -14,8 +14,10 @@ import {
   hrefForGamePlay,
   hrefForGameRoute,
   hrefForActivity,
+  hrefForFileJob,
   hrefForModerationSection,
   hrefForSelection,
+  hrefForSettingsGroup,
   navGroupOf,
   matchHash,
   matchHashAmong,
@@ -30,6 +32,8 @@ import {
   routesInGroup,
 } from './routes';
 import { SELECTIONS } from '../testing/populated-shell';
+import { SETTINGS_GROUP_IDS } from '../views/settings/group-ids';
+import { FILE_JOB_IDS } from '../transfer/file-jobs';
 import { sentencesOf } from '../testing/route-sentences';
 
 describe('normaliseHash', () => {
@@ -422,15 +426,13 @@ describe('which routes are read and which are operated (#422)', () => {
       'more',
       'route-builder',
       'segments',
-      'settings',
-      'transfer',
     ]);
   });
 
-  it('lays out Activities, Workouts and Routes as a list beside its detail, and nothing else — #670', () => {
+  it('lays out Activities, Workouts, Routes, Files and Settings as a list beside its detail, and nothing else — #670, #3642, #3648', () => {
     expect(
       ALL_ROUTES.filter((route) => route.layout === 'list-detail').map((route) => route.id),
-    ).toEqual(['workouts', 'activities', 'routes']);
+    ).toEqual(['workouts', 'activities', 'routes', 'transfer', 'settings']);
   });
 
   it('gives a list–detail route a selection path, and no other route one — #670', () => {
@@ -466,6 +468,50 @@ describe("Settings' note does not claim nothing is sent — #1333", () => {
   it('never says that nothing here is sent anywhere, however it is reworded', () => {
     const said = [routeById('settings').summary, ...(routeById('settings').notes ?? [])].join(' ');
     expect(said).not.toMatch(/nothing( here)? is sent/i);
+  });
+});
+
+describe('Settings’ groups are selections of the Settings route — #3642', () => {
+  it('links each group to its own address on the same route, which reads the group back', () => {
+    for (const group of SETTINGS_GROUP_IDS) {
+      const href = hrefForSettingsGroup(group);
+      expect(href).toBe(`#/settings/selected/${group}`);
+      const match = matchHash(href);
+      expect(match.route.id, group).toBe('settings');
+      expect(match.parameter, group).toBe(group);
+    }
+  });
+
+  it('leaves the Instance screens their own routes, matched before a group', () => {
+    expect(matchHash('#/settings/instance').route.id).toBe('instance');
+    expect(matchHash('#/settings/instance/moderation').route.id).toBe('moderation');
+    expect(matchHash('#/settings/instance/operate').route.id).toBe('operate');
+    // A group named "instance" is a selection of Settings, which says there is none.
+    const selected = matchHash('#/settings/selected/instance');
+    expect(selected.route.id).toBe('settings');
+    expect(selected.parameter).toBe('instance');
+  });
+});
+
+describe('Files’ jobs are selections of the Files route — #3648', () => {
+  it('links each job to its own address on the same route, which reads the job back', () => {
+    for (const job of FILE_JOB_IDS) {
+      const href = hrefForFileJob(job);
+      expect(href).toBe(`#/transfer/selected/${job}`);
+      const match = matchHash(href);
+      expect(match.route.id, job).toBe('transfer');
+      expect(match.parameter, job).toBe(job);
+    }
+    expect(matchHash('#/transfer/selected/erase')).toMatchObject({
+      route: { id: 'transfer' },
+      parameter: 'erase',
+    });
+  });
+
+  it('leaves the list at its own address, with no job chosen', () => {
+    const match = matchHash('#/transfer');
+    expect(match.route.id).toBe('transfer');
+    expect(match.parameter).toBeUndefined();
   });
 });
 

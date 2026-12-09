@@ -19,6 +19,10 @@
  * - **The size of the group**: {@link GROUP_RIDE_LEAST_BOTS} to
  *   {@link GROUP_RIDE_MOST_BOTS} bots, {@link GROUP_RIDE_DEFAULT_BOTS} unless
  *   chosen (D-3.4).
+ * - **The kind of ride** (#3420): `no-drop`, the default (the owner's ruling
+ *   3 of 2026-11-26), `drop`, or `soft-drop` (#3421) (`@onyourleft/domain`
+ *   §`GROUP_RIDE_KINDS`).
+ *   A choice without one is `no-drop`.
  * - **The coaching** (#3422, ADR 0101 D-5.7): a level from
  *   `@onyourleft/domain` §`CUE_LEVELS`, `learn` unless chosen, and whether
  *   `learn` fades, on unless switched off (*Fade the coaching*).
@@ -28,7 +32,22 @@
  * {@link readGroupRideKept} and {@link writeGroupRideKept}: one key, plain
  * JSON, and anything that does not read is the default, as every device
  * preference here. The chooser's first render reads it, so the switch, the
- * speed and the size are as the rider left them after a reload.
+ * speed, the size and the kind are as the rider left them after a reload. A
+ * kind that does not read, a kept value from before #3420 included, is
+ * `no-drop`.
+ *
+ * ## The first-ride walkthrough (#3425)
+ *
+ * {@link groupWalkthroughChoice}: one slow rotation with each step explained
+ * before it happens (`walkthrough.ts`), on the route chosen, with a line of
+ * {@link GROUP_WALKTHROUGH_BOTS} bots and a rider's pull of
+ * {@link GROUP_WALKTHROUGH_RIDER_PULL_MS}, at
+ * {@link GROUP_WALKTHROUGH_SPEED_SHARE} of a suggested speed or
+ * {@link GROUP_WALKTHROUGH_FALLBACK_SPEED} with none, **held inside the
+ * speeds the plan can make on that route**. Offered the first time the group
+ * ride is switched on on a device, with *Skip*, and from the setup at any time
+ * after; never forced. {@link GroupRideKept.walkthroughSeen} keeps whether it
+ * was skipped or completed.
  *
  * ## What it is not offered beside
  *
@@ -43,20 +62,27 @@
  */
 
 import {
+  GROUP_RIDE_DEFAULT_KIND,
   CUE_LEVELS,
-  GroupRideError,
+  isGroupRideKind,
   metresPerSecond,
-  planGroupRide,
   type CueLevel,
   type GroupPlan,
   type GroupPlanRefusal,
+  type GroupRideKind,
   type RouteProfile,
 } from '@onyourleft/domain';
-import { groupRidePhysics } from '@onyourleft/physics';
 import type { UnitSystem } from '@onyourleft/store';
 
 import { speedFrom, speedIn, speedUnit } from '../../units/format';
 import type { PreferenceStorage } from '../hud/announce-preference';
+
+import {
+  groupPlanFromAnswer,
+  groupPlanner,
+  type GroupPlanAnswer,
+  type GroupPlanWant,
+} from './plan-solve';
 
 /** Namespaced, because the origin is shared. The `v1` is the value's. */
 export const GROUP_RIDE_STORAGE_KEY = 'oyl.game.groupRide.v1';
@@ -83,6 +109,10 @@ export interface GroupRideChoice {
   readonly targetSpeed: number;
   /** How many bots ride in the line beside the rider. */
   readonly bots: number;
+  /** The kind of ride (#3420); absent, `no-drop`. */
+  readonly kind?: GroupRideKind;
+  /** `true` for the first-ride walkthrough (#3425). @see groupWalkthroughChoice */
+  readonly walkthrough?: true;
   /**
    * The coaching level (#3422, `@onyourleft/domain` §`CUE_LEVELS`). Absent is
    * `learn`; the chooser always names one.
@@ -100,6 +130,13 @@ export interface GroupRideChoice {
 export interface GroupRideKept extends GroupRideChoice {
   /** Whether the switch was on. */
   readonly on: boolean;
+  readonly kind: GroupRideKind;
+  /**
+   * Whether the first-ride walkthrough was skipped or ridden to its end on
+   * this device (#3425): then it is no longer offered unprompted, and the
+   * setup's own entry still offers it.
+   */
+  readonly walkthroughSeen: boolean;
   /** The level last chosen: `learn` on a device that has kept none (#3422, owner question 3). */
   readonly level: CueLevel;
   /** Whether *Fade the coaching* was on: on by default (#3422). */
@@ -111,6 +148,8 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   on: false,
   targetSpeed: GROUP_RIDE_DEFAULT_SPEED,
   bots: GROUP_RIDE_DEFAULT_BOTS,
+  kind: GROUP_RIDE_DEFAULT_KIND,
+  walkthroughSeen: false,
   level: 'learn',
   fade: true,
 };
@@ -139,20 +178,25 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots, level, fade } = raw as {
+  const { on, targetSpeed, bots, kind, walkthroughSeen, level, fade } = raw as {
     on?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
+    kind?: unknown;
+    walkthroughSeen?: unknown;
     level?: unknown;
     fade?: unknown;
   };
   return {
     on: on === true,
+    walkthroughSeen: walkthroughSeen === true,
     targetSpeed:
       typeof targetSpeed === 'number' && Number.isFinite(targetSpeed) && targetSpeed > 0
         ? targetSpeed
         : DEFAULT_GROUP_RIDE.targetSpeed,
     bots: groupRideSized(bots) ? bots : DEFAULT_GROUP_RIDE.bots,
+    // #3420: none, an unknown one or not a word, and the ride is no-drop.
+    kind: isGroupRideKind(kind) ? kind : DEFAULT_GROUP_RIDE.kind,
     // #3422: an unknown level, or none, is learn; a fade that is not a yes or a no is on.
     level: CUE_LEVELS.find((known) => known === level) ?? DEFAULT_GROUP_RIDE.level,
     fade: typeof fade === 'boolean' ? fade : DEFAULT_GROUP_RIDE.fade,
@@ -175,6 +219,8 @@ export function writeGroupRideKept(
         on: kept.on,
         targetSpeed: kept.targetSpeed,
         bots: kept.bots,
+        kind: kept.kind,
+        walkthroughSeen: kept.walkthroughSeen,
         level: kept.level,
         fade: kept.fade,
       }),
@@ -249,18 +295,117 @@ export function groupRideUnavailable(
 }
 
 /**
- * The plan for `choice` on `course`, on the group's own physics: the one call
- * the chooser refuses by and the ride is ridden by, so the two cannot differ.
+ * The plan for `choice` on `course`, on the group's own physics: made from the
+ * one answer the chooser refuses by and the ride is ridden by
+ * (`plan-solve.ts`), so the two cannot differ. **The answer the chooser
+ * already has is not solved again** (#3614): a press of *Ride* asks the speed
+ * model nothing. With none kept, it is solved here.
  */
 export function groupRidePlan(
   choice: GroupRideChoice,
   course: RouteProfile,
 ): GroupPlan | GroupPlanRefusal {
-  return planGroupRide({
+  return groupPlanFromAnswer(
+    groupPlanner().now(course, choice.targetSpeed),
     course,
-    targetSpeed: metresPerSecond(choice.targetSpeed),
-    frontSpeed: groupRidePhysics().frontSpeed,
+    choice.targetSpeed,
+  );
+}
+
+/**
+ * How the setup reads the plan's answer for a route and a speed (metres a
+ * second) — #3614. `undefined` is **not known yet**: it is being solved
+ * (`plan-solve.ts` §`GroupPlanner.want`), and the setup says so rather than
+ * wait for it. {@link groupPlanNow} never answers that.
+ */
+export type GroupPlanRead = (
+  course: RouteProfile,
+  targetSpeed: number,
+) => GroupPlanAnswer | undefined;
+
+/** The answer at once, solved on this thread where none is kept. */
+const groupPlanNow: GroupPlanRead = (course, targetSpeed) =>
+  groupPlanner().now(course, targetSpeed);
+
+/**
+ * What the rider reads while the group's plan is being made — #3614, the
+ * owner's ruling of 2026-12-01 (the app says when it is working). The
+ * wording is the owner's, approved on PR #3624 the same day.
+ */
+export const GROUP_RIDE_PLANNING_TEXT = 'Planning the group’s ride…';
+
+/**
+ * How long a plan is in the making before {@link GROUP_RIDE_PLANNING_TEXT} is
+ * shown: **half a second** — the owner's ruling on PR #3624, so that a short
+ * route's plan does not flash it. *Ride* is busy and unavailable for the whole
+ * of the making, from its first millisecond; only the words wait.
+ */
+export const GROUP_RIDE_PLANNING_DELAY_MS = 500;
+
+/** The walkthrough's line: **three bots**, the fewest a group holds (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_BOTS = GROUP_RIDE_LEAST_BOTS;
+
+/** The walkthrough rides at this share of a suggested speed: **85 %** (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_SPEED_SHARE = 0.85;
+
+/** The walkthrough's speed with no suggestion, metres a second: **22 km/h** (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_FALLBACK_SPEED: number = speedFrom(22, 'metric');
+
+/** The rider's pull in the walkthrough, ms: **15 s**, half the ordinary pull (#3425, owner question 2). */
+export const GROUP_WALKTHROUGH_RIDER_PULL_MS = 15_000;
+
+/**
+ * How far inside the plan's reachable range a walkthrough speed outside it is
+ * brought: **1 %** of the most or the least it can average, so the plan solved
+ * for it is not refused at the very edge by its own rounding.
+ */
+export const GROUP_WALKTHROUGH_REACH_MARGIN = 0.01;
+
+/** The walkthrough's words on the setup (#3425). ⚠️ Drafts for the owner's approval (ADR 0101 Q16). */
+export const GROUP_WALKTHROUGH_OFFER_TEXT = {
+  prompt:
+    'New to riding in a line? Ride one slow turn of it, each step explained before it happens.',
+  show: 'Show me how it works (one slow rotation)',
+  skip: 'Skip',
+} as const;
+
+/**
+ * The first-ride walkthrough on `course`, or `undefined` where the plan can
+ * make no speed there at all — #3425. Its speed is
+ * {@link GROUP_WALKTHROUGH_SPEED_SHARE} of `suggested`, the speed suggested
+ * from the rider's own rides (#3423), or {@link GROUP_WALKTHROUGH_FALLBACK_SPEED}
+ * with none; and a speed the plan refuses on this route is brought inside what
+ * it can make, by {@link GROUP_WALKTHROUGH_REACH_MARGIN}. Solved by the same
+ * {@link groupRidePlan} the ride is ridden by, so the two cannot differ.
+ *
+ * @param suggested - metres a second, or `undefined` with no suggestion.
+ */
+export function groupWalkthroughChoice(
+  course: RouteProfile,
+  suggested: number | undefined,
+  read: GroupPlanRead = groupPlanNow,
+): GroupRideChoice | undefined {
+  const wanted =
+    suggested !== undefined && Number.isFinite(suggested) && suggested > 0
+      ? GROUP_WALKTHROUGH_SPEED_SHARE * suggested
+      : GROUP_WALKTHROUGH_FALLBACK_SPEED;
+  const at = (targetSpeed: number): GroupRideChoice => ({
+    targetSpeed,
+    bots: GROUP_WALKTHROUGH_BOTS,
+    walkthrough: true,
   });
+  // `undefined` is an answer not known yet (#3614): no walkthrough until it is.
+  const first = read(course, wanted);
+  if (first === undefined) return undefined;
+  if (first.kind === 'solved') return at(wanted);
+  // A refusal says what the plan can make here; a speed it will not take at all says nothing.
+  const within = first.reachable;
+  if (within === undefined) return undefined;
+  const inside =
+    first.code === 'target-too-slow'
+      ? within * (1 + GROUP_WALKTHROUGH_REACH_MARGIN)
+      : within * (1 - GROUP_WALKTHROUGH_REACH_MARGIN);
+  return read(course, inside)?.kind === 'solved' ? at(inside) : undefined;
 }
 
 /**
@@ -288,23 +433,21 @@ export function groupRideSuggested(
   pace: number | undefined,
   units: UnitSystem,
   course: RouteProfile | undefined,
+  read: GroupPlanRead = groupPlanNow,
 ): number | undefined {
   if (pace === undefined || course === undefined) return undefined;
   const shown = Math.floor(speedIn(metresPerSecond(pace * GROUP_RIDE_SUGGEST_SHARE), units));
   // Under one unit is no speed the box takes (`groupSpeedTyped` wants one above nought).
   if (shown < 1) return undefined;
-  // The plan the box's own refusal is made by, so the two cannot differ.
-  const plan = groupRidePlan(
-    { targetSpeed: speedFrom(shown, units), bots: GROUP_RIDE_DEFAULT_BOTS },
-    course,
-  );
-  if (!('error' in plan)) return shown;
-  const within = plan.error.reachableAverageMetresPerSecond;
+  // The answer the box's own refusal is made by, so the two cannot differ.
+  const answer = read(course, speedFrom(shown, units));
+  // Not known yet: nothing is suggested until it is.
+  if (answer === undefined) return undefined;
+  if (answer.kind === 'solved') return shown;
+  const within = answer.reachable;
   if (within === undefined) return undefined;
   const reachableShown = speedIn(metresPerSecond(within), units);
-  return plan.error.code === 'target-too-slow'
-    ? Math.ceil(reachableShown)
-    : Math.floor(reachableShown);
+  return answer.code === 'target-too-slow' ? Math.ceil(reachableShown) : Math.floor(reachableShown);
 }
 
 /** What the rider asked for, or what is wrong with it. At most one is defined. */
@@ -317,6 +460,12 @@ export interface GroupRideAsked {
    * asked for, as `pacer-choice.ts` §`PacerChoice.problem` is.
    */
   readonly problem: string | undefined;
+  /**
+   * `true` while the plan for what the rider asked is being made (#3614):
+   * there is no {@link ride} yet and no {@link problem}, and the chooser says
+   * {@link GROUP_RIDE_PLANNING_TEXT} and holds *Ride* until there is one.
+   */
+  readonly planning?: true;
 }
 
 const NO_GROUP: GroupRideAsked = { ride: undefined, problem: undefined };
@@ -337,6 +486,8 @@ function reachable(speed: number, units: UnitSystem, round: (value: number) => n
  *   and no complaint.
  * @param coaching - the level and the fade chosen (#3422), carried into the
  *   choice as they are; absent, the choice names none.
+ * @param kind - the kind of ride (#3420); a `no-drop` choice names none.
+ * @param read - how the plan's answer is read (#3614); absent, at once.
  */
 export function groupRideAsked(
   wanted: boolean,
@@ -345,6 +496,8 @@ export function groupRideAsked(
   units: UnitSystem,
   course: RouteProfile | undefined,
   coaching?: { readonly level: CueLevel; readonly fade: boolean },
+  kind: GroupRideKind = GROUP_RIDE_DEFAULT_KIND,
+  read: GroupPlanRead = groupPlanNow,
 ): GroupRideAsked {
   if (!wanted || course === undefined) return NO_GROUP;
   const targetSpeed = groupSpeedTyped(speedText, units);
@@ -359,26 +512,26 @@ export function groupRideAsked(
         `${String(GROUP_RIDE_MOST_BOTS)} riders.`,
     };
   }
-  const choice: GroupRideChoice =
-    coaching === undefined
-      ? { targetSpeed, bots }
-      : { targetSpeed, bots, level: coaching.level, fade: coaching.fade };
-  let plan: GroupPlan | GroupPlanRefusal;
-  try {
-    plan = groupRidePlan(choice, course);
-  } catch (error) {
-    if (!(error instanceof GroupRideError)) throw error;
+  const choice: GroupRideChoice = {
+    targetSpeed,
+    bots,
+    ...(kind === GROUP_RIDE_DEFAULT_KIND ? {} : { kind }),
+    ...(coaching === undefined ? {} : { level: coaching.level, fade: coaching.fade }),
+  };
+  const answer = read(course, targetSpeed);
+  if (answer === undefined) return { ride: undefined, problem: undefined, planning: true };
+  if (answer.kind === 'invalid') {
     // A speed the plan will not take at all: an overflowed figure.
     return { ride: undefined, problem: 'Choose an average speed for the group.' };
   }
-  if (!('error' in plan)) return { ride: choice, problem: undefined };
-  const within = plan.error.reachableAverageMetresPerSecond;
+  if (answer.kind === 'solved') return { ride: choice, problem: undefined };
+  const within = answer.reachable;
   const asked = `${speedText.trim()} ${speedUnit(units)}`;
   if (within === undefined) {
     return { ride: undefined, problem: `The group cannot average ${asked} on this route.` };
   }
   // Rounded toward what the group can make, so the figure shown is one it takes.
-  return plan.error.code === 'target-too-slow'
+  return answer.code === 'target-too-slow'
     ? {
         ride: undefined,
         problem:
@@ -391,4 +544,79 @@ export function groupRideAsked(
           `The group cannot average ${asked} on this route. ` +
           `The most it can average here is ${reachable(within, units, Math.floor)}.`,
       };
+}
+
+/** What the chooser's group ride setup is made from — #3614. */
+export interface GroupRideSetupInput {
+  /** Whether the switch is on. */
+  readonly on: boolean;
+  /** Whatever is in the speed box, as typed, in {@link units}. */
+  readonly speed: string;
+  readonly bots: number;
+  readonly units: UnitSystem;
+  /** The route chosen, or `undefined` before one is. */
+  readonly course: RouteProfile | undefined;
+  readonly level: CueLevel;
+  readonly fade: boolean;
+  readonly kind: GroupRideKind;
+  /** The rider's own solo pace, metres a second (`suggest-port.ts`), or `undefined`. */
+  readonly pace: number | undefined;
+}
+
+/** The chooser's group ride setup, and what it is still waiting for. */
+export interface GroupRideSetup {
+  readonly asked: GroupRideAsked;
+  /** @see groupRideSuggested */
+  readonly suggested: number | undefined;
+  /** @see groupWalkthroughChoice */
+  readonly walkthrough: GroupRideChoice | undefined;
+  /**
+   * The answers `read` did not have, in the order to solve them: the group
+   * asked for first, since *Ride* waits for it. Empty once all is known.
+   */
+  readonly wants: readonly GroupPlanWant[];
+}
+
+/**
+ * The whole of the chooser's group ride setup from what is **known now** —
+ * #3614: the group asked for ({@link groupRideAsked}), the speed to suggest
+ * ({@link groupRideSuggested}) and the first-ride walkthrough
+ * ({@link groupWalkthroughChoice}), each from the answers `read` has and never
+ * by solving one, with the answers it lacked listed for
+ * `plan-solve.ts` §`GroupPlanner.want`. With the switch off nothing is asked:
+ * none of the three is shown then. The walkthrough rides at a share of the
+ * speed suggested, so it is not asked for until the suggestion is known.
+ */
+export function groupRideSetup(input: GroupRideSetupInput, read: GroupPlanRead): GroupRideSetup {
+  const { course, units } = input;
+  const wants: GroupPlanWant[] = [];
+  const noted: GroupPlanRead = (asked, targetSpeed) => {
+    const answer = read(asked, targetSpeed);
+    if (answer === undefined) wants.push({ course: asked, targetSpeed });
+    return answer;
+  };
+  const asked = groupRideAsked(
+    input.on,
+    input.speed,
+    input.bots,
+    units,
+    course,
+    { level: input.level, fade: input.fade },
+    input.kind,
+    noted,
+  );
+  if (!input.on || course === undefined) {
+    return { asked, suggested: undefined, walkthrough: undefined, wants };
+  }
+  const before = wants.length;
+  const suggested = groupRideSuggested(input.pace, units, course, noted);
+  const walkthrough =
+    wants.length === before
+      ? groupWalkthroughChoice(
+          course,
+          suggested === undefined ? undefined : speedFrom(suggested, units),
+          noted,
+        )
+      : undefined;
+  return { asked, suggested, walkthrough, wants };
 }

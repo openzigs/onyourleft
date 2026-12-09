@@ -11,10 +11,20 @@
  *
  * And the port's own edges: no session sends nothing, and an answer it
  * cannot read is never an offer.
+ *
+ * ⚠️ **One instance serves the whole file** (#3748). Starting one — a database
+ * file, the instance's keys, a listener, and each rider's sealed sign-in — is
+ * the bulk of what a case costs, and under the merge queue's shard the first
+ * case that did it all took 5.4 s of Vitest's 5 s. It is done once, in
+ * `beforeAll`, and the race the cases ask about is built once beside it. What a
+ * case needs of its own is a rider the other cases have not touched (consent,
+ * the model slot and the rate limit are each per rider) and the model's answer,
+ * which {@link answering} sets; neither is shared, so the cases still read as
+ * they did against an instance of their own.
  */
 
 import { kilograms } from '@onyourleft/domain';
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from '../rider';
 import { circuitRoute } from '../route-fixtures-testing';
@@ -22,6 +32,7 @@ import { startLapRaceModel, answerLapRaceModel, askLapRaceModel } from './model-
 import {
   createModelTacticsPort,
   readTacticsStatus,
+  type ModelTacticsPort,
   type TacticsChannel,
   type TacticsSession,
 } from './model-tactics-port';
@@ -55,42 +66,56 @@ interface TacticsTesting {
 const INSTANCE = (path: string): string =>
   new URL(`../../../../instance/src/${path}`, import.meta.url).href;
 
+type ModelAnswer = (body: Readonly<Record<string, unknown>>) => string | undefined;
+
+/** How many riders the one instance signs in: case 1 uses one, case 2 two, cases 3 and 4 one each. */
+const RIDERS = 5;
+
 let sync: SyncTesting;
 let tactics: TacticsTesting;
-const worlds: World[] = [];
+let world: World;
+let server: ReturnType<TacticsTesting['chatServer']>;
+let ports: ModelTacticsPort[];
+let theAsk: ReturnType<typeof askSoFar>;
+/** What the instance's local model answers now; each case sets it with {@link answering}. */
+let modelAnswer: ModelAnswer = () => undefined;
 
 beforeAll(async () => {
   sync = (await import(/* @vite-ignore */ INSTANCE('sync/sync-testing.ts'))) as SyncTesting;
   tactics = (await import(
     /* @vite-ignore */ INSTANCE('analysis/tactics-testing.ts')
   )) as TacticsTesting;
-});
-
-afterEach(async () => {
-  for (const world of worlds.splice(0)) await world.close();
-  vi.restoreAllMocks();
-});
-
-/** The instance's own test world, `riders` signed in, its local model answering `answer`. */
-async function instanceWith(
-  riders: number,
-  answer: (body: Readonly<Record<string, unknown>>) => string | undefined,
-) {
-  const server = tactics.chatServer(answer);
-  const { world, riders: signedIn } = await sync.syncWorld(riders, {
+  server = tactics.chatServer((body) => modelAnswer(body));
+  const signedIn = await sync.syncWorld(RIDERS, {
     tactics: { local: tactics.OFFERED, fetch: server.fetch },
   });
-  worlds.push(world);
-  const portFor = (token: string) =>
+  world = signedIn.world;
+  ports = signedIn.riders.map((rider) =>
     createModelTacticsPort({
       session: () =>
         Promise.resolve({
           kind: 'open',
-          token,
+          token: rider.token,
           channel: { call: (method, path, options) => world.call(method, path, options) },
         }),
-    });
-  return { world, server, ports: signedIn.map((rider) => portFor(rider.token)) };
+    }),
+  );
+  theAsk = askSoFar();
+});
+
+afterAll(async () => {
+  await world.close();
+});
+
+afterEach(async () => {
+  // A case that failed part-way must not leave the one model slot held for the next.
+  for (const port of ports) await port.endTacticsRace();
+  vi.restoreAllMocks();
+});
+
+/** The model's answer for the case that sets it. */
+function answering(answer: ModelAnswer): void {
+  modelAnswer = answer;
 }
 
 /** A race of seven bots a few seconds in, as the device holds one. */
@@ -149,7 +174,7 @@ const firstOnTheMenu = (body: Readonly<Record<string, unknown>>): string => {
 
 describe('the tactics port, through the real instance (#2709’s routes)', () => {
   it('offers, records a consent, warms the model, and brings back one bot’s decision the race logs', async () => {
-    const { server, ports } = await instanceWith(1, firstOnTheMenu);
+    answering(firstOnTheMenu);
     const port = ports[0]!;
     const before = await port.tacticsStatus();
     expect(before).toEqual({
@@ -165,7 +190,7 @@ describe('the tactics port, through the real instance (#2709’s routes)', () =>
 
     expect(await port.startTacticsRace()).toEqual({ kind: 'answer', body: { warming: true } });
 
-    const { ride, model, send } = askSoFar();
+    const { ride, model, send } = theAsk;
     const offered = send.input.you.menu[0]!;
     expect(offered.move).not.toBe('sit-in');
     const reply = await port.decideTactics(send.input);
@@ -190,13 +215,13 @@ describe('the tactics port, through the real instance (#2709’s routes)', () =>
   });
 
   it('comes back refused after a withdrawal, and for a second rider while one races (D-5.4, D-6.3)', async () => {
-    const { ports } = await instanceWith(2, firstOnTheMenu);
-    const [one, two] = ports as [(typeof ports)[0], (typeof ports)[0]];
+    answering(firstOnTheMenu);
+    const [one, two] = [ports[1]!, ports[2]!];
     for (const port of [one, two]) {
       const status = await port.tacticsStatus();
       if (status.kind === 'offered') await port.recordTacticsConsent(status);
     }
-    const { input } = askSoFar().send;
+    const { input } = theAsk.send;
     expect((await one.startTacticsRace()).kind).toBe('answer');
     expect(await two.startTacticsRace()).toEqual({ kind: 'refused', code: 'tactics_busy' });
     expect(await two.decideTactics(input)).toEqual({ kind: 'refused', code: 'tactics_busy' });
@@ -210,11 +235,11 @@ describe('the tactics port, through the real instance (#2709’s routes)', () =>
   });
 
   it('comes back refused when the model gave no decision, or one off the menu the race then logs as none', async () => {
-    const { ports } = await instanceWith(1, () => undefined);
-    const port = ports[0]!;
+    answering(() => undefined);
+    const port = ports[3]!;
     const status = await port.tacticsStatus();
     if (status.kind === 'offered') await port.recordTacticsConsent(status);
-    const { ride, model, send } = askSoFar();
+    const { ride, model, send } = theAsk;
     const failed = await port.decideTactics(send.input);
     expect(failed).toEqual({ kind: 'refused', code: 'tactics_failed' });
     expect(answerLapRaceModel(model, ride.race, send.ask, failed).log.at(-1)).toMatchObject({
@@ -225,13 +250,11 @@ describe('the tactics port, through the real instance (#2709’s routes)', () =>
   });
 
   it('refuses, at the instance, a move the device did not offer (#2836)', async () => {
-    const { ports } = await instanceWith(1, () =>
-      JSON.stringify({ reason: 'finish-near', move: 'kick' }),
-    );
-    const port = ports[0]!;
+    answering(() => JSON.stringify({ reason: 'finish-near', move: 'kick' }));
+    const port = ports[4]!;
     const status = await port.tacticsStatus();
     if (status.kind === 'offered') await port.recordTacticsConsent(status);
-    const { ride, model, send } = askSoFar();
+    const { ride, model, send } = theAsk;
     // Five seconds into three laps, no bot's menu has a kick on it.
     expect(send.input.you.menu.map((entry) => entry.move)).not.toContain('kick');
     const reply = await port.decideTactics(send.input);
@@ -304,6 +327,32 @@ describe('the tactics port’s own edges', () => {
       expect(readTacticsStatus({ status: 200, body })).toEqual({ kind: 'unreachable' });
     }
     expect(readTacticsStatus({ status: 503, body: offered })).toEqual({ kind: 'unreachable' });
+  });
+
+  it('reads a consent the hosted sign-up held as `unconfirmed`, and no other refusal (#3983)', async () => {
+    const answering = (status: number, body: unknown) =>
+      createModelTacticsPort({
+        session: () =>
+          Promise.resolve({
+            kind: 'open',
+            token: 't',
+            channel: { call: () => Promise.resolve({ status, body }) },
+          }),
+      });
+    const consent = { instance: 'https://i', modelAddress: 'http://127.0.0.1/v1' };
+    expect(
+      await answering(403, {
+        error: { code: 'account_unconfirmed', message: 'Confirm.' },
+      }).recordTacticsConsent(consent),
+    ).toEqual({ kind: 'unconfirmed' });
+    expect(
+      await answering(403, { error: { code: 'not_eligible' } }).recordTacticsConsent(consent),
+    ).toEqual({ kind: 'unreachable' });
+    expect(
+      await answering(400, { error: { code: 'account_unconfirmed' } }).recordTacticsConsent(
+        consent,
+      ),
+    ).toEqual({ kind: 'unreachable' });
   });
 
   it('keeps a refusal’s code only when it is a code', async () => {

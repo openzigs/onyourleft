@@ -42,6 +42,7 @@ import {
   MINIMUM_INTENSITY_WATTS_PER_KILOGRAM,
   readLapRaceModelRecord,
   readPacerDecisionRecord,
+  isGroupRideKind,
   CUE_CORRECTION_KINDS,
   CUE_LEVELS,
   LINE_PHASES,
@@ -121,6 +122,8 @@ import {
   FRAMING_CHECK_RECORDS,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_PULL_SECONDS_LEAST,
+  GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
   RIDE_WRITE_UP_SOURCES,
@@ -222,6 +225,8 @@ export interface PersistedRideFacts {
   /** @see RideFacts.groupRide — #3303. Re-read whole on the way in and out: @see groupRideOf */
   groupRide?: {
     version: unknown;
+    /** #3420. */
+    kind?: unknown;
     seed: unknown;
     startedAt: unknown;
     /** #3310. */
@@ -234,6 +239,8 @@ export interface PersistedRideFacts {
     logCut?: true;
     /** #3307. */
     presses?: unknown[];
+    /** #3425. */
+    walkthrough?: true;
     /** #3422. */
     level?: unknown;
     fadedAt?: unknown;
@@ -755,6 +762,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
   if (group !== undefined) {
     row.groupRide = {
       version: group.version,
+      ...(group.kind === undefined ? {} : { kind: group.kind }),
       seed: group.seed,
       startedAt: group.startedAt,
       ...(group.ridden === undefined ? {} : { ridden: group.ridden }),
@@ -765,7 +773,15 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.logCut === true ? { logCut: true as const } : {}),
       ...(group.presses === undefined
         ? {}
-        : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+        : {
+            // #3631: a `pull-length` press is kept with the length chosen.
+            presses: group.presses.map((each) =>
+              each.press === 'pull-length'
+                ? { at: each.at, press: each.press, seconds: each.seconds }
+                : { at: each.at, press: each.press },
+            ),
+          }),
+      ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
       ...(group.level === undefined ? {} : { level: group.level }),
       ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
       ...(group.corrections === undefined
@@ -911,12 +927,14 @@ export function lapRacesOf(value: unknown): readonly LapRaceModelRecord[] | unde
  * and a fact whose presses do not read is dropped whole too: the line
  * replays from them. Its corrections (#3383) are read the same way again,
  * and an empty list is kept as one: it says there were none, where an absent
- * one says nothing is known.
+ * one says nothing is known. So is one whose walkthrough mark (#3425) is not
+ * `true`.
  */
 export function groupRideOf(value: unknown): GroupRideFact | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const {
     version,
+    kind,
     seed,
     startedAt,
     ridden,
@@ -929,7 +947,10 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     level,
     fadedAt,
     corrections,
+    walkthrough,
   } = value as {
+    kind?: unknown;
+    walkthrough?: unknown;
     level?: unknown;
     fadedAt?: unknown;
     presses?: unknown;
@@ -946,6 +967,11 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   };
   if (typeof version !== 'number' || !Number.isSafeInteger(version) || version < 1)
     return undefined;
+  // #3420: absent is a no-drop ride; a kind from outside the list does not read.
+  if (kind !== undefined && !isGroupRideKind(kind)) return undefined;
+  // #3425: the walkthrough is ridden on a line of its own, so a mark that does
+  // not read is a ride that would not replay: dropped whole, as a bad press is.
+  if (walkthrough !== undefined && walkthrough !== true) return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -994,12 +1020,25 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
     for (const each of presses as unknown[]) {
       if (typeof each !== 'object' || each === null) return undefined;
-      const { at, press } = each as { at?: unknown; press?: unknown };
+      const { at, press, seconds } = each as { at?: unknown; press?: unknown; seconds?: unknown };
       if (typeof at !== 'number' || !Number.isFinite(at) || at < (pressed.at(-1)?.at ?? 0))
         return undefined;
       const kind = GROUP_RIDE_PRESSES.find((known) => known === press);
       if (kind === undefined) return undefined;
-      pressed.push({ at, press: kind });
+      // #3631: a pull length has its seconds, in range, and no other press has any.
+      if (kind === 'pull-length') {
+        if (
+          typeof seconds !== 'number' ||
+          !Number.isFinite(seconds) ||
+          seconds < GROUP_RIDE_PULL_SECONDS_LEAST ||
+          seconds > GROUP_RIDE_PULL_SECONDS_MOST
+        )
+          return undefined;
+        pressed.push({ at, press: kind, seconds });
+      } else {
+        if (seconds !== undefined) return undefined;
+        pressed.push({ at, press: kind });
+      }
     }
   }
   // #3422: the coaching, each part left out on its own where it does not
@@ -1030,6 +1069,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   }
   return {
     version,
+    ...(kind === undefined ? {} : { kind }),
     seed,
     startedAt,
     ...(typeof ridden === 'number' ? { ridden } : {}),
@@ -1039,6 +1079,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     log: read,
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
+    ...(walkthrough === true ? { walkthrough: true as const } : {}),
     ...(coached === undefined ? {} : { level: coached }),
     ...(faded === undefined ? {} : { fadedAt: faded }),
     ...(corrected === undefined ? {} : { corrections: corrected }),

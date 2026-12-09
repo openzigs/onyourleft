@@ -45,10 +45,22 @@
  * The same stage with a group ride on it in place of a race, through the
  * **real** `game/hud/group-ride-hud.ts` and `GroupRideCue.tsx`: the strip's
  * two fields take a race's two places, and the cue line is the longest
- * sentence a cue has, on the notices cell. Three stages, each the widest of
+ * sentence a cue has, on the notices cell. Eleven stages, each the widest of
  * its kind: `group-wheel` (eighth of eight, a two-digit gap), `group-front`
- * (the pull's countdown at its longest) and `group-lost` (no power reading:
- * dashes). `?text=` sets the HUD's text size, as it does for `?corner=race`.
+ * (the pull's countdown at its longest), `group-lost` (no power reading:
+ * dashes), and a drop ride's two (#3420): `group-warned` (the countdown to
+ * being dropped at its longest), `group-off-back` (warned and behind the
+ * last wheel: *Off the back*, a four-digit gap and the countdown) and
+ * `group-dropped` (*Dropped*, a four-digit gap to the group); and
+ * `group-waiting` (#3421: the line held for the rider, *Waiting for you* in
+ * place of the group's speed); `group-placed` (#3622: the rider's seat,
+ * *Your place 8 of 8*, under a place that is not it); `group-turn` (#3655:
+ * how far off the rider's turn is, *Front in 7 riders · ~115 s*, the most
+ * riders a line has and the widest time it draws); `group-marked` (#3446:
+ * `group-wheel` with the longest quiet mark on the strip); and `group-pacing`
+ * (#3632: the line held for a rider on its wheel, *Riding at your pace* under
+ * its speed). `?text=` sets the HUD's text size, as it does for
+ * `?corner=race`.
  *
  * ## `?group=controls` — the pull-off button lit and unlit (#3371)
  *
@@ -82,6 +94,7 @@ import { flushSync } from 'react-dom';
 
 import {
   BOT_PACING_STYLES,
+  CUE_CORRECTION_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
   RIDER_ROLES,
@@ -119,6 +132,7 @@ import {
 } from '../src/game/hud/hud-layout-preference';
 import {
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
   type GroupRideHud,
@@ -162,6 +176,14 @@ export interface LapRaceStageMeasurement {
     readonly labelOverflows: boolean;
     readonly outlineStyle: string;
     readonly outlineWidth: number;
+    /** #3446: how far the outline is drawn outside the field's box (negative: inside it). */
+    readonly outlineOffset: number;
+    /**
+     * #3446: the field's own content, its label, value and phrase, each laid
+     * out where it is drawn; so an outline drawn over them, or a mark that
+     * moves them, is caught.
+     */
+    readonly content: readonly { readonly part: string; readonly box: Box }[];
     /** The phrase under the value (`HudReading.detail`), or `undefined` with none. */
     readonly detail: string | undefined;
   }[];
@@ -537,6 +559,11 @@ export const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
 
+/** #3446: the correction whose quiet mark has the most words: what the strip must hold. */
+const LONGEST_MARK = CUE_CORRECTION_KINDS.reduce((longest, kind) =>
+  GROUP_RIDE_MARK_TEXT[kind].length > GROUP_RIDE_MARK_TEXT[longest].length ? kind : longest,
+);
+
 const GROUP = SEARCH.get('group') === 'ride';
 /** #3371: `?group=controls`. @see the file header */
 const GROUP_CONTROLS = SEARCH.get('group') === 'controls';
@@ -561,6 +588,24 @@ const GROUP_STAGES: readonly { readonly stage: string; readonly group: GroupRide
     group: { ...GROUP_ON_A_WHEEL, place: 1, gapMetres: undefined, pullLeftSeconds: 30 },
   },
   { stage: 'group-lost', group: { ...GROUP_ON_A_WHEEL, live: false } },
+  // #3420: a drop ride's countdown, and the gap to the group once dropped.
+  { stage: 'group-warned', group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10 } },
+  {
+    stage: 'group-off-back',
+    group: { ...GROUP_ON_A_WHEEL, warningLeftSeconds: 10, offBackMetres: 1_234 },
+  },
+  { stage: 'group-dropped', group: { ...GROUP_ON_A_WHEEL, droppedMetres: 1_234 } },
+  { stage: 'group-waiting', group: { ...GROUP_ON_A_WHEEL, waiting: true } },
+  // #3622: the rules' seat under the place shown, where the two differ.
+  { stage: 'group-placed', group: { ...GROUP_ON_A_WHEEL, place: 7, seat: 8 } },
+  // #3655: the turn ahead at its widest, for a rider on the wheel at the back of eight.
+  {
+    stage: 'group-turn',
+    group: { ...GROUP_ON_A_WHEEL, gapMetres: 0.6, frontIn: { riders: 7, seconds: 115 } },
+  },
+  { stage: 'group-marked', group: { ...GROUP_ON_A_WHEEL, mark: LONGEST_MARK } },
+  // #3632: held for a rider who is on its wheel.
+  { stage: 'group-pacing', group: { ...GROUP_ON_A_WHEEL, pacing: true } },
 ];
 
 /** `?group=ride`: a group ride's strip and cue line on the widest ride's stage. @see the file header */
@@ -635,6 +680,9 @@ function GroupControls(): JSX.Element {
               sittingIn: false,
               pullOff: () => undefined,
               sitIn: () => undefined,
+              // #3631: the pull's length at its widest, *120 s*, where *Longer pull* is at its end.
+              pullSeconds: 120,
+              pullLength: () => undefined,
             }}
           />
         </section>
@@ -796,6 +844,11 @@ function measure(): readonly LapRaceStageMeasurement[] {
           labelOverflows: named === null ? false : named.scrollWidth > named.clientWidth,
           outlineStyle: style.outlineStyle,
           outlineWidth: Number.parseFloat(style.outlineWidth) || 0,
+          outlineOffset: Number.parseFloat(style.outlineOffset) || 0,
+          content: (['label', 'value', 'detail'] as const).flatMap((part) => {
+            const element = field.querySelector(`.oyl-hud__${part}`);
+            return element === null ? [] : [{ part, box: boxIn(element, origin) }];
+          }),
           detail: detail === null ? undefined : textOf(detail),
         };
       }),

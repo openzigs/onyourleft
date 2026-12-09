@@ -43,7 +43,8 @@
  *   each side — to the mapped bridge's end if that is nearer, and for as far
  *   as the road runs under it — on two piers a side; it ends at
  *   an abutment — a short face under the girder's bearing with a wing wall
- *   each side — in a grass embankment whose sides fall at 1 in
+ *   each side, or grass where none has room for its seat (#3525) — in a
+ *   grass embankment whose sides fall at 1 in
  *   {@link EMBANKMENT_RUN}, and the track climbs to it on that bank.
  * - **A disused line** keeps its track, rusted and grown over
  *   ({@link BALLAST_OVERGROWN}), and stands no sign at a crossing.
@@ -227,6 +228,12 @@ export const ABUTMENT_WING_BACK_METRES = 2;
 
 /** Over how many metres past that the track comes down to the ground: **150**. */
 export const DECK_RAMP_METRES = 150;
+
+/**
+ * How many times a step is halved to find where the track joined to a bridge
+ * first has room for its abutment: **4**, to a quarter of a metre — #3454.
+ */
+const ABUTMENT_SEARCH_PASSES = 4;
 
 /** A deck that crosses no route stands on a pier every this many stations: **6**, so every 24 m. */
 export const DECK_PIER_EVERY_STATIONS = 6;
@@ -1338,12 +1345,17 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
    * wing wall each side turned back into the bank; and below that seat the
    * bank comes forward under the span as grass, at the bank's own slope.
    * Where the track is no higher than the seat the face stands in the ground
-   * and there is no slope. Far off the face and its wings are one face.
+   * and there is no slope; where it is higher and the face has no room to
+   * stand on its seat, the bank's end is closed in grass instead (#3525).
+   * Far off the face and its wings are one face.
+   * Whether it stands on its seat is what it says; `draw` is `false` to draw
+   * nothing, and `'seated'` to draw it only where it does — #3454: one fit
+   * search, where a dry run and then the drawing took two.
    */
   const abutment = (
     end: Row,
     bank: { readonly x: number; readonly z: number },
-    draw = true,
+    draw: boolean | 'seated' = true,
   ): boolean => {
     const length = Math.hypot(end.x - bank.x, end.z - bank.z);
     if (!(length > 0)) return false;
@@ -1399,12 +1411,10 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
       const stood = standingAt(ground, point[0], point[2], end.distance + cheek + 1);
       return stood !== undefined && stood.near.distance >= ON_CARRIAGEWAY_METRES;
     });
-    // (On a straight road the wings' checks fail before the face's does at every angle but
-    // about 49 to 57 degrees: the face's is for those, and for a road that bends.)
-    if (!faceClear || !standsClear(shoulder) || !standsClear(-shoulder)) {
-      // No concrete, but the bank is not left open under the girder: its end is closed in grass
-      // between the feet and the bed's edges it already has — where that, too, is clear of the
-      // carriageway, which on a skew its feet either side of the road's edge may not be.
+    // No concrete, but the bank is not left open under the girder: its end is closed in grass
+    // between the feet and the bed's edges it already has — where that, too, is clear of the
+    // carriageway, which on a skew its feet either side of the road's edge may not be.
+    const closeInGrass = (): void => {
       const closes = [0, 0.25, 0.5, 0.75, 1].every((t) => {
         const x = end.footLeft[0] + (end.footRight[0] - end.footLeft[0]) * t;
         const z = end.footLeft[2] + (end.footRight[2] - end.footLeft[2]) * t;
@@ -1415,13 +1425,24 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
           Math.sign(stood.near.lateral) === side
         );
       });
-      if (draw && closes) {
-        mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
-      }
+      if (closes) mesh.quad(EMBANKMENT_GRASS, end.footLeft, end.left, end.right, end.footRight);
+    };
+    // (On a straight road the wings' checks fail before the face's does at every angle but
+    // about 49 to 57 degrees: the face's is for those, and for a road that bends.)
+    if (!faceClear || !standsClear(shoulder) || !standsClear(-shoulder)) {
+      if (draw === true) closeInGrass();
       return false;
     }
     // It fits where it stands on its seat: a face down to the ground is a wall.
-    if (!draw) return seated;
+    if (draw === false || (draw === 'seated' && !seated)) return seated;
+    // #3525: so where the track is higher than a seat and the face has no room for one — a bridge
+    // that crosses at a skew, its open span ended at its reach and not where one fits — the bank's
+    // end is closed in grass, as where no abutment stands clear of the road, and not in a
+    // full-height concrete wall. A face no higher than its seat stands in the ground, as before.
+    if (!seated && crown - foot > ABUTMENT_SEAT_METRES + 0.5) {
+      closeInGrass();
+      return seated;
+    }
     if (near) {
       mesh.quad(
         ABUTMENT,
@@ -1490,9 +1511,39 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
     const b = rowAt(index);
     if (a !== undefined && b !== undefined) {
       piers(a, b, Math.round(piece.fromMetres / RAIL_TRACK_STEP_METRES) + index - 1);
+      // #3454: the track joined to a bridge is open span up to where an abutment first has room,
+      // found within the step and not at its far station. Stations are counted from each line's
+      // own start, so a square bridge's two sides found theirs up to a step apart. Only where the
+      // far row is bank because one fits there: past the open span's reach it is bank regardless.
+      let seatAt: { readonly row: Row; readonly t: number } | undefined;
+      if (
+        a.open !== b.open &&
+        (a.open ? a : b).joined &&
+        (a.open ? b : a).over <= DECK_SPAN_HALF_METRES
+      ) {
+        let open = a.open ? 0 : 1;
+        let bank = 1 - open;
+        for (let pass = 0; pass < ABUTMENT_SEARCH_PASSES; pass += 1) {
+          const mid = (open + bank) / 2;
+          const row = rowOf(
+            a.x + (b.x - a.x) * mid,
+            a.z + (b.z - a.z) * mid,
+            b.x - a.x,
+            b.z - a.z,
+            (index - 1) * RAIL_TRACK_STEP_METRES + mid * stepOf(index),
+          );
+          if (row === undefined) break;
+          if (row.open) {
+            open = mid;
+          } else {
+            bank = mid;
+            seatAt = { row, t: mid };
+          }
+        }
+      }
       if (a.open !== b.open) {
         const last = a.open ? a : b;
-        const bank = a.open ? b : a;
+        const bank = seatAt?.row ?? (a.open ? b : a);
         if (last.distance < OVER_CARRIAGEWAY_METRES || last.joined) {
           abutment(bank, { x: 2 * bank.x - last.x, z: 2 * bank.z - last.z });
         } else {
@@ -1509,10 +1560,9 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
         piece.deckJoins?.start !== true &&
         a.open &&
         a.over <= DECK_SPAN_HALF_METRES &&
-        a.distance >= OVER_CARRIAGEWAY_METRES &&
-        abutment(a, { x: 2 * a.x - b.x, z: 2 * a.z - b.z }, false)
+        a.distance >= OVER_CARRIAGEWAY_METRES
       ) {
-        abutment(a, { x: 2 * a.x - b.x, z: 2 * a.z - b.z });
+        abutment(a, { x: 2 * a.x - b.x, z: 2 * a.z - b.z }, 'seated');
       }
       if (
         index === count - 1 &&
@@ -1520,10 +1570,9 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
         piece.deckJoins?.end !== true &&
         b.open &&
         b.over <= DECK_SPAN_HALF_METRES &&
-        b.distance >= OVER_CARRIAGEWAY_METRES &&
-        abutment(b, { x: 2 * b.x - a.x, z: 2 * b.z - a.z }, false)
+        b.distance >= OVER_CARRIAGEWAY_METRES
       ) {
-        abutment(b, { x: 2 * b.x - a.x, z: 2 * b.z - a.z });
+        abutment(b, { x: 2 * b.x - a.x, z: 2 * b.z - a.z }, 'seated');
       }
       const from = piece.fromMetres + (index - 1) * RAIL_TRACK_STEP_METRES;
       // Where a step leaves or enters the carriageway it is cut there, so the
@@ -1539,7 +1588,11 @@ function pieceMesh(piece: RailTrackPiece, ground: Ground, near: boolean): PieceM
               (index - 1) * RAIL_TRACK_STEP_METRES + t * stepOf(index),
             )
           : undefined;
-      if (edge === undefined) {
+      // (A row lifted to a bridge is never on the carriageway, so no step is cut at both.)
+      if (seatAt !== undefined) {
+        stretch(a, seatAt.row, from, seatAt.t * stepOf(index));
+        stretch(seatAt.row, b, from + seatAt.t * stepOf(index), (1 - seatAt.t) * stepOf(index));
+      } else if (edge === undefined) {
         stretch(a, b, from, stepOf(index));
       } else {
         cuts += 1;

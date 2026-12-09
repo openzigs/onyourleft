@@ -4,6 +4,7 @@ import { useId, useRef, useState, type JSX } from 'react';
 
 import type { Watts } from '@onyourleft/domain';
 
+import { setThresholdPower } from '../analysis/set-threshold-power';
 import type { AnalysisPort } from '../analysis/store-port';
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
@@ -28,11 +29,13 @@ import {
  *
  * ## One place writes a threshold
  *
- * The answer is written through the analysis port's `setAthleteThresholds`,
- * the write the Analysis screen's threshold form makes and the only one there
- * is (`analysis/store-port.ts`). It replaces BOTH thresholds, so the rider's
- * threshold heart rate is read first and written back as it was: only the
- * power changes, and heart rate is never inferred from a power test.
+ * The answer is written by `analysis/set-threshold-power.ts`, through the
+ * analysis port's `setAthleteThresholds`, the write the Analysis screen's
+ * threshold form makes and the only one there is (`analysis/store-port.ts`).
+ * It replaces BOTH thresholds, so the rider's threshold heart rate is read
+ * first and written back as it was: only the power changes, and heart rate is
+ * never inferred from a power test. The Find your threshold screen's "From
+ * your rides" card (#3683) writes through the same function.
  *
  * Both answers are secondary buttons: the result card's *Done* is the Ride
  * screen's one primary while the card is up (#668).
@@ -45,6 +48,21 @@ export interface ThresholdOfferProps {
   readonly analysis: AnalysisPort | undefined;
   /** The rider set the estimate as their threshold power. */
   readonly onAccepted: (power: Watts) => void;
+  /**
+   * The rider answered — set, kept, or a set that could not be written (whose
+   * warning sends them to the Analysis screen). The owner's ruling of
+   * 2026-12-02 on #3626: until then a workout opened over the saved ride
+   * leaves its card, and this offer, where they are.
+   */
+  readonly onAnswered?: (() => void) | undefined;
+  /**
+   * #3626's re-review: where given, a quiet *Not now* under the two answers,
+   * which puts the offer away and writes nothing. Offered beside a NEW ride,
+   * where the result card's *Done* is no longer there to do it; it counts as
+   * an answer, so the offer is never asked again — the rider's choice, never
+   * lost silently. Absent under the card, which has *Done*.
+   */
+  readonly onNotNow?: (() => void) | undefined;
 }
 
 /** What the offer says. */
@@ -52,6 +70,7 @@ export const THRESHOLD_OFFER_TEXT = {
   heading: 'Threshold estimate',
   accept: (power: Watts): string => `Set my threshold to ${String(power)} W`,
   keep: 'Keep my threshold as it is',
+  notNow: 'Not now',
   accepted: (power: Watts): string =>
     `Your threshold power is now ${String(power)} W. Workouts and zones use it from now on.`,
   kept: 'Your threshold power is as it was. Nothing was changed.',
@@ -68,6 +87,8 @@ export function ThresholdOffer({
   current,
   analysis,
   onAccepted,
+  onAnswered,
+  onNotNow,
 }: ThresholdOfferProps): JSX.Element {
   const headingId = useId();
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
@@ -80,24 +101,22 @@ export function ThresholdOffer({
    */
   const [before, setBefore] = useState<Watts | undefined>(undefined);
   const shownCurrent = answer === undefined ? current : before;
-  const estimate = offer.estimate.kind === 'estimate' ? offer.estimate.thresholdPower : undefined;
+  // An 'at-least' result (#3679) is offered as an estimate until #3687 words it.
+  const estimate = offer.estimate.kind === 'refused' ? undefined : offer.estimate.thresholdPower;
 
   async function accept(power: Watts): Promise<void> {
     if (analysis === undefined || busy.current) return;
     busy.current = true;
     setBefore(current);
     try {
-      // Read first: the write replaces both thresholds, and heart rate stays.
-      const athlete = await analysis.store.getAthlete(analysis.athleteId);
-      await analysis.store.setAthleteThresholds(analysis.athleteId, {
-        thresholdPower: power,
-        thresholdHeartRate: athlete?.thresholdHeartRate,
-      });
+      // Heart rate stays: the one writer reads it first (#3683 shares it).
+      await setThresholdPower(analysis, power);
       setAnswer('accepted');
       onAccepted(power);
     } catch {
       setAnswer('failed');
     } finally {
+      onAnswered?.();
       busy.current = false;
     }
   }
@@ -130,9 +149,18 @@ export function ThresholdOffer({
                 onClick={() => {
                   setBefore(current);
                   setAnswer('kept');
+                  onAnswered?.();
                 }}
               >
                 {THRESHOLD_OFFER_TEXT.keep}
+              </Button>
+            </p>
+          )}
+          {answer !== undefined || onNotNow === undefined ? null : (
+            <p>
+              <Button variant="tertiary" type="button" onClick={onNotNow}>
+                {THRESHOLD_OFFER_TEXT.notNow}
+                <span className="oyl-visually-hidden">: {THRESHOLD_OFFER_TEXT.heading}</span>
               </Button>
             </p>
           )}

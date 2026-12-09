@@ -47,7 +47,7 @@ import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import type { GamePort, RidableRoute } from '../GameView';
 import { auditAccessibility, formatViolations } from '../../a11y/audit';
 import type { WorkoutHold } from '../../workout/hold-text';
-import { workoutGraphText, type WorkoutGraphInput } from '../../workout/workout-graph';
+import { workoutStripName, type WorkoutGraphInput } from '../../workout/workout-graph';
 import type { GameRenderer } from '../port';
 import { gameTrainerFrom, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
 
@@ -499,7 +499,7 @@ describe('the heart-rate hold, through the game — #1240', () => {
     await startRide({ ...holdingPort(), runningWorkout: () => running });
     await pump(2);
     const strip = document.querySelector('.oyl-hud__route [data-oyl-workout-graph="hud"]');
-    expect(strip?.getAttribute('aria-label')).toBe(workoutGraphText(workout));
+    expect(strip?.getAttribute('aria-label')).toBe(workoutStripName(workout));
     expect(strip?.getAttribute('aria-label')).toContain(
       'Heart rate: 128 bpm, with a chosen range of 130–140 bpm.',
     );

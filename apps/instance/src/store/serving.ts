@@ -57,6 +57,26 @@ export async function migrationState(databasePath: string): Promise<MigrationSta
   }
 }
 
+/**
+ * Whether the database at head holds a current X-Wing key (#3913, ADR 0109
+ * D-2's start check), read before the instance starts serving. Only a
+ * database at head may be asked: before migration 0056 there is no such role.
+ */
+export async function holdsHybridKeyAt(databasePath: string): Promise<boolean> {
+  const db = openKysely(databasePath);
+  try {
+    const row = await db
+      .selectFrom('instance_key')
+      .select('key_id')
+      .where('role', '=', 'hybrid')
+      .where('superseded_at', 'is', null)
+      .executeTakeFirst();
+    return row !== undefined;
+  } finally {
+    await db.destroy();
+  }
+}
+
 /** The store, opened for serving: nothing is migrated. */
 export function openServingStore(databasePath: string): SqlStore {
   return createSqlStore(openKysely(databasePath));

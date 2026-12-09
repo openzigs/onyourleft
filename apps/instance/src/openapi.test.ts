@@ -891,6 +891,33 @@ const HAPPY_CALLS: Readonly<Record<string, HappyCall>> = {
   },
   requestEmailRecovery: (world) =>
     send(world, 'POST', '/v1/auth/recover/email', undefined, { address: 'anna@example.org' }),
+  // #3509: a username, where the instance takes them.
+  setUsername: async (world) =>
+    send(world, 'POST', '/v1/auth/username', (await signedIn(world)).token, {
+      username: 'happy-rider',
+    }),
+  requestBillingMail: (world) =>
+    send(world, 'POST', '/v1/billing/mail', undefined, { address: 'anna@example.org' }),
+  createBillingSession: async (world) => {
+    // A billing code is mailed only to an ESTABLISHED address: give one,
+    // confirm it and wait out its week, then ask.
+    const { token } = await signedIn(world);
+    await world.call('POST', '/v1/auth/recovery-email', {
+      token,
+      body: { address: 'billing@example.org' },
+    });
+    const confirmation = world.confirmations.at(-1)?.token;
+    await world.call('POST', '/v1/auth/recovery-email/confirm', {
+      token,
+      body: { token: confirmation },
+    });
+    world.clock.ms += 8 * 24 * 60 * 60_000;
+    await world.call('POST', '/v1/billing/mail', { body: { address: 'billing@example.org' } });
+    await world.identity.mailSettled();
+    return send(world, 'POST', '/v1/billing/session', undefined, {
+      token: world.mail.at(-1)?.token,
+    });
+  },
   setRecoveryEmail: async (world) =>
     send(world, 'POST', '/v1/auth/recovery-email', (await signedIn(world)).token, {
       address: 'bea@example.org',
@@ -1085,6 +1112,15 @@ describe('every route answers with the shape its entry declares', () => {
     keysClose = () => store.close();
     instance = await startTestInstance({
       probes,
+      // #3733: a security.txt set, so it answers its success. #3882: the
+      // route compares Expires with the clock, so a date no run reaches.
+      config: {
+        securityTxt: {
+          contact: 'https://code.example.org/security/advisories/new',
+          expires: '9999-12-31T00:00:00.000Z',
+          canonical: 'https://ride.example/.well-known/security.txt',
+        },
+      },
       instanceKeys: createInstanceKeys({
         store,
         secret: secretBytes(3),
@@ -1095,6 +1131,9 @@ describe('every route answers with the shape its entry declares', () => {
     moderator = await testDevice();
     world = await startIdentityInstance({
       emailRecovery: true,
+      // #3509: usernames on, and mail links (so the billing routes answer).
+      usernames: 'on',
+      tlsEndsOnBox: true,
       probes,
       operateRooms: liveRooms,
       moderators: { owner: moderator.publicKey },

@@ -22,19 +22,27 @@ import { errorResponse } from '../errors.ts';
 import { json, type Route, type RouteContext, type Schema } from '../route-kit.ts';
 import type { HostedOutcome } from './hosted-settings.ts';
 
+/** One counter of the hosted allowance (#3513): how many it holds, and how many are used. */
+const count = (type: 'object' | ['object', 'null']): Schema => ({
+  type,
+  properties: { limit: { type: 'integer' }, used: { type: 'integer' } },
+  required: ['limit', 'used'],
+  additionalProperties: false,
+});
+
 const status: Schema = {
   type: 'object',
   properties: {
     key: {
       type: ['object', 'null'],
       description:
-        'Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.',
+        'Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.',
       properties: {
         url: { type: 'string' },
         model: { type: 'string' },
         setAt: { type: 'integer' },
         reasoningTokens: { type: ['integer', 'null'] },
-        setBy: { type: 'string', enum: ['app', 'operator-command'] },
+        setBy: { type: 'string', enum: ['app', 'operator-command', 'instance-shared'] },
       },
       required: ['url', 'model', 'setAt', 'reasoningTokens', 'setBy'],
       additionalProperties: false,
@@ -55,8 +63,21 @@ const status: Schema = {
       required: ['local', 'hosted'],
       additionalProperties: false,
     },
+    allowance: {
+      type: ['object', 'null'],
+      description:
+        'What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.',
+      properties: {
+        freeWriteUps: count('object'),
+        writeUps: count(['object', 'null']),
+        rePlans: count('object'),
+        ceilingReached: { type: 'boolean' },
+      },
+      required: ['freeWriteUps', 'writeUps', 'rePlans', 'ceilingReached'],
+      additionalProperties: false,
+    },
   },
-  required: ['key', 'consent', 'offered'],
+  required: ['key', 'consent', 'offered', 'allowance'],
   additionalProperties: false,
 };
 
@@ -105,6 +126,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/key',
     operationId: 'setHostedModelKey',
+    whileUnconfirmed: 'held',
     summary:
       'Store your own hosted model key, encrypted under the instance’s secret, replacing any you stored. `url` is the service’s `https:` base URL. A key at another origin than your consent names withdraws that consent, and deletes the masking list (your words to mask and privacy zones) this instance held for it; one at the same origin keeps both. `reasoningTokens` (DRAFT wording) is optional: say your model reasons before it answers, and the tokens one turn may spend on that, 1 to 16384, beside the answer’s own 1 024; absent or null, the instance finds out from the model’s replies. It replaces the figure of any earlier key. The operator of this instance could technically read a key you store here. `unavailable` on an instance with no secret to encrypt it under, before the key is read.',
     request: {
@@ -118,7 +140,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
       required: ['url', 'model', 'key'],
       additionalProperties: false,
     },
-    errors: ['unauthenticated', 'validation_failed', 'unavailable'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'unavailable'],
     handle: async (context) => {
       const got = ready(context);
       if (got === undefined) return errorResponse('unavailable');
@@ -130,6 +152,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'DELETE',
     path: '/v1/analysis/hosted/key',
     operationId: 'clearHostedModelKey',
+    whileUnconfirmed: 'open',
     summary:
       'Clear the hosted model key you stored, scrubbed from the database, and delete the masking list (your words to mask and privacy zones) this instance held for it (#1251). The operator’s own key is cleared only by `operator model-key clear`.',
     errors: ['unauthenticated', 'unavailable'],
@@ -144,6 +167,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/consent',
     operationId: 'recordHostedConsent',
+    whileUnconfirmed: 'held',
     summary:
       'Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had.',
     request: {
@@ -152,7 +176,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
       required: ['endpoint'],
       additionalProperties: false,
     },
-    errors: ['unauthenticated', 'validation_failed', 'unavailable'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'unavailable'],
     handle: async (context) => {
       const got = ready(context);
       if (got === undefined) return errorResponse('unavailable');
@@ -164,6 +188,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'DELETE',
     path: '/v1/analysis/hosted/consent',
     operationId: 'withdrawHostedConsent',
+    whileUnconfirmed: 'open',
     summary:
       'Withdraw your hosted consent, and delete the masking list (your words to mask and privacy zones) this instance held for it (#1251). No hosted job of yours runs until you record one again, and the app sends the list again when you do.',
     errors: ['unauthenticated', 'unavailable'],
@@ -178,9 +203,16 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/test',
     operationId: 'sendHostedTestQuestion',
+    whileUnconfirmed: 'held',
     summary:
       'Send your hosted service one test question that carries none of your data (#1251): two fixed sentences, on your own key, to the origin your consent names. It passes the same checks as a hosted job, and is limited to a few every ten minutes, one at a time (`rate_limited`, with nothing sent), so `not-ready` — with nothing sent — means a job would be refused `hosted_unavailable`: no key of your own, no consent naming its origin, or no masking list on this instance. The answer is `result` and whether the model reasoned first; nothing the service said is returned.',
-    errors: ['unauthenticated', 'unavailable', 'rate_limited', 'hosted_unavailable'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'unavailable',
+      'rate_limited',
+      'hosted_unavailable',
+    ],
     response: {
       contentType: 'application/json',
       schema: {

@@ -11,11 +11,13 @@ package in part 1, and the files a package there vendors from somebody else
 that the build bundles into the app's own code. Part 4 is code the build
 tools write into the app, which no package in part 1 accounts for. Part 5
 is the fonts this app's source repository commits and the app serves.
+Part 6 is the native Swift packages only the iOS app contains, which carries
+part 1 as well.
 
 Generated from the installed dependency tree by
 scripts/check-third-party-notices.mjs. Do not edit it by hand.
 
-Part 1 — in the app (76 packages)
+Part 1 — in the app (80 packages)
   @capacitor-community/bluetooth-le 8.3.0 — MIT
   @capacitor/android 8.5.2 — MIT
   @capacitor/core 8.5.3 — MIT
@@ -31,6 +33,10 @@ Part 1 — in the app (76 packages)
   @maplibre/mlt 1.3.0 — (MIT OR Apache-2.0)
   @maplibre/vt-pbf 4.3.2 — MIT
   @mediapipe/tasks-vision 1.1.1 — Apache-2.0
+  @noble/ciphers 2.4.0 — MIT
+  @noble/curves 2.4.0 — MIT
+  @noble/hashes 2.4.0 — MIT
+  @noble/post-quantum 0.7.1 — MIT
   @radix-ui/primitive 1.1.7 — MIT
   @radix-ui/react-alert-dialog 1.1.24 — MIT
   @radix-ui/react-compose-refs 1.1.5 — MIT
@@ -167,6 +173,14 @@ Part 4 — code the build tools write into the app
 
 Part 5 — fonts committed in the source repository and served by the app
   Barlow 1.408 — OFL-1.1: apps/web/src/design/fonts/barlow-latin-600.woff2, apps/web/src/design/fonts/barlow-latin-700.woff2, apps/web/src/design/fonts/barlow-latin-800.woff2 (apps/web/tools/fonts/subset-fonts.ts)
+
+Part 6 — in the iOS app only (1 Swift package)
+  capacitor-swift-pm 8.5.3 — MIT, with code under Apache-2.0
+    Capacitor.framework, Cordova.framework
+
+  Built into the iOS app from source:
+  CapacitorCommunityBluetoothLe — built from @capacitor-community/bluetooth-le, noticed in part 1
+  CapacitorSplashScreen — built from @capacitor/splash-screen, noticed in part 1
 
 ========================================================================
 Name: @capacitor-community/bluetooth-le
@@ -967,6 +981,127 @@ Part: app
 --- Apache-2.0 ---
 
 The full text of Apache-2.0 is reproduced once, at the end of this document.
+
+========================================================================
+Name: @noble/ciphers
+Version: 2.4.0
+Licence: MIT
+Part: app
+
+--- LICENSE (from the package) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+Copyright (c) 2016 Thomas Pornin <pornin@bolet.org>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+========================================================================
+Name: @noble/curves
+Version: 2.4.0
+Licence: MIT
+Part: app
+
+--- LICENSE (from the package) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+========================================================================
+Name: @noble/hashes
+Version: 2.4.0
+Licence: MIT
+Part: app
+
+--- LICENSE (from the package) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+========================================================================
+Name: @noble/post-quantum
+Version: 0.7.1
+Licence: MIT
+Part: app
+
+--- LICENSE (from the package) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2024 Paul Miller (https://paulmillr.com)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the “Software”), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED “AS IS”, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
 
 ========================================================================
 Name: @radix-ui/primitive
@@ -4212,6 +4347,39 @@ Part: android
 --- Apache-2.0 ---
 
 The full text of Apache-2.0 is reproduced once, at the end of this document. Its own POM declares: The Apache License, Version 2.0.
+
+========================================================================
+Name: capacitor-swift-pm
+Version: 8.5.3
+Licence: MIT
+Part: ios
+
+--- LICENSE.md (from the package at 4c7f346d16196e21fbe23d4a7a6fc7af62af6742, read 2026-12-01) ---
+
+The MIT License (MIT)
+
+Copyright (c) 2022-present Drifty Co.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Third-party components, software, and/or libraries (collectively, "components") are included under the licenses specified by their authors. For information about these third-party licenses, refer to the separate legal notices governing such components at NOTICE file at the top level of the package.
+
+--- Also under Apache-2.0 ---
+
+Cordova.framework is built from @capacitor/ios's CapacitorCordova, 25 of whose files are Apache Cordova's, each under the Apache Software Foundation's Apache-2.0 header. The package ships no NOTICE file of its own (its LICENSE.md points to one that is not there), so Apache Cordova's iOS NOTICE is reproduced.
+The full text of Apache-2.0 is reproduced once, at the end of this document.
+
+--- NOTICE, from https://github.com/apache/cordova-ios/blob/c9a290e38defd0de6c87a0b1f313630b87264939/NOTICE, read 2026-12-01 ---
+
+Apache Cordova
+Copyright 2012 The Apache Software Foundation
+
+This product includes software developed at
+The Apache Software Foundation (http://www.apache.org/).
 
 ========================================================================
 Appendix: Apache-2.0

@@ -46,6 +46,11 @@ export const ATHLETE_COLUMNS: Readonly<Record<string, ColumnClass>> = {
   activated_at: 'private',
   // #1383: the operator's own mark on a load run's throwaway account.
   load_run_at: 'private',
+  // #3509 (ADR 0105 D-4.5): the rider's own consent, and nobody else's business.
+  // The username is not a column here at all: `athlete_username` holds it.
+  health_data_consented_at: 'private',
+  // #3515: which wording of that consent, beside its time.
+  health_data_consent_version: 'private',
 };
 
 /** What another rider may see of an athlete. */

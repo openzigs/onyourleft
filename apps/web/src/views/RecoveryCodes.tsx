@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+import { useId, useState, type JSX } from 'react';
+
+import { Button } from '../design/Button';
+import { KeptVisible } from '../design/KeptVisible';
+import { StatusMessage } from '../design/StatusMessage';
+import { KEEP_CODES_ON_PAPER_TEXT, typedCode } from '../instance/recovery-review';
+import { saveWithAnchor } from '../transfer/browser';
+
+/**
+ * **The recovery codes, made hard to lose** — #3742.
+ *
+ * The codes are shown once, when the instance answers them: at the sign-in
+ * that registered the athlete, or at a recovery with the full reset. They
+ * live only in this screen's state — never in the device's storage, where
+ * anybody holding the phone could read them beside the key they replace —
+ * so before #3742 a rider who closed the screen without writing them down
+ * had lost them. Now the panel offers **Copy**, **Save to a file** and, where
+ * the platform has one, **Share**, and it is dismissed only once the rider
+ * has typed one of the codes back: a code they can type back is one they
+ * have kept somewhere.
+ *
+ * ⚠️ **Every sentence here is DRAFT wording for the owner to approve.**
+ */
+
+/** The recovery codes, shown once — ruling Q1 of 2026-09-28. */
+export const RECOVERY_CODES_LEAD =
+  'Write these recovery codes down and keep them somewhere safe. Each one adds a new device to ' +
+  'your account once, if you ever lose every device you have. They are shown only now.';
+
+/**
+ * What uninstalling costs, said plainly (#3742): the device key lives only in
+ * this app's storage, and Android's backup does not copy it.
+ */
+export const LOSING_THE_KEY_TEXT =
+  'Uninstalling this app or clearing its data deletes this device’s key. Your account on this ' +
+  'server is then lost, unless you have your recovery codes, another of your devices on the ' +
+  'account, or a recovery address.';
+
+export const RECOVERY_CODES_TEXT = {
+  heading: 'Your recovery codes',
+  copy: 'Copy',
+  copied: 'Copied. Paste them somewhere only you can read, away from this device.',
+  notCopied:
+    'This device would not copy them. Select them and copy them yourself, or write them down.',
+  save: 'Save to a file',
+  saved: 'Saved to a file. Move it somewhere away from this device.',
+  share: 'Share',
+  typeBackLabel: 'Type one of the codes, to show you have kept them',
+  typeBackWrong: 'That is not one of the codes above. Type one exactly as it is shown.',
+  done: 'I have written them down',
+  fileName: 'on-your-left-recovery-codes.txt',
+  fileHeading: (origin: string | undefined) =>
+    origin === undefined
+      ? 'On Your Left recovery codes'
+      : `On Your Left recovery codes for the server at ${origin}`,
+} as const;
+
+/** What the panel hands the platform: the codes as text, copied, saved or shared. */
+export interface CodesOut {
+  copy(text: string): Promise<void>;
+  save(fileName: string, text: string): void;
+  /** Absent where the platform cannot share. */
+  share?: ((text: string) => Promise<void>) | undefined;
+}
+
+/** The browser's own: the clipboard, a `download` anchor, and the share sheet where there is one. */
+export function browserCodesOut(): CodesOut {
+  const nav = globalThis.navigator as Partial<Navigator> | undefined;
+  return {
+    copy: async (text) => {
+      if (nav?.clipboard === undefined) throw new Error('no clipboard');
+      await nav.clipboard.writeText(text);
+    },
+    save: (fileName, text) => {
+      saveWithAnchor({
+        fileName,
+        mediaType: 'text/plain;charset=utf-8',
+        bytes: new TextEncoder().encode(text),
+      });
+    },
+    share:
+      typeof nav?.share === 'function'
+        ? async (text) => {
+            await nav.share?.({ text });
+          }
+        : undefined,
+  };
+}
+
+/** The codes as one text: what is copied, saved and shared. */
+export function codesText(codes: readonly string[], origin: string | undefined): string {
+  return [RECOVERY_CODES_TEXT.fileHeading(origin), RECOVERY_CODES_LEAD, '', ...codes, ''].join(
+    '\n',
+  );
+}
+
+/** A code as the instance compares one: any case, with hyphens and spaces dropped. */
+const plain = (code: string): string => code.toLowerCase().replace(/[\s-]/g, '');
+
+export function RecoveryCodesPanel({
+  codes,
+  origin,
+  onDone,
+  out = browserCodesOut(),
+}: {
+  readonly codes: readonly string[];
+  /** The server the codes are for, named in what is copied and saved; `undefined` when unknown. */
+  readonly origin?: string | undefined;
+  /** The rider typed one back and pressed done: the codes go from the screen. */
+  readonly onDone: () => void;
+  readonly out?: CodesOut;
+}): JSX.Element {
+  // The one id the screen's tests and the Connect flow's find the panel by.
+  const headingId = 'oyl-instance-recovery';
+  const typeBackId = useId();
+  const [typed, setTyped] = useState('');
+  const [said, setSaid] = useState<
+    { readonly tone: 'success' | 'danger'; readonly text: string } | undefined
+  >(undefined);
+  const [wrong, setWrong] = useState(false);
+  const text = codesText(codes, origin);
+  const share = out.share;
+
+  return (
+    <section className="oyl-panel" aria-labelledby={headingId}>
+      <h2 id={headingId}>{RECOVERY_CODES_TEXT.heading}</h2>
+      {/* What the codes are, how to keep them and what losing them costs: never tucked away. */}
+      <KeptVisible>
+        <p>{RECOVERY_CODES_LEAD}</p>
+        <p>{KEEP_CODES_ON_PAPER_TEXT}</p>
+        <p>{LOSING_THE_KEY_TEXT}</p>
+      </KeptVisible>
+      <ul className="oyl-instance__codes">
+        {codes.map((code) => (
+          <li key={code}>
+            <code>{code}</code>
+          </li>
+        ))}
+      </ul>
+      <p>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            out.copy(text).then(
+              () => {
+                setSaid({ tone: 'success', text: RECOVERY_CODES_TEXT.copied });
+              },
+              () => {
+                setSaid({ tone: 'danger', text: RECOVERY_CODES_TEXT.notCopied });
+              },
+            );
+          }}
+        >
+          {RECOVERY_CODES_TEXT.copy}
+        </Button>{' '}
+        <Button
+          variant="secondary"
+          onClick={() => {
+            out.save(RECOVERY_CODES_TEXT.fileName, text);
+            setSaid({ tone: 'success', text: RECOVERY_CODES_TEXT.saved });
+          }}
+        >
+          {RECOVERY_CODES_TEXT.save}
+        </Button>
+        {share === undefined ? null : (
+          <>
+            {' '}
+            <Button
+              variant="secondary"
+              onClick={() => {
+                // A share the rider cancels is no failure: nothing is said.
+                share(text).catch(() => undefined);
+              }}
+            >
+              {RECOVERY_CODES_TEXT.share}
+            </Button>
+          </>
+        )}
+      </p>
+      {said === undefined ? null : (
+        <StatusMessage tone={said.tone} live>
+          {said.text}
+        </StatusMessage>
+      )}
+      <form
+        className="oyl-connect__form"
+        aria-labelledby={headingId}
+        onSubmit={(event) => {
+          event.preventDefault();
+          const back = typedCode(typed);
+          if (back.ok && codes.some((code) => plain(code) === back.code)) {
+            onDone();
+            return;
+          }
+          setWrong(true);
+        }}
+      >
+        <p className="oyl-connect__field">
+          <label htmlFor={typeBackId}>{RECOVERY_CODES_TEXT.typeBackLabel}</label>
+          <input
+            className="oyl-input"
+            id={typeBackId}
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(event) => {
+              setTyped(event.target.value);
+              setWrong(false);
+            }}
+          />
+        </p>
+        <Button type="submit" variant="secondary">
+          {RECOVERY_CODES_TEXT.done}
+        </Button>
+        {wrong ? (
+          <StatusMessage tone="danger" live>
+            {RECOVERY_CODES_TEXT.typeBackWrong}
+          </StatusMessage>
+        ) : null}
+      </form>
+    </section>
+  );
+}

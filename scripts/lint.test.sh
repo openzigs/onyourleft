@@ -13,6 +13,13 @@
 # hold, that ESLint's own failure is not a pass, that options reach every
 # process, and that every process carries the memory reporter.
 #
+# #3741 split apps/web into several processes, which is the same gate removed
+# twice over in a new place: the slices are listed in lint.sh, so a file that
+# neither a slice nor the last process of apps/web takes is never linted, and a
+# file two of them take is linted twice. The apps/web cases put a problem in
+# each slice, and in the places only the remainder can reach, and require it
+# reported once.
+#
 # Each case lints a fixture workspace with the repository's own ESLint and a
 # config that imports nothing, so no type information and no plugin is needed.
 #
@@ -47,6 +54,7 @@ fresh() {
   cat >"$work/ws/eslint.config.js" <<'EOF'
 export default [
   { ignores: ['**/dist/**'] },
+  { files: ['**/*.ts', '**/*.tsx'] },
   { rules: { 'no-debugger': 'error', 'no-console': 'warn' } },
 ];
 EOF
@@ -168,6 +176,100 @@ fresh
 put packages/built/dist/bundle.js "$BAD"
 run
 expect_status 0 'a project whose every file is ignored passes, as it does under eslint .'
+
+# --- apps/web is linted in several processes (#3741) -------------------------------
+
+# WEB_FILES — one file in each place lint.sh's slices_of takes for apps/web, in
+# the order of its slices, and the places that fall through to a later process:
+# a game file no earlier slice's glob names, and a file in no slice's path.
+WEB_SLICE_COUNT=7
+WEB_FILES=(
+  apps/web/src/game/alpha.ts # slice 1: game/[a-o]*.ts
+  apps/web/src/game/Beta.tsx # slice 3 (game/): no glob of slice 1 or 2 matches a capital
+  apps/web/src/game/zeta.tsx # slice 2: game/[p-z]*.tsx
+  apps/web/src/game/hud/panel.ts # slice 3: game/, below the files slices 1 and 2 take
+  apps/web/src/game/alpha.test.ts # slice 1 again: the glob is the extension, not the name
+  apps/web/src/views/page.ts # slice 3: views/
+  apps/web/browser/harness.ts # slice 4
+  apps/web/src/camera/rig.ts # slice 4
+  apps/web/tools/make.ts # slice 5
+  apps/web/src/ride/screen.ts # slice 5
+  apps/web/src/detail/card.ts # slice 6
+  apps/web/src/workouts/list.ts # slice 6
+  apps/web/src/brand/logo.ts # slice 7: named by no slice
+  apps/web/vite.config.ts # slice 7: in the project, in no directory
+  apps/web/src/game/loose.js # slice 3: the game globs are .ts and .tsx only
+)
+
+fresh_web() {
+  fresh
+  local file
+  for file in "${WEB_FILES[@]}"; do
+    put "$file" "$CLEAN"
+  done
+}
+
+fresh_web
+run
+expect_status 0 'a clean tree with apps/web exits 0'
+for n in 1 2 3 4 5 6 7; do
+  expect_output "lint: apps/web slice ${n} of ${WEB_SLICE_COUNT} exit 0" "apps/web slice ${n} is linted in a process of its own"
+done
+expect_count 0 '^lint: apps/web exit' 'apps/web is not also linted as one process'
+expect_count 11 '^lint-memory: peak heap [0-9]+ MB of a [0-9]+ MB limit, peak RSS [0-9]+ MB$' \
+  'seven processes for apps/web and four for the rest each report their peak heap'
+
+for file in "${WEB_FILES[@]}"; do
+  fresh_web
+  put "$file" "$BAD"
+  run
+  expect_status 1 "a problem in ${file} fails the run"
+  expect_reported_once "$file" "${file} is reported, and only once"
+done
+
+fresh_web
+for file in "${WEB_FILES[@]}"; do
+  put "$file" "$BAD"
+done
+run
+expect_status 1 'problems in every apps/web slice fail the run'
+expect_count "${#WEB_FILES[@]}" '^.*/ws/apps/web/.*\.(ts|tsx|js)$' \
+  'every apps/web file with a problem is reported, none of them twice'
+
+fresh_web
+put apps/web/src/brand/logo.ts "$BAD"
+run
+expect_status 1 'a problem in the last apps/web process fails the run although the slices before it are clean'
+
+fresh_web
+put apps/web/src/game/alpha.ts "$BAD"
+run
+expect_status 1 'a problem in the FIRST apps/web slice fails the run'
+expect_output "lint: apps/web slice 7 of ${WEB_SLICE_COUNT} exit 0" 'the apps/web processes after a failing one still run'
+expect_output 'lint: packages/three exit 0' 'so does every project after apps/web'
+
+fresh_web
+put apps/web/src/game/alpha.ts 'console.log(1);'
+run --max-warnings 0
+expect_status 1 'an option reaches an apps/web slice (--max-warnings 0 fails on its warning)'
+
+fresh_web
+put apps/web/dist/bundle.js "$BAD"
+put apps/web/src/game/dist/bundle.js "$BAD"
+run
+expect_status 0 'a problem in an ignored directory inside apps/web is still ignored, in every slice'
+
+fresh
+put apps/web/src/brand/logo.ts "$CLEAN"
+run
+expect_status 0 'an apps/web slice with no file to lint passes, as a project with none does'
+expect_output "lint: apps/web slice 1 of ${WEB_SLICE_COUNT} exit 0" 'and every slice still runs'
+
+fresh_web
+put apps/loose.js "$BAD"
+run
+expect_status 1 'a problem in apps/ outside every project still fails the run'
+expect_reported_once apps/loose.js 'apps/loose.js is reported, and only once'
 
 # --- ESLint's own failure -------------------------------------------------------
 

@@ -204,6 +204,8 @@ export const LINE_ROLES = [
   'off-the-back',
   'off-the-front',
   'sitting-in',
+  // #3420: a drop ride's rider out of the line's order, beyond its reach.
+  'dropped',
 ] as const;
 
 /** A group line's drop rules (ADR 0104 D-4.4): `no-drop` is the default. */
@@ -328,6 +330,8 @@ export const MESSAGE_FIELDS = {
           'ticket-refused',
           'room-full',
           'room-closed',
+          // #3749, version 6: the instance holds what its operator set.
+          'instance-full',
         ],
       },
     },

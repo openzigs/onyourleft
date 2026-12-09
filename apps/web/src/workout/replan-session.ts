@@ -161,6 +161,10 @@ export const PERMANENT_REFUSALS: readonly string[] = [
   // were gone helped nobody. The next workout asks again.
   'local_unavailable',
   'hosted_unavailable',
+  // #3513: the rider's re-plans on the instance's own key are used, or the
+  // month's spending limit is reached; neither changes before the next workout.
+  'hosted_quota_used',
+  'hosted_ceiling_reached',
 ];
 
 /** The ride as it is now, read by the session whenever it needs it. */

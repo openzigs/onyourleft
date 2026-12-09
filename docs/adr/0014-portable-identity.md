@@ -331,3 +331,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   device (`apps/web/src/instance/sync.ts`) — must go on verifying version 1 records for as long as
   one exists, answering `unsupported` only for a version it has never been taught. A record already
   signed is never re-signed into a new version. (#881)
+- **2026-12-07** — D-2's *"no cryptography dependency"* no longer holds for one use:
+  [ADR 0109](0109-a-post-quantum-hybrid-kem-for-sealed-requests.md), accepted on 2026-12-07 on the
+  owner's ruling of that day on [#3903](https://github.com/openzigs/onyourleft/issues/3903) (Q2),
+  lets the app's sealed-request client depend on `@noble/post-quantum` and the three packages it
+  pulls, for its X-Wing encapsulation only, on six conditions and until the web views ship X-Wing
+  (#3916). The device key, its signing and every other use stay as D-2 says. ADR 0109 does **not**
+  supersede the key-loss consequence's *"Nothing is silently re-signed"* or the entry above: signed
+  records get an instance counter-signature instead (its D-8). The body above is not edited. (#3903)

@@ -46,9 +46,12 @@ import {
   REALISTIC_ROADSIDE_MODEL_NAMES,
   REALISTIC_ROADSIDE_MODELS,
   REALISTIC_CHAIN_LINK,
+  REALISTIC_DOWNTOWN_KIT,
+  REALISTIC_HOUSE_ATLAS,
   REALISTIC_HOUSE_MODEL_IDS,
   houseModelFile,
   REALISTIC_DELIVERY_CAR,
+  REALISTIC_FIELD_LIFE,
   REALISTIC_DELIVERY_CAR_BODIES,
   TOWN_STRUCTURE_SURFACES,
   type RealisticModel,
@@ -81,6 +84,9 @@ import {
   REALISTIC_REMOTE_STYLISED_RIDERS,
   REALISTIC_PARK_DRESSING_TRIANGLES,
   REALISTIC_PARK_FIELD_TRIANGLES,
+  REALISTIC_FIELD_LIFE_DRAW_CALLS,
+  REALISTIC_FIELD_LIFE_TRIANGLES,
+  REALISTIC_MOVING_CAR_TRIANGLES,
   REALISTIC_PARKED_CAR_DRAW_CALLS,
   REALISTIC_PARKED_CAR_TRIANGLES,
   REALISTIC_REMOTE_TRIANGLES,
@@ -95,14 +101,18 @@ import {
   REALISTIC_TREE_LEVELS,
   REALISTIC_TRIANGLES,
 } from './realistic-budget';
+import * as budget from './realistic-budget';
 import { GROUND_BLOB_TRIANGLES } from './ground-blob';
 import { PERSON_ANIMATION_MAX_BYTES } from './people-body';
 import { readGlb } from './model-bytes-testing';
 import { LITTER_CAPACITY, LITTER_KINDS } from './litter';
+import { MOVING_CARS_MAX } from './moving-cars';
 import { PARKED_CARS_MAX, PARKED_CARS_NEAR_MAX } from './parked-cars';
+import { FIELD_ANIMALS_MAX, FIELD_ANIMALS_NEAR_MAX, FIELD_BALES_MAX } from './field-life';
 import {
   chainLinkFacts,
   deliveryCarFacts,
+  fieldLifeFacts,
   fileImageSize,
   fileKtx2Facts,
   modelFacts,
@@ -129,6 +139,7 @@ import {
   PARK_DRESSING_TRIANGLES,
   PARK_FIELD_TRIANGLES,
   FurnitureBelt,
+  fieldLifeWorstTriangles,
   MappedBuildingBelt,
   realisticBicycleTriangles,
   realisticStructureTriangles,
@@ -835,10 +846,39 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
+  });
+
+  it('holds the moving cars inside the parked cars’ term, in their call — #3283', () => {
+    const cars = deliveryCarFacts(join(SHIPPED, REALISTIC_DELIVERY_CAR));
+    const trianglesOf = (name: string): number => {
+      const node = cars.nodes.find((each) => each.name === name);
+      if (node === undefined) throw new Error(`the cars have no ${name}`);
+      return node.geometry.position.length / 9;
+    };
+    const near = Math.max(
+      ...REALISTIC_DELIVERY_CAR_BODIES.map(
+        (name) =>
+          trianglesOf(`${name}-body`) +
+          ['front-left', 'front-right', 'back-left', 'back-right'].reduce(
+            (sum, wheel) => sum + trianglesOf(`${name}-wheel-${wheel}`),
+            0,
+          ),
+      ),
+    );
+    // The cap's worst, priced off the committed file.
+    expect(MOVING_CARS_MAX * near).toBe(REALISTIC_MOVING_CAR_TRIANGLES);
+    // Each moving car takes a parked car's place with its wheels: the parked
+    // cars' near term holds them all, so the worst-frame sum above is theirs too.
+    expect(MOVING_CARS_MAX).toBeLessThanOrEqual(PARKED_CARS_NEAR_MAX);
+    expect(REALISTIC_MOVING_CAR_TRIANGLES).toBeLessThanOrEqual(PARKED_CARS_NEAR_MAX * near);
+    // No ceiling was raised to make the room.
+    expect(REALISTIC_PARKED_CAR_TRIANGLES).toBe(13_440);
+    expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
+    expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
   it('holds it with a full belt of road signs too, each inside the roadside class — #3279', () => {
@@ -875,7 +915,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -932,8 +972,160 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
+  });
+
+  it('holds it with the field life at its ceiling too, beside a street of parked cars and the guard rails — #3286', () => {
+    // The fullest frame the #3278 case above prices — every structure at its
+    // ceiling, a room's remote riders at theirs, a full belt of park pieces,
+    // a holiday's decorations, a street of parked cars and #3284's guard rails —
+    // and the fields.
+    const frame = worstFrame();
+    const fullest =
+      frame.vegetation +
+      frame.riders +
+      frame.structureItems * REALISTIC_TRIANGLES.structure +
+      frame.blobs +
+      frame.gantries +
+      frame.lamps +
+      REALISTIC_REMOTE_TRIANGLES +
+      PARK_DRESSING_TRIANGLES +
+      PARK_FIELD_TRIANGLES +
+      REALISTIC_DECORATION_TRIANGLES +
+      REALISTIC_PARKED_CAR_TRIANGLES +
+      REALISTIC_GUARD_RAIL_TRIANGLES;
+    console.log(
+      `#3286: field life at its ceiling ${String(REALISTIC_FIELD_LIFE_TRIANGLES)} triangles ` +
+        `(${String(fieldLifeWorstTriangles(fieldLifeFacts(join(SHIPPED, REALISTIC_FIELD_LIFE)).shapes))} as built); the fullest frame ` +
+        `${String(fullest)} before it, ${String(fullest + REALISTIC_FIELD_LIFE_TRIANGLES)} with it, ` +
+        `of ${String(REALISTIC_FRAME_TRIANGLES)}`,
+    );
+    expect(fullest + REALISTIC_FIELD_LIFE_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
+    // And at every structure's heaviest shape as built, the #506 case.
+    expect(
+      frame.vegetation +
+        frame.riders +
+        frame.structureItems * frame.heaviestStructure +
+        frame.blobs +
+        frame.gantries +
+        frame.lamps +
+        PARK_DRESSING_TRIANGLES +
+        REALISTIC_PARKED_CAR_TRIANGLES +
+        REALISTIC_GUARD_RAIL_TRIANGLES +
+        REALISTIC_FIELD_LIFE_TRIANGLES,
+    ).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
+    // With either set's trees, since the owner's page can load both.
+    for (const trees of REALISTIC_TREE_SETS) {
+      const loaded = worstFrame(trees);
+      expect(
+        loaded.vegetation +
+          loaded.riders +
+          loaded.structureItems * REALISTIC_TRIANGLES.structure +
+          loaded.blobs +
+          loaded.gantries +
+          loaded.lamps +
+          REALISTIC_PARKED_CAR_TRIANGLES +
+          REALISTIC_GUARD_RAIL_TRIANGLES +
+          REALISTIC_FIELD_LIFE_TRIANGLES,
+        trees,
+      ).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
+    }
+    // What is built — the committed cow, sheep and bale since #3384 — is inside
+    // the ceiling the frame prices, which is the caps at their classes'
+    // ceilings: a cow may grow to 600 without either moving.
+    expect(
+      fieldLifeWorstTriangles(fieldLifeFacts(join(SHIPPED, REALISTIC_FIELD_LIFE)).shapes),
+    ).toBeLessThanOrEqual(REALISTIC_FIELD_LIFE_TRIANGLES);
+    expect(REALISTIC_FIELD_LIFE_TRIANGLES).toBe(
+      FIELD_ANIMALS_NEAR_MAX * REALISTIC_TRIANGLES.animal +
+        (FIELD_ANIMALS_MAX - FIELD_ANIMALS_NEAR_MAX) * REALISTIC_TRIANGLES['animal-far'] +
+        FIELD_BALES_MAX * REALISTIC_TRIANGLES.bale,
+    );
+    // Non-vacuity: a real term, a herd's worth of the class's ceiling.
+    expect(REALISTIC_FIELD_LIFE_TRIANGLES).toBeGreaterThan(5 * REALISTIC_TRIANGLES.animal);
+    // No ceiling was raised to make the room, and one call of its own.
+    expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
+    expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
+    expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
+  });
+
+  it('holds the fullest frame with EVERY term inside the frame at once, and classes every triangle figure — #3494', () => {
+    // Each case above adds its own term to the fullest frame before it, so
+    // the signs' case left out the rails and the field life, and the field
+    // life's case left out the signs: no case held the frame with every term
+    // at once. This one sums them all, and the figure list below is DERIVED
+    // from `realistic-budget.ts`' exports, so a new triangle figure that is
+    // neither added here nor said to be outside is a red test.
+    const inside = [
+      'REALISTIC_REMOTE_TRIANGLES',
+      'REALISTIC_PARK_DRESSING_TRIANGLES',
+      'REALISTIC_PARK_FIELD_TRIANGLES',
+      'REALISTIC_DECORATION_TRIANGLES',
+      'REALISTIC_PARKED_CAR_TRIANGLES',
+      'REALISTIC_GUARD_RAIL_TRIANGLES',
+      'REALISTIC_FIELD_LIFE_TRIANGLES',
+      'REALISTIC_ROAD_SIGN_TRIANGLES',
+    ] as const;
+    // Every other figure, and why it is not a term of its own in the sum.
+    const notATerm: Readonly<Record<string, string>> = {
+      REALISTIC_FRAME_TRIANGLES: 'the ceiling the sum is held to',
+      DELIVERY_VILLAGE_FRAME_TRIANGLES: 'a Delivery round’s own frame, held in its own case',
+      DELIVERY_CAR_TRIANGLES: 'a Delivery round’s obstacles, never on this frame',
+      REALISTIC_BICYCLE_TRIANGLES: 'a model’s ceiling: the riders’ term reads the bicycle as built',
+      REALISTIC_BUILDING_MODEL_TRIANGLES: 'a model’s ceiling, inside the structures’ term',
+      REALISTIC_KIT_WRAP_TRIANGLES: 'a wrap’s ceiling, inside the structures’ term',
+      MAPPED_BUILDING_TRIANGLES: 'the structures’ term itself, in the base',
+      MAPPED_KIT_TRIANGLES: 'the wraps’ share, inside the structures’ term',
+      REALISTIC_GANTRY_TRIANGLES: 'the gantries’ ceiling: the base reads them as built',
+      REALISTIC_WINTER_LIGHTS_TRIANGLES: 'a share of the decorations’ term',
+      REALISTIC_MOVING_CAR_TRIANGLES: 'inside the parked cars’ term, in their places',
+      REALISTIC_STREET_TRIANGLES: 'outside, but its lamps and litter, which the base carries',
+      REALISTIC_PEOPLE_TRIANGLES: 'outside, by the owner’s ruling of 2026-10-24',
+      REALISTIC_SCENERY_CYCLIST_TRIANGLES: 'outside, as the people are',
+      REALISTIC_RAIL_TRACK_TRIANGLES: 'outside: side roads, which the frame counts none of',
+      RAIL_TRACK_NEAR_PIECE_TRIANGLES: 'a piece of the railway’s figure',
+      RAIL_TRACK_FAR_PIECE_TRIANGLES: 'a piece of the railway’s figure',
+      RAIL_CROSSING_FURNITURE_TRIANGLES: 'a piece of the railway’s figure',
+    };
+    const figures = Object.entries(budget)
+      .filter(([name, value]) => name.endsWith('_TRIANGLES') && typeof value === 'number')
+      .map(([name]) => name)
+      .sort();
+    expect(figures).toEqual([...inside, ...Object.keys(notATerm)].sort());
+    const figure = (name: string): number => {
+      const value: unknown = (budget as Readonly<Record<string, unknown>>)[name];
+      if (typeof value !== 'number') throw new Error(`realistic-budget.ts has no ${name}`);
+      return value;
+    };
+    const terms = inside.reduce((sum, name) => sum + figure(name), 0);
+    // The park belt's two terms are the renderer's own, exactly, so the sum
+    // prices what is built.
+    expect(PARK_DRESSING_TRIANGLES).toBe(REALISTIC_PARK_DRESSING_TRIANGLES);
+    expect(PARK_FIELD_TRIANGLES).toBe(REALISTIC_PARK_FIELD_TRIANGLES);
+    const frame = worstFrame();
+    const fullest =
+      frame.vegetation +
+      frame.riders +
+      frame.structureItems * REALISTIC_TRIANGLES.structure +
+      frame.blobs +
+      frame.gantries +
+      frame.lamps +
+      terms;
+    console.log(
+      `#3494: the fullest frame with every term ${String(fullest)} triangles, of ` +
+        `${String(REALISTIC_FRAME_TRIANGLES)}`,
+    );
+    expect(fullest).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
+    // Non-vacuity: the sum is tighter than any case above's — less is left
+    // than the field life and the signs together, the two that no earlier
+    // case held side by side.
+    expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(
+      REALISTIC_FIELD_LIFE_TRIANGLES + REALISTIC_ROAD_SIGN_TRIANGLES + 5_000,
+    );
+    // No ceiling was raised to make the room.
+    expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
   });
 
   it('holds it with a covered town at MAPPED_BUILDING_MAX, the structure term unchanged — #1549', () => {
@@ -1226,9 +1418,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       | 'impostor-normals'
       | 'bicycle'
       | 'rider'
-      | 'chain-link';
+      | 'chain-link'
+      | 'house-models'
+      | 'downtown-kit';
     readonly facts: Ktx2Facts;
   }[] => [
+    // #3353: the house models' one atlas (#1585) and the downtown kit's (#3334), each held to
+    // its own class ceiling in `house-models.test.ts` and `facade-kit.test.ts`, and counted
+    // here in the frame's: a ride with both loaded is handed both.
+    { role: 'house-models' as const, facts: fileKtx2Facts(at(REALISTIC_HOUSE_ATLAS)) },
+    { role: 'downtown-kit' as const, facts: fileKtx2Facts(at(REALISTIC_DOWNTOWN_KIT.atlas)) },
     // #1274: the chain-link fence's wire, a number a texel, which every
     // realistic fence's material holds.
     { role: 'chain-link' as const, facts: fileKtx2Facts(at(REALISTIC_CHAIN_LINK.wire)) },
@@ -1351,7 +1550,11 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       textures(which)
         .filter(
           (each) =>
-            each.role !== 'surface' && each.role !== 'structure' && each.role !== 'chain-link',
+            each.role !== 'surface' &&
+            each.role !== 'structure' &&
+            each.role !== 'chain-link' &&
+            each.role !== 'house-models' &&
+            each.role !== 'downtown-kit',
         )
         .reduce(
           (sum, { facts }) =>
@@ -1371,7 +1574,16 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_TEXTURE_MEMORY_BYTES).toBe(160 * 2 ** 20);
     // Each step toward generated asks for less: smaller maps and smaller strips.
     expect(generated).toBeLessThan(scannedFirs);
-    expect(scannedFirs).toBeLessThan(SCANNED_SET_BYTES);
+    // #3353: the 78.40 MiB priced no building atlas, so they are taken off to compare like with like.
+    const buildingAtlases = textures('scanned-conifers')
+      .filter((each) => each.role === 'house-models' || each.role === 'downtown-kit')
+      .reduce(
+        (sum, { facts }) =>
+          sum +
+          estimatedTextureBytes({ ...facts, bytesPerTexel: onTheTablet(facts), mipmapped: true }),
+        0,
+      );
+    expect(scannedFirs - buildingAtlases).toBeLessThan(SCANNED_SET_BYTES);
     // Non-vacuity: every generated fir is read, each with four maps and two
     // strips, against every map and both strips of each scanned one.
     const treeTextures = (models: readonly RealisticModel[]): number =>
@@ -1400,11 +1612,17 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       0,
     );
     // The same set as three decoded it before #618, RGBA8: the "before".
-    const decoded = all.reduce(
-      (sum, { facts }) =>
-        sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
-      0,
-    );
+    // #3353: the two building atlases did not exist then, so they are left out of it, and out of
+    // the total it is compared with below: like with like.
+    const isBuildingAtlas = (each: (typeof all)[number]): boolean =>
+      each.role === 'house-models' || each.role === 'downtown-kit';
+    const decoded = all
+      .filter((each) => !isBuildingAtlas(each))
+      .reduce(
+        (sum, { facts }) =>
+          sum + estimatedTextureBytes({ ...facts, bytesPerTexel: 4, mipmapped: true }),
+        0,
+      );
     // #679: the banners' atlas, made at load from the app's glyphs — one
     // byte a texel, uncompressed, with its mips; in no committed file.
     const banners = estimatedTextureBytes({
@@ -1437,7 +1655,9 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
         `maps inside a GLB ${mib(sum((each) => each.role === 'model'))}, ` +
         `impostors ${mib(sum((each) => each.role === 'impostor'))}, ` +
         `their normals (#630) ${mib(sum((each) => each.role === 'impostor-normals'))}, ` +
-        `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}; ` +
+        `the chain-link's wire (#1274) ${mib(sum((each) => each.role === 'chain-link'))}, ` +
+        `the house models' atlas (#1585) ${mib(sum((each) => each.role === 'house-models'))}, ` +
+        `the downtown kit's atlas (#3334) ${mib(sum((each) => each.role === 'downtown-kit'))}; ` +
         `the banners (#679) ${mib(banners)}; the sky alone ${mib(skyBytes())}`,
     );
     expect(total).toBeLessThanOrEqual(REALISTIC_TEXTURE_MEMORY_BYTES);
@@ -1445,9 +1665,19 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'chain-link')).toBe(
       estimatedTextureBytes({ width: 1024, height: 1024, bytesPerTexel: 1, mipmapped: true }),
     );
-    // #618's criterion: it FALLS, from the 136 MiB the RGBA8 set was estimated at.
-    expect(before).toBeGreaterThan(130 * 2 ** 20);
-    expect(total).toBeLessThan(before - 60 * 2 ** 20);
+    // #3353: and each building atlas, once, at its ETC1S half byte a texel with its mipmaps:
+    // the house models' 4096² and the downtown kit's 2048², as the tablet is handed them.
+    expect(sum((each) => each.role === 'house-models')).toBe(
+      estimatedTextureBytes({ width: 4096, height: 4096, bytesPerTexel: 0.5, mipmapped: true }),
+    );
+    expect(sum((each) => each.role === 'downtown-kit')).toBe(
+      estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
+    );
+    // #618's criterion: it FALLS, from the ~167 MiB the RGBA8 set was estimated at, the
+    // building atlases on neither side.
+    const atlasBytes = sum(isBuildingAtlas);
+    expect(before).toBeGreaterThan(160 * 2 ** 20);
+    expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
     expect(total).toBeGreaterThan(REALISTIC_TEXTURE_MEMORY_BYTES / 4);

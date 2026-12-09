@@ -230,6 +230,10 @@ const NOT_AN_ATHLETE_FIELD: Readonly<Record<string, string>> = {
   recoveryEmail: 'the CALLER’s own recovery address',
   inviteCode: 'a moderator’s invitation the caller spends on registering',
   confirmsAdult: 'the CALLER’s own 18+ self-declaration (ruling Q5)',
+  username:
+    'the CALLER’s own username, or the one a sign-in mail is asked for by, answered the same whether or not it exists (#3509)',
+  consentsToHealthData: 'the CALLER’s own consent to health data (#3509, ADR 0105 D-4.5)',
+  healthDataConsentVersion: 'which wording of the CALLER’s own consent they were shown (#3515)',
   declaredMassKilograms: 'the CALLER’s own declared mass, for a room’s physics',
   recoveryCode: 'one of the CALLER’s own recovery codes',
   through: 'the last of the CALLER’s own account changes they have read',

@@ -355,3 +355,28 @@ All on 2026-11-26, each returning HTTP 200 unless it says otherwise.
 | `https://ambientcg.com/api/v2/full_json`, queries *rail* and *gravel* | `Rails001` and the gravel materials |
 | `https://creativecommons.org/publicdomain/zero/1.0/legalcode.en` | CC0 1.0 §2 and §3 |
 | `https://creativecommons.org/licenses/by/4.0/legalcode.en` | CC BY 4.0 §2(a)(1) and §6 |
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-11-28** — **The owner admitted Quaternius's CC0 Farm Animal Pack for the animals in the
+  fields.** D-1's first row names urban building pieces (#3251) and railway track pieces (#3253) in
+  its *For* column. On pull request [#3384](https://github.com/openzigs/onyourleft/pull/3384)
+  (#3286, life in the mapped fields), the owner ruled on 2026-11-28 to *"Replace the blocky cows,
+  sheep and plain 8-sided bales with real CC0 low-poly models from an approved source (ADR 0099,
+  for example a Quaternius CC0 animal pack)"*. The kit taken under that ruling is the **Farm
+  Animal Pack**, whose own page (`https://quaternius.com/packs/farmanimal.html`, read 2026-11-28)
+  states *"License CC0"*. Its cow and sheep are `apps/web/public/realistic/field_life.glb`, with
+  the page added to `sources.ts` §`QUATERNIUS_KIT_PAGES` and the archive pinned in
+  `inputs.lock.json`. The row's licence, the rest of its *For* column, D-2 to D-6 and the budget
+  rule are unchanged; the field life holds `realistic-budget.ts`' `animal`, `animal-far` and
+  `bale` ceilings, none raised. The round bale beside them is not the pack's: no admitted source
+  read that day publishes one, and the pipeline makes it. Recorded by the agent working #3384, at
+  the maintainer session's request.
+- **2026-11-29** — **D-1's first row is superseded in part by
+  [ADR 0107](0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md), which adds the
+  animals in the mapped fields to its *For* column.** ADR 0107 was accepted by the owner on
+  2026-11-29 on pull request [#3527](https://github.com/openzigs/onyourleft/pull/3527) (#3475). The
+  row's licence, its other uses and its rules are unchanged, and the amendment of 2026-11-28 above
+  is read with ADR 0107.

@@ -311,6 +311,86 @@ const AI_SDK_IMPORT_PATTERNS = [
  * `packages/domain/src/hpke/hpke-surface.test.ts` holds with
  * `@ts-expect-error`.
  */
+/** `import('ai')` and the like, anywhere but the AI SDK's one module (#1187); see its block. */
+const AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS = [
+  'ImportExpression[source.value=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
+  'ImportExpression[source.quasis.0.value.cooked=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
+].map((selector) => ({
+  selector,
+  message:
+    'Only apps/instance/src/analysis/model.ts may import the AI SDK, dynamically or not (#1096, #1187, ADR 0046 D-8).',
+}));
+
+/** The one file that may import `@noble/*` (#3913, ADR 0109 D-2 condition 2). */
+const NOBLE_IMPORT_FILE = 'packages/store/src/hpke-xwing.ts';
+
+/** `@noble/*` imported, re-exported or dynamically imported, anywhere but {@link NOBLE_IMPORT_FILE}. */
+const NOBLE_IMPORT_RESTRICTIONS = [
+  'ImportDeclaration[source.value=/^@noble\\x2F/]',
+  'ExportNamedDeclaration[source.value=/^@noble\\x2F/]',
+  'ExportAllDeclaration[source.value=/^@noble\\x2F/]',
+  'ImportExpression[source.value=/^@noble\\x2F/]',
+  'ImportExpression[source.quasis.0.value.cooked=/^@noble\\x2F/]',
+  'TSImportType[argument.literal.value=/^@noble\\x2F/]',
+].map((selector) => ({
+  selector,
+  message: `Only ${NOBLE_IMPORT_FILE} may import @noble/* — the device's X-Wing — and apps/instance never does (#3913, ADR 0109 D-2 condition 2).`,
+}));
+
+/**
+ * The X-Wing port file, by name (#3935, ADR 0109 D-2). `hpke-xwing.ts` exports
+ * `xwingKemTesting` — deterministic encapsulation from a caller's `eseed`,
+ * which the published vectors need and a production sender must never use —
+ * beside the production `webXWingEncapsulator`, because no other file may
+ * import the library. So only `packages/store/src/index.ts` (which re-exports
+ * the production name alone) and a test may name the module: imported,
+ * re-exported or dynamically imported. By `no-restricted-syntax`, beside
+ * {@link NOBLE_IMPORT_RESTRICTIONS}, for the dynamic half.
+ *
+ * Not test support (#3950): a `*-testing.ts` module is imported by browser
+ * harnesses, tools and fixtures that are not tests, so one that named this
+ * module could hand `xwingKemTesting` on to them. Nothing imports a test:
+ * {@link TEST_MODULE_IMPORT_RESTRICTIONS} (#3953).
+ *
+ * A query or a fragment after the name (`./hpke-xwing?raw`, a bundler's
+ * spelling) still names the module (#3953).
+ */
+const HPKE_XWING_SPECIFIER = '/(?:^|\\x2F)hpke-xwing(?:\\.ts|\\.js)?(?:[?#].*)?$/';
+const HPKE_XWING_IMPORT_RESTRICTIONS = [
+  `ImportDeclaration[source.value=${HPKE_XWING_SPECIFIER}]`,
+  `ExportNamedDeclaration[source.value=${HPKE_XWING_SPECIFIER}]`,
+  `ExportAllDeclaration[source.value=${HPKE_XWING_SPECIFIER}]`,
+  `ImportExpression[source.value=${HPKE_XWING_SPECIFIER}]`,
+  `ImportExpression[source.quasis.0.value.cooked=${HPKE_XWING_SPECIFIER}]`,
+  `TSImportType[argument.literal.value=${HPKE_XWING_SPECIFIER}]`,
+].map((selector) => ({
+  selector,
+  message:
+    'hpke-xwing.ts exports deterministic X-Wing encapsulation for the vectors (xwingKemTesting). Only packages/store/src/index.ts and tests may import it, not test support (#3950); use webXWingEncapsulator from @onyourleft/store (#3935, ADR 0109 D-2).',
+}));
+
+/**
+ * A test module, by name (#3953): `*.test.*` or `*.spec.*`, with or without an
+ * extension, a query or a fragment. Only a test may import one. A test may name
+ * `hpke-xwing.ts` ({@link HPKE_XWING_IMPORT_RESTRICTIONS}), so a test that
+ * re-exported `xwingKemTesting` would otherwise hand it to any module that
+ * imported that test. By `no-restricted-syntax`, beside the X-Wing half, so a
+ * re-export and a dynamic `import()` are caught too.
+ */
+const TEST_MODULE_SPECIFIER = '/\\.(?:test|spec)(?:\\.[cm]?[jt]sx?)?(?:[?#].*)?$/';
+const TEST_MODULE_IMPORT_RESTRICTIONS = [
+  `ImportDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ExportNamedDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ExportAllDeclaration[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ImportExpression[source.value=${TEST_MODULE_SPECIFIER}]`,
+  `ImportExpression[source.quasis.0.value.cooked=${TEST_MODULE_SPECIFIER}]`,
+  `TSImportType[argument.literal.value=${TEST_MODULE_SPECIFIER}]`,
+].map((selector) => ({
+  selector,
+  message:
+    'Only a test may import a test module (*.test.*, *.spec.*) (#3953): a test may name hpke-xwing.ts, so importing one could hand xwingKemTesting on (#3935, ADR 0109 D-2).',
+}));
+
 const HPKE_TESTING_IMPORT_PATTERNS = [
   {
     group: [
@@ -364,6 +444,15 @@ const TEST_AND_TEST_SUPPORT_FILES = [
   '**/testing.ts',
 ];
 
+/** A test, not test support: what may import a test module (#3953). */
+const TEST_FILES = ['**/*.test.{ts,tsx,mjs}', '**/*.spec.ts'];
+
+/**
+ * The files that may name `hpke-xwing.ts` (#3935): the package's index and
+ * tests. Not test support (#3950): see {@link HPKE_XWING_IMPORT_RESTRICTIONS}.
+ */
+const HPKE_XWING_IMPORTERS = ['packages/store/src/index.ts', ...TEST_FILES];
+
 /**
  * The instance's SQL driver and query builder, by name (#769). Only
  * `apps/instance/src/store/` may import them — see the block that uses this.
@@ -400,6 +489,10 @@ const INSTANCE_NODE_ADAPTER_FILES = [
   'apps/instance/src/operator/backup-lease.ts',
   // #2626: the off-box copy, run by `backup` in a process of its own.
   'apps/instance/src/operator/copy-snapshot.ts',
+  // #3731: the restore drill's client, an operator's tool run by Node: its
+  // key file and Node's Ed25519, and its entry point.
+  'apps/instance/src/operator/drill-client.ts',
+  'apps/instance/src/operator/drill.ts',
   // #2781: the secrets folder's files, made on the first start.
   'apps/instance/src/setup/secrets.ts',
   // #2784: the setup code's file in the secrets folder, written at a start and removed once used.
@@ -629,6 +722,15 @@ export default tseslint.config(
       ],
     },
   },
+  // #3913 (ADR 0109 D-2 condition 2): `@noble/*` — the device's X-Wing — is
+  // imported by ONE client port file, `packages/store/src/hpke-xwing.ts`, and
+  // nowhere else: not another client module, not a test, and never anything in
+  // `apps/instance`, which uses Node's WebCrypto. By `no-restricted-syntax`, so
+  // a static import, a re-export and a dynamic `import()` are all caught, and so
+  // the rule is not restated in every `no-restricted-imports` list above.
+  // Probed: `import { ml_kem768_x25519 } from '@noble/post-quantum/hybrid.js'`
+  // and `await import('@noble/hashes/sha3.js')` in
+  // `apps/instance/src/auth/crypto.ts` are errors, in `hpke-xwing.ts` they are not.
   // `no-restricted-imports` reads static imports only, so `import('ai')` and
   // `import('@ai-sdk/openai-compatible')` linted clean (#1187). This is the
   // dynamic half, by `no-restricted-syntax`, which no other block sets. A
@@ -642,14 +744,65 @@ export default tseslint.config(
     rules: {
       'no-restricted-syntax': [
         'error',
-        ...[
-          'ImportExpression[source.value=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
-          'ImportExpression[source.quasis.0.value.cooked=/^(?:ai|ai\\x2F.*|@ai-sdk\\x2F.*)$/]',
-        ].map((selector) => ({
-          selector,
-          message:
-            'Only apps/instance/src/analysis/model.ts may import the AI SDK, dynamically or not (#1096, #1187, ADR 0046 D-8).',
-        })),
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...NOBLE_IMPORT_RESTRICTIONS,
+        ...HPKE_XWING_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  // #3935: the X-Wing port file's importers — the store's index and tests
+  // (not test support, #3950) — keep the two halves above and lose its name alone. Before
+  // `model.ts`'s block, so `model.test.ts` keeps that block's setting.
+  // Probed: `import { xwingKemTesting } from '../hpke-xwing'` in
+  // `packages/store/src/hpke-web-crypto.ts` is an error, in `hpke-xwing.test.ts` it is not.
+  // #3953: the store's index still may not import a test; a test may.
+  {
+    files: HPKE_XWING_IMPORTERS,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...NOBLE_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  {
+    files: TEST_FILES,
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...NOBLE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  // The AI SDK's file is outside the block above, so it gets the noble half
+  // here, and (#3935) the X-Wing port file's name: its test is a test, and may.
+  {
+    files: ['apps/instance/src/analysis/model.ts', 'apps/instance/src/analysis/model.test.ts'],
+    rules: { 'no-restricted-syntax': ['error', ...NOBLE_IMPORT_RESTRICTIONS] },
+  },
+  {
+    files: ['apps/instance/src/analysis/model.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...NOBLE_IMPORT_RESTRICTIONS,
+        ...HPKE_XWING_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
+      ],
+    },
+  },
+  // ...and the one port file gets the AI SDK's half alone.
+  {
+    files: [NOBLE_IMPORT_FILE],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        ...AI_SDK_DYNAMIC_IMPORT_RESTRICTIONS,
+        ...TEST_MODULE_IMPORT_RESTRICTIONS,
       ],
     },
   },

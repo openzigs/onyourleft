@@ -15,9 +15,37 @@ import type { AnalysisPort } from './store-port';
 export interface OwnThresholds {
   readonly power: Watts | undefined;
   readonly heartRate: BeatsPerMinute | undefined;
+  /**
+   * Whether the record has been read (or could not be, or there is no store
+   * to read): until it is, `undefined` above may be "not read yet". #3714:
+   * a link's starting point is checked against the rider's own threshold, so
+   * the Ride screen offers none until this is `true` (the owner's ruling of
+   * 2026-12-04). Every other reader may go on treating the two as one.
+   */
+  readonly read: boolean;
+  /**
+   * #3746: the record could not be read. `read` is `true` and the two above
+   * are `undefined`, but the threshold is unknown, not absent. A link's
+   * starting point is refused while this is `true` (fail closed): the 200 W
+   * ceiling is for a rider with no threshold, and this rider may have a lower
+   * one. Every other reader may go on treating it as "not set".
+   */
+  readonly failed: boolean;
 }
 
-const NO_THRESHOLDS: OwnThresholds = { power: undefined, heartRate: undefined };
+const NO_THRESHOLDS: OwnThresholds = {
+  power: undefined,
+  heartRate: undefined,
+  read: false,
+  failed: false,
+};
+
+/** What was read, and the port and version it was read for. */
+interface ReadFor {
+  readonly analysis: AnalysisPort | undefined;
+  readonly version: number;
+  readonly thresholds: OwnThresholds;
+}
 
 /**
  * Read the athlete's thresholds once, for the ride screen's workout panel —
@@ -38,7 +66,11 @@ export function useOwnThresholds(
    */
   version = 0,
 ): OwnThresholds {
-  const [threshold, setThreshold] = useState<OwnThresholds>(NO_THRESHOLDS);
+  const [threshold, setThreshold] = useState<ReadFor>({
+    analysis,
+    version,
+    thresholds: NO_THRESHOLDS,
+  });
   useEffect(() => {
     if (analysis === undefined) {
       return;
@@ -51,19 +83,43 @@ export function useOwnThresholds(
           // The rider's own, and nothing substituted: `analysis/thresholds.ts`
           // is the one place a default is, and it is not for this screen.
           setThreshold({
-            power: athlete?.thresholdPower,
-            heartRate: athlete?.thresholdHeartRate,
+            analysis,
+            version,
+            thresholds: {
+              power: athlete?.thresholdPower,
+              heartRate: athlete?.thresholdHeartRate,
+              read: true,
+              failed: false,
+            },
           });
         }
       })
       .catch(() => {
         // A store that cannot be read leaves the threshold absent, which the
-        // panel already explains. There is nothing else this screen can say
-        // that a rider could act on.
+        // panel already explains. #3746: and says that the read failed, so a
+        // link's starting point is refused rather than held to the 200 W
+        // ceiling for a rider with none.
+        if (live) {
+          setThreshold({
+            analysis,
+            version,
+            thresholds: { ...NO_THRESHOLDS, read: true, failed: true },
+          });
+        }
       });
     return () => {
       live = false;
     };
   }, [analysis, version]);
-  return threshold;
+  // No store: nothing will ever be read, and nothing is set.
+  if (analysis === undefined) {
+    return { ...threshold.thresholds, read: true, failed: false };
+  }
+  // #3746: what was read for another port or an earlier version is not read
+  // for this one. The numbers are kept, so a screen does not show "not set"
+  // for the length of one store read, but `read` is `false` until the new
+  // read lands: a link's starting point is checked against the threshold as
+  // it is now, never against the one it replaced.
+  const current = threshold.analysis === analysis && threshold.version === version;
+  return current ? threshold.thresholds : { ...threshold.thresholds, read: false, failed: false };
 }

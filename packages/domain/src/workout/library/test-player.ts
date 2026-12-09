@@ -104,23 +104,31 @@ export interface ThresholdTestPlayer {
   tick(now: Seconds, rider?: RiderSample): ThresholdTestState;
   pause(now: Seconds): ThresholdTestState;
   resume(now: Seconds): ThresholdTestState;
+  /** @see WorkoutPlayer.suspended — #3842. */
+  suspended(from: Seconds, now: Seconds): ThresholdTestState;
   acknowledge(written: Watts): ThresholdTestState;
   writeFailed(): ThresholdTestState;
   linkLost(now: Seconds): ThresholdTestState;
   stop(): ThresholdTestState;
   /**
    * The rider's *I'm done*: end the effort now and go to the cool-down.
-   * Acts only while running and before the effort has ended.
+   * Acts while running or paused (a lost link pauses the player too), and
+   * only before the effort has ended; a press while paused starts the
+   * cool-down paused.
    */
   done(now: Seconds): ThresholdTestState;
 }
 
 /**
- * Why the trainer is released after a test's effort ended early — the free
+ * Why the trainer has eased off after a test's effort ended early — the free
  * ride's own reason says only that the block sets no target.
+ *
+ * "Eased off" is true of both ways a free stretch is ridden (owner ruling
+ * 2026-12-05 on #3719): a flat road where the trainer takes simulation
+ * parameters (#3619), its ERG floor where it does not (#441).
  */
 export const TEST_OVER_REASON =
-  'The test is over, so the trainer has been released. Spin easy to cool down.';
+  'The test is over, so the trainer has eased off. Spin easy to cool down.';
 
 /**
  * Ride a threshold test.
@@ -190,13 +198,26 @@ export function createThresholdTestPlayer(
     };
   };
 
-  /** End the effort at `at`, and start the cool-down at `now`. */
-  const end = (now: Seconds, at: Seconds, by: ThresholdTestEnd, sample?: RiderSample): void => {
+  /**
+   * End the effort at `at`, and start the cool-down at `now` — held paused
+   * when the ride is, so it begins on the rider's Resume and not before.
+   */
+  const end = (
+    now: Seconds,
+    at: Seconds,
+    by: ThresholdTestEnd,
+    sample?: RiderSample,
+    paused = false,
+  ): void => {
     during.stop();
     ended = { at, by };
     const player = playerFor(coolDownTimeline);
     coolDown = { player, offset: at };
     player.start(now);
+    if (paused) {
+      player.pause(now);
+      return;
+    }
     player.tick(now, sample);
   };
 
@@ -226,18 +247,29 @@ export function createThresholdTestPlayer(
       if (
         coolDown !== undefined ||
         ended !== undefined ||
-        last.status !== 'running' ||
-        (last.segment?.block ?? after) >= after
+        (last.status !== 'running' && last.status !== 'paused')
       ) {
-        // Not riding, already ended, or past the effort: the test ran its
-        // course and the rider is in the cool-down, so there is nothing to end.
+        // Not riding, or already ended: there is nothing to end.
+        return snapshot();
+      }
+      // A paused ride (or a lost link, which pauses the player) still has an
+      // effort to end: a press that did nothing there left the ramp to climb
+      // on Resume. A paused player reports no segment, so where it was is
+      // read from the clock it kept: the effort ends at `writtenEnd`.
+      const past =
+        last.status === 'running'
+          ? (last.segment?.block ?? after) >= after
+          : last.elapsed >= writtenEnd;
+      if (past) {
+        // Past the effort: the test ran its course and the rider is in the
+        // cool-down, so there is nothing to end.
         return snapshot();
       }
       // `pause` reads the player's clock at `now` without asking for a
       // target; what it says is discarded with the player. Never past the
       // written end, for a tick that crossed it since the one above.
       const at = during.pause(now).elapsed;
-      end(now, seconds(Math.min(at, writtenEnd)), 'done');
+      end(now, seconds(Math.min(at, writtenEnd)), 'done', undefined, last.status === 'paused');
       return snapshot();
     },
 
@@ -248,6 +280,11 @@ export function createThresholdTestPlayer(
 
     resume(now: Seconds): ThresholdTestState {
       active().resume(now);
+      return snapshot();
+    },
+
+    suspended(from: Seconds, now: Seconds): ThresholdTestState {
+      active().suspended(from, now);
       return snapshot();
     },
 

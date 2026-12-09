@@ -148,6 +148,7 @@ function openApp(
   }
   const remembered = createRememberedSensors(device);
   const transport = createCapacitorTransport({
+    platform: 'android',
     plugin,
     profiles: [createIndoorBikeDataProfile()],
     now: () => clock,
@@ -161,9 +162,8 @@ function openApp(
   };
   const controller = createShellRideController(
     {
-      capacitorRecordingServicePlugin: () => service,
-      recordingServiceKeepAlive,
-      recordingServiceNotificationPermission,
+      keepAlive: recordingServiceKeepAlive(service),
+      notificationPermission: recordingServiceNotificationPermission(service),
     },
     {
       transport,

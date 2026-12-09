@@ -16,7 +16,12 @@ import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { instanceKeyStatementBytes } from '@onyourleft/domain';
+import {
+  instanceHybridKeyStatementBytes,
+  instanceKeyStatementBytes,
+  type InstanceHybridKeyStatement,
+  type InstanceKeyStatement,
+} from '@onyourleft/domain';
 
 import { secretText } from '../analysis/hosted-key-testing.ts';
 import { verifyEd25519 } from '../auth/crypto.ts';
@@ -36,6 +41,15 @@ import {
   type ServedKeys,
 } from './instance-keys.ts';
 import { privateSpellings, secretBytes } from './instance-keys-testing.ts';
+
+/** The bytes a served statement was signed over, by its purpose (#3913). */
+function statementBytesOf(
+  statement: InstanceKeyStatement | InstanceHybridKeyStatement,
+): Uint8Array {
+  return statement.purpose === 'oyl-instance-key-v2'
+    ? instanceHybridKeyStatementBytes(statement)
+    : instanceKeyStatementBytes(statement);
+}
 
 const INSTANCE = fileURLToPath(new URL('../..', import.meta.url));
 const CLI = fileURLToPath(new URL('../operator/cli.ts', import.meta.url));
@@ -125,11 +139,7 @@ async function servedKeys(url: string): Promise<{ status: number; body: unknown;
 async function verifiesAll(keys: ServedKeys): Promise<boolean> {
   for (const each of keys.statements) {
     if (
-      !(await verifyEd25519(
-        keys.identityKey,
-        instanceKeyStatementBytes(each.statement),
-        each.signature,
-      ))
+      !(await verifyEd25519(keys.identityKey, statementBytesOf(each.statement), each.signature))
     ) {
       return false;
     }

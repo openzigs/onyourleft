@@ -123,7 +123,7 @@ import { DELIVERY_CHOICE_TEXT } from './StageChooser';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from './trainer-port';
 import { urbanClassMap } from './urban-class';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
-import { writeRealisticWorldChoice } from './world-preference';
+import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 import { endRideAnswer } from './end-ride-testing';
 
 /**
@@ -207,6 +207,8 @@ const drawnAlongInputs = vi.hoisted((): (number | undefined)[] => []);
  * scenery cars; a Delivery round's parked cars are its own obstacles.
  */
 const parkedInputs = vi.hoisted((): (boolean | undefined)[] => []);
+/** #3283: the `movingCars` of every input, in order: a round has its own car, never scenery traffic. */
+const movingInputs = vi.hoisted((): (boolean | undefined)[] => []);
 vi.mock('./scene', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./scene')>();
   return {
@@ -217,6 +219,7 @@ vi.mock('./scene', async (importOriginal) => {
       swayInputs.push(args[0].steeredSway);
       drawnAlongInputs.push(args[0].riderDistance);
       parkedInputs.push(args[0].parkedCars);
+      movingInputs.push(args[0].movingCars);
       const frame = actual.sceneFrame(...args);
       steerOutputs.push(frame.markers.find((marker) => marker.kind === 'rider')?.steer);
       return frame;
@@ -2170,6 +2173,8 @@ describe('offered in the chooser, with the short round and the no-round fallback
   }
 
   it('offers the round only with the realistic world chosen, the week’s progress beside it', async () => {
+    // #3523: the stylised world is a stored choice since the realistic one became the default.
+    writeRealisticWorldChoice(localStorage, false);
     mounted = await mount(
       <GameView port={port()} renderer={() => Promise.resolve(capturingRenderer([]))} />,
     );
@@ -2184,6 +2189,14 @@ describe('offered in the chooser, with the short round and the no-round fallback
     expect(deliverySwitch()?.checked).toBe(false);
     // The week the device kept, read through the real reader.
     expect(mounted.container.textContent).toContain('Day 2 of 7 · up to 3 houses on the round');
+    // #3523: and a device that stored no world at all is offered it too.
+    mounted.unmount();
+    localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
+    mounted = await mount(
+      <GameView port={port()} renderer={() => Promise.resolve(capturingRenderer([]))} />,
+    );
+    await settle();
+    expect(deliverySwitch()?.checked).toBe(false);
   });
 
   it('starts a ride with the round on once it is chosen: its houses on the HUD', async () => {
@@ -3199,6 +3212,17 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     // Every frame a round steered: none of them asked for scenery cars.
     const inRound = steeredInputs.flatMap((lateral, index) =>
       lateral === undefined ? [] : [parkedInputs[index]],
+    );
+    expect(inRound.length).toBeGreaterThan(20);
+    expect(new Set(inRound)).toEqual(new Set([false]));
+  });
+
+  it('builds every frame of a round saying it may put no moving car on the road — #3283', async () => {
+    steeredInputs.length = 0;
+    movingInputs.length = 0;
+    await rideLevel('normal');
+    const inRound = steeredInputs.flatMap((lateral, index) =>
+      lateral === undefined ? [] : [movingInputs[index]],
     );
     expect(inRound.length).toBeGreaterThan(20);
     expect(new Set(inRound)).toEqual(new Set([false]));

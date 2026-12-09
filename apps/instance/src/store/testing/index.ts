@@ -411,6 +411,19 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       },
       1_790_000_350,
     );
+    // Migration 0055's billing token (#3509), spent, and the billing
+    // session it opened: one row each.
+    await store.putBillingToken({
+      tokenSha256: hexOf(`billing-${athlete}`),
+      athleteId: athlete,
+      address: `${athlete}@example.org`,
+      expiresAt: 1_790_000_900,
+    });
+    // Spent once its address is established (confirmed above, no hold here).
+    await store.redeemBillingToken(hexOf(`billing-${athlete}`), 1_790_000_355, 1_790_000_355, {
+      tokenSha256: hexOf(`billing-session-${athlete}`),
+      expiresAt: 1_790_002_155,
+    });
     // Migration 0018's (#1193): the confirmation and the code above each
     // logged an entry, and the athlete's key has acknowledged the first.
     await store.acknowledgeAccountChanges(
@@ -425,6 +438,13 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       athleteId: athlete,
       expiresAt: 1_790_000_900,
       address: `${athlete}@example.org`,
+    });
+    // Migration 0053's (#3743): a notice of recovery the budget refused.
+    await store.oweRecoveryNotice({
+      athleteId: athlete,
+      address: `${athlete}@example.org`,
+      changes: ['key_added'],
+      at: 1_790_000_380,
     });
     // Migration 0007's (#83): each blocks both others, and reports the one after
     // them. Both, so erasing one athlete — which also removes the blocks OF
@@ -475,6 +495,19 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       modelAddress: `http://ollama-of-${athlete}:11434/v1`,
       recordedAt: 1_790_000_565,
     });
+    // Migration 0060's (#3513): a free write-up and a month's write-up each, both still reserved.
+    for (const counter of ['free-write-ups', 'write-ups'] as const) {
+      await store.reserveHostedAi({
+        jobId: `hosted-ai-${counter}-of-${athlete}`,
+        athleteId: athlete,
+        month: '2026-12',
+        counter,
+        limit: 30,
+        amount: 100,
+        budget: 1_000_000,
+        at: 1_790_000_566_000,
+      });
+    }
     // Migration 0044's (#2641): an admin session each, opened with a code.
     await store.mintAdminCode({
       codeSha256: hexOf(`admin-code-${athlete}`),
@@ -637,6 +670,12 @@ export function registrationFixture(athleteId: string): Registration {
       address: `${athleteId}@example.org`,
       expiresAt: 1_790_086_400,
     },
+    // Migration 0055's (#3509): a username — the athlete id, where it is one
+    // (the shared ids are) — and a consent date, so the erasure and scoping
+    // tests see both.
+    ...(/^[a-z0-9][a-z0-9_-]{2,29}$/.test(athleteId) ? { username: athleteId } : {}),
+    healthDataConsentedAt: 1_790_000_001,
+    healthDataConsentVersion: '2026-12-08',
   };
 }
 

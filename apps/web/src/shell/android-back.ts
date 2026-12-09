@@ -30,6 +30,16 @@
  *    back from a selected item lands on the list with that item focused.
  * 4. **Anywhere else with no history to go back to** — a cold start restored
  *    to a deep screen — goes Home, replacing the entry, so the next back leaves.
+ *
+ * ## iOS has no back to answer — #3238
+ *
+ * Nothing calls {@link ANDROID_BACK_GLOBAL} in the iOS app (`AppShell` installs
+ * it only in the Android shell), and its web view's swipe-back gesture is off
+ * (`apps/mobile/src/ios/swipe-back.test.ts` holds it off, and says what turning
+ * it on would owe rule 1). Every screen is left by what is on it: the primary
+ * navigation's *Home* on every route (`ios-no-back.test.tsx` walks the table),
+ * and while a ride has the screen, the stage's own *End ride* (or the side
+ * camera's *Stop filming*).
  */
 
 import { useEffect, useEffectEvent } from 'react';

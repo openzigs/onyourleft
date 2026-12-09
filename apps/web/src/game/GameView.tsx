@@ -109,6 +109,7 @@ import { writeRealisticReport } from './realistic-report';
 import { RealisticWatch } from './realistic-watch';
 import { readDraftReadingChoice } from './draft-preference';
 import { readSoloDraftChoice } from './solo-draft-preference';
+import { readRiderDraftChoice, writeRiderDraftChoice } from './rider-draft-preference';
 import { draftedRide, soloDraftPercent, type SoloDraftSources } from './solo-draft';
 import { readRealisticWorldChoice } from './world-preference';
 import { readHolidayDecorations } from './holiday-preference';
@@ -145,6 +146,7 @@ import {
   turnedPose,
   type GroundHeading,
 } from './camera';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type { PacerPort, PacerStatus } from '../instance/pacer-port';
 import type { RoomConnection, RoomPort } from '../net/room-port';
 import type { RoomRace, RoomReportReason } from '../net/room-session';
@@ -246,7 +248,7 @@ import {
   courseProgressEvent,
 } from './course-laps';
 import type { CueOutput } from './audio-port';
-import { RideCues } from './audio-cues';
+import { groupRideLineSound, RideCues } from './audio-cues';
 import {
   DEFAULT_CUES,
   readCuePreference,
@@ -315,6 +317,7 @@ import {
   hrefFor,
   routeById,
 } from '../shell/routes';
+import { useOffered } from '../shell/offered';
 import { useRideBack } from '../shell/ride-back';
 import { useRideLeave } from '../shell/ride-leave';
 import { useRecordingGuard } from '../ride/useRideController';
@@ -391,8 +394,7 @@ import { raceLapToKeep } from './lap-race/best-lap';
 import { DEFAULT_LAP_RACE_CHOICE, type LapRaceChoice } from './lap-race/choice';
 import {
   GROUP_RIDE_UNAVAILABLE_TEXT,
-  groupRideAsked,
-  groupRideSuggested,
+  groupRideSetup,
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
@@ -401,13 +403,16 @@ import {
   type GroupRideChoice,
   type GroupRideUnavailable,
 } from './group-ride/choice';
+import { groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
   groupRideFact,
   groupRideFinished,
+  groupRideLineOf,
   groupRideTimed,
   groupRideStrip,
+  changeGroupPullLength,
   pressGroupPullOff,
   setGroupSitIn,
   startGroupRideSession,
@@ -428,7 +433,9 @@ import { lapRaceInView } from './lap-race/in-view';
 import {
   groupRideCueEvent,
   groupRideCueShowing,
-  type GroupRideCueShown,
+  GROUP_RIDE_PAUSED_TEXT,
+  groupRidePullLengthEvent,
+  type GroupRideLineShown,
 } from './hud/group-ride-hud';
 import { groupCueNotice } from './hud/GroupRideCue';
 import { lapRaceStandings, riderEntry, type LapRaceHud } from './hud/lap-race-hud';
@@ -468,11 +475,13 @@ import {
   ghostDistanceAt,
   gradePercent,
   metres,
+  metresPerSecond,
   pacerGap,
   type BeatsPerMinute,
   type BotPacerPlan,
   type CueLevel,
   type GhostTrack,
+  type GroupRideKind,
   type Kilograms,
   type RouteProfile,
   type Seconds,
@@ -873,7 +882,7 @@ export interface GameViewProps {
    * a race rides the world Settings chose, as Delivery does (ADR 0060 D-10,
    * ADR 0059 D-3): stylised first (D-14 Q5), and now the realistic world
    * too, held there to `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-   * and never to the village's frozen 50 (D-10.3). A race rides without the
+   * and never to the village's frozen 46 (D-10.3). A race rides without the
    * pacer a rider chose. Absent — the product — the chooser's *Ride a lap
    * race* decides (#1907), offered on a loop only. A test sets it.
    *
@@ -1126,6 +1135,20 @@ function useRideLapSeconds(trainer: GameTrainerPort | undefined): number | undef
 }
 
 /**
+ * The average power of the lap in progress, kept current — #2263, the lap
+ * splits' *Now* row. The recorder's figure, subscribed for
+ * {@link useRideLapSeconds}'s reason.
+ */
+function useRideLapAveragePower(trainer: GameTrainerPort | undefined): Watts | undefined {
+  const watch = useCallback(
+    (listener: () => void) => trainer?.watchRide(listener) ?? watchNothing(),
+    [trainer],
+  );
+  const read = useCallback(() => trainer?.rideLapAveragePower?.(), [trainer]);
+  return useSyncExternalStore(watch, read);
+}
+
+/**
  * The rider's own threshold heart rate, read once as the game opens — #2760,
  * for the AI pacer's heart-rate zone. `undefined` while it is read and when
  * none is set: the zone is then left out. @see GamePort.ownThresholdHeartRate
@@ -1245,6 +1268,24 @@ function useRecordingPaused(trainer: GameTrainerPort | undefined): boolean {
     [trainer],
   );
   const read = useCallback(() => trainer?.recordingPaused?.() ?? false, [trainer]);
+  return useSyncExternalStore(watch, read);
+}
+
+/** `state` as the HUD shows a rider who is `standing` with a held group: at no speed. */
+function standingStill(state: GameState, standing: boolean): GameState {
+  return standing ? { ...state, ride: { ...state.ride, speed: metresPerSecond(0) } } : state;
+}
+
+/**
+ * Whether that pause is the rider's own, kept current as
+ * {@link useRecordingPaused} is — #3621. @see GameTrainerPort.recordingPausedByRider
+ */
+function useRecordingPausedByRider(trainer: GameTrainerPort | undefined): boolean {
+  const watch = useCallback(
+    (listener: () => void) => trainer?.watchRide(listener) ?? watchNothing(),
+    [trainer],
+  );
+  const read = useCallback(() => trainer?.recordingPausedByRider?.() ?? false, [trainer]);
   return useSyncExternalStore(watch, read);
 }
 
@@ -1587,6 +1628,8 @@ function GameScreen({
   readonly onPreview: ((asked: PreviewAsked) => void) | undefined;
   readonly onPreviewEnd: () => void;
 }): JSX.Element {
+  // #1780: rooms are held on an instance, which the iOS app does not offer yet.
+  const offered = useOffered();
   // #1992: held for this screen's life — the key above makes a new screen of a new choice.
   const [simulated] = useState(asked);
   const captureScene = simulated?.capture;
@@ -1712,6 +1755,19 @@ function GameScreen({
     status: undefined,
   });
   aiPacerRef.current = { wanted: withAiPacer, status: aiPacerStatus };
+  /**
+   * Whether the rider takes a draft on the next ride — #2967: *Your ride*'s
+   * *Draft*, remembered on this device. Read by {@link begin} through the
+   * ref, at the press. @see rider-draft-preference.ts
+   */
+  const [withDraft, setWithDraft] = useState(() => readRiderDraftChoice(deviceStorage()));
+  const withDraftRef = useRef(withDraft);
+  withDraftRef.current = withDraft;
+  const chooseDraft = useCallback((value: boolean) => {
+    setWithDraft(value);
+    // A device that refuses to keep it still rides this choice: it is the state.
+    writeRiderDraftChoice(deviceStorage(), value);
+  }, []);
   /** The AI pacer of the ride on the stage, or `undefined`. @see model-pacer.ts */
   const modelPacerRef = useRef<
     | {
@@ -1766,8 +1822,13 @@ function GameScreen({
   const [tacticsStatus, setTacticsStatus] = useState<TacticsStatus | undefined>(undefined);
   const tacticsStatusRef = useRef(tacticsStatus);
   tacticsStatusRef.current = tacticsStatus;
-  /** A consent call that could not be made, said beside the option. */
-  const [tacticsProblem, setTacticsProblem] = useState(false);
+  /**
+   * A consent call that could not be made, said beside the option — or that
+   * the hosted sign-up held (#3983).
+   */
+  const [tacticsProblem, setTacticsProblem] = useState<'unreachable' | 'unconfirmed' | undefined>(
+    undefined,
+  );
   const tacticsRef = useRef(props.tactics);
   tacticsRef.current = props.tactics;
   /** The trace of the last race with AI bots whose record was kept, so a second teardown keeps none. */
@@ -1787,6 +1848,10 @@ function GameScreen({
       speed: groupSpeedText(kept.targetSpeed, units),
       bots: kept.bots,
       targetSpeed: kept.targetSpeed,
+      // #3420: the kind of ride, no-drop unless the rider chose a drop ride.
+      kind: kept.kind,
+      // #3425: whether the first-ride walkthrough was skipped or ridden to its end here.
+      walkthroughSeen: kept.walkthroughSeen,
       // #3422: the coaching last chosen; learn, fading, on a device that kept none.
       level: kept.level,
       fade: kept.fade,
@@ -1802,6 +1867,8 @@ function GameScreen({
       readonly on?: boolean;
       readonly speed?: string;
       readonly bots?: number;
+      readonly kind?: GroupRideKind;
+      readonly walkthroughSeen?: true;
       readonly level?: CueLevel;
       readonly fade?: boolean;
     }) => {
@@ -1812,6 +1879,8 @@ function GameScreen({
         speed,
         bots: change.bots ?? before.bots,
         targetSpeed: groupSpeedTyped(speed, unitsOfGroupRef.current) ?? before.targetSpeed,
+        kind: change.kind ?? before.kind,
+        walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
         level: change.level ?? before.level,
         fade: change.fade ?? before.fade,
       };
@@ -1819,6 +1888,8 @@ function GameScreen({
         next.on === before.on &&
         next.speed === before.speed &&
         next.bots === before.bots &&
+        next.kind === before.kind &&
+        next.walkthroughSeen === before.walkthroughSeen &&
         next.level === before.level &&
         next.fade === before.fade
       ) {
@@ -1898,6 +1969,22 @@ function GameScreen({
     },
     [changeGroup],
   );
+  const chooseGroupKind = useCallback(
+    (kind: GroupRideKind) => {
+      changeGroup({ kind });
+    },
+    [changeGroup],
+  );
+  /**
+   * #3425: the first-ride walkthrough skipped, or ridden to its end, kept on
+   * this device so it is not offered again unprompted. The ride's frame loop
+   * reads it through the ref, as it reads the setup.
+   */
+  const seeGroupWalkthrough = useCallback(() => {
+    changeGroup({ walkthroughSeen: true });
+  }, [changeGroup]);
+  const seeGroupWalkthroughRef = useRef(seeGroupWalkthrough);
+  seeGroupWalkthroughRef.current = seeGroupWalkthrough;
   // #3422: the coaching level, and whether learn fades.
   const chooseGroupLevel = useCallback(
     (level: CueLevel) => {
@@ -1984,8 +2071,13 @@ function GameScreen({
   }, [endAsk]);
   /** How the last game ride was ended, said on the picker — #2349. */
   const [rideEnded, setRideEnded] = useState<RideEndedAs | undefined>(undefined);
-  /** Whether a press on *Start the race* is on its way, and what it was told (#785). */
-  const [starting, setStarting] = useState<'asking' | 'refused' | undefined>(undefined);
+  /**
+   * Whether a press on *Start the race* is on its way, and what it was told
+   * (#785): `unconfirmed`, held by the hosted sign-up (#3983).
+   */
+  const [starting, setStarting] = useState<'asking' | 'refused' | 'unconfirmed' | undefined>(
+    undefined,
+  );
   /**
    * What the race's notice says, as a key the tick sets — #785. A rider held
    * on the line has a simulation state that does not change, so the tick's
@@ -2009,7 +2101,13 @@ function GameScreen({
    * during render (PR #3160's review). `undefined` on every other ride.
    */
   const [captureFigures, setCaptureFigures] = useState<
-    | { readonly seconds: number; readonly lapSeconds: number; readonly totals: RideTotals }
+    | {
+        readonly seconds: number;
+        readonly lapSeconds: number;
+        /** #2263: the lap in progress's average power. */
+        readonly lapPower: Watts | undefined;
+        readonly totals: RideTotals;
+      }
     | undefined
   >(undefined);
   /** #3153: a capture ride's frames and events, for the capture tool. @see CaptureLog */
@@ -2364,6 +2462,8 @@ function GameScreen({
   const elapsedSeconds = useRideElapsedSeconds(props.trainer);
   /** @see useRideLapSeconds */
   const lapSeconds = useRideLapSeconds(props.trainer);
+  /** @see useRideLapAveragePower */
+  const lapPower = useRideLapAveragePower(props.trainer);
   /** @see useRideTotals */
   const rideTotals = useRideTotals(props.trainer);
   /** @see useOwnThresholdPower */
@@ -2401,6 +2501,28 @@ function GameScreen({
    * paused game. Each press waits for the one before it.
    */
   const recordingWorkRef = useRef<Promise<unknown>>(Promise.resolve());
+  /** @see useRecordingPausedByRider */
+  const recordingPausedByRider = useRecordingPausedByRider(props.trainer);
+  /**
+   * Whether a resume of the recording asked for on this screen has not
+   * answered yet — #3621. The recording reads paused for some frames after
+   * the press, and a group ride is held through them: nothing says *paused*
+   * of a ride the rider has just resumed.
+   */
+  const [resumingRecording, setResumingRecording] = useState(false);
+  /** Resume the recording after the work before it, and say when it has answered. */
+  const resumeRecordingHere = (after: Promise<unknown>, only?: (paused: unknown) => boolean) => {
+    const trainer = props.trainer;
+    setResumingRecording(true);
+    recordingWorkRef.current = after
+      .then((paused) =>
+        only === undefined || only(paused) ? trainer?.resumeRecording?.() : undefined,
+      )
+      .catch(() => undefined)
+      .finally(() => {
+        setResumingRecording(false);
+      });
+  };
   const sidePairingRef = useRef(props.sidePairing);
   sidePairingRef.current = props.sidePairing;
   const sideLostRef = useRef(false);
@@ -2675,6 +2797,34 @@ function GameScreen({
    * `undefined` on every other ride. @see GroupRideSession
    */
   const groupRideRef = useRef<GroupRideSession | undefined>(undefined);
+  /**
+   * Whether a group ride is standing still under a pause the rider made
+   * themselves, on the Ride screen before the game, which only a resume ends
+   * — #3621, the owner's ruling of 2026-12-03: said, with a control that
+   * resumes it. Not for the recorder's automatic pause, which pedalling ends;
+   * not while the HUD's own *Pause* holds the ride, whose *Resume* is in
+   * view; and not while a resume pressed here is still on its way.
+   */
+  const groupPausedNotice =
+    phase === 'riding' &&
+    groupRideRef.current !== undefined &&
+    recordingPausedByRider &&
+    !resumingRecording;
+  useEffect(() => {
+    // Through the HUD's one region, once, as it appears (#445).
+    if (groupPausedNotice) {
+      setAnnouncement(`${GROUP_RIDE_PAUSED_TEXT.label}: ${GROUP_RIDE_PAUSED_TEXT.sentence}`);
+    }
+  }, [groupPausedNotice]);
+  /**
+   * Whether the HUD shows the rider standing — #3621's re-review: a rider
+   * standing with a held group reads no speed. The simulation keeps the speed
+   * they had, which the frames after a resume ride on from; shown, it was a
+   * rider standing still at their coasting speed through an auto-pause. Not
+   * through the frames a resume pressed here takes to answer: the speed
+   * would blink. @see standingStill
+   */
+  const shownStanding = groupRideRef.current?.held === true && !resumingRecording;
   /** #3307: counts the sit-in choices, so one is drawn at once and not on the loop's next frame. */
   const [, setGroupChoices] = useState(0);
   /**
@@ -2686,7 +2836,12 @@ function GameScreen({
    */
   const [groupCue, setGroupCue] = useState<string | undefined>();
   const groupCueRef = useRef<string | undefined>(undefined);
-  const groupCueOfferedRef = useRef<GroupRideCueShown | undefined>(undefined);
+  const groupCueOfferedRef = useRef<GroupRideLineShown | undefined>(undefined);
+  /**
+   * The pull length the last frame read (#3631); `undefined` on a ride with
+   * no group. A length that differs is offered to the HUD's live region, once.
+   */
+  const groupPullSaidRef = useRef<number | undefined>(undefined);
   /**
    * The lap race this ride runs IN A ROOM, while it runs one — #1911: from
    * the room's first frame of a room whose welcome says it is a lap race, to
@@ -2833,6 +2988,12 @@ function GameScreen({
    * of each ride, like the announcements.
    */
   const draftShownRef = useRef(false);
+  /**
+   * Whether this ride would have drafted the rider and does not, because the
+   * rider chose no draft in *Your ride* (#2967): the HUD's Draft field then
+   * reads *Off* and says it was their choice. Set at the start of a ride.
+   */
+  const draftDeclinedRef = useRef(false);
   /** #2079: the HUD's panels and text size, read as each ride begins. */
   const [hudLayout, setHudLayout] = useState<HudLayoutPreference>(DEFAULT_HUD_LAYOUT);
   /**
@@ -3145,8 +3306,11 @@ function GameScreen({
           ? tacticsPort.withdrawTacticsConsent()
           : tacticsPort.recordTacticsConsent(consent)
       ).then((status) => {
-        setTacticsProblem(status.kind === 'unreachable');
-        if (status.kind !== 'unreachable') setTacticsStatus(status);
+        // #3983: a held consent leaves the option as it was, with what to do beside it.
+        const problem =
+          status.kind === 'unreachable' || status.kind === 'unconfirmed' ? status.kind : undefined;
+        setTacticsProblem(problem);
+        if (problem === undefined) setTacticsStatus(status);
       });
     },
     [tacticsPort],
@@ -3168,29 +3332,68 @@ function GameScreen({
         routes[0] ??
         circuits[0]);
   // #3303: the group asked for on the route chosen, or why it cannot be made
-  // there. The plan is solved here, once per choice, and never in a press.
+  // there; #3423: a speed to suggest from the rider's own solo pace, held to
+  // what the group can make there, shown and never put in the box by itself;
+  // #3425: the first-ride walkthrough on the same route.
+  //
+  // #3614: each from the plan's answers as they are KNOWN (`plan-solve.ts`),
+  // and never by solving one here: a render asks the speed model nothing.
+  // What is not known yet is solved in a worker, one answer per route and
+  // speed for as long as the route is held, and each landing renders this
+  // again. A change of the size, the kind or the coaching asks nothing, and a
+  // newer change stops a solve that is no longer wanted.
   const groupCourse = corridorRoute?.profile;
-  const groupAsked = useMemo(
+  const groupPlans = groupPlanner();
+  const groupPlansKnown = useSyncExternalStore(
+    groupPlans.subscribe,
+    groupPlans.version,
+    groupPlans.version,
+  );
+  const groupMade = useMemo(
     () =>
-      groupRideAsked(groupSetup.on, groupSetup.speed, groupSetup.bots, units, groupCourse, {
-        level: groupSetup.level,
-        fade: groupSetup.fade,
-      }),
+      groupRideSetup(
+        {
+          on: groupSetup.on,
+          speed: groupSetup.speed,
+          bots: groupSetup.bots,
+          units,
+          course: groupCourse,
+          level: groupSetup.level,
+          fade: groupSetup.fade,
+          kind: groupSetup.kind,
+          pace: groupSoloPace,
+        },
+        groupPlans.peek,
+      ),
+    // `groupPlansKnown` is what `peek` reads from: it moves as an answer lands.
     [
       groupSetup.on,
       groupSetup.speed,
       groupSetup.bots,
       groupSetup.level,
       groupSetup.fade,
+      groupSetup.kind,
       units,
       groupCourse,
+      groupSoloPace,
+      groupPlans,
+      groupPlansKnown,
     ],
   );
-  // #3423: a speed to suggest from the rider's own solo pace, held to what the
-  // group can make on the route chosen. Shown, never put in the box by itself.
-  const groupSuggested = useMemo(
-    () => groupRideSuggested(groupSoloPace, units, groupCourse),
-    [groupSoloPace, units, groupCourse],
+  const groupAsked = groupMade.asked;
+  const groupSuggested = groupMade.suggested;
+  const groupWalkthrough = groupMade.walkthrough;
+  useEffect(() => {
+    // Off the chooser nothing waits for a plan: a solve under way is stopped
+    // and the worker ended, for the ride's length. What is known is kept.
+    if (choosing) groupPlans.want(groupMade.wants);
+    else groupPlans.stop();
+  }, [groupPlans, groupMade, choosing]);
+  useEffect(
+    () => () => {
+      groupPlans.stop();
+    },
+    [groupPlans],
   );
   useEffect(() => {
     corridorStateRef.current = undefined;
@@ -3412,7 +3615,7 @@ function GameScreen({
       // #1906: a lap race is asked for on a loop with no Delivery round. Since
       // #1971 it rides the world the rider chose, the realistic one included,
       // where its frame has its own ceiling (`realistic-budget.ts`
-      // §`LAP_RACE_VILLAGE_DRAW_CALLS`, ADR 0060 D-10.2) and the village's 50
+      // §`LAP_RACE_VILLAGE_DRAW_CALLS`, ADR 0060 D-10.2) and the village's 46
       // stays frozen (D-10.3). A ride in a room runs no race (D-7.3, D-8);
       // and nor does a choice that cannot be raced, which is refused
       // HERE, before the trainer is asked or a session made, as an ordinary
@@ -3535,6 +3738,16 @@ function GameScreen({
       // the hill they are on get heavier under them, and `simulation.ts`'s
       // determinism — a step count derived from the origin — would be a
       // different claim if its conditions could move.
+      //
+      // #2425, ADR 0066 D-1, D-6: the solo draft this ride offers the rider
+      // (see `soloDraftOf` below), and #2967: whether the rider declined it.
+      const offeredDraft = soloDraftOf(
+        roomId === undefined && readSoloDraftChoice(deviceStorage()),
+        pacer !== undefined && raceChoice === undefined,
+        ghostRiderRef.current === undefined ? ghostRef.current : undefined,
+        raceChoice !== undefined || groupChoice !== undefined,
+      );
+      draftDeclinedRef.current = !withDraftRef.current && offeredDraft.soloDraft !== undefined;
       const simulation = new GameSimulation({
         profile,
         // ⚠️ #365: the second half of "nobody ever chose the rider". The mass
@@ -3572,12 +3785,10 @@ function GameScreen({
         // #3303, ADR 0101 D-3.2: and in a group ride the `k` is the line's
         // own, from the one call its bots are ridden at
         // (`stepGroupRideSession`), handed in as a race's is.
-        ...soloDraftOf(
-          roomId === undefined && readSoloDraftChoice(deviceStorage()),
-          pacer !== undefined && raceChoice === undefined,
-          ghostRiderRef.current === undefined ? ghostRef.current : undefined,
-          raceChoice !== undefined || groupChoice !== undefined,
-        ),
+        // #2967: and only with the rider's own *Draft* on. Off, the ride is
+        // handed nothing, as with the switch off: the rider's `k` is 1 and the
+        // ride is the undrafted ride to the bit.
+        ...(withDraftRef.current ? offeredDraft : {}),
       });
       simulationRef.current = simulation;
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
@@ -3593,6 +3804,8 @@ function GameScreen({
       junctionSaidRef.current = NO_JUNCTION_ANNOUNCED;
       // #3422: the last ride's offered cue is not this ride's; the strip reads it.
       groupCueOfferedRef.current = undefined;
+      // #3631: nor is the last ride's pull length this ride's.
+      groupPullSaidRef.current = undefined;
       // #2712, ADR 0072: the AI pacer, on a solo ride with a pacer whose
       // rider switched it on and consented — never in a room, a race or a
       // simulated ride. Every ask is logged with the recording under the ride.
@@ -3649,6 +3862,7 @@ function GameScreen({
         setCaptureFigures({
           seconds: recording.seconds,
           lapSeconds: recording.lapSeconds,
+          lapPower: recording.lapAveragePower,
           totals: recording.totals(),
         });
         // #3153: and its log, its scripted presses and its workout's first picture.
@@ -4008,6 +4222,9 @@ function GameScreen({
               // #2461, ADR 0067 D-3.4: ADR 0066 D-6's switch reaches the race.
               // On, every racer drafts, the rider included; off, none does.
               draft: readSoloDraftChoice(deviceStorage()),
+              // #2967: the rider's own *Draft*. Off, the rider takes no draft
+              // from the bots, and the bots still draft each other.
+              riderDrafts: withDraftRef.current,
               // #2463: the bots read the rider's power as W/kg, the standings' figure.
               riderMassKilograms: riderMassFor(props.riderMass).mass,
               // #2710: AI bots only when chosen, and only while the instance
@@ -4199,6 +4416,14 @@ function GameScreen({
     const wallClock = props.frameNow ?? clock;
     let frame = 0;
     let lastFrameAt = clock();
+    // #3621, the owner's ride of 2026-12-03: a group ride's rider rides none
+    // of the time this loop was stopped by the HUD's *Pause*. Without this the
+    // first frame after *Resume* owed the simulation the whole pause, it rode
+    // up to ten seconds of it at the rider's power in one frame
+    // (`simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE`), and the group, held
+    // until the recording has resumed, was left that far behind. Nothing
+    // before a ride's first frame. Every other ride resumes as it did.
+    if (groupRideRef.current !== undefined) simulationRef.current?.skipTo(lastFrameAt);
     loopRunningRef.current = true;
     // #476: which animation frames are drawn under the rung's cap, and what the
     // ladder is told about them. @see FramePacer
@@ -4416,10 +4641,20 @@ function GameScreen({
         roomRaceNow ??
         (counted === undefined ? undefined : countdownRace(counted.ride.countdownLeftMs, at));
       let stepsRun = 0;
+      // #3621: a group ride whose recording is paused, by the rider or by the
+      // recorder's auto-pause, stands still, and the rider with it: the group
+      // is held below, and a rider stepped meanwhile would ride through it.
+      // The frames between the HUD's *Resume* and the recording's own resume
+      // are such frames.
+      const groupPaused =
+        groupRideRef.current !== undefined && trainerPortRef.current?.recordingPaused?.() === true;
       if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
         heldOnLineMsRef.current += Math.max(0, at - lastFrameAt);
+      } else if (groupPaused) {
+        // The reading kept for the HUD's Power, and no step run with it.
+        simulation.skipTo(at, sensors.rider);
       } else {
         // Go's own frame: held to the instant of Go, and ridden from it.
         if (counted?.heldToMs !== undefined) {
@@ -4623,6 +4858,7 @@ function GameScreen({
           setCaptureFigures({
             seconds: capture.seconds,
             lapSeconds: capture.lapSeconds,
+            lapPower: capture.lapAveragePower,
             totals: capture.totals(),
           });
         }
@@ -4890,6 +5126,7 @@ function GameScreen({
           setCaptureFigures({
             seconds: capture.seconds,
             lapSeconds: capture.lapSeconds,
+            lapPower: capture.lapAveragePower,
             totals: capture.totals(),
           });
         }
@@ -4982,23 +5219,54 @@ function GameScreen({
       // shown time and to the announcer once, on the frame it was selected
       // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
       // queued, and stays on the line. The pull's countdown is never offered.
+      // #3425: the line is the first-ride walkthrough's while it is the newer.
       const groupCued = groupRideRef.current;
+      const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
       const groupCueNow =
         groupCued === undefined
           ? undefined
           : groupRideCueShowing(
-              groupCued.cue,
+              groupLine,
               groupCued.state.atMs / 1_000,
               // #3422: Quiet draws no cue line; the strip carries it.
               groupCued.cues.level,
+              // #3493: off the front, the line says so at every level.
+              groupCued.role,
             );
       if (groupCueNow !== groupCueRef.current) {
         groupCueRef.current = groupCueNow;
         setGroupCue(groupCueNow);
       }
-      const groupCueOffer = groupRideCueEvent(groupCued?.cue, groupCueOfferedRef.current);
+      // #3631: the pull length the rider chose, read back through the same
+      // region at the cue's rank, offered once for each change. The announcer
+      // holds one event of a rank for its window and the newest takes its
+      // place (`announce.ts` §`pending`), so several presses in one window
+      // are one sentence, the length they ended on. Offered before the cue: a
+      // cue selected on the same frame, or after, is the one that is said.
+      // The length a ride starts with is not news.
+      const groupPull = groupCued?.riderPullSeconds;
+      if (
+        groupPull !== undefined &&
+        groupPullSaidRef.current !== undefined &&
+        groupPull !== groupPullSaidRef.current
+      ) {
+        events.push(groupRidePullLengthEvent(groupPull));
+      }
+      groupPullSaidRef.current = groupPull;
+      const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
       groupCueOfferedRef.current = groupCueOffer.offered;
       if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
+      // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
+      // held or dropped by the announcer's window, which only the sentence
+      // waits for (the rule the interval sound follows). `RideCues` is silent
+      // for a rider with sounds off or muted; no power reading selects no cue.
+      // #3425: a walkthrough line has no cue kind, and so no sound.
+      const groupCueSound =
+        groupCueOffer.event === undefined || groupCueOffer.offered === undefined
+          ? undefined
+          : groupRideLineSound(groupCueOffer.offered);
+      if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
+
       // #2546: no power on its cadence while the rider is held on a race's
       // line, in a room's lobby or a countdown, as on `main` where this clock
       // stood still there: a reading would also close the window "Go." needs.
@@ -5236,18 +5504,23 @@ function GameScreen({
       // #3303, ADR 0101: the group, stepped on exactly the simulation steps
       // that ran, as the race above: AFTER the grade is sampled, from the
       // simulation's own odometer and speed, which it reads and never writes
-      // (D-4.5). The rider has stopped, for the line, while the recording
-      // under the ride is paused (the rider's pause or the recorder's
-      // auto-pause) or the power reading is not live (D-4.4, D-6.11).
+      // (D-4.5). The rider has stopped, for the line, while the power reading
+      // is not live (D-4.4, D-6.11). And while the recording under the ride is
+      // paused, by the rider or by the recorder's auto-pause, the whole group
+      // stands still (#3621, the owner's ruling of 2026-12-01): its clock, its
+      // bots and its cues, until the ride resumes. The simulation ran no step
+      // on such a frame (`groupPaused`, above), and the session is still told
+      // of it, once a frame, so that it is drawn held.
       const grouped = groupRideRef.current;
-      if (grouped !== undefined && stepsRun > 0) {
+      if (grouped !== undefined && (stepsRun > 0 || groupPaused)) {
         const ridden = stepGroupRideSession(grouped, {
           ticks: stepsRun,
           rider: {
             distanceM: simulation.state.ride.distance,
             speedMps: simulation.state.ride.speed,
           },
-          riderStopped: !sensors.rider.live || trainerPortRef.current?.recordingPaused?.() === true,
+          riderStopped: !sensors.rider.live,
+          paused: groupPaused,
           // #3305: what the cue selector reads. No live reading, no cue (D-6.11).
           powerWatts: sensors.rider.live ? sensors.rider.power : null,
           thresholdWatts: ownThresholdsRef.current.power ?? null,
@@ -5258,11 +5531,17 @@ function GameScreen({
         // route with one, as the plan does. *Keep riding* rides on alone.
         const finished = groupRideFinished(timed);
         groupRideRef.current = finished ? undefined : timed;
+        // #3425: the first-ride walkthrough ridden to its end is seen on this device.
+        if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
+          seeGroupWalkthroughRef.current();
+        }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
         // simulation and nothing else. After the grade above was sampled, so
-        // this frame's write never sees it. `1` once the group ride ended.
-        simulation.draftWith(finished ? 1 : timed.riderDraft);
+        // this frame's write never sees it. `1` once the group ride ended,
+        // and #2967: `1` for a rider who chose no draft in *Your ride*, whose
+        // HUD reads *Off*: the line still rides, and shelters nobody.
+        simulation.draftWith(finished || draftDeclinedRef.current ? 1 : timed.riderDraft);
         // What the ride keeps of its group, to the recording under it: every
         // frame, so a recording begun part-way through the ride has it too,
         // the frame it ended at the finish included.
@@ -5425,6 +5704,17 @@ function GameScreen({
           // streets, on every ride but a Delivery round, whose parked cars are
           // its own obstacles. Scenery only: no simulation or trainer reads one.
           parkedCars: deliveryRef.current === undefined,
+          // #3283: cars driving on the road, on a free ride or a workout only,
+          // as the cyclists above — never in a room, a lap race, a Delivery
+          // round, or beside the pacer or a ghost. Scenery only: no
+          // simulation, event or trainer reads one.
+          movingCars:
+            roomRef.current === undefined &&
+            racing === undefined &&
+            roomRacing === undefined &&
+            deliveryRef.current === undefined &&
+            drawn.botDistance === undefined &&
+            ghostRef.current === undefined,
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
@@ -6171,6 +6461,14 @@ function GameScreen({
                 }
               : undefined
           }
+          // #2967: the rider's own Draft, beside the pacer. Whether the device
+          // drafts at all is read here, as the world is, so a switch changed in
+          // Settings is seen at once.
+          draft={{
+            on: withDraft,
+            onChange: chooseDraft,
+            onDevice: readSoloDraftChoice(deviceStorage()),
+          }}
           intensity={intensity}
           onIntensity={setIntensity}
           choice={pacerChoice(withPacer, intensity)}
@@ -6210,6 +6508,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            kind: groupSetup.kind,
+            onKind: chooseGroupKind,
             coaching: groupSetup.level,
             onCoaching: chooseGroupLevel,
             fade: groupSetup.fade,
@@ -6224,6 +6524,15 @@ function GameScreen({
               groupUnavailable === undefined
                 ? undefined
                 : GROUP_RIDE_UNAVAILABLE_TEXT[groupUnavailable],
+            // #3425: the first-ride walkthrough, offered unprompted until seen.
+            walkthrough:
+              groupWalkthrough === undefined
+                ? undefined
+                : {
+                    choice: groupWalkthrough,
+                    seen: groupSetup.walkthroughSeen,
+                    onSkip: seeGroupWalkthrough,
+                  },
           }}
           // #1907: a lap race, offered on a loop; the assisted setting read
           // here, as the week is, so one changed in Settings is seen at once.
@@ -6286,28 +6595,30 @@ function GameScreen({
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
         */}
-        <RoomPanel
-          rooms={props.rooms}
-          routes={routes ?? []}
-          weightDeclared={!riderMassFor(props.riderMass).assumed}
-          position={position}
-          entered={entered}
-          onEnter={setEntered}
-          onRide={(room) => {
-            void start(
-              {
-                id: roomRouteId(room.roomId),
-                name: 'The room’s route',
-                profile: room.profile,
-                attempts: 0,
-              },
-              false,
-              undefined,
-              undefined,
-              room.ridingPosition,
-            );
-          }}
-        />
+        {!offered.instance ? null : (
+          <RoomPanel
+            rooms={props.rooms}
+            routes={routes ?? []}
+            weightDeclared={!riderMassFor(props.riderMass).assumed}
+            position={position}
+            entered={entered}
+            onEnter={setEntered}
+            onRide={(room) => {
+              void start(
+                {
+                  id: roomRouteId(room.roomId),
+                  name: 'The room’s route',
+                  profile: room.profile,
+                  attempts: 0,
+                },
+                false,
+                undefined,
+                undefined,
+                room.ridingPosition,
+              );
+            }}
+          />
+        )}
       </>
     );
   }
@@ -6333,7 +6644,13 @@ function GameScreen({
           }
           setStarting('asking');
           void rooms.start(roomId).then((answer) => {
-            setStarting(answer.kind === 'started' ? undefined : 'refused');
+            setStarting(
+              answer.kind === 'started'
+                ? undefined
+                : answer.kind === 'refused' && answer.reason === 'account-unconfirmed'
+                  ? 'unconfirmed'
+                  : 'refused',
+            );
           });
         }}
       >
@@ -6493,7 +6810,10 @@ function GameScreen({
         // distance — the profile and the odometer every reader in the loop read.
         profile={rideRoad?.profile ?? chosen.profile}
         announcement={announcement}
-        state={rideRoad === undefined ? state : alongRoad(state, rideRoad.origin)}
+        state={standingStill(
+          rideRoad === undefined ? state : alongRoad(state, rideRoad.origin),
+          shownStanding,
+        )}
         // #2990: and no "to go" or route length on it, which a view's end is not.
         openEnded={rideRoad?.follower !== undefined}
         // #3013, ADR 0088: an open-world ride's next junction, as the rider
@@ -6529,6 +6849,8 @@ function GameScreen({
             ? undefined
             : {
                 onFront: grouped.role === 'on-front',
+                // #3493: off the front, the button says why it is unavailable.
+                ahead: grouped.role === 'off-the-front',
                 sittingIn: grouped.sittingIn,
                 pullOff: () => {
                   const now = groupRideRef.current;
@@ -6539,6 +6861,14 @@ function GameScreen({
                   if (now === undefined) return;
                   groupRideRef.current = setGroupSitIn(now, sittingIn);
                   // Drawn at once, without waiting for the loop's next frame.
+                  setGroupChoices((choices) => choices + 1);
+                },
+                // #3631: the pull's length, a step a press, from a tap or a pad.
+                pullSeconds: grouped.riderPullSeconds,
+                pullLength: (change) => {
+                  const now = groupRideRef.current;
+                  if (now === undefined) return;
+                  groupRideRef.current = changeGroupPullLength(now, change);
                   setGroupChoices((choices) => choices + 1);
                 },
               };
@@ -6555,6 +6885,8 @@ function GameScreen({
         // #1312: and the lap's, the recorder's again. @see useRideLapSeconds
         // #3153, the review of PR #3160: a capture's from its last line.
         lapSeconds={captureFigures?.lapSeconds ?? lapSeconds}
+        // #2263: and the lap's average power so far, the recorder's again.
+        lapPower={captureFigures === undefined ? lapPower : captureFigures.lapPower}
         // #2080: and every lap it has stated, for the lap splits panel.
         laps={rideLaps}
         // #2076: the ride so far, the recorder's again. @see useRideTotals
@@ -6586,8 +6918,12 @@ function GameScreen({
         )}
         // #2425: a solo ride's draft, from the simulation's own `k` — only
         // when the rider's display preference shows it (ADR 0066 D-6, R-13).
+        // #2967: a draft the rider declined in *Your ride* reads *Off*, and
+        // says it was their choice, under the same display preference.
         {...(state.soloDraft === undefined || !draftShownRef.current
-          ? {}
+          ? draftDeclinedRef.current && draftShownRef.current
+            ? { soloDraft: 'off' as const }
+            : {}
           : {
               soloDraft: soloDraftPercent(state.soloDraft.k),
               // #2426: in the draft by the simulation's own `draftEvent` state.
@@ -6685,7 +7021,14 @@ function GameScreen({
                 groupRideRef.current,
                 state?.input.live === true,
                 // #3422: in Quiet the strip carries the cue offered this frame, as the announcer is.
-                { cue: groupCueOfferedRef.current },
+                // #3425: a walkthrough line is the cue line's, never the strip's.
+                {
+                  cue:
+                    groupCueOfferedRef.current === undefined ||
+                    'walkthrough' in groupCueOfferedRef.current
+                      ? undefined
+                      : groupCueOfferedRef.current,
+                },
               )
         }
         onFollowNext={
@@ -6846,9 +7189,7 @@ function GameScreen({
             const pausedHere = recordingPausedHereRef.current;
             recordingPausedHereRef.current = undefined;
             if (pausedHere !== undefined) {
-              recordingWorkRef.current = pausedHere
-                .then((paused) => (paused ? trainer?.resumeRecording?.() : undefined))
-                .catch(() => undefined);
+              resumeRecordingHere(pausedHere, (paused) => paused === true);
             }
             return;
           }
@@ -6991,6 +7332,27 @@ function GameScreen({
               {roomRideNotice(roomRef.current?.status(), recordingPaused && phase !== 'paused')}
             </StatusMessage>
           ),
+          // #3621, the owner's ruling of 2026-12-03: a group ride standing
+          // still under a pause the rider made on the Ride screen, said, with
+          // the control that resumes it. Not `live`: the HUD's one region
+          // said it as it appeared.
+          groupPausedNotice ? (
+            <div key="group-paused" className="oyl-hud__race">
+              <StatusMessage tone="warning" label={GROUP_RIDE_PAUSED_TEXT.label}>
+                {GROUP_RIDE_PAUSED_TEXT.sentence}
+              </StatusMessage>
+              <div className="oyl-hud__race-actions">
+                <Button
+                  size="ride"
+                  onClick={() => {
+                    resumeRecordingHere(recordingWorkRef.current);
+                  }}
+                >
+                  {GROUP_RIDE_PAUSED_TEXT.resume}
+                </Button>
+              </div>
+            </div>
+          ) : undefined,
           // #785: a race held on its line, counting down, or over — the room's
           // word; the standings are a panel of their own (#1347), and nothing
           // here orders anybody. *Start the race* is offered to the rider who made the
@@ -7003,7 +7365,9 @@ function GameScreen({
                 {raceWords}
                 {starting === 'refused'
                   ? ' The race could not be started from here: it may have been started already.'
-                  : ''}
+                  : starting === 'unconfirmed'
+                    ? ` The race was not started. ${ACCOUNT_UNCONFIRMED_TEXT}`
+                    : ''}
               </StatusMessage>
               {/* #875: the room's voice link, while the race waits on its line, is a
                   button beside *Start the race*, the two on a row of their own

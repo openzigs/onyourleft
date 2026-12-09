@@ -113,8 +113,8 @@ describe('a hosted key, held for the operator’s athlete (#1097)', () => {
     harness = await createStoreHarness();
     await register(harness, ATHLETE_A);
     await harness.write((store) => store.putHostedModelKey(ATHLETE_A, SEALED));
-    expect(await harness.write((store) => store.clearHostedModelKey())).toBe(true);
-    expect(await harness.write((store) => store.clearHostedModelKey())).toBe(false);
+    expect(await harness.write((store) => store.clearHostedModelKey(1))).toBe(true);
+    expect(await harness.write((store) => store.clearHostedModelKey(1))).toBe(false);
     expect(await harness.read((store) => store.getHostedModelKey())).toBeUndefined();
   });
 });

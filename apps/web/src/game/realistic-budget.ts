@@ -294,7 +294,15 @@ export const REALISTIC_TEXTURE_PIXELS = {
  */
 export const REALISTIC_TRIANGLES: Readonly<
   Record<
-    RealisticVegetationKind | 'tree-middle' | 'rider' | 'structure' | 'roadside' | 'chain-link',
+    | RealisticVegetationKind
+    | 'tree-middle'
+    | 'rider'
+    | 'structure'
+    | 'roadside'
+    | 'chain-link'
+    | 'animal'
+    | 'animal-far'
+    | 'bale',
     number
   >
 > = {
@@ -379,6 +387,19 @@ export const REALISTIC_TRIANGLES: Readonly<
    * §`builtFenceGeometry`, {@link REALISTIC_STRUCTURE_MESHES}.
    */
   'chain-link': 180,
+  /**
+   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
+   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
+   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
+   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
+   * most). Held by `field-life-belt.test.ts`, which reads every committed
+   * shape off `field_life.glb` and counts.
+   */
+  animal: 600,
+  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
+  'animal-far': 60,
+  /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
+  bale: 60,
 };
 
 /**
@@ -598,6 +619,18 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * triangles are (about 9 700 more on the hold, inside the structure term),
  * and that is validation 0002 Part AH's row.
  *
+ * ⚠️ **50 → 46 with #3319**, the owner's ruling of 2026-12-01 on PR #3578
+ * that a village's pavement is planted with street trees too
+ * (`street-trees.ts`). Measured 2026-12-01 in the pinned Chromium on one
+ * build: 46 calls and 162 834 triangles on the hold, and 50 and 166 374 on
+ * the same build with no street tree handed to the scenery. Fewer, not more:
+ * the lime and the hornbeam are the trees nearest the rider, so they take the
+ * vegetation belt's near and middle slots, which are given by rank over every
+ * kind (`tree-levels.ts`), and the shapes that held them — each a mesh at
+ * that level, a fir's with its depth pre-pass (#1523) — are drawn further
+ * out or not at all. The ruling has the number follow a saving down in the
+ * same pull request.
+ *
  * ⚠️ **Not the village's real ceiling.** The tablet pair (#733 / #1537)
  * decides that when the device checks resume; the call count does not depend
  * on the GPU, so the pinned Chromium counts what the tablet would.
@@ -605,7 +638,7 @@ export const REALISTIC_WOODED_DRAW_CALLS = 35;
  * @test-facing held by `realistic-town.browser.spec.ts` §"#1689", which counts the
  * frame at the WebGL entry points
  */
-export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
+export const REALISTIC_VILLAGE_DRAW_CALLS = 46;
 
 /**
  * The most draw calls the owner's page may make on its village frame **while
@@ -618,7 +651,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * ⚠️ **It applies only while Delivery runs** — owner ruling DL6b of
  * 2026-10-27 on the epic #1803, recorded as ADR 0059 D-3. A frame carrying no
  * round (`port.ts` §`SceneFrame.delivery` absent, every ordinary ride) is held
- * to the frozen 50, which this does not raise and does not replace:
+ * to the frozen 46, which this does not raise and does not replace:
  * {@link villageDrawCallCeiling} is the one place the choice is made. The
  * owner accepts the cost in dropped frames on the tablet for Delivery only,
  * while #1523 holds its GPU at its ceiling; that is why this is a second
@@ -639,6 +672,11 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * with no round, in every one of five loads of each — three in SwiftShader
  * and two on a Mac's own GPU.
  *
+ * ⚠️ **53 → 49 with #3319**: the frozen frame's own 50 → 46
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, the village's street trees), and the
+ * belt's three on top, unmoved. Measured 2026-12-01 in the pinned Chromium:
+ * 49 calls and 199 894 triangles with 20 of each piece.
+ *
  * ⚠️ **The call count is the desktop half.** It does not depend on the GPU,
  * so the pinned Chromium counts what the tablet would; what the three calls
  * COST there — frames over 20 ms, the GPU's frequency — is #1815's tablet
@@ -649,7 +687,7 @@ export const REALISTIC_VILLAGE_DRAW_CALLS = 50;
  * `realistic-budget-village.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const DELIVERY_VILLAGE_DRAW_CALLS = 53;
+export const DELIVERY_VILLAGE_DRAW_CALLS = 49;
 
 /**
  * The most triangles a Delivery village frame may submit — #2362, round 6 of
@@ -699,8 +737,14 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * GPU mean 736 MHz, against the same frame with no race at 50 calls, p99
  * 16.74 ms, 0.27 %, 736 MHz — the race costs nothing the tablet can measure.
  *
+ * ⚠️ **58 → 54 with #3319**: the frozen frame's own 50 → 46
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}, the village's street trees), and the
+ * race's eight on top, unmoved. Measured 2026-12-01 in the pinned Chromium:
+ * 54 calls and 184 912 triangles. The tablet's reading above is the 58
+ * frame's.
+ *
  * ⚠️ **A third village ceiling, not a reuse.** {@link REALISTIC_VILLAGE_DRAW_CALLS}
- * stays frozen at 50 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 53;
+ * stays frozen at 46 (D-10.3) and {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49;
  * this neither reuses nor changes either, and it is never the stylised
  * world's {@link LAP_RACE_SCENE_DRAW_CALLS}. It applies only while a
  * realistic frame carries a lap race (`port.ts` §`SceneFrame.lapRace`);
@@ -735,7 +779,7 @@ export const DELIVERY_CAR_TRIANGLES = 1_450;
  * `realistic-budget-lap-race.test.ts`; nothing in the product applies a
  * draw-call ceiling at run time
  */
-export const LAP_RACE_VILLAGE_DRAW_CALLS = 58;
+export const LAP_RACE_VILLAGE_DRAW_CALLS = 54;
 
 /**
  * Which village ceiling a frame is held to — #1815, DL6b: the Delivery
@@ -748,7 +792,7 @@ export const LAP_RACE_VILLAGE_DRAW_CALLS = 58;
  * (`realistic-harness.ts`), and `realistic-delivery.browser.spec.ts` and
  * `realistic-lap-race.browser.spec.ts` §"#1971" hold that frame to it;
  * `realistic-budget-village.test.ts` holds an ordinary frame one call over
- * 50 to be over it
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} to be over it
  */
 export function villageDrawCallCeiling(frame: Pick<SceneFrame, 'delivery' | 'lapRace'>): number {
   if (frame.lapRace !== undefined) return LAP_RACE_VILLAGE_DRAW_CALLS;
@@ -777,8 +821,8 @@ export const STYLISED_SCENE_DRAW_CALLS = 11;
  * ⚠️ **The stylised world's, not the village's.** ADR 0060 D-14 Q5 chose the
  * stylised world first, so the ceiling sits beside that world's own budget,
  * {@link STYLISED_SCENE_DRAW_CALLS}, as Delivery's sits beside the village's.
- * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 50 and
- * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 53: this neither reuses nor
+ * {@link REALISTIC_VILLAGE_DRAW_CALLS} stays frozen at 46 and
+ * {@link DELIVERY_VILLAGE_DRAW_CALLS} at 49: this neither reuses nor
  * changes either, and {@link villageDrawCallCeiling} never returns it.
  *
  * ⚠️ **It applies only while a frame carries a lap race**
@@ -1198,10 +1242,23 @@ export const REALISTIC_REMOTE_STYLISED_RIDERS = 24;
  * (median frame 16.6 ms), so this was raised by the overage rounded up to the
  * next 100 rather than either look being trimmed.
  *
+ * **66 526** since #2849 (owner rulings of 2026-11-18 on PR #2842's proposals
+ * 2 and 3: "Yes" to feet for the stylised rider and "Yes" to a thinner dark
+ * seat post at 24 more triangles a bicycle). The stylised rider went from
+ * 1 256 to 1 328 triangles — two feet of 24 and a seat post of 24 — and the
+ * realistic bicycle from 5 332 to 5 356, so a full room adds 24 × 72 + 2 × 24
+ * = 1 776: 66 496 with the park belts, 1 770 over 64 726. Raised by the
+ * overage rounded up to the next 100, #2688's form. ⚠️ **ADR 0099 D-4 (3)
+ * wants a tablet measurement recorded before a whole-world ceiling is raised**:
+ * #2849's own tablet frame check is that measurement: owner's tablet,
+ * 2026-12-01, moving ride, combined build: median 60 fps, low 45. No draw
+ * call is added: the feet are instances of the legs' mesh and the post is in
+ * the bicycle's merged geometry.
+ *
  * @test-facing held by `realistic-budget.test.ts` §"#783" and
  * `game.browser.spec.ts` §"#783"
  */
-export const REALISTIC_REMOTE_TRIANGLES = 64_726;
+export const REALISTIC_REMOTE_TRIANGLES = 66_526;
 
 /**
  * The most triangles a realistic frame may submit: **300 000**, about 1.2 times
@@ -1409,6 +1466,77 @@ export const REALISTIC_PARKED_CAR_TRIANGLES = 13_440;
  * run time
  */
 export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's field life may add — #3286 (`field-life.ts`):
+ * **6 120**, every slot priced at its class's CEILING and not at what is
+ * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
+ * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
+ * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
+ * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
+ * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
+ * shapes), inside this figure.
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
+ * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
+ * fullest frame the caps allow, a street of parked cars included, and holds
+ * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
+ * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
+ * with no texture.
+ *
+ * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
+ */
+export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
+
+/**
+ * The draw calls a frame's field life may add — #3286: **1**, one merged mesh
+ * of every cow, sheep and bale (`three-renderer.ts` §`FieldLifeBelt`), and
+ * none on a frame that carries no piece.
+ *
+ * ⚠️ **Accounted against {@link REALISTIC_WOODED_DRAW_CALLS} (35), which is
+ * not raised.** A piece stands only on a MAPPED meadow, grassland or farmland,
+ * so neither of the views that ceiling is held at — the gate's wooded valley
+ * and the owner's page at `at=2550`, both procedural, no corridor — builds
+ * the belt, and each makes the calls it made; nor does the frozen village
+ * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
+ * is one more than the same frame with the realistic page's `-field-life`
+ * lever, and a field has none of a town's parked cars or a park's pieces.
+ * ⚠️ **It may have moving cars, though** (#3283): a free ride or a workout on
+ * a mapped route carries them, out of town too, and they draw in the parked
+ * cars' belt and its one call ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}), so a
+ * countryside frame with a car in view and a piece in reach makes that call
+ * as well: two over the same frame with neither. The views
+ * {@link REALISTIC_WOODED_DRAW_CALLS} is held at are procedural, with no map
+ * data and so no moving car, and do not move; no ceiling holds mapped
+ * countryside, and nothing has measured that frame.
+ *
+ * @test-facing held by `field-life-belt.test.ts`, which counts the meshes the
+ * belt adds to a scene; nothing in the product applies a draw-call ceiling at
+ * run time
+ */
+export const REALISTIC_FIELD_LIFE_DRAW_CALLS = 1;
+
+/**
+ * The most triangles a frame's moving cars may submit — #3283: **1 344**,
+ * `moving-cars.ts` §`MOVING_CARS_MAX` (3) cars, each the heaviest body with
+ * its four wheels (the hatchback's 336 and 4 × 28 = 448).
+ *
+ * ⚠️ **INSIDE {@link REALISTIC_PARKED_CAR_TRIANGLES}, not beside it.** The
+ * parked cars' belt draws the moving cars in its own mesh and its one call
+ * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}), and each moving car takes one of
+ * `parked-cars.ts` §`PARKED_CARS_NEAR_MAX`'s places with its wheels and one
+ * of §`PARKED_CARS_MAX`'s: the nearest parked cars give theirs up. So the
+ * belt's worst frame is the one #3278 priced, `realistic-budget.test.ts`'s
+ * worst-frame sum holds it unchanged, and no ceiling above was raised. No
+ * file: the bodies are the committed `realistic-assets.ts`
+ * §`REALISTIC_DELIVERY_CAR`, so the set's bytes do not change. The tablet's
+ * reading on a town street is the owner's (#733).
+ *
+ * @test-facing held by `parked-car-belt.test.ts` (the belt as built, priced
+ * off the committed file) and `realistic-budget.test.ts` (inside the parked
+ * cars' term)
+ */
+export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
 
 /**
  * The most triangles a frame's road signs may submit — #3279: **576**, the
@@ -1826,7 +1954,9 @@ export const REALISTIC_TOWN_SURFACES = {
  * not be decimated to {@link REALISTIC_TRIANGLES}' 640 each).
  *
  * @test-facing held by `house-models.test.ts`, which reads the committed house
- * files back off disk against it; the renderer spends it only on the realistic path
+ * files back off disk against it, and the atlas is counted in the frame's sum
+ * against {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts`
+ * (#3353); the renderer spends it only on the realistic path
  */
 export const REALISTIC_HOUSE_MODEL_SURFACES = {
   textureBytes: 11 * MEBIBYTE,
@@ -1850,7 +1980,9 @@ export const REALISTIC_HOUSE_MODEL_SURFACES = {
  * 2 each as a card. In bytes they share the two files.
  *
  * @test-facing held by `facade-kit.test.ts`, which reads the committed kit
- * back off disk against it; the renderer spends it only on the realistic path
+ * back off disk against it, and the atlas is counted in the frame's sum against
+ * {@link REALISTIC_TEXTURE_MEMORY_BYTES} by `realistic-budget.test.ts` (#3353);
+ * the renderer spends it only on the realistic path
  */
 export const REALISTIC_DOWNTOWN_KIT_SURFACES = {
   textureBytes: 3 * MEBIBYTE,
@@ -1890,17 +2022,17 @@ export const MAPPED_KIT_NEAR_MAX = 6;
  * ({@link MAPPED_CHUNK_METRES}, 100 m), and six wraps are some 22 m of street
  * a side, so chosen once a chunk they were behind the rider for most of it.
  * The question is cheap (one pass over the plans, and the selection where the
- * six candidates are other plans); the belt is refilled only where the wraps
- * it would draw are other plans, and never asked where the last refill drew
- * none (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
+ * six candidates are other plans, or where the last refill drew fewer than
+ * six, #3356); the belt is refilled only where the wraps it would draw are
+ * other plans (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`,
  * §`wrapsWouldChange`). Measured a metre a frame: 38 refills between chunks
- * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 2 in
+ * in 700 m of the terrace fixture, 41 in 1 200 m of the city streetscape, 6 in
  * 700 m of the street of house models.
  *
  * ⚠️ **So on a street of wraps the belt refills every 18 to 29 m on average,
- * and at the most every 10 m, where it refilled every 100 m.** A refill writes every mapped building in the frame.
- * What that costs a tablet's frame is not measured: it is part of the frame
- * check owed on #3334.
+ * and at the most every 10 m, where it refilled every 100 m.** A refill
+ * writes every mapped building in the frame. What that costs a tablet's frame
+ * is not measured: it is part of the frame check owed on #3334.
  */
 export const MAPPED_KIT_STRIDE_METRES = 10;
 
@@ -1929,12 +2061,12 @@ export const MAPPED_KIT_FOCUS_AHEAD_METRES = 14;
  * the frame has every building, and every procedural structure, it has with
  * no wrap. What the wraps do take is the field boundaries': on the terrace
  * fixture at 1 250 m a refill is 2 842 mapped triangles without the kit and
- * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves walls, hedges and fences 5
- * structures where it left 31; with 8 billboards and 6 procedural structures
- * in the frame, four wraps (11 160) and all 36 buildings and 6 structures
- * still. `mapped-kit-belt.test.ts` holds the arithmetic, the selection and
- * each of those figures. What it does to a tablet's frame is not measured: the
- * frame check is owed (#3334).
+ * 19 334 with it (six wraps, 16 822, and their paved aprons), and leaves
+ * walls, hedges and fences 5 structures where it left 31; with 8 billboards
+ * and 6 procedural structures in the frame, four wraps (11 160) and all 36
+ * buildings and 6 structures still. `mapped-kit-belt.test.ts` holds the
+ * arithmetic, the selection and each of those figures. What it does to a
+ * tablet's frame is not measured: the frame check is owed (#3334).
  *
  * @test-facing the wraps' share of the worst frame, stated: it is the product of
  * the two constants the product does read, and `mapped-kit-belt.test.ts` holds

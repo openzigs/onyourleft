@@ -67,6 +67,15 @@ import * as firstRunSetup from './0048-first-run-setup.ts';
 import * as setupAiStep from './0049-setup-ai-step.ts';
 import * as setupTailnetStep from './0050-setup-tailnet-step.ts';
 import * as operatorLogNoNul from './0051-operator-log-no-nul.ts';
+import * as mailSendBudget from './0052-mail-send-budget.ts';
+import * as owedRecoveryNotice from './0053-owed-recovery-notice.ts';
+import * as tokenAddedKey from './0054-token-added-key.ts';
+import * as hostedSignIn from './0055-hosted-sign-in.ts';
+import * as hybridInstanceKey from './0056-hybrid-instance-key.ts';
+import * as signInFollowUps from './0057-sign-in-follow-ups.ts';
+import * as tripwireFirstAtIndex from './0058-tripwire-first-at-index.ts';
+import * as healthDataConsentVersion from './0059-health-data-consent-version.ts';
+import * as hostedAiAllowance from './0060-hosted-ai-allowance.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -126,4 +135,13 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0049-setup-ai-step': setupAiStep,
   '0050-setup-tailnet-step': setupTailnetStep,
   '0051-operator-log-no-nul': operatorLogNoNul,
+  '0052-mail-send-budget': mailSendBudget,
+  '0053-owed-recovery-notice': owedRecoveryNotice,
+  '0054-token-added-key': tokenAddedKey,
+  '0055-hosted-sign-in': hostedSignIn,
+  '0056-hybrid-instance-key': hybridInstanceKey,
+  '0057-sign-in-follow-ups': signInFollowUps,
+  '0058-tripwire-first-at-index': tripwireFirstAtIndex,
+  '0059-health-data-consent-version': healthDataConsentVersion,
+  '0060-hosted-ai-allowance': hostedAiAllowance,
 };

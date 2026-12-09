@@ -99,11 +99,16 @@ packages/             Apache-2.0, without exception
                         the rider is read and never written. Since #3301
                         no-drop (`no-drop.ts`): a sweep bot for a gapped
                         rider, a line that waits or regroups at a speed
-                        with no lower limit, and after the first wait a
-                        line paced to the rider's remembered pace (ADR
-                        0101's amendment of 2026-11-27); the ledger books
-                        none of the eased pace as riding. It hands the
-                        rider a standing and nothing else. Since #3303
+                        with no lower limit, and after a real loss of the
+                        wheel a line at a share of the plan's speed (a
+                        cruise share cut in steps, a climbing share read
+                        from the rider's speed; ADR 0101's amendments of
+                        2026-12-01, #3593). Since #3593 a wait for a rider
+                        who is riding is booked and made up on level road,
+                        and the speed asked changes smoothly: over a change
+                        of grade, at a start, and after the rider's pull.
+                        It hands the rider a standing and nothing else.
+                        Since #3303
                         `GROUP_RIDE_CODE_VERSION` (`version.ts`), kept with
                         a ride's `RideFacts.groupRide`: raise it with any
                         change to what the line decides or how a bot rides.

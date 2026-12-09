@@ -17,21 +17,21 @@ describe('openCapacitorSettings', () => {
   it('opens the app’s own page for "app", and nothing else', async () => {
     const port = scriptedPort();
 
-    await expect(openCapacitorSettings(port, 'app')).resolves.toBe(true);
+    await expect(openCapacitorSettings(port, 'app', 'android')).resolves.toBe(true);
     expect(port.calls).toEqual(['openAppSettings']);
   });
 
   it('opens Bluetooth settings for "bluetooth"', async () => {
     const port = scriptedPort();
 
-    await expect(openCapacitorSettings(port, 'bluetooth')).resolves.toBe(true);
+    await expect(openCapacitorSettings(port, 'bluetooth', 'android')).resolves.toBe(true);
     expect(port.calls).toEqual(['openBluetoothSettings']);
   });
 
   it('needs no initialised stack — it is offered when the stack would not start', async () => {
     const port = scriptedPort({ initializeRejectsWith: new Error('Permission denied.') });
 
-    await expect(openCapacitorSettings(port, 'app')).resolves.toBe(true);
+    await expect(openCapacitorSettings(port, 'app', 'android')).resolves.toBe(true);
     expect(port.calls).not.toContain('initialize');
   });
 
@@ -41,6 +41,17 @@ describe('openCapacitorSettings', () => {
       openAppSettings: () => Promise.reject(new Error('no activity')),
     };
 
-    await expect(openCapacitorSettings(port, 'app')).resolves.toBe(false);
+    await expect(openCapacitorSettings(port, 'app', 'android')).resolves.toBe(false);
+  });
+});
+
+describe('#1762 — on iOS every page is the app’s own', () => {
+  it('opens the app’s page for "app" and for "bluetooth", and never openBluetoothSettings', async () => {
+    const port = scriptedPort();
+
+    await expect(openCapacitorSettings(port, 'app', 'ios')).resolves.toBe(true);
+    await expect(openCapacitorSettings(port, 'bluetooth', 'ios')).resolves.toBe(true);
+    // The plugin's iOS `openBluetoothSettings` answers "not available on iOS".
+    expect(port.calls).toEqual(['openAppSettings', 'openAppSettings']);
   });
 });

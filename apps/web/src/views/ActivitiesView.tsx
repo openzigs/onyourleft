@@ -19,7 +19,7 @@ import { RecentlyDeleted } from '../library/RecentlyDeleted';
 import { orderedRows, PAGE_SIZE, rowFor, type LibraryRow } from '../library/rows';
 import type { LibraryPort } from '../library/store-port';
 import { ListDetail, SELECTED_HEADING_ID } from '../shell/ListDetail';
-import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
+import { hrefFor, hrefForFileJob, hrefForSelection, routeById } from '../shell/routes';
 import type { InstancePort } from '../instance/instance-port';
 import { ActivityDetailView, type ActivityDetailViewProps } from './ActivityDetailView';
 import { useInstanceKnown, whereRidesAreText, type InstanceKnown } from './where-rides-are';
@@ -378,7 +378,7 @@ export function ActivitiesView({
           <a className="oyl-button" href={hrefFor(routeById('ride'))}>
             Start a ride
           </a>{' '}
-          <a className="oyl-button oyl-button--secondary" href={hrefFor(routeById('transfer'))}>
+          <a className="oyl-button oyl-button--secondary" href={hrefForFileJob('import')}>
             Import or export files
           </a>
         </p>
@@ -458,7 +458,7 @@ export function ActivitiesView({
             <ButtonLink href={hrefFor(routeById('ride'))}>Start a ride</ButtonLink>{' '}
           </>
         )}
-        <ButtonLink variant="secondary" href={hrefFor(routeById('transfer'))}>
+        <ButtonLink variant="secondary" href={hrefForFileJob('import')}>
           Import or export files
         </ButtonLink>
       </p>

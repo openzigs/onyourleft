@@ -85,6 +85,7 @@ import { UnitsProvider } from '../units/context';
 import { START_WORD, toGoText } from './gantry-wording';
 import { endRideAnswer } from './end-ride-testing';
 import { sceneFrame } from './scene';
+import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
 
 // #2722: `sceneFrame` itself, watched — what `GameView` asks it for. Every
 // call still builds its frame: the spy passes through.
@@ -232,6 +233,10 @@ beforeEach(() => {
   created = [];
   sensorReads = 0;
   nowMs = 1_000_000;
+  // #3523: every case here is about the stylised ladder, and the realistic
+  // world is the default since then, so the device has chosen the stylised one,
+  // as Settings stores it. `realistic-choice.test.tsx` holds the default itself.
+  writeRealisticWorldChoice(localStorage, false);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
     pending.push(callback);
     return pending.length;
@@ -243,6 +248,7 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
+  localStorage.removeItem(REALISTIC_WORLD_STORAGE_KEY);
 });
 
 /** Click a control and let React settle, inside `act` so no update escapes it. */
@@ -688,6 +694,37 @@ describe('which rides get scenery cyclists — #2722', () => {
    */
   const asked = (): readonly (boolean | undefined)[] =>
     vi.mocked(sceneFrame).mock.calls.map(([input]) => input.sceneryCyclists);
+
+  it('asks on a free ride', async () => {
+    vi.mocked(sceneFrame).mockClear();
+    await startRiding({ pacer: false });
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([true]));
+  });
+
+  it('does not ask beside the pacer', async () => {
+    vi.mocked(sceneFrame).mockClear();
+    await startRiding({ pacer: true, intensity: '0.5' });
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([false]));
+  });
+
+  it('does not ask beside a ghost', async () => {
+    vi.mocked(sceneFrame).mockClear();
+    await startRiding({ pacer: false, ghost: true });
+    expect(asked().length).toBeGreaterThan(0);
+    expect(new Set(asked())).toEqual(new Set([false]));
+  });
+});
+
+describe('which rides get moving cars — #3283', () => {
+  /**
+   * `GameView`'s mode conditions on `SceneInput.movingCars`, read off what
+   * `sceneFrame` was asked, for #2722's reason: `scene.ts` has its own
+   * backstop, so the ask is the only place a dropped condition shows.
+   */
+  const asked = (): readonly (boolean | undefined)[] =>
+    vi.mocked(sceneFrame).mock.calls.map(([input]) => input.movingCars);
 
   it('asks on a free ride', async () => {
     vi.mocked(sceneFrame).mockClear();

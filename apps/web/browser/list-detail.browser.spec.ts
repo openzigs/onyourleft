@@ -58,6 +58,7 @@ import {
   routeById,
   type RouteDefinition,
 } from '../src/shell/routes';
+import { BUILT_IN_CATEGORIES, LENGTH_CHOICES } from '../src/workouts/built-in';
 
 import {
   applyInsets,
@@ -1332,7 +1333,9 @@ test.describe('#723 — two panes scroll on their own', () => {
  *   it.
  * - **The card's one link is a 44 × 44 target**, #316's three ways: the box,
  *   the declared `min-height`, and the box with that floor stripped, which
- *   must fall under 44 on one line — so the target is the floor's doing.
+ *   must fall under 44 on one line — so the target is the floor's doing. On
+ *   Workouts since #3665 the card itself is its link's target, measured with
+ *   and without the cover that makes it so, and its drawing is 4rem tall.
  */
 const SHAPE_ROUTES = LIST_DETAIL.filter(
   (route) => route.id === 'routes' || route.id === 'workouts',
@@ -1340,6 +1343,9 @@ const SHAPE_ROUTES = LIST_DETAIL.filter(
 
 /** The drawing's declared height, `theme.css` §`.oyl-shape-card` (3rem). */
 const SHAPE_ART_PIXELS = 48;
+
+/** A workout card's drawing since #3665, `theme.css` §`.oyl-workout-card` (4rem). */
+const WORKOUT_ART_PIXELS = 64;
 
 /**
  * What one card's drawing costs the page below it: its height, less the facts
@@ -1524,7 +1530,10 @@ test.describe('#941 — cards with their shape drawn on them', () => {
           expect(card.hidden).toBe('true');
           expect(card.text).toBe('');
           expect(card.width).toBeGreaterThan(0);
-          expect(card.height, `${route.id}: the drawing's height`).toBeCloseTo(SHAPE_ART_PIXELS, 0);
+          expect(card.height, `${route.id}: the drawing's height`).toBeCloseTo(
+            route.id === 'workouts' ? WORKOUT_ART_PIXELS : SHAPE_ART_PIXELS,
+            0,
+          );
           expect(card.fills.length).toBeGreaterThan(0);
           for (const fill of card.fills) {
             expect(allowed, `${route.id} in ${theme}: ${fill}`).toContain(fill);
@@ -1539,7 +1548,7 @@ test.describe('#941 — cards with their shape drawn on them', () => {
 
   test('the card’s link is a 44 × 44 target, measured three ways', async ({ page }) => {
     await open(page, PHONE);
-    for (const route of SHAPE_ROUTES) {
+    for (const route of SHAPE_ROUTES.filter(({ id }) => id === 'routes')) {
       await visit(page, route, hrefFor(route));
       const link = page.locator('.oyl-main .oyl-shape-card a[data-oyl-select]').first();
       const shipped = await link.boundingBox();
@@ -1560,6 +1569,52 @@ test.describe('#941 — cards with their shape drawn on them', () => {
       });
       expect(stripped, `${route.id}: the floor is what makes the target`).toBeLessThan(44);
     }
+  });
+
+  /*
+   * #3665: a workout's card is its link's target — the name's `::after` covers
+   * it (`theme.css` §`.oyl-workout-card`) — so the target is the card's box,
+   * and a press at each of its corners lands on the link. Measured with the
+   * cover stripped too, where the same presses must miss: the cover is what
+   * makes the target, not the name's own line.
+   */
+  test('a workout card is its link’s target, at least 44 × 44, measured with its cover and without', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const workouts = routeById('workouts');
+    const corners = async (): Promise<{ width: number; height: number; hits: number }> =>
+      page.evaluate(() => {
+        const card = document.querySelector<HTMLElement>('.oyl-main .oyl-workout-card');
+        const link = card?.querySelector('a[data-oyl-select]');
+        if (card === null || card === undefined || link === null || link === undefined) {
+          return { width: 0, height: 0, hits: -1 };
+        }
+        card.scrollIntoView({ block: 'center' });
+        const box = card.getBoundingClientRect();
+        const inset = 3;
+        const hits = [
+          [box.left + inset, box.top + inset],
+          [box.right - inset, box.top + inset],
+          [box.left + inset, box.bottom - inset],
+          [box.right - inset, box.bottom - inset],
+        ].filter(([x = 0, y = 0]) => {
+          const hit = document.elementFromPoint(x, y);
+          return hit !== null && link.contains(hit);
+        }).length;
+        return { width: box.width, height: box.height, hits };
+      });
+    for (const hash of [hrefFor(workouts), '#/workouts?list=built-in']) {
+      await visit(page, workouts, hash);
+      const shipped = await corners();
+      expect(shipped.width, `${hash}: the card's width`).toBeGreaterThanOrEqual(44);
+      expect(shipped.height, `${hash}: the card's height`).toBeGreaterThanOrEqual(44);
+      expect(shipped.hits, `${hash}: a corner of the card misses its link`).toBe(4);
+    }
+    await page.addStyleTag({
+      content: '.oyl-workout-card a[data-oyl-select]::after { content: none !important; }',
+    });
+    expect((await corners()).hits, 'the cover is not what makes the target').toBe(0);
   });
 });
 
@@ -1765,6 +1820,8 @@ test.describe('#1072 — a card carried into its detail', { tag: NIGHTLY }, () =
       expect(LIST_DETAIL.map((route) => route.id).sort()).toEqual([
         'activities',
         'routes',
+        'settings',
+        'transfer',
         'workouts',
       ]);
       for (const route of LIST_DETAIL) {
@@ -2252,6 +2309,9 @@ test.describe('#1442 — choosing a row does not move the list', () => {
  * heading must lie wholly inside the pane, at every offset. **Control:** the
  * pinned rule deleted through the CSSOM, after which the 34 px read must find
  * the heading cut by the pane's top edge — the owner's picture.
+ *
+ * Since #3649 the import is a closed disclosure and its heading is the
+ * disclosure's summary, *Import a workout file*: that row is what is read.
  */
 test.describe('#2125 — the import heading stays whole while the builder scrolls', () => {
   /** Scroll the detail pane to `offset` (or its end) and read the import heading against it. */
@@ -2261,11 +2321,11 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
   ): Promise<{ scrolled: number; travel: number; paneTop: number; headingTop: number }> {
     return page.evaluate((to) => {
       const pane = document.querySelector<HTMLElement>('[data-oyl-pane="detail"]');
-      const heading = [...(pane?.querySelectorAll('h2') ?? [])].find(
-        (candidate) => candidate.textContent?.trim() === 'Import a workout',
+      const heading = [...(pane?.querySelectorAll('details > summary') ?? [])].find(
+        (candidate) => candidate.textContent?.trim() === 'Import a workout file',
       );
       if (pane === null || heading === undefined) {
-        throw new Error('no detail pane, or no "Import a workout" heading in it');
+        throw new Error('no detail pane, or no "Import a workout file" summary in it');
       }
       const travel = pane.scrollHeight - pane.clientHeight;
       pane.scrollTop = to === 'end' ? travel : to === 'half' ? travel / 2 : to;
@@ -2329,4 +2389,615 @@ test.describe('#2125 — the import heading stays whole while the builder scroll
     expect(read.scrolled).toBeGreaterThan(0);
     expect(read.headingTop).toBeLessThan(read.paneTop - 0.5);
   });
+});
+
+/**
+ * Settings as a list of groups beside the chosen one — #3642.
+ *
+ * - **An address is a group.** `#/settings/selected/ride-screen` opened
+ *   directly, reloaded, and reached with the browser's Back shows the Ride
+ *   screen group each time, on one pane — the real shell page, not the
+ *   harness, so the reload and the history are the browser's own.
+ * - **The rows are thumb targets**: every row of the list at least 48 px tall,
+ *   measured, on the phone and the tablet.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size — the
+ *   root's `font-size` at 200 %, as a phone's largest text setting scales a
+ *   page — on the list and in every group (#3628 found a setup screen that
+ *   did).
+ * - **Each group's height is published** at 1280×800 (its pane's scroll
+ *   height), at 390×844 and at 390×844 with the text twice its size (the
+ *   page's), beside the one page's before-figures #3642 measured on `main`:
+ *   6,357 px, 12,614 px and 21,040 px.
+ */
+const SETTINGS_GROUPS_3642 = [
+  'you',
+  'look-and-sound',
+  'ride-screen',
+  'games-and-world',
+  'maps',
+  'ai-analysis',
+  'workout-goals',
+  'server-and-storage',
+] as const;
+
+/** The smallest row #3642 allows in Settings' list of groups. */
+const SETTINGS_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3642 — Settings’ groups', () => {
+  test('a group’s address opened directly, reloaded, and reached with Back shows that group', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height });
+    const heading = page.locator('main #oyl-selected-heading');
+    await page.goto('/shell.html#/settings/selected/ride-screen');
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.reload();
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+
+    await page.evaluate(() => {
+      window.location.hash = '#/settings/selected/maps';
+    });
+    await expect(heading).toHaveText('Maps');
+    await page.goBack();
+    expect(new URL(page.url()).hash).toBe('#/settings/selected/ride-screen');
+    await expect(heading).toHaveText('Ride screen');
+    await expect(page.locator('main .oyl-hud-layout')).toBeVisible();
+  });
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(SETTINGS_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('settings'), hrefFor(routeById('settings')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-settings-groups > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3642] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(SETTINGS_GROUPS_3642.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(SETTINGS_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('#3646: AI analysis keeps the rule above Goals and notes, which now follows the disclosure', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL);
+    const settings = routeById('settings');
+    await visit(page, settings, hrefForSelection(settings, 'ai-analysis'));
+    const rules = await page.evaluate(() =>
+      [...document.querySelectorAll('main .oyl-settings-card > section')].map((section) => ({
+        heading: section.querySelector('h3')?.textContent ?? '',
+        top: Number.parseFloat(getComputedStyle(section).borderTopWidth),
+        after: section.previousElementSibling?.hasAttribute('data-oyl-kept-visible') ?? false,
+      })),
+    );
+    const goals = rules.find((rule) => rule.heading.startsWith('Goals'));
+    expect(goals?.after, 'the disclosure stands directly above Goals and notes').toBe(true);
+    expect(goals?.top, 'Goals and notes keeps its rule').toBeGreaterThan(0);
+  });
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each group’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const settings = routeById('settings');
+      for (const hash of [
+        hrefFor(settings),
+        ...SETTINGS_GROUPS_3642.map((group) => hrefForSelection(settings, group)),
+      ]) {
+        await visit(page, settings, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(`${name} ${hash}: ${String(Math.round(height))} px`);
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+        // #3643, #3644: a group with an Advanced disclosure is read again with
+        // it open, and closed after, as a new device draws it.
+        const summary = page.locator('main details.oyl-advanced > summary');
+        if ((await summary.count()) === 1) {
+          await summary.click();
+          const opened = await page.evaluate(() => {
+            const detail = document.querySelector<HTMLElement>(
+              'main [data-oyl-pane="detail"]:not([hidden])',
+            );
+            return {
+              pane: detail?.scrollHeight ?? 0,
+              page: document.documentElement.scrollHeight,
+              wide: document.documentElement.scrollWidth,
+              width: document.documentElement.clientWidth,
+            };
+          });
+          const openHeight = read.two ? opened.pane : opened.page;
+          heights.push(`${name} ${hash}, Advanced open: ${String(Math.round(openHeight))} px`);
+          if (viewport === PHONE && opened.wide > opened.width + 0.5) {
+            sideways.push(
+              `${name} ${hash}, Advanced open: ${String(opened.wide)} px wide in ` +
+                String(opened.width),
+            );
+          }
+          await summary.click();
+        }
+      }
+    }
+    console.log(
+      '[#3642] Settings, before: 6,357 px at 1280×800, 12,614 px at 390×844, 21,040 px at ' +
+        `twice the text size. After, each group:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'settings-heights', description: heights.join('; ') });
+    expect(sideways, 'Settings scrolls sideways at 390 px').toEqual([]);
+  });
+});
+
+/**
+ * Files as a list of four jobs beside the chosen one — #3648, as Settings is
+ * a list of groups (#3642, above).
+ *
+ * - **Two panes on the tablet, one on the phone**, and Back from a job on the
+ *   phone is the list again — the real shell page, so the history is the
+ *   browser's own.
+ * - **An address is a job**: `#/transfer/selected/erase` opened directly and
+ *   reloaded shows the Erase job, whose box and button are on it and on no
+ *   other job.
+ * - **The rows are thumb targets**: every row at least 48 px tall, measured.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size, on
+ *   the list and in every job.
+ * - **Each job's height is published** at 1280×800 (its pane's scroll
+ *   height), 390×844 and 390×844 with the text twice its size (the page's),
+ *   beside the one page's before-figures #3648 measured on `main` at
+ *   `a31498e60` with an empty device: 2.1 tablet screens, 3.3 phone screens
+ *   and 5.7 at twice the text size.
+ */
+const FILE_JOBS_3648 = ['import', 'export', 'everything', 'erase'] as const;
+
+/** The smallest row #3648 allows in Files' list of jobs. */
+const FILES_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3648 — Files’ jobs', () => {
+  for (const [viewport, panes] of [
+    [TABLET_IN_THE_SHELL, '2'],
+    [PHONE, '1'],
+  ] as const) {
+    test(`${panes === '2' ? 'two panes' : 'one pane'} at ${viewport.name}`, async ({ page }) => {
+      await open(page, viewport);
+      const files = routeById('transfer');
+      await visit(page, files, hrefFor(files));
+      const read = await page.evaluate(() => ({
+        panes: document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes'),
+        rows: document.querySelectorAll('main .oyl-file-jobs > li').length,
+        heading: document.querySelector('main #oyl-selected-heading')?.textContent ?? null,
+        controls: [
+          ...document.querySelectorAll('main input, main select, main textarea, main button'),
+        ].filter((control) => control.closest('[hidden]') === null).length,
+      }));
+      expect(read.panes).toBe(panes);
+      expect(read.rows).toBe(FILE_JOBS_3648.length);
+      // On the tablet Import is beside the list; on the phone the list is the
+      // page, with no form control on it.
+      if (panes === '2') {
+        expect(read.heading).toBe('Import');
+      } else {
+        expect(read.heading).toBeNull();
+        expect(read.controls).toBe(0);
+      }
+    });
+  }
+
+  test('Back from a job on the phone is the list, and a job’s address survives a reload', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: PHONE.width, height: PHONE.height });
+    const heading = page.locator('main #oyl-selected-heading');
+    await page.goto('/shell.html#/transfer');
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(page.locator('main .oyl-file-jobs > li')).toHaveCount(FILE_JOBS_3648.length);
+    await page.locator('main a[data-oyl-select="erase"]').click();
+    await expect(heading).toHaveText('Erase this device');
+    expect(new URL(page.url()).hash).toBe('#/transfer/selected/erase');
+
+    await page.reload();
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await expect(heading).toHaveText('Erase this device');
+
+    await page.goBack();
+    expect(new URL(page.url()).hash).toBe('#/transfer');
+    await expect(page.locator('main .oyl-file-jobs > li')).toHaveCount(FILE_JOBS_3648.length);
+    await expect(heading).toHaveCount(0);
+    await expect(page.locator('main a[data-oyl-select="erase"]')).toBeVisible();
+  });
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(FILES_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('transfer'), hrefFor(routeById('transfer')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-file-jobs > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3648] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(FILE_JOBS_3648.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(FILES_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each job’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const files = routeById('transfer');
+      for (const hash of [
+        hrefFor(files),
+        ...FILE_JOBS_3648.map((job) => hrefForSelection(files, job)),
+      ]) {
+        await visit(page, files, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+            screen: window.innerHeight,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(
+          `${name} ${hash}: ${String(Math.round(height))} px, ` +
+            `${(height / read.screen).toFixed(1)} screens`,
+        );
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+      }
+    }
+    console.log(
+      '[#3648] Files, before (one page, an empty device): 2.1 screens at 1280×800, 3.3 at ' +
+        `390×844, 5.7 at twice the text size. After, each job:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'files-heights', description: heights.join('; ') });
+    expect(sideways, 'Files scrolls sideways at 390 px').toEqual([]);
+  });
+});
+
+/**
+ * #3665 — the Workouts lists' compact cards, measured.
+ *
+ * - **The first built-in clears the tablet's first screen**: at 1280×800 its
+ *   card starts above y = {@link FIRST_BUILT_IN_ABOVE} (it was at y = 700 with
+ *   the filters on three rows and the zone key over the list), with the three
+ *   filters on one row — for a rider with no threshold and for one with a
+ *   threshold, and since #3838 with the screen's threshold card in the header
+ *   for both ("Find your threshold" and "Test my threshold", Owner decision
+ *   D4), on the screen and on the title's row. It replaced #3683's and
+ *   #3721's links beside the list's caption. Since #3784 the first card is
+ *   held to y = 480 on the tests filter too: before it the filters' two rows
+ *   and *Clear filters* put it at y 576.
+ * - **#3784: with any ONE filter chosen** (each category, each length, the
+ *   heart-rate box) the filters stay on one row and the first card above
+ *   y = 480, for both riders, with *Clear filters* on the list heading's line.
+ * - **The 56 built-ins are under eight screens on a phone** (22 before):
+ *   the list's height, published with the page's.
+ * - **The profile is 4rem on its own `surface` well**, not the card's
+ *   `surfaceRaised`, which two band fills fall under 3:1 against, and the
+ *   "100%" label's foot is at the threshold rule's height.
+ * - **The card is the link's target**: a press on the facts line or on the
+ *   drawing lands on the name's link. The control strips the `::after` that
+ *   makes it so, and the same presses must then miss.
+ * - **Nothing scrolls sideways** at 320 px or at twice the text size, where
+ *   the profile keeps its 4rem.
+ */
+const FIRST_BUILT_IN_ABOVE = 480;
+const BUILT_INS = '#/workouts?list=built-in';
+
+/** Everything about the built-in list the cases below read, in one pass. */
+async function builtInList(page: Page) {
+  return page.evaluate(() => {
+    const cards = [...document.querySelectorAll<HTMLElement>('main [data-oyl-built-in]')];
+    const list = cards[0]?.parentElement ?? null;
+    const first = cards[0];
+    const art = first?.querySelector<HTMLElement>('.oyl-shape-card__art');
+    const svg = art?.querySelector('svg');
+    const rule = svg?.querySelector('.oyl-block-chart__rule');
+    const label = art?.querySelector('.oyl-shape-card__rule-label');
+    const filters = [...document.querySelectorAll('main .oyl-filters > p')].map(
+      (row) => row.getBoundingClientRect().bottom,
+    );
+    const thresholdCard = document.querySelector<HTMLElement>(
+      'main > .oyl-view-head [data-oyl-threshold-card]',
+    );
+    const cardBox = thresholdCard?.getBoundingClientRect();
+    const title = document.querySelector('main > .oyl-view-head > h1')?.getBoundingClientRect();
+    const caption = document.querySelector<HTMLElement>(
+      `main [id="${list?.getAttribute('aria-labelledby') ?? ''}"]`,
+    );
+    return {
+      cards: cards.length,
+      firstTop: first?.getBoundingClientRect().top ?? Number.NaN,
+      listHeight: list?.getBoundingClientRect().height ?? Number.NaN,
+      tallestCard: Math.max(...cards.map((card) => card.getBoundingClientRect().height)),
+      page: document.documentElement.scrollHeight,
+      overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      filterRows: new Set(filters.map((bottom) => Math.round(bottom))).size,
+      rootFont: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      artHeight: art?.getBoundingClientRect().height ?? Number.NaN,
+      well: svg === null || svg === undefined ? '' : getComputedStyle(svg).backgroundColor,
+      card: first === undefined ? '' : getComputedStyle(first).backgroundColor,
+      ruleY: rule?.getBoundingClientRect().top ?? Number.NaN,
+      svgTop: svg?.getBoundingClientRect().top ?? Number.NaN,
+      svgHeight: svg?.getBoundingClientRect().height ?? Number.NaN,
+      labelBottom: label?.getBoundingClientRect().bottom ?? Number.NaN,
+      labelText: label?.textContent ?? '',
+      captionText: caption?.parentElement?.textContent ?? '',
+      cardLink: thresholdCard?.querySelector('a')?.textContent ?? null,
+      cardTop: cardBox?.top ?? Number.NaN,
+      cardBottom: cardBox?.bottom ?? Number.NaN,
+      titleTop: title?.top ?? Number.NaN,
+      titleBottom: title?.bottom ?? Number.NaN,
+    };
+  });
+}
+
+/** Whether a press on the first card's facts line, and on its drawing, lands on its link. */
+async function pressesOnFirstCard(page: Page): Promise<{ facts: boolean; art: boolean }> {
+  return page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>('main [data-oyl-built-in]');
+    card?.scrollIntoView({ block: 'center' });
+    const link = card?.querySelector('a[data-oyl-select]');
+    const at = (element: Element | null | undefined): boolean => {
+      if (element === null || element === undefined || link === null || link === undefined) {
+        return false;
+      }
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.left + box.width * 0.75, box.top + box.height / 2);
+      return hit !== null && link.contains(hit);
+    };
+    return {
+      facts: at(card?.querySelector('.oyl-workout-card__facts')),
+      art: at(card?.querySelector('.oyl-shape-card__art')),
+    };
+  });
+}
+
+test.describe('#3665 — the Workouts lists’ compact cards', () => {
+  /**
+   * #3838: the threshold card is in the screen's header, on the title's row:
+   * its box inside the title's, so it costs the row nothing and the first
+   * built-in nothing. A card that wrapped under the title, or one taller than
+   * the title's line, would be outside it.
+   */
+  function cardOnTheTitlesRow(read: Awaited<ReturnType<typeof builtInList>>, link: string): void {
+    expect(read.cardLink, 'the threshold card').toBe(link);
+    expect(read.cardTop).toBeGreaterThanOrEqual(read.titleTop - 1);
+    expect(read.cardBottom).toBeLessThanOrEqual(read.titleBottom + 1);
+  }
+
+  const RIDERS = [
+    ['with no threshold', 'data=populated', 'Find your threshold'],
+    ['with a threshold', 'data=populated&threshold=230', 'Test my threshold'],
+  ] as const;
+
+  for (const [rider, query, link] of RIDERS) {
+    test(`the first built-in starts on the tablet’s first screen with the threshold card, the filters on one row, ${rider}`, async ({
+      page,
+    }) => {
+      await open(page, TABLET_IN_THE_SHELL, query);
+      await visit(page, routeById('workouts'), BUILT_INS);
+      const read = await builtInList(page);
+      console.log(
+        `[#3665] 1280×800, ${rider}: first built-in at y ${read.firstTop.toFixed(0)} ` +
+          `(700 before), filters on ${String(read.filterRows)} row(s); [#3838] the ` +
+          `threshold card at y ${read.cardTop.toFixed(0)}–${read.cardBottom.toFixed(0)}, the ` +
+          `title at y ${read.titleTop.toFixed(0)}–${read.titleBottom.toFixed(0)}`,
+      );
+      expect(read.cards).toBeGreaterThan(50);
+      expect(read.filterRows, 'the filters are not on one row').toBe(1);
+      cardOnTheTitlesRow(read, link);
+      expect(read.firstTop).toBeLessThan(FIRST_BUILT_IN_ABOVE);
+    });
+  }
+
+  /*
+   * #3838: the whole threshold card is its link's target, as a workout card
+   * is: a press on its threshold, beside the link, lands on the link. The
+   * control strips the link's `::after` cover, and the same press must miss.
+   */
+  test('#3838: a press anywhere on the threshold card opens it; without the link’s cover it would not', async ({
+    page,
+  }) => {
+    await open(page, TABLET_IN_THE_SHELL, 'data=populated&threshold=230');
+    await visit(page, routeById('workouts'), BUILT_INS);
+    const pressOnFact = () =>
+      page.evaluate(() => {
+        const fact = document.querySelector('main [data-oyl-threshold-fact]');
+        const link = document.querySelector('main [data-oyl-threshold-card] a');
+        if (fact === null || link === null) return false;
+        const box = fact.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit !== null && link.contains(hit);
+      });
+    expect(await pressOnFact()).toBe(true);
+    await page.addStyleTag({
+      content: '.oyl-threshold-card > a::after { content: none !important; }',
+    });
+    expect(await pressOnFact()).toBe(false);
+  });
+
+  /*
+   * #3784: with any ONE filter chosen the first card still starts above
+   * y = 480 at 1280×800, for both riders. Before it, choosing *Threshold
+   * tests* widened the category select past the 360 px pane's row, wrapping
+   * the heart-rate box to a second row, and *Clear filters* took a line of its
+   * own under the caption: the first card was at y 576. Every category, every
+   * length and the heart-rate box, each alone, on one page by its address.
+   */
+  const SINGLE_FILTERS: readonly string[] = [
+    ...BUILT_IN_CATEGORIES.map((category) => `category=${category}`),
+    ...LENGTH_CHOICES.map((length) => `length=${String(length)}`),
+    'heart-rate=yes',
+  ];
+
+  for (const [rider, query, link] of RIDERS) {
+    test(`#3784: with any one filter chosen the first built-in stays on the tablet’s first screen, ${rider}`, async ({
+      page,
+    }) => {
+      await open(page, TABLET_IN_THE_SHELL, query);
+      const seen: string[] = [];
+      const below: string[] = [];
+      for (const filter of SINGLE_FILTERS) {
+        await visit(page, routeById('workouts'), `${BUILT_INS}&${filter}`);
+        const read = await builtInList(page);
+        const clear = page.locator('main a', { hasText: 'Clear filters' });
+        const clearTop = (await clear.boundingBox())?.y ?? Number.NaN;
+        const line =
+          `${filter}: first built-in at y ${read.firstTop.toFixed(0)}, filters on ` +
+          `${String(read.filterRows)} row(s), Clear filters at y ${clearTop.toFixed(0)}`;
+        seen.push(line);
+        // Every one alone leaves a card to measure, and *Clear filters* is on
+        // the screen above it, or the bound held over nothing.
+        expect(read.cards, `${filter}: no card`).toBeGreaterThan(0);
+        expect(await clear.count(), `${filter}: no Clear filters`).toBe(1);
+        // #3838: and the threshold card stays in the header with every one.
+        if (
+          !(read.firstTop < FIRST_BUILT_IN_ABOVE) ||
+          read.filterRows !== 1 ||
+          !(clearTop < read.firstTop) ||
+          read.cardLink !== link
+        ) {
+          below.push(line);
+        }
+      }
+      console.log(`[#3784] 1280×800, ${rider}:\n  ${seen.join('\n  ')}`);
+      expect(below).toEqual([]);
+    });
+  }
+
+  test('the built-ins are under eight screens on a phone, published', async ({ page }) => {
+    await open(page, PHONE);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    const read = await builtInList(page);
+    const screens = read.listHeight / PHONE.height;
+    console.log(
+      `[#3665] 390×844: ${String(read.cards)} built-ins, list ${read.listHeight.toFixed(0)} px ` +
+        `(${screens.toFixed(2)} screens; 18,660 px and 22 before), tallest card ` +
+        `${read.tallestCard.toFixed(1)} px, page ${String(read.page)} px, first card at y ` +
+        `${read.firstTop.toFixed(0)}`,
+    );
+    test.info().annotations.push({
+      type: 'built-in-list-height',
+      description: `${read.listHeight.toFixed(0)} px at 390×844, ${screens.toFixed(2)} screens`,
+    });
+    expect(read.listHeight).toBeLessThan(8 * PHONE.height);
+  });
+
+  for (const theme of THEMES) {
+    test(`the profile is 4rem on its own surface well, its rule labelled, in the ${theme} palette`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ colorScheme: theme });
+      await open(page, PHONE);
+      await visit(page, routeById('workouts'), BUILT_INS);
+      const colours = paletteColours(theme);
+      const read = await builtInList(page);
+      expect(read.artHeight).toBeCloseTo(4 * read.rootFont, 0);
+      expect(read.well).toBe(rgbOf(colours.surface));
+      expect(read.card).toBe(rgbOf(colours.surfaceRaised));
+      expect(read.well).not.toBe(read.card);
+      expect(read.labelText).toBe('100%');
+      // The rule is a third of the drawing down from its top (100 % of 150 %),
+      // and the label's foot sits on it.
+      expect(Math.abs(read.ruleY - read.svgTop - read.svgHeight / 3)).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(read.labelBottom - read.ruleY)).toBeLessThanOrEqual(2);
+    });
+  }
+
+  test('a press anywhere on the card opens it; without the link’s cover it would not', async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    await visit(page, routeById('workouts'), BUILT_INS);
+    expect(await pressesOnFirstCard(page)).toEqual({ facts: true, art: true });
+    await page.addStyleTag({
+      content: '.oyl-workout-card a[data-oyl-select]::after { content: none !important; }',
+    });
+    expect(await pressesOnFirstCard(page)).toEqual({ facts: false, art: false });
+  });
+
+  for (const [name, viewport, large] of [
+    ['at 320 px', REFLOW, false],
+    ['at twice the text size on a phone', PHONE, true],
+  ] as const) {
+    test(`nothing scrolls sideways ${name}`, async ({ page }) => {
+      await open(page, viewport);
+      if (large) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      for (const hash of [BUILT_INS, hrefFor(routeById('workouts'))]) {
+        await visit(page, routeById('workouts'), hash);
+        const read = await builtInList(page);
+        expect(read.overflow, `${hash} scrolls sideways ${name}`).toBeLessThanOrEqual(0);
+        if (hash === BUILT_INS) {
+          expect(read.artHeight).toBeCloseTo(4 * read.rootFont, 0);
+        }
+      }
+    });
+  }
 });

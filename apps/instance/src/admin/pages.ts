@@ -596,6 +596,7 @@ export const ACTION_LABEL: Readonly<Record<OperatorAction, string>> = {
   invite_minted: 'Rider invite made',
   setup_done: 'Setup finished',
   analysis_model_pull: 'Model download asked for',
+  rider_tokens_revoked: 'Rider sessions and invites revoked on the host',
 };
 
 /** The app's words for each source (`OperateView.tsx` §`SOURCE_TEXT`). */

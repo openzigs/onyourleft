@@ -246,7 +246,18 @@ describe('GET /instance — #777', () => {
     const instance = await start({ config: { name: 'Lanes by the old quarry' } });
     const response = await fetch(`${instance.url}/instance`);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ name: 'Lanes by the old quarry', termsVersion: null });
+    expect(await response.json()).toEqual({
+      name: 'Lanes by the old quarry',
+      termsVersion: null,
+      usernames: 'off',
+    });
+  });
+
+  it('answers whether the instance takes usernames, so the app asks for one before it signs up (#3509)', async () => {
+    const instance = await start({ config: { usernames: 'required' } });
+    expect(await (await fetch(`${instance.url}/instance`)).json()).toMatchObject({
+      usernames: 'required',
+    });
   });
 
   it('answers null, never an invented name, when none is configured', async () => {
@@ -254,6 +265,7 @@ describe('GET /instance — #777', () => {
     expect(await (await fetch(`${instance.url}/instance`)).json()).toEqual({
       name: null,
       termsVersion: null,
+      usernames: 'off',
     });
   });
 });

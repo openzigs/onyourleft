@@ -2,7 +2,7 @@
 
 Part of the agent instructions. The root [`CLAUDE.md`](../../CLAUDE.md) is the index; this file
 carries the `apps/instance` part of the §2 layout tree, moved out of it verbatim on 2026-10-05 so that it is read when it is needed
-rather than loaded into every session. **Read it when you work in `apps/instance` — the server, its store, identity, sync, the history index, the room core and its adapters, or a rider's rooms.**
+rather than loaded into every session. **Read it when you work in `apps/instance` — the server, its store, identity, sync, the history index, the room core and its adapters, or a rider's rooms — and, from anywhere in the repository, when a change touches the hosted deployment: its [Hosted deploy rules](#hosted-deploy-rules-3727-epic-3504) bind every agent, and [their scope](#which-changes-these-rules-cover) is stated once, there.**
 
 It has the same authority as the root file. Where the text below says "this file" or
 "CLAUDE.md", it means the root index and the files under `docs/agents/` together; a bare
@@ -501,3 +501,137 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         and disconnect wait for #877
 
 ```
+
+---
+
+## Hosted deploy rules (#3727, epic #3504)
+
+The project runs one public instance of `apps/instance` for riders who do not run their own (ADR 0105,
+ADR 0106). The deploy that builds it lives in the repository **as host-neutral templates**; the real
+deployment lives on the box and in the owner's password manager. The owner ruled on 2026-12-04 that
+these rules bind **every agent and every pull request**, because an issue comment never reaches a
+dispatched agent. The short form is in [`apps/instance/CLAUDE.md`](../../apps/instance/CLAUDE.md); this
+is the full text, and `.claude/delivery.md` and the pull request template carry the checklist.
+
+### Which changes these rules cover
+
+This is the one statement of the scope. `apps/instance/CLAUDE.md`, `.claude/delivery.md` and the pull
+request template point here rather than restating it. A change is a **hosted deploy change**, and needs
+the checklist and the review gate (section 8), when it touches any of:
+
+- `apps/instance/deploy/vps/`;
+- everything under `docs/self-hosting/` **except** `docs/self-hosting/home-machine.md`, which is the
+  riders' own home guide (maintainer decision 2026-12-04);
+- any workflow under `.github/workflows/` that would touch the hosted deployment;
+- the mailer adapter: any implementation of `RecoveryMailer` (declared in
+  `apps/instance/src/auth/identity.ts`) and its configuration;
+- **the server's own code where section 4 applies**: a change under `apps/instance/src/` that touches
+  logging, request handling (what the instance logs, stores or sends about a request), error reporting
+  or telemetry, or that adds a dependency;
+- **the gates and the rule texts themselves**: `REL003` and `REL004` in `scripts/check-repo-rules.sh`,
+  `scripts/hosted-secret-paths.txt`, `scripts/deploy-values.sh`, `scripts/check-pr-text.sh` and their
+  suites, the hosted-secret sections of `.gitignore`, this section, the "Hosted deploy rules" of
+  `apps/instance/CLAUDE.md`, and the hosted checklist in `.claude/delivery.md` and the pull request
+  template. A change that weakens one of them needs the review most.
+
+Sections 2 to 5, 7 and 9 bind **every** change, in scope or not; the scope decides only who carries the
+checklist and the review gate.
+
+### 1. Templates only, no value from the real deployment
+
+A deploy file is a template with placeholders (`example.invalid`, `<your-domain>`, `${VAR}`). A reader
+must not be able to tell from the repository where the hosted instance runs or who runs it.
+
+### 2. What never goes in the repository, an issue, a PR, a commit message or a comment
+
+- addresses: IP addresses, hostnames and domain names of the real deployment;
+- tailnet names and node names;
+- account IDs and key IDs of any provider (cloud, DNS, mail, storage, payment, monitoring);
+- ping and heartbeat URLs;
+- ntfy topics;
+- contact points: the operator's email address, phone number or chat handle;
+- bucket names;
+- the ACME account URI;
+- raw output of a check or a drill (it carries the values above);
+- the setup log;
+- drill athlete keys (a drill uses a key it generated and discards).
+
+Use a placeholder, or say "the box". If a number or name is needed to explain a defect, say what kind of
+value it is, not the value.
+
+### 3. Where secrets live
+
+- Secrets live **only** in `OYL_INSTANCE_SECRETS_DIR` on the box and in the owner's password manager.
+  **Two exceptions**, each a folder beside the deploy files rather than under that one, because a
+  container that mounted a subfolder of the instance's secrets folder could reach the instance's:
+  - **`secrets-restic/`** (#3731, accepted by the owner on 2026-12-06): restic's credentials, uid 1000
+    and 0700, files 0600, mounted on restic alone. The monthly restore drill also needs a read-only key
+    for the bucket in a clone on the owner's computer, for the drill only.
+  - **`secrets-alloy/`** (#3732, accepted by the owner on 2026-12-06): Alloy's remote-write token and
+    its own copy of the instance's metrics token, uid 473 and files 0400, mounted on Alloy alone.
+  `check.sh --inside` holds the owner, modes and mounts of both. Any further exception is written here,
+  with its issue, and needs the owner's acceptance too.
+- `.env` holds **no secret**. `.env.example` holds placeholders (root `CLAUDE.md` §7 on ignore rules).
+- MCP credentials go in **user-scope** configuration, never in a committed `.mcp.json`.
+
+### 4. What the server does not collect
+
+- **No IP address is written to any log**, by the instance, the proxy or any helper (the privacy policy
+  says so, and a log line that breaks it is a defect, not a convenience). "Log" includes the proxy's
+  access **and error** logs, application error messages, metrics labels, traces, database rows and
+  rate-limit state that outlive the request, and backups of any of those.
+- **No request-capturing error tracker** (one that stores request bodies, headers or addresses).
+- **No fail2ban, no CrowdSec**: both work by reading addresses out of logs, which the no-IP-in-logs rule
+  above forbids. Abuse controls are the instance's own, in code (#3514).
+
+### 5. Workflows
+
+- **No workflow gains a deploy credential of any kind**, a deploy step or a hostname: no secret, no
+  repository or environment variable naming the deployment, no OIDC trust to a cloud, registry or DNS
+  account, no deploy key, no self-hosted runner on the box, no webhook the box listens to, and no image
+  or artefact a workflow builds that the box then pulls. A workflow builds and tests; the box builds
+  from the tag it has verified. A workflow change that names or reaches the hosted deployment is
+  refused, not reviewed.
+- Deploys build **only owner-signed tags**. The box verifies the tag's signature (`git verify-tag`,
+  against the committed fingerprint) before it builds, and **no flag, variable or fallback skips that
+  check**. **An agent never creates, signs, moves or deletes a release tag.**
+- Root `CLAUDE.md` §8 still applies: standard runner labels, SHA-pinned actions, no `pull_request_target`.
+
+### 6. Evidence in a pull request
+
+Evidence is **PASS/FAIL lines and timings only**. Fixtures are synthetic. Do not paste raw command
+output from the real box, a drill, a restore or a TLS check; write what it proved.
+
+### 7. A leaked value
+
+A leaked value in an issue or PR comment is **deleted, not edited** (an edit keeps the old text in the
+history), and **the secret is rotated** whether or not anyone is thought to have seen it. Tell the owner;
+do not decide a leak was harmless. **Never repeat the value when reporting it**: name the place and the
+kind of value ("the PR body, line 12: an ntfy topic"), or the report publishes it a second time.
+
+Once `scripts/check-pr-text.sh` is on `main` (#3737), run it over a PR's title, body, comments and
+commit messages, and over your own review or comment **before** you post it.
+
+### 8. The security review gate
+
+A hosted deploy change ([scope](#which-changes-these-rules-cover)) also needs a
+**Fable 5.2 security review before merge** (owner ruling 2026-12-04). It is an owner-arranged gate: list
+it under "Waiting on the owner" and never claim it. **The review must cover the head that merges**: a
+push after it, even one that fixes its findings, needs the review again. The session that merges checks
+that a Fable review exists for the head SHA, recommending merge.
+
+### 9. No agent on the box after the first invite
+
+Owner ruling 2026-12-04 (#3507). **Setup only; after that, the owner acts by hand.**
+
+- During setup an agent may run commands on the box, only by the routes the owner set up (pinned
+  official MCP servers, SSH over the tailnet), with least privilege, and **only while the box holds no
+  rider data**. Agents never change account settings, billing, 2FA or recovery options.
+- **Once the first invite is sent, no agent session runs on the box** or connects to it by any route:
+  SSH, the tailnet, a remote tool, an MCP server, a runner. Every change then arrives as a pull request,
+  and the owner deploys it from a signed tag.
+- Every MCP connection and API token an agent used for setup is **revoked when the first invite is
+  sent**. That is an owner step: list it under "Waiting on the owner". Afterwards an agent may be given
+  only a read-only connection to read alerts.
+- An agent that cannot tell whether the first invite has been sent **treats it as sent** and asks the
+  owner.

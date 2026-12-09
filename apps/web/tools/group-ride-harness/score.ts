@@ -27,12 +27,32 @@
  *    still inside the band;
  * 3. how often `past-front` is said or marked, a minute;
  * 4. the least and the most the group's speed is while it rotates.
+ *
+ * And the six of the owner's ride of 2026-11-29 (#3502):
+ *
+ * - **role flips a minute**: a role held for less than {@link FLICKER_SECONDS}
+ *   between two spells of the same other role (last wheel, *ahead*, last
+ *   wheel), which is what the owner saw dozens of times;
+ * - **time `off-the-front`**, and how many spells of it;
+ * - **turns out of order**: a bot new to the front who was not on the old
+ *   front's wheel at the window before, so a rider passed over for the front
+ *   is a turn out of order. Not the line's order as it set off, and never the
+ *   rider (#3498, the owner's ruling of 2026-11-29): the rider's seat follows
+ *   the road, so a rider who rides up the line has the front when they ride
+ *   past it, out of the order the line set off in, and nobody is passed over;
+ * - **the place agreeing**: the share of windows where *In line* reads the
+ *   place the rider is drawn in;
+ * - **the longest change after a press**, until the line is steady again;
+ * - **passes through**: a bot from behind the rider to ahead of them while
+ *   the rider holds their place (`ride.ts` §`holdsTheirPlace`).
+ *
+ * And #3499's: **the front's drag**, the most the line's bots ride over the
+ * group's speed through one of the rider's turns on the front, on the mean.
  */
 
 import {
   CUE_CORRECTION_KINDS,
   NO_DROP_GAPPED_METRES,
-  NO_DROP_PACE_MEMORY_SECONDS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   type CueCorrectionKind,
   type RiderRole,
@@ -41,16 +61,26 @@ import { DRAFT_REACH_METRES } from '@onyourleft/physics';
 
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
-import type { RideRecord, WindowSample } from './ride';
+import type { RideRecord, RoleChange, WindowSample } from './ride';
 
 /** The band every gap of a cohesive line is inside, metres: the rider's wheel band, **5 m**. */
 export const COHESION_BAND_METRES = ROTATION_RIDER_WHEEL_BAND_METRES;
 
-/** How long after a rejoin a slip is watched, seconds: the gap's long mean, **120 s**. */
-export const REJOIN_WATCH_SECONDS = NO_DROP_PACE_MEMORY_SECONDS;
+/**
+ * How long after a rejoin a slip is watched, seconds: **120 s**. Until #3593
+ * the time constant of the gap's long mean in `no-drop.ts`, which that issue
+ * removed with the remembered pace it fed; the watch is kept as it was.
+ */
+export const REJOIN_WATCH_SECONDS = 120;
 
 /** A group under this speed is at a crawl, m/s: the owner's note (2), **2.5 m/s**. */
 export const CRAWL_MPS = 2.5;
+
+/**
+ * A role held for less than this between two spells of one other role is a
+ * flip, seconds: **5**, the owner's "within 1–5 s" (#3498).
+ */
+export const FLICKER_SECONDS = 5;
 
 /** Decimal places a score keeps. */
 export const SCORE_DECIMALS = 3;
@@ -93,6 +123,36 @@ export interface RideScore {
   /** The least and most the group's speed was while it rotated (not forming, waiting or regrouping), km/h. */
   readonly groupSpeedLeastKmh: number;
   readonly groupSpeedMostKmh: number;
+  /** Role flips a minute (#3502). @see FLICKER_SECONDS */
+  readonly roleFlipsPerMinute: number;
+  /** Windows the rider was `off-the-front`, seconds. */
+  readonly offFrontSeconds: number;
+  /** How many spells of `off-the-front` the rider had. */
+  readonly offFrontSpells: number;
+  /** Changes of the front to a bot that was not on the old front's wheel at the window before. */
+  readonly turnsOutOfOrder: number;
+  /** The share of windows where *In line* reads the place the rider is drawn in. */
+  readonly placeAgreement: number;
+  /** The longest a change took after a press, seconds; 0 with no press. */
+  readonly longestChangeSeconds: number;
+  /** Bots through the rider while they held their place. */
+  readonly passesThrough: number;
+  /**
+   * The most the line's bots rode over the group's speed through one of the
+   * rider's turns on the front, on the mean, km/h; 0 with no turn there
+   * (#3499): how far a rider on the front drags the plan. @see frontDragOf
+   */
+  readonly frontDragKmh: number;
+  /**
+   * The longest the strip showed the rider's pull while a bot of the line
+   * was drawn ahead of them, seconds (#3622). @see WindowSample.pullBehind
+   */
+  readonly pullBehindMostSeconds: number;
+  /**
+   * The longest the rider was drawn on a wheel with none of its shelter,
+   * seconds (#3622). @see WindowSample.exposedOnWheel
+   */
+  readonly exposedOnWheelMostSeconds: number;
 }
 
 const rounded = (value: number): number => {
@@ -131,6 +191,43 @@ export function rejoinsOf(windows: readonly WindowSample[]): readonly number[] {
   return at;
 }
 
+/** How many flips `roles` has: a role held under {@link FLICKER_SECONDS} between spells of one other. */
+export function flipsOf(roles: readonly RoleChange[]): number {
+  let flips = 0;
+  for (let index = 1; index + 1 < roles.length; index += 1) {
+    const before = roles[index - 1] as RoleChange;
+    const held = roles[index] as RoleChange;
+    const after = roles[index + 1] as RoleChange;
+    if (after.role === before.role && after.seconds - held.seconds < FLICKER_SECONDS) flips += 1;
+  }
+  return flips;
+}
+
+/**
+ * The most the line rode over the group's speed through one of the rider's
+ * turns on the front, km/h: for each run of windows `on-front`, the line's
+ * mean speed less the group's mean speed; 0 with no turn there (#3499).
+ */
+export function frontDragOf(windows: readonly WindowSample[]): number {
+  let most = 0;
+  let line = 0;
+  let group = 0;
+  let count = 0;
+  for (const each of [...windows, undefined]) {
+    if (each?.role === 'on-front') {
+      line += each.lineSpeedMps;
+      group += each.groupSpeedMps;
+      count += 1;
+    } else if (count > 0) {
+      most = Math.max(most, ((line - group) / count) * 3.6);
+      line = 0;
+      group = 0;
+      count = 0;
+    }
+  }
+  return most;
+}
+
 /** `record` scored. */
 export function scoreRide(record: RideRecord): RideScore {
   const { windows } = record;
@@ -142,12 +239,16 @@ export function scoreRide(record: RideRecord): RideScore {
 
   let rotations = 0;
   let riderPulls = 0;
+  // A turn out of order is a bot new to the front that was not on the old front's wheel at the
+  // window before. The rider's own riding up the line is never one (#3498).
+  let turnsOutOfOrder = 0;
   for (let index = 1; index < windows.length; index += 1) {
     const before = windows[index - 1] as WindowSample;
     const now = windows[index] as WindowSample;
     if (now.front !== before.front) {
       rotations += 1;
       if (now.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
+      if (now.front !== before.second && now.front !== GROUP_RIDE_RIDER_ID) turnsOutOfOrder += 1;
     }
   }
   if (windows[0]?.front === GROUP_RIDE_RIDER_ID) riderPulls += 1;
@@ -206,5 +307,17 @@ export function scoreRide(record: RideRecord): RideScore {
     pastFrontPerMinute: rounded(perMinute(corrections['past-front'])),
     groupSpeedLeastKmh: speeds.length === 0 ? 0 : rounded(Math.min(...speeds)),
     groupSpeedMostKmh: speeds.length === 0 ? 0 : rounded(Math.max(...speeds)),
+    roleFlipsPerMinute: rounded(perMinute(flipsOf(record.roles))),
+    offFrontSeconds: windows.filter((each) => each.role === 'off-the-front').length,
+    offFrontSpells: record.roles.filter((each) => each.role === 'off-the-front').length,
+    turnsOutOfOrder,
+    placeAgreement: rounded(
+      windows.filter((each) => each.shownPlace === each.drawnPlace).length / count,
+    ),
+    longestChangeSeconds: rounded(Math.max(0, ...record.changeSeconds)),
+    passesThrough: record.passesThrough,
+    frontDragKmh: rounded(frontDragOf(windows)),
+    pullBehindMostSeconds: longestRun(windows, (each) => each.pullBehind),
+    exposedOnWheelMostSeconds: longestRun(windows, (each) => each.exposedOnWheel),
   };
 }

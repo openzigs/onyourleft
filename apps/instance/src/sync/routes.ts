@@ -18,6 +18,13 @@
  * session (#898, `admitsSuspended`). Deleting the account needs a step-up
  * beyond the session token (#898, `identity.ts` §`stepUp`).
  *
+ * Every `POST` here is `held` `whileUnconfirmed` (#3910, ADR 0105 D-7): on the
+ * hosted sign-up it is `account_unconfirmed` until the rider's address is
+ * confirmed and their consent given — except a request that only narrows
+ * (`narrows`: a ride made private, a race consent or offer withdrawn). The
+ * reads, the export and every `DELETE` are `open`, so a held rider can still
+ * see, take out, pull back and delete.
+ *
  * ⚠️ **Every response here carries `cache-control: no-store`**, and not
  * because a route remembered to: the handler sets it on EVERY response
  * (`handler.ts` §`ALWAYS`). A private activity served with a publicly
@@ -146,6 +153,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/account',
     sealed: 'only',
     operationId: 'eraseAccount',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     // A rider awaiting approval (#775), or suspended (#898), may still take
     // their data out and erase it (#35).
@@ -252,12 +260,15 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/records/{content}/race-consent',
     sealed: 'only',
     operationId: 'setRaceConsent',
+    whileUnconfirmed: 'held',
+    // Withdrawing a consent keeps nothing new (#3910’s owner ruling).
+    narrows: (body) => body.mayBeRaced === false,
     reaches: 'own',
     summary:
       'Say whether another rider may race a ghost of one of your rides, by the SHA-256 of its file. Off unless you set it, and revocable: a ride set back to false is not served as raceable on the next read. Not part of the signed record, and never inferred from how a ride is shared.',
     ...SESSION,
     request: object({ mayBeRaced: { type: 'boolean' } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
     response: {
       contentType: 'application/json',
       schema: object({ mayBeRaced: { type: 'boolean' } }),
@@ -276,12 +287,15 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/records/{content}/visibility',
     sealed: 'only',
     operationId: 'setActivityVisibility',
+    whileUnconfirmed: 'held',
+    // Making a ride private keeps nothing new (#3910’s owner ruling).
+    narrows: (body) => body.visibility === 'private',
     reaches: 'own',
     summary:
       'Say who may see one of your rides on this instance, by the SHA-256 of its file — its visibility on your device (ADR 0004): private, followers or public. Private unless you set it. Only a public ride’s efforts are ranked on a shared leaderboard (#68); followers is inert until there is a follow. Answers what it is now and what it was before, so a device can put it back. Not part of the signed record, and never the race consent.',
     ...SESSION,
     request: object({ visibility: { type: 'string', enum: ['private', 'followers', 'public'] } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
     response: {
       contentType: 'application/json',
       schema: object({
@@ -303,12 +317,15 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/records/{content}/race-route',
     sealed: 'only',
     operationId: 'setRaceRoute',
+    whileUnconfirmed: 'held',
+    // Withdrawing an offer keeps nothing new (#3910’s owner ruling).
+    narrows: (body) => body.routeSha256 === null,
     reaches: 'own',
     summary:
       'Offer one of your consented rides to be raced on a route, by the SHA-256 of the route’s canonical GPX, or withdraw the offer with null (#331). Your device sends it only when none of your privacy zones touches the route; a revoked consent withdraws it here.',
     ...SESSION,
     request: object({ routeSha256: { type: ['string', 'null'] } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
     response: {
       contentType: 'application/json',
       schema: object({ routeSha256: { type: ['string', 'null'] } }),
@@ -358,12 +375,13 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/items/{kind}/{key}',
     sealed: 'only',
     operationId: 'putSyncItem',
+    whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
       'Store a write-up, a side-camera report (its pose summary inside), a goal, a note or a reference document, exactly as the device sends it. The device’s copy is canonical: a later put replaces it.',
     ...SESSION,
     request: object({ body: string }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
     response: {
       contentType: 'application/json',
       schema: object({ digest: string, receivedAt: integer, unchanged: { type: 'boolean' } }),
@@ -405,6 +423,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/items/{kind}/{key}',
     sealed: 'only',
     operationId: 'deleteSyncItem',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     summary:
       'Delete one of your items — or, as `activity`, a ride by its content hash, its file with it unless another rider sent the same bytes. A tombstone stays in the manifest so your other devices learn of it.',
@@ -425,6 +444,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     path: '/v1/sync/records',
     sealed: 'only',
     operationId: 'ingestRecord',
+    whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
       'Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and stored only if every check passes. The same file sent again answers the first record.',
@@ -432,6 +452,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     request: object({ record: recordSchema, file: string }),
     errors: [
       'unauthenticated',
+      'account_unconfirmed',
       'validation_failed',
       'file_type_unsupported',
       'file_undecodable',

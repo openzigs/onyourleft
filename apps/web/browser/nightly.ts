@@ -150,6 +150,17 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       '`mapped-building-belt.test.ts` §"#1626" and `winter-lights-wiring.test.tsx`.',
   },
   {
+    spec: 'realistic-field-life.browser.spec.ts',
+    describe: 'the realistic page’s field life, through the view — #3286',
+    seconds: 'one more load of the owner’s page, at 320 × 180',
+    why:
+      'the owner’s page’s `town=pasture` on an October day: that the view hands the frame’s ' +
+      'cows, sheep and bales, and the season it was told, to its field-life belt, read off the ' +
+      'belt’s own counts. An instrument of a page that ships in no build; the belt, the ' +
+      'shapes and the bales’ season are held in the required suite by `field-life.test.ts` ' +
+      'and `field-life-belt.test.ts`.',
+  },
+  {
     spec: 'realistic-town.browser.spec.ts',
     describe: 'the realistic page’s village road — #1559',
     seconds: 'one more load of the owner’s page, about 18 s on a Mac',
@@ -201,7 +212,7 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
     why:
       'the lap race’s own village ceiling (#1971, ADR 0060 D-10.2): the decorated village ' +
       'hold with a race’s worst case drawn inside `LAP_RACE_VILLAGE_DRAW_CALLS`, and the same ' +
-      'frame with no race at the frozen 50. Cost, in a world a rider chooses, read off a page ' +
+      'frame with no race at the frozen 46. Cost, in a world a rider chooses, read off a page ' +
       'that ships in no build. Still required: that a frame carrying no race is never held to ' +
       'it (`realistic-budget-lap-race.test.ts`), that the realistic world draws a race’s bots ' +
       'by #783’s split (`three-renderer.test.ts`), and the belt’s three calls whatever the ' +
@@ -253,6 +264,17 @@ export const NIGHTLY_CHECKS: readonly NightlyCheck[] = [
       '`seasonal-nature.test.ts`, `world.test.ts` §"#1623", ' +
       '`mapped-building-belt.test.ts` §"#1623", and the view’s own staging of it by ' +
       '`realistic-textures.test.ts` §"#1623".',
+  },
+  {
+    spec: 'realistic.browser.spec.ts',
+    describe: 'the realistic page’s moving cars — #3283',
+    seconds: 'one more load of the owner’s page',
+    why:
+      'the owner’s page’s `-pacer` lever, for #3283’s by-eye capture: that the free ride’s ' +
+      'oncoming cars are drawn in the parked cars’ belt on a real context, their corners ' +
+      'rewritten in place. An instrument of a page that ships in no build; where the cars go ' +
+      'is held in the required suite by `moving-cars.test.ts` and `moving-cars-scene.test.ts`, ' +
+      'the belt by `parked-car-belt.test.ts`, and the lever by `realistic/town.test.ts`.',
   },
   {
     spec: 'reflow.browser.spec.ts',

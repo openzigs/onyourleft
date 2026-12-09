@@ -42,7 +42,14 @@ export interface OperateStatusLastBackup {
 
 /** The instance keys' state, by the instance's own name for it. */
 export type OperateKeysWord =
-  'ready' | 'no-secret' | 'no-origin' | 'no-keys' | 'unreadable' | 'busy';
+  | 'ready'
+  | 'no-secret'
+  | 'no-origin'
+  | 'no-keys'
+  | 'unreadable'
+  | 'busy'
+  /** #3913: it would make or holds an X-Wing key and its Node has no MLKEM768-X25519. */
+  | 'no-hybrid-algorithm';
 
 /** The migrations' state, by the instance's own name for it. */
 export type OperateMigrationsWord = 'at-head' | 'migrating' | 'behind' | 'ahead' | 'unknown';
@@ -181,6 +188,7 @@ export const KEYS_TEXT: Readonly<Record<OperateKeysWord, string>> = {
   'no-keys': 'no keys made yet',
   unreadable: 'not readable with the secret key set',
   busy: 'busy: an operator command holds them',
+  'no-hybrid-algorithm': 'X-Wing missing: this Node has no MLKEM768-X25519',
 };
 
 /** The newest backup's off-box copy, as the end of Status's last-backup sentence. */

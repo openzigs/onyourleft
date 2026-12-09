@@ -17,9 +17,10 @@
     "typecheck": "tsc --noEmit --project tsconfig.json && pnpm --recursive run typecheck",
     "test": "vitest run",
     "test:required": "vitest run --exclude src/game/near-field.test.ts --exclude tools/fuzz/decode-fuzz.test.ts --exclude src/game/realistic-textures.test.ts --exclude tools/demo/preset-bake-archive.test.ts --exclude '**/*.a11y.test.*'",
-    "test:required:shard-1": "pnpm run test:required --project web src/game/",
+    "test:required:shard-1": "pnpm run test:required --project web src/game/ --exclude 'src/game/[l-z]*.test.*'",
     "test:required:shard-2": "pnpm run test:required --project '!web'",
     "test:required:shard-3": "pnpm run test:required --project web --exclude 'src/game/**'",
+    "test:required:shard-4": "pnpm run test:required --project web src/game/ --exclude 'src/game/*/**' --exclude 'src/game/[!l-z]*.test.*'",
     "test:coverage": "vitest run --coverage --exclude src/game/near-field.test.ts --exclude tools/fuzz/decode-fuzz.test.ts --exclude src/game/realistic-textures.test.ts --exclude tools/demo/preset-bake-archive.test.ts --exclude '**/*.a11y.test.*'",
     "test:coverage:shard-1": "pnpm run test:coverage src/game/a src/game/i src/game/j src/game/k src/game/n src/game/o src/game/q src/game/u --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-1.json",
     "test:coverage:shard-2": "pnpm run test:coverage src/game/b src/game/d src/game/l --reporter=default --reporter=blob --outputFile.blob=coverage-blobs/coverage-2.json",
@@ -50,7 +51,7 @@
     "check:notices": "node scripts/check-third-party-notices.mjs",
     "notices:generate": "node scripts/check-third-party-notices.mjs --write",
     "build": "pnpm --recursive run build",
-    "check:repo": "bash scripts/check-repo-rules.sh && bash scripts/check-repo-rules.test.sh && bash scripts/check-licence-hashes.sh && bash scripts/check-licence-hashes.test.sh && bash scripts/check-env-example.sh && bash scripts/check-env-example.test.sh && bash scripts/check-doc-links.sh && bash scripts/check-doc-links.test.sh"
+    "check:repo": "bash scripts/check-repo-rules.sh && bash scripts/check-repo-rules.test.sh && bash scripts/check-licence-hashes.sh && bash scripts/check-licence-hashes.test.sh && bash scripts/check-env-example.sh && bash scripts/check-env-example.test.sh && bash scripts/check-doc-links.sh && bash scripts/check-doc-links.test.sh && bash scripts/check-pr-text.test.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

@@ -13,6 +13,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
+import { createServer } from 'node:net';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +24,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { TEST_ORIGIN } from '../auth/identity-testing.ts';
 import { adminBrowser, overHttp, passkeySessionOn, steppedUpForm } from '../admin/admin-testing.ts';
 import { startInstance, type StartedInstance } from '../instance.ts';
-import { freeLoopbackPort, testConfig } from '../instance-testing.ts';
+import { testConfig } from '../instance-testing.ts';
 import { readServerConfig } from '../server-config.ts';
 import { openSqlStore } from '../store/open-sql-store.ts';
 import { migrateForDeploy } from '../store/serving.ts';
@@ -54,7 +55,6 @@ interface Box {
   readonly database: string;
   readonly blobs: string;
   readonly secrets: string;
-  readonly loopback: number;
 }
 
 /** A box as the home deployment lays it out: a data folder, and an EMPTY secrets folder beside it. */
@@ -74,15 +74,19 @@ async function box(): Promise<Box> {
     database,
     blobs: join(data, 'blobs'),
     secrets,
-    loopback: await freeLoopbackPort(),
   };
 }
 
-/** One start, as `serve.ts` makes it, with no secret in the environment; every log line kept. */
+/**
+ * One start, as `serve.ts` makes it, with no secret in the environment; every
+ * log line kept. The loopback listener is asked for port 0 and its port read
+ * back from it, on every start: a port picked here and bound there could be
+ * another test's by then (#3939, as #3015 and #3762 settled).
+ */
 async function start(
   at: Box,
   lines: string[],
-): Promise<{ instance: StartedInstance; secret: string }> {
+): Promise<{ instance: StartedInstance; secret: string; loopback: number }> {
   const log = (line: string): void => {
     lines.push(line);
   };
@@ -99,14 +103,15 @@ async function start(
       roomWorkers: '1',
       secretKey: secrets.secretKey,
       adminPages: 'on',
-      adminLoopbackPort: String(at.loopback),
+      // Any port, for the config to have one; the listener is asked for 0 below.
+      adminLoopbackPort: '1',
     },
     1,
   );
   if (!read.ok) throw new Error(read.problems.join(' '));
   running = await startInstance({
     config: testConfig({ moderators: { owner: OWNER_KEY } }),
-    server: read.config,
+    server: { ...read.config, adminLoopbackPort: 0 },
     version: '9.8.7',
     notices: 'notices',
     log,
@@ -115,7 +120,12 @@ async function start(
   });
   await running.opened;
   await running.keysMaintained;
-  return { instance: running, secret: secrets.secretKey ?? '' };
+  if (running.adminLoopback === undefined) throw new Error('no loopback listener');
+  return {
+    instance: running,
+    secret: secrets.secretKey ?? '',
+    loopback: Number(new URL(running.adminLoopback.url).port),
+  };
 }
 
 async function stop(): Promise<void> {
@@ -156,10 +166,18 @@ describe('a second start reads the secret the first one made (#2781, ADR 0080 D-
     const first = await start(at, []);
     const before = await pinned(first.instance);
     await stop();
-    const second = await start(at, []);
-    expect(second.secret).toBe(first.secret);
-    expect(await pinned(second.instance)).toEqual(before);
-    expect(await readdir(at.secrets)).toEqual([SECRET_FILES.OYL_INSTANCE_SECRET_KEY]);
+    // Another test's listener takes the port the first start let go (#3939):
+    // the second start must not need it, as a port picked once and reused did.
+    const squatter = createServer();
+    await new Promise<void>((done) => squatter.listen(first.loopback, '127.0.0.1', done));
+    try {
+      const second = await start(at, []);
+      expect(second.secret).toBe(first.secret);
+      expect(await pinned(second.instance)).toEqual(before);
+      expect(await readdir(at.secrets)).toEqual([SECRET_FILES.OYL_INSTANCE_SECRET_KEY]);
+    } finally {
+      await new Promise((done) => squatter.close(done));
+    }
   });
 });
 
@@ -178,9 +196,9 @@ describe('where the made secret never is (#2781)', () => {
   it('not in any log line, nor in the operator log, after the emergency kit is downloaded over the loopback listener', async () => {
     const at = await box();
     const lines: string[] = [];
-    const { secret } = await start(at, lines);
-    const browser = adminBrowser(overHttp(`http://127.0.0.1:${String(at.loopback)}`), {
-      loopback: at.loopback,
+    const { secret, loopback } = await start(at, lines);
+    const browser = adminBrowser(overHttp(`http://127.0.0.1:${String(loopback)}`), {
+      loopback,
     });
     const session = await passkeySessionOn(
       browser,
@@ -250,11 +268,11 @@ describe('the operator’s commands read the same file (#2781)', () => {
 describe('the entry point makes and uses the secret (#2781, serve.ts)', () => {
   it('`node src/main.ts` with the secrets folder and no secret in its environment makes the file, serves keys under it, and prints no secret', async () => {
     const at = await box();
-    const port = await freeLoopbackPort();
+    // Port 0, and the address from its own `listening` line (#3939, as #3881 did).
     const env: NodeJS.ProcessEnv = {
       ...process.env,
       OYL_INSTANCE_COMMIT: COMMIT,
-      OYL_INSTANCE_PORT: String(port),
+      OYL_INSTANCE_PORT: '0',
       OYL_INSTANCE_DATABASE: at.database,
       OYL_INSTANCE_BLOBS: at.blobs,
       OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
@@ -273,9 +291,13 @@ describe('the entry point makes and uses the secret (#2781, serve.ts)', () => {
     const exited = new Promise<void>((done) => child.on('exit', () => done()));
     let served: Response | undefined;
     try {
-      const url = `http://127.0.0.1:${String(port)}`;
+      let url: string | undefined;
       for (let i = 0; ; i += 1) {
-        const ready = await fetch(`${url}/ready`).catch(() => undefined);
+        url ??= /"event":"listening","url":"(http:\/\/[^"]+)"/
+          .exec(printed)?.[1]
+          ?.replace(/\/$/, '');
+        const ready =
+          url === undefined ? undefined : await fetch(`${url}/ready`).catch(() => undefined);
         if (ready?.status === 200) break;
         if (i > 60) throw new Error(`the instance did not become ready: ${printed}`);
         await new Promise((done) => setTimeout(done, 50));

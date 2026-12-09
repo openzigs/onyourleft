@@ -16,7 +16,7 @@
 
 import { encodeMessage } from '@onyourleft/protocol';
 
-import { createRoom, type Admit, type Outbound } from './core/room.ts';
+import { createRoom, type Admit, type Outbound, type RoomView } from './core/room.ts';
 import { helloText, laneText, reportText, useText } from './core/room-testing.ts';
 import type { RoomSettings } from './core/settings.ts';
 
@@ -45,9 +45,27 @@ export interface RoomUnderTest {
   dispose(): Promise<void>;
 }
 
-/** The reference: the core itself, its outbound encoded as every adapter must encode it. */
-export function coreRoom(settings: RoomSettings, admit: Admit): RoomUnderTest {
-  const room = createRoom(settings, admit);
+/** Seats on the road in `view` — connected or held — as an instance's seat ceiling counts them (#3749). */
+export function seatsOnTheRoad(view: RoomView | undefined): number {
+  return (view?.seats ?? []).filter((seat) => seat.state === 'connected' || seat.state === 'held')
+    .length;
+}
+
+/**
+ * The reference: the core itself, its outbound encoded as every adapter must
+ * encode it. With `seatCeiling`, the room's instance seats at most that many
+ * riders (#3749) — the core's own `MayTakeSeat`, counted from its view.
+ */
+export function coreRoom(
+  settings: RoomSettings,
+  admit: Admit,
+  seatCeiling?: number,
+): RoomUnderTest {
+  const room = createRoom(
+    settings,
+    admit,
+    seatCeiling === undefined ? undefined : () => seatsOnTheRoad(room.view()) < seatCeiling,
+  );
   const connections = new Map<string, number>();
   const sent = new Map<string, string[]>();
   const labels = new Map<number, string>();
@@ -165,6 +183,27 @@ export async function rideTheScript(room: RoomUnderTest): Promise<Transcript> {
   const afterMs = (SCRIPT_TICKS.at(-1) ?? 0) + 500;
   await room.connect('ann-again');
   await room.send('ann-again', helloText('ticket-ann'), afterMs);
+  return room.transcript();
+}
+
+/**
+ * At an instance's seat ceiling (#3749): Ann is seated, Bea says hello — and
+ * is refused `instance-full` where the instance seats one — the race starts,
+ * Ann drops and comes back on a new socket inside her rejoin window, which no
+ * ceiling refuses.
+ */
+export async function rideAtTheSeatCeiling(room: RoomUnderTest): Promise<Transcript> {
+  await room.connect('ann');
+  await room.send('ann', helloText('ticket-ann'), 0);
+  await room.connect('bea');
+  await room.send('bea', helloText('ticket-bea'), 10);
+  await room.start(500);
+  await room.tick(2_500);
+  await room.hangUp('ann', 2_600);
+  await room.tick(3_500);
+  await room.connect('ann-again');
+  await room.send('ann-again', helloText('ticket-ann'), 3_700);
+  await room.tick(4_500);
   return room.transcript();
 }
 

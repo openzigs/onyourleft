@@ -317,6 +317,13 @@ export interface TransferPort {
    */
   readonly heldSnapshots?: DraftStore | undefined;
   /**
+   * The iOS app's CoreBluetooth restoration hold (#1763), which keeps the
+   * ride's sensors and the id of the recording they were held for on disk,
+   * so that a relaunch carries that ride on — `ride/shell-ride-controller.ts`
+   * §`forgetHold`. `undefined` where nothing is held: a browser, Android.
+   */
+  readonly restorationHold?: DraftStore | undefined;
+  /**
    * The note of analysis jobs asked of an instance and not yet seen to end
    * (#1102) — `ride-analysis/instance-analysis.ts` §`instanceAnalysisEraser`.
    * Required, so an erase cannot leave it behind and the policy's sentence

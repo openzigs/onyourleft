@@ -84,21 +84,27 @@ on:
   pull_request:
     # What decides what runs here, as well as this file (#878's review): a
     # pull request that retags a describe or edits a moved check sees it run
-    # before merge. Still not required.
+    # before merge. Still not required. Every spec with a nightly describe
+    # is listed, and `nightly-split.test.ts` fails on one that is not (#3494).
     paths:
       - .github/workflows/nightly.yml
       - apps/web/browser/nightly.ts
       - apps/web/browser/game.browser.spec.ts
+      - apps/web/browser/list-detail.browser.spec.ts
+      - apps/web/browser/motion.browser.spec.ts
       - apps/web/browser/not-run-reporter.ts
       - apps/web/browser/open-world.browser.spec.ts
       - apps/web/browser/realistic.browser.spec.ts
       - apps/web/browser/realistic-delivery.browser.spec.ts
+      - apps/web/browser/realistic-field-life.browser.spec.ts
       - apps/web/browser/realistic-lap-race.browser.spec.ts
       - apps/web/browser/realistic-ride.ts
       - apps/web/browser/realistic-mapped.browser.spec.ts
       - apps/web/browser/realistic-town.browser.spec.ts
       - apps/web/browser/realistic-trees.browser.spec.ts
+      - apps/web/browser/realistic-wreath.browser.spec.ts
       - apps/web/browser/reflow.browser.spec.ts
+      - apps/web/browser/sections.browser.spec.ts
       - apps/web/playwright.config.ts
       - apps/web/package.json
       - apps/web/src/game/near-field.test.ts
@@ -807,15 +813,172 @@ jobs:
       - name: Nightly browser checks (5 of 5)
         run: pnpm run test:browser:nightly:shard-5
 
+  # --- The iOS app, built and launched in a simulator, every night (#3615) ---
+  #
+  # Since #3615 `rules.yml`'s `ios` shard runs only on a change that can
+  # affect the iOS app (scripts/ios-affected.sh). This job is the owner's other
+  # half of that decision: the app is built every night whatever changed, so a
+  # break the filter's rule did not foresee is seen the next morning, by the
+  # issue `report` opens, and not at the next release. ios-release.yml builds
+  # it on every run as well.
+  #
+  # ⚠️ The STEPS ARE rules.yml's `ios` job's, line for line: same Xcode, same
+  # checks, same build, same launch. nightly-split.test.ts fails when the two
+  # differ, so a change to one is a change to both. Copied rather than shared
+  # through a reusable workflow so that the required job stays readable in
+  # one place and apps/mobile/tools/ios-ci.test.mjs keeps reading it there.
+  #
+  # Exactly `macos-latest`, the standard label: every `-large` or `-xlarge`
+  # label is billed even on this public repository (CLAUDE.md section 8). Its
+  # stop is `rules.yml`'s, held against the measured iOS runs in
+  # docs/agents/ci.md section 4c "The iOS shard -- #1756". No `if:`: on a
+  # pull request that edits this file it runs too, as every job here does.
+  ios:
+    name: iOS simulator build
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      # Xcode is SELECTED, not taken from whatever the image defaults to: the
+      # image's default moves without a commit here. The image carries several
+      # (`ls /Applications | grep Xcode`); this is the newest stable one on the
+      # macOS 26 image on 2026-11-28. A later image that drops it fails the
+      # `Selected Xcode` step by name, which is the moment to move this line.
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the repository
+        # Pinned to a full commit SHA, as in the `checks` shard, which has the
+        # provenance.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each shard prints its own CPU (#866, #864); macOS has no lscpu.
+      - name: Record the runner's CPU
+        run: sysctl -n machdep.cpu.brand_string hw.ncpu hw.memsize
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # The iOS counterpart of REL002: Apple refuses an upload built with an
+      # Xcode older than its floor (Xcode 26 since 2026-04-28), so a build that
+      # passes here on an older one proves nothing a release can use. Before
+      # the install: the tool imports nothing but Node's own modules.
+      - name: Selected Xcode
+        run: node apps/mobile/tools/ios-ci.mjs xcode
+
+      # #1759: the asset catalog through Apple's asset compiler, `actool`, as
+      # the build compiles it. A missing required icon size is only a WARNING
+      # to `actool`, which exits 0, and `xcodebuild` builds on through it, so
+      # here a warning or an error fails. The check then compiles a copy with
+      # the iPad Pro's 83.5 pt icon taken out and fails unless `actool` names
+      # it: the control that this step can see a missing size at all. Before
+      # the install, like the step above: it imports only Node's own modules.
+      - name: Asset catalog
+        run: node apps/mobile/tools/ios-ci.mjs catalog apps/mobile/ios/App/App/Assets.xcassets
+
+      - name: Enable pnpm through corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+        run: |
+          npm install --global --ignore-scripts corepack@0.36.0
+          corepack enable pnpm
+          pnpm --version
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # A runner's simulator spends minutes on its first boot (about eight on
+      # run 46165807873, nearly all of the launch step). Asked for here, the
+      # boot runs on while the client and the app are built, and `launch`
+      # waits for what is left of it. ⚠️ AFTER the install, not before: a boot
+      # running beside corepack's download of pnpm slowed it from 4 s to 79 s
+      # (run 46167777877) and then broke it off part-way (run 46169189709).
+      - name: Boot a simulator
+        run: node apps/mobile/tools/ios-ci.mjs boot
+
+      # `cap sync ios` copies the web build into the app (it refuses to without
+      # one) and rewrites the plugin package from the installed plugins.
+      #
+      # ⚠️ `vite build` alone, not the package's `build` script, whose first
+      # half is `tsc --noEmit`: on this runner's 7.5 GB that typecheck ran out
+      # of JavaScript heap (run 46165488134), and the `checks` shard already
+      # runs it, and the whole `pnpm run build`, on every pull request.
+      - name: Build the web client
+        run: pnpm --filter @onyourleft/web exec vite build
+
+      - name: Sync the iOS project
+        run: pnpm --filter @onyourleft/mobile exec cap sync ios
+
+      # #3565. Resolving the Swift packages downloads Capacitor.xcframework.zip
+      # and Cordova.xcframework.zip from capacitor-swift-pm's GitHub release.
+      # On 2026-11-30 the release-asset host refused both with HTTP 618 in two
+      # merge-queue runs in a row (46537768589, 46539513464) while another
+      # runner fetched them in the same minute, and the required check went
+      # red over a download. Two defences:
+      #
+      #   The resolved packages are cached, keyed on Package.resolved and
+      #   CapApp-SPM's Package.swift (after the sync, which rewrites it) and on
+      #   the Xcode selected, so a hit downloads nothing. No `restore-keys`:
+      #   a changed pin never starts from another pin's packages. The cache is
+      #   saved only by a job that went on to succeed, and a pull request's
+      #   save is visible to that pull request alone; `main`'s, to every run.
+      #
+      #   On a miss, `ios-ci.mjs resolve` asks `xcodebuild` for them up to
+      #   three times, 30 s apart. A pin that does not exist fails all three.
+      #
+      # Pinned to a full commit SHA, not a tag. Provenance:
+      #   gh api repos/actions/cache/git/ref/tags/v6.1.0 --jq .object.sha
+      #   -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9   (verified 2026-12-01)
+      - name: Cache the Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ios-packages
+          key: ios-packages-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ hashFiles('apps/mobile/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'apps/mobile/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Resolve the Swift packages
+        run: node apps/mobile/tools/ios-ci.mjs resolve "$RUNNER_TEMP/ios-packages"
+
+      # Unsigned: CODE_SIGNING_ALLOWED=NO, no team, no profile, no secret.
+      # `-onlyUsePackageVersionsFromResolvedFile` holds the Swift packages to
+      # the committed Package.resolved: a resolution that wanted anything else
+      # fails rather than fetching it. It builds from the packages the step
+      # above resolved, and `-disableAutomaticPackageResolution` stops it
+      # fetching any itself, where no retry would cover the download (#3565).
+      - name: Build for the simulator, unsigned
+        run: |
+          xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
+            -configuration Debug -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/ios-packages" \
+            -disableAutomaticPackageResolution \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO -quiet build
+
+      - name: Built product
+        run: node apps/mobile/tools/ios-ci.mjs built-app "$RUNNER_TEMP/ios-build/Build/Products/Debug-iphonesimulator/App.app"
+
+      - name: Launch in a simulator
+        timeout-minutes: 10
+        run: node apps/mobile/tools/ios-ci.mjs launch "$RUNNER_TEMP/ios-build/Build/Products/Debug-iphonesimulator/App.app"
+
+      # #1763: CoreBluetooth state restoration's decisions as XCTest in the
+      # simulator booted above, as the required shard runs them (#3615: the
+      # night runs the required shard's own steps).
+      - name: Swift unit tests in the simulator
+        timeout-minutes: 8
+        run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
+
   # A red nightly run has to be SEEN, or moving a check here is deleting it.
   # Opens an issue the first time, and comments on it while it stays open.
   report:
     name: Report a red run
     # Every job since #1675 (four since #1698, five since #1636 met #1689, six
     # since #1701's `coverage`, eight since #2285's two halves of it, eleven
-    # since #3341's five parts): a red realistic shard or coverage part has to
-    # open the issue too.
-    needs: [heavy, coverage-1, coverage-2, coverage-3, coverage-4, coverage-5, coverage, browser-2, browser-3, browser-4, browser-5]
+    # since #3341's five parts, twelve since #3615's `ios`): a red realistic
+    # shard, coverage part or iOS build has to open the issue too.
+    needs: [heavy, coverage-1, coverage-2, coverage-3, coverage-4, coverage-5, coverage, browser-2, browser-3, browser-4, browser-5, ios]
     # `result` rather than `failure()`: a job stopped by its timeout-minutes
     # ends `cancelled`, not `failed`, and a hung run must be reported too.
     # (A run cancelled by hand is reported as well; that is the cheaper error.)

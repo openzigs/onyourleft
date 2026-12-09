@@ -1,0 +1,249 @@
+{
+  "inputs": {
+    "riders": [
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 100
+      },
+      {
+        "roundTripMs": 250
+      }
+    ],
+    "races": 1000,
+    "seed": 1,
+    "raceSeconds": 1200,
+    "massKilograms": 75,
+    "steadyWatts": 250,
+    "sprintWatts": 800,
+    "sprintMetres": 200,
+    "sprintOn": "clock",
+    "jitterMs": 10,
+    "drafting": false,
+    "inputDelay": {
+      "delayMs": 300,
+      "on": "mapped"
+    }
+  },
+  "courseLengthMetres": 11530,
+  "riders": [
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 560,
+        "p99": 801,
+        "minimum": 306,
+        "maximum": 810
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.585644542775,
+      "meanFinishSpeed": 13.99703704678776
+    },
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 570,
+        "p99": 801,
+        "minimum": 306,
+        "maximum": 810
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5878683918168,
+      "meanFinishSpeed": 13.996324576451844
+    },
+    {
+      "roundTripMs": 100,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 589,
+        "p99": 845,
+        "minimum": 351,
+        "maximum": 856
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.601095371159,
+      "meanFinishSpeed": 13.994133040373901
+    },
+    {
+      "roundTripMs": 250,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 677,
+        "p99": 918,
+        "minimum": 426,
+        "maximum": 929
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.627468040656,
+      "meanFinishSpeed": 13.98846561381316
+    }
+  ],
+  "pairs": [
+    {
+      "near": 0,
+      "far": 1,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.002223849041437234,
+        "standardDeviation": 0.13043139347590516,
+        "minimum": -0.3548645827056589,
+        "maximum": 0.3509701691018563
+      },
+      "gapMetres": {
+        "mean": 0.03097045816127741,
+        "standardDeviation": 1.8216627533550476,
+        "minimum": -4.975558318248091,
+        "maximum": 4.889868506592353
+      },
+      "nearFirst": 0.146,
+      "farFirst": 0.156,
+      "level": 0.698,
+      "atLeastATenth": 0.179,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31287320874957913,
+        "p99": 0.3289131503329372
+      }
+    },
+    {
+      "near": 0,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.015450828383703083,
+        "standardDeviation": 0.13400937789108844,
+        "minimum": -0.3838422091425855,
+        "maximum": 0.36302471088470156
+      },
+      "gapMetres": {
+        "mean": 0.21582231108591907,
+        "standardDeviation": 1.8719930699863112,
+        "minimum": -5.385434241454951,
+        "maximum": 5.095122253175941
+      },
+      "nearFirst": 0.176,
+      "farFirst": 0.124,
+      "level": 0.7,
+      "atLeastATenth": 0.19,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31575127586756935,
+        "p99": 0.34183535143392874
+      }
+    },
+    {
+      "near": 0,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.04182349788049714,
+        "standardDeviation": 0.13652731740605145,
+        "minimum": -0.354062653737401,
+        "maximum": 0.36302471088470156
+      },
+      "gapMetres": {
+        "mean": 0.5840036200523204,
+        "standardDeviation": 1.906955904619352,
+        "minimum": -4.963168082398969,
+        "maximum": 5.095122253175941
+      },
+      "nearFirst": 0.234,
+      "farFirst": 0.103,
+      "level": 0.663,
+      "atLeastATenth": 0.214,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.3159067153142132,
+        "p99": 0.3406693606771114
+      }
+    },
+    {
+      "near": 1,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.01322697934226585,
+        "standardDeviation": 0.1361829211632346,
+        "minimum": -0.3838422091425855,
+        "maximum": 0.354062653737401
+      },
+      "gapMetres": {
+        "mean": 0.18485729668153641,
+        "standardDeviation": 1.9022657501080444,
+        "minimum": -5.385434241454951,
+        "maximum": 4.963168082398969
+      },
+      "nearFirst": 0.186,
+      "farFirst": 0.118,
+      "level": 0.696,
+      "atLeastATenth": 0.195,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.3161113259627655,
+        "p99": 0.3396195632128638
+      }
+    },
+    {
+      "near": 1,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.03959964883905991,
+        "standardDeviation": 0.13963180368269887,
+        "minimum": -0.3662771280353354,
+        "maximum": 0.3632165589433498
+      },
+      "gapMetres": {
+        "mean": 0.5530431698869891,
+        "standardDeviation": 1.9508772764164346,
+        "minimum": -5.103689712197114,
+        "maximum": 5.09471254831841
+      },
+      "nearFirst": 0.24,
+      "farFirst": 0.108,
+      "level": 0.652,
+      "atLeastATenth": 0.217,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31687830244072757,
+        "p99": 0.34340517946202453
+      }
+    },
+    {
+      "near": 2,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.02637266949679406,
+        "standardDeviation": 0.13543028006870245,
+        "minimum": -0.354062653737401,
+        "maximum": 0.3632165589433498
+      },
+      "gapMetres": {
+        "mean": 0.36815838963206665,
+        "standardDeviation": 1.8923821276565846,
+        "minimum": -4.963168082398969,
+        "maximum": 5.09471254831841
+      },
+      "nearFirst": 0.195,
+      "farFirst": 0.119,
+      "level": 0.686,
+      "atLeastATenth": 0.2,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.3158967257338645,
+        "p99": 0.34095970416342425
+      }
+    }
+  ]
+}

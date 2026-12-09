@@ -25,13 +25,19 @@ import planSource from './plan.ts?raw';
 import errorsSource from './errors.ts?raw';
 import {
   GROUP_LEDGER_START,
+  GROUP_MAKEUP_BAND,
+  GROUP_MAKEUP_FULL_SECONDS,
+  GROUP_MAKEUP_GRADE_PERCENT,
   GROUP_PLAN_LEAST_BASE_WATTS,
   groupGradeFactor,
+  groupPlanOf,
   planGroupRide,
+  solveGroupPlan,
   stepGroupLedger,
   type GroupLedger,
   type GroupPlan,
   type GroupPlanRefusal,
+  type GroupPlanSolution,
   type GroupSpeedModel,
 } from './plan';
 
@@ -567,5 +573,155 @@ describe('deterministic and room-portable', () => {
     expect(domain.planGroupRide).toBe(planGroupRide);
     expect(domain.stepGroupLedger).toBe(stepGroupLedger);
     expect(domain.GroupRideError).toBe(GroupRideError);
+  });
+});
+
+describe('the solve apart from the plan made of it — #3614', () => {
+  /** Every number a plan answers, at each of the route's ten metres and past its end. */
+  const read = (plan: GroupPlan, course: RouteProfile): number[] => {
+    const numbers: number[] = [plan.basePower, plan.distance, plan.targetSpeed];
+    const total = course.totalDistance as number;
+    for (let odometer = -10; odometer <= total + 20; odometer += 10) {
+      const planned = plan.plannedSecondsAt(odometer);
+      numbers.push(
+        planned,
+        plan.speedNowAt(odometer),
+        plan.powerAt(odometer, { ridingSeconds: planned + 7 }),
+      );
+    }
+    return numbers;
+  };
+
+  it.each([
+    ['a route with a finish', false],
+    ['a loop', true],
+  ] as const)(
+    'makes the same plan, to the bit, from a solution copied as plain data, on %s',
+    (_, loop) => {
+      const course: RouteProfile = { ...courseOf(HILLY_COURSE), loop };
+      const solved = solveGroupPlan({ course, targetSpeed: TARGET, frontSpeed: standInSpeed });
+      if ('error' in solved) throw solved.error;
+      // As a message between threads would carry it: numbers only, with no function in it.
+      const carried = JSON.parse(JSON.stringify(solved)) as GroupPlanSolution;
+      const made = groupPlanOf({ course, targetSpeed: TARGET }, carried);
+      expect(read(made, course)).toStrictEqual(read(planned(course), course));
+    },
+  );
+
+  it('asks the speed model nothing to make the plan from a solution', () => {
+    const course = courseOf(HILLY_COURSE);
+    let asked = 0;
+    const counted: GroupSpeedModel = (power, grade) => {
+      asked += 1;
+      return standInSpeed(power, grade);
+    };
+    const solved = solveGroupPlan({ course, targetSpeed: TARGET, frontSpeed: counted });
+    if ('error' in solved) throw solved.error;
+    expect(asked).toBeGreaterThan(0);
+    const solving = asked;
+    const plan = groupPlanOf({ course, targetSpeed: TARGET }, solved);
+    plan.powerAt(1_500, GROUP_LEDGER_START);
+    expect(asked).toBe(solving);
+  });
+
+  it('refuses as the plan does, with the same reachable average', () => {
+    const course = courseOf(HILLY_COURSE);
+    const solved = solveGroupPlan({ course, targetSpeed: kmh(90), frontSpeed: standInSpeed });
+    if (!('error' in solved)) throw new Error('a 90 km/h average was solved');
+    const whole = refused(course, kmh(90));
+    expect(solved.error.code).toBe('target-unreachable');
+    expect(solved.error.reachableAverageMetresPerSecond).toBe(
+      whole.reachableAverageMetresPerSecond,
+    );
+  });
+
+  it('refuses a solution that is not this course’s: another length, or a speed that is no speed', () => {
+    const course = courseOf(HILLY_COURSE);
+    const solved = solveGroupPlan({ course, targetSpeed: TARGET, frontSpeed: standInSpeed });
+    if ('error' in solved) throw solved.error;
+    const codeOf = (solution: typeof solved, on: RouteProfile = course): string | undefined => {
+      try {
+        groupPlanOf({ course: on, targetSpeed: TARGET }, solution);
+        return undefined;
+      } catch (error) {
+        if (!(error instanceof GroupRideError)) throw error;
+        return error.code;
+      }
+    };
+    expect(codeOf(solved)).toBeUndefined();
+    expect(codeOf(solved, courseOf([[5_000, 0]]))).toBe('solution-invalid');
+    expect(codeOf({ ...solved, speeds: solved.speeds.slice(1) })).toBe('solution-invalid');
+    expect(codeOf({ ...solved, speeds: solved.speeds.map(() => 0) })).toBe('solution-invalid');
+    expect(codeOf({ ...solved, basePower: Number.NaN })).toBe('solution-invalid');
+  });
+
+  it('is exported from the package', () => {
+    expect(domain.solveGroupPlan).toBe(solveGroupPlan);
+    expect(domain.groupPlanOf).toBe(groupPlanOf);
+  });
+});
+
+describe('the make-up on level road (#3593, the owner’s ruling of 2026-12-01)', () => {
+  /** Level, 2 km at 3 %, level, 2 km at 0.9 %, level, 2 km at −0.9 %, 2 km at −3 %, level. */
+  const course = courseOf([
+    [2_000, 0],
+    [2_000, 3],
+    [2_000, 0],
+    [2_000, 0.9],
+    [2_000, 0],
+    [2_000, -0.9],
+    [2_000, -3],
+    [2_000, 0],
+  ]);
+  const plan = planned(course);
+  const base = plan.basePower as number;
+  /** The front's power at `at`, `late` seconds behind the plan, as a share of the base power. */
+  const share = (at: number, late: number, makeUp?: number): number =>
+    (plan.powerAt(at, { ridingSeconds: plan.plannedSecondsAt(at) + late }, makeUp) as number) /
+    base;
+
+  it('names its figures', () => {
+    expect(GROUP_MAKEUP_BAND).toBe(0.18);
+    expect(GROUP_MAKEUP_FULL_SECONDS).toBe(60);
+    expect(GROUP_MAKEUP_GRADE_PERCENT).toBe(1);
+  });
+
+  it('lifts a group 60 s late to 1.18 of the base power on level road, in proportion under that, and no further over it', () => {
+    expect(share(1_000, 60, 1)).toBeCloseTo(1.18, 9);
+    expect(share(1_000, 30, 1)).toBeCloseTo(1.09, 9);
+    expect(share(1_000, 600, 1)).toBeCloseTo(1.18, 9);
+  });
+
+  it('lifts by the share of it asked, and by rule 5’s band alone where none is', () => {
+    expect(share(1_000, 60, 0.5)).toBeCloseTo(1.09, 9);
+    // None asked, or the argument left out: ±5 % at 20 s, as before.
+    expect(share(1_000, 60, 0)).toBeCloseTo(1.05, 9);
+    expect(share(1_000, 60)).toBeCloseTo(1.05, 9);
+    // A small share of it never takes the front under rule 5's own lift.
+    expect(share(1_000, 60, 0.1)).toBeCloseTo(1.05, 9);
+    // More than the whole of it is the whole of it.
+    expect(share(1_000, 60, 3)).toBeCloseTo(1.18, 9);
+  });
+
+  it('stays at most 1.05 of the base power on a 3 % climb, however late, and under it down a 3 % descent', () => {
+    expect(share(3_000, 60, 1)).toBeLessThanOrEqual(1.05 + 1e-12);
+    expect(share(3_000, 600, 1)).toBeLessThanOrEqual(1.05 + 1e-12);
+    expect(share(3_000, 60, 1)).toBe(share(3_000, 60, 0));
+    expect(share(13_000, 60, 1)).toBe(share(13_000, 60, 0));
+    expect(share(13_000, 60, 1)).toBeLessThan(1);
+  });
+
+  it('reads level as flatter than 1 % either way', () => {
+    // 0.9 % up: the grade's own lift and the band over it, to the make-up's ceiling.
+    expect(groupGradeFactor(0.9)).toBeGreaterThan(1);
+    expect(share(7_000, 60, 1)).toBeCloseTo(1.18, 9);
+    expect(share(7_000, 30, 1)).toBeCloseTo(groupGradeFactor(0.9) + 0.09, 9);
+    expect(share(11_000, 60, 1)).toBeCloseTo(groupGradeFactor(-0.9) + 0.18, 9);
+    expect(share(11_000, 60, 1)).toBeGreaterThan(1.1);
+  });
+
+  it('never eases an early group by more than rule 5’s band, and lifts nothing on time', () => {
+    expect(share(1_000, -600, 1)).toBeCloseTo(0.95, 9);
+    expect(share(1_000, 0, 1)).toBeCloseTo(1, 9);
   });
 });

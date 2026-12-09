@@ -44,6 +44,7 @@ import { mount, queryAll, settle, submitForm, type Mounted } from '../testing/mo
 import { CONNECT_CHOICE_CLASS } from './CardScanner';
 import { CONNECT_FLOW_TEXT } from './ConnectFlow';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
+import { SIGN_UP_TEXT } from './SignUpFields';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
 const CARD = `oyl-instance:https://ride.example#${SCRIPTED_FINGERPRINT}`;
@@ -100,13 +101,17 @@ function expectClean(where: string): void {
   expect(controls.length, where).toBeGreaterThan(0);
   for (const control of controls) {
     const declared =
-      control.tagName === 'BUTTON'
-        ? control.classList.contains('oyl-button')
+      control.tagName === 'BUTTON' || control.tagName === 'A'
+        ? // #3515: the Consumer Health Data page's link is a secondary button-sized link.
+          control.classList.contains('oyl-button')
         : control.tagName === 'SUMMARY'
           ? control.parentElement?.classList.contains('oyl-details') === true
           : control.tagName === 'TEXTAREA'
             ? control.classList.contains('oyl-instance__card-box')
-            : control.classList.contains('oyl-input');
+            : // #3509: a sign-up box is a row its label makes the target.
+              control.getAttribute('type') === 'checkbox'
+              ? control.parentElement?.classList.contains('oyl-connect__check') === true
+              : control.classList.contains('oyl-input');
     expect(declared, `${where}: ${control.outerHTML}`).toBe(true);
   }
   // At most one primary in the flow (#668): the step's own action.
@@ -155,6 +160,14 @@ describe('the Connect flow, in each of its states (#2828)', () => {
     // The scan steps down: Continue is the step's one primary now.
     expect(buttonNamed(CONNECT_FLOW_TEXT.scan).classList).toContain('oyl-button--secondary');
     expectClean('start, paste opened');
+  });
+
+  it('passes the audit with the hosted sign-up shown under a card (#3509)', async () => {
+    await open(scriptedInstance({ signUpAsks: 'required' }));
+    await pasteCode(CARD);
+    await pressNamed('Connect');
+    expect(document.body.textContent).toContain(SIGN_UP_TEXT.heading);
+    expectClean('the hosted sign-up');
   });
 
   it('passes the audit on the start step with no camera, where the paste box is the way in', async () => {

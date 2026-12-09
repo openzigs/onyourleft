@@ -66,6 +66,8 @@ import { ILLUSTRATION_PAINTS } from '../src/design/illustration/paint';
 import { decodePng } from '../src/game/model-bytes-testing';
 import {
   applyInsets,
+  IPHONE_ISLAND_PORTRAIT_INSETS_ASSUMED,
+  IPHONE_NOTCH_PORTRAIT_INSETS_ASSUMED,
   PIXEL_TABLET_LANDSCAPE_INSETS,
   PIXEL_TABLET_PORTRAIT_INSETS_ASSUMED,
   resolvedInsets,
@@ -1278,6 +1280,138 @@ for (const viewport of HEADER_VIEWPORTS) {
 }
 
 /**
+ * The unfocused skip link is off the screen whatever the top inset — #3545.
+ *
+ * #726 moved the link down by the top inset so that, focused, it clears the
+ * status bar; the rule that hid it unfocused stayed `translateY(-200%)`, which
+ * moves it up by twice its OWN height (about 90 px) and knows nothing of the
+ * inset. With the tablet's 36 px inset that left its bottom edge 1 px above the
+ * viewport, so #726's cases passed; on an upright iPhone the inset is 47–59 px
+ * and the link's bottom 10–22 px of it sat on screen at launch, over the
+ * status bar, before anything had been pressed. The iPad's 24 px inset hid it,
+ * which is why the same build looked right there.
+ *
+ * Measured with the insets applied to the engine and read back. Unfocused at
+ * load the link's whole box must be above the viewport; focused by a key it
+ * must be on screen, below the inset and topmost at its centre. The control is
+ * the old hiding rule, kept off the focused state, and must fail the first.
+ */
+const BEFORE_3545 = `
+  .oyl-skip-link:not(:focus-visible) { transform: translateY(-200%) !important; }
+`;
+
+const SKIP_HIDDEN_VIEWPORTS: readonly {
+  readonly name: string;
+  readonly width: number;
+  readonly height: number;
+  readonly insets: Insets;
+  /** Whether the rule before #3545 drew the unfocused link on screen here. */
+  readonly drawnBefore: boolean;
+}[] = [
+  {
+    name: 'iPhone 390×844, insets 59/34 (assumed)',
+    width: 390,
+    height: 844,
+    insets: IPHONE_ISLAND_PORTRAIT_INSETS_ASSUMED,
+    drawnBefore: true,
+  },
+  {
+    name: 'iPhone 390×844, insets 47/34 (assumed)',
+    width: 390,
+    height: 844,
+    insets: IPHONE_NOTCH_PORTRAIT_INSETS_ASSUMED,
+    drawnBefore: true,
+  },
+  {
+    name: 'tablet 1280×800, insets 36/32',
+    width: 1280,
+    height: 800,
+    insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+    drawnBefore: false,
+  },
+];
+
+async function openSkipAtLaunch(
+  page: Page,
+  viewport: (typeof SKIP_HIDDEN_VIEWPORTS)[number],
+  control: boolean,
+): Promise<{ readonly bottom: number; readonly focused: boolean }> {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await applyInsets(page, viewport.insets);
+  await openShell(page);
+  expect(await resolvedInsets(page)).toEqual(viewport.insets);
+  if (control) await page.addStyleTag({ content: BEFORE_3545 });
+  await settled(page);
+  return page.evaluate(() => {
+    const link = document.querySelector('.oyl-skip-link');
+    if (link === null) throw new Error('no skip link');
+    return {
+      bottom: link.getBoundingClientRect().bottom,
+      focused: document.activeElement === link,
+    };
+  });
+}
+
+for (const viewport of SKIP_HIDDEN_VIEWPORTS) {
+  test.describe(`#3545 — the skip link at launch, ${viewport.name}`, () => {
+    test('is off the screen until a key focuses it, then on it', async ({ page }) => {
+      const atLaunch = await openSkipAtLaunch(page, viewport, false);
+      console.log(
+        `#3545 ${viewport.name}: unfocused link bottom ${atLaunch.bottom.toFixed(1)} ` +
+          `against an inset of ${String(viewport.insets.top)}`,
+      );
+      expect(atLaunch.focused, 'something focused the skip link at launch').toBe(false);
+      expect(
+        atLaunch.bottom,
+        'the unfocused skip link is drawn on screen at launch (theme.css §`.oyl-skip-link` transform)',
+      ).toBeLessThanOrEqual(0);
+
+      await page.keyboard.press('Tab');
+      await expect(page.locator('.oyl-skip-link')).toBeFocused();
+      await settled(page);
+      const focused = await page.evaluate(() => {
+        const link = document.querySelector('.oyl-skip-link');
+        if (link === null) throw new Error('no skip link');
+        const box = link.getBoundingClientRect();
+        const centre = document.elementFromPoint(
+          box.left + box.width / 2,
+          box.top + box.height / 2,
+        );
+        return {
+          top: box.top,
+          bottom: box.bottom,
+          topmost: box.height > 0 && centre !== null && link.contains(centre),
+        };
+      });
+      expect(
+        focused.top,
+        'the focused skip link starts under the status bar',
+      ).toBeGreaterThanOrEqual(viewport.insets.top);
+      expect(focused.bottom, 'the focused skip link runs off the screen').toBeLessThanOrEqual(
+        viewport.height,
+      );
+      expect(focused.topmost, 'the focused skip link is not the topmost thing at its centre').toBe(
+        true,
+      );
+    });
+
+    if (viewport.drawnBefore) {
+      test('the control — the rule as it was draws the link at launch', async ({ page }) => {
+        const atLaunch = await openSkipAtLaunch(page, viewport, true);
+        console.log(
+          `#3545 control ${viewport.name}: unfocused link bottom ${atLaunch.bottom.toFixed(1)}`,
+        );
+        expect(atLaunch.focused).toBe(false);
+        expect(
+          atLaunch.bottom,
+          'the old rule hides the link here too, so the launch assertion cannot fail',
+        ).toBeGreaterThan(0);
+      });
+    }
+  });
+}
+
+/**
  * The touch target — #316.
  *
  * ## What was wrong
@@ -2185,6 +2319,23 @@ test.describe('#2066 — the app’s mark heads the rail', () => {
  */
 const MINIMUM_TARGET_PIXELS = 24;
 
+/**
+ * #3642: Settings' groups that hold a control drawn as an announcement row
+ * (`.oyl-announce`) — the announcements and sounds in Look and sound; the
+ * world, the draft and drafting on your own in Games and world; the map-tile
+ * switch in Maps. Each is opened at its own address in the shell.
+ */
+const ANNOUNCE_GROUPS = ['look-and-sound', 'games-and-world', 'maps'] as const;
+
+async function openSettingsGroup(
+  page: Page,
+  group: (typeof ANNOUNCE_GROUPS)[number],
+): Promise<void> {
+  await page.goto(`/shell.html#/settings/selected/${group}`);
+  await page.waitForSelector('html[data-oyl-shell-ready]');
+  await page.waitForSelector('main #oyl-selected-heading');
+}
+
 test.describe('#397 — the announcement controls', () => {
   test.use({ viewport: { width: 375, height: 667 } });
 
@@ -2204,9 +2355,12 @@ test.describe('#397 — the announcement controls', () => {
   }
 
   test('every control is at least 24×24', async ({ page }) => {
-    await page.goto('/shell.html#/settings');
-    await page.waitForSelector('html[data-oyl-shell-ready]');
-    const seen = await controls(page);
+    // #3642: the rows are in three of Settings' groups, each opened in turn.
+    const seen = [];
+    for (const group of ANNOUNCE_GROUPS) {
+      await openSettingsGroup(page, group);
+      seen.push(...(await controls(page)));
+    }
     // Twenty-six since #1031, and every one is measured below: the
     // announcements' switch and four rows (power, distance, next block, and
     // #399's climb ahead) — chips since #1031, six, six, five and five of them,
@@ -2217,9 +2371,11 @@ test.describe('#397 — the announcement controls', () => {
     // since #787's Draft switch, which carries it too. Twenty-eight since
     // #1622's Holiday decorations switch, in the Game world panel.
     // Twenty-nine since #2425's Draft on your own switch, which carries it too.
+    // Thirty-one since #3663's two workout-sound switches: the block notes' in
+    // the Sounds panel, the tone's under Look and sound's Advanced disclosure.
     expect(seen.filter((each) => each.name === 'LABEL')).toHaveLength(22);
     expect(seen.filter((each) => each.name === 'SELECT')).toHaveLength(0);
-    expect(seen.length).toBe(29);
+    expect(seen.length).toBe(31);
     for (const control of seen) {
       expect(control.width, control.name).toBeGreaterThanOrEqual(MINIMUM_TARGET_PIXELS);
       expect(control.height, control.name).toBeGreaterThanOrEqual(MINIMUM_TARGET_PIXELS);
@@ -2233,8 +2389,7 @@ test.describe('#397 — the announcement controls', () => {
   });
 
   test('the control — without the declared size the switch is under 24', async ({ page }) => {
-    await page.goto('/shell.html#/settings');
-    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await openSettingsGroup(page, 'look-and-sound');
     await page.evaluate(() => {
       const box = document.querySelector<HTMLInputElement>('.oyl-announce input');
       if (box !== null) {
@@ -2714,17 +2869,22 @@ for (const viewport of VIEWPORTS) {
       // stylesheet (24 px), which is the box a flex row can squeeze — #667's
       // first CI run found one at 22.6 px through §"#397" below. Read on the
       // real route, not a specimen, at every viewport including 320 px.
-      await page.goto('/shell.html#/settings');
-      await page.waitForSelector('html[data-oyl-shell-ready]');
-      const boxes = await page.evaluate(() =>
-        [...document.querySelectorAll('.oyl-announce label > input[type="checkbox"]')].map(
-          (input) => {
-            const box = input.getBoundingClientRect();
-            const row = input.parentElement?.getBoundingClientRect();
-            return { width: box.width, height: box.height, row: row?.height ?? 0 };
-          },
-        ),
-      );
+      // #3642: in each of Settings' groups that draws one, opened in turn.
+      const boxes = [];
+      for (const group of ANNOUNCE_GROUPS) {
+        await openSettingsGroup(page, group);
+        boxes.push(
+          ...(await page.evaluate(() =>
+            [...document.querySelectorAll('.oyl-announce label > input[type="checkbox"]')].map(
+              (input) => {
+                const box = input.getBoundingClientRect();
+                const row = input.parentElement?.getBoundingClientRect();
+                return { width: box.width, height: box.height, row: row?.height ?? 0 };
+              },
+            ),
+          )),
+        );
+      }
       expect(boxes.length, 'no announcement switch on Settings to measure').toBeGreaterThan(0);
       for (const box of boxes) {
         expect(box.row).toBeGreaterThanOrEqual(TOUCH_TARGET_PIXELS);

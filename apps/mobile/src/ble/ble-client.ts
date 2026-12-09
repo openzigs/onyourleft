@@ -85,6 +85,11 @@ export function capacitorBlePort(): CapacitorBlePort {
       await BleClient.connect(deviceId, onDisconnect);
     },
 
+    // #3713: `plugin-port.ts` §`discoverServices` says why `connect` is not enough.
+    discoverServices: async (deviceId: string): Promise<void> => {
+      await BleClient.discoverServices(deviceId);
+    },
+
     disconnect: async (deviceId: string): Promise<void> => {
       await BleClient.disconnect(deviceId);
     },

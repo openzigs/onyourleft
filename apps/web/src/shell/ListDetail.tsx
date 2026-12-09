@@ -231,6 +231,13 @@ export interface ListDetailProps {
    * list explains nothing beyond its one line.
    */
   readonly listHelp?: ReactNode;
+  /**
+   * An action on the list heading's own line, after the heading — #3784,
+   * Workouts' *Clear filters*: a line of its own put the tablet's first
+   * built-in under y = 480 of 800. Absent or `null`, the heading is drawn
+   * exactly as without it.
+   */
+  readonly listAction?: ReactNode;
   /** The detail pane's region name. */
   readonly detailLabel: string;
   /** What the one-pane back link says, e.g. "All rides". */
@@ -256,6 +263,7 @@ export function ListDetail({
   selection,
   listLabel,
   listHelp,
+  listAction,
   detailLabel,
   backLabel,
   list,
@@ -265,6 +273,14 @@ export function ListDetail({
 }: ListDetailProps): JSX.Element {
   const two = useTwoPanes();
   const listHeadingId = useId();
+  const listHeading =
+    listHelp === undefined ? (
+      <h2 id={listHeadingId}>{listLabel}</h2>
+    ) : (
+      <SectionHeading level={2} id={listHeadingId} help={listHelp}>
+        {listLabel}
+      </SectionHeading>
+    );
   const listRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const previous = useRef<string | undefined>(selection);
@@ -462,12 +478,13 @@ export function ListDetail({
                 Skip to {detailLabel.toLowerCase()}
               </a>
             ) : null}
-            {listHelp === undefined ? (
-              <h2 id={listHeadingId}>{listLabel}</h2>
+            {listAction === undefined || listAction === null ? (
+              listHeading
             ) : (
-              <SectionHeading level={2} id={listHeadingId} help={listHelp}>
-                {listLabel}
-              </SectionHeading>
+              <div className="oyl-pane-head">
+                {listHeading}
+                {listAction}
+              </div>
             )}
             {list}
             {two ? notes : null}

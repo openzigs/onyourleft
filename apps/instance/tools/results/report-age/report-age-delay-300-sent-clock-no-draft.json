@@ -1,0 +1,249 @@
+{
+  "inputs": {
+    "riders": [
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 10
+      },
+      {
+        "roundTripMs": 100
+      },
+      {
+        "roundTripMs": 250
+      }
+    ],
+    "races": 1000,
+    "seed": 1,
+    "raceSeconds": 1200,
+    "massKilograms": 75,
+    "steadyWatts": 250,
+    "sprintWatts": 800,
+    "sprintMetres": 200,
+    "sprintOn": "clock",
+    "jitterMs": 10,
+    "drafting": false,
+    "inputDelay": {
+      "delayMs": 300,
+      "on": "sent"
+    }
+  },
+  "courseLengthMetres": 11530,
+  "riders": [
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 552,
+        "p99": 795,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5837212857562,
+      "meanFinishSpeed": 13.99731592876936
+    },
+    {
+      "roundTripMs": 10,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 558,
+        "p99": 798,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5851448968765,
+      "meanFinishSpeed": 13.996778001590938
+    },
+    {
+      "roundTripMs": 100,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 543,
+        "p99": 795,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5828929706784,
+      "meanFinishSpeed": 13.997410604827643
+    },
+    {
+      "roundTripMs": 250,
+      "backdateMs": 0,
+      "ageMs": {
+        "p50": 545,
+        "p99": 796,
+        "minimum": 300,
+        "maximum": 799
+      },
+      "coastedTicks": 0,
+      "finished": 1000,
+      "meanFinishSeconds": 1195.5866148715581,
+      "meanFinishSpeed": 13.995676041262264
+    }
+  ],
+  "pairs": [
+    {
+      "near": 0,
+      "far": 1,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.0014236111203026667,
+        "standardDeviation": 0.12834707670076545,
+        "minimum": -0.3548645827056589,
+        "maximum": 0.3509701691018563
+      },
+      "gapMetres": {
+        "mean": 0.019779960664124883,
+        "standardDeviation": 1.792728867873382,
+        "minimum": -4.975558318248091,
+        "maximum": 4.889868506592353
+      },
+      "nearFirst": 0.143,
+      "farFirst": 0.157,
+      "level": 0.7,
+      "atLeastATenth": 0.174,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31262694871134045,
+        "p99": 0.3256241018527817
+      }
+    },
+    {
+      "near": 0,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.0008283150771644614,
+        "standardDeviation": 0.13364503213622997,
+        "minimum": -0.3560770430494813,
+        "maximum": 0.36302471088470156
+      },
+      "gapMetres": {
+        "mean": -0.011575452945666052,
+        "standardDeviation": 1.8666822071113562,
+        "minimum": -4.975558318248091,
+        "maximum": 5.095122253175941
+      },
+      "nearFirst": 0.142,
+      "farFirst": 0.153,
+      "level": 0.705,
+      "atLeastATenth": 0.186,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.3158967257338645,
+        "p99": 0.34095970416342425
+      }
+    },
+    {
+      "near": 0,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.0028935858015631767,
+        "standardDeviation": 0.13430705892244132,
+        "minimum": -0.3560770430494813,
+        "maximum": 0.36302471088470156
+      },
+      "gapMetres": {
+        "mean": 0.04009465719904776,
+        "standardDeviation": 1.876179075401799,
+        "minimum": -4.975558318248091,
+        "maximum": 5.095122253175941
+      },
+      "nearFirst": 0.15,
+      "farFirst": 0.163,
+      "level": 0.687,
+      "atLeastATenth": 0.189,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31551068007797767,
+        "p99": 0.3405454971659765
+      }
+    },
+    {
+      "near": 1,
+      "far": 2,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": -0.002251926197467128,
+        "standardDeviation": 0.134604840232883,
+        "minimum": -0.34659867061054683,
+        "maximum": 0.34795778469515426
+      },
+      "gapMetres": {
+        "mean": -0.031358447032021744,
+        "standardDeviation": 1.88017486493195,
+        "minimum": -4.826618136601289,
+        "maximum": 4.8810652418487
+      },
+      "nearFirst": 0.153,
+      "farFirst": 0.15,
+      "level": 0.697,
+      "atLeastATenth": 0.19,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31544779750993257,
+        "p99": 0.3271633913386722
+      }
+    },
+    {
+      "near": 1,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.00146997468126051,
+        "standardDeviation": 0.13067394820793726,
+        "minimum": -0.34106590349347243,
+        "maximum": 0.34795778469515426
+      },
+      "gapMetres": {
+        "mean": 0.02030038284268991,
+        "standardDeviation": 1.8255788332967966,
+        "minimum": -4.782462689123402,
+        "maximum": 4.8810652418487
+      },
+      "nearFirst": 0.154,
+      "farFirst": 0.153,
+      "level": 0.693,
+      "atLeastATenth": 0.179,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31479485156228293,
+        "p99": 0.3321255364821809
+      }
+    },
+    {
+      "near": 2,
+      "far": 3,
+      "races": 1000,
+      "gapSeconds": {
+        "mean": 0.003721900878727638,
+        "standardDeviation": 0.13319275092943222,
+        "minimum": -0.36333292887411517,
+        "maximum": 0.35354095754814807
+      },
+      "gapMetres": {
+        "mean": 0.051632598110327034,
+        "standardDeviation": 1.8610237714801177,
+        "minimum": -5.063410090721468,
+        "maximum": 4.924941597280958
+      },
+      "nearFirst": 0.146,
+      "farFirst": 0.144,
+      "level": 0.71,
+      "atLeastATenth": 0.187,
+      "sizeSeconds": {
+        "p50": 0,
+        "p95": 0.31525853766765977,
+        "p99": 0.3328753907319424
+      }
+    }
+  ]
+}

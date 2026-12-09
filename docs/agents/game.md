@@ -17,14 +17,14 @@ are in **`apps/web/src/game/`**. Every one of those issues says `Component: apps
 paragraph exists to stop that being read as a mistake.
 
 **`apps/mobile/capacitor.config.ts` sets `webDir: '../web/dist'`.** The Android shell wraps
-**apps/web's build** — that is #85's own premise, *"the mobile shell wraps the same web build, so
+**apps/web's build** — that is #85's own premise, _"the mobile shell wraps the same web build, so
 there is exactly one client and a divergence between the two is impossible rather than merely
-discouraged"*. So a renderer under `apps/mobile/src` would typecheck, test green, and **never be
+discouraged"_. So a renderer under `apps/mobile/src` would typecheck, test green, and **never be
 copied into the APK**. It would be the false pass `apps/mobile/README.md` §4 warns about, arrived at
 from a new direction.
 
 Three things reinforce it. [ADR 0008](../adr/0008-mobile-client-architecture.md) D-1 chose
-Capacitor partly *for* web UI reuse. §2's layout already describes `apps/mobile` as the shell. And
+Capacitor partly _for_ web UI reuse. §2's layout already describes `apps/mobile` as the shell. And
 both gates that can verify this work — the accessibility gate (§4e) and the browser gate (§4f) —
 run against `apps/web` only; #94 has a WCAG AA contrast criterion, and putting the HUD in
 `apps/mobile` would place it outside the one gate built to check exactly that.
@@ -42,12 +42,12 @@ relates to #40's Web Bluetooth transport.
 stand here unqualified — a reviewer who remembers it is reading the old file.** Nothing in
 `apps/web` reached for #87's Capacitor BLE transport, so the shell shipped a web build that could
 not pair with anything on Android. Three things were missing and all three are now there:
-`apps/mobile` declared no `exports` (so nothing *could* import it), nothing implemented
+`apps/mobile` declared no `exports` (so nothing _could_ import it), nothing implemented
 `CapacitorBlePort` against the real `BleClient` (so there was nothing to hand the transport), and
 `main.tsx` had no way to tell a WebView from a browser.
 
 **How the choice is made now.** `support/capacitor.ts` asks `Capacitor.isNativePlatform()` — not the
-user agent, because a Capacitor WebView *is* Chrome and reports itself as Chrome, and not
+user agent, because a Capacitor WebView _is_ Chrome and reports itself as Chrome, and not
 `'Capacitor' in window`, because Capacitor's web build defines that global too. `main.tsx`'s
 `buildPlatform` — named `buildRideController` until #284 gave it a second thing to build — is
 asynchronous for exactly this: inside the shell it `import()`s
@@ -66,7 +66,7 @@ is `availability()`'s production caller now, and the Devices screen is what reac
 there: `openCapacitorTrainer` in `apps/web/src/ride/trainer.ts` is the Android counterpart of
 `openWebBluetoothTrainer`, `apps/mobile/src/ble/fitness-machine-channel.ts` implements
 `packages/sensors/protocol`'s `FitnessMachineChannel` over the plugin, and everything that decides
-*what may be written* — `createTrainerControl`, the bounding, the quantisation, the feature gating
+_what may be written_ — `createTrainerControl`, the bounding, the quantisation, the feature gating
 — is the same platform-free code on both, which is #39's promise being kept for the one operation
 that writes. What is **not** established is that any of it has reached a trainer: that is
 [validation 0002](../validation/0002-android-shell-and-game.md) Parts B–D, and its result tables
@@ -74,8 +74,8 @@ are still empty. Write "works on Android" again only when one of them is filled 
 
 ⚠️ **The write is `port.write`, never `port.writeWithoutResponse`, and the wrong one is declared on
 the port so the swap is a red test.** `FitnessMachineChannel` warns that an unacknowledged write
-*"compiles, satisfies every test in this file, and reintroduces exactly the fire-and-forget failure
-the client exists to prevent"* — so `plugin-port.ts` declares the unsafe sibling, `ble-client.ts`
+_"compiles, satisfies every test in this file, and reintroduces exactly the fire-and-forget failure
+the client exists to prevent"_ — so `plugin-port.ts` declares the unsafe sibling, `ble-client.ts`
 implements it, nothing calls it, and `fitness-machine-channel.test.ts` asserts it stays uncalled.
 The same shape `web-bluetooth/src/gatt.ts` uses for `writeValueWithoutResponse`.
 
@@ -93,7 +93,7 @@ an FTMS Reset", is reading an old file. On the owner's trainer an acknowledged `
 (2026-09-21) — while also revoking control. The owner **accepted end-of-ride retention** on the
 condition, measured and met, that the app can take control again. So `TrainerControl.letGo()` in
 `packages/sensors/protocol` sends a **Stop** and keeps control, and every release goes through
-`ride/controller.ts` §`releaseTrainer` — *End ERG*, the end of a workout, stopping a ride, a game
+`ride/controller.ts` §`releaseTrainer` — _End ERG_, the end of a workout, stopping a ride, a game
 ride ending by button or by navigating away, and (#3404) a game-ride frame that throws with no
 optional mode left to end (`game/ride-fault.ts`; `ride-loop-fault.test.tsx`). What survives from #442 is structural: one release; it
 is **not reported as a loss** (no "Control lost", and a workout ends rather than pausing); nothing
@@ -103,8 +103,8 @@ trainer's floor before its Stop.** A ramp test ended with the machine keeping it
 the simulator) through the Stop, under a spent rider. So a workout's release hands `beginRelease` the
 machine's own minimum, written as a `0x05` immediately before the `0x08` on the client's one queue,
 unless the session knows the trainer is already at the floor with nothing on the wire. A step-down
-the trainer does not confirm is told as `workout/session.ts` §`STEP_DOWN_UNCONFIRMED` on *Not
-released*. *End ERG* and a game ride's release are unchanged.
+the trainer does not confirm is told as `workout/session.ts` §`STEP_DOWN_UNCONFIRMED` on _Not
+released_. _End ERG_ and a game ride's release are unchanged.
 ⚠️ **Easing a rider DURING a workout is a different command**
 ([#441](https://github.com/openzigs/onyourleft/issues/441)): this trainer honours `0x05` Set Target
 Power to within ±2 W, so a free-ride block, a stalled rider and a paused ride write the machine's own
@@ -137,22 +137,44 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides ten scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-three scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
-`fixed-power` at 120 W, and #3444's `follows-6m`, `follows-12m` and `wanders-15m`) over three synthetic 6 km courses (flat, hilly, rolling) on the line and plan
-the session builds (`groupLine`, `groupRidePlan`) and the two calls it makes each tick
-(`stepGroupRide`, then `stepCues`), on one seed fixed in the harness. ⚠️ Its tick is 0.25 s, the
-scripted rides' of #3300 and #3301, not the game's 0.05 s: the rules decide once a 1 s window either
-way, and at the game's tick a marked ride ran past a case's 5 s under the nightly coverage run. It prints a score table, numbers only (cohesion, rotations, cues a minute,
-corrections, time beyond the draft reach, the average made, and the four of the owner's note on the
-issue: the slip after a rejoin, cohesion at a crawl, `past-front` a minute, the group's speed swing),
-then each pass mark with its reason beside it, writes the scores, numbers and seeds only, under
+`fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
+minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
+wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told`,
+#3446's `sits-in` and #3760's `brief-stop`, whose stop and start again a case rides twice)
+over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
+`presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
+for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
+14 km level, at a steady 150 W, 150 W coasting 4 s a minute, and 180 W; `holds-target.ts`) and
+holds what the group's speed does on the level after it: its mean, its time under 19 mph, the
+most it changes in 10 s, and the ride's average. **Since #3502 it rides the session as the game does**
+(`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
+drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
+rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a
+pull. It prints a score table, numbers only (cohesion, rotations, cues a minute, corrections, time
+beyond the draft reach, the average made, the four of the owner's note on the issue, and #3502's six:
+role flips a minute, time `off-the-front`, turns out of order, _In line_ against the drawn place,
+the longest change after a press, and bots through a rider who holds their place), then each pass
+mark with its reason beside it, writes the scores, numbers and seeds only, under
 `tools/group-ride-harness/results/` (ignored by git), and **exits 1 below a pass mark**. It needs no
 model and no network, so **two runs write the same bytes**, and unlike the model harness **its marks
 are a CI gate**: `marks.flat.test.ts`, `marks.hilly.test.ts` and `marks.rolling.test.ts` ride every
-marked rider in `pnpm run test`. The marks and their reasons are in `tools/group-ride-harness/marks.ts`; a change that
-moves a mark on purpose moves it there, in the same pull request, with the reason. A stop on a climb
-is not ridden yet: #3405 and #3406 are what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
+marked rider in `pnpm run test`, two minutes of ride a case, because one case a ride at the game's
+tick runs past a case's 5 s under coverage. The marks and their reasons are in
+`tools/group-ride-harness/marks.ts`; a change that moves a mark on purpose moves it there, in the same
+pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: `marks.ts`
+§`WRITTEN_RED` lists each ride below its mark on the day #3502 wrote it, with the issue that fixes it;
+the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
+take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
+180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
+it, never `off-the-front`, and one re-seat for a real break.
+`sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
+3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
+does, an attack is still counted, and a drop ride leaves with the rider. A stop just
+before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -1064,7 +1086,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58), never the village's frozen 50, and its
+                        (approved 58, 54 since #3319), never the village's frozen 46, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1137,9 +1159,23 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         speed while the line is paced to the rider; and the
                         phase and the rider's role, for the log. **The
                         rider has stopped** (`riderStopped`) while the
-                        recording under the ride is paused, the recorder's
-                        auto-pause included, or the power reading is not
-                        live. The bots are drawn through the lap race's
+                        power reading is not live, and the line waits.
+                        **A paused ride freezes the whole group** (#3621:
+                        `GroupRideSessionStep.paused`, the recording under
+                        the ride paused by the rider or the recorder's
+                        auto-pause): a paused step steps nothing, so the
+                        group's clock, its bots, the cues and the ledger
+                        stand still and carry on from there, and
+                        `groupRideDrawing` draws each bot where it stands
+                        (`GroupRideSession.held`). **And the rider stands
+                        with it**: on such a frame `GameView` runs no
+                        simulation step (`GameSimulation.skipTo`), and at
+                        the HUD's *Resume* a group ride rides none of the
+                        time the loop was stopped. Held under the rider's own
+                        pause (`GameTrainerPort.recordingPausedByRider`, not
+                        the recorder's automatic one) the HUD says *Ride
+                        paused* with a *Resume ride* button, and while held
+                        it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
                         `stepPackLayout`'s `singleFile`, a row to each
                         member, a bike length and the wheel gap apart, in
@@ -1153,7 +1189,18 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         by `lanes.ts` §`stepSteer`, out through
                         `steeredLateral`, and the lane follows the role, so
                         a pull-off press (#3307) needs to reach the rules
-                        only. A drawing only: nothing reads it back
+                        only. **A rider changing places in the line is drawn
+                        one lane to the RIGHT** (#3622: `GROUP_MOVE_LANE`,
+                        `riderOutOfPlace`) while the layout has a bot to
+                        draw past them, and back across once it has drawn
+                        them a bike length of room: the rules' line is a
+                        wheel gap a rider and the drawn one a bicycle and a
+                        wheel gap (#3633), and in the line's lane nothing is
+                        drawn through the rider. The layout is handed each
+                        member's seat (`PackRacer.seat`), so a pass the
+                        rules have seated is drawn at once, and a row steps
+                        back at `LINE_STEP_BACK_METRES_PER_SECOND`.
+                        A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
                         is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
@@ -1194,7 +1241,22 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         *Sit in* (the design toggle at the 48 px ride size)
                         in the actions panel, inside the touch lock, held
                         drawn while the rider is on the front
-                        (`controlsHeld`). Three inputs, one press: the lane
+                        (`controlsHeld`). **The pull's length** (#3631):
+                        *Shorter pull* and *Longer pull* either side of
+                        *Pull length 30 s*, under *Sit in*, 10 s to 2 min
+                        by 10 s (`pullSecondsAfter`), and a pad's D-pad
+                        up/down and shoulders, or the shell's numbered 5
+                        and 6 (`readPullLengthPads`, through
+                        `GamepadIntents`). `ride-group.ts`
+                        §`changeGroupPullLength` holds it
+                        (`riderPullSeconds`), hands it to the rotation each
+                        step (`riderPullMs`: the pull RUNNING moves, its
+                        asks with it) and keeps it (`presses`,
+                        `pull-length`); `GameView` says the new length once
+                        through the live region
+                        (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
+                        PHONE, where a third row does not fit (`theme.css`
+                        §"#3631"; a pad still steps it). Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1226,6 +1288,76 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/plan-solve.ts, plan-worker.ts
+                        the group's plan SOLVED ONCE, IN A WORKER (#3614,
+                        the owner's ruling of 2026-12-01: the app says
+                        when it is working, and never freezes without a
+                        word). One solve of a 48 km route is 1.6 s on a
+                        desk, and the chooser ran up to four on its own
+                        thread on every change. ⚠️ A plan reads **the
+                        route and the speed, nothing else**: an answer is
+                        kept under the route's profile object and the
+                        speed (`GROUP_PLANS_KEPT` a route), so the size,
+                        the kind and the coaching ask nothing. The chooser
+                        never solves: `choice.ts` §`groupRideSetup` reads
+                        what is KNOWN and lists what it lacks,
+                        `GroupPlanner.want` solves those in
+                        `plan-worker.ts`, one at a time, and a newer want
+                        ENDS a solve no longer wanted. While the asked
+                        group's plan is being made `GroupRideAsked.planning`
+                        is set: *Ride* is `aria-busy`, unavailable,
+                        described by the line beside it, and ignores a
+                        press. ⚠️ That `role="status"` line is straight
+                        after *Ride* (`StageChooser.tsx`
+                        §`GroupPlanningLine`, the owner's ruling on
+                        PR #3624), mounted EMPTY wherever the group's
+                        control is, switch off too, so its words are
+                        announced; and it reads
+                        `GROUP_RIDE_PLANNING_TEXT` only once a plan has
+                        been `GROUP_RIDE_PLANNING_DELAY_MS` (half a
+                        second) in the making, so a test of the words
+                        needs a fake `setTimeout`. The press reads the kept
+                        answer (`groupRidePlan`, through domain
+                        `groupPlanOf`): no solve. ⚠️ jsdom has no `Worker`,
+                        so every other suite solves in `want` itself and
+                        never sees a plan being made:
+                        `plan-worker-testing.ts` §`HeldPlanWorker` stands
+                        where `Worker` does and answers when told. ⚠️ A
+                        route fixture shared by a file's cases is planned
+                        once for the file: a case about planning needs a
+                        route of its own. `group-ride-planning.test.tsx`
+                        counts solves through the real `GameView`;
+                        `browser/ride-hud-group.browser.spec.ts` §#3614
+                        holds the built worker to answering
+    src/game/group-ride/walkthrough.ts
+                        the FIRST-RIDE WALKTHROUGH (#3425): one slow
+                        rotation, each step said on the cue line BEFORE the
+                        change it names. Offered on *Your ride* the first
+                        time the group is switched on on a device, with
+                        *Skip* (`StageChooser.tsx`
+                        §`GroupWalkthroughControl`), and from the setup's
+                        own *Show me how it works* at any time after;
+                        `GroupRideKept.walkthroughSeen` keeps a skip or a
+                        ride to the end. Its group is `choice.ts`
+                        §`groupWalkthroughChoice`: three bots, 85 % of a
+                        suggested speed or 22 km/h with none, held inside
+                        the plan's reachable range, and a 15 s rider's pull
+                        through domain `RotationSetup.riderPullMs`
+                        (`GROUP_RIDE_CODE_VERSION` **3**; absent, the line
+                        is `main`'s, which `rotation.test.ts` holds to
+                        `fixtures/rotation-main.ts`). `stepWalkthrough` is a
+                        ratchet that READS the line after the rules decide
+                        and hands nothing back, so no step waits for a
+                        press and no rule waits for a step; the ordinary
+                        cues are not shown while it runs nor for the shown
+                        time of its last sentence. Sitting in ends it with
+                        one sentence. The fact says so
+                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
+                        is handed to it yet (#3423), and after it the ride
+                        keeps the walkthrough's speed: changing to the
+                        chosen one waits on #3424's re-plan.
+                        `walkthrough.test.ts` holds each sentence's frame
+                        before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
                         ADR 0101 D-6.6, the owner's ruling 4: **its first
                         case** (#3303). In simulation mode a ride with the
@@ -1246,6 +1378,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ridden a part a case. **ERG**: a workout with the
                         group forced beside it sends the same bytes at the
                         same frames, and the same release after *End ride*.
+                        **The walkthrough** (#3425): started by the setup's
+                        *Show me how it works*, held write for write to the
+                        same ride at the same factors with no group.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
@@ -1354,7 +1489,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 50 and Delivery's 53
+                        choice is made. The village's 46 and Delivery's 49
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1477,12 +1612,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         whatever the count, the obstacles' three shapes sharing
                         one by a vertex-kind collapse, and a view builds the
                         belt only on the first frame that carries a round, so
-                        an ordinary ride's village frame stays at 50.
+                        an ordinary ride's village frame stays at 46 (50 until #3319).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 50, for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 46 (50 until #3319), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 53 (the 50 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 49 (the 46 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
@@ -1704,7 +1839,27 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`setTargetAtTime`, never a step; `music-duck.test.ts`).
                         Since #2219 *Mute sounds* is pressed while the master
                         mute (the header's, menu routes only) is on, and its
-                        unmuting press clears the master before `begin()`
+                        unmuting press clears the master before `begin()`.
+                        #3306: a group ride cue has a sound per kind
+                        (`GROUP_RIDE_CUE_SOUND`: one each for the twelve
+                        events, the drop ride's urgent warning and its drop,
+                        the coaching fade's one soft note and #3499's
+                        coming-through (pull-off's step with a high note in
+                        front) among them, one
+                        shared by every correction; synthesised notes in
+                        `web-audio.ts`, no audio file, cue bus).
+                        `GameView` plays it on the frame it offers the cue's
+                        sentence, so a sentence dropped from the window keeps
+                        its sound; a quiet mark and a ride with no power
+                        reading select no cue and sound nothing; a
+                        walkthrough line (#3425) is no cue kind and sounds
+                        nothing (`groupRideLineSound`); in *Quiet* every cue
+                        offered still sounds.
+                        `group-ride/cue-sounds.test.ts` reads every sound's
+                        notes back off a fake context (`notesOf`) and rides a
+                        scripted rotation; `group-ride-wiring.test.tsx`
+                        §"#3306" the real ride. ⚠️ The shapes are drafts for
+                        the owner's ear on a moving ride
     src/game/hud/climb-ahead.ts
                         a climb or a descent ahead (#399), read off
                         `RouteProfile.grades` with no new engine, from
@@ -1774,8 +1929,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         a loop's lap splits (#2080): the lap in progress, the
                         last lap and the best, from the laps `courseLine`
                         returned and the recorder's lap time only, so they are
-                        the saved ride's rows; on a loop only, in a race's
-                        standings' place and swapped with them
+                        the saved ride's rows; the lap in progress's power is
+                        the recorder's own average over it (#2263,
+                        `RideSnapshot.courseLapAveragePower`); on a loop only,
+                        in a race's standings' place and swapped with them, and
+                        turned off in Settings as its own panel (`laps`)
     src/game/hud/look-ahead.ts
                         the next 2 km of road on the HUD (#2075, #2291): the
                         road a line at a FIXED scale (200 m of height across the
@@ -1834,7 +1992,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         places and under its class (a ride runs one mode):
                         *In line* (place of how many; under it the pull's
                         countdown ONLY while the rider is on the front, else
-                        the gap to the wheel ahead) and *Group* (the group's
+                        the gap to the wheel ahead; **or the rider's seat,
+                        *Your place 4 of 8*, where the rules' seat is not
+                        the place shown**, #3622; **or how far off the
+                        rider's turn is, *Front in 2 riders · ~50 s* and
+                        *You're next · ~20 s***, #3655: domain
+                        `riderTurnAhead` through `GroupRideHud.frontIn`, for
+                        a rider on a wheel inside the 2 m gap band who has
+                        not sat in, heard in words through
+                        `HudReading.detailSaid`, and never live; the
+                        countdown follows a pull length the rider changes,
+                        #3631) and *Group* (the group's
                         speed now; under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
@@ -1842,7 +2010,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         kind without one is a type error; ⚠️ every sentence
                         is the owner's to approve), a labelled notice drawn
                         as the AI pacer's line, on the HUD for 8 s of the
-                        group's clock. `ride-group.ts` steps domain
+                        group's clock. `line-up` (#3655) is said for one
+                        pull change a turn, the one that makes the rider
+                        third (domain `CUE_LINE_UP_SEAT`), in a line of six
+                        or more (`CUE_LINE_UP_LINE_LEAST`), which keeps the
+                        ride under `CUE_CEILING_PER_MINUTE`. `ride-group.ts` steps domain
                         `stepCues` on each tick's rotation and the view it
                         read (`GroupRideTick.line`) with the rider's power
                         (no reading, no cue) and keeps the last cue;
@@ -1858,6 +2030,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         real selector onto the real HUD and screens every
                         sentence; `browser/lap-race-hud.browser.spec.ts`
                         §"#3305" holds the layout (`?group=ride`).
+                        **A group ride keeps the rider's arrangement**
+                        (#3495): with focus chosen the readout adds a row,
+                        *In line*, *Group* and the draft
+                        (`focus-readout.ts` §"A group ride's row"), and the
+                        totals strip is drawn where chosen (not upright);
+                        only a room, a round and a lap race hold the full
+                        one (`HudCore.tsx` §`holdsTheFullArrangement`).
+                        `ride.html?group=ride` starts a real one, measured
+                        by `ride-hud-group.browser.spec.ts` §"#3495".
                         **Coaching levels** (#3422, ADR 0101 D-5.7): domain
                         `CUE_LEVELS` handed to `startCues`, the table
                         `CUE_LEVEL_KINDS`; learn fades to remind after
@@ -1865,7 +2046,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         line: the *In line* field is labelled with the role
                         (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
                         (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
-                        `GameView` offered the announcer that frame
+                        `GameView` offered the announcer that frame.
+                        **Off the front** (#3493, role `off-the-front`) at
+                        every level: *In line* reads *Ahead*, the cue line
+                        holds `GROUP_RIDE_AHEAD_SENTENCE` (Quiet too), and
+                        *Pull off left* says `PULL_OFF_AHEAD_SENTENCE`
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2190,6 +2375,73 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`GameView`: every ride but a Delivery round); lever
                         `-parked-cars`, pages `town=houses`, `town=commercial`
                         and `town=streets`.
+    src/game/field-life.ts
+                        life in the mapped fields (#3286): SCENERY, never read
+                        by a simulation or the trainer. Small seeded herds of
+                        cows and sheep on a mapped `meadow` or `grassland`,
+                        still (grazing or head up, by hash; no walk cycle),
+                        and round bales on mapped `farmland`. Hashed
+                        from the seed and a fixed cell of the ground, so a
+                        place is the same on every ask. A piece stands inside
+                        its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
+                        the mask says `farmland`, ≥ 25 m from ANY stretch of
+                        the ridden road and 10 m from every mapped street and
+                        path: never on a road or a verge. ⚠️ **Mapped fields
+                        only**: the procedural world, the owner's village and
+                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        to show** (`balesInSeason`, from the season it was told
+                        by `GameView.setSeason`): late summer and autumn, from
+                        1 September (the clock's first autumn) until its winter
+                        starts; none in the tropics or with no hemisphere.
+                        `scene.ts` asks about the road 40 m ahead, again per
+                        16 m cell, and stands each on the frame's ground.
+                        Shapes since #3384's ruling: Quaternius's CC0 Farm
+                        Animal Pack cow and sheep and a pipeline-made bale,
+                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        nodes in `field-life-shapes.ts`, made by
+                        `tools/realistic/blender/process_field_life.py`);
+                        no shapes loaded, no belt. Shed at rung 2 with the
+                        parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
+                        `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
+                        one call, inside `realistic-budget.ts`
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
+                        (1). A mapped field's roadside gate stands where the
+                        field starts past another mapped class (`settlements.ts`
+                        §`atFieldMouth`), in the fence's own draw. Lever
+                        `-field-life`.
+    src/game/moving-cars.ts
+                        the moving cars of an ordinary ride (#3283): SCENERY,
+                        never a hazard, no sound and no game event. Oncoming
+                        in the other half (middle 2.05 m out) and crossing a
+                        mapped crossroads whose street runs straight over the
+                        route. ⚠️ **A function of the rider's drawn distance,
+                        never a clock** (the cyclists' rule): a replay at any
+                        frame rate draws the same traffic, and a crossing car
+                        has left the carriageway by `MOVING_CAR_CLEAR_METRES`
+                        when the rider is `JUNCTION_CLEAR_METRES` (40 m) short
+                        at ANY speed; the cost is that a car's speed is a share
+                        of the rider's. Rates by the ridden road's setting
+                        (`trafficSettingAt`, off the mapped way it runs along):
+                        none on a path or cycleway, 0.5 a km on a lane, 2.5 in
+                        a town, 5 on a major road. ⚠️ **One rule for the
+                        oncoming half**: a car is dropped where an oncoming
+                        cyclist or an earlier cell's car would come within the
+                        gap along the road, or where the rider's own line comes
+                        within it at an apex; the cyclists are never moved.
+                        Only on a route ride with map data, at a rung that
+                        draws people, and never in a lap race, a room, a
+                        Delivery round, beside the pacer or a ghost, or on an
+                        open-world ride (#2916). Drawn by §`ParkedCarBelt` in
+                        its one call, ≤ `MOVING_CARS_MAX` (3), each with its
+                        wheels and in a parked car's place, so the belt's worst
+                        frame is #3278's; pose by `deliveryCarPose`, baked on
+                        the CPU, only the moving cars' range re-uploaded a
+                        frame (`realistic-budget.ts`
+                        §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
+                        said by `SceneInput.movingCars` (`GameView`: a free ride
+                        or a workout).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -2594,10 +2846,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         wraps, a side of the street in turn (by which way
                         each door faces), nearest the point 14 m up the road
                         from the RIDER (`nearWraps`; never the road's
-                        ranking), asked again every `MAPPED_KIT_STRIDE_METRES`
-                        (10 m) and the belt refilled when the answer changes,
-                        so wraps keep beside the rider through a 100 m chunk
-                        (⚠️ a refill up to every 10 m on a street of wraps);
+                        ranking), so wraps keep beside the rider through a
+                        100 m chunk. Two refill rules (`three-renderer.ts`
+                        §`MappedBuildingBelt.needsRefill`): with the kit
+                        loaded the belt asks every `MAPPED_KIT_STRIDE_METRES`
+                        (10 m), and runs the selection into scratch where the
+                        six candidates, AS A SET, are other plans than the
+                        last refill's, or where the last refill drew fewer
+                        than six (#3356: there the guard's answer moves while
+                        the candidates do not); and it is REWRITTEN only where
+                        the wraps that selection would draw are other plans
+                        (`wrapsWouldChange`). ⚠️ A refill every 18 to 29 m on
+                        a street of wraps, 10 m at the most, where a chunk
+                        is 100 m;
                         `MAPPED_KIT_TRIANGLES` (18 000),
                         out of the pooled 23 040 which is NOT raised, and one
                         wrap fewer wherever a wrap would cost the frame a
@@ -2875,11 +3136,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         straight and does not follow the road); an open span
                         32 m each side, less where the mapped bridge ends
                         sooner (where an abutment has room there: #3270, else
-                        on along the track joined to it to where one does)
+                        on along the track joined to it to where one first
+                        does, found to a quarter metre, so a square bridge's
+                        two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
-                        at a short abutment where one stands clear of the
-                        road, else at a grass end, or open — none of
+                        at a short abutment where one stands on its seat
+                        clear of the road, else at a grass end (never a
+                        concrete face down to the ground: on a short bridge
+                        at a skew of about 14 to 45 degrees none has room
+                        for its seat within the span, #3525), or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on

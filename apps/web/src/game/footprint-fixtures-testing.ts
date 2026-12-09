@@ -1549,6 +1549,7 @@ export function yardsFixture(latitude = FIXTURE_LATITUDE): {
  * - **Right, 1 300–1 700 m**: residential land, 8 m to 120 m back, and from
  *   1 200 m to 2 400 m a highway 40 m out along the road — a noise barrier
  *   where the houses are, and none through the field after them.
+ * - **Right, 1 720–1 880 m**: a garden, 6 m to 30 m back — a clipped hedge (#3320).
  * - **Right, 1 900–2 300 m**: a field, the same shape.
  * - **Left, 900–1 300 m**: a field with a wood behind it from 60 m.
  * - **Left, 1 300–1 700 m**: a wood from 4 m back.
@@ -1575,6 +1576,7 @@ export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
         land('allotments', 900, 1_100, 12, 80),
         land('park', 1_100, 1_300, 4, 200),
         land('residential', 1_300, 1_700, 8, 120),
+        land('garden', 1_720, 1_880, 6, 30),
         land('farmland', 1_900, 2_300, 8, 120),
         land('farmland', 900, 1_300, -60, -4),
         land('wood', 900, 1_300, -300, -60),
@@ -1597,6 +1599,56 @@ export function sceneryFixture(latitude = FIXTURE_LATITUDE): {
           kind: 'highway',
         },
       ],
+    },
+  };
+}
+
+/**
+ * #3286's fixture: a rural road between pasture and arable fields, for the
+ * owner's by-eye frames (`?town=pasture`, whose before is
+ * `levers=-field-life`; a `date=` in September or October for the bales).
+ * No real place, no building.
+ *
+ * - **Right, 900–1 500 m**: a meadow from 4 m back to 300 m.
+ * - **Right, 1 500–1 600 m**: a wood, from 4 m back.
+ * - **Right, 1 600–2 200 m**: grassland, the same shape.
+ * - **Left, 900–1 450 m**: farmland from 4 m back, then a wood to 1 550 m,
+ *   then farmland again to 2 200 m — where each field starts past the wood,
+ *   its gate is in the roadside.
+ *
+ * ⚠️ **Every field reaches 4 m from the road's line**, the owner's finding of
+ * 2026-11-28 on #3384: mapped from 8 m back, no field reached the roadside
+ * and the fixture showed no gate. `countryside.test.ts` holds a gate past
+ * each wood, on this fixture.
+ */
+export function pastureFixture(latitude = FIXTURE_LATITUDE): {
+  readonly profile: RouteProfile;
+  readonly origin: CorridorOrigin;
+  readonly corridor: WorldCorridor;
+} {
+  const profile = northRoute(3_000, () => 10, { latitude });
+  const origin = corridorOrigin(profile);
+  const land = (kind: string, from: number, to: number, near: number, far: number) =>
+    landBeside(profile, origin, 'landuse', kind, from, to, near, far);
+  return {
+    profile,
+    origin,
+    corridor: {
+      routeId: 'pasture',
+      origin,
+      covered: () => true,
+      coveredBoxes: [{ minX: -1_000, maxX: 1_000, minZ: -500, maxZ: 3_500 }],
+      landUse: [
+        land('meadow', 900, 1_500, 4, 300),
+        land('wood', 1_500, 1_600, 4, 300),
+        land('grassland', 1_600, 2_200, 4, 300),
+        land('farmland', 900, 1_450, -300, -4),
+        land('wood', 1_450, 1_550, -300, -4),
+        land('farmland', 1_550, 2_200, -300, -4),
+      ],
+      buildings: [],
+      paths: [],
+      streets: [],
     },
   };
 }

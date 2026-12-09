@@ -6,10 +6,13 @@
  * when the connection goes.
  *
  * ```text
- * connecting ──welcome──▶ joined ──socket closes──▶ lost ──backoff, fresh ticket──▶ connecting
- *     │                                               │
- *     └──refuse / 4001–4006────────▶ refused          └──past the rejoin window──▶ gone
+ * connecting ──welcome──▶ joined ──socket closes, or frames stop──▶ lost ──backoff, fresh ticket──▶ connecting
+ *     │                      │                                     │
+ *     └──refuse / 4001–4007──┼──▶ refused                          └──past the rejoin window──▶ gone
+ *                            └──back in front, link dead──▶ lost ──at once, backoff reset──▶ connecting
  * ```
+ *
+ * Once welcomed, `instance-full` (4007) is not final: see "Rejoin".
  *
  * Nothing here names a socket, a timer or a clock: they arrive as a
  * {@link RoomLink}, a {@link RoomTimers} and a `now`, so the whole machine is
@@ -48,6 +51,36 @@
  * meanwhile; past {@link REJOIN_GIVE_UP_MS} this stops trying, because the
  * room would seat a rider who came back later as somebody new at 0 m.
  *
+ * While it holds a seat — the room has welcomed it, and it is inside that
+ * window — `instance-full` is a lost connection too (#3770): an instance at its
+ * socket ceiling can refuse a rejoin when strangers' sockets arrive within one
+ * round trip of it, and the seat is still the rider's, so the session tries
+ * again with the same backoff. Before any welcome it is final, as before.
+ *
+ * ## The app in the background — #3750
+ *
+ * A WebView's JavaScript and timers stop while the app is in the background,
+ * and the socket can die there without a close event. Two checks find out:
+ *
+ * - **Frame silence is a lost link.** The room sends a frame every
+ *   `frameIntervalMs` while a ride runs; {@link FRAME_SILENCE_INTERVALS} of
+ *   them with none, while the page is visible, closes the socket and goes
+ *   `lost` exactly as a close does. Armed only from the link's first frame,
+ *   and off once a race has finished, because a race's room sends none
+ *   before its start or after its finish. Never while the page is hidden: a
+ *   throttled timer is not a silent room.
+ * - **Back in front of the rider** ({@link RoomSession.returned}: the page
+ *   shown again, or the network back): a link with no socket reconnects at
+ *   once with the backoff reset; a socket whose newest frame is older than the
+ *   same bound gets {@link RETURN_GRACE_MS} for the frames a frozen page has
+ *   queued to arrive, and then the same. A link that is alive is left alone.
+ *   Time away is measured on `wallNow`, a clock that kept running while the
+ *   app was suspended: from the room's last word, past
+ *   {@link REJOIN_GIVE_UP_MS}, the session is `gone` without one more request.
+ *
+ * ⚠️ What neither can see: a race's room before its first frame sends
+ * nothing, so a socket that died there is found only by its close.
+ *
  * ## A lap race — #1911, ADR 0060 D-5.4
  *
  * A welcome whose `roomConfig.lapRace` is set makes the room a lap race. The
@@ -64,6 +97,7 @@
 
 import { fieldDraftFactors } from '@onyourleft/physics';
 import {
+  ACCEPTED_PROTOCOL_VERSIONS,
   decodeRoomMessage,
   encodeMessage,
   PROTOCOL_VERSION,
@@ -107,11 +141,39 @@ export const REJOIN_GIVE_UP_MS = 55_000;
  */
 export const KEEPALIVE_INTERVAL_MS = 500;
 
+/**
+ * How many frame intervals without a frame, while the page is visible, are a
+ * lost link — #3750: 4 s at the room's 1 Hz.
+ */
+export const FRAME_SILENCE_INTERVALS = 4;
+
+/**
+ * How long, after the app comes back, a socket the system still calls open has
+ * for a frame to arrive before it is taken as dead — #3750. A page that was
+ * frozen gets the frames queued for it at once, and a live room sends its next
+ * within one interval, so this is short of the one second a dead link is
+ * allowed before the fresh ticket goes.
+ */
+export const RETURN_GRACE_MS = 500;
+
 /** How many refused tickets in a row are retried before the session gives up. */
 const TICKET_REFUSALS_RETRIED = 2;
 
-/** Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`). */
-const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006]);
+/**
+ * Close codes a room ends a connection with that mean "do not come back" (`close-codes.ts`).
+ * 4007 is `instance-full` (#3749): the rider is told, and nothing more is asked
+ * of the instance until they ask again — never a retry loop against a box
+ * that is already carrying all it can. Except while the session holds a seat
+ * (#3770): then it is retried with the backoff, inside the rejoin window only.
+ */
+const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 4006, 4007]);
+
+/** The refusal a final close code says, when no `refuse` came before it. */
+function refusalOfCloseCode(code: number): RefuseReason | 'replaced' {
+  if (code === 4006) return 'replaced';
+  if (code === 4007) return 'instance-full';
+  return 'room-closed';
+}
 
 /**
  * Why no ticket will come, however often it is asked — each its own sentence
@@ -127,6 +189,8 @@ const FINAL_CLOSE_CODES: ReadonlySet<number> = new Set([4001, 4002, 4004, 4005, 
  * - `cannot-seal` — the ticket route is sealed-only (#1210, ADR 0047 D-7
  *   phase 2) and this device cannot seal to its instance now: no card, a copy
  *   a website served, or keys refused. Nothing was asked of the room.
+ * - `account-unconfirmed` — 403 `account_unconfirmed` (#3983): the hosted
+ *   sign-up holds the ticket until the rider's address is confirmed.
  */
 export type TicketRefusal =
   | 'not-signed-in'
@@ -134,11 +198,21 @@ export type TicketRefusal =
   | 'no-such-room'
   | 'no-declared-mass'
   | 'instance-refused'
-  | 'cannot-seal';
+  | 'cannot-seal'
+  | 'account-unconfirmed';
 
 /** A ticket, or why there is none. */
 export type TicketAnswer =
-  | { readonly kind: 'ticket'; readonly ticket: string }
+  | {
+      readonly kind: 'ticket';
+      readonly ticket: string;
+      /**
+       * What the instance sent beside the ticket for the socket's upgrade
+       * (#3793), if it sent one: it tells the instance whose socket this is
+       * before the hello, and admits nobody.
+       */
+      readonly rejoinToken?: string | undefined;
+    }
   /** The instance refused, or would: final. */
   | { readonly kind: 'refused'; readonly reason: TicketRefusal }
   /** Nothing answered: try again later. */
@@ -173,7 +247,8 @@ export type RoomReportAnswer =
 /** How a session reaches a room. `room-port.ts` builds the production one. */
 export interface RoomLink {
   ticket(roomId: string): Promise<TicketAnswer>;
-  open(roomId: string, events: InstanceSocketEvents): InstanceSocket;
+  /** `rejoinToken` is the ticket answer's, for this socket's upgrade (#3793). */
+  open(roomId: string, events: InstanceSocketEvents, rejoinToken?: string): InstanceSocket;
   /**
    * Report the rider in seat `riderId` of `roomId` — #789, the instance's
    * `POST /v1/rooms/{roomId}/reports`. By SEAT: the room says who sits there.
@@ -340,6 +415,17 @@ export interface RoomSessionOptions {
    * gate's control turns fan-out off with it (`browser/room-harness.ts`).
    */
   readonly acceptFrame?: (() => boolean) | undefined;
+  /**
+   * Whether the page is in front of the rider (#3750): frame silence is not
+   * read as a lost link while it is not. Always, when absent.
+   */
+  readonly visible?: (() => boolean) | undefined;
+  /**
+   * A clock that kept running while the app was suspended, in milliseconds
+   * (#3750): what time away is measured on. `Date.now` when absent. `now`
+   * is the platform's monotonic clock, which may stand still in a deep sleep.
+   */
+  readonly wallNow?: (() => number) | undefined;
 }
 
 /**
@@ -361,6 +447,13 @@ export class RoomSession {
   #retry: unknown;
   #attempt = 0;
   #ticketRefusals = 0;
+  /**
+   * The version this session says hello with: {@link PROTOCOL_VERSION}, until
+   * an instance refuses it `protocol-mismatch` — an instance still on version
+   * 5 (#3749, the owner's ruling of 2026-12-05) — and then the oldest this
+   * build still speaks, once. Such an instance never sends `instance-full`.
+   */
+  #protocol = PROTOCOL_VERSION;
   #sequence = 0;
   #lostSince: number | undefined;
   #snapshots: SnapshotBuffer | undefined;
@@ -383,6 +476,20 @@ export class RoomSession {
   #riderId: number | undefined;
   /** Bumped per connection, so a late event from a superseded socket is ignored. */
   #generation = 0;
+  /** Bumped per connection attempt, so a ticket a newer attempt superseded opens nothing (#3750). */
+  #run = 0;
+  /** The room's frame interval, from the last welcome (#3750). */
+  #frameIntervalMs = 0;
+  /** Whether a frame has arrived on the current link: only then is silence a sign (#3750). */
+  #heardFrame = false;
+  /** When the newest frame arrived, on `now`: the silence check's reading (#3750). */
+  #frameAtMs = 0;
+  /** When the room was last heard from — a welcome or a frame — on `wallNow` (#3750). */
+  #heardAtWall: number | undefined;
+  /** When the link was first lost since the last welcome, on `wallNow`: time away counts from the later of this and the last word. */
+  #lostAtWall: number | undefined;
+  #silenceCheck: unknown;
+  #returnCheck: unknown;
 
   constructor(options: RoomSessionOptions) {
     this.#options = options;
@@ -538,11 +645,34 @@ export class RoomSession {
     if (this.#status.kind === 'left') return;
     this.#setStatus({ kind: 'left' });
     this.#stopReporting();
+    this.#stopWatching();
     this.#clearRetry();
     const socket = this.#socket;
     this.#socket = undefined;
     this.#generation += 1;
     socket?.close(1000, 'left');
+  }
+
+  /**
+   * The app is back in front of the rider, or the network is back — #3750.
+   * A link with no socket reconnects now, the backoff reset; a socket whose
+   * newest frame is older than the silence bound gets {@link RETURN_GRACE_MS}
+   * to show it is alive, and then the same; a link that is alive is left
+   * alone, and so is a session still making its first connection. Away
+   * longer than {@link REJOIN_GIVE_UP_MS}, on `wallNow`, it is `gone`.
+   */
+  returned(): void {
+    const kind = this.#status.kind;
+    if (kind !== 'joined' && kind !== 'lost') return;
+    if (kind === 'joined' && this.#socket !== undefined) {
+      if (this.#fresh() || this.#returnCheck !== undefined) return;
+      this.#returnCheck = this.#options.timers.setTimeout(() => {
+        this.#returnCheck = undefined;
+        if (this.#status.kind === 'joined' && !this.#fresh()) this.#reconnectNow();
+      }, RETURN_GRACE_MS);
+      return;
+    }
+    this.#reconnectNow();
   }
 
   #setStatus(status: RoomSessionStatus): void {
@@ -556,10 +686,11 @@ export class RoomSession {
   }
 
   async #connect(): Promise<void> {
+    const run = ++this.#run;
     // Never synchronously inside the constructor: a link that answered at once
     // would report a change before the caller holds the session it is about.
     await Promise.resolve();
-    if (this.#finished()) return;
+    if (this.#finished() || run !== this.#run) return;
     const { link, roomId } = this.#options;
     // #782's review (B1): an id the instance could not route is refused for
     // good HERE, before a ticket is asked for — never lost and retried, since
@@ -574,7 +705,8 @@ export class RoomSession {
     } catch {
       answer = { kind: 'unreachable' };
     }
-    if (this.#finished()) return;
+    // #3750: a return that reconnected at once while this ticket was on its way.
+    if (this.#finished() || run !== this.#run) return;
     if (answer.kind === 'refused') {
       this.#setStatus({ kind: 'refused', reason: answer.reason });
       return;
@@ -584,6 +716,7 @@ export class RoomSession {
       return;
     }
     const ticket = answer.ticket;
+    const rejoinToken = answer.rejoinToken;
     const generation = ++this.#generation;
     const current = (): boolean => this.#generation === generation;
     let refusedWith: RefuseReason | undefined;
@@ -592,7 +725,7 @@ export class RoomSession {
         if (!current()) return;
         this.#send({
           type: 'hello',
-          protocol: PROTOCOL_VERSION,
+          protocol: this.#protocol,
           physicsVersion: this.#options.physicsVersion,
           ticket,
         });
@@ -619,6 +752,11 @@ export class RoomSession {
             this.#attempt = 0;
             this.#ticketRefusals = 0;
             this.#lostSince = undefined;
+            this.#lostAtWall = undefined;
+            // #3750: the room's word, and a new link whose silence counts from its first frame.
+            this.#heardAtWall = this.#wallNow();
+            this.#heardFrame = false;
+            this.#frameIntervalMs = message.roomConfig.frameIntervalMs;
             // A rejoin is the same seat and the same room clock; a first join
             // starts the buffer.
             this.#snapshots ??= new SnapshotBuffer(message.roomConfig.frameIntervalMs);
@@ -647,6 +785,8 @@ export class RoomSession {
             refusedWith = message.reason;
             return;
           case 'frame':
+            // #3750: a frame that arrived is a link that is alive, kept or not.
+            this.#frameArrived();
             if (this.#options.acceptFrame?.() === false) return;
             this.#framed = true;
             this.#snapshots?.push(message, this.#options.now());
@@ -689,6 +829,7 @@ export class RoomSession {
         this.#generation += 1;
         this.#socket = undefined;
         this.#stopReporting();
+        this.#stopWatching();
         if (this.#finished()) return;
         if (refusedWith === 'ticket-refused' || code === 4003) {
           // A ticket spent or expired on the way: one more, fresh, a couple of times.
@@ -700,19 +841,35 @@ export class RoomSession {
           this.#lose();
           return;
         }
+        const oldest = Math.min(...ACCEPTED_PROTOCOL_VERSIONS);
+        if ((refusedWith === 'protocol-mismatch' || code === 4001) && this.#protocol > oldest) {
+          // An instance on an older version: say hello again in it, at once.
+          this.#protocol = oldest;
+          void this.#connect();
+          return;
+        }
+        const full =
+          refusedWith === 'instance-full' || (refusedWith === undefined && code === 4007);
+        if (full && this.#welcomes > 0) {
+          // #3770: the room still holds this rider's seat; strangers' sockets
+          // filled the instance's spare places a moment before this rejoin.
+          // Lost, not refused: tried again with the backoff, inside the window.
+          this.#lose();
+          return;
+        }
         if (refusedWith !== undefined) {
           this.#setStatus({ kind: 'refused', reason: refusedWith });
           return;
         }
         if (FINAL_CLOSE_CODES.has(code)) {
-          this.#setStatus({ kind: 'refused', reason: code === 4006 ? 'replaced' : 'room-closed' });
+          this.#setStatus({ kind: 'refused', reason: refusalOfCloseCode(code) });
           return;
         }
         this.#lose();
       },
     };
     try {
-      this.#socket = link.open(roomId, events);
+      this.#socket = link.open(roomId, events, rejoinToken);
     } catch {
       this.#lose();
     }
@@ -723,6 +880,7 @@ export class RoomSession {
     if (this.#finished()) return;
     const now = this.#options.now();
     this.#lostSince ??= now;
+    this.#lostAtWall ??= this.#wallNow();
     if (now - this.#lostSince >= REJOIN_GIVE_UP_MS) {
       this.#setStatus({ kind: 'gone' });
       return;
@@ -742,6 +900,104 @@ export class RoomSession {
   #clearRetry(): void {
     if (this.#retry !== undefined) this.#options.timers.clearTimeout(this.#retry);
     this.#retry = undefined;
+  }
+
+  #wallNow(): number {
+    return (this.#options.wallNow ?? Date.now)();
+  }
+
+  /** {@link FRAME_SILENCE_INTERVALS} frame intervals: a frame later than this is a lost link. */
+  #silenceBoundMs(): number {
+    return FRAME_SILENCE_INTERVALS * this.#frameIntervalMs;
+  }
+
+  /**
+   * Whether the link looks alive from here, on `wallNow`: no frame is due
+   * (none yet on this link, or the race is over), or the newest came within
+   * the silence bound.
+   */
+  #fresh(): boolean {
+    if (!this.#heardFrame || this.#finish !== undefined) return true;
+    return (
+      this.#wallNow() - (this.#heardAtWall ?? Number.NEGATIVE_INFINITY) < this.#silenceBoundMs()
+    );
+  }
+
+  #frameArrived(): void {
+    this.#frameAtMs = this.#options.now();
+    this.#heardAtWall = this.#wallNow();
+    this.#heardFrame = true;
+    if (this.#silenceCheck === undefined) this.#watchSilence(this.#silenceBoundMs());
+  }
+
+  /** Look at the frames again in `afterMs`: one timer, moved on rather than reset per frame. */
+  #watchSilence(afterMs: number): void {
+    this.#silenceCheck = this.#options.timers.setTimeout(() => {
+      this.#silenceCheck = undefined;
+      this.#checkSilence();
+    }, afterMs);
+  }
+
+  #checkSilence(): void {
+    // A finished race's room sends no more frames: nothing to read.
+    if (this.#status.kind !== 'joined' || this.#finish !== undefined) return;
+    const bound = this.#silenceBoundMs();
+    const quiet = this.#options.now() - this.#frameAtMs;
+    if (quiet < bound) {
+      this.#watchSilence(bound - quiet);
+      return;
+    }
+    // Hidden, a throttled timer says nothing about the link: look again
+    // later, and the return looks at once.
+    if (!(this.#options.visible?.() ?? true)) {
+      this.#watchSilence(bound);
+      return;
+    }
+    this.#dropLink('silent');
+    this.#lose();
+  }
+
+  #stopWatching(): void {
+    if (this.#silenceCheck !== undefined) this.#options.timers.clearTimeout(this.#silenceCheck);
+    if (this.#returnCheck !== undefined) this.#options.timers.clearTimeout(this.#returnCheck);
+    this.#silenceCheck = undefined;
+    this.#returnCheck = undefined;
+  }
+
+  /** Close the current socket as this client's own act: its close event is no longer heard. */
+  #dropLink(reason: string): void {
+    this.#generation += 1;
+    this.#stopReporting();
+    this.#stopWatching();
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close(1000, reason);
+  }
+
+  /**
+   * Back with a dead link — #3750: `gone` if the room has not heard from this
+   * rider for longer than it keeps a seat, on the clock that kept running;
+   * else a fresh ticket now, the backoff reset, and a give-up that counts the
+   * time away.
+   */
+  #reconnectNow(): void {
+    this.#dropLink('returned');
+    this.#clearRetry();
+    // A lobby or countdown sends no frames, so the last word can be old while the loss is new.
+    const since = Math.max(
+      this.#heardAtWall ?? Number.NEGATIVE_INFINITY,
+      this.#lostAtWall ?? Number.NEGATIVE_INFINITY,
+    );
+    const away = Number.isFinite(since) ? Math.max(0, this.#wallNow() - since) : 0;
+    if (away >= REJOIN_GIVE_UP_MS) {
+      this.#setStatus({ kind: 'gone' });
+      return;
+    }
+    this.#attempt = 0;
+    const lostAt = this.#options.now() - away;
+    this.#lostSince = Math.min(this.#lostSince ?? lostAt, lostAt);
+    if (this.#status.kind !== 'lost') this.#setStatus({ kind: 'lost', since: this.#lostSince });
+    void this.#connect();
   }
 
   #startReporting(intervalMs: number): void {

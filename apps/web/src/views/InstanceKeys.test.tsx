@@ -219,10 +219,12 @@ describe('the link-code screen shows the PINNED card, not the instance’s (#119
           JSON.parse(init.body as string) as Record<string, unknown>,
         );
         if (envelope === undefined) throw new Error('not sealed');
+        // #3913: the probe that goes first has no session, so it is bound to none.
+        const sessioned = new Headers(init.headers).has('authorization');
         const binding = {
           instanceOrigin: ORIGIN,
           keyId,
-          tokenSha256: await sessionTokenSha256(sha256, 't'),
+          tokenSha256: sessioned ? await sessionTokenSha256(sha256, 't') : null,
         };
         const opened = await openSealedRequest(webCryptoHpkePrimitives, pair, envelope, binding);
         const writer = await sealedReplyWriter(webCryptoHpkePrimitives, opened.context, binding);

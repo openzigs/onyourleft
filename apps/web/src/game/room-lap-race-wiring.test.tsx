@@ -36,8 +36,14 @@ import {
 import type { RoomRaceFact } from '@onyourleft/store';
 
 import { roomPortOver } from '../net/room-port';
-import { lapFrameRider, ManualClock, ScriptedRoom, standingsRider } from '../net/testing';
-import { BACKOFF_BASE_MS } from '../net/room-session';
+import {
+  lapFrameRider,
+  ManualClock,
+  ScriptedForeground,
+  ScriptedRoom,
+  standingsRider,
+} from '../net/testing';
+import { BACKOFF_BASE_MS, RETURN_GRACE_MS } from '../net/room-session';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
@@ -60,6 +66,8 @@ interface DrawnInput {
   readonly riderDistance: number;
   readonly odometer: number;
   readonly steeredLateral: number | undefined;
+  /** #3283: whether the frame asked for moving cars. */
+  readonly movingCars: boolean | undefined;
 }
 const inputs = vi.hoisted((): DrawnInput[] => []);
 vi.mock('./scene', async (importOriginal) => {
@@ -72,6 +80,7 @@ vi.mock('./scene', async (importOriginal) => {
         riderDistance: input.riderDistance ?? Number.NaN,
         odometer: input.state.ride.distance,
         steeredLateral: input.steeredLateral,
+        movingCars: input.movingCars,
       });
       return actual.sceneFrame(...args);
     },
@@ -306,6 +315,8 @@ async function mountRide(options: {
   readonly writes?: Write[] | undefined;
   readonly drawn?: SceneFrame[] | undefined;
   readonly races?: RoomRaceFact[] | undefined;
+  /** The app's state, for a ride that goes to the background (#3750). */
+  readonly foreground?: ScriptedForeground | undefined;
   /** A view with no drawing context, so no frame is built: for a ride no case reads a frame of (#2524). */
   readonly blind?: boolean | undefined;
 }): Promise<void> {
@@ -325,6 +336,8 @@ async function mountRide(options: {
             room: roomPortOver((mass) => options.room!.link(mass), {
               timers: clock,
               now: () => nowMs,
+              wallNow: clock.wallNow,
+              foreground: options.foreground,
             }),
             roomId: 'room-1',
           })}
@@ -451,6 +464,67 @@ describe('a lap race in a room, inside a game ride — #1911', () => {
     // The road climbs and falls, and is written many times.
     expect(solo.length).toBeGreaterThan(20);
     expect(Math.max(...solo.map((each) => each.parameters.grade))).toBeGreaterThan(1);
+    // And the trainer felt none of it.
+    expect(inRoom).toStrictEqual(solo);
+  });
+
+  it('sends the trainer the same grades at the same times as a solo race with items off, while the app goes to the background mid-race and comes back — #3750', async () => {
+    const solo = await soloWrites();
+
+    pending = [];
+    nowMs = START_MS;
+    clock = new ManualClock();
+    const room = new ScriptedRoom();
+    const foreground = new ScriptedForeground();
+    const inRoom: Write[] = [];
+    await mountRide({ room, writes: inRoom, foreground, blind: true });
+    await act(async () => {
+      room.accept();
+      room.welcome(0, 'race', 'off', { laps: 2, items: 'on' });
+      room.send({ type: 'countdown', startsInMs: LAP_RACE_COUNTDOWN_MS });
+      await Promise.resolve();
+    });
+    for (let index = 0; index < COUNTDOWN_FRAMES; index += 1) await pump();
+    await act(async () => {
+      roomFrame(room, 0, 0, HOLDING_TAILWIND, [], COUNTDOWN_FRAMES);
+      await Promise.resolve();
+    });
+    /** The pump the app goes away after, and the one the room welcomes it back on. */
+    const AWAY_AFTER = 40;
+    const BACK_ON = AWAY_AFTER + Math.ceil(RETURN_GRACE_MS / FRAME_MS) + 1;
+    for (let index = 0; index < FRAMES; index += 1) {
+      await pump();
+      if (index === AWAY_AFTER) {
+        // Away 20 s: the socket dies with no close event, the page is frozen,
+        // and only the wall clock moves. Back, the session finds it dead.
+        foreground.hide();
+        room.dieSilently();
+        clock.suspend(20_000);
+        await act(async () => {
+          foreground.show();
+          await Promise.resolve();
+        });
+      }
+      if (index === BACK_ON) {
+        expect(room.tickets).toHaveLength(2);
+        await act(async () => {
+          room.accept();
+          room.welcome(0, 'race', 'off', { laps: 2, items: 'on' });
+          await Promise.resolve();
+        });
+      }
+      // A frame from the room every second while its socket is open.
+      if (index % 2 === 1 && room.socket.open) {
+        await act(async () => {
+          roomFrame(room, (index + 1) / 2, index + 1, HOLDING_TAILWIND, [], COUNTDOWN_FRAMES);
+          await Promise.resolve();
+        });
+      }
+    }
+    // Non-vacuity: the link went and came back, on a second socket.
+    expect(room.sockets).toHaveLength(2);
+    expect(room.socket.sent.some((m) => m.type === 'report')).toBe(true);
+    expect(solo.length).toBeGreaterThan(20);
     // And the trainer felt none of it.
     expect(inRoom).toStrictEqual(solo);
   });
@@ -624,6 +698,24 @@ describe('a lap race in a room, inside a game ride — #1911', () => {
       placeAcross: 1,
       across: 1,
     });
+  });
+
+  it('asks for no moving car in a room, whether or not it races — #3283', async () => {
+    // `GameView`'s ask, read off what `sceneFrame` was handed: `scene.ts`
+    // holds a race's frames off by its own backstop too, but a room's ride
+    // with nobody else on the road has only this.
+    inputs.length = 0;
+    const room = new ScriptedRoom();
+    await mountRide({ room });
+    await act(async () => {
+      room.accept();
+      room.welcome(0, 'race', 'off');
+      room.frame(0, [lapFrameRider(0, 0)]);
+      await Promise.resolve();
+    });
+    for (let index = 0; index < 4; index += 1) await pump();
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(new Set(inputs.map((input) => input.movingCars))).toEqual(new Set([false]));
   });
 
   it('runs no lap race in a room that is not one: no field, no pick-ups, no input', async () => {

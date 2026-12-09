@@ -62,7 +62,7 @@ function expectClean(where: string): void {
 
 describe('Settings with a kit port — #623', () => {
   it('renders the five named options, and the screen passes the audit before and after a save', async () => {
-    globalThis.location.hash = '#/settings';
+    globalThis.location.hash = '#/settings/selected/you';
     mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} athleteKit={kitPort()} />);
     await settle();
 

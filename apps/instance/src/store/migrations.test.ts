@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { Kysely } from 'kysely';
+import { Kysely, SqliteDialect, sql } from 'kysely';
 import { PHYSICS_VERSION } from '@onyourleft/physics';
 import {
   appliedMigrations,
@@ -39,7 +39,7 @@ import {
   tableRowCounts,
 } from './migrate.ts';
 import { MIGRATIONS, type InstanceMigration } from './migrations/index.ts';
-import { openDatabase } from './node-sqlite.ts';
+import { kyselyDatabase, openDatabase } from './node-sqlite.ts';
 import { openKysely } from './open-sql-store.ts';
 import { createSqlStore } from './sql-store.ts';
 import { planFor } from '../room/room-plan.ts';
@@ -108,6 +108,7 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   instance_key_statement: `INSERT INTO instance_key_statement VALUES ('0123456789abcdef', 'key', 19, 172819, '{}', '${'cd'.repeat(64)}')`,
   instance_key_lease: `INSERT INTO instance_key_lease VALUES ('keys', 'holder', 20)`,
   sealed_replay: `INSERT INTO sealed_replay VALUES ('${'ef'.repeat(32)}', 20)`,
+  sealed_hybrid_device: `INSERT INTO sealed_hybrid_device VALUES ('${'a1'.repeat(32)}', 21)`,
   account_change: `INSERT INTO account_change (id, athlete_id, at, kind, actor_key, subject_key, via, address) VALUES (1, 'a', 21, 'key_added', 'key-a', 'key-a', 'link_code', NULL)`,
   account_change_mark: `INSERT INTO account_change_mark VALUES ('a', 'key-a', 1, 22)`,
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).
@@ -154,6 +155,19 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   setup_code: `INSERT INTO setup_code VALUES ('${'c1'.repeat(32)}', 48, 648, NULL, 'start')`,
   setup_session: `INSERT INTO setup_session VALUES ('${'c2'.repeat(32)}', '${'c3'.repeat(32)}', 48, 48, 7248, NULL)`,
   instance_setting: `INSERT INTO instance_setting VALUES (1, 'closed', 48, 'setup')`,
+  // #3734: a day's count of mail sends.
+  mail_send_budget: `INSERT INTO mail_send_budget VALUES ('2026-12-05', 3)`,
+  // #3743: a notice of recovery the budget refused, owed to athlete 'a'.
+  owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
+  // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
+  hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
+  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
+  hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month VALUES ('a', '2026-12', 2, 0)`,
+  hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
+  athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
+  billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
+  // The columns named, so migration 0057's `address` is NULL (#3918).
+  billing_session: `INSERT INTO billing_session (token_sha256, athlete_id, expires_at) VALUES ('${'c'.repeat(64)}', 'a', 52)`,
 };
 
 /**
@@ -245,6 +259,20 @@ async function migratedThrough(path: string, name: string): Promise<void> {
     await migrateToLatest(db);
     while ((await appliedMigrations(db)).at(-1) !== name) await migrateDownOne(db);
   });
+}
+
+/** Every migration name `kysely_migration` records, in order, known to `MIGRATIONS` or not. */
+function recorded(path: string): string[] {
+  const database = openDatabase(path);
+  try {
+    return (
+      database.prepare('SELECT name FROM kysely_migration ORDER BY name').all() as {
+        name: string;
+      }[]
+    ).map((row) => row.name);
+  } finally {
+    database.close();
+  }
 }
 
 async function freshPath(): Promise<string> {
@@ -711,6 +739,48 @@ describe('the migrations (#769)', () => {
     expect(snapshot(path)).toEqual(held);
     await withKysely(path, async (db) => {
       expect((await appliedMigrations(db)).at(-1)).toBe('0050-setup-tailnet-step');
+    });
+  });
+
+  it('narrows 0057’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0056-hybrid-instance-key');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active'), ('b', 'B', 1, 'active')`);
+      seed.exec(`INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`);
+    } finally {
+      seed.close();
+    }
+    await withKysely(path, (db) => migrateUpOne(db));
+    const narrowed = openDatabase(path);
+    try {
+      expect(narrowed.prepare('SELECT * FROM athlete_username').all()).toEqual([
+        { athlete_id: 'a', username: 'rider_a', set_at: 50 },
+      ]);
+      for (const name of ['-rider', '_rider']) {
+        expect(() =>
+          narrowed.exec(`INSERT INTO athlete_username VALUES ('b', '${name}', 51)`),
+        ).toThrow(/CHECK constraint failed/);
+      }
+    } finally {
+      narrowed.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      undone.exec(`INSERT INTO athlete_username VALUES ('b', '-rider', 51)`);
+    } finally {
+      undone.close();
+    }
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateUpOne(db))).rejects.toThrow(
+      /a stored username starts with - or _/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    await withKysely(path, async (db) => {
+      expect((await appliedMigrations(db)).at(-1)).toBe('0056-hybrid-instance-key');
     });
   });
 
@@ -1257,6 +1327,141 @@ describe('the migrations (#769)', () => {
     expect(snapshot(path).rows.analysis_setting).toBeUndefined();
     await withKysely(path, (db) => migrateToLatest(db));
     expect(await settingsRead()).toBeUndefined();
+  });
+
+  it('rolls a step that fails part-way back to where it began, recording nothing, so a retry starts clean (#3942)', async () => {
+    const path = await freshPath();
+    const names = Object.keys(MIGRATIONS);
+    const through = (count: number) =>
+      Object.fromEntries(
+        names.slice(0, count).map((name) => [name, MIGRATIONS[name] as InstanceMigration]),
+      );
+    await withKysely(path, (db) => migrateToLatest(db, through(names.length - 2)));
+    seedEveryTable(path);
+    const held = snapshot(path);
+    let failing = true;
+    // A table and a column, then a failure: 0057's shape, after its guard.
+    const partWay: InstanceMigration = {
+      up: async (db) => {
+        await sql`create table part_way (id integer primary key) strict`.execute(db);
+        await sql`alter table athlete add column part_way text`.execute(db);
+        if (failing) throw new Error('Synthetic failure part-way through up.');
+      },
+      down: async (db) => {
+        await sql`alter table athlete drop column part_way`.execute(db);
+        await sql`drop table part_way`.execute(db);
+        if (failing) throw new Error('Synthetic failure part-way through down.');
+      },
+    };
+    const all = { ...MIGRATIONS, '9999-part-way': partWay };
+
+    // The step held the last two real migrations too: none of the three is applied.
+    await expect(withKysely(path, (db) => migrateToLatest(db, all))).rejects.toThrow(
+      /part-way through up/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    expect(recorded(path)).toEqual(names.slice(0, -2));
+
+    failing = false;
+    await withKysely(path, (db) => migrateToLatest(db, all));
+    const migrated = snapshot(path);
+    expect(migrated.rows.part_way).toBe(0);
+    expect(recorded(path)).toEqual([...names, '9999-part-way']);
+
+    // And back down: a `down` that fails part-way leaves the table and the row that records it.
+    failing = true;
+    await expect(withKysely(path, (db) => migrateDownOne(db, all))).rejects.toThrow(
+      /part-way through down/,
+    );
+    expect(snapshot(path)).toEqual(migrated);
+    expect(recorded(path).at(-1)).toBe('9999-part-way');
+  });
+
+  it.each([
+    {
+      // 0056 renames instance_key, so a table pointing at it points at the
+      // copy, and dropping the copy is its last step.
+      name: '0056-hybrid-instance-key',
+      pin: `CREATE TABLE pin (key_id TEXT REFERENCES instance_key (key_id)) STRICT;
+        INSERT INTO pin VALUES ('0123456789abcdef')`,
+    },
+    {
+      // 0057 adds billing_session.address, copies the usernames aside, and
+      // then drops athlete_username, which a row pointing at it refuses.
+      name: '0057-sign-in-follow-ups',
+      pin: `CREATE TABLE pin (username TEXT REFERENCES athlete_username (username)) STRICT;
+        INSERT INTO pin VALUES ('rider_a')`,
+    },
+  ])(
+    'leaves $name, failing part-way through its table rebuild, as it found the database; with the cause gone it applies (#3942)',
+    async ({ name, pin }) => {
+      const path = await freshPath();
+      const names = Object.keys(MIGRATIONS);
+      const before = names[names.indexOf(name) - 1]!;
+      await migratedThrough(path, before);
+      seedEveryTable(path);
+      const pinning = openDatabase(path);
+      try {
+        pinning.exec(pin);
+      } finally {
+        pinning.close();
+      }
+      const held = snapshot(path);
+      await expect(withKysely(path, (db) => migrateUpOne(db))).rejects.toThrow(
+        /FOREIGN KEY constraint failed/,
+      );
+      // No added column, no copy left behind, every row where it was.
+      expect(snapshot(path)).toEqual(held);
+      await withKysely(path, async (db) => {
+        expect((await appliedMigrations(db)).at(-1)).toBe(before);
+      });
+
+      const unpinning = openDatabase(path);
+      try {
+        unpinning.exec('DROP TABLE pin');
+      } finally {
+        unpinning.close();
+      }
+      await withKysely(path, (db) => migrateUpOne(db));
+      await withKysely(path, async (db) => {
+        expect((await appliedMigrations(db)).at(-1)).toBe(name);
+      });
+    },
+  );
+
+  it('takes no write lock to find an up-to-date database has nothing to apply, so a store opens beside a writer (#3942)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    const writer = openDatabase(path);
+    const db = openKysely(path, {
+      busyTimeoutMilliseconds: 0,
+      busyRetryDelaysMilliseconds: [],
+    }) as unknown as Kysely<unknown>;
+    try {
+      writer.exec('BEGIN IMMEDIATE');
+      expect(await migrateToLatest(db)).toBe(0);
+      expect(await migrateUpOne(db)).toBe(0);
+    } finally {
+      writer.exec('ROLLBACK');
+      writer.close();
+      await db.destroy();
+    }
+  });
+
+  it('refuses to migrate through a dialect whose steps are not transactional, and changes nothing (#3942)', async () => {
+    const path = await freshPath();
+    const database = openDatabase(path);
+    const plain = new Kysely<unknown>({
+      dialect: new SqliteDialect({ database: kyselyDatabase(database) }),
+    });
+    try {
+      await expect(migrateToLatest(plain)).rejects.toThrow(/transactional/);
+      await expect(migrateUpOne(plain)).rejects.toBeInstanceOf(MigrationError);
+      await expect(migrateDownOne(plain)).rejects.toBeInstanceOf(MigrationError);
+    } finally {
+      await plain.destroy();
+    }
+    expect(snapshot(path).schema).toEqual([]);
   });
 
   it('refuses a migration with no down, rather than letting Kysely skip it', async () => {

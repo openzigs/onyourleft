@@ -230,6 +230,8 @@ describe('what the lists decide about a URL — ADR 0049 D-11', () => {
       'Quaternius, a kit whose own page states CC0': [
         'https://quaternius.com/packs/buildings.html',
         'https://quaternius.com/packs/downtowncitymegakit.html',
+        // #3286: the Farm Animal Pack's page, read on 2026-11-28.
+        'https://quaternius.com/packs/farmanimal.html',
         'https://quaternius.com/packs/farmbuildings.html',
         'https://quaternius.com/packs/modulartrain.html',
         'https://quaternius.com/packs/simplebuildings.html',

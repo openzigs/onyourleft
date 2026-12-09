@@ -48,7 +48,7 @@ import { FRESH_WEEK, startRound } from '../delivery/round';
 import { hudOf, startRace } from './lap-race-testing';
 import { northCorridor, northRoute } from './street-map-testing';
 import { mount, queryAll, type Mounted } from '../../testing/mount';
-import { workoutGraphText, type WorkoutGraphInput } from '../../workout/workout-graph';
+import { workoutStripName, type WorkoutGraphInput } from '../../workout/workout-graph';
 import { rideTotals } from '../../recording/totals';
 import type { StreamChannelValue } from '@onyourleft/store';
 import { NO_READING } from './fields';
@@ -495,7 +495,7 @@ describe('the running workout’s graph on the HUD — #1307', () => {
     // The route plan's own sizing rule, so the panel is the height it was.
     expect(strip?.classList.contains('oyl-hud__plan-svg')).toBe(true);
     expect(strip?.getAttribute('role')).toBe('img');
-    expect(strip?.getAttribute('aria-label')).toBe(workoutGraphText(workout));
+    expect(strip?.getAttribute('aria-label')).toBe(workoutStripName(workout));
     expect(strip?.querySelector('.oyl-workout-strip__now')?.getAttribute('data-fraction')).toBe(
       '0.2500',
     );
@@ -1177,6 +1177,35 @@ describe('the lap splits panel — #2080', () => {
     expect(mounted.container.querySelector('.oyl-hud__laps [aria-live]')).toBeNull();
     // With no race there is nothing to swap with.
     expect(button('Show standings')).toBeUndefined();
+  });
+
+  it('shows the lap in progress’s average power, as the recorder hands it in — #2263', async () => {
+    mounted = await mount(
+      <HudPanel {...base} profile={loop} laps={laps} lapSeconds={75} lapPower={watts(243)} />,
+    );
+    expect(rows()[0]).toEqual(['Now', '3', '1:15', '243 W']);
+  });
+
+  it('is not drawn when the rider turned the lap splits off, and leaves no swap in a race — #2263', async () => {
+    const hidden = { hidden: ['laps' as const], textSize: 'normal' as const };
+    mounted = await mount(
+      <HudPanel {...base} profile={loop} laps={laps} lapSeconds={75} layout={hidden} />,
+    );
+    expect(mounted.container.querySelector('.oyl-hud__laps')).toBeNull();
+    mounted.unmount();
+    mounted = await mount(
+      <HudPanel
+        {...base}
+        profile={loop}
+        laps={laps}
+        lapSeconds={75}
+        standings={standings}
+        layout={hidden}
+      />,
+    );
+    expect(mounted.container.querySelector('.oyl-hud__standings')).not.toBeNull();
+    expect(mounted.container.querySelector('.oyl-hud__laps')).toBeNull();
+    expect(button('Show laps')).toBeUndefined();
   });
 
   it('is not drawn on a point-to-point route', async () => {

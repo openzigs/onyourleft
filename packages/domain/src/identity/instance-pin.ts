@@ -43,19 +43,38 @@
  *    the highest serial, and never below the highest serial (and its key id)
  *    it has ever verified. A re-signed statement for the same key and serial
  *    is the same key, and is accepted.
+ * 5. **The hybrid key** (#3913, ADR 0109 D-4): an `oyl-instance-key-v2`
+ *    statement is judged by the same rules 2 to 3a, and rule 4 is kept **per
+ *    statement purpose** — {@link InstanceKeyTrust.hybrid} beside the
+ *    classical record — because the instance makes its X25519 and X-Wing keys
+ *    under ONE serial: with one record, the device that recorded the classical
+ *    key at serial S would refuse the hybrid key at S as going back. A hybrid
+ *    statement whose key is malformed never verifies. Any hybrid statement
+ *    the pinned key signed sets {@link InstanceKeysVerdict}'s `hybridSeen`,
+ *    which is one of the three things that set the device's mark (D-5).
+ *
+ * ## The card's flag (ADR 0109 D-5 source 1)
+ *
+ * A card may end `-hybrid` (`instance-key-statement.ts`
+ * §`INSTANCE_CARD_HYBRID_SUFFIX`): the instance holds a hybrid key, and a
+ * device that pins from it holds the mark before it sends anything.
  */
 
 import { bytesEqual, fromHex, isHexOfLength } from './hex';
 import {
   base32Unpadded,
+  INSTANCE_CARD_HYBRID_SUFFIX,
   INSTANCE_CARD_PREFIX,
   INSTANCE_FINGERPRINT_BASE32_LENGTH,
   INSTANCE_IDENTITY_ROTATION_PURPOSE,
   instanceIdentityFingerprint,
   instanceIdentityRotationBytes,
   instanceKeyId,
+  instanceHybridKeyStatementBytes,
   instanceKeyStatementBytes,
+  parseInstanceHybridKeyStatement,
   parseInstanceKeyStatement,
+  type InstanceHybridKeyStatement,
   type InstanceIdentityRotation,
   type InstanceKeyStatement,
 } from './instance-key-statement';
@@ -110,6 +129,8 @@ export interface InstanceCardRead {
   readonly fingerprint: Uint8Array;
   /** The fingerprint as the card writes it: 52 base32 characters. */
   readonly fingerprintText: string;
+  /** The card carries the hybrid-required flag (ADR 0109 D-5). */
+  readonly hybridRequired: boolean;
 }
 
 /** Why a card was refused. */
@@ -139,7 +160,11 @@ export function parseInstanceCard(text: string, expectedOrigin?: string): Instan
   if (hash <= 0 || rest.indexOf('#', hash + 1) >= 0) return { ok: false, problem: 'not-a-card' };
   const origin = rest.slice(0, hash);
   if (!/^https?:\/\/[^\s/?#]+$/.test(origin)) return { ok: false, problem: 'not-a-card' };
-  const fingerprintText = rest.slice(hash + 1);
+  const tail = rest.slice(hash + 1);
+  const hybridRequired = tail.endsWith(INSTANCE_CARD_HYBRID_SUFFIX);
+  const fingerprintText = hybridRequired
+    ? tail.slice(0, tail.length - INSTANCE_CARD_HYBRID_SUFFIX.length)
+    : tail;
   if (fingerprintText.length !== INSTANCE_FINGERPRINT_BASE32_LENGTH) {
     return { ok: false, problem: 'fingerprint' };
   }
@@ -148,7 +173,7 @@ export function parseInstanceCard(text: string, expectedOrigin?: string): Instan
   if (expectedOrigin !== undefined && origin !== expectedOrigin) {
     return { ok: false, problem: 'other-origin' };
   }
-  return { ok: true, card: { origin, fingerprint, fingerprintText } };
+  return { ok: true, card: { origin, fingerprint, fingerprintText, hybridRequired } };
 }
 
 /** What a device remembers of an instance's keys, per instance, beside its pin (D-5). */
@@ -176,6 +201,12 @@ export interface InstanceKeyTrust {
   readonly newestIssued: Readonly<
     Record<string, { readonly issuedAt: number; readonly notAfter: number }>
   >;
+  /**
+   * The hybrid key's own no-going-back record (ADR 0109 D-4): the highest
+   * `oyl-instance-key-v2` serial this device has verified, and that key's id.
+   * Absent on a trust kept before #3913, which reads as none.
+   */
+  readonly hybrid?: { readonly highestSerial: number; readonly highestKeyId: string };
 }
 
 /** A device that has verified nothing yet. */
@@ -187,7 +218,7 @@ export const NO_KEY_TRUST: InstanceKeyTrust = {
 };
 
 /** One statement's name in {@link InstanceKeyTrust.firstVerified}: its key and when it was signed. */
-export function statementId(statement: InstanceKeyStatement): string {
+export function statementId(statement: Pick<InstanceKeyStatement, 'keyId' | 'issuedAt'>): string {
   return `${statement.keyId}@${String(statement.issuedAt)}`;
 }
 
@@ -197,6 +228,10 @@ export type InstanceKeysVerdict =
   | {
       readonly kind: 'trusted';
       readonly statement: InstanceKeyStatement;
+      /** The trusted hybrid statement with the highest serial, when there is one (ADR 0109 D-5). */
+      readonly hybrid?: InstanceHybridKeyStatement;
+      /** A hybrid statement the pinned key signed was served: the device sets its mark. */
+      readonly hybridSeen: boolean;
       readonly trust: InstanceKeyTrust;
     }
   /** The keys are not signed by the pinned identity key, and nothing the pinned key signed says why. */
@@ -204,9 +239,14 @@ export type InstanceKeysVerdict =
   /** The pinned key endorsed a new identity key: ask for a new card carrying `fingerprint` (D-14 Q8). */
   | { readonly kind: 'new-card'; readonly fingerprint: string }
   /** The newest key served is older than one this device has used (D-5). */
-  | { readonly kind: 'older'; readonly highestSerial: number; readonly trust: InstanceKeyTrust }
+  | {
+      readonly kind: 'older';
+      readonly highestSerial: number;
+      readonly hybridSeen: boolean;
+      readonly trust: InstanceKeyTrust;
+    }
   /** Nothing served is in date for this device. */
-  | { readonly kind: 'expired'; readonly trust: InstanceKeyTrust };
+  | { readonly kind: 'expired'; readonly hybridSeen: boolean; readonly trust: InstanceKeyTrust };
 
 export interface JudgeInstanceKeysInput {
   /** The parsed JSON body of `GET /v1/instance/keys`, untrusted. */
@@ -351,12 +391,41 @@ export async function judgeInstanceKeys(
     }
   }
 
+  const verifiedHybrid: InstanceHybridKeyStatement[] = [];
+  for (const each of Array.isArray(served.statements) ? served.statements : []) {
+    if (!isObject(each)) continue;
+    const statement = parseInstanceHybridKeyStatement(each.statement);
+    if (statement === undefined || statement.instanceOrigin !== input.origin) continue;
+    if (
+      (await instanceKeyId(input.sha256, fromHex(statement.encryptionKey, 'a hybrid key'))) !==
+      statement.keyId
+    ) {
+      continue;
+    }
+    if (
+      await verifies(
+        input.verifier,
+        identityKey,
+        instanceHybridKeyStatementBytes(statement),
+        each.signature,
+      )
+    ) {
+      verifiedHybrid.push(statement);
+    }
+  }
+  const hybridSeen = verifiedHybrid.length > 0;
+  /** Both purposes, for the first-seen and newest-issued records, which are by key id. */
+  const everyVerified: readonly Pick<InstanceKeyStatement, 'keyId' | 'issuedAt' | 'notAfter'>[] = [
+    ...verified,
+    ...verifiedHybrid,
+  ];
+
   // When this device first saw each statement, kept until its notAfter passes.
   const firstVerified: Record<string, { at: number; notAfter: number }> = {};
   for (const [id, seen] of Object.entries(input.trust.firstVerified)) {
     if (seen.notAfter > now) firstVerified[id] = { at: seen.at, notAfter: seen.notAfter };
   }
-  for (const statement of verified) {
+  for (const statement of everyVerified) {
     const id = statementId(statement);
     if (firstVerified[id] === undefined && statement.notAfter > now) {
       firstVerified[id] = { at: now, notAfter: statement.notAfter };
@@ -369,7 +438,7 @@ export async function judgeInstanceKeys(
       newestIssued[keyId] = { issuedAt: newest.issuedAt, notAfter: newest.notAfter };
     }
   }
-  for (const statement of verified) {
+  for (const statement of everyVerified) {
     const held = newestIssued[statement.keyId];
     if (statement.notAfter > now && (held === undefined || statement.issuedAt > held.issuedAt)) {
       newestIssued[statement.keyId] = {
@@ -378,7 +447,9 @@ export async function judgeInstanceKeys(
       };
     }
   }
-  const trusted = (statement: InstanceKeyStatement): boolean => {
+  const trusted = (
+    statement: Pick<InstanceKeyStatement, 'keyId' | 'issuedAt' | 'notAfter'>,
+  ): boolean => {
     const seen = firstVerified[statementId(statement)];
     const newest = newestIssued[statement.keyId];
     return (
@@ -396,22 +467,60 @@ export async function judgeInstanceKeys(
     statement.serial > highestSerial ||
     (statement.serial === highestSerial && statement.keyId === highestKeyId);
 
-  const remembered = { highestSerial, highestKeyId, firstVerified, newestIssued };
+  // The hybrid key's own record (ADR 0109 D-4): the shared serial must not
+  // make the one purpose's key look like going back from the other's.
+  const hybridRecord = input.trust.hybrid;
+  const hybridNotBack = (statement: InstanceHybridKeyStatement): boolean =>
+    hybridRecord === undefined ||
+    statement.serial > hybridRecord.highestSerial ||
+    (statement.serial === hybridRecord.highestSerial &&
+      statement.keyId === hybridRecord.highestKeyId);
+  const hybridCandidates = verifiedHybrid.filter(
+    (statement) => hybridNotBack(statement) && trusted(statement),
+  );
+  const bestHybrid = hybridCandidates.length === 0 ? undefined : highestOf(hybridCandidates);
+
+  const remembered: InstanceKeyTrust = {
+    highestSerial,
+    highestKeyId,
+    firstVerified,
+    newestIssued,
+    ...(hybridRecord === undefined ? {} : { hybrid: hybridRecord }),
+  };
   const candidates = verified.filter((statement) => notBack(statement) && trusted(statement));
   if (candidates.length === 0) {
     const anyTrusted = verified.some(trusted);
     const anyCurrent = verified.some(notBack);
     if (highestSerial !== null && anyTrusted && !anyCurrent) {
-      return { kind: 'older', highestSerial, trust: remembered };
+      return { kind: 'older', highestSerial, hybridSeen, trust: remembered };
     }
-    return { kind: 'expired', trust: remembered };
+    return { kind: 'expired', hybridSeen, trust: remembered };
   }
-  const best = candidates.reduce((a, b) =>
-    b.serial > a.serial || (b.serial === a.serial && b.notAfter > a.notAfter) ? b : a,
-  );
+  const best = highestOf(candidates);
   return {
     kind: 'trusted',
     statement: best,
-    trust: { highestSerial: best.serial, highestKeyId: best.keyId, firstVerified, newestIssued },
+    ...(bestHybrid === undefined ? {} : { hybrid: bestHybrid }),
+    hybridSeen,
+    trust: {
+      highestSerial: best.serial,
+      highestKeyId: best.keyId,
+      firstVerified,
+      newestIssued,
+      ...(bestHybrid !== undefined
+        ? { hybrid: { highestSerial: bestHybrid.serial, highestKeyId: bestHybrid.keyId } }
+        : hybridRecord === undefined
+          ? {}
+          : { hybrid: hybridRecord }),
+    },
   };
+}
+
+/** The statement with the highest serial, and of those the latest `notAfter`. */
+function highestOf<S extends { readonly serial: number; readonly notAfter: number }>(
+  statements: readonly S[],
+): S {
+  return statements.reduce((a, b) =>
+    b.serial > a.serial || (b.serial === a.serial && b.notAfter > a.notAfter) ? b : a,
+  );
 }

@@ -157,7 +157,7 @@ describe('in, under or over, in words — #1434, SC 1.4.1', () => {
 
   it('writes the band, the readings and a name with every number in it', () => {
     const words = targetBandWords(band());
-    expect(words.band).toBe('Target 200 W, ride 190–210 W');
+    expect(words.band).toBe('Ride 190–210 W');
     expect(words.readings).toBe('3 s power 200 W · Block average 198 W');
     expect(words.name).toBe(
       'Target band 190–210 W, around the 200 W the trainer confirmed. In the band. ' +
