@@ -1058,13 +1058,32 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // operator's own account included: a picture is not counted against it.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         pictureHostedKeyState(reading, await secretKey, athleteId, metered);
+      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
+      // one key, while no key of the rider's own is held — is admitted
+      // against the rider's quota and the month's ceiling before it is
+      // queued. Unset on a self-hosted instance: nothing is metered.
+      const allowance = createHostedAllowance({
+        settings: options.config.allowance,
+        store,
+        // #3512: the operator's key serves other riders only in Share mode.
+        onProjectKey: async (athleteId) =>
+          (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
+        now,
+        // #3991: a release that fails is said.
+        log,
+      });
       const jobKey = async (athleteId: string, jobId?: string) =>
         jobHostedKeyState(
           reading,
           await secretKey,
           athleteId,
           jobId,
-          metered ? reading : undefined,
+          metered
+            ? {
+                hasHostedAiReservation: (who, job) => reading.hasHostedAiReservation(who, job),
+                release: (who, job) => allowance.release(who, job),
+              }
+            : undefined,
           shared,
         );
       const local = analysisModel;
@@ -1122,18 +1141,6 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
       };
-      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
-      // one key, while no key of the rider's own is held — is admitted
-      // against the rider's quota and the month's ceiling before it is
-      // queued. Unset on a self-hosted instance: nothing is metered.
-      const allowance = createHostedAllowance({
-        settings: options.config.allowance,
-        store,
-        // #3512: the operator's key serves other riders only in Share mode.
-        onProjectKey: async (athleteId) =>
-          (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
-        now,
-      });
       hostedAllowance = allowance;
       hostedSettings = createHostedSettings({
         store,
@@ -1268,7 +1275,23 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         heartbeatMs: server.analysisHeartbeatMs,
         // #2709: write-ups wait while a model race holds the slot; re-plans do not.
         hold,
-        allowance,
+        // #3991 (the Fable review of #3979): in Share mode, before any job is
+        // admitted or run (each waits for `recover`), every consent to the
+        // operator's key's origin of a keyless rider, but its holder's, that
+        // was not given to the shared key is withdrawn, list and all. Share
+        // mode switched on over a key already set then carries none over.
+        // Tidying only (the Fable review of #3999): the shared key opens for
+        // another rider on a consent given to it alone (`jobHostedKeyState`),
+        // so a sweep that fails lets no stale consent through.
+        allowance: shared
+          ? {
+              ...allowance,
+              recover: async () => {
+                await reading.withdrawUnsharedConsents(Math.floor(now() / 1000));
+                return allowance.recover();
+              },
+            }
+          : allowance,
       });
       analysisJobs = jobs;
       jobsRecovered = jobs.recover().then(

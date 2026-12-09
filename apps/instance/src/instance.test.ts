@@ -2431,6 +2431,14 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly dropOwnKeyAfterQueue?: boolean;
     /** After the job, ask for a hosted side-camera look at the same service (#3512, #3513). */
     readonly look?: boolean;
+    /**
+     * Which words the consent was given under (#3991): the shared key's, as a
+     * rider with no key of their own agrees in Share mode (the default there),
+     * or a key of their own's, as everybody else agrees.
+     */
+    readonly consentTo?: 'shared' | 'own';
+    /** Make the start's Share-mode sweep fail (#3991): no consent can be deleted. */
+    readonly sweepFails?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -2497,9 +2505,32 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       if (options.consent) {
         const agree = openServingStore(path);
         try {
-          await agree.putHostedConsent({ athleteId, origin: HOSTED.origin, recordedAt: 1 });
+          const keyless = options.key === undefined || options.key === 'operator';
+          const shared =
+            options.consentTo === 'shared' ||
+            (options.consentTo === undefined &&
+              options.share === true &&
+              athleteId !== OPERATOR &&
+              keyless);
+          await agree.putHostedConsent({
+            athleteId,
+            origin: HOSTED.origin,
+            recordedAt: 1,
+            ...(shared ? { shared: true } : {}),
+          });
         } finally {
           await agree.close();
+        }
+      }
+      if (options.sweepFails === true) {
+        const database = openDatabase(path);
+        try {
+          database.exec(
+            `CREATE TRIGGER refuse_consent_delete BEFORE DELETE ON athlete_hosted_consent
+             BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+          );
+        } finally {
+          database.close();
         }
       }
       const { instance } = await start(
@@ -2735,6 +2766,47 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         expect(last).toContain(placeholder);
       expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
       expect(metered.month.spent).toBeGreaterThan(0);
+    });
+
+    it('withdraws at start a consent given under a key of their own’s words while Share mode was off, so the rider’s job is refused and nothing is sent (#3991, the Fable review of #3979)', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        consentTo: 'own',
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses the rider’s job on the shared key under a consent not given to it, though the start’s sweep failed, and sends nothing (#3991, the Fable review of #3999)', async () => {
+      const { events, bodies, requests } = await hostedJob({
+        consent: true,
+        consentTo: 'own',
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+        sweepFails: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+    });
+
+    it('keeps at start the operator’s own consent to their key, so their job still runs on it in Share mode (#3991)', async () => {
+      const { events } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
     });
 
     it('refuses a rider with no consent of their own, before the key is read, and gives the free write-up back', async () => {

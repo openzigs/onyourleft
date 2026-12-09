@@ -141,6 +141,9 @@ import { CUES_STORAGE_KEY } from '../cue-preference';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
 import {
+  GROUP_TARGET_FASTER_LABEL,
+  GROUP_TARGET_LIMIT_SENTENCE,
+  GROUP_TARGET_SLOWER_LABEL,
   PULL_LONGER_LABEL,
   PULL_OFF_BUTTON_LABEL,
   PULL_SHORTER_LABEL,
@@ -170,6 +173,10 @@ const seen = vi.hoisted(() => ({
   forceOffered: false,
   /** Each step the first-ride walkthrough was on, in order, as the ride's frames left it (#3425). */
   walkthroughSteps: [] as string[],
+  /** Each target the group's plan rode, in order, as the ride's frames left it (#3424). */
+  targets: [] as number[],
+  /** The screen's text as the newest minute's ride was left (#3424). */
+  shown: '',
 }));
 
 vi.mock('./choice', async (importOriginal) => {
@@ -437,10 +444,15 @@ interface Run {
  * switches the group on and presses the setup's *Show me how it works* in
  * place of *Ride* (#3425).
  */
-async function rideWith(group: boolean | 'walkthrough', replay?: readonly number[]): Promise<Run> {
+async function rideWith(
+  group: boolean | 'walkthrough',
+  replay?: readonly number[],
+  presses?: ReadonlyMap<number, string>,
+): Promise<Run> {
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
+  seen.targets = [];
   // One line every time: the seed `ride-group.ts` draws at the press. Drawn afresh for
   // each run, the line's turns fell differently from one run to the next, and the rider's
   // shelter over this minute with them: by 392 m of road in one run and 373 m in the next,
@@ -478,12 +490,19 @@ async function rideWith(group: boolean | 'walkthrough', replay?: readonly number
   );
   seen.walkthroughSteps = [];
   for (let frame = 0; frame < FRAMES; frame += 1) {
+    // #3424: a press of the HUD's Slower or Faster, between frames as a tap is.
+    const pressed = presses?.get(frame);
+    if (pressed !== undefined) await clickThrough(hudButton(pressed));
     await oneFrame(view, frame);
+    const target = seen.session?.road.plan.targetSpeed;
+    if (target !== undefined && target !== seen.targets.at(-1)) seen.targets.push(target);
     const step = seen.session?.walkthrough?.step;
     if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
       seen.walkthroughSteps.push(step);
   }
   await settle();
+  // #3424: what the HUD said as the ride was left.
+  seen.shown = view.container.textContent ?? '';
   const distance = seen.odometer();
   const given = [...seen.given];
   // Leaving the ride releases the trainer, as any game ride does.
@@ -501,20 +520,31 @@ async function rideWith(group: boolean | 'walkthrough', replay?: readonly number
  */
 const runs = new Map<string, Promise<Run>>();
 function ridden(
-  name: 'grouped' | 'replayed' | 'alone' | 'walked' | 'walkedReplayed',
+  name:
+    | 'grouped'
+    | 'replayed'
+    | 'alone'
+    | 'walked'
+    | 'walkedReplayed'
+    | 'targeted'
+    | 'targetedReplayed',
 ): Promise<Run> {
   let run = runs.get(name);
   if (run === undefined) {
     run =
-      name === 'grouped'
-        ? rideWith(true)
-        : name === 'alone'
-          ? rideWith(false)
-          : name === 'walked'
-            ? rideWith('walkthrough')
-            : name === 'walkedReplayed'
-              ? ridden('walked').then((walked) => rideWith(false, walked.given))
-              : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
+      name === 'targeted'
+        ? rideWith(true, undefined, TARGET_PRESSES)
+        : name === 'targetedReplayed'
+          ? ridden('targeted').then((targeted) => rideWith(false, targeted.given))
+          : name === 'grouped'
+            ? rideWith(true)
+            : name === 'alone'
+              ? rideWith(false)
+              : name === 'walked'
+                ? rideWith('walkthrough')
+                : name === 'walkedReplayed'
+                  ? ridden('walked').then((walked) => rideWith(false, walked.given))
+                  : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
   }
@@ -561,6 +591,45 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
     // The release too: leaving a group ride lets the trainer go exactly as leaving any ride does.
     expect(grouped.written.filter((write) => write.kind === 'release').length).toBeGreaterThan(0);
     expect(grouped.written.at(-1)).toStrictEqual({ kind: 'release' });
+  });
+});
+
+/**
+ * #3424: *Slower* five times, then *Faster* five times, on the HUD, each
+ * between two frames of the minute's ride: a step every two seconds down,
+ * and up again after a while at the slowest of them. Down first: this line
+ * can lead 33 km/h on this road and no more, so five steps up from the
+ * chooser's 30 km/h would be refused at the fourth. Then four more *Faster*,
+ * the last past what the line can lead: refused, and said.
+ */
+const TARGET_PRESSES: ReadonlyMap<number, string> = new Map([
+  ...[20, 24, 28, 32, 36].map((frame) => [frame, GROUP_TARGET_SLOWER_LABEL] as const),
+  ...[70, 74, 78, 82, 86].map((frame) => [frame, GROUP_TARGET_FASTER_LABEL] as const),
+  ...[92, 96, 100, 104].map((frame) => [frame, GROUP_TARGET_FASTER_LABEL] as const),
+]);
+
+describe('Slower and Faster reach no trainer write — #3424, ADR 0101 D-6.5', () => {
+  it('presses Slower five times and Faster five times through a ride, each press moving the group’s target, and one past the fastest refused and said', async () => {
+    const targeted = await ridden('targeted');
+    expect(targeted.given.some((k) => k < 1)).toBe(true);
+    // Down a km/h a press, and up again, and three more: fourteen targets ridden.
+    const kmh = seen.targets.map((target) => Math.round(target * 3.6 * 1e6) / 1e6);
+    expect(kmh).toStrictEqual([30, 29, 28, 27, 26, 25, 26, 27, 28, 29, 30, 31, 32, 33]);
+    // The fourth was past what the line can lead: the target stayed, and the HUD said why.
+    expect(seen.shown).toContain(GROUP_TARGET_LIMIT_SENTENCE.fastest);
+  });
+
+  it('sends the same writes, write for write, the release included, as the same power at the same draft factors with no group and no press', async () => {
+    const targeted = await ridden('targeted');
+    const replayed = await ridden('targetedReplayed');
+    expect(replayed.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(targeted.given.length);
+    expect(replayed.distance).toBe(targeted.distance);
+    expect(replayed.written.length).toBe(targeted.written.length);
+    targeted.written.forEach((write, index) => {
+      expect(replayed.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(targeted.written.at(-1)).toStrictEqual({ kind: 'release' });
   });
 });
 

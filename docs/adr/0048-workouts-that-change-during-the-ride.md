@@ -971,3 +971,21 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   no threshold set (#3771's review). **This does not license** a starting point on
   any workout but a threshold test, a clamp, or an exemption carried in an address (a query key
   or a hash flag). The body above is not edited. (#3746)
+- **2026-12-09** — **D-9's one line names its cause for one failure: the hosted sign-up's hold.**
+  The owner ruled on [#4005](https://github.com/openzigs/onyourleft/pull/4005)
+  ([comment](https://github.com/openzigs/onyourleft/pull/4005#issuecomment-7536319573)) on
+  2026-12-08, Q1, that a held hosted account says why it gets no re-plan. On an instance whose
+  sign-up requires usernames (the hosted one), the re-plan start is held and answers
+  `account_unconfirmed` (403) until the account has a confirmed email address (ADR 0105 D-7,
+  #3910). Until this entry, that answer showed P8's one short line, `REPLAN_UNAVAILABLE`, which
+  names no cause, because no failure it covers changes what the rider does. This one does: the
+  rider has one thing to do, and it is on the Instance screen. So, for this one cause only, the
+  line is *"No re-plan until you confirm your email address on the Instance screen. The workout
+  carries on as planned."* (`apps/web/src/workout/replan-text.ts` §`REPLAN_ACCOUNT_UNCONFIRMED`,
+  the owner's wording). It is still **one short line about the workout** (D-12) and **never
+  spoken**, the plan is still the one already on the device, and nothing raises a target. It is
+  said **once**: `account_unconfirmed` joins the refusals that end the asking for the workout
+  (`replan-session.ts` §`PERMANENT_REFUSALS`), because the hold does not lift while the rider is on
+  the trainer, so no later block asks again and the line stands until the workout ends. **Every
+  other failure keeps `REPLAN_UNAVAILABLE`**, a 403 with any other code or none among them. This
+  does not license naming any other cause in that line. The body above is not edited. (#4019)

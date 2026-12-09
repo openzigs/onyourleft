@@ -256,6 +256,24 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     };
   }
 
+  /**
+   * #3991: whether `athleteId`, with no key of their own, reads the operator's
+   * one key as `instance-shared` at `origin` now — so the consent they give
+   * is to the shared key, under its words. Recorded with the consent, and
+   * read at a start in Share mode (`sql-store.ts`
+   * §`withdrawUnsharedConsents`).
+   */
+  async function readsSharedKeyAt(athleteId: string, origin: string): Promise<boolean> {
+    if (options.sharedKey !== true) return false;
+    if ((await store.getAthleteHostedKey(athleteId)) !== undefined) return false;
+    const operators = await store.getHostedModelKey();
+    return (
+      operators !== undefined &&
+      operators.athleteId !== athleteId &&
+      hostedOriginOf(operators.url) === origin
+    );
+  }
+
   async function status(athleteId: string): Promise<HostedStatus> {
     const own = await store.getAthleteHostedKey(athleteId);
     const operators = own === undefined ? await store.getHostedModelKey() : undefined;
@@ -387,6 +405,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
         athleteId: caller.athleteId,
         origin,
         recordedAt: Math.floor(options.now() / 1000),
+        ...((await readsSharedKeyAt(caller.athleteId, origin)) ? { shared: true } : {}),
       });
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       return { ok: true, value: await status(caller.athleteId) };

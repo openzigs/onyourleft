@@ -88,7 +88,9 @@
  * is the **sweep**: `step.ts` rides it to sit just ahead of the rider, so
  * there is a wheel to take. Exactly one, and only where another bot is ahead
  * of it to be the line. The rest of the line does not ease for a `gapped`
- * rider.
+ * rider. Let go up the road of the bot ahead of it, it is not yet the line's
+ * tail: the rider is measured from the nearest bot ahead of them that is
+ * still up the road of them until it is back (#3543, #4059).
  *
  * **The sweep tows a rider on its wheel** (#3498, the owner's ruling of
  * 2026-11-30). A rider inside the wheel band behind it, no slower than it,
@@ -1060,6 +1062,32 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const ahead = seatNow < 0 ? order : order.slice(0, seatNow);
   const last = ahead[ahead.length - 1];
   const sweeper = ahead.length > 1 ? (last as string) : null;
+  // #3543: a sweep let go while it is still up the road of the bot ahead of
+  // it in the order is on its way back to its seat, and is not yet the line's
+  // tail. Measured from it the window after the release, a rider on the
+  // line's last wheel was off the back, so the sweep was sent again, and the
+  // two flipped every window until it was back. So where the last bot ahead
+  // is up the road of the one ahead of it, the rider is measured from the
+  // nearest of those ahead that is still up the road of them (#4059: a rider
+  // just past that bot was measured from the sweep again, and flipped).
+  // ⚠️ Deliberately general: ANY tail out of road order, not only a sweep
+  // with a release behind it. Inside the wheel band the two are under a wheel
+  // gap apart, so the nearer one moves `behindM` by less than that, and
+  // `broke`, `stillAway` and `caught` do not read the tail. Narrowed to the
+  // sweep's history, the flip comes back the window after any release.
+  const beforeSweeper = ahead[ahead.length - 2];
+  const outOfOrder =
+    sweeper !== null &&
+    beforeSweeper !== undefined &&
+    at(sweeper).distanceM > at(beforeSweeper).distanceM;
+  let nearestAhead: string | undefined;
+  if (outOfOrder) {
+    for (const id of ahead) {
+      const atM = at(id).distanceM;
+      if (atM < rider.distanceM) continue;
+      if (nearestAhead === undefined || atM < at(nearestAhead).distanceM) nearestAhead = id;
+    }
+  }
   let standing: RiderStanding = 'with';
   let behindM = 0;
   if (last !== undefined || broke || stillAway) {
@@ -1074,7 +1102,9 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
             ? (upTheRoad[upTheRoad.length - 1] ?? last)
             : sweeper !== null && state.sweep === sweeper
               ? (ahead[ahead.length - 2] as string)
-              : last;
+              : outOfOrder
+                ? (nearestAhead ?? last)
+                : last;
       behindM = Math.max(0, at(tail).distanceM - rider.distanceM);
       standing =
         behindM > NO_DROP_REACH_METRES

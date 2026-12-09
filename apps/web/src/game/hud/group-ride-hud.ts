@@ -389,7 +389,7 @@ export interface GroupRideHud {
   readonly gapMetres: number | undefined;
   /** Whole seconds left of the rider's pull; `undefined` unless they are on the front. */
   readonly pullLeftSeconds: number | undefined;
-  /** The group's speed now, m/s. */
+  /** The group's speed now, m/s: with the rider on the front, the speed the line is asked to ride, never their own (#3543). */
   readonly groupSpeed: number;
   /** The average the rider chose for the ride, m/s. */
   readonly targetSpeed: number;

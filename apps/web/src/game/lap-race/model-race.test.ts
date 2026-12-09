@@ -48,10 +48,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { botName } from '../hud/lap-race-hud';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from '../rider';
 import { circuitRoute } from '../route-fixtures-testing';
-import { LAP_RACE_MOST_BOTS } from './choice';
+import { AI_BOTS_RACE_TEXT, LAP_RACE_MOST_BOTS } from './choice';
 import { modelTacticsRaceOf, type LapRaceModelAsk, type ModelTacticsReply } from './model-race';
 import {
-  AI_BOTS_RACE_TEXT,
   answerLapRaceRide,
   askLapRaceRide,
   LAP_RACE_RIDER_ID,

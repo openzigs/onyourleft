@@ -171,7 +171,7 @@ export interface ModelPacerFrameResult {
 /**
  * #4004: what the rider is told when the project's hosted instance refuses
  * the pacer's question for the rest of the ride — the bots' equivalent is
- * `lap-race/ride-race.ts` §`AI_BOTS_RACE_TEXT`. The pacer rides on, on the
+ * `lap-race/choice.ts` §`AI_BOTS_RACE_TEXT`. The pacer rides on, on the
  * device's own decisions, and asks nothing more.
  */
 export const AI_PACER_RIDE_TEXT = {

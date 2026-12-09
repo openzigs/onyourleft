@@ -675,7 +675,12 @@ export async function startIdentityInstance(
       await hostedSecret,
       athleteId,
       jobId,
-      allowanceOptions?.settings === undefined ? undefined : store,
+      allowance === undefined || allowanceOptions?.settings === undefined
+        ? undefined
+        : {
+            hasHostedAiReservation: (who, job) => store.hasHostedAiReservation(who, job),
+            release: (who, job) => allowance.release(who, job),
+          },
       shareModelKey === true,
     );
   const hostedSettings = createHostedSettings({

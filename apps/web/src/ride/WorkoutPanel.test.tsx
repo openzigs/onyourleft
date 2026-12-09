@@ -1216,3 +1216,45 @@ describe('re-plans during the ride — #1244', () => {
     expect(view.container.textContent).not.toContain('because');
   });
 });
+
+/*
+ * #3739: which controls are the screen's one press, and so kept on the
+ * screen when their place is under the fold (`FoldDock.tsx`). Where they are
+ * drawn is `ride-chooser.browser.spec.ts` §"#3739"'s.
+ */
+describe('the screen’s one press, kept on the screen — #3739', () => {
+  const docked = (button: HTMLElement | undefined): boolean =>
+    button?.closest('[data-oyl-dock-place]') !== null && button !== undefined;
+
+  it('keeps the offered workout’s Ride, and no saved workout’s', async () => {
+    const offered: WorkoutRecord = {
+      ...record('Tempo from Workouts'),
+      id: workoutId('built-in:tempo'),
+    };
+    const view = await render({ offered: { status: 'offered', record: offered } });
+    const rides = queryAll<HTMLButtonElement>(view.container, 'button').filter((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    );
+    expect(rides.map((button) => button.textContent)).toEqual([
+      'Ride Tempo from Workouts',
+      'Ride Sweet spot',
+    ]);
+    expect(rides.map(docked)).toEqual([true, false]);
+    // In the row's line, beside its Skip warm-up, not a block of its own.
+    expect(rides[0]?.closest('[data-oyl-dock-place]')?.tagName).toBe('SPAN');
+  });
+
+  it('keeps no Ride with nothing offered', async () => {
+    const view = await render();
+    expect(queryAll(view.container, '[data-oyl-dock-place]')).toHaveLength(0);
+  });
+
+  it('keeps End workout, with the controls on its row', async () => {
+    const view = await render({ workout: running() });
+    const end = buttonSaying(view.container, 'End workout');
+    expect(docked(end)).toBe(true);
+    expect(end?.closest('[data-oyl-dock-place]')?.querySelector('.oyl-workout-controls')).toBe(
+      end?.parentElement,
+    );
+  });
+});

@@ -372,6 +372,36 @@ describe('the group ride debrief on the ride page — #3310', () => {
     expect(page.debrief?.[W.ridden]).toBe(`27.0 km/h ${W.riddenNote}`);
   });
 
+  it('lists each target set during the ride with when it was set, the average ridden straight after the last, read back from a fresh store — #3424', async () => {
+    await save({
+      id: RIDE_A,
+      athlete: ATHLETE_A,
+      groupRide: {
+        ...GROUP_RIDE_WAITED,
+        presses: [
+          { at: 65, press: 'faster', targetSpeed: 31 / 3.6, takenAt: 65.5 },
+          { at: 70, press: 'sit-in' },
+          { at: 245, press: 'slower', targetSpeed: 29 / 3.6, takenAt: 246 },
+        ],
+      },
+    });
+    const page = await openPage(ATHLETE_A, RIDE_A, 'metric');
+    const terms = Object.keys(page.debrief ?? {});
+    const first = `${W.targetFrom} 1:05`;
+    const second = `${W.targetFrom} 4:05`;
+    expect(page.debrief?.[first]).toBe('31.0 km/h');
+    expect(page.debrief?.[second]).toBe('29.0 km/h');
+    // In order after the chosen target, and the average ridden straight after the last.
+    const at = terms.indexOf(W.target);
+    expect(terms.slice(at, at + 4)).toStrictEqual([W.target, first, second, W.ridden]);
+  });
+
+  it('lists no target beyond the chosen one for a ride with none set', async () => {
+    await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
+    const page = await openPage(ATHLETE_A, RIDE_A, 'metric');
+    expect(page.text).not.toContain(W.targetFrom);
+  });
+
   it('shows the target and the ridden averages in the rider’s units, apart where the group waited', async () => {
     await save({ id: RIDE_A, athlete: ATHLETE_A, groupRide: GROUP_RIDE_WAITED });
     const metric = await openPage(ATHLETE_A, RIDE_A, 'metric');

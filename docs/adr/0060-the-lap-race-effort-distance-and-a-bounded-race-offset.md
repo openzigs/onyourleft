@@ -490,3 +490,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `packages/store/src/route-store.test.ts` › `the best lap of a loop — #2319` reads it back through
   the real store, and `activity-store.scoping.test.ts` probes `recordBestLap` across athletes.
   Nothing else in this ADR changes.
+- **2026-11-28** — **D-8's *"A room race is riders only"* framing and D-14 Q3's answer *"Not now:
+  no bots in rooms"* are superseded in part by [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md)**, accepted by the owner on 2026-11-28 on
+  [#3464](https://github.com/openzigs/onyourleft/pull/3464#issuecomment-7248542946) (its Q1): **a room of kind `ride` with a group line has bots**, which fill the line and give
+  way from the back as humans join. **A room race and the lap race stay riders only**, and D-8's
+  answer stands for them. This entry only points there; nothing else in this ADR changes. (#3432)
