@@ -74,6 +74,24 @@
  * **No bot's pull is changed**: a bot's is drawn when it reaches the front,
  * from its own strength and reserve and the line's seed.
  *
+ * **A rider gaining on the group's speed is closing, not fading** (#3410). Over
+ * a crest the group's speed (the plan's, for the road under the front) steps
+ * up at once, from about 20 to about 48 km/h on the harness's rolling course,
+ * and nobody on the front can follow a step like that. So the dwell is judged
+ * on what the rider did over it: one whose speed rose over the dwell fast
+ * enough to be on the group's speed within
+ * {@link ROTATION_FADE_CLOSING_WITHIN_MS} at that rate was closing, and starts
+ * a new dwell from there instead of being brought round. A rider who stops
+ * gaining while still under is brought round at the end of the dwell that
+ * shows it. The gain is read over the dwell and not window by window, so a
+ * speed that wavers is not taken for closing. The comparison is with the
+ * rider's own speed and not with the line behind them, because the member
+ * behind rides the rider's wheel: it slows when they do, and could never show
+ * them fading. **Once the pull's grace is over, closing starts no new dwell**
+ * (the owner's ruling of 2026-12-09, #4053): the dwell running is the last,
+ * so a rider who keeps closing is brought round no later than the pull, its
+ * grace and one dwell, as a rider who fades is.
+ *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
  * the group**: one who holds a wheel and does nothing else only ever holds the
@@ -220,6 +238,22 @@ export const ROTATION_FADE_MARGIN_MPS = 1.5 / 3.6;
 /** A rider fading on the front this long is brought round, ms: **5 s**. */
 export const ROTATION_FADE_DWELL_MS = 5_000;
 
+/**
+ * A rider on the front was closing on the group's speed, and not fading, when
+ * at the rate their speed rose over a fade's dwell they would be on the
+ * group's speed within this long, ms: **10 s**, two dwells (#3410). A rider
+ * whose speed did not rise was not closing, however short of it they are.
+ *
+ * Read against how far they still have to go, and not as a least rate of
+ * gain: a rider far under the group who gains a little gains on nobody. The
+ * harness's steady rider, coming over the hilly course's crest, would be on
+ * the group's speed in 6 s; #3593's rider at a quarter of the group's power,
+ * gaining on the level after a climb, in 17 s, and the line that waits for
+ * them has to have them back inside 20 s, so their dwell is a fade. A least
+ * rate of 0.05 m/s², the rule this replaced, read that rider as closing.
+ */
+export const ROTATION_FADE_CLOSING_WITHIN_MS = 10_000;
+
 /** No pull change starts this close before a climb, metres, nor on it: **300**. */
 export const ROTATION_CLIMB_HOLD_METRES = 300;
 
@@ -318,8 +352,10 @@ export interface RotationPull {
   readonly endsAtMs: number;
   /** How many pull-off asks the rider has had in this pull: at most two. */
   readonly asked: 0 | 1 | 2;
-  /** Since when the rider on the front has been fading, or `null`. */
+  /** Since when the rider on the front has been fading, or `null`: the start of the dwell running. */
   readonly fadingSinceMs: number | null;
+  /** The rider's speed at {@link fadingSinceMs}, m/s, or `null`: what their gain over the dwell is read from (#3410). */
+  readonly fadingFromMps: number | null;
   /**
    * Since when a rider on the front has been over the group's speed by
    * {@link ROTATION_FRONT_FOLLOW_MPS}, or `null`; always `null` for a bot.
@@ -635,6 +671,7 @@ function startPull(
         endsAtMs: view.atMs + (state.riderPullMs ?? ROTATION_RIDER_PULL_MS),
         asked: 0,
         fadingSinceMs: null,
+        fadingFromMps: null,
         surgingSinceMs: null,
       },
       random,
@@ -650,6 +687,7 @@ function startPull(
       endsAtMs: view.atMs + length,
       asked: 0,
       fadingSinceMs: null,
+      fadingFromMps: null,
       surgingSinceMs: null,
     },
     random: next,
@@ -747,10 +785,26 @@ function decideSteady(
   const requests: RotationRequest[] = [];
   if (front === riderId) {
     const speed = (view.members[front] as MemberView).speedMps;
-    const fading = speed < view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS;
-    const fadingSinceMs = fading ? (pull.fadingSinceMs ?? view.atMs) : null;
-    running = { ...surgeRead(pull, view, state.riderPowerMeanWatts), fadingSinceMs };
-    const faded = fadingSinceMs !== null && view.atMs - fadingSinceMs >= ROTATION_FADE_DWELL_MS;
+    const under = speed < view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS;
+    const sinceMs = under ? (pull.fadingSinceMs ?? view.atMs) : null;
+    const fromMps = under ? (pull.fadingFromMps ?? speed) : null;
+    const dwelt = sinceMs !== null && view.atMs - sinceMs >= ROTATION_FADE_DWELL_MS;
+    // Over a crest the group's speed steps up at once: a rider who, at the
+    // rate they gained over the dwell, would be on it within the closing time
+    // was closing, and a new dwell starts here (#3410). Gaining less, or not
+    // at all, they were fading. Past the grace no new dwell starts (#4053), so
+    // the turn is never longer than the pull, its grace and one dwell.
+    const closing =
+      dwelt &&
+      fromMps !== null &&
+      view.atMs < pull.endsAtMs + ROTATION_RIDER_GRACE_MS &&
+      (speed - fromMps) * ROTATION_FADE_CLOSING_WITHIN_MS >=
+        (view.groupSpeedMps - speed) * (view.atMs - sinceMs);
+    const surge = surgeRead(pull, view, state.riderPowerMeanWatts);
+    running = closing
+      ? { ...surge, fadingSinceMs: view.atMs, fadingFromMps: speed }
+      : { ...surge, fadingSinceMs: sinceMs, fadingFromMps: fromMps };
+    const faded = dwelt && !closing;
     comeRound = signal || faded;
     // #3443: asked on a climb or a bend as on the level. The hold is on a
     // change the line starts, and a rider waiting to be told was otherwise
@@ -775,6 +829,7 @@ function decideSteady(
         endsAtMs: pull.endsAtMs,
         asked: pull.asked,
         fadingSinceMs: pull.fadingSinceMs,
+        fadingFromMps: pull.fadingFromMps,
         surgingSinceMs: pull.surgingSinceMs,
       };
     }

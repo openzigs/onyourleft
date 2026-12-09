@@ -12,7 +12,9 @@ import { readConfig } from '../config.ts';
 import {
   microDollars,
   readAllowanceSettings,
+  readShareSettings,
   type RawAllowanceSettings,
+  type RawShareSettings,
 } from './allowance-settings.ts';
 import { costOf, monthOf, worstCaseOf } from './allowance.ts';
 
@@ -151,5 +153,64 @@ describe('the sums (#3513)', () => {
   it('names the UTC month', () => {
     expect(monthOf(Date.UTC(2026, 11, 31, 23, 59))).toBe('2026-12');
     expect(monthOf(Date.UTC(2027, 0, 1, 0, 0))).toBe('2027-01');
+  });
+});
+
+describe('Share mode, on the hosted instance only (#3512, ADR 0105 D-6.7)', () => {
+  const METERED = read(HOSTED).settings;
+
+  function share(raw: RawShareSettings, metered: 'metered' | 'unmetered' = 'metered') {
+    const problems: string[] = [];
+    const allowance = metered === 'metered' ? METERED : undefined;
+    return { ...readShareSettings(raw, allowance, problems), problems };
+  }
+
+  it('is off, with nothing to say, on a self-hosted instance that sets neither', () => {
+    expect(share({}, 'unmetered')).toEqual({ hosted: false, shareModelKey: false, problems: [] });
+    expect(share({ shareModelKey: 'off' }, 'unmetered')).toMatchObject({
+      shareModelKey: false,
+      problems: [],
+    });
+  });
+
+  it('is on only where the configuration declares the hosted instance, under the allowance', () => {
+    expect(share({ hosted: 'true', shareModelKey: 'on' })).toEqual({
+      hosted: true,
+      shareModelKey: true,
+      problems: [],
+    });
+  });
+
+  it('refuses to start with Share mode on an instance not declared the hosted one', () => {
+    const result = share({ shareModelKey: 'on' });
+    expect(result.shareModelKey).toBe(false);
+    expect(result.problems).toEqual([
+      'OYL_INSTANCE_SHARED_MODEL is read only on the project’s hosted instance (OYL_INSTANCE_HOSTED=true, ADR 0105 D-6.7): empty it.',
+    ]);
+    expect(share({ hosted: 'false', shareModelKey: 'on' }).shareModelKey).toBe(false);
+  });
+
+  it('refuses to start with Share mode and no spend ceiling', () => {
+    const result = share({ hosted: 'true', shareModelKey: 'on' }, 'unmetered');
+    expect(result.shareModelKey).toBe(false);
+    expect(result.problems[0]).toContain('OYL_INSTANCE_AI_SPEND_CEILING');
+  });
+
+  it('refuses a value that is not one of its words', () => {
+    expect(share({ hosted: 'yes' }).problems).toEqual([
+      'OYL_INSTANCE_HOSTED must be true or false.',
+    ]);
+    expect(share({ hosted: 'true', shareModelKey: 'true' }).problems).toEqual([
+      'OYL_INSTANCE_SHARED_MODEL must be on or off.',
+    ]);
+  });
+
+  it('reaches the config through readConfig, and only when every condition holds', () => {
+    const base = { commit: 'a'.repeat(40), ...HOSTED };
+    const on = readConfig({ ...base, hosted: 'true', shareModelKey: 'on' });
+    expect(on.ok && on.config.shareModelKey).toBe(true);
+    expect(readConfig({ ...base, shareModelKey: 'on' }).ok).toBe(false);
+    const off = readConfig({ ...base, hosted: 'true' });
+    expect(off.ok && off.config.shareModelKey).toBeUndefined();
   });
 });

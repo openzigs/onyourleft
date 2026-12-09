@@ -65,7 +65,9 @@ for the owner's Operate area (`GET /v1/operate/logs`, the app's **Recent problem
 line standard output got, after that one redaction, so it never holds what standard output did not.
 A line is a problem when it is one of a closed list (`log.ts` §`isProblem`): a request answered
 `5xx`, an `unhandled` exception, `room-worker-died`, `room-write-failed`, `rooms-sweep-failed`,
-`history-index-failed`, `voice-failed`, `refusing`, an `analysis-job` that `failed`, the
+`history-index-failed`, `voice-failed`, `refusing`, `hosted-ai-release-failed` (a job on a rider's
+own key whose reservation on the project's key could not be released; its own end settles it at
+zero, #3991), an `analysis-job` that `failed`, the
 `analysis-model`, `picture-model` or `history-index` `off` for a reason other than `not-set` (each is
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
@@ -678,6 +680,32 @@ the operator's key is opened only for a job that holds a reservation on it. The 
 counters are in the database (migration 0060), so a restart keeps them. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
 anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+
+**Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
+there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted
+instance, and `OYL_INSTANCE_SHARED_MODEL=on` turns Share mode on. Set anywhere else, or without
+`OYL_INSTANCE_AI_SPEND_CEILING`, the instance refuses to start: whether a self-hoster may share
+their key is ADR 0105 Q3, still open. With it on, a rider with no key of their own reads your key's
+service as `instance-shared`, and their write-up runs on it only once their **own** consent names
+that service, behind their own masking guard, and within the allowance above. Nobody holds the paid
+entitlement while checkout is closed, so that means a new account's free write-ups. A key of their
+own still takes its place, and is never metered. Setting your key at **another origin**, or clearing
+it with `operator model-key clear`, withdraws every consent to the old one of every rider with no key
+of their own and deletes their masking lists; rotating it at the same origin withdraws nothing.
+Setting it **for the first time**, or at a new origin, withdraws the same way every consent to that
+origin of every rider with no key of their own but yours, on any instance, Share mode or not: none
+was given while your key was on offer there. Setting it again at the same origin **for another
+athlete** (the owner key changed) withdraws the former holder's consent, unless they hold a key of
+their own (#3991). Each start with Share mode on withdraws every consent to your key's origin of a
+rider with no key of their own, but yours, that was not given to the shared key, with their masking
+list, so turning Share mode on over a key already set carries none of them over (#3991). That
+withdrawal is tidying: a job runs on your key for anybody but you only on a consent given to the
+shared key at its origin, so a start whose withdrawal fails lets no other consent through. A
+rider who removes a key of their own and falls back to the shared key loses the consent they gave to
+their own key's service, and is asked for the shared consent; one who stores a key of their own
+at the shared key's origin is asked for it again if they later fall back to it. Riders read only the shared key's
+origin and model, never its full URL. The test question never runs on the shared key, and a
+side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 
 **The secret.** The key is encrypted at rest with AES-256-GCM under `OYL_INSTANCE_SECRET_KEY`, 32
 bytes of base64. On the home deployment the instance makes it on its first start

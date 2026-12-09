@@ -39,6 +39,8 @@ import { AppShell } from '../../../shell/AppShell';
 import {
   gamePlayFromHash,
   gameRouteFromHash,
+  DELIVERY_SETUP_SUMMARY,
+  DELIVERY_SETUP_TITLE,
   hrefForGamePlay,
   LEVEL_GAME_SUMMARY,
   routeById,
@@ -49,9 +51,9 @@ import { stripComments } from '../../../units/no-inline-units';
 import { GAME_COURSES_TEXT } from '../../../views/GameCoursesView';
 import { endRideAnswer } from '../../end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from '../../GameView';
-import { DELIVERY_CHOICE_TEXT } from '../../StageChooser';
+import { DELIVERY_CHOICE_TEXT, DELIVERY_SETUP_TEXT, LEVEL_WEATHER_TEXT } from '../../StageChooser';
 import { ANNOUNCEMENTS_STORAGE_KEY, DEFAULT_ANNOUNCEMENTS } from '../../hud/announce-preference';
-import type { GameRenderer } from '../../port';
+import type { GameRenderer, SceneFrame } from '../../port';
 import { northRoute } from '../../route-fixtures-testing';
 import { SHIPPED_LEVELS } from '../../shipped-levels';
 import { readRealisticWorldChoice, writeRealisticWorldChoice } from '../../world-preference';
@@ -65,8 +67,24 @@ import {
 } from '../level-progress';
 import type { WeekProgress } from '../round';
 
-import { LEVEL_CATALOGUE } from './catalogue';
+import { noDeliveryCount } from '../targets';
+
+import { LEVEL_CATALOGUE, levelHousesText } from './catalogue';
 import { parseLevelFile, type LevelFile } from './level-file';
+
+/** #2969: whether each scene the ride built walked people on the verges, in order. */
+const verges = vi.hoisted((): (boolean | undefined)[] => []);
+
+vi.mock('../../scene', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../scene')>();
+  return {
+    ...actual,
+    sceneFrame: (input: Parameters<typeof actual.sceneFrame>[0]) => {
+      verges.push(input.vergeWalkers);
+      return actual.sceneFrame(input);
+    },
+  };
+});
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const FIXTURE_JSON = JSON.parse(
@@ -118,6 +136,9 @@ function port(routes: readonly RidableRoute[] = []): GamePort {
 /** How many times the ride asked for the realistic world's files. */
 let realisticAsked = 0;
 
+/** #2578: every frame the ride handed the view, in order. */
+const rendered: SceneFrame[] = [];
+
 function renderer(): GameRenderer {
   return {
     loadRealisticWorld: () => {
@@ -127,7 +148,9 @@ function renderer(): GameRenderer {
     create: () => ({
       hasContext: true,
       prepare: () => Promise.resolve(),
-      render: () => undefined,
+      render: (frame: SceneFrame) => {
+        rendered.push(frame);
+      },
       setQuality: () => undefined,
       setRiderKit: () => undefined,
       setSeason: () => undefined,
@@ -146,7 +169,9 @@ beforeEach(() => {
   pending = [];
   nowMs = 0;
   realisticAsked = 0;
+  rendered.length = 0;
   read.length = 0;
+  verges.length = 0;
   localStorage.clear();
   writeRealisticWorldChoice(localStorage, true);
   localStorage.setItem(
@@ -204,6 +229,13 @@ async function click(element: HTMLElement | undefined): Promise<void> {
     await Promise.resolve();
   });
   await settle();
+}
+
+/** #2579: the press from Delivery's own setup to the whole one. */
+function allRideOptions(): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(mounted?.container ?? document.body, 'button').find(
+    (button) => button.textContent === DELIVERY_SETUP_TEXT.allOptions,
+  );
 }
 
 function rideButton(): HTMLButtonElement | undefined {
@@ -367,6 +399,11 @@ describe('the Delivery picker lists the built-in levels — #2362, ADR 0065 D-8.
       queryAll<HTMLInputElement>(document, '.oyl-chooser__card input[type="radio"]').find(
         (each) => each.value === id,
       );
+    // #2579: Delivery's own setup first, titled as Delivery's, the level's line under it.
+    await until(() => subtitle() === LEVEL_GAME_SUMMARY);
+    expect(document.querySelector('.oyl-view-head h1')?.textContent).toBe(DELIVERY_SETUP_TITLE);
+    await click(allRideOptions());
+    expect(document.querySelector('.oyl-view-head h1')?.textContent).toBe(routeById('game').title);
     await until(() => radio('saved-0') !== undefined);
     await until(() => subtitle() === LEVEL_GAME_SUMMARY);
     await click(radio('saved-0'));
@@ -375,6 +412,27 @@ describe('the Delivery picker lists the built-in levels — #2362, ADR 0065 D-8.
     expect(gameRouteFromHash(globalThis.location.hash)).toBe(levelRouteId(FIRST.id));
     await click(radio(levelRouteId(FIRST.id)));
     expect(subtitle()).toBe(LEVEL_GAME_SUMMARY);
+  });
+
+  it('titles Delivery’s own setup on a saved route as Delivery’s, with no trainer game help, and the trainer game’s again on the whole setup — #2579', async () => {
+    const routes: readonly RidableRoute[] = [
+      { id: 'saved-0', name: 'First road', profile: northRoute(1_500, () => 0), attempts: 0 },
+    ];
+    globalThis.location.hash = hrefForGamePlay('delivery', 'saved-0');
+    mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} game={port(routes)} />);
+    const title = (): string | null | undefined =>
+      document.querySelector('.oyl-view-head h1')?.textContent;
+    const subtitle = (): string | null | undefined =>
+      document.querySelector('.oyl-view-head p')?.textContent;
+    await until(() => document.querySelector('[data-setup="delivery"]') !== null);
+    expect(title()).toBe(DELIVERY_SETUP_TITLE);
+    expect(subtitle()).toBe(DELIVERY_SETUP_SUMMARY);
+    expect(document.querySelector('.oyl-view-head .oyl-help')).toBeNull();
+    expect(rideButton()?.textContent).toBe('Ride First road');
+    await click(allRideOptions());
+    expect(title()).toBe(routeById('game').title);
+    expect(subtitle()).toBe(routeById('game').summary);
+    expect(document.querySelector('.oyl-view-head .oyl-help')).not.toBeNull();
   });
 
   it('says a saved route’s line under the title on the plain setup', async () => {
@@ -563,6 +621,8 @@ describe('a hazard ahead is always said — the owner’s ruling of 2026-11-08, 
 describe('a press on a level is always a round — ADR 0065 D-8.1', () => {
   it('rides the level’s round with the chooser’s Delivery switch turned off', async () => {
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
+    // #2579: the switch is on the whole setup, one press from Delivery's own.
+    await click(allRideOptions());
     const toggle = queryAll<HTMLInputElement>(document, 'input[role="switch"]').find((box) =>
       (box.closest('label')?.textContent ?? '').includes(DELIVERY_CHOICE_TEXT.label),
     );
@@ -579,6 +639,162 @@ describe('a press on a level is always a round — ADR 0065 D-8.1', () => {
     expect(houses?.querySelector('.oyl-hud__value')?.firstChild?.textContent).toBe(
       String(fixtureAs(FIRST.id).round.houses),
     );
+  });
+});
+
+describe('a level’s houses agree from the picker to the HUD, and its round is not the week’s — #2970', () => {
+  /** A Delivery field on the HUD, as `delivery-wiring.test.tsx` reads one: its value and the phrase under it. */
+  const hudField = (label: string): { value: string; detail: string } | undefined => {
+    const found = [...document.querySelectorAll('.oyl-hud__field--delivery')].find((each) =>
+      (each.textContent ?? '').startsWith(label),
+    );
+    return found === undefined
+      ? undefined
+      : {
+          value: found.querySelector('.oyl-hud__value')?.firstChild?.textContent ?? '',
+          detail: (found.querySelector('.oyl-hud__detail')?.textContent ?? '').trim(),
+        };
+  };
+
+  it('lists Evening Round’s houses as the ones to deliver to and the ones to skip', async () => {
+    writeLevelProgress(localStorage, ALL_OPEN);
+    await openPicker();
+    const evening = SHIPPED_LEVELS.list().find((level) => level.id === 'evening-round');
+    expect(evening).toMatchObject({ houses: 10, noDelivery: 3 });
+    const card = document.querySelector('[data-level="evening-round"]')?.textContent ?? '';
+    expect(card).toContain('10 houses on the round: 7 to deliver to, 3 to skip');
+    // A level with none to skip says its houses as before.
+    expect(document.querySelector(`[data-level="${FIRST.id}"]`)?.textContent).toContain(
+      `${String(FIRST.houses)} houses on the round`,
+    );
+  });
+
+  it('counts as left on the HUD the houses the setup says to deliver to, with no “Day N of 7” in the setup or under the score', async () => {
+    // Level 1 as a level whose round asks for houses that get no parcel, as Evening Round's does.
+    const skipping = parseLevelFile(
+      {
+        ...FIXTURE_JSON,
+        id: FIRST.id,
+        name: FIRST.name,
+        round: { ...fixtureAs(FIRST.id).round, noDeliveryShare: 0.5 },
+      },
+      FIRST.id,
+    );
+    const houses = skipping.round.houses;
+    const skip = noDeliveryCount(houses, 0.5);
+    expect(skip).toBeGreaterThan(0);
+    stubSeed(7);
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)), {
+      port: { ...port(), loadDeliveryLevel: () => Promise.resolve(skipping) },
+    });
+    // The setup says the level's round, not the week's day (WEEK is on day 3 here).
+    expect(text()).toContain(levelHousesText({ houses, noDelivery: skip }));
+    expect(text()).toContain(`${String(houses - skip)} to deliver to, ${String(skip)} to skip`);
+    expect(text()).not.toMatch(/Day \d of 7/u);
+    // #2579: Delivery's own setup says the level's own counts too, never "up to".
+    const own = document.querySelector('[data-setup="delivery"]')?.textContent ?? '';
+    expect(own).toContain(`Delivery: ${levelHousesText({ houses, noDelivery: skip })}`);
+    expect(own).not.toContain('up to');
+    // The card's own course line, on the whole setup, is the level's own counts,
+    // agreeing with the setup's (#2970).
+    await click(allRideOptions());
+    const card = document.querySelector('.oyl-chooser__card')?.textContent ?? '';
+    expect(card).toContain(`Delivery: ${levelHousesText({ houses, noDelivery: skip })}`);
+    expect(card).not.toContain('up to');
+    await click(rideButton());
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    await pump();
+    // Left on the HUD: the houses the setup said to deliver to.
+    expect(hudField('Houses')).toStrictEqual({
+      value: String(houses - skip),
+      detail: '0\u00a0delivered, 0\u00a0missed',
+    });
+    // And under the score, no day of the week the level is kept apart from (ADR 0065 D-9.3).
+    const score = hudField('Score');
+    expect(score?.value).toBe('0');
+    expect(score?.detail).toBe('');
+    expect(text()).not.toMatch(/Day \d of 7/u);
+    // The week itself is as it was.
+    expect(readDeliveryProgress(localStorage)).toEqual(WEEK);
+  });
+});
+
+describe('people on a level’s round — #2969', () => {
+  it('asks the scene for verge walkers on every frame of a level’s round (a saved route’s: delivery-wiring.test.tsx)', async () => {
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
+    await click(rideButton());
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    for (let frame = 0; frame < 8; frame += 1) await pump();
+    // The round starts once the level's town is planned; every frame from it asks.
+    const from = verges.indexOf(true);
+    expect(from).toBeGreaterThanOrEqual(0);
+    expect(verges.length - from).toBeGreaterThanOrEqual(4);
+    expect(verges.slice(from).every((asked) => asked === true)).toBe(true);
+  });
+});
+
+describe('the weather a level’s round rides in, chosen in the setup — #2578', () => {
+  /** The setup's weather radio for `choice`. */
+  const weatherRadio = (choice: string): HTMLInputElement | undefined =>
+    queryAll<HTMLInputElement>(document, 'input[name="oyl-level-weather"]').find(
+      (radio) => radio.value === choice,
+    );
+
+  /** Choose `choice` (none: the setup's own), ride level 1 a few frames, and return the round's frames. */
+  const rideIn = async (choice: string | undefined): Promise<readonly SceneFrame[]> => {
+    stubSeed(7);
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
+    if (choice !== undefined) await click(weatherRadio(choice));
+    await click(rideButton());
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+    for (let frame = 0; frame < 4; frame += 1) await pump();
+    return rendered.filter((frame) => frame.delivery !== undefined);
+  };
+
+  it('offers the level’s own, named, chosen, then clear, rain and dusk, each said not to reach the trainer', async () => {
+    await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)));
+    const radios = queryAll<HTMLInputElement>(document, 'input[name="oyl-level-weather"]');
+    expect(radios.map((radio) => radio.value)).toStrictEqual(['level', 'clear', 'rain', 'dusk']);
+    expect(radios.map((radio) => radio.closest('label')?.textContent)).toStrictEqual([
+      LEVEL_WEATHER_TEXT.level(fixtureAs(FIRST.id).round),
+      'Clear',
+      'Rain',
+      'Dusk',
+    ]);
+    expect(LEVEL_WEATHER_TEXT.level(fixtureAs(FIRST.id).round)).toBe('Level’s own: clear');
+    expect(weatherRadio('level')?.checked).toBe(true);
+    const hint = document.getElementById(
+      weatherRadio('rain')?.getAttribute('aria-describedby') ?? '',
+    );
+    expect(hint?.textContent).toBe(LEVEL_WEATHER_TEXT.hint);
+    expect(hint?.textContent).toContain('changes nothing your trainer is sent');
+  });
+
+  for (const [choice, sky] of [
+    [undefined, { rain: false, dusk: false }],
+    ['rain', { rain: true, dusk: false }],
+    ['dusk', { rain: false, dusk: true }],
+    ['clear', { rain: false, dusk: false }],
+  ] as const) {
+    it(`draws every frame of the round in ${choice ?? 'the level’s own'} weather`, async () => {
+      const frames = await rideIn(choice);
+      expect(frames.length).toBeGreaterThan(0);
+      for (const frame of frames) expect(frame.delivery?.weather).toStrictEqual(sky);
+    });
+  }
+
+  it('holds the house markers to the 40 m reveal in the chosen rain, as it does not in the level’s own clear', async () => {
+    const clear = await rideIn(undefined);
+    mounted?.unmount();
+    mounted = undefined;
+    rendered.length = 0;
+    vi.restoreAllMocks();
+    const rain = await rideIn('rain');
+    const markers = (frames: readonly SceneFrame[]): number =>
+      frames[0]?.delivery?.markers.length ?? Number.NaN;
+    // The same seed's round: its houses drawn in clear, the far ones held back in rain.
+    expect(markers(clear)).toBeGreaterThan(0);
+    expect(markers(rain)).toBeLessThan(markers(clear));
   });
 });
 
@@ -628,13 +844,19 @@ describe('a level rides in the realistic world whatever Settings chose — the o
         />,
       );
       await until(() => !text().includes('Loading your routes'));
+      const houses = fixtureAs(FIRST.id).round.houses;
+      // #2579: Delivery's own setup says it first, then the level's card on the
+      // whole setup, both in the level's own count (#2970: never "up to").
+      expect(document.querySelector('[data-setup="delivery"]')?.textContent).toContain(
+        `Delivery: ${String(houses)} houses on the round`,
+      );
+      await click(allRideOptions());
       const card = (id: string): Element | undefined =>
         [...document.querySelectorAll('.oyl-chooser__card')].find(
           (each) => each.querySelector('input')?.getAttribute('value') === id,
         );
-      const houses = fixtureAs(FIRST.id).round.houses;
       expect(card(levelRouteId(FIRST.id))?.querySelector('.oyl-chooser__course')?.textContent).toBe(
-        `Delivery: up to ${String(houses)} houses on the round`,
+        `Delivery: ${String(houses)} houses on the round`,
       );
       // A saved route says nothing in the standard world, where it offers no round.
       if (!realistic) {
@@ -720,6 +942,9 @@ describe('a room’s course list never holds a level — ADR 0065 D-8.1', () => 
   it('offers no level to make a room on, with the level’s card in the chooser', async () => {
     await openSetup(hrefForGamePlay('delivery', levelRouteId(FIRST.id)), { rooms: ROOMS });
     expect(rideButton()?.textContent).toContain(FIRST.name);
+    // #2579: Delivery's own setup offers no room (a round is solo, DL9); the whole setup does.
+    expect(mounted?.container.querySelector('.oyl-rooms__make')).toBeNull();
+    await click(allRideOptions());
     const make = mounted?.container.querySelector('.oyl-rooms__make');
     expect(make?.textContent).toContain('Save a route first');
     expect(queryAll(make ?? document.body, 'option')).toHaveLength(0);

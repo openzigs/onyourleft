@@ -51,6 +51,20 @@
  * to a cue, so each button is also **described by the length**
  * (`aria-describedby`): focus on either reads it.
  *
+ * ## The group's target: slower and faster (#3424)
+ *
+ * Two buttons under the pull's length, {@link GROUP_TARGET_SLOWER_LABEL} and
+ * {@link GROUP_TARGET_FASTER_LABEL}, at the ride-time size: each press a step
+ * of the group's target average, 1 km/h or 1 mph, the new number the average
+ * for the rest of the ride (`group-ride/ride-group.ts` §`pressGroupTarget`).
+ * The HUD's *Group* field shows it under the group's speed now. **A held
+ * key is one step.** A step the group cannot make on the road left is
+ * refused, and {@link GROUP_TARGET_LIMIT_SENTENCE} says so in the panel as
+ * plain text (never a live region, #445) and describes the refused button,
+ * until the next press. Never drawn on a phone, for the pull length's
+ * reason (`theme.css` §"#3424"). No key and no pad button (the owner's
+ * acceptance of #3424's question 3).
+ *
  * ## The touch lock stays whole
  *
  * Rendered inside the HUD's locked region and **none of it carries
@@ -77,6 +91,8 @@ import {
   pullSecondsAfter,
   type GroupPullChange,
   type GroupRideRiderInput,
+  type GroupTargetChange,
+  type GroupTargetLimit,
 } from '../group-ride/rider-input';
 import type { ItemInputPort } from '../lap-race/item-input-port';
 import type { SteerInputPort } from '../steer-port';
@@ -125,6 +141,26 @@ export const PULL_SHORTER_LABEL = 'Shorter pull';
 
 /** The accessible name of the button that lengthens it; it draws a plus sign. ⚠️ For the owner's approval. */
 export const PULL_LONGER_LABEL = 'Longer pull';
+
+/**
+ * The names of the two buttons that change the group's target average a step
+ * (#3424). The owner approved them on PR #3468 (2026-12-01).
+ */
+export const GROUP_TARGET_SLOWER_LABEL = 'Slower';
+export const GROUP_TARGET_FASTER_LABEL = 'Faster';
+
+/**
+ * What the control says when a step is refused (#3424): the group cannot
+ * average more, or less, on the road left. Plain text in the panel, and the
+ * refused button's description. Approved by the owner on PR #3468.
+ */
+export const GROUP_TARGET_LIMIT_SENTENCE: Readonly<Record<GroupTargetLimit, string>> = {
+  fastest: 'The group is at its fastest: it cannot average more on the road ahead.',
+  slowest: 'The group is at its slowest: it cannot average less on the road ahead.',
+};
+
+/** The id of the refusal's sentence, which the refused button names. One HUD per page. */
+const TARGET_LIMIT_ID = 'oyl-hud-group-target-limit';
 
 /** The length as the control shows it: *30 s*. */
 export function pullLengthText(seconds: number): string {
@@ -246,7 +282,51 @@ export function GroupRideControls(props: GroupRideControlsProps): JSX.Element {
         </p>
         <PullStep input={input} change="longer" />
       </div>
+      {/* #3424: the group's target average, a step slower or faster. */}
+      <div className="oyl-hud__group-target">
+        <TargetStep input={input} change="slower" />
+        <TargetStep input={input} change="faster" />
+      </div>
+      {input.targetLimit === undefined ? null : (
+        <p id={TARGET_LIMIT_ID} className="oyl-hud__item-note">
+          {GROUP_TARGET_LIMIT_SENTENCE[input.targetLimit]}
+        </p>
+      )}
     </div>
+  );
+}
+
+/**
+ * One of the target's two buttons (#3424). **A held key is one step**: the
+ * click a browser makes for each repeat of a held Enter is stopped at its
+ * keydown, while every press of a pointer, a switch or a key let go and
+ * pressed again is a step. The button the last refusal was of is described
+ * by its sentence.
+ */
+function TargetStep(props: {
+  readonly input: GroupRideRiderInput;
+  readonly change: GroupTargetChange;
+}): JSX.Element {
+  const { input, change } = props;
+  const refused =
+    input.targetLimit === (change === 'faster' ? 'fastest' : 'slowest')
+      ? TARGET_LIMIT_ID
+      : undefined;
+  return (
+    <button
+      type="button"
+      className={`oyl-button oyl-button--secondary oyl-hud__control oyl-hud__target-step ${RIDE_SIZE_CLASS}`}
+      aria-describedby={refused}
+      onKeyDown={(event) => {
+        // A held key's repeats make no click, so no step (`lanes.ts`' rule for ride-time keys).
+        if (event.repeat) event.preventDefault();
+      }}
+      onClick={() => {
+        input.changeTarget(change);
+      }}
+    >
+      {change === 'faster' ? GROUP_TARGET_FASTER_LABEL : GROUP_TARGET_SLOWER_LABEL}
+    </button>
   );
 }
 

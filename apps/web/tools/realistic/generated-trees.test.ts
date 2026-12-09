@@ -72,6 +72,7 @@ import { REALISTIC_TRIANGLES } from '../../src/game/realistic-budget';
 
 import {
   ezTreeFault,
+  ezTreeThreeFault,
   imagesAsked,
   installedEzTreeVersion,
   loadEzTree,
@@ -179,8 +180,41 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
     expect(manifest.devDependencies[EZ_TREE_PACKAGE]).toBe(EZ_TREE_VERSION);
     expect(manifest.dependencies[EZ_TREE_PACKAGE]).toBeUndefined();
     expect(installedEzTreeVersion()).toBe(EZ_TREE_VERSION);
-    // three computes every limb, so it is part of the pin.
-    expect(manifest.dependencies['three']).toBe(EZ_TREE_THREE);
+  });
+
+  /**
+   * three computes every limb, so it is part of the pin — and the trees were
+   * made on {@link EZ_TREE_THREE}, which 24 rows of `ASSETS.toml` record. The
+   * app may run a later three only while that three makes every committed tree
+   * to its recorded digest (the owner's ruling on #3559, 2026-12-09): then the
+   * rows are still true and are not rewritten.
+   */
+  it('runs on the three the trees were made with, or a later one that makes every tree to its digest', () => {
+    // What the rows record does not move with the runtime.
+    expect(EZ_TREE_THREE).toBe('0.185.1');
+    const moved = GENERATED_TREES.flatMap((tree) =>
+      (['full', 'middle'] as const)
+        .filter((which) => geometryDigest(level(tree, which)) !== tree.geometry[which])
+        .map((which) => `${tree.name} ${which}`),
+    );
+    expect(GENERATED_TREES.length).toBeGreaterThan(0);
+    expect(ezTreeThreeFault(manifest.dependencies['three'] ?? '', moved)).toBeUndefined();
+  });
+
+  it('refuses an older or inexact three, and a later one that moves any tree', () => {
+    expect(ezTreeThreeFault(EZ_TREE_THREE, [])).toBeUndefined();
+    expect(ezTreeThreeFault('0.187.0', [])).toBeUndefined();
+    expect(ezTreeThreeFault('1.0.0', [])).toBeUndefined();
+    expect(ezTreeThreeFault('0.187.0', ['fir-a middle'])).toMatch(
+      /three 0\.187\.0 does not make the committed trees: fir-a middle moved from the digest made on three 0\.185\.1/,
+    );
+    // The release the trees were made on is refused too once a digest moved.
+    expect(ezTreeThreeFault(EZ_TREE_THREE, ['fir-a full'])).toMatch(/fir-a full moved/);
+    expect(ezTreeThreeFault('0.185.0', [])).toMatch(/0\.185\.0 is older than 0\.185\.1/);
+    expect(ezTreeThreeFault('0.184.9', [])).toMatch(/is older than/);
+    for (const inexact of ['^0.187.0', '~0.185.1', '>=0.185.1', 'latest', '0.187', '']) {
+      expect(ezTreeThreeFault(inexact, []), inexact).toMatch(/one exact release/);
+    }
   });
 
   it('refuses any other release, by name, before it loads one', async () => {

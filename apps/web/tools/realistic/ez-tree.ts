@@ -42,7 +42,7 @@ import {
   type GeneratedTree,
   type RunPaths,
 } from './generated-trees';
-import { EZ_TREE_PACKAGE, EZ_TREE_VERSION, PINNED_EZ_TREE } from './sources';
+import { EZ_TREE_PACKAGE, EZ_TREE_THREE, EZ_TREE_VERSION, PINNED_EZ_TREE } from './sources';
 
 /** What the pinned release exports that this pipeline uses. */
 export interface EzTreeModule {
@@ -73,6 +73,41 @@ export function ezTreeFault(installed: string): string | undefined {
   return installed === EZ_TREE_VERSION
     ? undefined
     : `${EZ_TREE_PACKAGE} is ${installed === '' ? 'not installed' : installed}; the pipeline is pinned to ${PINNED_EZ_TREE}`;
+}
+
+/** An exact `major.minor.patch` release, read as three numbers; `undefined` for a range or a tag. */
+const releaseOf = (version: string): readonly number[] | undefined =>
+  /^\d+\.\d+\.\d+$/.test(version) ? version.split('.').map(Number) : undefined;
+
+/**
+ * Why the `three` the app pins cannot stand for the committed trees, or
+ * nothing — ADR 0049 D-1, and the owner's ruling on #3559 (2026-12-09).
+ *
+ * The trees were made on three {@link EZ_TREE_THREE}, and every row of
+ * `ASSETS.toml` says so. A LATER release may be the app's runtime, but only
+ * while it makes every committed tree to its recorded digest: then what the
+ * rows say is still true and still repeatable, and they are not rewritten.
+ * `moved` names each level whose digest did not match under `runtime`; one is
+ * enough to refuse. An earlier release, or a range, is refused outright: a
+ * range lets an install compute a tree nobody recorded.
+ */
+export function ezTreeThreeFault(runtime: string, moved: readonly string[]): string | undefined {
+  const have = releaseOf(runtime);
+  const made = releaseOf(EZ_TREE_THREE);
+  if (have === undefined || made === undefined) {
+    return `three is pinned as "${runtime}"; the trees need one exact release, ${EZ_TREE_THREE} or later`;
+  }
+  const order = have.reduce(
+    (found, part, at) => (found !== 0 ? found : Math.sign(part - (made[at] ?? 0))),
+    0,
+  );
+  if (order < 0) {
+    return `three ${runtime} is older than ${EZ_TREE_THREE}, the release the committed trees were made with`;
+  }
+  if (moved.length > 0) {
+    return `three ${runtime} does not make the committed trees: ${moved.join(', ')} moved from the digest made on three ${EZ_TREE_THREE}`;
+  }
+  return undefined;
 }
 
 /** An image element that never loads: what the generator's texture loader is handed. */

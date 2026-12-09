@@ -384,6 +384,12 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     );
   });
 
+  it('declares the hosted instance only from .env, empty unless set, with Share mode off (ADR 0105 D-6.7, the Fable review of #3979)', () => {
+    expect(instance.get('OYL_INSTANCE_HOSTED')).toBe('${OYL_INSTANCE_HOSTED:-}');
+    expect(instance.get('OYL_INSTANCE_SHARED_MODEL')).toBe('${OYL_INSTANCE_SHARED_MODEL:-off}');
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_HOSTED=$/m);
+  });
+
   it('sets the owner’s room ceilings of 2026-12-05: 200 sockets, 150 seated, 30 rooms, 50 a room', () => {
     expect(instance.get('OYL_INSTANCE_MAX_ROOM_SOCKETS')).toBe('200');
     expect(instance.get('OYL_INSTANCE_MAX_RIDERS_SEATED')).toBe('150');

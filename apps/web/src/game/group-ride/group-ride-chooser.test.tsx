@@ -111,7 +111,7 @@ function Chooser(props: {
         onPosition={() => undefined}
         worldChosen={false}
         delivery={undefined}
-        level={{ routeId: LEVEL.id, credit: 'Map data credit', houses: 3 }}
+        level={{ routeId: LEVEL.id, credit: 'Map data credit', houses: 3, noDelivery: 0 }}
         circuits={{ circuits: [CIRCUIT], credit: 'Map data credit' }}
         lapRace={{
           chosen: false,

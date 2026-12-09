@@ -5032,6 +5032,78 @@ a.oyl-button {
   gap: var(--oyl-space-sm);
 }
 
+/*
+ * A WORKOUT'S PRIMARY CONTROL, KEPT ON THE SCREEN — #3739
+ * (`ride/FoldDock.tsx`): the offered workout's *Ride*, and *End workout* /
+ * *Stop the test* with the controls on their row. At 390 × 844 and at 200 %
+ * text their place is under the fold; while it is, they are drawn here,
+ * pinned to the bottom of the screen at their place's left and width, and
+ * the place keeps its height so nothing under it moves.
+ *
+ * - **`bottom` is read by the script as well as drawn**: it is where the
+ *   fixed chrome begins, so it is also where the fold is for the docking
+ *   test. The inset, and on a compact window the bar's 4.5 rem too (§BAR),
+ *   as `.oyl-open-world__go` does.
+ * - **`fixed`, not `sticky`**: the controls' own blocks start under the fold
+ *   at these sizes, and a sticky box cannot rise above its block.
+ * - **`z-index` 2**, under the inset strip's 3 and the navigation's 4: the
+ *   page passes beneath it, the chrome over it.
+ * - **The page's canvas, opaque, with a rule above**, so text passing beneath
+ *   is hidden rather than drawn through a control.
+ * - **Focus is not drawn under it** (WCAG 2.2 SC 2.4.11): while one is
+ *   docked, the root's `scroll-padding-bottom` grows by the dock's height,
+ *   which the script writes to `--oyl-dock-height`.
+ *
+ * `ride-chooser.browser.spec.ts` §"#3739" measures each control above the
+ * fold and uncovered with no scrolling, and its place back in the page once
+ * scrolled to.
+ */
+.oyl-dock-place--inline {
+  display: inline-block;
+}
+
+.oyl-dock {
+  bottom: var(--oyl-safe-bottom);
+}
+
+.oyl-dock--docked {
+  background: var(--oyl-color-canvas);
+  border-top: 1px solid var(--oyl-color-border);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+  padding-block: var(--oyl-space-sm);
+  position: fixed;
+  z-index: 2;
+}
+
+html:has(.oyl-dock--docked) {
+  scroll-padding-bottom: calc(var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
+}
+
+@media (max-width: 37.49rem) and (min-height: 30rem) {
+  .oyl-dock {
+    bottom: calc(4.5rem + var(--oyl-safe-bottom));
+  }
+
+  /* The bar is shorter than the 4.5 rem kept for it: the canvas runs on
+     under the dock, behind the bar, so no text shows in the gap between. */
+  .oyl-dock--docked::after {
+    background: var(--oyl-color-canvas);
+    content: '';
+    height: 4.5rem;
+    left: 0;
+    position: absolute;
+    right: 0;
+    top: 100%;
+  }
+
+  html:has(.oyl-dock--docked) {
+    scroll-padding-bottom: calc(4.5rem + var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
+  }
+}
+
 .oyl-workout-replans > [data-oyl-replan-disclosure] > p:first-child {
   /* The headline is the one sentence above the list (#1329). At the BODY size,
      as the eight sentences under the list are, and bold; it was small for one
@@ -5537,6 +5609,52 @@ input[type='checkbox'][role='switch']:disabled {
   color: var(--oyl-color-accent-hover);
   border-color: var(--oyl-color-accent-text);
   box-shadow: inset 0 0 0 2px var(--oyl-color-accent-text);
+}
+
+/*
+ * A LEVEL'S WEATHER — #2578, the owner's ruling of 2026-11-29: its four chips
+ * (*Level's own: …*, *Clear*, *Rain*, *Dusk*) are ONE row on the 1280×800
+ * tablet, where at the chips' `md` inline padding *Dusk* wrapped to a second.
+ * The chips' inline padding is `xs` here, and their gap `xs`: Evening Round's
+ * file says rain at dusk, so its first chip is the longest (221 px) and at `sm`
+ * *Dusk* still wrapped (the re-review of #3318); the 44 px floor
+ * is the block size and is untouched, and the chosen chip is still told by
+ * its dot, its doubled edge and its fill. `pre-ride.browser.spec.ts`
+ * §"#2578" measures the row on the product build.
+ *
+ * ⚠️ **The row's width is the body font's, and that font is the platform's**
+ * (`--oyl-font-family-body` is `system-ui`). The padding alone held on a Mac,
+ * but on CI's Linux font Evening Round's first chip is 236 px and the four
+ * need 476 of the loadout's 464, so *Dusk* wrapped again (run 46339794108).
+ * So in the wide layout's loadout column, from 60 rem (§"Wide" below), a chip
+ * may also narrow: its basis is 0, it grows back to no more than its one-line
+ * width (`max-inline-size: max-content`), and its floor is its longest word
+ * (a flex item's automatic minimum). Where the four fit on one line, nothing
+ * changes; where they do not, the longest chip's words take a second line
+ * inside it (balanced: *Level's own:* over *rain at dusk*) and the row stays
+ * one row.
+ *
+ * ⚠️ **Only there.** With a 0 basis a row never wraps while each chip's
+ * longest word fits, so on a phone the chips narrowed and grew tall instead
+ * (the cycle-3 review of #3318: 103 px at 412×915 on CI's font, the first
+ * chip on four lines). Below 60 rem the chips keep their own width and the
+ * row wraps, two rows of 44 px chips, as it did. `pre-ride.browser.spec.ts`
+ * §"#2578" holds both, and forced colours (§"forced-colors" below).
+ */
+.oyl-game__weather .oyl-chips__options {
+  gap: var(--oyl-space-xs);
+}
+
+.oyl-game__weather .oyl-chips__options > label {
+  padding-inline: var(--oyl-space-xs);
+}
+
+@media (min-width: 60rem) {
+  .oyl-chooser__loadout .oyl-game__weather .oyl-chips__options > label {
+    flex: 1 1 0;
+    max-inline-size: max-content;
+    text-wrap: balance;
+  }
 }
 
 /*
@@ -9911,6 +10029,57 @@ html:has(.oyl-open-world__go) {
   border-style: dashed;
 }
 
+/* #2868: ON A LANDSCAPE TABLET, *Use item* IS ON *Pause*'S ROW, so a lap
+   race's actions panel is a row shorter and the standings above it hold
+   more lines while the controls are drawn. The panel's children flow in
+   rows: every one but the controls' row and *Use item* has a row of its
+   own, and those two share one where both fit. Where they do not (the
+   touch lock's sentence under *Use item*, or *Trainer notice* in the
+   controls' row) *Use item* wraps to a row of its own, as before.
+
+   The DOM order is untouched, so the tab order and the order a screen
+   reader reads are the eye's: *Pause*, *End ride*, the lock, *Use item*.
+   The controls' inline padding goes, as upright (§"#2281"), so the four fit
+   the 20 rem panel: each is still at least #94's 72 px floor (set inline)
+   or its words and its borders, and 8 px apart (#669). Measured in
+   `browser/lap-race-hud.browser.spec.ts` §"#2868". */
+@media (min-width: 46rem) and (min-height: 47rem) and (orientation: landscape) {
+  .oyl-game--riding .oyl-hud__actions:has(> .oyl-hud__item) {
+    flex-flow: row wrap;
+    align-items: flex-start;
+    padding-inline: var(--oyl-space-xs);
+  }
+
+  .oyl-game--riding
+    .oyl-hud__actions:has(> .oyl-hud__item)
+    > :not(.oyl-hud__controls, .oyl-hud__item) {
+    flex-basis: 100%;
+  }
+
+  .oyl-game--riding .oyl-hud__actions:has(> .oyl-hud__item) > .oyl-hud__item {
+    margin-block-start: 0;
+  }
+
+  .oyl-game--riding .oyl-hud__actions:has(> .oyl-hud__item) .oyl-hud__control:not(.oyl-hud__lock) {
+    flex: 1 1 auto;
+    padding-inline: 0;
+  }
+}
+
+/* #3424: THE GROUP'S TARGET, *Slower* and *Faster*, a row under the pull's
+   length, each at the ride-time 48 px (`.oyl-button--ride`) and half the
+   row, so the two are the same size and neither moves as the other's word
+   does. Spaced as the pull length is under *Sit in*. */
+.oyl-hud__group-target {
+  display: flex;
+  gap: var(--oyl-space-xs);
+  margin-block-start: var(--oyl-space-xs);
+}
+
+.oyl-hud__group-target .oyl-hud__target-step {
+  flex: 1 1 0;
+}
+
 /* #2898: AN OPEN-WORLD RIDE'S JUNCTION PROMPT: every way on from the next
    junction as a ride-time control at #94's 72 px floor (set inline from
    CONTROL_MINIMUM_PIXELS), each with an arrow pointing the way's own
@@ -11846,6 +12015,25 @@ html:has(.oyl-open-world__go) {
    * when they do. On a tablet it is drawn, under *Sit in*.
    */
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__pull-length {
+    display: none;
+  }
+
+  /* #3424: nor the group's target, a fourth row, for the same reason; and
+     it has no pad button to step it instead. ⚠️ For the owner's ruling. */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
+    display: none;
+  }
+}
+
+/*
+ * #3424: NOR ON A TABLET UPRIGHT. ⚠️ For the owner's ruling, with the phone's
+ * above. Measured in the pinned Chromium on CI (`ride-hud-group.browser.spec.ts`
+ * §"#3496"): at 800×1280 the fourth row took the actions panel's top to
+ * y = 894, over the leaning rider, at normal and at large text. On a tablet
+ * on its side (1280×800, 1024×768) it is drawn and nothing moves.
+ */
+@media (min-width: 46rem) and (min-height: 47rem) and (orientation: portrait) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
     display: none;
   }
 }
@@ -15006,6 +15194,13 @@ html:has(.oyl-open-world__go) {
     padding: 0 calc(var(--oyl-space-md) - 2px);
   }
 
+  /* #2578: a level's chosen weather chip keeps its row's `xs` padding (the
+     rule above would give it `md`, 20 px wider), less the 2 px its doubled
+     edge adds, so the chips are no wider in forced colours than out of them. */
+  .oyl-game__weather .oyl-chips__options > label:has(> input:checked) {
+    padding-inline: calc(var(--oyl-space-xs) - 2px);
+  }
+
   .oyl-subnav-link[aria-current='page'] {
     border-style: double;
     border-width: 4px;
@@ -15936,6 +16131,54 @@ html:has(.oyl-open-world__go) {
 
 .oyl-hud__tile-grade--wall :is(.oyl-hud__digits, .oyl-hud__slope) {
   color: var(--oyl-color-hud-grade-wall);
+}
+
+/* #2415: THE GRADIENT FOLLOWS THE RIDER'S TEXT SIZE, where the setting
+   applies (§"THE HUD'S TEXT SIZE": a tablet's corners layout, 46 rem wide
+   and 47 rem tall or more; on a phone it changes nothing, and Settings says
+   so). In the Focus arrangement the tile can be the only gradient on the
+   screen, so it takes the primary readings' own steps, 4.375 and 5 rem over
+   3.815: 1.72 and 1.97 rem over 1.5. The sign stays half the digits, as it
+   is everywhere (`.oyl-hud__sign`); the unit and its glyph keep the HUD's
+   small size.
+
+   The tile's 6 rem least width is the normal size's widest label and room
+   (§"THE TILE'S SIZE"), so it takes the same steps: measured with `-19.9`,
+   the label is 86 px at the normal size, 94 at large and 102 at extra large,
+   and the upright tablet's tile was 96 px at all three, so at extra large
+   the label ran 6 px off it. At 6.88 and 7.86 rem (110 and 126 px) it keeps
+   the normal size's 10 px and more. A wider tile is the larger one only
+   where its box is narrower than that; at 1280×800 it is 128 px already.
+
+   Its height cannot grow: it is the plan view's box, 80 px upright on the
+   tablet, inside the full panel (§"THE TILE'S SIZE"), with the rider's mark
+   in its middle, its top 33.2 px down. At the normal line height (1.1) the
+   label was 35 px tall at extra large and ran 1 px over the mark, so at the
+   two larger steps the line is the digits' own size: the label measured 28
+   and 31 px tall, 6.1 and 2.1 px above the mark there. The line's height
+   is set by the font size rather than by the font's own metrics, and the
+   mark's place is the tile's geometry.
+   `street-map.browser.spec.ts` §"#2415" measures the label on the tile and
+   clear of the rider's mark, and the panel inside the full panel's box and
+   clear of the rider, at every viewport it lays out, at each size. */
+@media (min-width: 46rem) and (min-height: 47rem) {
+  .oyl-hud--text-large .oyl-hud__tile-grade {
+    font-size: calc(1.5rem * 4.375 / 3.815);
+    line-height: 1;
+  }
+
+  .oyl-hud--text-extra-large .oyl-hud__tile-grade {
+    font-size: calc(1.5rem * 5 / 3.815);
+    line-height: 1;
+  }
+
+  .oyl-hud--text-large .oyl-hud__route--compact .oyl-hud__tile .oyl-hud__plan-svg {
+    min-width: calc(6rem * 4.375 / 3.815);
+  }
+
+  .oyl-hud--text-extra-large .oyl-hud__route--compact .oyl-hud__tile .oyl-hud__plan-svg {
+    min-width: calc(6rem * 5 / 3.815);
+  }
 }
 
 /*

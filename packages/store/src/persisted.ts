@@ -122,6 +122,7 @@ import {
   FRAMING_CHECK_RECORDS,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_TARGET_PRESSES,
   GROUP_RIDE_PULL_SECONDS_LEAST,
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
@@ -775,10 +776,18 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
         ? {}
         : {
             // #3631: a `pull-length` press is kept with the length chosen.
+            // #3424: a `slower` or `faster` press with the target it set and when it was taken.
             presses: group.presses.map((each) =>
               each.press === 'pull-length'
                 ? { at: each.at, press: each.press, seconds: each.seconds }
-                : { at: each.at, press: each.press },
+                : each.press === 'slower' || each.press === 'faster'
+                  ? {
+                      at: each.at,
+                      press: each.press,
+                      targetSpeed: each.targetSpeed,
+                      takenAt: each.takenAt,
+                    }
+                  : { at: each.at, press: each.press },
             ),
           }),
       ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
@@ -1020,11 +1029,35 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
     for (const each of presses as unknown[]) {
       if (typeof each !== 'object' || each === null) return undefined;
-      const { at, press, seconds } = each as { at?: unknown; press?: unknown; seconds?: unknown };
+      const { at, press, seconds, targetSpeed, takenAt } = each as {
+        at?: unknown;
+        press?: unknown;
+        seconds?: unknown;
+        targetSpeed?: unknown;
+        takenAt?: unknown;
+      };
       if (typeof at !== 'number' || !Number.isFinite(at) || at < (pressed.at(-1)?.at ?? 0))
         return undefined;
       const kind = GROUP_RIDE_PRESSES.find((known) => known === press);
       if (kind === undefined) return undefined;
+      // #3424: a target press has the target it set, above nought, and when it
+      // was taken, never before it was made; no other press has either.
+      const target = GROUP_RIDE_TARGET_PRESSES.find((known) => known === kind);
+      if (target !== undefined) {
+        if (
+          seconds !== undefined ||
+          typeof targetSpeed !== 'number' ||
+          !Number.isFinite(targetSpeed) ||
+          !(targetSpeed > 0) ||
+          typeof takenAt !== 'number' ||
+          !Number.isFinite(takenAt) ||
+          takenAt < at
+        )
+          return undefined;
+        pressed.push({ at, press: target, targetSpeed, takenAt });
+        continue;
+      }
+      if (targetSpeed !== undefined || takenAt !== undefined) return undefined;
       // #3631: a pull length has its seconds, in range, and no other press has any.
       if (kind === 'pull-length') {
         if (
@@ -1035,7 +1068,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
         )
           return undefined;
         pressed.push({ at, press: kind, seconds });
-      } else {
+      } else if (kind === 'pull-off' || kind === 'sit-in' || kind === 'sit-out') {
         if (seconds !== undefined) return undefined;
         pressed.push({ at, press: kind });
       }

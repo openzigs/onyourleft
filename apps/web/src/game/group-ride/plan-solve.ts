@@ -82,16 +82,33 @@ const told = (kind: 'refused' | 'invalid', error: GroupRideError): GroupPlanAnsw
 });
 
 /**
+ * What a plan asked during a ride reads besides the route and the speed
+ * (#3424): the odometer the road left begins at (`GroupPlanInput.fromOdometer`),
+ * and the most base power the line riding can hold
+ * (`GroupPlanInput.capacityWatts`). The chooser's plans name neither.
+ */
+export interface GroupPlanRoad {
+  readonly from?: number | undefined;
+  readonly capacityWatts?: number | undefined;
+}
+
+/**
  * The plan's answer for `targetSpeed` (metres a second) on `course`, on the
  * group's own physics, solved **here and now**: the one place this app asks
  * `solveGroupPlan`, on whichever thread calls it.
  */
-export function solveGroupPlanAnswer(course: RouteProfile, targetSpeed: number): GroupPlanAnswer {
+export function solveGroupPlanAnswer(
+  course: RouteProfile,
+  targetSpeed: number,
+  road: GroupPlanRoad = {},
+): GroupPlanAnswer {
   try {
     const solved = solveGroupPlan({
       course,
       targetSpeed: metresPerSecond(targetSpeed),
       frontSpeed: groupRidePhysics().frontSpeed,
+      ...(road.from === undefined ? {} : { fromOdometer: road.from }),
+      ...(road.capacityWatts === undefined ? {} : { capacityWatts: road.capacityWatts }),
     });
     return 'error' in solved ? told('refused', solved.error) : { kind: 'solved', solution: solved };
   } catch (error) {
@@ -111,9 +128,17 @@ export function groupPlanFromAnswer(
   answer: GroupPlanAnswer,
   course: RouteProfile,
   targetSpeed: number,
+  road: Pick<GroupPlanRoad, 'from'> = {},
 ): GroupPlan | GroupPlanRefusal {
   if (answer.kind === 'solved') {
-    return groupPlanOf({ course, targetSpeed: metresPerSecond(targetSpeed) }, answer.solution);
+    return groupPlanOf(
+      {
+        course,
+        targetSpeed: metresPerSecond(targetSpeed),
+        ...(road.from === undefined ? {} : { fromOdometer: road.from }),
+      },
+      answer.solution,
+    );
   }
   const error = new GroupRideError(answer.code, answer.message, answer.reachable);
   if (answer.kind === 'invalid') throw error;
@@ -121,11 +146,15 @@ export function groupPlanFromAnswer(
 }
 
 /** What the page sends the worker: one solve, under an id. */
-export interface GroupPlanRequest {
+export interface GroupPlanRequest extends GroupPlanRoad {
   readonly id: number;
   readonly course: RouteProfile;
   readonly targetSpeed: number;
 }
+
+/** `undefined`, or a number: what a request's optional figure may be. */
+const optionalNumber = (value: unknown): value is number | undefined =>
+  value === undefined || typeof value === 'number';
 
 /** What the worker sends back: the answer, or that the solve threw what is not the plan's own error. */
 export type GroupPlanReply =
@@ -143,12 +172,18 @@ export type GroupPlanReply =
  */
 export function groupPlanWorkerCore(data: unknown): GroupPlanReply | undefined {
   if (typeof data !== 'object' || data === null) return undefined;
-  const { id, course, targetSpeed } = data as Partial<GroupPlanRequest>;
-  if (typeof id !== 'number' || typeof targetSpeed !== 'number' || course === undefined) {
+  const { id, course, targetSpeed, from, capacityWatts } = data as Partial<GroupPlanRequest>;
+  if (
+    typeof id !== 'number' ||
+    typeof targetSpeed !== 'number' ||
+    course === undefined ||
+    !optionalNumber(from) ||
+    !optionalNumber(capacityWatts)
+  ) {
     return undefined;
   }
   try {
-    return { id, answer: solveGroupPlanAnswer(course, targetSpeed) };
+    return { id, answer: solveGroupPlanAnswer(course, targetSpeed, { from, capacityWatts }) };
   } catch {
     return { id, failed: true };
   }
@@ -182,11 +217,22 @@ function realGroupPlanWorker(): GroupPlanWorkerLike | undefined {
   }
 }
 
-/** One answer the chooser is waiting for. */
-export interface GroupPlanWant {
+/** One answer the chooser, or a ride changing its target (#3424), is waiting for. */
+export interface GroupPlanWant extends GroupPlanRoad {
   readonly course: RouteProfile;
   /** Metres a second. */
   readonly targetSpeed: number;
+}
+
+/**
+ * What an answer is kept under for its route: the speed, and for a ride's
+ * plan (#3424) the road left and the line's capacity as well, which give
+ * another answer for the same speed.
+ */
+function keyOf(targetSpeed: number, road: GroupPlanRoad = {}): string {
+  return road.from === undefined && road.capacityWatts === undefined
+    ? String(targetSpeed)
+    : `${String(targetSpeed)}@${String(road.from)}/${String(road.capacityWatts)}`;
 }
 
 /** How many speeds' answers are kept for each route: the last used. */
@@ -195,7 +241,7 @@ export const GROUP_PLANS_KEPT = 16;
 /** The plans known, the plans wanted, and the one worker solving them. */
 export class GroupPlanner {
   readonly #make: () => GroupPlanWorkerLike | undefined;
-  readonly #known = new WeakMap<RouteProfile, Map<number, GroupPlanAnswer>>();
+  readonly #known = new WeakMap<RouteProfile, Map<string, GroupPlanAnswer>>();
   readonly #listeners = new Set<() => void>();
   #wanted: readonly GroupPlanWant[] = [];
   #worker: GroupPlanWorkerLike | undefined;
@@ -223,13 +269,18 @@ export class GroupPlanner {
    * reads at most four speeds of a route's {@link GROUP_PLANS_KEPT}, so it
    * cannot push out an answer it is itself about to read.
    */
-  readonly peek = (course: RouteProfile, targetSpeed: number): GroupPlanAnswer | undefined => {
+  readonly peek = (
+    course: RouteProfile,
+    targetSpeed: number,
+    road?: GroupPlanRoad,
+  ): GroupPlanAnswer | undefined => {
     const kept = this.#known.get(course);
-    const answer = kept?.get(targetSpeed);
+    const key = keyOf(targetSpeed, road);
+    const answer = kept?.get(key);
     if (kept !== undefined && answer !== undefined) {
       // Used last, so dropped last.
-      kept.delete(targetSpeed);
-      kept.set(targetSpeed, answer);
+      kept.delete(key);
+      kept.set(key, answer);
     }
     return answer;
   };
@@ -271,9 +322,9 @@ export class GroupPlanner {
   readonly version = (): number => this.#version;
 
   #keep(want: GroupPlanWant, answer: GroupPlanAnswer): GroupPlanAnswer {
-    const kept = this.#known.get(want.course) ?? new Map<number, GroupPlanAnswer>();
+    const kept = this.#known.get(want.course) ?? new Map<string, GroupPlanAnswer>();
     this.#known.set(want.course, kept);
-    kept.set(want.targetSpeed, answer);
+    kept.set(keyOf(want.targetSpeed, want), answer);
     while (kept.size > GROUP_PLANS_KEPT) {
       const oldest = kept.keys().next();
       if (oldest.done === true) break;
@@ -331,25 +382,31 @@ export class GroupPlanner {
     let landed = false;
     while (this.#running === undefined) {
       const next = this.#wanted.find(
-        (want) => this.#known.get(want.course)?.get(want.targetSpeed) === undefined,
+        (want) => this.#known.get(want.course)?.get(keyOf(want.targetSpeed, want)) === undefined,
       );
       if (next === undefined) break;
       const worker = this.#solver();
       if (worker === undefined) {
-        this.#keep(next, solveGroupPlanAnswer(next.course, next.targetSpeed));
+        this.#keep(next, solveGroupPlanAnswer(next.course, next.targetSpeed, next));
         landed = true;
         continue;
       }
       const id = this.#next++;
       this.#running = { ...next, id };
-      worker.postMessage({ id, course: next.course, targetSpeed: next.targetSpeed });
+      worker.postMessage({
+        id,
+        course: next.course,
+        targetSpeed: next.targetSpeed,
+        ...(next.from === undefined ? {} : { from: next.from }),
+        ...(next.capacityWatts === undefined ? {} : { capacityWatts: next.capacityWatts }),
+      });
     }
     if (landed) this.#landed();
   }
 }
 
 const same = (one: GroupPlanWant, other: GroupPlanWant): boolean =>
-  one.course === other.course && one.targetSpeed === other.targetSpeed;
+  one.course === other.course && keyOf(one.targetSpeed, one) === keyOf(other.targetSpeed, other);
 
 let planner: GroupPlanner | undefined;
 

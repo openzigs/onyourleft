@@ -33,19 +33,28 @@
  * `unreadable` or `no-secret` — and the instance logs
  * {@link HOSTED_KEY_UNREADABLE} and carries on with its local model, or none.
  *
- * ## Whose analysis it serves: the operator's own, and nobody else's
+ * ## Whose analysis it serves: the operator's own, and, on the hosted instance in Share mode, other riders'
  *
  * The key is held FOR the operator — ADR 0046's Q9 ruling, *"the athlete
  * whose device holds `OYL_INSTANCE_OWNER_KEY`, the key that already makes
  * them moderator"* — and `operator model-key set` looks that athlete up. The
  * owner's ruling of 2026-10-09 withdrew D-9's Share mode (*"Operator key is
  * not shared with riders. If it is hosted they need to bring their own
- * key"*), so it serves the operator's own jobs only, as their own key
- * ({@link ownHostedKeyState}); every other rider brings theirs (#1199,
- * `hosted-settings.ts`), sealed the same way. Every hosted job also needs the
- * athlete's own consent naming the origin (Q10, `source.ts`). The key stays
- * with the athlete it was set for: changing `OYL_INSTANCE_OWNER_KEY` does
- * not move it — the operator clears it and sets it again.
+ * key"*), so on any instance it serves the operator's own jobs, as their own
+ * key ({@link ownHostedKeyState}); every other rider brings theirs (#1199,
+ * `hosted-settings.ts`), sealed the same way.
+ *
+ * ⚠️ **Since 2026-12-08 (#3512, ADR 0105 D-6), one exception**: on the
+ * project's hosted instance only, with Share mode on (`allowance-settings.ts`
+ * §`readShareSettings`), a JOB of a rider with no key of their own runs on
+ * this key ({@link jobKeyHolder}, {@link jobHostedKeyState}), and only for a
+ * job admitted, and so metered, on it (#3513's reservation). A side-camera
+ * picture and the test question never do.
+ *
+ * Every hosted job also needs the athlete's own consent naming the origin
+ * (Q10, `source.ts`). The key stays with the athlete it was set for: changing
+ * `OYL_INSTANCE_OWNER_KEY` does not move it — the operator clears it and sets
+ * it again.
  */
 
 import type { HeldHostedModelKey, SqlStore } from '../store/sql-store.ts';
@@ -287,10 +296,14 @@ export async function pictureHostedKeyState(
 /**
  * Whose key a hosted job of `athleteId`'s would run on, read from the rows
  * and no key opened (#3513): `own`, the key the rider stored; `project`, the
- * operator's one key, which the project pays for; or `none`. The ONE place
- * this is decided: the allowance's admission asks it (is this job metered?),
- * and so does the key a job is run on ({@link ownHostedKeyState},
- * {@link jobHostedKeyState}), so the two cannot drift apart.
+ * operator's one key, which the project pays for — for the operator's own
+ * jobs, and, where `shared` (#3512, ADR 0105 D-6.1's Share mode, on the
+ * hosted instance only), for any rider with no key of their own; or `none`.
+ * The ONE place this is decided: the allowance's admission asks it (is this
+ * job metered?), and so does the key a job is run on
+ * ({@link ownHostedKeyState}, {@link jobHostedKeyState}), so the two cannot
+ * drift apart. The row's `athleteId` stays the key's own athlete, so a reader
+ * can tell a shared key from a rider's.
  */
 export type JobKeyHolder =
   { readonly on: 'own' | 'project'; readonly row: HeldHostedModelKey } | { readonly on: 'none' };
@@ -298,51 +311,93 @@ export type JobKeyHolder =
 export async function jobKeyHolder(
   store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
   athleteId: string,
+  shared = false,
 ): Promise<JobKeyHolder> {
   const own = await store.getAthleteHostedKey(athleteId);
   if (own !== undefined) return { on: 'own', row: own };
   const operators = await store.getHostedModelKey();
-  return operators?.athleteId === athleteId ? { on: 'project', row: operators } : { on: 'none' };
+  return operators !== undefined && (shared || operators.athleteId === athleteId)
+    ? { on: 'project', row: operators }
+    : { on: 'none' };
 }
 
-/** A job that would run on the project's key, and was not admitted on it: no reservation (#3513). */
+/**
+ * Where a job's reservation on the project's key is looked up and, for a job
+ * that runs on the rider's own key, released (#3513): the store's lookup and
+ * `allowance.ts` §`HostedAllowance.release`.
+ */
+export interface JobReservations {
+  hasHostedAiReservation(athleteId: string, jobId: string): Promise<boolean>;
+  release(athleteId: string, jobId: string): Promise<void>;
+}
+
+/**
+ * A job that would run on the project's key, and was not admitted on it: no
+ * reservation (#3513), or, on the shared key, no consent given to it (#3991).
+ */
 export interface UnadmittedKey {
   readonly kind: 'unadmitted';
 }
 
 /**
- * The key a hosted JOB runs on (#3513): {@link ownHostedKeyState}'s, except
- * that on an instance that meters the project's key (`reservations` given),
- * the project's key is opened only for a job holding a reservation —
- * admitted, and so counted, on it. Anything else is `unadmitted`, and the
- * key is not opened: a job queued on a key the rider then removed, or no job
- * at all (the test question), never runs on the project's key unmetered.
- * Fails closed: no job id is no reservation. A job admitted on the project's
- * key that runs on a key the rider stored since then releases its
- * reservation here, so the project's month and the rider's counter carry
- * nothing for a run the project did not pay for.
+ * The key a hosted JOB runs on (#3513, #3512): {@link jobKeyHolder}'s, opened,
+ * except that the project's key is opened only for a job holding a
+ * reservation — admitted, and so counted, on it — on an instance that meters
+ * it (`reservations` given), and ALWAYS for another rider's job on the shared
+ * key. Anything else is `unadmitted`, and the key is not opened: a job queued
+ * on a key the rider then removed, or no job at all (the test question),
+ * never runs on the project's key unmetered. Fails closed: no job id is no
+ * reservation, and a shared key with nothing to check a reservation in is
+ * refused. A job admitted on the project's key that runs on a key the rider
+ * stored since then releases its reservation here, so the project's month
+ * and the rider's counter carry nothing for a run the project did not pay for.
+ *
+ * ⚠️ Only the job sources read this. A side-camera picture reads
+ * {@link pictureHostedKeyState}, which never names the shared key: the
+ * owner's ruling of 2026-10-12 sends a picture only on the rider's own key,
+ * and Share mode does not change that.
  */
 export async function jobHostedKeyState(
-  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey' | 'getHostedConsent'>,
   secret: SecretKey | undefined,
   athleteId: string,
   jobId: string | undefined,
-  reservations: Pick<SqlStore, 'hasHostedAiReservation' | 'settleHostedAi'> | undefined,
+  reservations: JobReservations | undefined,
+  shared = false,
 ): Promise<HostedKeyState | UnadmittedKey> {
-  const holder = await jobKeyHolder(store, athleteId);
+  const holder = await jobKeyHolder(store, athleteId, shared);
   if (holder.on === 'none') return { kind: 'none' };
   if (holder.on === 'own' && reservations !== undefined && jobId !== undefined) {
     // Nothing of this job goes on the project's key: no reservation of its is
     // left open (a second release finds none and changes nothing). A release
-    // that fails leaves it open, to settle at its worst case at the next start.
-    await reservations.settleHostedAi(athleteId, jobId, 'released').catch(() => false);
+    // that fails is logged, and the job's own settlement when it ends settles
+    // the reservation at zero rather than at the tokens its run reported,
+    // which the rider's key paid for (#3991); a restart before then settles
+    // it at its worst case, as it does every reservation left open.
+    await reservations.release(athleteId, jobId).catch(() => undefined);
   }
   if (
     holder.on === 'project' &&
-    reservations !== undefined &&
-    (jobId === undefined || !(await reservations.hasHostedAiReservation(athleteId, jobId)))
+    (reservations !== undefined || holder.row.athleteId !== athleteId) &&
+    (jobId === undefined ||
+      reservations === undefined ||
+      !(await reservations.hasHostedAiReservation(athleteId, jobId)))
   ) {
     return { kind: 'unadmitted' };
+  }
+  // #3991 (the Fable review of #3999): checked at use, not only swept. The
+  // shared key opens for another rider only on a consent they gave TO it, at
+  // its origin. A consent recorded under the own-key words (Share mode off,
+  // or a key of their own then) is refused here whatever the start's sweep
+  // did, and so is one written after a withdrawal it raced.
+  if (holder.on === 'project' && holder.row.athleteId !== athleteId) {
+    const consent = await store.getHostedConsent(athleteId);
+    if (
+      consent?.shared !== true ||
+      hostedOriginOf(consent.origin) !== hostedOriginOf(holder.row.url)
+    ) {
+      return { kind: 'unadmitted' };
+    }
   }
   return opened(holder.row, secret);
 }

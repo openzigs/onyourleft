@@ -271,6 +271,49 @@ describe('agreeing', () => {
     },
   );
 
+  // #3512: the instance's own key, offered to a rider with no key of their own
+  // on the project's hosted instance. Literal on purpose, as above.
+  it('names the service on the instance’s own key, says whose key it is and what it covers, and offers no remove', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' },
+        consent: null,
+      }),
+    );
+    const box = agreeBox();
+    const shown =
+      document.getElementById(box?.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+    expect(shown).toContain(
+      `This sends your ride, from your instance, to ${SCRIPTED_HOSTED_KEY.origin}.`,
+    );
+    expect(shown).toContain(
+      "This service is reached on your instance's own key, which whoever runs your instance pays for, not on a key of yours.",
+    );
+    expect(shown).toContain(
+      'The AI pacer, the AI bots and the bike-fit check do not use this service',
+    );
+    expect(shown).toContain('Your instance deletes them when you withdraw your agreement.');
+    expect(shown).not.toContain('It also deletes them when you remove your key');
+    expect(shown).not.toContain('Your key is held by your instance');
+    expect(text()).toContain('Your instance offers you its own key for');
+    expect(queryAll(panel()!, 'button').map((each) => each.textContent)).not.toContain(
+      HOSTED_REMOVE_BUTTON,
+    );
+  });
+
+  it('offers no test button on the instance’s own key even once agreed: the test question never runs on it', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' },
+        consent: { origin: ENDPOINT },
+      }),
+    );
+    expect(agreeBox()?.checked).toBe(true);
+    expect(queryAll(panel()!, 'button').map((each) => each.textContent)).not.toContain(
+      HOSTED_TEST_BUTTON,
+    );
+  });
+
   it('records the consent for the service the INSTANCE named, and withdraws it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);

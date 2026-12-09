@@ -51,6 +51,9 @@
  *    ruling of 2026-11-03, makes it true where the operator's command also set
  *    a key for the account: removing the rider's key then leaves a key that
  *    serves it, so `clearKey` keeps the list and only withdrawing deletes it.
+ *    Not so where the key left behind is the operator's, shared in Share mode
+ *    (#3512): the consent was to the rider's own key and is not carried over,
+ *    so removing a key withdraws the consent and deletes the list there too.
  *
  * It names no vendor and no model (ADR 0031 D-4): the service is named by the
  * address the rider typed.
@@ -138,6 +141,42 @@ export function hostedInstanceConsent(endpoint: string): HostedInstanceConsent {
   };
 }
 
+/**
+ * **The consent to the service on the instance's OWN key** — #3512, ADR 0105
+ * D-6.2: on the project's hosted instance, a rider with no key of their own
+ * may have write-ups sent on the operator's key, the project's, and only
+ * under a consent naming the service, as ADR 0046 Q10 asks of any hosted
+ * job. ⚠️ **DRAFT until the owner approves it.** It keeps what
+ * {@link hostedInstanceConsent} says is sent, to whom and what masking does,
+ * word for word, and replaces what it says about the rider's own key and the
+ * test question, neither of which applies here. It names no vendor: the
+ * service is named by its address (ADR 0046's 2026-11-14 entry, point 8).
+ */
+export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
+  const own = hostedInstanceConsent(endpoint);
+  const [sent, whose, never, masking, , , moved] = own.paragraphs;
+  return {
+    ...own,
+    paragraphs: [
+      sent ?? '',
+      whose ?? '',
+      never ?? '',
+      (masking ?? '').replace(
+        /Your instance deletes them when you withdraw your agreement\..*$/u,
+        'Your instance deletes them when you withdraw your agreement.',
+      ),
+      `This service is reached on your instance's own key, which whoever runs your instance ` +
+        'pays for, not on a key of yours. It is used for you only while your agreement names ' +
+        `${endpoint}, and only for the write-ups your instance gives you: a new account's free ` +
+        'write-ups, given once. Your instance tells you how many you have left. A key of your ' +
+        'own, if you store one, takes its place, and is never counted.',
+      'This agreement covers ride analyses. The AI pacer, the AI bots and the bike-fit check do ' +
+        'not use this service; if they ever do, you are asked again first.',
+      moved ?? '',
+    ],
+  };
+}
+
 /** The consent's switch, naming the endpoint. */
 export function hostedAgreeLabel(endpoint: string): string {
   return `I agree to my instance sending my rides to ${endpoint}`;
@@ -189,12 +228,19 @@ export function hostedKeyHeldText(key: {
   readonly host: string;
   readonly model: string;
   readonly reasoningTokens: number | null;
-  readonly setBy: 'app' | 'operator-command';
+  readonly setBy: 'app' | 'operator-command' | 'instance-shared';
 }): string {
   const reasoning =
     key.reasoningTokens === null
       ? ''
       : ` It may spend ${String(key.reasoningTokens)} tokens reasoning.`;
+  if (key.setBy === 'instance-shared') {
+    // #3512: DRAFT until the owner approves it, as every sentence here is.
+    return (
+      `Your instance offers you its own key for ${key.host}, model ${key.model}. ` +
+      'A key of your own, if you store one, takes its place.'
+    );
+  }
   return key.setBy === 'app'
     ? `Your instance holds your key for ${key.host}, model ${key.model}.${reasoning}`
     : `The operator’s command set this account’s key: ${key.host}, model ${key.model}. ` +

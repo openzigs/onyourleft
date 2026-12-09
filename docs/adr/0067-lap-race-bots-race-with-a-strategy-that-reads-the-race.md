@@ -407,6 +407,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   start, and nothing changes it by rank or gap. D-1.3 stands as written for every other race. Read
   ADR 0076 for the rule. This entry only points there; nothing else in this ADR changes. (#2759)
 
+- **2026-11-28** — **D-5.1's *"No bots in rooms"* is superseded in part by [ADR 0104](0104-bots-and-a-group-line-in-a-ride-room.md)**, accepted by the
+  owner on 2026-11-28 on [#3464](https://github.com/openzigs/onyourleft/pull/3464#issuecomment-7248542946) (its Q1): a room of kind `ride` with a group line has bots. **D-5.1
+  stands for every race room and the lap race. D-5.2 is unchanged**, and is what lets the room run
+  the solo group ride's rules rather than a copy (ADR 0104 D-2.1). This entry only points there;
+  nothing else in this ADR changes. (#3432)
+
 - **2026-11-29** — **A per-ride, rider-only Draft choice is added beside D-3.4's switch, which is
   unchanged** (owner ruling of 2026-11-29 on #3266). *Your ride* has a *Draft* switch, on by default
   and kept on the device under its own key. Off, the rider alone takes no draft for that ride: in a
