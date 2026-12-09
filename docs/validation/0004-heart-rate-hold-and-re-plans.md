@@ -420,12 +420,14 @@ before riding.
   is and shows one line with no label, never spoken: *"No re-plan could be asked for just now.
   The workout carries on as planned."* (`REPLAN_UNAVAILABLE`). It stays until an answer arrives.
   **One refusal names its cause** ([#4019](https://github.com/openzigs/onyourleft/issues/4019)):
-  on the hosted instance, an account with no confirmed email address is held (`account_unconfirmed`),
+  on the hosted instance, an account with no confirmed email address is held (a 403 naming
+  `account_unconfirmed`),
   and the same unlabelled, unspoken line reads *"No re-plan until you confirm your email address on
   the Instance screen. The workout carries on as planned."* (`REPLAN_ACCOUNT_UNCONFIRMED`). It is
   shown once: nothing more is asked for that workout.
   A refusal that will not change during the workout (`unauthenticated`, `validation_failed`,
-  `rate_limited`, `analysis_off`) ends the asking for that workout. A start that fails after a good
+  `rate_limited`, `analysis_off`, `local_unavailable`, `hosted_unavailable`, `hosted_quota_used`,
+  `hosted_ceiling_reached`, `account_unconfirmed`) ends the asking for that workout. A start that fails after a good
   key read, or a failed job, is asked again at the next allowed boundary (`replan-session.ts`
   §`PERMANENT_REFUSALS`). **An instance that is down is in that class too**
   ([#2104](https://github.com/openzigs/onyourleft/issues/2104)): every request first opens a

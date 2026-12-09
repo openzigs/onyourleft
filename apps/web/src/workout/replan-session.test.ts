@@ -961,6 +961,24 @@ describe('every failure is the plan already on the device', () => {
     expect(r.session.state().notice).toBe(REPLAN_UNAVAILABLE);
   });
 
+  // The hold is a 403 (`instance/account-unconfirmed.ts`): the code under any
+  // other status is an answer nobody foresaw, so it is not named and the next
+  // block boundary asks again.
+  it.each([
+    ['a 400', 400],
+    ['a 409', 409],
+    ['a 500', 500],
+  ])('keeps the one unnamed line, and asks again, for the code under %s', async (_, status) => {
+    const r = rig();
+    r.scripted.startAnswer = { status, body: { error: { code: 'account_unconfirmed' } } };
+    await r.ride(300);
+    expect(r.scripted.starts()).toHaveLength(1);
+    expect(r.session.state().notice).toBe(REPLAN_UNAVAILABLE);
+    r.scripted.startAnswer = undefined;
+    await r.ride(600);
+    expect(r.scripted.starts()).toHaveLength(2);
+  });
+
   it('ends the asking for exactly the refusals the instance’s start names as permanent', () => {
     expect([...PERMANENT_REFUSALS].sort()).toEqual([
       'account_unconfirmed',

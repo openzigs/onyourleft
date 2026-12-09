@@ -666,7 +666,11 @@ export interface RideReplanSnapshot {
   readonly waiting: WaitingReplan | undefined;
   /** The rider pressed *Keep the plan* in the block being ridden. */
   readonly kept: boolean;
-  /** One short line after a request that failed (`replan-text.ts` §`REPLAN_UNAVAILABLE`). */
+  /**
+   * One short line after a request that failed: `replan-text.ts`
+   * §`REPLAN_UNAVAILABLE`, or §`REPLAN_ACCOUNT_UNCONFIRMED` when the hosted
+   * sign-up held the start (#4019).
+   */
   readonly notice: string | undefined;
   /**
    * The revision of a waiting move that a pause or a lost trainer discarded

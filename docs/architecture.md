@@ -1485,9 +1485,12 @@ during a stall rescue, without trainer control or without a live strap. **Nothin
 failure is never followed at once**: the next request is the next block boundary, at least three
 minutes on, whatever became of the last. A refusal on the list of PERMANENT ones
 (`replan-session.ts` §`PERMANENT_REFUSALS`: `unauthenticated`, `validation_failed`, `rate_limited`,
-`analysis_off`) ends the asking for that workout, and so does a sign-in this device no longer holds.
-One of them names its cause (#4019, ADR 0048's amendment of 2026-12-09): the hosted sign-up's hold,
-`account_unconfirmed`, shows `REPLAN_ACCOUNT_UNCONFIRMED` in `REPLAN_UNAVAILABLE`'s place.
+`analysis_off`, `local_unavailable`, `hosted_unavailable`, `hosted_quota_used`,
+`hosted_ceiling_reached`, `account_unconfirmed`) ends the asking for that workout, and so does a
+sign-in this device no longer holds. One of them names its cause (#4019, ADR 0048's amendment of
+2026-12-09): the hosted sign-up's hold, a 403 naming `account_unconfirmed`, shows
+`REPLAN_ACCOUNT_UNCONFIRMED` in `REPLAN_UNAVAILABLE`'s place. The code under any other status is
+not the hold, and is asked again at the next boundary.
 Anything else — `job_running`, `unavailable`, a 5xx the tunnel relayed, a session that threw as it
 was opened — is asked again at the next boundary. That is at most 20 requests an hour, under the
 instance's 24.

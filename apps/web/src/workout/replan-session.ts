@@ -177,6 +177,7 @@ export const PERMANENT_REFUSALS: readonly string[] = [
   // #4019: the hosted sign-up holds the start until the account's email
   // address is confirmed, which is done on the Instance screen and not on the
   // trainer. So the hold is said once, by its own line, and not every block.
+  // Only as a 403, which is how the instance sends it.
   ACCOUNT_UNCONFIRMED_CODE,
 ];
 
@@ -705,10 +706,17 @@ export function createReplanSession(options: ReplanSessionOptions): ReplanSessio
     }
     if (started.kind !== 'started') {
       const code = started.kind === 'refused' ? started.code : undefined;
+      // The hold is a 403 naming the code, as `instance/account-unconfirmed.ts`
+      // §`isAccountUnconfirmed` reads it. The code under any other status is
+      // an answer nobody foresaw: the unnamed line, and the next boundary asks.
+      const held =
+        started.kind === 'refused' && started.status === 403 && code === ACCOUNT_UNCONFIRMED_CODE;
       failed(
         from,
-        code !== undefined && PERMANENT_REFUSALS.includes(code),
-        code === ACCOUNT_UNCONFIRMED_CODE ? REPLAN_ACCOUNT_UNCONFIRMED : REPLAN_UNAVAILABLE,
+        code === ACCOUNT_UNCONFIRMED_CODE
+          ? held
+          : code !== undefined && PERMANENT_REFUSALS.includes(code),
+        held ? REPLAN_ACCOUNT_UNCONFIRMED : REPLAN_UNAVAILABLE,
       );
       return;
     }
