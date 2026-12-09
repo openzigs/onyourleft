@@ -50,6 +50,7 @@ import type {
   TransferPort,
   TransferStore,
 } from './store-port';
+import { rideTitle } from '../library/ride-title';
 import { syntheticCourseGpx, syntheticGpx } from './testing';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
@@ -591,6 +592,49 @@ describe('TransferView — the two panels over one store', () => {
 });
 
 describe('TransferView — exporting', () => {
+  it('opens on the ride the address asks for, named as History names it — #4009', async () => {
+    const port = await openPort();
+    const newer = rideFor(ATHLETE_A, { name: 'Newest', startedAt: unixSeconds(1_760_000_500) });
+    const asked = rideFor(ATHLETE_A, {
+      name: 'Ride 2025-10-09',
+      startedAt: unixSeconds(1_760_000_100),
+      hasPosition: false,
+    });
+    await (harness ?? never()).write(async (store) => {
+      await store.putActivity(newer);
+      await store.putActivity(asked);
+    });
+
+    mounted = await mount(
+      <TransferView
+        selection="export"
+        port={port}
+        query={new URLSearchParams({ ride: asked.id }).toString()}
+      />,
+    );
+    await runToCompletion(
+      () => document.querySelector('#oyl-export-ride') !== null,
+      'the ride list to load',
+    );
+    const chooser = document.querySelector<HTMLSelectElement>('#oyl-export-ride');
+    expect(chooser?.value).toBe(asked.id);
+    expect(chooser?.selectedOptions[0]?.textContent).toMatch(new RegExp(`^${rideTitle(asked)} — `));
+  });
+
+  it('opens on the first ride when the asked one is not on the device — #4009', async () => {
+    const port = await openPort();
+    const only = rideFor(ATHLETE_A, { name: 'Only ride' });
+    await (harness ?? never()).write(async (store) => store.putActivity(only));
+    mounted = await mount(
+      <TransferView selection="export" port={port} query="ride=somebody-elses" />,
+    );
+    await runToCompletion(
+      () => document.querySelector('#oyl-export-ride') !== null,
+      'the ride list to load',
+    );
+    expect(document.querySelector<HTMLSelectElement>('#oyl-export-ride')?.value).toBe(only.id);
+  });
+
   it('leaves the distance out of a ride stored at 0 m in the chooser, rather than "0.0 km" — #1070', async () => {
     const port = await openPort();
     const measured = rideFor(ATHLETE_A, { name: 'Measured', distance: metres(42_200) });

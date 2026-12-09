@@ -39,6 +39,7 @@ import {
   type Mounted,
 } from '../testing/mount';
 
+import { rideTitle } from '../library/ride-title';
 import { AnalysisView, THRESHOLDS_WHERE_THEY_GO } from './AnalysisView';
 
 const OWNER = toAthleteId('athlete-a');
@@ -863,5 +864,19 @@ describe('AnalysisView — fitness and fatigue (#77)', () => {
     expect(mounted.container.textContent).toContain(
       'Built from 1 measured ride, all measured from power. 2 rides have no load: nothing on them was enough to work one out from.',
     );
+  });
+});
+
+describe('AnalysisView — the ride picker names rides as History does (#4009)', () => {
+  it('shows a saved ride’s title, not its ISO name', async () => {
+    const saved = { name: 'Ride 2025-10-09', hasPosition: false };
+    const port = stubAnalysis(OWNER, [
+      { activity: stubActivity({ id: activityId('ride-1'), ...saved }) },
+    ]);
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+    const option = document.querySelector<HTMLSelectElement>('#oyl-zone-ride')?.options[0];
+    expect(option?.textContent?.startsWith(`${rideTitle(saved)} — `)).toBe(true);
+    expect(option?.textContent).not.toContain(saved.name);
   });
 });
