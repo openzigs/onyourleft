@@ -156,5 +156,13 @@
  *   (`GroupRideFact.presses`, `slower` and `faster`), so a replay hands the
  *   line the same plan on the same tick. A ride with no such press is ridden
  *   as under 21.
+ * - **23** (#4061): a rider who has passed every bot of the line ahead of
+ *   them but a tail out of road order (a sweep let go, still up the road of
+ *   the line), and is more than the wheel band behind it, has passed the
+ *   line, and is measured from the bot before that tail, which is behind
+ *   them: they are `with` it. Until now they were measured from that tail,
+ *   behind it, so the sweep was sent, and with it sweeping they were with the
+ *   line again, a flip every window. A ride on which no rider passes the
+ *   whole line that way is ridden as under 22.
  */
-export const GROUP_RIDE_CODE_VERSION = 22;
+export const GROUP_RIDE_CODE_VERSION = 23;
