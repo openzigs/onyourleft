@@ -277,7 +277,13 @@ describe('the Connect screen — #777, #778', () => {
   it('says in one line what connecting sends, and lists it whole once connected — #4015', async () => {
     // Pinned as literals, as `AboutView.test.tsx` pins its claims: a test
     // that rendered the constant could not tell a true line from a false one.
-    expect(INSTANCE_RECEIVES_SUMMARY).toContain('Connecting sends only this device’s public key');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('Connecting sends this device’s public key');
+    // A server that asks you to sign up also gets what the sign-up form takes,
+    // so "only" would be false there (ConnectFlow connectWith -> signUpToSend).
+    expect(INSTANCE_RECEIVES_SUMMARY).not.toMatch(/\bonly this device/);
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain(
+      'if the server asks you to sign up, the username, email address, 18-or-over confirmation and health-data consent you give',
+    );
     expect(INSTANCE_RECEIVES_SUMMARY).toContain('a name if you type one');
     expect(INSTANCE_RECEIVES_SUMMARY).toContain('your internet address and device type');
     expect(INSTANCE_RECEIVES_SUMMARY).toContain(

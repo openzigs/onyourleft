@@ -72,7 +72,7 @@ async function expectFits(page: Page, where: string): Promise<void> {
   });
   await expect(receives, where).toHaveCount(1);
   await expect(
-    page.getByText('Connecting sends only this device’s public key', { exact: false }),
+    page.getByText('Connecting sends this device’s public key', { exact: false }),
     where,
   ).toBeVisible();
 }

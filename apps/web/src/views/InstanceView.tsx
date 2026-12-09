@@ -99,8 +99,10 @@ export const INSTANCE_RECEIVES_LEAD = 'What the server receives from this app';
  * owner.
  */
 export const INSTANCE_RECEIVES_SUMMARY =
-  'Connecting sends only this device’s public key, a name if you type one, and your internet ' +
-  'address and device type; your rides and anything else go only when you choose to send them.';
+  'Connecting sends this device’s public key, a name if you type one, your internet address and ' +
+  'device type, and, if the server asks you to sign up, the username, email address, 18-or-over ' +
+  'confirmation and health-data consent you give; your rides and anything else go only when you ' +
+  'choose to send them.';
 
 /**
  * Who holds it. Kept visible once connected. ⚠️ Since #4015 it names the
