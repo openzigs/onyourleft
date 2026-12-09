@@ -8,6 +8,7 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { createHash } from 'node:crypto';
+import { runInNewContext } from 'node:vm';
 
 import { ERASE_ACCOUNT_PURPOSE, RECOVER_PURPOSE } from '@onyourleft/domain';
 
@@ -35,6 +36,7 @@ import {
   type TestDevice,
 } from './identity-testing.ts';
 import { startModerationWorld } from '../moderation/moderation-testing.ts';
+import { PAGE_MAIN_ID } from '../html.ts';
 import { MAIL_LINK_PAGE_HEADERS, PAGE_SCRIPT, PAGE_SCRIPT_SHA256 } from './mail-link-page.ts';
 import {
   billingMailText,
@@ -493,9 +495,38 @@ describe('the page a link opens (#3509, ADR 0105 D-2.3)', () => {
       expect(policy).toContain(`script-src 'sha256-${PAGE_SCRIPT_SHA256}'`);
       expect(policy).toContain("form-action 'none'");
       const html = await response.text();
-      // No resource of any kind from anywhere: no src, no href, no URL, no form.
-      expect(html).not.toMatch(/\ssrc=|\shref=|https?:|\/\/|<form|<link|<img|<iframe/i);
+      // No resource of any kind from anywhere: no src, no URL, no form, and
+      // no href but the skip link's to this page's own main (#4006).
+      expect(html).not.toMatch(
+        new RegExp(
+          `\\ssrc=|\\shref="(?!#${PAGE_MAIN_ID}")|https?:|\\/\\/|<form|<link|<img|<iframe`,
+          'i',
+        ),
+      );
       expect(html).toContain(`<script>${PAGE_SCRIPT}</script>`);
+    }
+  });
+
+  it('never shows the skip link’s own fragment as the rider’s code (#4047)', async () => {
+    const w = await start({ tlsEndsOnBox: true });
+    // The page's own script, run with the address a rider has after using
+    // the page's own skip link, as the served page names it.
+    const show = (hash: string): string => {
+      const shown = { textContent: 'not shown' };
+      runInNewContext(PAGE_SCRIPT, {
+        location: { hash, pathname: RECOVER_LINK_PATH },
+        document: { getElementById: (id: string) => (id === 'code' ? shown : null) },
+        history: { replaceState: () => undefined },
+      });
+      return shown.textContent;
+    };
+    // The harness is sound: a code in the fragment is shown.
+    expect(show('#abcd-1234')).toBe('abcd-1234');
+    for (const path of [RECOVER_LINK_PATH, CONFIRM_LINK_PATH]) {
+      const html = await (await fetch(`${w.url}${path}`)).text();
+      const skip = /<a class="skip" href="(#[^"]*)">/.exec(html)?.[1];
+      expect(skip, path).toBeDefined();
+      expect(show(skip ?? ''), path).toBe('not shown');
     }
   });
 

@@ -153,7 +153,7 @@ import {
   type OperateStatusAnswer,
 } from '@onyourleft/operate-text';
 
-import { escapeHtml } from '../html.ts';
+import { escapeHtml, WORDMARK } from '../html.ts';
 import {
   OPERATOR_ACTIONS,
   operatorDetailFits,
@@ -202,14 +202,6 @@ ${body}
 </html>
 `;
 }
-
-/**
- * The On Your Left mark (#2771): the arrow and the name, drawn here rather
- * than served as the app's image, so the header needs no request of its own.
- * The arrow is decoration; the name is the text.
- */
-export const WORDMARK =
-  '<span class="wordmark"><svg class="mark" viewBox="0 0 28 16" aria-hidden="true" focusable="false"><path d="M0 6h17V0l11 8-11 8v-6H0z"/></svg>On Your Left</span>';
 
 /**
  * A part of a page drawn as a card; `danger` for a change that is hard to

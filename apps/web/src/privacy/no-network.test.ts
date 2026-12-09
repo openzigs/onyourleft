@@ -1825,10 +1825,10 @@ describe('the instance is disclosed, class by class — #778', () => {
     expect(section).toContain("ask the instance's operator");
     expect(section).toContain("for the project's own instance, that is this project's maintainer");
     expect(section).toContain('as described under contact below');
-    // #886/#887: a request about a rider's own data goes to the owner's private
+    // #886/#887: a request about a rider's own data goes to the project's privacy
     // address, never a public issue; the issue tracker is for what is not personal.
     const contact = normalised(policySection(policy, 'Contact'));
-    expect(contact).toContain('matt@openzigs.com');
+    expect(contact).toContain('privacy@openzigs.com');
     expect(contact).toContain('do not put a request about your own data in a public issue');
     expect(contact).toContain('for anything that is not personal, open an issue');
     expect(section).toContain('ask privately by email');

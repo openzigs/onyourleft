@@ -14,6 +14,8 @@ import { OPERATE_ROUTES } from './operate/routes.ts';
 import { pageResponse } from './html.ts';
 import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
+import { BUILT_DOCUMENTS } from './documents/built.ts';
+import { documentPage, PROJECT_DOCUMENTS, servedDocuments } from './documents/documents.ts';
 import { SECURITY_TXT_PATH, securityTxt, securityTxtExpired } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
@@ -55,6 +57,31 @@ export type { Route, RouteContext, Schema } from './route-kit.ts';
 export { json } from './route-kit.ts';
 
 const commitSchema: Schema = { type: ['string', 'null'] };
+
+/**
+ * One of the project's documents (#4006, `documents/documents.ts`), at the
+ * path that table names, as `built.json` holds it: served only by the
+ * project's own instance, and `not_found` on every other.
+ */
+function documentRoute(path: string, operationId: string, summary: string): Route {
+  const known = PROJECT_DOCUMENTS.some((each) => each.path === path);
+  const document = BUILT_DOCUMENTS.documents[path];
+  if (!known || document === undefined) throw new Error(`${path} is not a built document.`);
+  const page = documentPage(document);
+  return {
+    method: 'GET',
+    path,
+    operationId,
+    reaches: 'own',
+    summary,
+    errors: ['not_found'],
+    response: { contentType: 'text/html' },
+    handle: ({ config }) =>
+      servedDocuments(config).some((each) => each.path === path)
+        ? pageResponse(page)
+        : errorResponse('not_found'),
+  };
+}
 
 export const ROUTES: readonly Route[] = [
   {
@@ -144,6 +171,7 @@ export const ROUTES: readonly Route[] = [
           sourceUrl: config.sourceUrl,
           noticePath: NOTICE_PAGE_PATH,
           termsPath: config.terms === null ? null : TERMS_PAGE_PATH,
+          projectDocuments: servedDocuments(config),
         }),
       ),
   },
@@ -157,6 +185,21 @@ export const ROUTES: readonly Route[] = [
     response: { contentType: 'text/html' },
     handle: ({ config }) => pageResponse(termsPage(config.terms, config.name)),
   },
+  documentRoute(
+    '/privacy',
+    'getPrivacyPolicyPage',
+    'The project’s privacy policy (#4006), rendered at build time from `docs/privacy-policy.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.',
+  ),
+  documentRoute(
+    '/consumer-health-data',
+    'getConsumerHealthDataPage',
+    'The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), and only once its operator also sets `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` after the owner approves the text; `not_found` otherwise. HTML, with no script.',
+  ),
+  documentRoute(
+    '/delete-account',
+    'getDeleteAccountPage',
+    'How to delete an account (#4006, #906), rendered at build time from `docs/delete-your-account.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.',
+  ),
   {
     method: 'GET',
     path: SECURITY_TXT_PATH,

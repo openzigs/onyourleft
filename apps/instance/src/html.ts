@@ -16,7 +16,14 @@
  * markup. And every page is sent with {@link PAGE_HEADERS}: a policy that
  * runs no script, loads nothing from anywhere, posts a form only to this
  * instance and may not be framed.
+ *
+ * Since #4006 every page here wears On Your Left's own look — the admin
+ * pages' tokens and type, the mark in a header, dark and light — and still
+ * loads nothing: no font, script, image or stylesheet from anywhere.
  */
+
+import { ADMIN_STYLE, type AdminContrastPair } from './admin/style.ts';
+import { ADMIN_COLOURS, type AdminColourName } from './admin/tokens.ts';
 
 /** Text, made safe to put between tags or inside a double-quoted attribute. */
 export function escapeHtml(text: string): string {
@@ -40,48 +47,107 @@ export const PAGE_HEADERS: Readonly<Record<string, string>> = {
 };
 
 /**
- * The page's look: legible type, visible focus, nothing fetched. Inline on
- * these pages; the admin pages (#2641) serve the same text as
- * `/admin/admin.css`, because their policy allows no inline style.
+ * The On Your Left mark (#2771): the arrow and the name, drawn here rather
+ * than served as the app's image, so a header needs no request of its own.
+ * The arrow is decoration; the name is the text. The admin pages' header
+ * draws the same one.
  */
-export const STYLE = `
-body { font: 1.0625rem/1.5 system-ui, sans-serif; margin: 0; color: #1a1a1a; background: #fff; }
-main { max-width: 42rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
-h1 { font-size: 1.6rem; line-height: 1.25; }
-label, legend { font-weight: 600; display: block; margin-top: 1.25rem; }
-fieldset { border: 1px solid #767676; margin: 1.25rem 0 0; padding: 0 1rem 1rem; }
-fieldset label { font-weight: 400; display: inline; margin: 0; }
-.choice { margin-top: 0.75rem; }
-.hint { color: #4a4a4a; margin: 0.25rem 0; }
-.problem { color: #b00020; font-weight: 600; margin: 0.25rem 0; }
-input[type=text], input[type=email], textarea { font: inherit; width: 100%; box-sizing: border-box; padding: 0.5rem; border: 2px solid #4a4a4a; }
+export const WORDMARK =
+  '<span class="wordmark"><svg class="mark" viewBox="0 0 28 16" aria-hidden="true" focusable="false"><path d="M0 6h17V0l11 8-11 8v-6H0z"/></svg>On Your Left</span>';
+
+/**
+ * What only these pages draw, beyond the admin pages' sheet (#4006): the
+ * notice form's fields and its summary of problems, and a document's
+ * quotations, rules, tables and the line naming its source. Every colour is
+ * a token, and every pair drawn here is in {@link PAGE_CONTRAST_PAIRS}.
+ */
+export const PAGE_RULES = `
+.shell-inner { max-width: 52rem; padding-bottom: var(--oyl-space-sm); }
+main { max-width: 52rem; }
+input[type=email], textarea { font: inherit; width: 100%; min-height: var(--admin-target); padding: var(--oyl-space-sm); color: var(--oyl-color-ink); background: var(--oyl-color-canvas); border: 2px solid var(--oyl-color-border); border-radius: var(--oyl-radius); }
+input[type=text] { max-width: 100%; }
 textarea { min-height: 6rem; }
-input[type=checkbox], input[type=radio] { width: 1.25rem; height: 1.25rem; vertical-align: middle; margin-right: 0.5rem; }
-button { font: inherit; font-weight: 600; margin-top: 1.5rem; padding: 0.75rem 1.25rem; min-height: 48px; color: #fff; background: #1a4fa0; border: 0; border-radius: 4px; }
-:focus-visible { outline: 3px solid #b35900; outline-offset: 2px; }
-.summary { border: 3px solid #b00020; padding: 0 1rem 1rem; margin: 1rem 0; }
-@media (prefers-color-scheme: dark) {
-  body { color: #f0f0f0; background: #121212; }
-  .hint { color: #c8c8c8; }
-  .problem { color: #ff8a80; }
-  .summary { border-color: #ff8a80; }
-  input[type=text], input[type=email], textarea { color: #f0f0f0; background: #1e1e1e; border-color: #b0b0b0; }
-  a { color: #8ab4ff; }
-}
+.choice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--oyl-space-sm); min-height: var(--admin-target); margin-top: var(--oyl-space-xs); }
+.choice label { display: inline; flex: 1 1 0; min-width: 0; font-weight: 400; margin: 0; }
+.choice .problem { flex-basis: 100%; }
+.summary { border: 3px solid var(--oyl-color-danger-action); border-radius: var(--oyl-radius); padding: var(--oyl-space-sm) var(--oyl-space-md); margin: var(--oyl-space-md) 0; }
+blockquote { margin: var(--oyl-space-md) 0; padding: var(--oyl-space-xs) var(--oyl-space-md); border-left: 4px solid var(--oyl-color-accent-text); border-radius: 0 var(--oyl-radius) var(--oyl-radius) 0; background: var(--oyl-color-surface); }
+hr { border: 0; border-top: 1px solid var(--oyl-color-border); margin: var(--oyl-space-xl) 0; }
+.doc h2 { margin-top: var(--oyl-space-xl); }
+.doc h3 { margin-top: var(--oyl-space-lg); }
+.doc li > ul, .doc li > ol { margin: var(--oyl-space-xs) 0; }
+.doc table { min-width: 34rem; }
+.doc .scroll { border: 1px solid var(--oyl-color-border); }
+.source { color: var(--oyl-color-ink-muted); border-top: 1px solid var(--oyl-color-border); padding-top: var(--oyl-space-sm); margin-top: var(--oyl-space-xl); }
 `;
 
-/** A whole page: `title` is text and is escaped here; `body` is markup the caller escaped. */
+/**
+ * The page's look (#4006): On Your Left's own, as the admin pages draw it
+ * (`admin/style.ts`: the app's colour tokens, type scale and spacing, dark
+ * unless the browser prefers light), then {@link PAGE_RULES}. Nothing is
+ * fetched: the type is the system's and the mark is drawn inline. Inline on
+ * these pages, which {@link PAGE_HEADERS} allows; the admin pages serve
+ * their sheet as `/admin/admin.css`, because their policy allows no inline
+ * style.
+ */
+export const STYLE = `${ADMIN_STYLE}${PAGE_RULES}`;
+
+/** What {@link PAGE_RULES} draws on what, by token. */
+const PAGE_DRAWN: readonly (readonly [string, AdminColourName, AdminColourName, 4.5 | 3])[] = [
+  ['a field on a page', 'ink', 'canvas', 4.5],
+  ['a field’s border on a page', 'border', 'canvas', 3],
+  ['the summary of problems’ border', 'dangerAction', 'canvas', 3],
+  ['a quotation', 'ink', 'surface', 4.5],
+  ['a link in a quotation', 'link', 'surface', 4.5],
+  ['code in a quotation', 'ink', 'surfaceRaised', 4.5],
+  ['a quotation’s edge', 'accentText', 'surface', 3],
+  ['a rule, and a table’s frame', 'border', 'canvas', 3],
+  ['the line naming the source', 'inkMuted', 'canvas', 4.5],
+];
+
+/** Every pair {@link PAGE_RULES} draws, in both schemes. Six-digit hex, lower case. */
+export const PAGE_CONTRAST_PAIRS: readonly AdminContrastPair[] = (
+  ['dark', 'light'] as const
+).flatMap((scheme) =>
+  PAGE_DRAWN.map(([where, foreground, background, minimum]) => ({
+    where: `${where}, ${scheme}`,
+    foreground: ADMIN_COLOURS[scheme][foreground],
+    background: ADMIN_COLOURS[scheme][background],
+    minimum,
+  })),
+);
+
+/**
+ * The id of a page's `main`, which its skip link goes to. ⚠️ It holds an
+ * underscore on purpose (#4047): the mail-link pages (`auth/mail-link-page.ts`)
+ * show the address's fragment as the rider's code when it looks like one
+ * (`[a-z0-9-]`, 4 to 64), and `#main` did, so a rider who used the skip link
+ * was shown `main` as their code.
+ */
+export const PAGE_MAIN_ID = 'page_main';
+
+/**
+ * A whole page: `title` is text and is escaped here; `body` is markup the
+ * caller escaped. The header carries the mark, and a skip link leads past it.
+ */
 export function htmlPage(title: string, body: string): string {
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>${escapeHtml(title)}</title>
 <style>${STYLE}</style>
 </head>
 <body>
-<main>
+<a class="skip" href="#${PAGE_MAIN_ID}">Skip to the page</a>
+<header class="shell">
+<div class="shell-inner">
+<p class="brand">${WORDMARK}</p>
+</div>
+</header>
+<main id="${PAGE_MAIN_ID}">
 ${body}
 </main>
 </body>
