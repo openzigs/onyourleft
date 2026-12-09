@@ -735,7 +735,16 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
       await settle();
     }
     await preview('1000', 8);
-    await pump(600);
+    // Ridden until every house is settled, then on past it: a level would be
+    // marked finished at the round's end, so the frames after it are the ones
+    // this case is about. Stopping there, not at a fixed 600 frames, keeps the
+    // case inside the suite's own budget once the batch's other screens load.
+    let frames = 0;
+    while (frames < 600 && !/^0 left/u.test(hudField('Houses'))) {
+      await pump(20);
+      frames += 20;
+    }
+    await pump(60);
     await settle();
 
     // Every house settled — the round's own end, which is what opens a level.
