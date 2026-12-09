@@ -90,6 +90,10 @@ services:
       OYL_INSTANCE_USERNAMES: ${OYL_INSTANCE_USERNAMES:-}
       # ADR 0105 D-9: rooms on the hosted instance are private.
       OYL_INSTANCE_PUBLIC_ROOMS: 'off'
+      # #3992: no re-plan goes to a hosted AI service, on any key, whichever
+      # client asks, as the hosted privacy pages say. Re-plans on the project's
+      # key (#3513) need this off, and those pages changed, in the same step.
+      OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'
       # The owner's rulings of 2026-12-05 on #3729 (#3749's ceilings): 200 room
       # sockets, 150 riders seated, 30 rooms running. The fourth ruling, 50
       # riders a room, is every room's own default capacity

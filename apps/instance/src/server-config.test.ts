@@ -51,6 +51,19 @@ describe('readServerConfig (#780, #791)', () => {
     });
   });
 
+  it('refuses hosted re-plans only when OYL_INSTANCE_REFUSE_HOSTED_REPLANS is the word on (#3992)', () => {
+    const unset = readServerConfig({}, 1);
+    expect(unset.ok && unset.config.refuseHostedReplans).toBe(false);
+    const on = readServerConfig({ refuseHostedReplans: ' On ' }, 1);
+    expect(on.ok && on.config.refuseHostedReplans).toBe(true);
+    const off = readServerConfig({ refuseHostedReplans: 'off' }, 1);
+    expect(off.ok && off.config.refuseHostedReplans).toBe(false);
+    expect(readServerConfig({ refuseHostedReplans: 'yes' }, 1)).toEqual({
+      ok: false,
+      problems: ['OYL_INSTANCE_REFUSE_HOSTED_REPLANS must be on or off.'],
+    });
+  });
+
   it('opens no loopback listener unless OYL_INSTANCE_ADMIN_LOOPBACK_PORT names a port (#2643), with the admin pages on or off (#2784)', () => {
     const unset = readServerConfig({ adminPages: 'on' }, 1);
     expect(unset.ok && unset.config.adminLoopbackPort).toBeUndefined();
