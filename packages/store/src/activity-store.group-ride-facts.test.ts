@@ -598,20 +598,38 @@ describe('the group ride kept with its ride — #3303', () => {
   });
 
   it('drops a planted fact that does not read on the way OUT, never the ride', async () => {
+    // One ride a planted fact, but one connection a step, not three a fact
+    // (#4074): every ride is written, then every fact planted behind the store,
+    // then every ride read back on a fresh connection.
     const open = await opened();
-    for (const planted of BAD) {
-      const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
-      await open.write(async (store) => store.putActivity(ride));
-      await open.discard();
-      await behindTheStore(open.databaseName, async (raw) => {
-        const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
-        const row = await table.get(ride.id);
-        await table.put({ ...row, rideFacts: { drafted: true, groupRide: planted } });
-      });
-      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    const rides = BAD.map((planted) => ({
+      planted,
+      ride: rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } }),
+    }));
+    await open.write(async (store) => {
+      for (const { ride } of rides) {
+        await store.putActivity(ride);
+      }
+    });
+    await open.discard();
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const rows = await table.bulkGet(rides.map(({ ride }) => ride.id));
+      await table.bulkPut(
+        rows.map((row, index) => ({
+          ...row,
+          rideFacts: { drafted: true, groupRide: rides[index]?.planted },
+        })),
+      );
+    });
+    const reads = await open.read(async (store) =>
+      Promise.all(rides.map(async ({ ride }) => store.getActivity(ATHLETE_A, ride.id))),
+    );
+    rides.forEach(({ planted, ride }, index) => {
+      const read = reads[index];
       expect(read?.id, said(planted)).toBe(ride.id);
       expect(read?.rideFacts, said(planted)).toStrictEqual({ drafted: true });
-    }
+    });
   });
 
   it('keeps the coaching level chosen and the instant learn faded, on a fresh connection (#3422)', async () => {
