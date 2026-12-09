@@ -303,8 +303,8 @@ describe('steady → changing', () => {
 
     it('a rider closing on it is not fading: the pull runs to its target and their press ends it', () => {
       expect(ROTATION_FADE_CLOSING_WITHIN_MS).toBe(2 * ROTATION_FADE_DWELL_MS);
-      // It changes what the line decides: a ride kept under 17 is not replayed under it.
-      expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(18);
+      // It changes what the line decides: a ride kept under 18 is not replayed under it.
+      expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(19);
       const { windows } = rideLine({
         line,
         seed: 1,
