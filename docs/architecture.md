@@ -2172,6 +2172,19 @@ claimed** (ADR 0040 D-8): that a model ignores an instruction planted in a goal.
 boundary unambiguous; what holds whatever the model does is that the budgets end the run, no tool
 takes an athlete, and nothing unscreened is streamed or kept.
 
+#### The hosted allowance — #3513
+
+`src/analysis/allowance.ts` (ADR 0105 D-6.4): on an instance whose operator set
+`OYL_INSTANCE_AI_SPEND_CEILING`, a write-up or re-plan on the operator's key is admitted by
+`jobs.ts` before it is queued, after `recover` has settled what a stopped instance left open. The
+store reserves the job's worst case (its token wall at the higher price) against the UTC month and
+counts it in the rider's counter in one transaction (`sql-store.ts` §`reserveHostedAi`, migration
+0060), keyed by the job's id; the job settles when it ends — to its reported tokens, to nothing (and
+the counter back) when nothing was sent, or to its whole worst case when its spend is unknown. The
+month's figures reach `/metrics` with no rider in them, and the alert rules divide the committed
+spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits, the
+real-time AI minutes and the fit-check quota.
+
 #### Bot-tactics decisions and the model slot — #2709
 
 [ADR 0071](adr/0071-model-chosen-lap-race-bot-tactics-during-a-ride.md) D-3 to D-7. A device racing "AI bots"

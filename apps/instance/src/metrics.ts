@@ -18,6 +18,7 @@
  * | `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | none — only with a mailer configured (#3734, #3781) |
  * | `oyl_sealed_classical_requests`, `oyl_sealed_probes` | `app_version`: a version that passed `isAppVersion`'s grammar, `older` or `other` — this UTC day's counts (#3913, ADR 0109 D-7, `sealed/version-counts.ts`). ⚠️ A `v: 1` request is counted before its signature is checked, so anyone can fill the day's 64 versions (#3935) |
  * | `oyl_sealed_counts_period_start_seconds` | none — when the day those counts are for began |
+ * | `oyl_hosted_ai_spend_ceiling_dollars`, `oyl_hosted_ai_hosting_bill_dollars`, `oyl_hosted_ai_spent_dollars`, `oyl_hosted_ai_reserved_dollars`, `oyl_hosted_ai_ceiling_reached` | none — this UTC month's hosted-AI ceiling, hosting bill, settled spend and open reservations (#3513, `analysis/allowance.ts`), only where the operator set a ceiling. The alert rules divide the bill, spend and reservations by the ceiling |
  *
  * ⚠️ **No label is ever an athlete id, a display name, a room id or a
  * coordinate.** A label value is only ever one of: a route PATTERN from the
@@ -29,6 +30,7 @@
  * #776's, and its routes will be counted here by pattern with no edit.
  */
 
+import type { SpendNumbers } from './analysis/allowance.ts';
 import type { SealedVersionNumbers } from './sealed/version-counts.ts';
 
 export interface WorkerNumbers {
@@ -112,7 +114,8 @@ export interface MailNumbers {
  * The whole document. A label value that is not safe throws, and the endpoint answers 500.
  * `mail` is the mailer's counters, only where the operator configured one;
  * `sealed` the day's counts of classical sealed requests and probes by app
- * version (#3913), only where the instance takes sealed requests.
+ * version (#3913), only where the instance takes sealed requests; `spend`
+ * this month's hosted-AI figures (#3513), only where the operator set a ceiling.
  */
 export function renderMetrics(
   workers: readonly WorkerNumbers[],
@@ -120,6 +123,7 @@ export function renderMetrics(
   instance?: InstanceNumbers,
   mail?: MailNumbers,
   sealed?: SealedVersionNumbers,
+  spend?: SpendNumbers,
 ): string {
   const out: string[] = [];
   const gauge = (name: string, help: string) => {
@@ -238,6 +242,38 @@ export function renderMetrics(
       'When the UTC day the sealed counts are for began, Unix seconds.',
     );
     out.push(`oyl_sealed_counts_period_start_seconds ${String(sealed.periodStart)}`);
+  }
+  if (spend !== undefined) {
+    for (const [name, help, value] of [
+      [
+        'oyl_hosted_ai_spend_ceiling_dollars',
+        'The month’s spend ceiling, hosting plus hosted AI, in dollars.',
+        spend.ceiling,
+      ],
+      [
+        'oyl_hosted_ai_hosting_bill_dollars',
+        'The month’s hosting bill as the operator set it, in dollars.',
+        spend.hostingBill,
+      ],
+      [
+        'oyl_hosted_ai_spent_dollars',
+        'What jobs on the project’s key settled to this UTC month, in dollars.',
+        spend.spent,
+      ],
+      [
+        'oyl_hosted_ai_reserved_dollars',
+        'The worst cases reserved by jobs on the project’s key not yet settled, in dollars.',
+        spend.reserved,
+      ],
+      [
+        'oyl_hosted_ai_ceiling_reached',
+        '1 while the month has no room for another write-up on the project’s key, so the ceiling refuses jobs; else 0.',
+        spend.ceilingReached ? 1 : 0,
+      ],
+    ] as const) {
+      gauge(name, help);
+      out.push(`${name} ${String(value)}`);
+    }
   }
   return `${out.join('\n')}\n`;
 }

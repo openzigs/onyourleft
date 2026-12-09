@@ -16,10 +16,14 @@ import {
   hostedKeyState,
   importSecretKey,
   ownHostedKeyState,
+  pictureHostedKeyState,
+  jobHostedKeyState,
+  jobKeyHolder,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
+import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
 import type { SourceOptions, SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
@@ -265,6 +269,13 @@ export interface StartedInstance {
    */
   hostedSettings(): HostedSettings | undefined;
   /**
+   * The side camera's look (#1106), as the route is handed it: what
+   * `instance.test.ts` reads to show a picture never reaches the project's
+   * key on a metered instance (#3513). `undefined` until the store is open on
+   * an instance with accounts.
+   */
+  sidePose(): SidePose | undefined;
+  /**
    * The hosted model key (#1097), opened with `OYL_INSTANCE_SECRET_KEY` if it
    * can be — what `analysis/source.ts` §`modelForSource` is handed by the
    * job engine (#1095). `none` until the store is open.
@@ -400,6 +411,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
   let analysisModel: ModelConnection | undefined;
   let analysisJobs: AnalysisJobs | undefined;
   let hostedSettings: HostedSettings | undefined;
+  /** #3513: the hosted instance's AI allowance, once the store is open. */
+  let hostedAllowance: HostedAllowance | undefined;
   let tactics: Tactics | undefined;
   let sidePose: SidePose | undefined;
   let routing: InstanceRouting | undefined;
@@ -604,6 +617,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               },
               mailCounters,
               server.origin === null ? undefined : sealedVersions.numbers(),
+              await hostedAllowance?.numbers(),
             );
           },
         }
@@ -1020,10 +1034,24 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // a hosted key under. A job a stopped instance left unended is failed `interrupted`
       // before any new one is queued, and is never run again.
       const reading = store;
-      // #1199: the athlete's OWN key — the one they stored, or the operator's
-      // one key for the operator's own jobs — and never anybody else's.
+      // #3513: a JOB's key. Where the project's key is metered, it is opened
+      // only for a job holding a reservation on it; `jobKeyHolder` decides
+      // whose key it is, here and in the admission below alike.
+      const metered = options.config.allowance !== undefined;
+      // #1199: a PICTURE's key — the athlete's OWN, the one they stored, or the
+      // operator's one key for the operator's own account, and never anybody
+      // else's. #3513: where the project's key is metered, never that key, the
+      // operator's own account included: a picture is not counted against it.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
-        ownHostedKeyState(reading, await secretKey, athleteId);
+        pictureHostedKeyState(reading, await secretKey, athleteId, metered);
+      const jobKey = async (athleteId: string, jobId?: string) =>
+        jobHostedKeyState(
+          reading,
+          await secretKey,
+          athleteId,
+          jobId,
+          metered ? reading : undefined,
+        );
       const local = analysisModel;
       // #1229: the agent's history tool searches the index this instance keeps.
       const indexed = history;
@@ -1058,7 +1086,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       const sources: SourceOptions = {
         local,
         forJob,
-        hostedKey,
+        hostedKey: jobKey,
         // Q10 (#1199): the athlete's own recorded consent, naming an origin.
         recordedConsent: async (athleteId) => (await reading.getHostedConsent(athleteId))?.origin,
         // #1223: every hosted request masked by the athlete's own guard (#1101).
@@ -1068,7 +1096,25 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
       };
-      hostedSettings = createHostedSettings({ store, secret: () => secretKey, now, sources });
+      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
+      // one key, while no key of the rider's own is held — is admitted
+      // against the rider's quota and the month's ceiling before it is
+      // queued. Unset on a self-hosted instance: nothing is metered.
+      const allowance = createHostedAllowance({
+        settings: options.config.allowance,
+        store,
+        onProjectKey: async (athleteId) =>
+          (await jobKeyHolder(reading, athleteId)).on === 'project',
+        now,
+      });
+      hostedAllowance = allowance;
+      hostedSettings = createHostedSettings({
+        store,
+        secret: () => secretKey,
+        now,
+        sources,
+        allowance,
+      });
       // #2709 (ADR 0071): model-chosen lap-race bot tactics, on the LOCAL model
       // only, as the settings offer it to this athlete now (the switch for
       // other riders included, D-5.5), under their own consent naming its
@@ -1158,6 +1204,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         heartbeatMs: server.analysisHeartbeatMs,
         // #2709: write-ups wait while a model race holds the slot; re-plans do not.
         hold,
+        allowance,
       });
       analysisJobs = jobs;
       jobsRecovered = jobs.recover().then(
@@ -1486,6 +1533,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     analysisModel: () => analysisModel,
     analysisJobs: () => analysisJobs,
     hostedSettings: () => hostedSettings,
+    sidePose: () => sidePose,
     jobsRecovered: opened.then(() => jobsRecovered),
     hostedModelKey: async () =>
       store === undefined ? { kind: 'none' } : hostedKeyState(store, await secretKey),

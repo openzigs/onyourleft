@@ -6,7 +6,7 @@
  * will not open read as a state rather than thrown.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   hostedKeyFrom,
@@ -15,6 +15,8 @@ import {
   hostedOriginOf,
   hostedUrlFrom,
   importSecretKey,
+  jobHostedKeyState,
+  jobKeyHolder,
   MAXIMUM_HOSTED_KEY_LENGTH,
   MAXIMUM_HOSTED_MODEL_NAME,
   openHostedKey,
@@ -23,6 +25,12 @@ import {
   sealHostedKey,
 } from './hosted-key.ts';
 import { MARKER, MARKER_KEY, secretText } from './hosted-key-testing.ts';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  registrationFixture,
+  type StoreHarness,
+} from '../store/testing/index.ts';
 
 async function secret(fill: number) {
   const read = readSecretKey(secretText(fill));
@@ -304,5 +312,157 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
     expect(hostedOriginOf('http://models.example')).toBeUndefined();
     expect(hostedOriginOf('models.example')).toBeUndefined();
     expect(hostedOriginOf('https://user:pass@models.example')).toBeUndefined();
+  });
+});
+
+describe('the key a job runs on, where the project’s key is metered (#3513)', () => {
+  const row = (athleteId: string) => ({
+    athleteId,
+    url: 'https://models.example/v1',
+    model: 'a-model',
+    iv: new Uint8Array(12),
+    ciphertext: new Uint8Array([1]),
+    setAt: 1,
+  });
+  /** The operator's one key, held for `op`; with no secret, a key that WOULD be opened reads `no-secret`. */
+  const store = (own: boolean) => ({
+    getAthleteHostedKey: () => Promise.resolve(own ? row('op') : undefined),
+    getHostedModelKey: () => Promise.resolve(row('op')),
+  });
+  const reserved = (jobIds: readonly string[]) => ({
+    hasHostedAiReservation: vi.fn((athleteId: string, jobId: string) =>
+      Promise.resolve(athleteId === 'op' && jobIds.includes(jobId)),
+    ),
+    settleHostedAi: vi.fn(() => Promise.resolve(true)),
+  });
+
+  it('decides whose key it is in one place: the rider’s own, else the project’s for its holder, else none', async () => {
+    expect((await jobKeyHolder(store(true), 'op')).on).toBe('own');
+    expect((await jobKeyHolder(store(false), 'op')).on).toBe('project');
+    expect((await jobKeyHolder(store(false), 'b')).on).toBe('none');
+  });
+
+  it('opens the project’s key only for a job holding a reservation on it, and never with no job', async () => {
+    const reservations = reserved(['job-1']);
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'op', 'job-2', reservations)).toEqual({
+      kind: 'unadmitted',
+    });
+    expect(await jobHostedKeyState(store(false), undefined, 'op', undefined, reservations)).toEqual(
+      { kind: 'unadmitted' },
+    );
+  });
+
+  it('checks the reservation before it decrypts the project’s key, and decrypts nothing for a job without one', async () => {
+    const opener = await secret(7);
+    const sealed = {
+      ...row('op'),
+      ...(await sealHostedKey(opener, {
+        athleteId: 'op',
+        url: row('op').url,
+        model: row('op').model,
+        key: KEY,
+      })),
+    };
+    const held = {
+      getAthleteHostedKey: () => Promise.resolve(undefined),
+      getHostedModelKey: () => Promise.resolve(sealed),
+    };
+    const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+    try {
+      const reservations = { ...reserved(['job-1']), settleHostedAi: vi.fn() };
+      expect(await jobHostedKeyState(held, opener, 'op', 'job-2', reservations)).toEqual({
+        kind: 'unadmitted',
+      });
+      expect(await jobHostedKeyState(held, opener, 'op', undefined, reservations)).toEqual({
+        kind: 'unadmitted',
+      });
+      expect(decrypt).not.toHaveBeenCalled();
+      // The same key, for the job that holds the reservation, is opened.
+      expect((await jobHostedKeyState(held, opener, 'op', 'job-1', reservations)).kind).toBe(
+        'held',
+      );
+      expect(decrypt).toHaveBeenCalledTimes(1);
+    } finally {
+      decrypt.mockRestore();
+    }
+  });
+
+  it('asks no reservation of a key the rider stored, nor where nothing is metered', async () => {
+    const reservations = reserved([]);
+    expect(
+      (await jobHostedKeyState(store(true), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(reservations.hasHostedAiReservation).not.toHaveBeenCalled();
+    expect(reservations.settleHostedAi).toHaveBeenCalledWith('op', 'job-1', 'released');
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', undefined, undefined)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'b', 'job-1', reservations)).toEqual({
+      kind: 'none',
+    });
+  });
+});
+
+describe('a job admitted on the project’s key that runs on the rider’s own (#3513)', () => {
+  let harness: StoreHarness | undefined;
+  afterEach(async () => {
+    await harness?.destroy();
+    harness = undefined;
+  });
+  const MONTH = '2026-12';
+
+  it('releases its reservation and gives the free write-up back, read on a fresh connection', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
+    // Admitted on the project's key: one free write-up counted, its worst case reserved.
+    expect(
+      await h.write((store) =>
+        store.reserveHostedAi({
+          jobId: 'job-1',
+          athleteId: ATHLETE_A,
+          month: MONTH,
+          counter: 'free-write-ups',
+          limit: 3,
+          amount: 160_000,
+          budget: 14_650_000,
+          at: Date.UTC(2026, 11, 8),
+        }),
+      ),
+    ).toBe('reserved');
+    // Then, before it runs, the rider stores a key of their own.
+    const opener = await secret(7);
+    await h.write(async (store) =>
+      store.putAthleteHostedKey(ATHLETE_A, {
+        url: URL_TEXT,
+        model: 'a-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_A,
+          url: URL_TEXT,
+          model: 'a-model',
+          key: KEY,
+        })),
+        setAt: 2,
+      }),
+    );
+    const state = await h.write((store) =>
+      jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', store),
+    );
+    // It runs on the rider's own key …
+    expect(state).toMatchObject({ kind: 'held', athleteId: ATHLETE_A, key: KEY });
+    // … and the project's month and the rider's counter carry nothing of it.
+    expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'job-1'))).toBe(false);
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({ reserved: 0, spent: 0 });
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toMatchObject({
+      freeWriteUps: 0,
+    });
+    // The run's own settlement afterwards finds nothing to count.
+    expect(await h.write((store) => store.settleHostedAi(ATHLETE_A, 'job-1', { spent: 360 }))).toBe(
+      false,
+    );
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({ reserved: 0, spent: 0 });
   });
 });

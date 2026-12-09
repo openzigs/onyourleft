@@ -46,6 +46,8 @@ import type {
   BlockTable,
   DeviceKeyTable,
   DisplayNameChangeTable,
+  HostedAiCounter,
+  HostedAiReservationTable,
   EmailRecoveryTokenTable,
   InstanceDatabase,
   InviteCodeTable,
@@ -74,7 +76,7 @@ import type {
   SyncKind,
 } from './schema.ts';
 
-export type { SessionScope, SyncKind } from './schema.ts';
+export type { HostedAiCounter, SessionScope, SyncKind } from './schema.ts';
 
 /**
  * A notice of recovery owed to an address (#3743, migration 0053): what
@@ -86,6 +88,43 @@ export interface OwedRecoveryNotice {
   readonly address: string;
   readonly changes: readonly string[];
   readonly at: number;
+}
+
+/** One job's admission on the project's key (#3513, migration 0060). Amounts in micro-dollars. */
+export interface HostedAiReservation {
+  readonly jobId: string;
+  readonly athleteId: string;
+  /** The UTC month, `2026-12`. */
+  readonly month: string;
+  /** The rider's counter the job is counted in, and how many it may hold. */
+  readonly counter: HostedAiCounter;
+  readonly limit: number;
+  /** The job's worst case at the configured price. */
+  readonly amount: number;
+  /** What hosted AI may spend this month: the ceiling less the hosting bill. */
+  readonly budget: number;
+  /** Unix milliseconds. */
+  readonly at: number;
+}
+
+/**
+ * How a reservation settles: what its job spent, in micro-dollars; `worst-case`,
+ * the whole reservation, when that cannot be known; or `released`, nothing
+ * spent and the rider's counter given back, when nothing was sent.
+ */
+export type HostedAiSettlement = { readonly spent: number } | 'worst-case' | 'released';
+
+/** Why a reservation was or was not taken. Nothing is written but on `reserved`. */
+export type HostedAiAdmission = 'reserved' | 'quota' | 'ceiling' | 'no-athlete';
+
+/** What one rider has used of the hosted allowance (#3513). */
+export interface HostedAiUsage {
+  readonly athleteId: string;
+  /** Of a new account's free write-ups, ever. */
+  readonly freeWriteUps: number;
+  /** This month's write-ups and re-plans counted against the monthly quotas. */
+  readonly writeUps: number;
+  readonly rePlans: number;
 }
 
 export interface Athlete {
@@ -3006,6 +3045,43 @@ export interface SqlStore {
    */
   reserveMailSend(day: string, limit: number): Promise<boolean>;
   /**
+   * Admit one job on the project's key (#3513, ADR 0105 D-6.4): in ONE
+   * transaction, count it in the athlete's `counter` while that is under
+   * `limit`, and reserve `amount` micro-dollars against the month while the
+   * month's spent and reserved and `amount` stay within `budget`. Either
+   * refusal writes nothing. The reservation is keyed by the job's id, so
+   * {@link SqlStore.settleHostedAi} finds it again after a restart.
+   */
+  reserveHostedAi(reservation: HostedAiReservation): Promise<HostedAiAdmission>;
+  /**
+   * Settle `athleteId`'s reservation for `jobId`: `spent` micro-dollars move
+   * from the month's reserved to its spent, and the rest of the reservation
+   * is released; `released` releases all of it and gives the counter back
+   * (nothing was sent); `worst-case` spends all of it. `false` when there is no such reservation of theirs,
+   * already settled included, so a second settle changes nothing.
+   */
+  settleHostedAi(
+    athleteId: string,
+    jobId: string,
+    settlement: HostedAiSettlement,
+  ): Promise<boolean>;
+  /**
+   * At start (#3513): every reservation a stopped instance left open is
+   * settled at its whole worst case, counter kept, since what its job spent
+   * cannot be known. How many there were.
+   */
+  settleOpenHostedAi(): Promise<number>;
+  /**
+   * Whether `athleteId`'s job `jobId` holds an unsettled reservation: it was
+   * admitted, and so metered, on the project's key (#3513). A reservation of
+   * another athlete's, or none, is `false`.
+   */
+  hasHostedAiReservation(athleteId: string, jobId: string): Promise<boolean>;
+  /** The UTC `month`'s spend, in micro-dollars: `{ reserved: 0, spent: 0 }` for a month with no row. Instance-wide. */
+  hostedAiMonth(month: string): Promise<{ readonly reserved: number; readonly spent: number }>;
+  /** What `athleteId` has used of their free write-ups, and of `month`'s write-ups and re-plans. */
+  hostedAiUsage(athleteId: string, month: string): Promise<HostedAiUsage>;
+  /**
    * How many sends the UTC `day`'s budget has taken so far (#3781, the Fable
    * review of #3796): what tells the mailer whether the day's recovery share
    * is under pressure. Reads only; a day with no row is `0`.
@@ -3417,6 +3493,54 @@ const analysisEventFrom = (row: Selectable<AnalysisEventTable>): AnalysisEvent =
 });
 
 /** The next sequence number of a job's stream, inside `trx`. */
+/**
+ * Settle one hosted-AI reservation inside `trx` (#3513): the reservation
+ * leaves the month's `reserved`, what it spent joins `spent`, and the row
+ * goes. `released` spends nothing and gives the rider's counter back.
+ */
+async function settleReservation(
+  trx: Transaction<InstanceDatabase>,
+  row: Selectable<HostedAiReservationTable>,
+  settlement: HostedAiSettlement,
+): Promise<void> {
+  const spent =
+    settlement === 'released'
+      ? 0
+      : settlement === 'worst-case'
+        ? row.reserved
+        : Math.max(0, Math.ceil(settlement.spent));
+  await trx
+    .updateTable('hosted_ai_month')
+    .set({
+      reserved: sql`max(0, reserved - ${row.reserved})`,
+      spent: sql`spent + ${spent}`,
+    })
+    .where('month', '=', row.month)
+    .execute();
+  if (settlement === 'released') {
+    if (row.counter === 'free-write-ups') {
+      await trx
+        .updateTable('hosted_ai_free_write_ups')
+        .set({ used: sql`max(0, used - 1)` })
+        .where('athlete_id', '=', row.athlete_id)
+        .execute();
+    } else {
+      const column = row.counter === 'write-ups' ? 'write_ups' : 're_plans';
+      await trx
+        .updateTable('hosted_ai_rider_month')
+        .set({ [column]: sql`max(0, ${sql.ref(column)} - 1)` })
+        .where('athlete_id', '=', row.athlete_id)
+        .where('month', '=', row.month)
+        .execute();
+    }
+  }
+  await trx
+    .deleteFrom('hosted_ai_reservation')
+    .where('athlete_id', '=', row.athlete_id)
+    .where('job_id', '=', row.job_id)
+    .execute();
+}
+
 async function nextAnalysisSeq(trx: Transaction<InstanceDatabase>, jobId: string): Promise<number> {
   const last = await trx
     .selectFrom('analysis_event')
@@ -9134,6 +9258,153 @@ function storeOver(
           return taken.rows.length > 0;
         }),
       ),
+
+    reserveHostedAi: (r) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx): Promise<HostedAiAdmission> => {
+          const athlete = await trx
+            .selectFrom('athlete')
+            .select('id')
+            .where('id', '=', r.athleteId)
+            .executeTakeFirst();
+          if (athlete === undefined) return 'no-athlete';
+          // The rider's counter first: a refusal for their own quota says more than the month's.
+          let used: number;
+          if (r.counter === 'free-write-ups') {
+            const row = await trx
+              .selectFrom('hosted_ai_free_write_ups')
+              .select('used')
+              .where('athlete_id', '=', r.athleteId)
+              .executeTakeFirst();
+            used = row?.used ?? 0;
+          } else {
+            const row = await trx
+              .selectFrom('hosted_ai_rider_month')
+              .select(['write_ups', 're_plans'])
+              .where('athlete_id', '=', r.athleteId)
+              .where('month', '=', r.month)
+              .executeTakeFirst();
+            used = r.counter === 'write-ups' ? (row?.write_ups ?? 0) : (row?.re_plans ?? 0);
+          }
+          if (used >= r.limit) return 'quota';
+          const month = await trx
+            .selectFrom('hosted_ai_month')
+            .select(['reserved', 'spent'])
+            .where('month', '=', r.month)
+            .executeTakeFirst();
+          const committed = (month?.reserved ?? 0) + (month?.spent ?? 0);
+          if (committed + r.amount > r.budget) return 'ceiling';
+          if (r.counter === 'free-write-ups') {
+            await trx
+              .insertInto('hosted_ai_free_write_ups')
+              .values({ athlete_id: r.athleteId, used: 1 })
+              .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: sql`used + 1` }))
+              .execute();
+          } else {
+            const writeUps = r.counter === 'write-ups' ? 1 : 0;
+            await trx
+              .insertInto('hosted_ai_rider_month')
+              .values({
+                athlete_id: r.athleteId,
+                month: r.month,
+                write_ups: writeUps,
+                re_plans: 1 - writeUps,
+              })
+              .onConflict((oc) =>
+                oc.columns(['athlete_id', 'month']).doUpdateSet({
+                  write_ups: sql`write_ups + ${writeUps}`,
+                  re_plans: sql`re_plans + ${1 - writeUps}`,
+                }),
+              )
+              .execute();
+          }
+          await trx
+            .insertInto('hosted_ai_month')
+            .values({ month: r.month, reserved: r.amount, spent: 0 })
+            .onConflict((oc) =>
+              oc.column('month').doUpdateSet({ reserved: sql`reserved + ${r.amount}` }),
+            )
+            .execute();
+          await trx
+            .insertInto('hosted_ai_reservation')
+            .values({
+              job_id: r.jobId,
+              athlete_id: r.athleteId,
+              month: r.month,
+              counter: r.counter,
+              reserved: r.amount,
+              created_at: r.at,
+            })
+            .execute();
+          return 'reserved';
+        }),
+      ),
+
+    settleHostedAi: (athleteId, jobId, settlement) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const row = await trx
+            .selectFrom('hosted_ai_reservation')
+            .selectAll()
+            .where('athlete_id', '=', athleteId)
+            .where('job_id', '=', jobId)
+            .executeTakeFirst();
+          if (row === undefined) return false;
+          await settleReservation(trx, row, settlement);
+          return true;
+        }),
+      ),
+
+    hasHostedAiReservation: (athleteId, jobId) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('hosted_ai_reservation')
+          .select('job_id')
+          .where('athlete_id', '=', athleteId)
+          .where('job_id', '=', jobId)
+          .executeTakeFirst();
+        return row !== undefined;
+      }),
+
+    settleOpenHostedAi: () =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const rows = await trx.selectFrom('hosted_ai_reservation').selectAll().execute();
+          for (const row of rows) await settleReservation(trx, row, 'worst-case');
+          return rows.length;
+        }),
+      ),
+
+    hostedAiMonth: (month) =>
+      exclusive(async () => {
+        const row = await db
+          .selectFrom('hosted_ai_month')
+          .select(['reserved', 'spent'])
+          .where('month', '=', month)
+          .executeTakeFirst();
+        return { reserved: row?.reserved ?? 0, spent: row?.spent ?? 0 };
+      }),
+
+    hostedAiUsage: (athleteId, month) =>
+      exclusive(async () => {
+        const free = await db
+          .selectFrom('hosted_ai_free_write_ups')
+          .select('used')
+          .where('athlete_id', '=', athleteId)
+          .executeTakeFirst();
+        const counted = await db
+          .selectFrom('hosted_ai_rider_month')
+          .select(['write_ups', 're_plans'])
+          .where('athlete_id', '=', athleteId)
+          .where('month', '=', month)
+          .executeTakeFirst();
+        return {
+          athleteId,
+          freeWriteUps: free?.used ?? 0,
+          writeUps: counted?.write_ups ?? 0,
+          rePlans: counted?.re_plans ?? 0,
+        };
+      }),
 
     getAnalysisSetting: () =>
       exclusive(async () => {

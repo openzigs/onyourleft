@@ -117,6 +117,7 @@ describe('starting a re-plan and reading its proposal', () => {
     const jobId = await started(w, anna!.token);
     const run = await replans.next();
     expect(run.job).toStrictEqual({
+      id: jobId,
       athleteId: anna!.athleteId,
       input: replanInput(),
       source: 'instance-local',

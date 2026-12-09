@@ -22,6 +22,14 @@ import { errorResponse } from '../errors.ts';
 import { json, type Route, type RouteContext, type Schema } from '../route-kit.ts';
 import type { HostedOutcome } from './hosted-settings.ts';
 
+/** One counter of the hosted allowance (#3513): how many it holds, and how many are used. */
+const count = (type: 'object' | ['object', 'null']): Schema => ({
+  type,
+  properties: { limit: { type: 'integer' }, used: { type: 'integer' } },
+  required: ['limit', 'used'],
+  additionalProperties: false,
+});
+
 const status: Schema = {
   type: 'object',
   properties: {
@@ -55,8 +63,21 @@ const status: Schema = {
       required: ['local', 'hosted'],
       additionalProperties: false,
     },
+    allowance: {
+      type: ['object', 'null'],
+      description:
+        'What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.',
+      properties: {
+        freeWriteUps: count('object'),
+        writeUps: count(['object', 'null']),
+        rePlans: count('object'),
+        ceilingReached: { type: 'boolean' },
+      },
+      required: ['freeWriteUps', 'writeUps', 'rePlans', 'ceilingReached'],
+      additionalProperties: false,
+    },
   },
-  required: ['key', 'consent', 'offered'],
+  required: ['key', 'consent', 'offered', 'allowance'],
   additionalProperties: false,
 };
 

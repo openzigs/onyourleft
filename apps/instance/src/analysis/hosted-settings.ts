@@ -49,6 +49,7 @@ import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
 import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
 import { askHostedTestQuestion, type HostedTestOutcome } from './hosted-test.ts';
 import type { SourceOptions } from './source.ts';
+import type { AllowanceStatus, HostedAllowance } from './allowance.ts';
 import {
   hostedKeyFrom,
   hostedModelFrom,
@@ -95,6 +96,13 @@ export interface HostedStatus {
    * your own key and consent are still needed.
    */
   readonly offered: { readonly local: boolean; readonly hosted: boolean };
+  /**
+   * What you have left of the hosted allowance on this instance's own key
+   * (#3513, `allowance.ts` §`AllowanceStatus`), or `null` where the
+   * instance meters nothing or your jobs do not run on its own key. A key of
+   * your own is never metered.
+   */
+  readonly allowance: AllowanceStatus | null;
 }
 
 export type HostedOutcome =
@@ -184,6 +192,8 @@ export interface HostedSettingsOptions {
    * Absent, every test question is `not-ready` and nothing is sent.
    */
   readonly sources?: SourceOptions;
+  /** The hosted allowance (#3513); absent, {@link HostedStatus.allowance} is `null`. */
+  readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
 
 const KEY_FIELDS = ['url', 'model', 'key'] as const;
@@ -265,6 +275,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       consent:
         consent === undefined ? null : { origin: consent.origin, recordedAt: consent.recordedAt },
       offered: await offered(athleteId),
+      allowance: (await options.allowance?.status(athleteId)) ?? null,
     };
   }
 

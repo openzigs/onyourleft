@@ -51,7 +51,7 @@
 
 import type { MaskingGuard } from '@onyourleft/analysis';
 
-import { hostedOriginOf, type HostedKeyState } from './hosted-key.ts';
+import { hostedOriginOf, type HostedKeyState, type UnadmittedKey } from './hosted-key.ts';
 import type { ModelConnection } from './model-turn.ts';
 
 /** The two sources a job may name. */
@@ -95,8 +95,14 @@ export interface SourceOptions {
   /**
    * `athleteId`'s OWN key, opened with the instance's secret if it can be
    * (`hosted-key.ts` §`ownHostedKeyState`). Asked only after the consent.
+   * Handed the job's id (none for the test question): on an instance that
+   * meters the project's key (#3513), `hosted-key.ts` §`jobHostedKeyState`
+   * answers `unadmitted` for a job on that key holding no reservation.
    */
-  readonly hostedKey: (athleteId: string) => Promise<HostedKeyState>;
+  readonly hostedKey: (
+    athleteId: string,
+    jobId?: string,
+  ) => Promise<HostedKeyState | UnadmittedKey>;
   /**
    * The endpoint — the ORIGIN a request would go to — that `athleteId`'s own
    * recorded hosted consent names (ADR 0046 Q10 and D-9 point 2), or
@@ -153,6 +159,7 @@ export async function modelForSource(
   source: AnalysisSource,
   athleteId: string,
   options: SourceOptions,
+  jobId?: string,
 ): Promise<
   | { readonly ok: true; readonly model: ModelConnection }
   | { readonly ok: false; readonly failure: SourceFailure }
@@ -179,7 +186,10 @@ export async function modelForSource(
     await forgetOnRefusal(options, athleteId);
     return { ok: false, failure: 'hosted_unavailable' };
   }
-  const held = await options.hostedKey(athleteId);
+  const held = await options.hostedKey(athleteId, jobId);
+  // #3513: the project's key, for a job not admitted on it. Refused, and the
+  // rider's list kept: their next job may be admitted.
+  if (held.kind === 'unadmitted') return { ok: false, failure: 'hosted_unavailable' };
   if (held.kind !== 'held' || held.athleteId !== athleteId) {
     await forgetOnRefusal(options, athleteId);
   }

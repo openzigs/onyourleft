@@ -40,6 +40,7 @@ import {
 } from '../analysis/jobs.ts';
 import { importSecretKey, ownHostedKeyState } from '../analysis/hosted-key.ts';
 import { createHostedSettings } from '../analysis/hosted-settings.ts';
+import { createHostedAllowance, type HostedAllowanceOptions } from '../analysis/allowance.ts';
 import { hostedBehindMasking, readMaskingGuard } from '../analysis/hosted.ts';
 import { forgetMaskingOnRefusal } from '../analysis/masking-item.ts';
 import { createLocalModel } from '../analysis/model.ts';
@@ -365,6 +366,12 @@ export async function startIdentityInstance(
      */
     analysis?: Omit<AnalysisJobsOptions, 'store' | 'now'>;
     /**
+     * The hosted allowance (#3513), built over the world's own store and clock
+     * as `instance.ts` builds it, and handed to the jobs and the hosted
+     * settings both. Absent, nothing is metered.
+     */
+    allowance?: Omit<HostedAllowanceOptions, 'store' | 'now'>;
+    /**
      * The side camera's pictures (#1106): the local picture model, and the
      * `fetch` a hosted one is reached through. The hosted key is the world's
      * own store's, opened with the world's secret, as a running instance's is.
@@ -468,6 +475,7 @@ export async function startIdentityInstance(
     keyless,
     startsAt,
     analysis,
+    allowance: allowanceOptions,
     pictures,
     routing: routingOptions,
     tactics: tacticsOptions,
@@ -624,10 +632,20 @@ export async function startIdentityInstance(
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
+  const allowance =
+    allowanceOptions === undefined
+      ? undefined
+      : createHostedAllowance({ ...allowanceOptions, store, now: () => clock.ms });
   const analysisJobs =
     analysis === undefined
       ? undefined
-      : createAnalysisJobs({ hold: raceHold, ...analysis, store, now: () => clock.ms });
+      : createAnalysisJobs({
+          hold: raceHold,
+          ...(allowance === undefined ? {} : { allowance }),
+          ...analysis,
+          store,
+          now: () => clock.ms,
+        });
   const tactics = createTactics({
     local: () => Promise.resolve({ offered: false, model: undefined }),
     resolve: () => Promise.reject(new Error('a test resolved a name')),
@@ -661,6 +679,7 @@ export async function startIdentityInstance(
           hostedFetch ?? (() => Promise.reject(new Error('a test reached for the internet'))),
         ),
     },
+    ...(allowance === undefined ? {} : { allowance }),
   });
   const sidePose = createSidePose({
     local: pictures?.local,

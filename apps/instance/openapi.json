@@ -1267,12 +1267,83 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1418,12 +1489,83 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1558,12 +1700,83 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1723,12 +1936,83 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1863,12 +2147,83 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -14781,6 +15136,8 @@
                   "job_running",
                   "picture_source_unavailable",
                   "hosted_unavailable",
+                  "hosted_quota_used",
+                  "hosted_ceiling_reached",
                   "local_unavailable",
                   "tactics_consent_required",
                   "tactics_busy",
@@ -15269,6 +15626,26 @@
       },
       "hosted_unavailable": {
         "description": "`hosted_unavailable` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "hosted_quota_used": {
+        "description": "`hosted_quota_used` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "hosted_ceiling_reached": {
+        "description": "`hosted_ceiling_reached` (409), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

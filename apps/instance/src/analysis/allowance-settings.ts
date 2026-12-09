@@ -1,0 +1,158 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **The hosted instance's AI allowance, as its operator sets it** — #3513,
+ * ADR 0105 D-3.3 and D-6.4, narrowed by its amendment of 2026-12-04.
+ *
+ * Every one of these is UNSET on a self-hosted instance, and unset means no
+ * metering at all: ADR 0105 D-3.3, *"On a self-hosted instance every limit is
+ * unset, which means none"*. The hosted instance's configuration
+ * (`deploy/vps/compose.yaml`) sets them.
+ *
+ * | Variable | What it is |
+ * |---|---|
+ * | `OYL_INSTANCE_AI_SPEND_CEILING` | The monthly spend ceiling, in dollars, hosting plus model: `20`. Setting it turns metering on |
+ * | `OYL_INSTANCE_HOSTING_BILL` | The month's hosting bill, in dollars; hosted AI may spend what is left of the ceiling after it. Unset: `0` |
+ * | `OYL_INSTANCE_AI_INPUT_PRICE`, `OYL_INSTANCE_AI_OUTPUT_PRICE` | The provider's price, in dollars a million tokens. Unset while metering is on: every metered job is refused, since its worst case cannot be priced. `0` is a refusal to start: it would make the ceiling admit everything |
+ * | `OYL_INSTANCE_AI_FREE_WRITE_UPS` | The write-ups a new account is given once (ADR 0106 D-2): `3` |
+ * | `OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH` | A paying rider's write-ups a month: `30` |
+ * | `OYL_INSTANCE_AI_REPLANS_PER_MONTH` | Re-plans a month, any rider; still ADR 0105 Q5 |
+ *
+ * ⚠️ **Once metering is on, an unset quota is ZERO, not unlimited** (the
+ * review of #3506, on #3513): until Q5 sets a re-plan quota, re-plans on the
+ * project's key are off, so one rider's re-plans cannot spend the shared
+ * budget. A quota set while the ceiling is not is refused at start: it would
+ * otherwise be silently ignored.
+ *
+ * Amounts are held in micro-dollars (a millionth of a dollar), and a price in
+ * micro-dollars a million tokens, so every sum is a whole number.
+ */
+
+/** What `serve.ts` hands {@link readAllowanceSettings}, by variable. */
+export interface RawAllowanceSettings {
+  readonly aiSpendCeiling?: string | undefined;
+  readonly hostingBill?: string | undefined;
+  readonly aiInputPrice?: string | undefined;
+  readonly aiOutputPrice?: string | undefined;
+  readonly aiFreeWriteUps?: string | undefined;
+  readonly aiWriteUpsPerMonth?: string | undefined;
+  readonly aiReplansPerMonth?: string | undefined;
+}
+
+/** The allowance, on an instance that meters hosted AI. */
+export interface AllowanceSettings {
+  /** The whole month's ceiling, hosting plus model, in micro-dollars. */
+  readonly ceiling: number;
+  /** The month's hosting bill, in micro-dollars. */
+  readonly hostingBill: number;
+  /** Micro-dollars a million tokens, or `undefined` when the operator has not set them. */
+  readonly price: { readonly input: number; readonly output: number } | undefined;
+  readonly freeWriteUps: number;
+  readonly writeUpsPerMonth: number;
+  readonly replansPerMonth: number;
+}
+
+/** The most a dollar amount here may be: a guard against a typo, not a policy. */
+export const MAXIMUM_DOLLARS = 1_000_000;
+
+/** The most any quota may be. */
+export const MAXIMUM_QUOTA = 100_000;
+
+const DOLLARS = /^(?:0|[1-9][0-9]{0,6})(?:\.[0-9]{1,6})?$/;
+const COUNT = /^(?:0|[1-9][0-9]{0,5})$/;
+
+/** `"5.35"` as micro-dollars, or `undefined` for anything that is not a plain amount. */
+export function microDollars(text: string): number | undefined {
+  if (!DOLLARS.test(text)) return undefined;
+  const [whole = '0', fraction = ''] = text.split('.');
+  const value = Number(whole) * 1_000_000 + Number(fraction.padEnd(6, '0'));
+  return value <= MAXIMUM_DOLLARS * 1_000_000 ? value : undefined;
+}
+
+const set = (value: string | undefined): string | undefined => {
+  const trimmed = value?.trim();
+  return trimmed === undefined || trimmed === '' ? undefined : trimmed;
+};
+
+/**
+ * The allowance, or `undefined` when the instance meters nothing. A problem
+ * is pushed onto `problems` (the instance refuses to start) and names the
+ * variable and its rule, never the value.
+ */
+export function readAllowanceSettings(
+  raw: RawAllowanceSettings,
+  problems: string[],
+): AllowanceSettings | undefined {
+  const before = problems.length;
+  const amount = (name: string, value: string | undefined): number | undefined => {
+    const text = set(value);
+    if (text === undefined) return undefined;
+    const micros = microDollars(text);
+    if (micros === undefined) {
+      problems.push(
+        `${name} must be an amount in dollars, such as 20 or 5.35, with at most six decimals and at most ${String(MAXIMUM_DOLLARS)}.`,
+      );
+    }
+    return micros;
+  };
+  const count = (name: string, value: string | undefined): number | undefined => {
+    const text = set(value);
+    if (text === undefined) return undefined;
+    if (!COUNT.test(text) || Number(text) > MAXIMUM_QUOTA) {
+      problems.push(`${name} must be a whole number from 0 to ${String(MAXIMUM_QUOTA)}.`);
+      return undefined;
+    }
+    return Number(text);
+  };
+
+  const ceiling = amount('OYL_INSTANCE_AI_SPEND_CEILING', raw.aiSpendCeiling);
+  const hostingBill = amount('OYL_INSTANCE_HOSTING_BILL', raw.hostingBill);
+  const input = amount('OYL_INSTANCE_AI_INPUT_PRICE', raw.aiInputPrice);
+  const output = amount('OYL_INSTANCE_AI_OUTPUT_PRICE', raw.aiOutputPrice);
+  const free = count('OYL_INSTANCE_AI_FREE_WRITE_UPS', raw.aiFreeWriteUps);
+  const writeUps = count('OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH', raw.aiWriteUpsPerMonth);
+  const replans = count('OYL_INSTANCE_AI_REPLANS_PER_MONTH', raw.aiReplansPerMonth);
+
+  if ((input === undefined) !== (output === undefined) && problems.length === before) {
+    problems.push(
+      'OYL_INSTANCE_AI_INPUT_PRICE and OYL_INSTANCE_AI_OUTPUT_PRICE are set together or not at all.',
+    );
+  }
+  if (set(raw.aiSpendCeiling) === undefined) {
+    const stray = [
+      ['OYL_INSTANCE_HOSTING_BILL', raw.hostingBill],
+      ['OYL_INSTANCE_AI_INPUT_PRICE', raw.aiInputPrice],
+      ['OYL_INSTANCE_AI_OUTPUT_PRICE', raw.aiOutputPrice],
+      ['OYL_INSTANCE_AI_FREE_WRITE_UPS', raw.aiFreeWriteUps],
+      ['OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH', raw.aiWriteUpsPerMonth],
+      ['OYL_INSTANCE_AI_REPLANS_PER_MONTH', raw.aiReplansPerMonth],
+    ].filter(([, value]) => set(value) !== undefined);
+    if (stray.length > 0) {
+      problems.push(
+        `${stray.map(([name]) => name).join(', ')} ${stray.length === 1 ? 'is' : 'are'} read only with OYL_INSTANCE_AI_SPEND_CEILING: set the ceiling too, or empty ${stray.length === 1 ? 'it' : 'them'}.`,
+      );
+    }
+    return undefined;
+  }
+  // A price of 0 prices every worst case at nothing, and the ceiling would
+  // admit everything (the Fable review of #3976): refused, as a slip in `.env`.
+  for (const [name, price] of [
+    ['OYL_INSTANCE_AI_INPUT_PRICE', input],
+    ['OYL_INSTANCE_AI_OUTPUT_PRICE', output],
+  ] as const) {
+    if (price === 0) {
+      problems.push(
+        `${name} must be more than 0 while OYL_INSTANCE_AI_SPEND_CEILING is set: a price of 0 would let the ceiling admit everything. Leave it empty until the price is known.`,
+      );
+    }
+  }
+  if (problems.length > before || ceiling === undefined) return undefined;
+  return {
+    ceiling,
+    hostingBill: hostingBill ?? 0,
+    price: input === undefined || output === undefined ? undefined : { input, output },
+    freeWriteUps: free ?? 0,
+    writeUpsPerMonth: writeUps ?? 0,
+    replansPerMonth: replans ?? 0,
+  };
+}

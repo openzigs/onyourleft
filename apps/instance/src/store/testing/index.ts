@@ -495,6 +495,19 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       modelAddress: `http://ollama-of-${athlete}:11434/v1`,
       recordedAt: 1_790_000_565,
     });
+    // Migration 0060's (#3513): a free write-up and a month's write-up each, both still reserved.
+    for (const counter of ['free-write-ups', 'write-ups'] as const) {
+      await store.reserveHostedAi({
+        jobId: `hosted-ai-${counter}-of-${athlete}`,
+        athleteId: athlete,
+        month: '2026-12',
+        counter,
+        limit: 30,
+        amount: 100,
+        budget: 1_000_000,
+        at: 1_790_000_566_000,
+      });
+    }
     // Migration 0044's (#2641): an admin session each, opened with a code.
     await store.mintAdminCode({
       codeSha256: hexOf(`admin-code-${athlete}`),

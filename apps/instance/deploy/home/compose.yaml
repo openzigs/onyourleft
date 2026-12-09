@@ -192,6 +192,15 @@ services:
       OYL_INSTANCE_SMTP_USER: ${OYL_INSTANCE_SMTP_USER:-}
       OYL_INSTANCE_SMTP_FROM: ${OYL_INSTANCE_SMTP_FROM:-}
       OYL_INSTANCE_MAIL_DAILY_BUDGET: ${OYL_INSTANCE_MAIL_DAILY_BUDGET:-}
+      # The hosted AI allowance (#3513): all empty meters nothing, which is
+      # what a home instance wants. The project's hosted instance sets them.
+      OYL_INSTANCE_AI_SPEND_CEILING: ${OYL_INSTANCE_AI_SPEND_CEILING:-}
+      OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
+      OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
+      OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
+      OYL_INSTANCE_AI_FREE_WRITE_UPS: ${OYL_INSTANCE_AI_FREE_WRITE_UPS:-}
+      OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH: ${OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH:-}
+      OYL_INSTANCE_AI_REPLANS_PER_MONTH: ${OYL_INSTANCE_AI_REPLANS_PER_MONTH:-}
     volumes:
       - data:/data
       # #2146: this box's secrets for the instance, on no other service — the
