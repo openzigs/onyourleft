@@ -14,6 +14,7 @@ import type {
   LinkCodeOutcome,
 } from '../instance/instance-port';
 import { CardScanner } from './CardScanner';
+import { HYBRID_TEXT } from '../instance/hybrid-sealing';
 
 /**
  * **The instance's key, on the Instance screen** — #1190, ADR 0047 D-5, D-6.
@@ -224,11 +225,22 @@ export function InstanceKeys({
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const [linkCode, setLinkCode] = useState<LinkCodeOutcome | undefined>(undefined);
   const [busy, setBusy] = useState(false);
+  /** #3913 (ADR 0109 D-5): the instance has not answered the probe; the rider may try now. */
+  const [probeWaiting, setProbeWaiting] = useState<string | undefined>(undefined);
   const headingId = useId();
 
   const read = useCallback(async (): Promise<void> => {
     setKeys(await port.keys());
+    setProbeWaiting(port.probeWaiting?.());
   }, [port]);
+
+  async function probeNow(): Promise<void> {
+    if (port.probeNow === undefined) return;
+    setBusy(true);
+    await port.probeNow();
+    setBusy(false);
+    setProbeWaiting(port.probeWaiting?.());
+  }
 
   useEffect(() => {
     void read();
@@ -290,6 +302,22 @@ export function InstanceKeys({
             Add another device
           </Button>
           {linkCode === undefined ? null : <LinkCode outcome={linkCode} />}
+          {probeWaiting === undefined ? null : (
+            <>
+              <StatusMessage tone="warning" label="Waiting for the instance" live>
+                {probeWaiting}
+              </StatusMessage>
+              <Button
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  void probeNow();
+                }}
+              >
+                {HYBRID_TEXT['try-now']}
+              </Button>
+            </>
+          )}
         </>
       ) : (
         <>

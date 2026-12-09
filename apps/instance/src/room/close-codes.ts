@@ -14,7 +14,7 @@
  * | Code | Reason | When |
  * |--:|---|---|
  * | 1001 | `server-stopping` | the instance is shutting down (SIGTERM): the race is not resumed, reconnect later |
- * | 1008 | `hello-expected` | anything but a well-formed hello arrived before one — **a hello with no ticket is this** |
+ * | 1008 | `hello-expected` | anything but a well-formed hello arrived before one — **a hello with no ticket is this** — or the socket was not seated by its deadline (#3749) |
  * | 1011 | `room-lost` | the room worker holding this room died; the room is gone |
  * | 4001 | `protocol-mismatch` | the client speaks another wire protocol version |
  * | 4002 | `physics-mismatch` | the client simulates with another physics version |
@@ -22,6 +22,7 @@
  * | 4004 | `room-full` | the room holds its capacity |
  * | 4005 | `room-closed` | the room has finished or closed, or the race is running and this rider was not in it |
  * | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
+ * | 4007 | `instance-full` | the instance holds as many riders seated, rooms running or room sockets as its operator set (#3749); never a rider rejoining a seat they hold |
  * | 4008 | `too-slow` | the client stopped reading: its unsent bytes passed the limit (backpressure, #780) |
  *
  * 4000–4999 is the range RFC 6455 §7.4.2 leaves to applications. A refusal
@@ -44,6 +45,7 @@ export const REFUSAL_CLOSE: Readonly<Record<RefuseReason, CloseFrame>> = {
   'ticket-refused': { code: 4003, reason: 'ticket-refused' },
   'room-full': { code: 4004, reason: 'room-full' },
   'room-closed': { code: 4005, reason: 'room-closed' },
+  'instance-full': { code: 4007, reason: 'instance-full' },
 };
 
 export const HELLO_EXPECTED: CloseFrame = { code: 1008, reason: 'hello-expected' };
@@ -53,8 +55,9 @@ export const ROOM_LOST: CloseFrame = { code: 1011, reason: 'room-lost' };
 export const TOO_SLOW: CloseFrame = { code: 4008, reason: 'too-slow' };
 
 /**
- * The close frame for each connection the batch closes. A close after a
- * `refuse` to the same connection is that refusal's; a close in a batch that
+ * The close frame for each connection the batch closes. A close that names
+ * its refusal, or comes after a `refuse` to the same connection, is that
+ * refusal's; a close in a batch that
  * welcomed another connection is the same athlete being `replaced`; any other
  * is a socket that sent something other than a hello first.
  */
@@ -70,7 +73,7 @@ export function closeFrames(out: readonly Outbound[]): Map<ConnectionId, CloseFr
   }
   for (const o of out) {
     if (o.kind !== 'close') continue;
-    const reason = refused.get(o.connection);
+    const reason = o.refusal ?? refused.get(o.connection);
     if (reason !== undefined) frames.set(o.connection, REFUSAL_CLOSE[reason]);
     else if ([...welcomed].some((c) => c !== o.connection)) frames.set(o.connection, REPLACED);
     else frames.set(o.connection, HELLO_EXPECTED);

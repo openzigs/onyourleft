@@ -57,11 +57,26 @@ import {
   type Sha256,
   type SignatureVerifier,
   type SigningKey,
+  type XWingEncapsulator,
 } from '@onyourleft/domain';
-import { webCryptoHpkePrimitives, webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
+import {
+  webCryptoHpkePrimitives,
+  webCryptoSha256,
+  webCryptoVerifier,
+  webXWingEncapsulator,
+} from '@onyourleft/store';
 
 import type { AccountChangeEntry } from './account-change-notices';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { addressRefusalText, instanceAddress } from './address';
+import { APP_VERSION } from './app-version';
+import {
+  HYBRID_STATE_STORAGE_KEY,
+  HYBRID_TEXT,
+  ProbeBackoffs,
+  readHybridState,
+  writeHybridState,
+} from './hybrid-sealing';
 import {
   createInstanceClock,
   instanceHttp,
@@ -69,6 +84,7 @@ import {
   sealedInstance,
   type InstanceClock,
   type InstanceHttp,
+  type HybridSealing,
   type InstanceSend,
   type SealedInstance,
 } from './instance-transport';
@@ -82,6 +98,7 @@ import {
   olderKeyText,
   readCodeWithCard,
   sealedBuildOffered,
+  sealedHybridKeyOf,
   sealedKeyOf,
   sealedRouteGate,
   WEB_BUILD_TEXT,
@@ -95,12 +112,19 @@ import {
   linkThisDevice,
   PIN_DIFFERS,
   readInstanceAccount,
+  recoverThisDevice,
   signInToInstance,
   writeInstanceAccount,
   type InstanceAccount,
   type InstanceTransport,
   type SignInDependencies,
 } from './sign-in';
+import {
+  EMPTY_CODE_TEXT,
+  NOT_A_LINK_TEXT,
+  RECOVERY_REFUSAL_TEXT,
+  typedCode,
+} from './recovery-review';
 
 /**
  * Where this device keeps its session token for the instance it is connected
@@ -249,9 +273,43 @@ export type LinkCodeOutcome =
     }
   | { readonly kind: 'unavailable'; readonly text: string };
 
+/** One of this athlete's recovery addresses, as `GET /v1/auth/devices` lists it (#3742). */
+export interface RecoveryAddress {
+  readonly address: string;
+  /** Unix seconds; `null` for one not confirmed. */
+  readonly confirmedAt: number | null;
+  /** When its first week ends, Unix seconds; `null` once it recovers. */
+  readonly heldUntil: number | null;
+  /** The device key that gave it, or `null`. */
+  readonly boundByKey: string | null;
+}
+
 export type DevicesOutcome =
-  | { readonly kind: 'listed'; readonly devices: readonly InstanceDevice[] }
+  | {
+      readonly kind: 'listed';
+      readonly devices: readonly InstanceDevice[];
+      /** The recovery addresses beside them (#3742): the same answer lists both. */
+      readonly addresses: readonly RecoveryAddress[];
+    }
   | { readonly kind: 'unavailable'; readonly text: string };
+
+/**
+ * What a recovery came to (#3742): signed in — with the new codes when the
+ * rider asked for the full reset — or refused. A refusal may carry new codes
+ * too: the instance replaced them and added the key, and only the sign-in
+ * after it failed, so the screen must still show them once.
+ */
+export type RecoverOutcome =
+  | { readonly kind: 'connected'; readonly recoveryCodes?: readonly string[] }
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      readonly recoveryCodes?: readonly string[];
+    };
+
+/** A recovery address given, confirmed or cleared (#3742) — or why not. */
+export type AddressOutcome =
+  { readonly kind: 'done' } | { readonly kind: 'refused'; readonly text: string };
 
 /**
  * This athlete's account-change log, as this device reads it (#1208, ADR 0047
@@ -285,6 +343,26 @@ export type RenameOutcome =
   | { readonly kind: 'renamed'; readonly displayName: string }
   | { readonly kind: 'refused'; readonly text: string };
 
+/**
+ * What a new rider gives an instance that takes usernames (#3509, ADR 0105
+ * D-7): sent only on a registration, and only sealed, like an invite. An
+ * instance that already knows this device's key ignores it.
+ */
+export interface SignUpDetails {
+  readonly username: string;
+  readonly recoveryEmail: string;
+  readonly confirmsAdult: boolean;
+  readonly consentsToHealthData: boolean;
+}
+
+/**
+ * Whether an instance takes usernames (#3509), as its `GET /instance` says:
+ * `required` is the hosted sign-up, which asks for every {@link SignUpDetails}
+ * field; `on` asks for a username alone, and may be left blank; `off`, or an
+ * instance from before, asks for none.
+ */
+export type SignUpAsks = 'off' | 'on' | 'required';
+
 /** What the Connect screen may ask of an instance. */
 export interface InstancePort {
   /** The connection this device holds, read back from the instance. */
@@ -304,7 +382,19 @@ export interface InstancePort {
    * for the card's own, and the code goes to `POST /v1/auth/session` only
    * SEALED to the key the card vouches for — never in plaintext.
    */
-  connect(address: string, displayName: string, card?: string): Promise<ConnectOutcome>;
+  connect(
+    address: string,
+    displayName: string,
+    card?: string,
+    signUp?: Partial<SignUpDetails>,
+  ): Promise<ConnectOutcome>;
+  /**
+   * What the instance a card names asks a new rider for (#3509): read from
+   * its `GET /instance`, which carries nothing personal, in plaintext. `off`
+   * for anything it cannot read, so a screen never asks for what an instance
+   * would refuse.
+   */
+  signUpAsks(card: string): Promise<SignUpAsks>;
   /**
    * Add THIS device to the athlete whose other device shows `offer` — a link
    * code and that device's card, one line (#773, #1190). The card is checked
@@ -333,8 +423,53 @@ export interface InstancePort {
   offerCard(card: string): Promise<CardOutcome>;
   /** The rider confirmed a card that differs from the pin: check it again, and replace the pin. */
   confirmCard(card: string): Promise<CardOutcome>;
+  /**
+   * Add THIS device to the athlete one of whose recovery codes the rider typed
+   * (#3742), with the instance's card — `POST /v1/auth/recover`, sealed-only,
+   * signed by this device's key — then sign in as that athlete. The card is
+   * checked against the instance's keys BEFORE anything is sent, and pinned.
+   * With `reset`, the instance replaces every recovery code and the outcome
+   * carries the new ones.
+   */
+  recover(card: string, recoveryCode: string, reset: boolean): Promise<RecoverOutcome>;
+  /**
+   * Give a recovery address (#3742, `POST /v1/auth/recovery-email`, sealed):
+   * the instance mails a code to it, and it recovers nothing until that code
+   * is typed into {@link confirmRecoveryAddress}.
+   */
+  addRecoveryAddress(address: string): Promise<AddressOutcome>;
+  /** Type the code mailed to a recovery address just given (#3742), sealed. */
+  confirmRecoveryAddress(code: string): Promise<AddressOutcome>;
+  /**
+   * Clear one of this athlete's recovery addresses (#3742), sealed. One past
+   * its first week needs `recoveryCode`, one of the rider's codes (checked by
+   * the instance, not spent); one in its first week is cleared without.
+   */
+  clearRecoveryAddress(address: string, recoveryCode: string): Promise<AddressOutcome>;
+  /**
+   * The recovery codes last shown and not yet typed back (#3753), held in
+   * this port's memory and nowhere else — never in device storage — so that
+   * leaving the Instance screen does not drop them. `undefined` when none.
+   */
+  unkeptRecoveryCodes(): readonly string[] | undefined;
+  /** Hold `codes` until one is typed back, or `undefined` once one has been (#3753). */
+  holdRecoveryCodes(codes: readonly string[] | undefined): void;
+  /** Whether the rider set aside the one-device nudge for this account on this device (#3742). */
+  recoveryNudgeDismissed(): boolean;
+  /** Set the one-device nudge aside for this account, on this device (#3742). */
+  dismissRecoveryNudge(): void;
   /** A link code for another device, shown with this device's card (#773, D-6). */
   linkCode(): Promise<LinkCodeOutcome>;
+  /**
+   * #3913 (ADR 0109 D-5): the instance has not answered this device's probe,
+   * so nothing else is sent to it — the sentence to show, or `undefined`.
+   */
+  probeWaiting?(): string | undefined;
+  /**
+   * #3913: the rider's tap — one probe at once, the back-off started again.
+   * `too-soon` when the last tap was under ten seconds ago: nothing was sent.
+   */
+  probeNow?(): Promise<'sent' | 'too-soon' | 'unavailable'>;
   /** This athlete's devices on the instance (#773). */
   devices(): Promise<DevicesOutcome>;
   /**
@@ -403,6 +538,8 @@ export interface SealingDependencies {
   readonly primitives?: HpkePrimitives<unknown>;
   /** The offset to each instance's clock (#1191, D-9): one per port unless a test hands its own. */
   readonly clock?: InstanceClock;
+  /** X-Wing's `Encaps` (#3913): `@onyourleft/store`'s `webXWingEncapsulator` unless a test says otherwise. */
+  readonly xwing?: XWingEncapsulator;
 }
 
 export interface InstancePortDependencies extends SealingDependencies {
@@ -496,6 +633,24 @@ export const INVITE_REFUSAL_TEXT = {
     'This server lets in only riders it invites, so ask whoever runs it for an invite, then scan it or paste its whole line on the Connect screen.',
 } as const;
 
+/**
+ * #3509: what the sign-up of an instance that takes usernames refuses, field
+ * by field. ⚠️ DRAFT wording for the owner to approve.
+ */
+export const SIGN_UP_REFUSAL_TEXT = {
+  username_taken: 'Somebody on this server already has that username. Choose another.',
+  username:
+    'A username is 3 to 30 lower-case letters, digits, - and _, starting with a letter or a digit, and not a word the server keeps for itself.',
+  recoveryEmail: 'This server needs an email address to sign you in on a new device.',
+  confirmsAdult: 'This server is for riders aged 18 or over.',
+  consentsToHealthData:
+    'This server keeps your rides, which are health data, only with your consent. Without it, you cannot sign up here.',
+  /** #3515: the instance does not know the consent wording this app showed. */
+  healthDataConsentVersion:
+    'This server does not accept the consent wording this app shows. Update the app, then try again.',
+  rate_limited: 'Too many tries from this device. Wait an hour, then try again.',
+} as const;
+
 /** The instance's refusal of a spent, unknown or expired invite, in its own sentence (#2826). */
 function inviteRefusal(error: unknown): string | undefined {
   if (!(error instanceof InstanceSignInError)) return undefined;
@@ -549,6 +704,63 @@ export const RENAME_REFUSAL_TEXT = {
   'no-answer': 'The instance did not answer, so your name there is not changed. Try again.',
 } as const;
 
+/**
+ * What the rider is told when a recovery code did not add this device (#3742).
+ * ⚠️ Draft wording for the owner to approve.
+ */
+export const RECOVER_REFUSAL_TEXT = {
+  empty: 'Type one of your recovery codes.',
+  link: 'That is a link, not a recovery code. Type one of the codes you were shown when you joined.',
+  code_unknown:
+    'That is not one of your recovery codes on this server. Check it, and type it again.',
+  code_used: 'That recovery code has been used already. Each one works once, so type another.',
+  code_expired: 'That code has expired. Type one of your recovery codes.',
+  key_in_use:
+    'This device is already on an account on this server, so a recovery code cannot add it. ' +
+    'Connect with the server’s card instead. If you asked for new recovery codes and were ' +
+    'never shown them, first try again with the same code and “Also replace all my recovery ' +
+    'codes” ticked, within ten minutes.',
+  /**
+   * #3753: the full reset was asked, and no answer came. The instance may have
+   * replaced the codes already; asking again the same way shows new ones.
+   */
+  'no-answer-reset':
+    'The server did not answer. It may have replaced your recovery codes already, so try ' +
+    'again now with the same code and “Also replace all my recovery codes” still ticked: ' +
+    'within ten minutes, it shows you new ones.',
+  /** The key was added, and only the sign-in after it did not work. */
+  'not-signed-in':
+    'This device was added to your account, but signing in afterwards did not work. Connect ' +
+    'with the server’s card to sign in.',
+} as const;
+
+/**
+ * What the rider is told when a recovery address was not given, confirmed or
+ * cleared (#3742). ⚠️ Draft wording for the owner to approve.
+ */
+export const RECOVERY_ADDRESS_REFUSAL_TEXT = {
+  ...RECOVERY_REFUSAL_TEXT,
+  not_found:
+    'This server does not send mail, so it cannot keep a recovery address. Keep your recovery ' +
+    'codes safe, or add another of your devices.',
+  validation_failed: 'That is not an email address this server takes. Check it, and try again.',
+  rate_limited:
+    'Addresses have been given from this account too often in the last hour, so nothing was ' +
+    'sent. Try again later.',
+  internal: 'The server could not send the mail, so nothing was kept. Try again later.',
+  step_up_required:
+    'That address is past its first week, so clearing it needs one of your recovery codes.',
+  code_unknown: 'That is not the code that was mailed. Check it, and type it again.',
+  code_used: 'That code has been used already.',
+  code_expired: 'That code has expired. Give the address again for a new one.',
+  address_in_use: 'Another account on this server already has that address.',
+  empty: EMPTY_CODE_TEXT,
+  link: NOT_A_LINK_TEXT,
+  'signed-out':
+    'The instance no longer accepts this device’s sign-in. Disconnect and connect again.',
+  'no-answer': 'The server did not answer, so nothing changed. Try again.',
+} as const;
+
 /** The longest recovery address this app will show: RFC 5321's 254. */
 const MAXIMUM_SHOWN_ADDRESS = 254;
 
@@ -576,6 +788,26 @@ function httpsUrl(value: unknown): string | null {
   }
 }
 
+/**
+ * The sign-up fields to send (#3509): each one given, trimmed, and nothing
+ * for a blank one, so an instance that does not ask for a field is not sent it.
+ */
+function signUpFields(
+  signUp: Partial<SignUpDetails>,
+): Partial<SignUpDetails> & { readonly healthDataConsentVersion?: string } {
+  const username = signUp.username?.trim() ?? '';
+  const recoveryEmail = signUp.recoveryEmail?.trim() ?? '';
+  return {
+    ...(username === '' ? {} : { username }),
+    ...(recoveryEmail === '' ? {} : { recoveryEmail }),
+    ...(signUp.confirmsAdult === true ? { confirmsAdult: true } : {}),
+    // #3515: the consent names the wording this app showed, which the instance stores beside it.
+    ...(signUp.consentsToHealthData === true
+      ? { consentsToHealthData: true, healthDataConsentVersion: HEALTH_DATA_CONSENT_VERSION }
+      : {}),
+  };
+}
+
 function refusalFor(error: unknown, sealedRequired?: string): string {
   if (error instanceof InstanceUnreachableError) return CONNECT_REFUSAL_TEXT['no-answer'];
   if (error instanceof InstanceSignInError) {
@@ -593,9 +825,21 @@ function refusalFor(error: unknown, sealedRequired?: string): string {
         return CONNECT_REFUSAL_TEXT[error.code];
       case 'validation_failed':
         // #2826: an invite-only instance names the invite, not the name.
-        return error.field === 'inviteCode'
-          ? INVITE_REFUSAL_TEXT.required
-          : CONNECT_REFUSAL_TEXT['bad-name'];
+        if (error.field === 'inviteCode') return INVITE_REFUSAL_TEXT.required;
+        // #3509: the sign-up's own fields, each in its own sentence.
+        if (
+          error.field === 'username' ||
+          error.field === 'recoveryEmail' ||
+          error.field === 'confirmsAdult' ||
+          error.field === 'consentsToHealthData' ||
+          error.field === 'healthDataConsentVersion'
+        ) {
+          return SIGN_UP_REFUSAL_TEXT[error.field];
+        }
+        return CONNECT_REFUSAL_TEXT['bad-name'];
+      case 'username_taken':
+      case 'rate_limited':
+        return SIGN_UP_REFUSAL_TEXT[error.code];
       case PIN_DIFFERS:
         return CONNECT_REFUSAL_TEXT.pin_differs;
       default:
@@ -624,6 +868,29 @@ function deviceFrom(value: unknown): InstanceDevice | undefined {
     return undefined;
   }
   return { publicKey: row.publicKey, addedAt, lastUsedAt, revokedAt, thisDevice: row.thisDevice };
+}
+
+/** One recovery address as the instance listed it, or `undefined` for one this app will not show. */
+function recoveryAddressFrom(value: unknown): RecoveryAddress | undefined {
+  if (typeof value !== 'object' || value === null) return undefined;
+  const row = value as Record<string, unknown>;
+  const time = (field: unknown): number | null | undefined =>
+    field === null ? null : typeof field === 'number' && Number.isFinite(field) ? field : undefined;
+  const address = showable(row.address, MAXIMUM_SHOWN_ADDRESS);
+  const confirmedAt = time(row.confirmedAt);
+  const heldUntil = time(row.heldUntil);
+  if (
+    address === null ||
+    confirmedAt === undefined ||
+    heldUntil === undefined ||
+    !(
+      row.boundByKey === null ||
+      (typeof row.boundByKey === 'string' && DEVICE_KEY.test(row.boundByKey))
+    )
+  ) {
+    return undefined;
+  }
+  return { address, confirmedAt, heldUntil, boundByKey: row.boundByKey };
 }
 
 const ACCOUNT_CHANGE_KINDS: readonly AccountChangeEntry['kind'][] = [
@@ -696,11 +963,20 @@ export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undef
  * holds is the instance's, and `transfer/erase-device.ts`
  * §`ERASE_CANNOT_REACH` says so before the rider presses anything.
  */
+/**
+ * How many times {@link instanceEraser} has forgotten the sign-in in this tab
+ * (#3753). A port's unkept recovery codes are dropped once this moves past
+ * the count they were held at: an erase is told apart from a sign-in that
+ * never happened, which leaves storage with no account too.
+ */
+let instanceErasures = 0;
+
 export function instanceEraser(storage: Pick<InstanceStorage, 'removeItem'> | undefined): {
   forget(): void;
 } {
   return {
     forget: () => {
+      instanceErasures += 1;
       storage?.removeItem(INSTANCE_SESSION_STORAGE_KEY);
       storage?.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
       // #1106: what the rider agreed to send THIS instance names its address, so it goes too.
@@ -730,7 +1006,13 @@ export const INSTANCE_AGREEMENT_STORAGE_KEYS = [
   // efforts on, by their identifiers (`leaderboard-port.ts` §`HELD_STORAGE_KEY`),
   // so the rider can still take them off once the device would no longer send them.
   'oyl.instance-leaderboards.v1',
+  // #3742: the one-device nudge, set aside for one account on one instance
+  // ({@link RECOVERY_NUDGE_STORAGE_KEY}), so the next account meets it again.
+  'oyl.instance-recovery-nudge.v1',
 ] as const;
+
+/** Where the one-device nudge's dismissal is kept (#3742): `{ origin, athleteId }`. */
+export const RECOVERY_NUDGE_STORAGE_KEY = INSTANCE_AGREEMENT_STORAGE_KEYS[5];
 
 /** Where the terms this device last marked read are kept (#909): `{ origin, version }`. */
 export const TERMS_READ_STORAGE_KEY = INSTANCE_AGREEMENT_STORAGE_KEYS[3];
@@ -787,6 +1069,8 @@ function sealedTransport(sealed: SealedInstance): InstanceTransport {
 interface Judged {
   readonly outcome: KeysOutcome;
   readonly instanceKey?: SealedInstanceKey;
+  /** The X-Wing key of a trusted `oyl-instance-key-v2` statement (#3913, ADR 0109 D-5). */
+  readonly hybridKey?: SealedInstanceKey;
   /**
    * With {@link instanceKey}: when this device stops trusting it, Unix
    * milliseconds — the statement's `notAfter` or 48 hours after the device
@@ -844,6 +1128,11 @@ async function judgeAccount(
       unreachable: true,
     };
   }
+  // A hybrid statement the pinned key signed is one of the three things that
+  // set the mark (#3913, ADR 0109 D-5 source 2), whatever else the verdict says.
+  if (verdict.kind !== 'mismatch' && verdict.kind !== 'new-card' && verdict.hybridSeen) {
+    writeHybridState(storage, account.origin, { hybridRequired: true });
+  }
   // The verdict was judged against `pinned`: if the rider replaced the pin, or
   // another read found an endorsement, while the request was in flight, it says
   // nothing about what is held now, so nothing is written and nothing sealed
@@ -883,6 +1172,7 @@ async function judgeAccount(
       return {
         outcome: { kind: 'trusted', pinned, serial: verdict.statement.serial },
         instanceKey: sealedKeyOf(verdict.statement),
+        ...(verdict.hybrid === undefined ? {} : { hybridKey: sealedHybridKeyOf(verdict.hybrid) }),
         trustedUntil:
           seen === undefined
             ? 0
@@ -980,6 +1270,17 @@ export type HeldSealedSession =
 interface SealingKit {
   readonly clock: InstanceClock;
   readonly crypto: PinCrypto;
+  /**
+   * The probe's back-offs (#3913, ADR 0109 D-5): one per origin (#3935), kept
+   * for the port's life, so every call to an instance shares its own.
+   */
+  readonly backoffs: ProbeBackoffs;
+  /**
+   * What is learnt of an instance this device holds no pin for yet — a claim,
+   * a sign-in, a link before it is kept (#3913): in memory, for the port's
+   * life, so nothing names an instance on the device before the rider keeps it.
+   */
+  readonly unpinned: Map<string, string>;
   /** The keys' judgement this port keeps for its sign-in (#2776, {@link trustedKeyFor}). */
   readonly held: { judgement?: HeldJudgement | undefined };
 }
@@ -992,7 +1293,87 @@ function sealingKit(dependencies: SealingDependencies): SealingKit {
       verifier: dependencies.verifier ?? webCryptoVerifier,
       now: dependencies.now ?? (() => Date.now()),
     },
+    backoffs: new ProbeBackoffs(),
+    unpinned: new Map(),
     held: {},
+  };
+}
+
+/**
+ * Where `origin`'s post-quantum state is kept (#3913, ADR 0109 D-5): with the
+ * pin in `storage` once this device holds one for that origin; before it, in
+ * the port's memory — read through to `storage`, so a mark a card's flag set
+ * there is seen.
+ */
+function hybridStorageFor(
+  dependencies: SealingDependencies,
+  kit: SealingKit,
+  origin: string,
+): HybridSealing['storage'] {
+  const pinned = () => readInstanceAccount(dependencies.storage)?.origin === origin;
+  return {
+    getItem: (key) => {
+      if (!pinned()) return kit.unpinned.get(key) ?? dependencies.storage.getItem(key);
+      // Once the pin is kept, what was learnt before it is kept with it.
+      const learnt = kit.unpinned.get(key);
+      if (learnt !== undefined && dependencies.storage.getItem(key) === null) {
+        dependencies.storage.setItem(key, learnt);
+      }
+      kit.unpinned.delete(key);
+      return dependencies.storage.getItem(key);
+    },
+    setItem: (key, value) => {
+      if (pinned()) dependencies.storage.setItem(key, value);
+      else kit.unpinned.set(key, value);
+    },
+  };
+}
+
+/**
+ * Move what {@link hybridStorageFor} learnt in memory into `storage` once
+ * the pin it was for is kept (#3913): a sign-in, a link or a recovery that
+ * succeeded. Anything already in `storage` stays: the mark is never undone.
+ */
+function keepLearnt(kit: SealingKit, storage: InstanceStorage): void {
+  for (const [key, learnt] of kit.unpinned) {
+    if (storage.getItem(key) === null) storage.setItem(key, learnt);
+  }
+  kit.unpinned.clear();
+}
+
+/**
+ * ADR 0109 D-5's half of a sealed call (#3913): X-Wing, the app's version,
+ * the per-origin state, the hybrid key trusted now, and how to read the keys
+ * again — under the pin, through `judgeAccount`, which keeps the mark.
+ */
+function hybridSealingFor(
+  dependencies: SealingDependencies,
+  kit: SealingKit,
+  origin: string,
+  hybridKey: SealedInstanceKey | undefined,
+): HybridSealing {
+  return {
+    xwing: dependencies.xwing ?? webXWingEncapsulator,
+    ...(APP_VERSION === undefined ? {} : { appVersion: APP_VERSION }),
+    storage: hybridStorageFor(dependencies, kit, origin),
+    ...(hybridKey === undefined ? {} : { hybridKey }),
+    backoff: kit.backoffs.for(origin),
+    refresh: async () => {
+      const account = readInstanceAccount(dependencies.storage);
+      if (account?.origin !== origin) return {};
+      const judged = await judgeAccount(dependencies.storage, account, dependencies, kit.crypto);
+      // #3935: what this read trusts replaces the port's kept judgement of
+      // the same pin, so the next sealed session seals to it and does not read
+      // the keys again. A judgement that trusts nothing replaces nothing.
+      const kept = kit.held.judgement;
+      if (judged.instanceKey !== undefined && kept?.origin === origin && kept.pin === account.pin) {
+        kit.held.judgement = { ...kept, judged: Promise.resolve(judged) };
+      }
+      return {
+        ...(judged.instanceKey === undefined ? {} : { classical: judged.instanceKey }),
+        ...(judged.hybridKey === undefined ? {} : { hybrid: judged.hybridKey }),
+      };
+    },
   };
 }
 
@@ -1032,6 +1413,7 @@ async function sealedSessionOf(
         sha256: kit.crypto.sha256,
         clock: kit.clock,
         ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+        hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
         // #2776: the instance refused the kept key — read the keys again, as this sign-in.
         refreshKey: async (used) => {
           const now = readInstanceAccount(dependencies.storage);
@@ -1185,6 +1567,7 @@ export function sessionlessSealed(
         sha256: kit.crypto.sha256,
         clock: kit.clock,
         ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+        hybrid: hybridSealingFor(dependencies, kit, account.origin, judged.hybridKey),
       },
       dependencies.send,
     );
@@ -1246,7 +1629,12 @@ function servedKeysOf(origin: string, send: InstanceSend | undefined): ServedKey
  */
 function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
   const kept = new Map<string, string>();
-  for (const key of [INSTANCE_ACCOUNT_STORAGE_KEY, INSTANCE_SESSION_STORAGE_KEY]) {
+  for (const key of [
+    INSTANCE_ACCOUNT_STORAGE_KEY,
+    INSTANCE_SESSION_STORAGE_KEY,
+    // #3913: the sign-out is sealed under the same mark and probe answer.
+    HYBRID_STATE_STORAGE_KEY,
+  ]) {
     const value = storage.getItem(key);
     if (value !== null) kept.set(key, value);
   }
@@ -1262,13 +1650,25 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
   const { storage } = dependencies;
   const kit = sealingKit(dependencies);
   const { crypto } = kit;
+  /**
+   * #3753: the codes shown and not yet typed back. The port is built once
+   * for the app (`main.tsx`), so they outlive the Instance screen; they are
+   * in memory only, and never written to `storage`.
+   */
+  let unkeptCodes: readonly string[] | undefined;
+  /** {@link instanceErasures} when `unkeptCodes` were held. */
+  let unkeptSinceErasures = instanceErasures;
 
   /**
    * A sessionless sealed transport to `origin`, signed by this device's key
    * (#1192). The key is asked for at the first request, so after sign-in has
    * made sure the local athlete it belongs to exists.
    */
-  const sealedFor = (origin: string, instanceKey: SealedInstanceKey): InstanceTransport => ({
+  const sealedFor = (
+    origin: string,
+    instanceKey: SealedInstanceKey,
+    hybridKey?: SealedInstanceKey,
+  ): InstanceTransport => ({
     post: async (path, body) =>
       sealedTransport(
         sealedInstance(
@@ -1280,11 +1680,25 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
             sha256: crypto.sha256,
             clock: kit.clock,
             ...(dependencies.now === undefined ? {} : { now: dependencies.now }),
+            hybrid: hybridSealingFor(dependencies, kit, origin, hybridKey),
           },
           dependencies.send,
         ),
       ).post(path, body),
   });
+
+  /**
+   * {@link checkCard}, and a verified card's mark kept as it is read (#3913,
+   * ADR 0109 D-5 source 1): a device that pins from a flagged card holds the
+   * mark before it sends anything — registration, link, recovery included.
+   */
+  const checkedCard = async (...args: Parameters<typeof checkCard>) => {
+    const checked = await checkCard(...args);
+    if (checked.kind === 'verified' && checked.hybridRequired) {
+      writeHybridState(storage, args[1], { hybridRequired: true });
+    }
+    return checked;
+  };
 
   /** The terms an instance names, and whether this device has marked them read (#909). */
   const termsOf = (
@@ -1322,6 +1736,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
     displayName: string,
     card: string | undefined,
     afterClaim: boolean,
+    signUp: Partial<SignUpDetails> = {},
   ): Promise<ConnectOutcome> {
     // #2826: a rider invite is the card with an invite code beside it. The
     // card is checked as any card is; the code is sent only sealed, below.
@@ -1361,19 +1776,25 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       let pin: SignInDependencies['pin'];
       let sealed: InstanceTransport | undefined;
       if (cardText !== '') {
-        const checked = await checkCard(cardText, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(cardText, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         pin = { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust };
         if (checked.instanceKey === undefined) {
           sealedRequired = checked.sealingText ?? sealedRequired;
         } else if (sealedBuildOffered(dependencies.loadedFrom)) {
-          sealed = sealedFor(decision.origin, checked.instanceKey);
+          sealed = sealedFor(decision.origin, checked.instanceKey, checked.hybridKey);
         }
       }
       // #2826: an instance with a card registers only sealed (ADR 0047 D-7),
       // so an invite that cannot be sealed is not sent at all: in plaintext it
       // would cross the edge, and be refused `sealed_required` anyway.
       if (invite !== undefined && sealed === undefined) {
+        return { kind: 'refused', text: sealedRequired };
+      }
+      // #3509: a sign-up's username and address go only sealed too, for the
+      // same reason: in plaintext the edge would read them.
+      const signingUp = signUpFields(signUp);
+      if (Object.keys(signingUp).length > 0 && sealed === undefined) {
         return { kind: 'refused', text: sealedRequired };
       }
       const signedIn = await signInToInstance(
@@ -1385,8 +1806,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         {
           ...(name === undefined ? {} : { displayName: name }),
           ...(invite === undefined ? {} : { inviteCode: invite.code }),
+          ...signingUp,
         },
       );
+      // #3913: what was learnt before the pin was kept is kept with it now.
+      keepLearnt(kit, storage);
       storage.setItem(
         INSTANCE_SESSION_STORAGE_KEY,
         JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
@@ -1407,6 +1831,36 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
       const refusedInvite = invite === undefined ? undefined : inviteRefusal(error);
       return { kind: 'refused', text: refusedInvite ?? refusalFor(error, sealedRequired) };
+    }
+  }
+
+  /**
+   * One sealed call on the rider's recovery addresses (#3742): a 204 is done,
+   * and anything else is the instance's refusal in the rider's words —
+   * `codes` first, for a code whose refusal means something else here.
+   */
+  async function addressCall(
+    path: string,
+    body: Readonly<Record<string, unknown>>,
+    codes: Readonly<Record<string, string>> = {},
+  ): Promise<AddressOutcome> {
+    const said = RECOVERY_ADDRESS_REFUSAL_TEXT;
+    try {
+      const session = await sealedSessionOf(dependencies, kit);
+      if (session.kind === 'closed') return { kind: 'refused', text: session.text };
+      const answer = await session.sealed.call('POST', path, { token: session.token, body });
+      if (answer.status === 204) return { kind: 'done' };
+      const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
+      // Own keys only: an answer naming `constructor` reads no prototype's.
+      const own = (table: Readonly<Record<string, string>>): string | undefined =>
+        typeof code === 'string' && Object.hasOwn(table, code) ? table[code] : undefined;
+      // ⚠️ The code before the status: a wrong code is a 401 too (`code_unknown`),
+      // and it is not a sign-in that ended.
+      const text =
+        own(codes) ?? own(said) ?? (answer.status === 401 ? said['signed-out'] : said['no-answer']);
+      return { kind: 'refused', text };
+    } catch {
+      return { kind: 'refused', text: said['no-answer'] };
     }
   }
 
@@ -1471,7 +1925,26 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
     },
 
-    connect: (address, displayName, card) => connectTo(address, displayName, card, false),
+    connect: (address, displayName, card, signUp) =>
+      connectTo(address, displayName, card, false, signUp),
+
+    signUpAsks: async (card) => {
+      const read = readCodeWithCard(card);
+      const parsed = parseInstanceCard(read?.card ?? card.trim());
+      if (!parsed.ok) return 'off';
+      const decision = instanceAddress(parsed.card.origin);
+      if (decision.kind === 'refused') return 'off';
+      try {
+        const answer = await instanceHttp(decision.origin, dependencies.send).call(
+          'GET',
+          '/instance',
+        );
+        const said = (answer.body as { usernames?: unknown } | null)?.usernames;
+        return answer.status === 200 && (said === 'on' || said === 'required') ? said : 'off';
+      } catch {
+        return 'off';
+      }
+    },
 
     link: async (offer) => {
       const read = readCodeWithCard(offer);
@@ -1491,7 +1964,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
       try {
         const http = instanceHttp(decision.origin, dependencies.send);
-        const checked = await checkCard(read.card, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(read.card, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         if (checked.instanceKey === undefined) {
           return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
@@ -1500,10 +1973,12 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           {
             ...signIn(decision.origin, http),
             pin: { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust },
-            sealed: sealedFor(decision.origin, checked.instanceKey),
+            sealed: sealedFor(decision.origin, checked.instanceKey, checked.hybridKey),
           },
           read.code,
         );
+        // #3913: what was learnt before the pin was kept is kept with it now.
+        keepLearnt(kit, storage);
         storage.setItem(
           INSTANCE_SESSION_STORAGE_KEY,
           JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
@@ -1512,6 +1987,145 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       } catch (error) {
         return { kind: 'refused', text: refusalFor(error) };
       }
+    },
+
+    recover: async (card, recoveryCode, reset) => {
+      const typed = typedCode(recoveryCode);
+      if (!typed.ok) return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[typed.problem] };
+      const cardText = card.trim();
+      const parsed = parseInstanceCard(cardText);
+      if (!parsed.ok) return { kind: 'refused', text: cardRefusalText(parsed.problem) };
+      const decision = instanceAddress(parsed.card.origin);
+      if (decision.kind === 'refused') {
+        return { kind: 'refused', text: addressRefusalText(decision.why) };
+      }
+      if (decision.origin !== parsed.card.origin) {
+        return { kind: 'refused', text: cardRefusalText('not-a-card') };
+      }
+      // Recovering is sealed-only (#1194): a copy of the app that may not seal sends nothing.
+      if (!sealedBuildOffered(dependencies.loadedFrom)) {
+        return { kind: 'refused', text: WEB_BUILD_TEXT };
+      }
+      try {
+        const http = instanceHttp(decision.origin, dependencies.send);
+        // The card first (D-6): a card the served keys do not verify under sends nothing more.
+        const checked = await checkedCard(cardText, decision.origin, servedKeysAt(http), crypto);
+        if (checked.kind === 'refused') return checked;
+        if (checked.instanceKey === undefined) {
+          return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
+        }
+        const recovered = await recoverThisDevice(
+          {
+            ...signIn(decision.origin, http),
+            pin: { fingerprint: checked.fingerprint, keyTrust: checked.keyTrust },
+            sealed: sealedFor(decision.origin, checked.instanceKey, checked.hybridKey),
+          },
+          typed.code,
+          { reset },
+        );
+        // #3913: what was learnt before the pin was kept is kept with it now.
+        keepLearnt(kit, storage);
+        if (recovered.kind === 'key-added') {
+          return {
+            kind: 'refused',
+            text: RECOVER_REFUSAL_TEXT['not-signed-in'],
+            ...(recovered.recoveryCodes === undefined
+              ? {}
+              : { recoveryCodes: recovered.recoveryCodes }),
+          };
+        }
+        const { signedIn } = recovered;
+        storage.setItem(
+          INSTANCE_SESSION_STORAGE_KEY,
+          JSON.stringify({ origin: decision.origin, token: signedIn.sessionToken }),
+        );
+        return {
+          kind: 'connected',
+          ...(signedIn.recoveryCodes === undefined
+            ? {}
+            : { recoveryCodes: signedIn.recoveryCodes }),
+        };
+      } catch (error) {
+        if (error instanceof InstanceSignInError) {
+          switch (error.code) {
+            case 'code_unknown':
+            case 'code_used':
+            case 'code_expired':
+            case 'key_in_use':
+              return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[error.code] };
+            default:
+              break;
+          }
+        }
+        // #3753: a reset whose answer was lost may still have been made.
+        if (reset && error instanceof InstanceUnreachableError) {
+          return { kind: 'refused', text: RECOVER_REFUSAL_TEXT['no-answer-reset'] };
+        }
+        return { kind: 'refused', text: refusalFor(error) };
+      }
+    },
+
+    addRecoveryAddress: (address) =>
+      addressCall('/v1/auth/recovery-email', { address: address.trim() }),
+
+    confirmRecoveryAddress: async (code) => {
+      const typed = typedCode(code);
+      if (!typed.ok) return { kind: 'refused', text: RECOVERY_ADDRESS_REFUSAL_TEXT[typed.problem] };
+      return addressCall('/v1/auth/recovery-email/confirm', { token: typed.code });
+    },
+
+    clearRecoveryAddress: async (address, recoveryCode) => {
+      let stepUp: { recoveryCode?: string } = {};
+      if (recoveryCode.trim() !== '') {
+        const typed = typedCode(recoveryCode);
+        if (!typed.ok) return { kind: 'refused', text: RECOVER_REFUSAL_TEXT[typed.problem] };
+        stepUp = { recoveryCode: typed.code };
+      }
+      // A code the rider typed here is one of their recovery codes, so its
+      // refusals are the recovery code's, not a mailed code's.
+      return addressCall(
+        '/v1/auth/recovery-email/clear',
+        { address, ...stepUp },
+        stepUp.recoveryCode === undefined ? {} : RECOVER_REFUSAL_TEXT,
+      );
+    },
+
+    recoveryNudgeDismissed: () => {
+      const account = readInstanceAccount(storage);
+      if (account === undefined) return false;
+      try {
+        const held = JSON.parse(storage.getItem(RECOVERY_NUDGE_STORAGE_KEY) ?? 'null') as {
+          origin?: unknown;
+          athleteId?: unknown;
+        } | null;
+        return held?.origin === account.origin && held.athleteId === account.instanceAthleteId;
+      } catch {
+        return false;
+      }
+    },
+
+    unkeptRecoveryCodes: () => {
+      // Erase everything clears storage only and does not reload the tab, so
+      // this port outlives it: codes for an account this device no longer
+      // holds are live on the instance and must not be shown to the next
+      // person. Only an erase drops them, not an empty storage: a reset whose
+      // sign-in failed holds codes before any account is stored.
+      if (unkeptSinceErasures !== instanceErasures) unkeptCodes = undefined;
+      return unkeptCodes;
+    },
+
+    holdRecoveryCodes: (codes) => {
+      unkeptCodes = codes === undefined || codes.length === 0 ? undefined : [...codes];
+      unkeptSinceErasures = instanceErasures;
+    },
+
+    dismissRecoveryNudge: () => {
+      const account = readInstanceAccount(storage);
+      if (account === undefined) return;
+      storage.setItem(
+        RECOVERY_NUDGE_STORAGE_KEY,
+        JSON.stringify({ origin: account.origin, athleteId: account.instanceAthleteId }),
+      );
     },
 
     claimOwner: async (line) => {
@@ -1542,7 +2156,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       try {
         const http = instanceHttp(decision.origin, dependencies.send);
         // The card first (D-3): a card the served keys do not verify under sends nothing more.
-        const checked = await checkCard(read.card, decision.origin, servedKeysAt(http), crypto);
+        const checked = await checkedCard(read.card, decision.origin, servedKeysAt(http), crypto);
         if (checked.kind === 'refused') return checked;
         if (checked.instanceKey === undefined) {
           return { kind: 'refused', text: checked.sealingText ?? INSTANCE_KEY_TEXT.unreachable };
@@ -1557,10 +2171,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           // A fault on this device, before anything was sent: the code is not spent.
           return { kind: 'refused', text: CLAIM_REFUSAL_TEXT['this-device'] };
         }
-        const answer = await sealedFor(decision.origin, checked.instanceKey).post(
-          '/v1/auth/owner-claim',
-          { publicKey, claimCode: read.code },
-        );
+        const answer = await sealedFor(
+          decision.origin,
+          checked.instanceKey,
+          checked.hybridKey,
+        ).post('/v1/auth/owner-claim', { publicKey, claimCode: read.code });
         if (
           answer.status === 200 &&
           (answer.body as { claim?: unknown } | null)?.claim === 'pending'
@@ -1615,7 +2230,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       if (account.expectedFingerprint !== undefined && offered !== account.expectedFingerprint) {
         return { kind: 'refused', text: INSTANCE_KEY_TEXT['not-the-endorsed-card'] };
       }
-      const checked = await checkCard(
+      const checked = await checkedCard(
         card,
         account.origin,
         servedKeysOf(account.origin, dependencies.send),
@@ -1653,7 +2268,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       ) {
         return { kind: 'refused', text: INSTANCE_KEY_TEXT['not-the-endorsed-card'] };
       }
-      const checked = await checkCard(
+      const checked = await checkedCard(
         card,
         account.origin,
         servedKeysOf(account.origin, dependencies.send),
@@ -1670,6 +2285,25 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       return { kind: 'pinned' };
     },
 
+    probeWaiting: () => {
+      const origin = readInstanceAccount(storage)?.origin;
+      return origin !== undefined && kit.backoffs.for(origin).waiting
+        ? HYBRID_TEXT.waiting
+        : undefined;
+    },
+
+    probeNow: async () => {
+      const session = await sealedSessionOf(dependencies, kit);
+      if (session.kind !== 'open') return 'unavailable';
+      try {
+        return (await session.sealed.probeNow()) ? 'sent' : 'too-soon';
+      } catch (error) {
+        // Sent, and not answered: the back-off has it, and the notice stays.
+        if (error instanceof InstanceUnreachableError) return 'sent';
+        throw error;
+      }
+    },
+
     linkCode: async () => {
       const account = readInstanceAccount(storage);
       if (held() === undefined || account === undefined) {
@@ -1677,7 +2311,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       }
       // ⚠️ The card is composed HERE, from this device's own pin (D-6): never
       // from anything the instance answers below.
-      const card = cardFromPin(account);
+      const card = cardFromPin(account, readHybridState(storage, account.origin).hybridRequired);
       if (card === undefined) {
         const gate = sealedRouteGate(account, dependencies.loadedFrom);
         return {
@@ -1729,10 +2363,23 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
         }
         const devices = rows.map(deviceFrom);
-        if (devices.some((device) => device === undefined)) {
+        const listedAddresses = (answer.body as { recoveryAddresses?: unknown } | null)
+          ?.recoveryAddresses;
+        // #3742: an instance before #1194 lists no addresses; it holds none.
+        const addresses = Array.isArray(listedAddresses)
+          ? listedAddresses.map(recoveryAddressFrom)
+          : [];
+        if (
+          devices.some((device) => device === undefined) ||
+          addresses.some((address) => address === undefined)
+        ) {
           return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
         }
-        return { kind: 'listed', devices: devices as InstanceDevice[] };
+        return {
+          kind: 'listed',
+          devices: devices as InstanceDevice[],
+          addresses: addresses as RecoveryAddress[],
+        };
       } catch {
         return { kind: 'unavailable', text: DEVICES_UNAVAILABLE_TEXT['no-answer'] };
       }
@@ -1864,10 +2511,16 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       // disconnect is complete here whatever the instance does — and whether
       // or not it answers at all.
       const remembered = rememberedSignIn(storage);
+      unkeptCodes = undefined;
       storage.removeItem(INSTANCE_SESSION_STORAGE_KEY);
       storage.removeItem(INSTANCE_ACCOUNT_STORAGE_KEY);
       // #1106: what was agreed to is the signed-in rider's, not the next account's.
       for (const key of INSTANCE_AGREEMENT_STORAGE_KEYS) storage.removeItem(key);
+      // #3913: and so is what this device knew of the instance's post-quantum
+      // key: a disconnect forgets the instance, its address included. The mark
+      // comes back from the next card's flag, a verified hybrid statement, or
+      // the probe (ADR 0109 D-5).
+      storage.removeItem(HYBRID_STATE_STORAGE_KEY);
       try {
         // #1210: signing out is sealed and device-signed, so the token alone
         // ends no session; a device with no pin signs out in plaintext.

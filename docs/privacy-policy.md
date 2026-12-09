@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-11-29.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-08.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings, and those links point at this file
@@ -23,8 +23,9 @@ and then no request is made and there is nothing to record. Apart from that map 
 report, not a page view.
 
 **If you connect the app to an instance.** An instance is a server that lets riders ride together.
-You choose whether to connect, and to which one: nothing is sent to any instance until you type its
-address and press *Connect*. Connecting sends this device's public key, the name other riders will
+You choose whether to connect, and to which one: nothing is sent to any instance until you choose
+it — by typing its address, or, where the app offers it, by picking it from a list that names it —
+and press *Connect*. Connecting sends this device's public key, the name other riders will
 see if you type one, and — as with any server — your internet address and your device or browser
 type. Nothing else of yours unless you **make or join a private room** — a group ride or a race
 with people you share a code with: then the route you choose for a room you make, your power and
@@ -38,6 +39,18 @@ rate included. If you switch on re-plans during a ride, a summary of each block 
 heart rate included, with the heart rates you chose for the workout and in your workout goals. It is
 all described under **An instance you connect to** below, class by
 class.
+
+**If you connect to the project's hosted instance.** The project runs one instance itself, operated
+by Zylos Labs LLC, on a rented server in the United States, for riders who do not run their own. It
+is in a beta: by invitation only, for adults in the United States, and not offered in the European
+Union or the United Kingdom. **The project runs it, and the project can read what you sync to it**:
+sealing keeps your rides from anybody on the way, not from the server's operator, and on that server
+the operator is us. We read it only to run the service you asked for, to answer your own request, or
+where the law requires it. We never sell it, never use it for advertising and never train an AI
+model on it. Before your first sync it asks for your separate consent to keeping your health data,
+and a few companies run the service for us, each receiving only what it needs. It is all described
+under **The project's hosted instance** below, and how it treats your health data on its own
+[Consumer Health Data page](hosted/consumer-health-data.md).
 
 That is not a promise about our intentions. It is a property of the software: the code this project
 writes contains exactly **four** network calls, and each can do only the one thing described below —
@@ -73,8 +86,13 @@ key for.** If you are signed in to an instance, you can store your own key for a
 service on it, and then agree to that service by its address. Your instance then sends a ride's
 numbers there when you ask it for a write-up by that service, with the parts of your history the
 model looks up, masked first. A ride analysis never sends it a picture. Nothing is set up to begin
-with, the operator's key is never used for you, and nothing is sent until you have stored a key and
-agreed. It is described under **Questions your instance sends to a service you agreed to** below.
+with, and nothing is sent until you have stored a key and agreed. On an instance you run yourself or
+on anybody else's, the operator's key is never used for you. **The project's hosted instance is the
+exception**: there the project's own key is used for a new account's free write-ups and, if a paid
+plan ever opens, for a paying rider's write-ups, each only after you agree to the service it names
+(see **The project's hosted instance** below). Nothing else uses it: not the AI pacer, not the AI
+bots and not a picture. It is described under **Questions your instance sends to
+a service you agreed to** below.
 
 **The fourth thing you can switch on: re-plans during a ride.** If you are signed in to an instance,
 have set your own threshold power and threshold heart rate, and choose a workout on the Ride screen,
@@ -153,9 +171,11 @@ use **Files → Take everything with you** on this one, and import the ride file
 **Files → Import** on the new one.
 
 **Nothing here is linked to an identity unless you connect to an instance.** The app never asks for
-an email address, a phone number or a date of birth, and it has no field to put one in. The one name
-it asks for is optional, and only when you connect to an instance: the name other riders will see
-there. It is sent to that instance and is not kept on this device.
+a phone number or a date of birth, and it has no field to put one in. It asks for an email address
+in one place only, and only if you choose to give one: a recovery address for your account on an
+instance, on the Instance screen once you are connected (below). The one name it asks for is
+optional, and only when you connect to an instance: the name other riders will see there. It is
+sent to that instance and is not kept on this device.
 
 ## Location
 
@@ -315,8 +335,9 @@ own computer, which travels unencrypted when your computer's address starts with
 
 An **instance** is an On Your Left server that lets riders ride together. Anybody can run one. You
 choose whether to connect this app to one, and to which, on Settings → *Instance*. **Nothing is sent
-to any instance until you type its address and press *Connect*.** The screen lists what the instance
-will receive before you press it.
+to any instance until you choose it — by typing its address, or, where the app offers it, by picking
+it from a list that names it — and press *Connect*.** The screen lists what the instance will receive
+before you press it.
 
 **Who you are sending it to.** An instance belongs to whoever runs it:
 
@@ -326,6 +347,11 @@ will receive before you press it.
   home, and the maintainer is its operator. You reach it through **Cloudflare Tunnel**: the encrypted
   connection from the app ends at Cloudflare's edge, so **Cloudflare decrypts and carries the traffic**
   between you and that computer, as our service provider, under its own privacy policy.
+- **The project's hosted instance** is ours too, and a different server: a rented one in the United
+  States, which this project runs for riders who do not run their own. You reach it directly: the
+  encrypted connection from the app ends on that server, and **Cloudflare does not carry its
+  traffic** — it only answers the lookup of its name. What is different there is described under
+  **The project's hosted instance** below.
 - **Anybody else's instance** is theirs, under their own terms. We cannot see what it does with what
   it receives, and we cannot delete it for you.
 
@@ -339,7 +365,8 @@ somewhere else.
 it sends: encrypt it, on this device, for that instance alone, inside the encrypted connection. Then
 Cloudflare, which carries the project's instance's traffic, carries it without being able to read
 it. Everything you sync is sealed, and so are your recovery codes, the list of your devices, adding
-and removing a device, and recovering your account; none of those is offered without the card. The
+and removing a device, recovering your account and a recovery address you give; none of those is
+offered without the card. The
 app seals only in the Android and iOS apps, or in a copy of the web app loaded from your own computer,
 because a web page served from anywhere else could be changed on the way to take the seal off. What
 Cloudflare still sees, even then: that you are talking to the instance, from which internet
@@ -353,7 +380,8 @@ already knows, your name there, and a room you make, join and ride in.
 | --- | --- | --- | --- |
 | This device's public key | sent to the instance you connected to, which keeps it on your account there, with when it was added and last used | when you press *Connect* | *Disconnect* makes this device forget the instance and ends this device's sign-in there, but the key stays on your account there. To remove another of your devices, press its *Revoke* button under **Your devices on this instance** on the Instance screen: its sign-ins end and it can never sign in again, and the instance keeps its key on your account, marked removed, with when it was removed. The app does not remove the device you are using, or the last device on your account. Every key is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | The name other riders see | sent to that instance each time you press *Connect* with a name typed, or *Sign in as the owner* with one typed after claiming your own server, and each time you press *Change my name* on the Instance screen. From *Connect* or *Sign in as the owner*, the instance keeps it with your account only the first time it sees this device, and ignores it after that. When your name there changes, the instance also keeps each earlier name, and when it changed, with your account, for moderation | when you press *Connect*, *Sign in as the owner* or *Change my name* | change it with *Change my name* on the Instance screen; the earlier names stay with your account. It and every earlier name are erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
-| Your internet address, and your device or browser type | seen by the instance, and by Cloudflare on the way to the project's own instance, as by any server you connect to. The project's own instance does not write your address to its log or its database: it holds it in memory only, for at most an hour, to limit how many requests one address can make. Cloudflare keeps a record of each request to the project's instance — your IP address, the time, and your device or browser type — that our Cloudflare account can see for up to 7 days, as it does for a map request; we do not use it or share it. Anybody else's instance decides for itself | every time the app talks to the instance | the project's own instance keeps no copy of your address to delete, and Cloudflare's record ages out of what our Cloudflare account can see after 7 days — we cannot delete it on request. For anybody else's instance, ask its operator |
+| Your internet address, and your device or browser type | seen by the instance, and by Cloudflare on the way to the project's own instance, as by any server you connect to. The project's own instance does not write your address to its log or its database: it holds it in memory only, for at most an hour, to limit how many requests one address can make. Cloudflare keeps a record of each request to the project's instance — your IP address, the time, and your device or browser type — that our Cloudflare account can see for up to 7 days, as it does for a map request; we do not use it or share it. The project's hosted instance holds your address the same way, in memory only and for at most an hour, and its server writes no access log; Cloudflare only answers the lookup of its name, and sees none of your requests to it. Anybody else's instance decides for itself | every time the app talks to the instance | the project's own instance keeps no copy of your address to delete, and Cloudflare's record ages out of what our Cloudflare account can see after 7 days — we cannot delete it on request. For anybody else's instance, ask its operator |
+| A recovery address | **only if you add one** on the Instance screen ([#3742](https://github.com/openzigs/onyourleft/issues/3742)): the email address, sealed, goes to your instance, which keeps it with your account, with when it was confirmed and which of your devices gave it, and mails a single-use code to it — when you give it, and when you ask to recover your account by mail. Whoever carries that mail can read the code. An instance that sends no mail keeps no address | when you press *Mail me a code* | press its *Clear* button under **Recovery addresses** on the Instance screen (one past its first week also needs one of your recovery codes); a full reset of your recovery codes clears every address; and it is erased with your account: press *Delete my account on this instance*, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | What you sync: your rides, and what goes with them | **only if you sync** with the instance, which needs its card: *Sync now* on the Instance screen, offered once you are connected with the card ([#1195](https://github.com/openzigs/onyourleft/issues/1195)). A sync sends each ride on this device that the instance does not hold, as a file this device writes from the ride (a ride imported from a GPX or TCX file is sent as a FIT file too, not as the original), with every sample, **its positions and heart rate included, not trimmed by your privacy zones**, because it is your own copy, and with a signed record that carries the ride's name, when it started and its time zone, its elapsed and moving time, its distance and its average power if it has one — signed with this device's key; each ride's write-up and side-camera report (sentences, and the summary of how your position changed — differences, never a picture); a short summary of each ride that this device writes from its numbers, with no position, date or name in it, so that a later analysis can look back at your history; your notes on your rides, your goals and the documents you added for the analysis; your saved workouts, each one's name, description and blocks, so that an analysis can look at them; your workout goals, the numbers you chose on the workout goals screen, so that another of your devices can use them; the record of each re-plan accepted or refused during a ride, kept with that ride, so that another of your devices has it; and your answer to *May be raced* for each ride. All of it is sealed for that instance alone, as described above. The instance keeps it with your account, and shows none of it to another rider, except a ride you said may be raced, as the next row says: no other rider is sent your rides, and none is sent a position. A sync also brings to this device what another of your devices synced there, your saved workouts included | when you press *Sync* | delete a ride, note, goal, document or saved workout on this device, or clear your workout goals, and then sync: the instance deletes it too, its original file with it, and keeps only a mark that it was deleted: a fingerprint of the file and when the instance received it, and nothing else of the ride. *Disconnect* and erasing this device do not reach what the instance holds; to have it all erased, press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | A searchable copy of what you synced, for the analysis | your instance cuts your synced write-ups, ride summaries, goals, notes and documents into short passages and works out a searchable copy of each with a model on its own machine or its own private network, never a service, so that an analysis can look back at your history. It is not in the instance's export, which says only that the copy exists, which model made it and how many passages it holds | when you sync | goes when its source goes: delete a ride, write-up, goal, note or document here and sync, and your instance deletes its passages in the same step. Erasing this device does not reach it; it is erased with your account on the instance: press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
 | A ride you said may be raced, as another rider's ghost | **only if you tick *May be raced* on a ride's page and then sync** ([#331](https://github.com/openzigs/onyourleft/issues/331)), and only for a ride on one of your saved routes that none of your privacy zones comes near. This device then tells the instance a fingerprint of that route (a SHA-256 of its points and heights, never the route itself). Another rider on the same instance who holds the same route, imported from the same file, and asks to race a ghost on it may be sent that ride: your display name and your speed, second by second. Never a position, a date, your heart rate or your power, and never a list of riders: one ghost at a time. A rider you blocked, or who blocked you, is not sent it. They race it on their own screen during their ride, and the app does not keep it | when you sync after ticking it | untick *May be raced* and sync: the instance stops sending it at once, and forgets the fingerprint. Add a privacy zone near the route and sync, and it stops too. To have everything erased, press *Delete my account on this instance* on the Instance screen, or ask the instance's operator, as described under **Deleting what an instance holds** below |
@@ -402,8 +430,9 @@ reasons. If the moderator has recorded no decision twelve months after the repor
 instance erases the same details then, and keeps the same rest
 ([#1923](https://github.com/openzigs/onyourleft/issues/1923)). **A backup of the instance
 taken before that erasure still holds what was erased, for a limited time.** The project's own
-instance keeps no backup for longer than 30 days; a backup is read only to restore the instance,
-and the instance erases whatever is due again when it starts after a restore
+instance keeps no backup for longer than 30 days. A backup is read only to restore the instance
+and, once a month, to test that a restore works; the copy that test makes is erased when the test
+ends. The instance erases whatever is due again when it starts after a restore
 ([#1381](https://github.com/openzigs/onyourleft/issues/1381)). The project's own
 instance does not store your internet address with it: it counts reports from one address in memory
 only, for at most an hour.
@@ -419,7 +448,7 @@ your devices is hidden on the instance and kept on this one.
 
 **Deleting what an instance holds.** You can erase your account on an instance from the app, as the
 next paragraph says, or ask the instance's operator to erase it. For the project's own instance,
-that is this project's maintainer: ask privately by email, to **matt@openzigs.ai**, as described
+that is this project's maintainer: ask privately by email, to **matt@openzigs.com**, as described
 under **Contact** below and not in a public issue. For anybody else's instance, ask whoever runs it.
 The page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says both ways, for anybody who no longer has the app.
 
@@ -442,6 +471,111 @@ devices, change your name there with *Change my name*, remove a hosted model key
 withdraw your agreement to a service (see **Questions your instance sends to a service you agreed
 to** below). The app cannot remove the device you are using from your account, or remove your
 earlier names without erasing your account: ask the instance's operator to do them, as above.
+
+## The project's hosted instance
+
+**The short version.** The project runs one instance itself, on a rented server in the United
+States, for riders who do not run their own. **Zylos Labs LLC**, a US company, operates it for the
+project: on the hosted instance, "we" and "the project" mean Zylos Labs LLC. **The project runs it,
+and the project can read what you sync to it.** Sealing keeps what you sync from anybody between
+your device and that server; it does not keep it from the server's operator, and there the operator
+is us. Everything in **An instance you connect to** above is true of it too; this section says what
+is different. Connecting to it is optional: the app needs no instance, and a rider with none loses
+nothing it does on its own.
+
+**Who it is for.** It is in a **beta**: **by invitation only**, for **adults aged 18 or over**, in
+the **United States only**. It is **not offered in the European Union or the United Kingdom**.
+Nothing on it is public: its rooms are private rooms, and what another rider sees is only what you
+share with them there. Its [terms of service](hosted/terms-of-service.md) say so too.
+
+**What we do with that access**, as rules:
+
+- We read what you sync only **to run the service you asked for**, **to answer your own request**
+  (an export, a deletion, a question you sent us), or **where the law requires it of us**.
+- We **never sell** it, never use it for **advertising**, and never use it to **train an AI model**.
+- Only the project's owner can reach the server. A change made through its operator command, its
+  admin pages or the app's Operate area is written to the server's operator log: a migration, a
+  backup or restore, a change to a key or a setting, an account erased, and the like. From the app
+  or the admin pages, a change is kept only with its entry: if the entry cannot be written, neither
+  is the change. Only the operator command's migrations, backups and restores still stand if their
+  entry cannot be written, and the command says so where it ran. A moderation decision, such as a
+  suspension, is written to the server's moderation log and not to the operator log, except a
+  registration decision made from the admin pages, which is written to both logs. **Reading is not
+  logged**, and the owner, who signs in to the server itself, can also read its database and backup
+  files directly, which leaves no entry anywhere.
+- The location rules of this policy hold there as everywhere: no coordinate in any log, error or
+  message, your privacy zones trimmed from what is shared, and masking before anything goes to an
+  AI service.
+
+**Your consent to your health data.** At sign-up the hosted instance asks for a username, an email
+address, that you are 18 or over, and — **in a separate box, unticked, apart from the terms** — your
+consent to it collecting and keeping your **consumer health data**: everything you sync, and what a
+room or race you ride in sends it without a sync — your power and cadence while you ride, your
+declared weight as you join, and a race's result, which it keeps — all of which it treats as health
+data. You cannot sign up there without it, because keeping what you sync is what it
+is for; you can use the app with no instance and lose nothing. The app sends the version of the words
+you were shown, and the hosted instance keeps **when you consented and which version**, as the
+evidence of what you agreed to. Its own [Consumer Health Data page](hosted/consumer-health-data.md)
+has every version's words, what it collects and why, who receives it, and your rights over it, as
+Washington's My Health My Data Act asks.
+
+**AI on the project's key.** On every other instance, an AI service gets a ride only on your own key.
+On the hosted instance the project's own key may be used instead for **write-ups, and nothing
+else**: a new account's 3 free write-ups, given once. A write-up runs on it only after you agree to
+the AI service the hosted instance names, and what it sends is what this policy already lists under
+**Questions your instance sends to a service you agreed to**, with every word masked. The AI pacer,
+the AI bots and the side camera's pictures never use the project's key. If that ever changes, you
+are asked again first.
+
+**Pictures of your body.** **Pictures of your body are consumer health data.** The project's key is
+never used for a picture, and the hosted instance runs no picture model of its own, so with only the
+first switch described under **Side-camera pictures sent to your instance** on, no picture of you is
+looked at there. A picture of you is looked at only if you also switch on the second: sending the
+side camera's pictures on to a hosted service **you hold your own key for**. That is a **standing
+setting**, not a consent at each check: while it is on, about one picture a second goes, for as long
+as the side camera films, until you switch it off. The hosted instance passes each picture on and
+**never stores it** — not in its database, a file or its logs. That service is yours, not our
+processor: what it does with your pictures, and how long it keeps them, is under its terms, and we
+do not ask it for **zero data retention**. Your pose and the measurements worked out from it stay on
+your device.
+
+**The companies that run it for us.** Each is our processor, receives only what it needs to do its
+job for us, and is under a data processing agreement before it receives any rider's data (recorded,
+the fact and the date, in [processing agreements](hosted/processing-agreements.md)):
+
+| Company | What it does | What it receives |
+| --- | --- | --- |
+| **OVHcloud**, in the United States | the server the hosted instance runs on, and a daily backup of that server it keeps itself | everything the hosted instance holds, on its disks |
+| **Backblaze** (B2 storage) | the off-server copy of the hosted instance's backups | an encrypted copy of everything the hosted instance holds, encrypted before it leaves the server, which Backblaze cannot read |
+| **Resend** | sends the hosted instance's mail | your email address and each mail's plain-text body: a one-time sign-in, recovery or confirmation code (and a link on the hosted instance's own address that carries the same code), a code for your account page, or a notice that something about your account changed — it was recovered, a device key was added, your recovery codes were replaced or a recovery address was removed — with when. A notice of a breach would come this way too. It keeps sent mail, body included, for 30 days |
+| **The AI model service** the hosted instance names when you agree to it | write-ups only; never the AI pacer, the AI bots, a picture or a re-plan, which this app asks only of a model on an instance's own machine | only what a write-up you asked for sends, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, masked. Called with zero data retention. The service is named here before the first rider's data is sent to it |
+| **Paddle**, the seller of the paid plan | none yet: **no checkout is open**, and none opens until the owner records a decision to open one | if a paid plan opens: a payer's email address, payment details and country, which it needs as the seller, and an opaque reference; never a ride |
+| **Cloudflare** | answers the lookup of the hosted instance's name (DNS) only | none of your requests: the connection does not pass through Cloudflare |
+| **Grafana Cloud, healthchecks.io and Better Stack** | watch the server from outside and alert the owner | no rider's data: the server's own numbers, whether its jobs ran, and whether it answers |
+| **ntfy**, a push service | carries the server's alerts to the owner's phone, including one at every sign-in to the server itself | no rider's data: fixed sentences about the server |
+
+The server runs **no error tracker** that records requests and **no tool that bans internet
+addresses by reading logs**, because either would keep the internet address this policy says the
+project's servers hold in memory only.
+
+**How long it keeps things.** What you sync, until you delete it on your device and sync, or delete
+your account. The evidence of your consent — when, and which version — for as long as your account is
+kept, and it goes with your account. Your email address, until you clear it or delete your account.
+An erased account is gone from the hosted instance at once, and from every backup the project keeps
+within 30 days; the server's host keeps its own daily backup of the server for the time its plan
+keeps it. Everything else is as the instance table above says.
+
+**Your rights there.** You can see and take a copy of what it holds (the account export), correct
+what you gave it (your name, your address), have it deleted (*Delete my account on this instance*),
+and withdraw your consent, which means deleting your account there, since it may keep none of your
+health data without it. If you cannot use the app, write to the address on its legal page (`/legal`).
+We answer within 45 days, and you can appeal a refusal; the
+[Consumer Health Data page](hosted/consumer-health-data.md) says how.
+
+**If something goes wrong.** If somebody gets at riders' data on the hosted instance who should not
+have, we tell each affected rider, and the US Federal Trade Commission, without unreasonable delay
+and within 60 days at most, as its Health Breach Notification Rule asks, and sooner where a state's
+law asks for less time ([breach notification](hosted/breach-notification.md)).
 
 ## Scanning a code with this device's camera
 
@@ -892,7 +1026,9 @@ side camera's picture itself, in the Android app. What is different on an iPhone
   numbers and the parts of your history the model looks up (see **Questions your instance sends to
   a service you agreed to** above) — and the side camera's pictures, only if you have your instance
   send them on to a service you hold your own key for and agreed to by name (see **Side-camera
-  pictures sent to your instance** above). Nothing is transmitted to us or to anybody else except
+  pictures sent to your instance** above). On the project's hosted instance, the companies that run it
+  for us receive what they need to, as its processors, and never buy it (see **The project's hosted
+  instance** above). Nothing is transmitted to us or to anybody else except
   the pictures you choose to send to your own computer, what you send to an instance you choose to
   connect to — the side camera's pictures among it only if you switched that on — what that
   instance sends on to a service you agreed to, and the map tile requests described above, whose
@@ -936,18 +1072,23 @@ your IP address, the time, and your device or browser type — which we cannot d
 which ages out of what our Cloudflare account can see after 7 days.
 
 **Asking us to delete what we hold.** What this project holds about you is your account on the
-project's own instance, if you connected to it: its device keys, your name there and any earlier
+project's own instance or on its hosted instance, if you connected to either: its device keys, your name there and any earlier
 names, your account id and any Discord id you linked, which private rooms you made or joined, and
 your results in any race you rode there — and, while a room you made is open, its route — and
 everything you synced to it. Erasing your account there ends every room you made and deletes its route. Delete it yourself with
-*Delete my account on this instance* on the Instance screen, or email **matt@openzigs.ai** to have it
+*Delete my account on this instance* on the Instance screen, or email **matt@openzigs.com** to have it
 deleted, as the page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says.
+For the hosted instance, the address on its legal page (`/legal`) is the one to write to, and its
+[Consumer Health Data page](hosted/consumer-health-data.md) says how a request is answered and how
+to appeal a refusal.
 
 ## Children
 
 The app is not directed at children. On its own it collects nothing from anybody, including them,
 beyond the map tile requests described above, which you can turn off. Public rooms on an instance
-are for adults aged 18 or over only, as described under **An instance you connect to**.
+are for adults aged 18 or over only, as described under **An instance you connect to**, and the
+project's hosted instance is for adults aged 18 or over only, as described under **The project's
+hosted instance**.
 
 ## Changes to this policy
 
@@ -957,7 +1098,7 @@ commit in the repository above. The date at the top is the date of the last subs
 ## Contact
 
 For a request to delete what the project's own instance holds, a notice of illegal content, or a
-complaint, write to [matt@openzigs.ai](mailto:matt@openzigs.ai). Do not put a request about your own
+complaint, write to [matt@openzigs.com](mailto:matt@openzigs.com). Do not put a request about your own
 data in a public issue.
 
 For anything that is not personal, open an issue at <https://github.com/openzigs/onyourleft/issues>.

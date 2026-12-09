@@ -58,7 +58,8 @@ import type {
   RoomsPort,
   RoomsRefusal,
 } from '../net/rooms-port';
-import { hrefFor, routeById } from '../shell/routes';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
+import { hrefForSettingsGroup } from '../shell/routes';
 import { NoticePageLink } from '../views/InstancePages';
 import { PUBLIC_ROOMS_TEXT, PublicRooms, publicRoomStartText } from './PublicRooms';
 import { ROOM_ROUTE_REFUSAL_TEXT, type RoomRouteRefusal } from './share';
@@ -131,6 +132,10 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'them. The Instance screen says what is missing — confirming you are 18 or over, for one.',
   'no-public-rooms':
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
+  // #3749.
+  'instance-full': 'This instance is full. Try again in a few minutes.',
+  // #3983: the hosted sign-up's hold.
+  'account-unconfirmed': ACCOUNT_UNCONFIRMED_TEXT,
   // #1210 (ADR 0047 D-14 Q6).
   'cannot-seal':
     'Rooms on your instance are reached only encrypted, and this device cannot do that right ' +
@@ -247,7 +252,6 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
   const [busy, setBusy] = useState<Busy>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
 
-  const settings = hrefFor(routeById('settings'));
   // #1013: what a room is held on is the section's help; each state keeps its
   // one line of what to do.
   const heading = (
@@ -265,7 +269,9 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
       <section className="oyl-rooms" aria-labelledby="oyl-rooms-heading">
         {heading}
         <p>
-          <a href={settings}>Connect this device to one in Settings</a>
+          <a href={hrefForSettingsGroup('server-and-storage')}>
+            Connect this device to one in Settings
+          </a>
           {ROOM_LAP_RACE_TEXT.noInstance}
         </p>
       </section>
@@ -277,7 +283,8 @@ export function RoomPanel(props: RoomPanelProps): JSX.Element {
         {heading}
         <p>
           A room rides you at the weight you declare, and never at a guess.{' '}
-          <a href={settings}>Set your weight in Settings</a> to make a room or join one.
+          <a href={hrefForSettingsGroup('you')}>Set your weight in Settings</a> to make a room or
+          join one.
         </p>
       </section>
     );

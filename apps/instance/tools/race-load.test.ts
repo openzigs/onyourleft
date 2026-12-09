@@ -26,7 +26,7 @@ import type { WebSocket } from 'ws';
 
 import { DEFAULT_LIMITS } from '../src/auth/identity.ts';
 import { startInstance, type StartedInstance } from '../src/instance.ts';
-import { freeLoopbackPort, testConfig } from '../src/instance-testing.ts';
+import { heldLoopbackPort, testConfig, type HeldLoopbackPort } from '../src/instance-testing.ts';
 import { loadAccountsAdd, roomOpen } from '../src/operator/commands.ts';
 import { readServerConfig } from '../src/server-config.ts';
 import { migrateForDeploy } from '../src/store/serving.ts';
@@ -60,11 +60,14 @@ const SLOW_MS = 600;
 const ADDRESS_HEADER = 'x-forwarded-for';
 
 let running: StartedInstance | undefined;
+let held: HeldLoopbackPort | undefined;
 let directory: string | undefined;
 afterEach(async () => {
   vi.restoreAllMocks();
   await running?.stop();
   running = undefined;
+  await held?.close();
+  held = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
 });
 
@@ -85,12 +88,14 @@ async function instanceWithRace(
     await loadAccountsAdd(paths, `${loadAccounts.join('\n')}\n`);
   }
   await roomOpen(paths, 'race', { kind: 'race', lengthMetres, countdownMs: 0 });
-  const port = await freeLoopbackPort();
-  const origin = `http://127.0.0.1:${String(port)}`;
+  // A device signs the origin, so it names a port held for the whole test;
+  // the instance listens on 0 behind it (#3939).
+  held = await heldLoopbackPort();
+  const origin = `http://127.0.0.1:${String(held.port)}`;
   const server = readServerConfig({ database: path, origin, roomWorkers: '1' }, 1);
   if (!server.ok) throw new Error(server.problems.join(' '));
   running = await startInstance({
-    config: testConfig({ port, bodyLimitBytes: 16_384, registration, clientAddressHeader }),
+    config: testConfig({ bodyLimitBytes: 16_384, registration, clientAddressHeader }),
     // Keyed, it serves an encryption key, so signing in, the ticket and the
     // start are sealed-only (#1210): the run must seal them or be refused.
     server: { ...server.config, ...(keyed ? { secretKey: new Uint8Array(32).fill(7) } : {}) },
@@ -99,6 +104,7 @@ async function instanceWithRace(
     log: () => undefined,
     ...(now === undefined ? {} : { now }),
   });
+  held.forwardTo(running.url);
   if (keyed) await running.keysMaintained;
   return origin;
 }

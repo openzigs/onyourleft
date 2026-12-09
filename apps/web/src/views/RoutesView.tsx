@@ -46,11 +46,14 @@ import {
 } from '../shell/ListDetail';
 import {
   hrefFor,
+  hrefForFileJob,
   hrefForSelection,
   routeById,
   ROUTE_BUILDER_ROUTE,
   ROUTE_EDITOR_ROUTE,
 } from '../shell/routes';
+import { platformCapacitor, shellKind } from '../support/capacitor';
+import { fileOnlyAccept } from '../support/file-accept';
 import { useUnits } from '../units/context';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 
@@ -594,8 +597,8 @@ export function RoutesView({
                   help={
                     <>
                       <p>
-                        {ROUTES_IMPORT_MEANS} <a href={hrefFor(routeById('transfer'))}>Files</a> is
-                        where those go.
+                        {ROUTES_IMPORT_MEANS} <a href={hrefForFileJob('import')}>Files</a> is where
+                        those go.
                       </p>
                       {/*
           ⚠️ The threshold is shown in the rider's own units (#238) while the
@@ -627,7 +630,13 @@ export function RoutesView({
                       GPX file
                     </label>
                     <FileDrop hint="Or drop a GPX file here" labelId="route-file-label">
-                      <input id="route-file" name={FILE_FIELD} type="file" />
+                      {/* No `accept` but in the iOS app, where it opens Files alone (`support/file-accept.ts`). */}
+                      <input
+                        id="route-file"
+                        name={FILE_FIELD}
+                        type="file"
+                        accept={fileOnlyAccept(shellKind(platformCapacitor()))}
+                      />
                     </FileDrop>
                   </p>
                   {/*

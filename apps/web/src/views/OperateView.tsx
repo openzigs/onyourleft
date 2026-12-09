@@ -140,6 +140,8 @@ const ACTION_LABEL: ReadonlyMap<string, string> = new Map([
   ['setup_done', 'Setup finished'],
   // #2792: the setup's AI step asked the local model server to download a model.
   ['analysis_model_pull', 'Model download asked for'],
+  // #3886: every rider session and unused invite ended from the host, after a restore.
+  ['rider_tokens_revoked', 'Rider sessions and invites revoked on the host'],
 ]);
 
 /** An action in words; one this build does not know — a newer instance's — is shown by its own name. */

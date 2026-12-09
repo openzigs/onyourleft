@@ -1,0 +1,270 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **Admission to the project's key: per-rider quotas and a monthly spend
+ * ceiling** — #3513, ADR 0105 D-6.4 (the ceiling narrowed to $20 for the beta
+ * by its amendment of 2026-12-04), ADR 0106 D-2's free write-ups.
+ *
+ * A job that would run on the PROJECT's key — the operator's one key, which
+ * the project pays for — is admitted here before it is queued, and so before
+ * any key is read. A job on a rider's own key, or on the instance's own local
+ * model, costs the project nothing and is not metered. On an instance whose
+ * operator set no ceiling ({@link AllowanceSettings} absent), nothing is.
+ *
+ * ## Admission reserves the worst case
+ *
+ * Whether a job will pass the ceiling cannot be known before it runs, and two
+ * jobs admitted near the ceiling could each pass a check and overshoot it
+ * together. So admitting a job **reserves its worst case** — its type's token
+ * wall (`agent.ts` §`AGENT_TOKEN_BUDGET`, ADR 0046 D-7's 40,000; a re-plan's
+ * own `replan-agent.ts` §`REPLAN_TOKEN_BUDGET`) with every token at the higher
+ * of the input and output prices — against the month's spend AND counts it in
+ * the rider's quota, in ONE transaction (`sql-store.ts` §`reserveHostedAi`). A
+ * reservation that would pass either is refused and nothing is written. When
+ * the job ends, finished or not, the reservation **settles** to the tokens its
+ * run reported, at the configured price, and the rest is released; a job that
+ * sent nothing (cancelled while queued, or refused by its source's own gate)
+ * releases all of it and gives the quota back. A job whose spend cannot be
+ * known — a re-plan, which reports no tokens, one a restart interrupted, or
+ * one the rider cancelled after its engine started, whose last turn may have
+ * been billed unreported — keeps its whole worst case. The ceiling is then a bound, not a count kept
+ * afterwards. The provider's prepaid balance stays a second, hard cap.
+ *
+ * ## Who may use what
+ *
+ * - **A write-up**: a rider holding the paid entitlement (ADR 0106 D-4) counts
+ *   in the month's write-up quota; anybody else in a new account's free
+ *   write-ups, given once. ⚠️ **No entitlement exists yet** (#3517; checkout
+ *   stays closed, ADR 0105's amendment of 2026-12-04, point 2), so
+ *   {@link HostedAllowanceOptions.entitled} is `false` for everyone unless a
+ *   test says otherwise.
+ * - **A re-plan**: the month's re-plan quota, which is zero while unset.
+ */
+
+import type { ErrorCode } from '../errors.ts';
+import type { HostedAiCounter, SqlStore } from '../store/sql-store.ts';
+import { AGENT_TOKEN_BUDGET } from './agent.ts';
+import type { AllowanceSettings } from './allowance-settings.ts';
+import { REPLAN_TOKEN_BUDGET } from './replan-agent.ts';
+import type { AnalysisSource } from './source.ts';
+
+/** The two kinds of job the project's key runs. */
+export type AllowanceKind = 'write-up' | 're-plan';
+
+/** What a job's run came to, for its settlement. */
+export type JobSpend =
+  /** Nothing was sent to a model: release it all, and give the quota back. */
+  | 'nothing-sent'
+  /** Unknown: keep the whole worst case. */
+  | 'unknown'
+  | { readonly tokensIn: number; readonly tokensOut: number };
+
+/** The job engine's port (`jobs.ts` §`AnalysisJobsOptions.allowance`). */
+export interface JobAllowance {
+  /** Reserve the job's worst case if it is metered; the refusal's code, or `undefined` when it may go on. */
+  admit(
+    athleteId: string,
+    jobId: string,
+    source: AnalysisSource,
+    kind: AllowanceKind,
+  ): Promise<ErrorCode | undefined>;
+  /** Settle the job's reservation, if it has one. Never throws. */
+  settle(athleteId: string, jobId: string, spend: JobSpend): Promise<void>;
+  /** At start: every reservation a stopped instance left open keeps its worst case. */
+  recover(): Promise<number>;
+}
+
+/** One counter a rider can read: how many it holds, and how many are used. */
+export interface AllowanceCount {
+  readonly limit: number;
+  readonly used: number;
+}
+
+/**
+ * What a rider may read of their hosted allowance (#3513: *"The rider sees
+ * their remaining quota in the app"*). Never another rider's, and never a
+ * dollar figure: the month's spend is the operator's.
+ */
+export interface AllowanceStatus {
+  /** A new account's free write-ups, given once. */
+  readonly freeWriteUps: AllowanceCount;
+  /** This month's write-ups, for a rider holding the paid entitlement; `null` for anybody else. */
+  readonly writeUps: AllowanceCount | null;
+  /** This month's re-plans. */
+  readonly rePlans: AllowanceCount;
+  /** Whether the month's ceiling has no room for one more write-up now: everything is refused until next month. */
+  readonly ceilingReached: boolean;
+}
+
+/** The month's figures for `/metrics`, in dollars. No rider is in them. */
+export interface SpendNumbers {
+  readonly ceiling: number;
+  readonly hostingBill: number;
+  readonly spent: number;
+  readonly reserved: number;
+  /** Whether the month has no room for one more write-up's worst case: the ceiling refuses now. */
+  readonly ceilingReached: boolean;
+}
+
+export interface HostedAllowance extends JobAllowance {
+  /** `athleteId`'s allowance now, or `null` where nothing is metered or their jobs are not on the project's key. */
+  status(athleteId: string): Promise<AllowanceStatus | null>;
+  /** This month's spend for `/metrics`, or `undefined` where nothing is metered. */
+  numbers(): Promise<SpendNumbers | undefined>;
+}
+
+export interface HostedAllowanceOptions {
+  /** The operator's settings; absent, nothing is metered. */
+  readonly settings: AllowanceSettings | undefined;
+  readonly store: Pick<
+    SqlStore,
+    'reserveHostedAi' | 'settleHostedAi' | 'settleOpenHostedAi' | 'hostedAiMonth' | 'hostedAiUsage'
+  >;
+  /**
+   * Whether `athleteId`'s hosted job would run on the project's key — the
+   * operator's one key — rather than a key of their own. Read before any key
+   * is opened: only whether one is held.
+   */
+  readonly onProjectKey: (athleteId: string) => Promise<boolean>;
+  /** ADR 0106 D-4's paid entitlement. Absent: nobody holds it (#3517 builds it). */
+  readonly entitled?: (athleteId: string) => Promise<boolean>;
+  /** Unix milliseconds. */
+  readonly now: () => number;
+}
+
+/** The token wall each kind of job runs under (ADR 0046 D-7; ADR 0048's re-plan budget). */
+export const TOKEN_WALL: Readonly<Record<AllowanceKind, number>> = {
+  'write-up': AGENT_TOKEN_BUDGET,
+  're-plan': REPLAN_TOKEN_BUDGET,
+};
+
+/** The UTC month of `ms`, `2026-12`. */
+export function monthOf(ms: number): string {
+  return new Date(ms).toISOString().slice(0, 7);
+}
+
+/** `tokens` at `pricePerMillion` micro-dollars a million, rounded up to a whole micro-dollar. */
+export function costOf(tokens: number, pricePerMillion: number): number {
+  return Math.ceil((Math.max(0, tokens) * pricePerMillion) / 1_000_000);
+}
+
+/** A job's worst case: its wall, every token at the higher of the two prices. */
+export function worstCaseOf(
+  kind: AllowanceKind,
+  price: { readonly input: number; readonly output: number },
+): number {
+  return costOf(TOKEN_WALL[kind], Math.max(price.input, price.output));
+}
+
+const dollars = (micros: number): number => micros / 1_000_000;
+
+export function createHostedAllowance(options: HostedAllowanceOptions): HostedAllowance {
+  const { settings, store, now } = options;
+  const entitled = options.entitled ?? (() => Promise.resolve(false));
+  const budget = settings === undefined ? 0 : Math.max(0, settings.ceiling - settings.hostingBill);
+
+  /** No room for one more write-up's worst case, or no price to reserve one at. */
+  function full(spend: { readonly reserved: number; readonly spent: number }): boolean {
+    if (settings?.price === undefined) return true;
+    return budget - spend.reserved - spend.spent < worstCaseOf('write-up', settings.price);
+  }
+
+  async function counterFor(
+    athleteId: string,
+    kind: AllowanceKind,
+    s: AllowanceSettings,
+  ): Promise<{ readonly counter: HostedAiCounter; readonly limit: number }> {
+    if (kind === 're-plan') return { counter: 're-plans', limit: s.replansPerMonth };
+    return (await entitled(athleteId))
+      ? { counter: 'write-ups', limit: s.writeUpsPerMonth }
+      : { counter: 'free-write-ups', limit: s.freeWriteUps };
+  }
+
+  return {
+    async admit(athleteId, jobId, source, kind) {
+      if (settings === undefined || source !== 'instance-hosted') return undefined;
+      if (!(await options.onProjectKey(athleteId))) return undefined;
+      // Metered, and no price to reserve a worst case at: refused, never run unpriced.
+      if (settings.price === undefined) return 'hosted_unavailable';
+      const { counter, limit } = await counterFor(athleteId, kind, settings);
+      const at = now();
+      const admitted = await store.reserveHostedAi({
+        jobId,
+        athleteId,
+        month: monthOf(at),
+        counter,
+        limit,
+        amount: worstCaseOf(kind, settings.price),
+        budget,
+        at,
+      });
+      switch (admitted) {
+        case 'reserved':
+          return undefined;
+        case 'quota':
+          return 'hosted_quota_used';
+        case 'ceiling':
+          return 'hosted_ceiling_reached';
+        case 'no-athlete':
+          return 'not_found';
+      }
+    },
+
+    async settle(athleteId, jobId, spend) {
+      if (settings === undefined) return;
+      const price = settings.price;
+      try {
+        await store.settleHostedAi(
+          athleteId,
+          jobId,
+          spend === 'nothing-sent'
+            ? 'released'
+            : spend === 'unknown' || price === undefined
+              ? 'worst-case'
+              : {
+                  spent:
+                    costOf(spend.tokensIn, price.input) + costOf(spend.tokensOut, price.output),
+                },
+        );
+      } catch {
+        // Left open, it keeps its worst case and settles so at the next start.
+      }
+    },
+
+    async recover() {
+      return settings === undefined ? 0 : store.settleOpenHostedAi();
+    },
+
+    async status(athleteId) {
+      if (settings === undefined) return null;
+      // Only a rider whose jobs run on the project's key has an allowance on
+      // it to read, the month's state of the ceiling included (the Fable
+      // review of #3976): anybody else's is `null`, as on an unmetered instance.
+      if (!(await options.onProjectKey(athleteId))) return null;
+      const at = now();
+      const month = monthOf(at);
+      const used = await store.hostedAiUsage(athleteId, month);
+      const spend = await store.hostedAiMonth(month);
+      return {
+        freeWriteUps: { limit: settings.freeWriteUps, used: used.freeWriteUps },
+        writeUps: (await entitled(athleteId))
+          ? { limit: settings.writeUpsPerMonth, used: used.writeUps }
+          : null,
+        rePlans: { limit: settings.replansPerMonth, used: used.rePlans },
+        ceilingReached: full(spend),
+      };
+    },
+
+    async numbers() {
+      if (settings === undefined) return undefined;
+      const spend = await store.hostedAiMonth(monthOf(now()));
+      return {
+        ceiling: dollars(settings.ceiling),
+        hostingBill: dollars(settings.hostingBill),
+        spent: dollars(spend.spent),
+        reserved: dollars(spend.reserved),
+        ceilingReached: full(spend),
+      };
+    },
+  };
+}

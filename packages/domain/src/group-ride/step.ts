@@ -24,6 +24,8 @@
  * | Seat | Power |
  * |---|---|
  * | on the front | the plan's power at its odometer, with the ledger's correction |
+ * | on the front, the rider aside after their pull and the line under the speed asked | that, or what gains {@link GROUP_REGAIN_MPS_PER_SECOND} toward the speed asked, whichever is more (#3593) |
+ * | on the front, the rider aside past their grace and still ahead of the last wheel | what holds {@link GROUP_COME_PAST_SHARE} over the speed asked (#3500, #3593) |
  * | on the front, with anybody ahead of it inside the draft's reach | that, and never more than what holds the speed the rotation asks of it (it eases to nothing for that, and does not sit up) |
  * | on the front of a line that holds for the rider (#3301) | that, and never more than what holds the eased speed; over it, it sits up |
  * | the sweep (#3301) | the wheel rule on a place a wheel gap ahead of the rider, at the rider's speed |
@@ -88,18 +90,44 @@
  * their standing. A bot has no brake here either: a held line loses speed by
  * pedalling nothing and sitting up, as any bot does.
  *
- * After the first wait the line is **paced to the rider** (`no-drop.ts` §5,
- * the owner's ruling of 2026-11-27): it is asked a margin over the rider's
- * remembered pace and rides that as a held line rides its eased speed.
+ * After a real loss of the wheel the line rides **a share of the plan's
+ * speed** (`no-drop.ts` §5, #3593): a cruise share on level road, cut in
+ * steps, and a climbing share read from the rider's own speed on a climb. It
+ * rides that as a held line rides its eased speed.
  *
- * **The ledger while the line is eased**, held or paced. An eased tick is
- * booked as paused (`plan.ts` rule 6), and the road the front covers in it is
- * booked at the plan's own time for that road; so is every tick after it
- * until the front is back at {@link GROUP_LEDGER_RESUME_SHARE} of the plan's
- * speed, and so is a rider's own pull under that speed. So the group is
- * exactly as late when it rides the plan again as it was before: **the eased
- * pace is the rider's ride**, none of it is chased back, and a group that
- * crawled forward is not taken to be early either.
+ * **The speed asked changes smoothly** (#3593). Three things move it, and
+ * each has its bound:
+ *
+ * - *The road.* The plan's speed is carried into a slower stretch as a rider
+ *   at the plan's power carries it ({@link GroupRideState.planSpeedMps}): at
+ *   the foot of a climb the line loses its speed to the hill, and is not
+ *   asked the climb's speed at once.
+ * - *The rider.* The share of that speed no-drop asks moves by
+ *   {@link GROUP_EASE_DOWN_PER_SECOND} and {@link GROUP_EASE_UP_PER_SECOND}
+ *   at most ({@link GroupRideState.easeShare}). The two falls do not add
+ *   outside a hold: the greater of them is the fall.
+ * - *A start.* A line setting off, from the ride's start or from a stop,
+ *   falls by {@link GROUP_SET_OFF_MPS_PER_SECOND} at most toward what keeps
+ *   it on the rider.
+ *
+ * Three steps are left, each a rider's own doing or a climb's: a rider who
+ * has **stopped** has the line at their speed at once; the tick the hold a
+ * stop began **ends**, the line is asked its pace again; and a line
+ * **regrouping** over a crest stops pedalling at once (#3421). The plan's
+ * speed also **rises** at once, over a crest and for a line setting off as
+ * the rider comes up to its wheel: a front under the speed asked rides the
+ * plan's power, gains no faster than that gives it, and nothing sits up.
+ *
+ * **The ledger while the line is eased** (`plan.ts` rule 6, #3593). Time the
+ * line waits or regroups for a rider who is riding **is booked**: the group
+ * is late by it, and makes it up on level road while the rider is on a wheel
+ * at the plan's pace ({@link GroupRideState.makeUpShare}). What is not
+ * booked is the rider's own: a tick with the rider stopped or setting off,
+ * a tick at a cut pace, a rider's own pull under the plan's speed, and the
+ * ticks after any of them until the front is back at
+ * {@link GROUP_LEDGER_RESUME_SHARE} of the plan's speed. The road the front
+ * covers in an unbooked tick is booked at the plan's own time for it, so a
+ * group that crawled forward is not taken to be early.
  *
  * {@link GroupRoad.noDrop} `false` leaves the rule out: the line never holds,
  * nobody sweeps and every tick is booked, as before #3301.
@@ -108,7 +136,9 @@
  *
  * {@link GroupRoad.kind} `drop`: the line rides as with the rule left out,
  * holding its plan and booking every tick, so the group makes its stated
- * average; and `no-drop.ts` still measures where the rider stands, with its
+ * average. **But it leaves with the rider** (#3593, the owner's decision of
+ * 2026-12-01): from the ride's start it sets off as a no-drop line does,
+ * and that set-off is not booked. And `no-drop.ts` still measures where the rider stands, with its
  * one warning and the `dropped` standing (its §6). A dropped rider is out of
  * the order, so no bot rides on their wheel, and their role is `dropped`.
  * {@link GroupRideTick.warningEndsAtMs} is the warning's countdown, for the
@@ -154,6 +184,7 @@ import { GroupRideError } from './errors';
 import {
   noDropRole,
   NO_DROP_REACH_METRES,
+  NO_DROP_SWEEP_TOW_SHARE,
   startNoDrop,
   stepNoDrop,
   type NoDropState,
@@ -161,8 +192,11 @@ import {
 import { stepGroupLedger, GROUP_LEDGER_START, type GroupLedger, type GroupPlan } from './plan';
 import {
   ROTATION_CATCH_UP_SHARE,
+  latchWheelOf,
   ROTATION_EASE_SHARE,
   ROTATION_RIDER_GRACE_MS,
+  ROTATION_SURGE_JUMP_SHARE,
+  riderLifting,
   riderSurging,
   startRotation,
   stepRotation,
@@ -178,6 +212,71 @@ import {
  * again once the front is back at this share of the plan's speed: **98 %**.
  */
 export const GROUP_LEDGER_RESUME_SHARE = 0.98;
+
+/**
+ * The most the speed asked of the line falls in a second, as a share of the
+ * plan's speed: **3 %**, about 0.6 mph a second at 20 mph, a soft-pedal
+ * (#3593, the owner's ruling of 2026-12-01: *no drop from 20 to 12 mph within
+ * seconds*). Not for a rider who has stopped, whose line stops with them, nor
+ * for a line regrouping over a crest, which stops pedalling at once (#3421).
+ */
+export const GROUP_EASE_DOWN_PER_SECOND = 0.03;
+
+/** The most it rises in a second, as a share of the plan's speed: **2 %** (#3593). */
+export const GROUP_EASE_UP_PER_SECOND = 0.02;
+
+/**
+ * The least the plan's speed, as the line is asked it, falls toward the
+ * plan's steady speed for the road under the front, as a share of that speed
+ * a second: **1 %** (#3593, the owner's decision of 2026-12-01 on the sample
+ * rides). See {@link GroupRideState.planSpeedMps}: the speed is carried into
+ * a slower stretch of road as a rider at the plan's power carries it, and
+ * this is the least it falls, so it is the plan's steady speed again within
+ * seconds of the road levelling and not only ever nearer to it.
+ */
+export const GROUP_PLAN_CARRY_LEAST_PER_SECOND = 0.01;
+
+/**
+ * The most the speed asked of a line setting off falls in a second, m/s:
+ * **2.5**, about 5.6 mph a second (#3593). A set-off asks the line what
+ * keeps it on the rider (`no-drop.ts` §`setOffSinceMs`), which moves with
+ * their gap window by window, down to their own speed; bounded so, the line
+ * eases to a rider who comes off the wheel and does not sit up at once.
+ * *The maintainer's choice*: a rider's own standing start is about 2 m/s a
+ * second, and a slower ease left the line ahead of a rider still building.
+ */
+export const GROUP_SET_OFF_MPS_PER_SECOND = 2.5;
+
+/**
+ * The most a front under the speed asked gains a second to get back to it
+ * while the rider is aside after their pull, m/s: **0.08**, 1.8 mph in 10 s, under
+ * the owner's bound for a swing on level road (#3593). Where the plan's own
+ * power gains more, that is what it rides, as it always has.
+ */
+export const GROUP_REGAIN_MPS_PER_SECOND = 0.08;
+
+/**
+ * How far over the speed asked a front rides to come past the rider who has
+ * pulled off and not eased (#3500): **2 %** (#3593, the owner's decision of
+ * 2026-12-01 on the sample rides). It was the rotation's catch-up share,
+ * 12 %, of which a bot on the front reached 5 % within four seconds:
+ * 23.8 mph against 22.6 asked after each of a 200 W rider's pulls, for 7 to
+ * 10 s, over the target and the 5.5 % the make-up may lift a late line by.
+ * A rider it does not pass at this, one who holds the line's speed aside in
+ * its shelter, is not chased: the rotation seats them
+ * (`rotation.ts` §`ROTATION_RIDER_UNPASSED_MS`).
+ */
+export const GROUP_COME_PAST_SHARE = 0.02;
+
+/**
+ * How long the rider must be on a wheel at the plan's pace for the make-up
+ * (`plan.ts` rule 6) to be whole, seconds: **20**. It comes on in proportion,
+ * so a line that has just had the rider back does not ride away from them.
+ */
+export const GROUP_MAKEUP_ON_SECONDS = 20;
+
+/** How long it takes to go once they are not, seconds: **5**. */
+export const GROUP_MAKEUP_OFF_SECONDS = 5;
 
 /**
  * The physics a group's bots ride through, handed in by the caller (see the
@@ -269,6 +368,36 @@ export interface GroupRideState {
    * `null` before the first tick. Read from the rider, never written to them.
    */
   readonly riderWas: { readonly speedMps: number; readonly elapsedSeconds: number } | null;
+  /**
+   * The plan's speed as the line is asked it, m/s; `null` before the first
+   * tick (#3593). The plan's own speed is a steady speed for each stretch of
+   * road, so it steps where the grade does: 26.8 to 18.2 mph at the foot of a
+   * climb after a descent, and a line held to that sat up and braked while a
+   * steady rider rolled past it. A bunch carries its speed into a climb and
+   * loses it to the hill. So this is the speed of a rider in the wind at the
+   * plan's power on the road under the front, who was at this speed a tick
+   * ago: it falls as fast as the hill takes it and no faster, and by
+   * {@link GROUP_PLAN_CARRY_LEAST_PER_SECOND} at least, until it is the
+   * plan's steady speed. Only a fall is carried. Where the plan's speed
+   * rises, over a crest, it is asked at once as it always was: a front that
+   * is under the speed asked rides the plan's power and gains speed as fast
+   * as that power gives it, so nothing sits up, and a rise held back had the
+   * line slower off a crest than the rider on its wheel.
+   */
+  readonly planSpeedMps: number | null;
+  /**
+   * The speed asked of the line as a share of {@link planSpeedMps}, at most 1
+   * (#3593): moved toward what no-drop asks by no more than
+   * {@link GROUP_EASE_DOWN_PER_SECOND} and {@link GROUP_EASE_UP_PER_SECOND},
+   * or down by {@link GROUP_SET_OFF_MPS_PER_SECOND} for a line setting off.
+   */
+  readonly easeShare: number;
+  /**
+   * How much of the make-up the front rides, 0 to 1 (#3593, `plan.ts` rule
+   * 6): on over {@link GROUP_MAKEUP_ON_SECONDS} while the rider is on a wheel
+   * at the plan's pace, off over {@link GROUP_MAKEUP_OFF_SECONDS} otherwise.
+   */
+  readonly makeUpShare: number;
 }
 
 /** What one tick reads besides the state. */
@@ -279,12 +408,30 @@ export interface GroupRideInput {
   readonly rider: MemberView;
   /** Whether the rider pressed pull off since the last tick. */
   readonly riderSignal?: boolean;
+  /**
+   * The rider's power now, watts, or `null` with no live reading (#3498, the
+   * owner's ruling of 2026-11-30): the rotation reads it to tell a surge, a
+   * jump over the rider's own recent average, from a steady effort over the
+   * group's speed. Absent or `null`, the surge is read on speed alone.
+   */
+  readonly riderPowerWatts?: number | null;
   /** Whether the rider has chosen to sit in. */
   readonly riderSittingIn?: boolean;
   /**
-   * Whether the rider has stopped pedalling, or has no power reading: the
-   * group waits (#3301, ADR 0101 D-4.4 and D-6.11). The caller's word, from
-   * the ride's own pause and sensor state; absent, riding.
+   * The length the rider has chosen for their pull now, ms (#3631,
+   * `rotation.ts` §`RotationView.riderPullMs`): for their pull running and
+   * every one after. Absent, the length the line has.
+   */
+  readonly riderPullMs?: number;
+  /**
+   * The caller's word that the rider has stopped: the group waits (#3301,
+   * ADR 0101 D-4.4 and D-6.11). The game says it while the rider's power
+   * reading is not live, and for nothing else; absent, riding. A rider who
+   * stops pedalling with a live reading is not this: the line waits for them
+   * by their gap, as for any rider. **Not a paused ride** (#3621,
+   * the owner's ruling of 2026-12-01): a ride that is paused is not stepped
+   * at all, so the whole group stands still and nothing is owed for the
+   * time (`apps/web` §`ride-group.ts`, `GroupRideSessionStep.paused`).
    */
   readonly riderStopped?: boolean;
   /** The tightest bend radius on the road just ahead of the front, metres; absent or `null`, straight. */
@@ -314,7 +461,9 @@ export interface GroupRideTick {
   readonly draft: Readonly<Record<string, number>>;
   /**
    * The group's speed now, m/s: what the plan asks of the line on the road
-   * under the front, or less where the line holds for the rider (#3301).
+   * under the front, carried over a change of grade
+   * ({@link GroupRideState.planSpeedMps}), or less where the line holds for
+   * the rider (#3301).
    */
   readonly groupSpeedMps: number;
   /**
@@ -331,6 +480,33 @@ function riderIdOf(line: readonly LineMember[]): string {
     throw new GroupRideError('line-invalid', 'a group ride needs exactly one rider in its line');
   }
   return (riders[0] as LineMember).id;
+}
+
+/**
+ * The plan's speed as the line is asked it this tick
+ * ({@link GroupRideState.planSpeedMps}). Where the plan's steady speed for
+ * the road under the front is under the speed `was`, the speed, a tick on,
+ * of a rider in the wind at the plan's power there who was at `was`: falling
+ * by {@link GROUP_PLAN_CARRY_LEAST_PER_SECOND} at least and never under the
+ * steady speed. The plan's power is its own for that road, with no
+ * correction from the ledger: what the steady speed is the speed of. Where
+ * the steady speed is the higher, it is the answer at once.
+ */
+function carriedPlanSpeed(
+  was: number | null,
+  frontM: number,
+  elapsed: number,
+  road: GroupRoad,
+): number {
+  const { course, plan, physics } = road;
+  const steady: number = plan.speedNowAt(frontM);
+  if (was === null || !(steady > 0) || was <= steady) return steady;
+  const power: number = plan.powerAt(frontM, { ridingSeconds: plan.plannedSecondsAt(frontM) });
+  const grade: number = gradeAt(course, Math.max(0, frontM));
+  const gained =
+    ((power - physics.holdWatts(was, grade, 1)) / (physics.massKilograms * was)) * elapsed;
+  const least = GROUP_PLAN_CARRY_LEAST_PER_SECOND * steady * elapsed;
+  return Math.max(steady, was + Math.min(gained, -least));
 }
 
 /**
@@ -365,11 +541,15 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
     atMs: setup.atMs,
     rotation,
     ledger: GROUP_LEDGER_START,
-    noDrop: startNoDrop(setup.atMs),
+    // A ride begins as a stop ends: the line sets off with the rider (#3593).
+    noDrop: startNoDrop(setup.atMs, true),
     heldFromM: null,
     onDropRules: false,
     bots,
     riderWas: null,
+    planSpeedMps: null,
+    easeShare: 1,
+    makeUpShare: 0,
   };
 }
 
@@ -407,7 +587,7 @@ export function stepGroupRide(
   // The rotation decides on the line as the tick began. A rider who is not on
   // the route yet is still on a line: the road is read where the route starts.
   const frontM = at(state.rotation.order[0] as string).distanceM;
-  const planSpeedMps: number = plan.speedNowAt(frontM);
+  const planSpeedMps = carriedPlanSpeed(state.planSpeedMps, frontM, elapsed, road);
 
   // No-drop decides first, on the same windows: the rider's seat, the sweep,
   // and whether the line holds for the rider and how fast. On a drop ride it
@@ -427,6 +607,7 @@ export function stepGroupRide(
   const rules = road.noDrop !== false && kind !== 'drop';
   let noDrop = state.noDrop;
   let lineBefore = state.rotation;
+  const riderWatts = input.riderPowerWatts ?? null;
   if (road.noDrop !== false) {
     const decided = stepNoDrop(state.noDrop, {
       atMs: state.atMs,
@@ -439,14 +620,88 @@ export function stepGroupRide(
         : planSpeedMps,
       course,
       riderStopped: input.riderStopped ?? false,
+      // A break is read from the rider's power where there is a reading
+      // (`no-drop.ts` §1, #3593): a jump over their own recent average, as
+      // the rotation reads a surge, or a power that far over what the plan
+      // has the front ride on this road, which a rider who set off at it
+      // never jumps to.
+      riderLifting:
+        riderLifting(state.rotation, riderWatts) ||
+        (riderWatts !== null &&
+          riderWatts >=
+            (plan.powerAt(frontM, { ridingSeconds: plan.plannedSecondsAt(frontM) }) as number) *
+              (1 + ROTATION_SURGE_JUMP_SHARE)),
+      riderPowerRead: riderWatts !== null,
       ...(drop ? { drop } : {}),
     });
     noDrop = decided.state;
     lineBefore = decided.rotation;
   }
-  // Eased: held for the rider, or paced to them (#3301).
-  const easing = noDrop.easedSpeedMps !== null;
-  const groupSpeedMps = noDrop.easedSpeedMps ?? planSpeedMps;
+  // Eased: held for the rider, or paced to them (#3301). The share of the
+  // plan's speed asked moves slowly toward no-drop's (#3593), so a hold that
+  // begins or ends is never a step in the line's speed. A rider who has
+  // stopped has the line at their speed at once: a stop is not a swing.
+  const wantedShare =
+    noDrop.easedSpeedMps === null || !(planSpeedMps > 0)
+      ? 1
+      : Math.min(1, noDrop.easedSpeedMps / planSpeedMps);
+  const stopped = input.riderStopped ?? false;
+  // Not booked as riding (below): stopped, or setting off from a stop in the
+  // hold it began, or from the ride's start (`no-drop.ts` §`setOffSinceMs`).
+  const stopping = stopped || noDrop.restarting || noDrop.setOffSinceMs !== null;
+  // And a line that held for a rider who stopped sets off with them as it
+  // stopped with them: the tick that hold ends, it is asked its pace again.
+  const setsOff = state.noDrop.restarting && noDrop.hold === null;
+  // Nor does the rise bind while the line holds for a rider behind it, a soft
+  // wait apart: there it is asked the rider's own speed less their gap, which
+  // moves no faster than the rider does, and a line that could not get going
+  // again was ridden through by the rider it had waited for.
+  const comingBack = noDrop.hold !== null && !noDrop.softWait;
+  // Setting off, it is asked what keeps it on the rider, window by window,
+  // and falls toward that by the set-off's own limit: a rider who moves about
+  // a few metres off the wheel does not have the line sit up and come back.
+  // The limit is measured from the speed the line's front is riding where
+  // the line is asked more than that: a line still building is asked its
+  // whole pace, far over what it rides, and an ease counted down from there
+  // would not reach it before the rider was gone. A rise is asked at once.
+  // A front under the speed asked rides the plan's power and gains no faster
+  // than that gives it; and the rotation reads the speed asked once a window,
+  // so a rise let in a little a tick reached the bots a window late, and the
+  // rider rode through a line that was slow to come up to them.
+  const lineMps = at(state.rotation.order[0] as string).speedMps;
+  const askedWasMps = state.easeShare * planSpeedMps;
+  const wantedMps = wantedShare * planSpeedMps;
+  const setOffMps =
+    wantedMps < askedWasMps
+      ? Math.max(wantedMps, Math.min(askedWasMps, lineMps) - GROUP_SET_OFF_MPS_PER_SECOND * elapsed)
+      : wantedMps;
+  // Nor does the fall bind over a crest: a regrouping line stops pedalling
+  // at once, as it always has (#3421). It cannot brake (#3406), so every
+  // second it pedalled on down the descent was road the rider had to make up.
+  // And the two falls do not add. At the foot of a climb the plan's speed is
+  // falling as the hill takes it, and a share cut for the rider on an earlier
+  // climb comes in on the same road: the speed asked falls by the greater of
+  // the two in a tick, the hill's or the ease's, and never by their sum, which
+  // sat the line up at the foot of every climb after the first.
+  const planFellMps = state.planSpeedMps === null ? 0 : state.planSpeedMps - planSpeedMps;
+  const easedShare = Math.max(wantedShare, state.easeShare - GROUP_EASE_DOWN_PER_SECOND * elapsed);
+  const leastMps =
+    (state.planSpeedMps ?? planSpeedMps) * state.easeShare -
+    Math.max(planFellMps, GROUP_EASE_DOWN_PER_SECOND * planSpeedMps * elapsed);
+  const easeShare =
+    stopped || setsOff || noDrop.hold === 'regrouping'
+      ? wantedShare
+      : stopping && planSpeedMps > 0
+        ? Math.min(1, setOffMps / planSpeedMps)
+        : wantedShare < state.easeShare
+          ? noDrop.hold === null && planFellMps > 0 && planSpeedMps > 0
+            ? Math.min(state.easeShare, Math.max(easedShare, leastMps / planSpeedMps))
+            : easedShare
+          : comingBack
+            ? wantedShare
+            : Math.min(wantedShare, state.easeShare + GROUP_EASE_UP_PER_SECOND * elapsed);
+  const easing = easeShare < 1;
+  const groupSpeedMps = easing ? planSpeedMps * easeShare : planSpeedMps;
 
   // The road a held line covered in the last tick, at the plan's own time for it.
   const ledger =
@@ -458,15 +713,38 @@ export function stepGroupRide(
           false,
         );
 
-  // The eased pace is the rider's ride, not time the plan lost: an eased tick
-  // is not booked as riding, and nor is one after it until the front is back
-  // at the plan's speed, so getting back up to speed is not chased either.
-  // A rider on the front who is under the group's speed is riding their own
-  // pull: that is theirs too.
+  // What the ledger is not told (`plan.ts` rule 6, #3593). A stop is not
+  // chased: a tick with the rider stopped, or setting off from a stop in the
+  // hold it began, is not booked as riding, and nor is one after it until the
+  // front is back at the plan's speed. Nor is a pace cut for the rider: that
+  // is their ride. A rider on the front who is under the group's speed is
+  // riding their own pull: that is theirs too. Every other eased tick, a wait
+  // or a regroup for a rider who is riding, is riding time, so the group is
+  // late by it and makes it up on level road.
   const frontId = state.rotation.order[0] as string;
   const underSpeed = at(frontId).speedMps < GROUP_LEDGER_RESUME_SHARE * planSpeedMps;
-  const unbooked =
-    rules && (easing || (underSpeed && (state.heldFromM !== null || frontId === riderId)));
+  const paced = noDrop.hold === null && noDrop.easedSpeedMps !== null;
+  // A drop ride books every tick but its set-off from the ride's start: the
+  // line leaves with the rider (the owner's decision of 2026-12-01), and its
+  // stated average is over the road from there.
+  const unbooked = rules
+    ? stopping || paced || (underSpeed && (state.heldFromM !== null || frontId === riderId))
+    : road.noDrop !== false && noDrop.setOffSinceMs !== null;
+  // The make-up, only while the rider is on a wheel at the plan's pace: in a
+  // seat behind one, no hold, no cut share, and not while the line is still
+  // coming back up to its pace. It comes on slowly and goes quickly.
+  const onAWheel =
+    rules &&
+    !drop &&
+    noDrop.hold === null &&
+    noDrop.standing === 'with' &&
+    noDrop.easedSpeedMps === null &&
+    (noDrop.paceShare ?? 1) >= 1 &&
+    !easing &&
+    lineBefore.order.indexOf(riderId) > 0;
+  const makeUpShare = onAWheel
+    ? Math.min(1, state.makeUpShare + elapsed / GROUP_MAKEUP_ON_SECONDS)
+    : Math.max(0, state.makeUpShare - elapsed / GROUP_MAKEUP_OFF_SECONDS);
 
   const view: RotationView = {
     atMs: state.atMs,
@@ -476,7 +754,10 @@ export function stepGroupRide(
     climbAheadM,
     bendRadiusM: input.bendRadiusM ?? null,
     riderSignal: input.riderSignal ?? false,
+    riderPowerWatts: input.riderPowerWatts ?? null,
     riderSittingIn: input.riderSittingIn ?? false,
+    // #3631: the pull length the rider has chosen, where the ride hands one.
+    ...(input.riderPullMs === undefined ? {} : { riderPullMs: input.riderPullMs }),
   };
   const decision = stepRotation(lineBefore, view);
   // A dropped rider is out of the order, so the rotation gives them no role.
@@ -549,28 +830,49 @@ export function stepGroupRide(
     const asked = rotation.demands[id] as number;
     let wanted: number;
     if (id === noDrop.sweep) {
-      // The sweep: a wheel gap ahead of the rider, at the rider's speed. The
-      // wheel rule on a place two gaps up the road from them.
       const rider = at(riderId);
-      wanted = botWheelWatts({
-        gapMetres: rider.distanceM + 2 * BOT_TACTIC_WHEEL_GAP_METRES - own.distanceM,
-        closingMetresPerSecond: own.speedMps - rider.speedMps,
-        holdWatts: physics.holdWatts(rider.speedMps, grade, k) + surplusOf(riderId),
-        cpWatts,
-      });
+      // #3498, the owner's ruling of 2026-11-30: a rider on the sweep's
+      // wheel is towed back up to the line (`no-drop.ts` §2 decides when),
+      // {@link NO_DROP_SWEEP_TOW_SHARE} over their speed and never past the
+      // wheel of the bot ahead of it. Holding each other's speed, the two went
+      // down together and the line rode away to the reach.
+      const towGap = own.distanceM - rider.distanceM;
+      if (noDrop.towing && seat > 0 && towGap > 0) {
+        const towMps = rider.speedMps * (1 + NO_DROP_SWEEP_TOW_SHARE);
+        wanted = Math.min(
+          onWheel(order[seat - 1] as string),
+          botWheelWatts({
+            gapMetres: BOT_TACTIC_WHEEL_GAP_METRES,
+            closingMetresPerSecond: own.speedMps - towMps,
+            holdWatts: physics.holdWatts(towMps, grade, k),
+            cpWatts,
+          }),
+        );
+      } else {
+        // The sweep: a wheel gap ahead of the rider, at the rider's speed. The
+        // wheel rule on a place two gaps up the road from them.
+        wanted = botWheelWatts({
+          gapMetres: rider.distanceM + 2 * BOT_TACTIC_WHEEL_GAP_METRES - own.distanceM,
+          closingMetresPerSecond: own.speedMps - rider.speedMps,
+          holdWatts: physics.holdWatts(rider.speedMps, grade, k) + surplusOf(riderId),
+          cpWatts,
+        });
+      }
     } else if (seat === 0) {
-      const planned: number = plan.powerAt(own.distanceM, ledger);
+      const planned: number = plan.powerAt(own.distanceM, ledger, makeUpShare);
       if (easing) {
         // A held or paced line rides the eased speed, and sits up when it is over it.
         wanted = Math.min(planned, held(asked));
       } else {
         // #3500: the rider who pulled off is still aside and ahead of the
         // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
-        // comes past them at the catch-up margin, its front leading it,
+        // comes past them at the come-past margin, its front leading it,
         // rather than being held in the shelter of a rider it is meant to
         // pass. A rider above that margin cannot be passed: the rotation
-        // seats them last after ROTATION_RIDER_CHANGE_MOST_MS. One who eases
-        // as asked is behind a line of six in about 3 s, long before, and the
+        // seats them last, ROTATION_RIDER_UNPASSED_MS after the grace where
+        // they are no slower than the front, and after
+        // ROTATION_RIDER_CHANGE_MOST_MS whatever they ride. One who eases as
+        // asked is behind a line of six in about 3 s, long before, and the
         // line holds its speed.
         const { pull } = rotation.state;
         const last = order[order.length - 1] as string;
@@ -592,12 +894,29 @@ export function stepGroupRide(
           noDrop.standing !== 'off-the-front' &&
           ahead.length > 0 &&
           ahead.every((other) => other === riderId && order.indexOf(other) === 1);
+        // #3593: with the rider aside after their pull, a front under the
+        // speed asked rides up to it, and not only the plan's power. A rider
+        // whose pull sagged leaves the line under its pace (21.1 mph of 22.6
+        // at 200 W in the sample rides), the plan's power takes 20 s and more
+        // to bring it back, and the rider was not passed in their grace: the
+        // come-past then lifted the line over its pace to do it. Riding up to
+        // the speed asked from the first seconds of the change, the line is
+        // past them by the end of it. Never over the speed asked, where
+        // `held` eases, and gaining no more than the regain's limit: what
+        // holds its own speed and that much more, or the plan's power.
+        const regain =
+          physics.holdWatts(own.speedMps, grade, k) +
+          physics.massKilograms * GROUP_REGAIN_MPS_PER_SECOND * own.speedMps;
+        const ownPace =
+          rotation.state.aside === riderId
+            ? Math.max(planned, Math.min(held(asked), regain))
+            : planned;
         wanted = comingPast
-          ? Math.max(0, held(asked * (1 + ROTATION_CATCH_UP_SHARE)))
+          ? Math.max(0, held(asked * (1 + GROUP_COME_PAST_SHARE)))
           : ahead.length === 0
-            ? planned
+            ? ownPace
             : Math.min(
-                planned,
+                ownPace,
                 Math.max(0, held(through ? asked * (1 + ROTATION_CATCH_UP_SHARE) : asked)),
               );
       }
@@ -616,7 +935,8 @@ export function stepGroupRide(
       // speed where the line is slower than it is asked: behind a rider on
       // the front who cannot hold the group's speed it still drops back
       // (#3301), and the line is not left waiting for a change to finish.
-      const last = onWheel(order[order.length - 1] as string);
+      // #3498: never onto a rider who is up the road of the last bot.
+      const last = onWheel(latchWheelOf(order, members, riderId));
       const drift = Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE));
       wanted = rotation.roles[id] === 'latching' ? last : Math.max(last, held(drift));
     }
@@ -655,6 +975,9 @@ export function stepGroupRide(
       onDropRules: drop,
       bots,
       riderWas: { speedMps: input.rider.speedMps, elapsedSeconds: elapsed },
+      planSpeedMps,
+      easeShare,
+      makeUpShare,
     },
     rotation,
     line: view,

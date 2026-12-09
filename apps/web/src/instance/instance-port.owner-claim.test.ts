@@ -161,7 +161,8 @@ describe('claiming the owner from the app — #2823', () => {
     expect(outcome).toEqual({ kind: 'pending', comparisonCode: pending?.comparisonCode, card });
     expect(outcome.kind === 'pending' ? outcome.comparisonCode : '').toMatch(/^\d{6}$/);
     // The card was checked first, then the code went sealed: nothing in plaintext.
-    expect(send.paths).toEqual(['/v1/instance/keys', '/v1/sealed']);
+    // A probe first (#3913, ADR 0109 D-5): a new pin seals nothing before its answer.
+    expect(send.paths).toEqual(['/v1/instance/keys', '/v1/sealed', '/v1/sealed']);
     expect(send.paths).not.toContain(CLAIM_PATH);
     // A claim keeps nothing on the device: the sign-in after it does.
     expect(tablet.storage.map.size).toBe(0);

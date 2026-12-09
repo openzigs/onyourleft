@@ -11,14 +11,16 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { createDiskBlobStore } from '../blob/disk-blob-store.ts';
+import { createRooms } from '../rooms/rooms.ts';
+import { ROOM_GPX, roomBody } from '../rooms/rooms-testing.ts';
 import { openServingStore } from '../store/serving.ts';
 import { ATHLETE_A, activityRecordFixture, seedWorld } from '../store/testing/index.ts';
 import { backupLoop } from './commands.ts';
@@ -261,6 +263,65 @@ describe('backup and a performed restore — #791 criterion 4, #52, #807', () =>
     }
     expect(await readdir(join(root, 'on-box'))).toHaveLength(2);
     expect(await readdir(join(root, 'usb'))).toEqual(await readdir(join(root, 'on-box')));
+  });
+});
+
+/** Every file under `root`, by full path. */
+async function filesUnder(root: string): Promise<string[]> {
+  return (await readdir(root, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name));
+}
+
+/** The files among `files` whose bytes hold `text`. */
+async function holding(files: readonly string[], text: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const file of files) {
+    if ((await readFile(file)).includes(text)) found.push(file);
+  }
+  return found;
+}
+
+describe('a room’s route is in no backup — #3731', () => {
+  // A room's route is the creator's own file, real coordinates and all, kept
+  // only while the room is open (#784, #948). The local snapshot is what the
+  // off-box backup copies, so a route in it would outlive its room for as
+  // long as the restic set keeps the snapshot.
+  it('backs up an instance with an open room, and no file of the snapshot holds its route', async () => {
+    const { directory: root, live, store } = await populated();
+    // The rooms as `instance.ts` builds them: their routes in a blob store of
+    // their own, under the blob directory's `rooms/`.
+    const rooms = createRooms({
+      store,
+      routes: createDiskBlobStore(join(live.blobs, 'rooms')),
+      nameFor: () => Promise.resolve(undefined),
+      now: () => Date.now(),
+    });
+    const made = await rooms.create(
+      {
+        athleteId: ATHLETE_A,
+        deviceKey: 'a'.repeat(64),
+        tokenSha256: 'b'.repeat(64),
+        standing: 'active',
+      },
+      roomBody(),
+    );
+    expect(made.ok, JSON.stringify(made)).toBe(true);
+    // A coordinate from the route: on the live disk while the room is open…
+    const coordinate = 'lat="51.501000"';
+    expect(ROOM_GPX).toContain(coordinate);
+    expect(await holding(await filesUnder(live.blobs), coordinate)).toHaveLength(1);
+
+    const backup = run(live, 'backup', join(root, 'backups'));
+    await store.close();
+    expect(backup.status, backup.stderr).toBe(0);
+    // …and in no file of the snapshot: not under the blobs, not in the database.
+    const snapshot = await filesUnder(join(root, 'backups'));
+    expect(snapshot.some((file) => file.endsWith(`${sep}instance.sqlite`))).toBe(true);
+    expect(await holding(snapshot, coordinate)).toEqual([]);
+    expect(snapshot.filter((file) => file.includes(`${sep}rooms${sep}`))).toEqual([]);
+    // The synced files are all there: only the room's route is left out.
+    expect(backup.report).toMatchObject({ command: 'backup', blobs: 2 });
   });
 });
 

@@ -9,6 +9,15 @@
  * throws — it cannot quietly do nothing. The type in `migrations/index.ts`
  * refuses it at compile time too; this is the half that also covers a module
  * whose `down` was deleted and cast back.
+ *
+ * ⚠️ **A step is all or nothing** (#3942). Each `migrateToLatest`,
+ * `migrateUpOne` and `migrateDownOne` runs in ONE transaction: every
+ * migration in it, and the `kysely_migration` row that records it, commit
+ * together or not at all, so a migration that fails part-way leaves the
+ * database as the step found it and a retry starts clean. That needs an
+ * adapter that admits SQLite's DDL is transactional
+ * (`busy-retry.ts` §`TransactionalDdlSqliteAdapter`); {@link migratorFor}
+ * refuses any other rather than run a step that could stop half-done.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -45,6 +54,11 @@ function migratorFor(
   db: Kysely<unknown>,
   migrations: Readonly<Record<string, InstanceMigration>>,
 ): Migrator {
+  if (!db.getExecutor().adapter.supportsTransactionalDdl) {
+    throw new MigrationError(
+      'Migrations run only through a dialect whose steps are transactional (open-sql-store.ts §openKysely). Nothing was changed.',
+    );
+  }
   return new Migrator({ db, provider: reversibleProvider(migrations) });
 }
 
@@ -60,12 +74,40 @@ async function settle(
   return results?.length ?? 0;
 }
 
+/**
+ * One step of the migrator, in ONE transaction when it has anything to do
+ * (#3942). A step with nothing to do runs without one: it still reads and
+ * checks the record as Kysely does, but takes no write lock, because every
+ * store open runs `migrateToLatest` (`open-sql-store.ts`), and an up-to-date
+ * store opened beside a serving instance must not queue behind its writes.
+ */
+async function step(
+  db: Kysely<unknown>,
+  migrations: Readonly<Record<string, InstanceMigration>>,
+  direction: 'latest' | 'up' | 'down',
+): Promise<number> {
+  const migrator = migratorFor(db, migrations);
+  const infos = await migrator.getMigrations();
+  const idle =
+    direction === 'down'
+      ? infos.every((info) => info.executedAt === undefined)
+      : infos.every((info) => info.executedAt !== undefined);
+  const options = { disableTransactions: idle };
+  return settle(
+    direction === 'latest'
+      ? migrator.migrateToLatest(options)
+      : direction === 'up'
+        ? migrator.migrateUp(options)
+        : migrator.migrateDown(options),
+  );
+}
+
 /** Apply every migration not yet applied. Answers how many were applied. */
 export function migrateToLatest(
   db: Kysely<unknown>,
   migrations: Readonly<Record<string, InstanceMigration>> = MIGRATIONS,
 ): Promise<number> {
-  return settle(migratorFor(db, migrations).migrateToLatest());
+  return step(db, migrations, 'latest');
 }
 
 /** Undo the most recent migration. Answers how many were undone (0 or 1). */
@@ -73,7 +115,7 @@ export function migrateDownOne(
   db: Kysely<unknown>,
   migrations: Readonly<Record<string, InstanceMigration>> = MIGRATIONS,
 ): Promise<number> {
-  return settle(migratorFor(db, migrations).migrateDown());
+  return step(db, migrations, 'down');
 }
 
 /** Apply the next migration only. Answers how many were applied (0 or 1). */
@@ -81,7 +123,7 @@ export function migrateUpOne(
   db: Kysely<unknown>,
   migrations: Readonly<Record<string, InstanceMigration>> = MIGRATIONS,
 ): Promise<number> {
-  return settle(migratorFor(db, migrations).migrateUp());
+  return step(db, migrations, 'up');
 }
 
 /** The names of the migrations applied to `db`, oldest first. */

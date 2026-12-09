@@ -707,19 +707,41 @@ export interface GroupRideLogEntry {
 }
 
 /** Every press a group ride keeps. @see GroupRidePress */
-export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
+export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out', 'pull-length'] as const;
+
+/** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
+export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
+export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
 
 /**
  * One thing the rider told the group (#3307, ADR 0101 D-3.7): a pull-off
  * press that was taken, so one made on the front, or the sit-in choice
  * turned on (`sit-in`) or off (`sit-out`). A word from a closed list and a
  * time, and no text.
+ *
+ * **`pull-length`** (#3631): the rider changed how long their pull is, and
+ * `seconds` is the length they chose, from then on. It is on that press and
+ * on no other. ⚠️ Nothing replays a kept ride yet: the presses are kept so
+ * that a replay could hand the line what it was ridden with, and one would
+ * have to know that a press kept at a ride time is taken by the rotation at
+ * its **next** decision window. The
+ * ride offers 10 s to 2 min in steps of 10 s (`apps/web`
+ * §`group-ride/rider-input.ts`); what is kept is held only to
+ * {@link GROUP_RIDE_PULL_SECONDS_LEAST} – {@link GROUP_RIDE_PULL_SECONDS_MOST},
+ * so a later build may offer other lengths without a fact going unread.
  */
-export interface GroupRidePress {
-  /** Seconds of the group ride ridden when it was made, from nought. */
-  readonly at: number;
-  readonly press: (typeof GROUP_RIDE_PRESSES)[number];
-}
+export type GroupRidePress =
+  | {
+      /** Seconds of the group ride ridden when it was made, from nought. */
+      readonly at: number;
+      readonly press: Exclude<(typeof GROUP_RIDE_PRESSES)[number], 'pull-length'>;
+    }
+  | {
+      readonly at: number;
+      readonly press: 'pull-length';
+      /** The pull length chosen, seconds. */
+      readonly seconds: number;
+    };
 
 /**
  * One correction the rider's cue selector returned (#3383, ADR 0101 D-5.6):
@@ -897,7 +919,8 @@ export interface DraftSpan {
  * - `cut-short`: the block was begun and not finished — the workout was ended
  *   in it, the recording ended or died in it, or the recording began after it
  *   had started. Its figures are over what was ridden of it.
- * - `skipped`: the workout ended before this block came up.
+ * - `skipped`: the workout ended before this block came up, or the rider
+ *   started the workout after it (#3616).
  */
 export type WorkoutBlockOutcome = 'ridden' | 'cut-short' | 'skipped';
 
@@ -930,6 +953,13 @@ export type WorkoutBlockFact =
        * Present only as `true`: such a block is not a block ridden badly.
        */
       readonly eased?: true;
+      /**
+       * #3616: the rider started the workout in this block, this many seconds
+       * into its plan — a step they picked, *Skip warm-up*, or a time. Present
+       * only on that block, and only for a start after the plan's beginning;
+       * the blocks before it are `skipped`.
+       */
+      readonly startOffset?: Seconds;
       readonly startedAt: UnixSeconds;
       readonly elapsedTime: Seconds;
       readonly movingTime: Seconds;

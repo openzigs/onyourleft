@@ -17,6 +17,10 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		17750A012FEA000000000002 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = 17750A012FEA000000000001 /* PrivacyInfo.xcprivacy */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		17650A012FF1000000000002 /* RideKeepAlivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */; };
+		17650A022FF1000000000002 /* OnYourLeftBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */; };
+		17630A012FF2000000000002 /* RideRestorationCentral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17630A012FF2000000000001 /* RideRestorationCentral.swift */; };
+		17630A032FF2000000000002 /* RideRestorationCore in Frameworks */ = {isa = PBXBuildFile; productRef = 17630A032FF2000000000001 /* RideRestorationCore */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -31,6 +35,9 @@
 		17750A012FEA000000000001 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
+		17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideKeepAlivePlugin.swift; sourceTree = "<group>"; };
+		17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourLeftBridgeViewController.swift; sourceTree = "<group>"; };
+		17630A012FF2000000000001 /* RideRestorationCentral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideRestorationCentral.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -40,6 +47,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				4D22ABE92AF431CB00220026 /* CapApp-SPM in Frameworks */,
+				17630A032FF2000000000002 /* RideRestorationCore in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -67,6 +75,9 @@
 			isa = PBXGroup;
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */,
+				17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */,
+				17630A012FF2000000000001 /* RideRestorationCentral.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -98,6 +109,7 @@
 			name = App;
 			packageProductDependencies = (
 				4D22ABE82AF431CB00220026 /* CapApp-SPM */,
+				17630A032FF2000000000001 /* RideRestorationCore */,
 			);
 			productName = App;
 			productReference = 504EC3041FED79650016851F /* App.app */;
@@ -130,6 +142,7 @@
 			mainGroup = 504EC2FB1FED79650016851F;
 			packageReferences = (
 				D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */,
+				17630A042FF2000000000001 /* XCLocalSwiftPackageReference "RideRestoration" */,
 			);
 			productRefGroup = 504EC3051FED79650016851F /* Products */;
 			projectDirPath = "";
@@ -164,6 +177,9 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				17650A022FF1000000000002 /* OnYourLeftBridgeViewController.swift in Sources */,
+				17650A012FF1000000000002 /* RideKeepAlivePlugin.swift in Sources */,
+				17630A012FF2000000000002 /* RideRestorationCentral.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -370,6 +386,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = "CapApp-SPM";
 		};
+		17630A042FF2000000000001 /* XCLocalSwiftPackageReference "RideRestoration" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = RideRestoration;
+		};
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
@@ -377,6 +397,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D4C12C0A2AAA248700AAC8A2 /* XCLocalSwiftPackageReference "CapApp-SPM" */;
 			productName = "CapApp-SPM";
+		};
+		17630A032FF2000000000001 /* RideRestorationCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 17630A042FF2000000000001 /* XCLocalSwiftPackageReference "RideRestoration" */;
+			productName = RideRestorationCore;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

@@ -39,6 +39,17 @@ bash scripts/check-repo-rules.sh
 # the number is what the suite prints, so read the run rather than this line.
 bash scripts/check-repo-rules.test.sh
 
+# The hosted-secret paths REL003 refuses (#3738), at the points that see a path
+# before CI does. `staged` and `pre-push` are what the tracked hooks in
+# .githooks/ run, and they also run REL004's content rule over the staged copy
+# and each pushed commit's files: turn them on once per clone with the line
+# below. `range` is what CI runs over every commit of a pull request, paths
+# only (section 4c "Secret paths added in the range -- #3738"). Exits 0 clean,
+# 1 on a finding, 2 when the check could not run. Its cases are in
+# check-repo-rules.test.sh.
+git config core.hooksPath .githooks
+bash scripts/check-secret-paths.sh range origin/main HEAD
+
 # Verify the licence texts are byte-identical to the canonical ones, by
 # reproducing the two SHA-256 digests recorded in docs/adr/0001-licence.md.
 # The digests are read out of the ADR rather than duplicated in the script, and
@@ -66,6 +77,114 @@ bash scripts/check-doc-links.sh
 # Test that checker. Fixture-driven; 28 cases.
 bash scripts/check-doc-links.test.sh
 
+# REL004's patterns over a pull request's text (#3726): a public address, a
+# ping URL, an ntfy topic, a tailnet name, a Grafana stack, a B2 or Resend key,
+# the project's hostname. JSON escapes are undone first; a finding names the
+# line and the kind, never the value. Exit 0 clean, 1 found, 2 nothing checked
+# (empty stdin, a NUL byte or UTF-16 on stdin, or a pattern library that did not
+# load or failed). Read the title, `reviews` and `commits` too: each is as
+# public as the body. Inline review comments are not in `gh pr view`; they come
+# from the REST endpoint below, body only (a comment's `diff_hunk` quotes the
+# diff, which REL004 reads).
+gh pr view N --json title,body,comments,reviews,commits | bash scripts/check-pr-text.sh
+gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body' | bash scripts/check-pr-text.sh
+
+# Its suite: synthetic text only, from scripts/deploy-values.cases.sh, the
+# table REL004's fixtures use too. Part of `check:repo`.
+bash scripts/check-pr-text.test.sh
+
+# The hosted box's bootstrap and security checklist (#3728), and their suites:
+# fake commands on PATH, a directory standing in for `/`, synthetic fixtures.
+# No box and no network. CI's `vps` shard runs both suites and shellchecks
+# the scripts. How to run the two scripts for real: docs/self-hosting/vps.md.
+bash apps/instance/deploy/vps/bootstrap.test.sh
+bash apps/instance/deploy/vps/check.test.sh   # every case; CI runs --part host, backup and outside side by side
+
+# The hosted box's alerting (#3732): the PAM login push, the daily check,
+# host-metrics.sh and alerting.sh, with a fake `curl` that records what would
+# leave the box. CI's `vps` shard runs it. The alert rules and Alloy's
+# configuration are held by apps/instance/src/vps-alerting.test.ts, and the
+# instance's /metrics labels by apps/instance/src/metrics-labels.test.ts.
+bash apps/instance/deploy/vps/alerting.test.sh
+
+# The PAM login hook against a hostile ~/.pam_environment on a real Ubuntu
+# 24.04 sshd and sudo (#3840's security review): LD_PRELOAD, BASH_ENV, PATH
+# and the old test seam planted by the ops user, then a login and a sudo.
+# Needs Docker and the network (apt); not in CI. Run it on any change to
+# login-push.sh or to the PAM line alerting.sh writes.
+bash apps/instance/deploy/vps/login-push.drill.sh
+
+# The VPS compose stack proved through real requests (#3729): Docker and
+# Compose 2.24+, about six minutes, PASS/FAIL lines only. Not in CI: it
+# builds the instance image and runs the whole stack. Its compose and
+# Caddyfile lines are held in CI by apps/instance/src/vps-compose.test.ts.
+bash apps/instance/deploy/vps/smoke.sh
+
+# The hosted deploy's suite (#3730): the real deploy.sh in a fixture repository,
+# with tags signed by two throwaway OpenPGP keys it makes, real git and gpg, and
+# a fake `docker`. Each refused tag (a `v*` product release, a name outside
+# `hosted-v<major>.<minor>.<patch>`, lightweight, unsigned, another key, off
+# `main`) builds nothing; a good one is built, CVE-scanned, started, recorded
+# and rolled back. The tag already deployed builds nothing and runs the steps
+# after the record again, each failed last step finished by that retry and the
+# shortcut held after the signature checks; a second run while one holds the
+# lock stops at once, and no git or docker call is handed the lock. The
+# pre-deploy snapshot is taken whenever an image is recorded, with the running
+# commit's compose file; a refused deploy puts the clone back on the running
+# commit; --rollback verifies the previous tag again, from the clone (#3854). It also holds .github/workflows/ to calling no VPS deploy
+# and naming no SSH key, tailnet key or provider token. Needs gpg. CI's
+# `vps` shard runs it. The deploy itself runs only on the box, by the owner:
+# docs/self-hosting/vps.md section 6.
+bash apps/instance/deploy/vps/deploy.test.sh
+
+# The owner's one-command release's suite (#3849): the real oyl-release.sh in a
+# fixture repository, real git and gpg with two throwaway keys, and a fake
+# `ssh`. Each refusal (changed clone, not on main, behind or ahead of origin,
+# an existing tag, a `v*` or malformed version, no host alias, a clone path
+# that is not plain, a wrong-key tag) pushes nothing and reaches no box; a
+# good run pushes exactly one `hosted-v*` tag, even with push.followTags set,
+# and runs exactly `deploy.sh <tag>`, with its exit code. It covers
+# `--deploy` (a tag on origin, verified here, never signed or pushed again)
+# a dropped connection, which must not stop deploy.sh on a stand-in box, and
+# the box's lines printed with every control byte dropped.
+# It also holds the signature check and the tag-name check to be deploy.sh's,
+# character for character. Needs gpg. CI's `vps` shard runs it. The release
+# itself runs only on the owner's computer: docs/self-hosting/vps.md section 6.4.
+bash apps/instance/deploy/vps/oyl-release.test.sh
+
+# Both vps suites again with the hosted box's own git, Ubuntu 24.04's package
+# (#3871): newer gits accept options 2.43 does not. Fetches the package from
+# Ubuntu's archive with an apt configuration of its own (no root) and puts it
+# first on PATH; needs an Ubuntu host (CI's runner, or a container). With
+# WITH_BOX_GIT_CACHE naming a directory it keeps the version
+# scripts/with-box-git.pin pins there and reuses it, verified against the
+# archive's signed index, or against the pin when the archive cannot be read
+# (#3884); CI's `vps` shard caches that directory.
+bash scripts/with-box-git.sh bash -c "bash apps/instance/deploy/vps/deploy.test.sh && bash apps/instance/deploy/vps/oyl-release.test.sh"
+
+# The wrapper's own suite (#3884): fake apt and dpkg, a tar standing in for the
+# .deb, no network and no root. A cache hit with a matching hash (archive up
+# and down), a tampered cached file (refused), a miss with the archive down
+# (fails), a pin the signed index contradicts (fails), a newer archive version
+# (used, not cached). Runs anywhere with bash and sha256sum; CI's `checks`
+# shard runs it.
+bash scripts/with-box-git.test.sh
+
+# The off-box backup and its restore drill (#3731), and their suites: restic.sh
+# with real git over a fixture repository and fake `docker`, `curl` and
+# `systemctl`; restore-drill.sh with a fake `docker` that keeps the drill's
+# volumes as files, so a leftover one is seen. No B2, no network. CI's
+# `vps` shard runs both. The scripts themselves run only on the box and on
+# the owner's throwaway drill machine: docs/self-hosting/vps.md section 8.
+bash apps/instance/deploy/vps/restic.test.sh
+bash apps/instance/deploy/vps/restore-drill.test.sh
+
+# The secrets rotation table in docs/self-hosting/vps-runbooks.md against the
+# secret files every file under the VPS deploy folder reads and every `*_FILE`
+# constant in apps/instance/src names, derived from them (#3733, #3883). CI's
+# `vps` shard runs it.
+bash apps/instance/deploy/vps/runbooks.test.sh
+
 # Run several commands at once and fail if ANY of them fails (#651). Not a
 # check: it is how CI runs the checks, in one step of its `checks` shard — see §4c. Every
 # line is labelled with its command as it arrives, each process is waited on by
@@ -86,10 +205,37 @@ bash scripts/run-concurrently.test.sh
 # otherwise count as a pass — and so does no result at all (SHARD002). It
 # reads the workflow's `toJSON(needs)` from NEEDS. Bash only. Not a check to
 # run before pushing: there is nothing for it to read outside a workflow run.
+# SKIP_ALLOWED (#3615) names the shards whose `skipped` passes: `rules.yml` sets
+# it to `ios` only when the change filter succeeded and said `ios=false`, and
+# (#3767) adds the nine Vitest and browser shards only on a pull request whose
+# filter succeeded and said `web=false`. NEVER_ACQUIRED (#3924) names the
+# shards whose `abandoned` (no runner took the job) passes: `rules.yml` sets it
+# from never-acquired.sh.
 NEEDS='{"checks":{"result":"success","outputs":{}}}' bash scripts/check-shard-results.sh
 
-# Its own suite. 17 cases, most of them a pass it must not give.
+# Its own suite. 44 cases, most of them a pass it must not give.
 bash scripts/check-shard-results.test.sh
+
+# Did GitHub ever give the `ios` shard a runner (#3924, §4c §"The iOS shard")?
+# On a merge-queue run whose `ios` was abandoned it lists the run attempt's
+# jobs with `gh api` and writes `shards=ios` when that job has runner id 0 and
+# no step; on any other event or result it calls nothing and writes `shards=`.
+# Bash and `gh` only. Its suite stubs `gh`.
+bash scripts/never-acquired.test.sh
+
+# The iOS change filter (#3615, §4c §"The iOS shard"): can this change affect
+# the iOS app? Paths on stdin, `true` or `false` out. In CI it reads the diff
+# itself and writes `ios=` for the `ios` shard's `if:`. Bash and git only.
+git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/ios-affected.sh --classify
+bash scripts/ios-affected.test.sh
+
+# The web change filter (#3767, §4c §"The web shards on a pull request"): can
+# this pull request affect what the Vitest and browser shards test? Paths on
+# stdin, `true` or `false` out. In CI it writes `web=` for those nine shards'
+# `if:`, and `web=true` on every event but `pull_request`. Its suite also
+# derives the files the tests read and fails on one the rule leaves out.
+git -c core.quotePath=false diff --no-renames --name-only origin/main...HEAD | bash scripts/web-affected.sh --classify
+bash scripts/web-affected.test.sh
 
 # The same two digests, printed for reading by eye.
 shasum -a 256 LICENSE LICENSES/Apache-2.0.txt
@@ -125,9 +271,10 @@ pnpm run format
 
 # ESLint 10 + typescript-eslint, type-aware. Also enforces the SPDX header and
 # the package boundaries — see §3 and §4d. Since #2272 it is scripts/lint.sh:
-# one ESLint process per directory under apps/ and packages/, then one for the
-# rest of the tree, one after another, because a single `eslint .` holds every
-# project's TypeScript program at once and ran out of its 4 GB heap in CI. Same
+# one ESLint process per directory under apps/ and packages/ (`apps/web` in seven,
+# #3741: `slices_of` in the script), then one for the rest of the tree, one after
+# another, because a single `eslint .` holds every project's TypeScript program at
+# once and ran out of its 4 GB heap in CI. Same
 # config, same files, same rules. Each process prints `lint-memory: peak heap N
 # MB of a M MB limit` to stderr; any argument reaches every process
 # (`pnpm run lint --fix`). ci.md §4c "Lint, a project per process" has the readings.
@@ -277,6 +424,8 @@ bash scripts/check-wiring.test.sh
 # app/capacitor.build.gradle -- and pnpm's store path carries the PEER version
 # as well as the package's own, so any Capacitor bump invalidates the first.
 # This regenerates them with `cap update android` and fails if either changes.
+# Since #1757 an iOS leg does the same with `cap update ios` for the one file it
+# writes that is committed, apps/mobile/ios/App/CapApp-SPM/Package.swift (§4k).
 # It runs `pnpm install --frozen-lockfile` itself first and treats a non-zero
 # exit as its own failure, because `cap update` faithfully encodes whatever
 # node_modules holds -- see §4k. Needs an install, so it is NOT part of
@@ -284,10 +433,11 @@ bash scripts/check-wiring.test.sh
 # About half a second.
 pnpm run check:capacitor
 
-# Its own suite. Fixture-driven; 53 assertions over 16 throwaway projects, two
+# Its own suite. Fixture-driven; 91 assertions over 26 throwaway projects, two
 # of them the drift that actually happened -- #276/#277's 8.5.1 path and #298's
-# own artefact, each reproduced from the tree as it was. Needs Node and pnpm, so
-# also not in `check:repo`.
+# own artefact, each reproduced from the tree as it was -- and three iOS drifts
+# read from scripts/check-capacitor-generated.fixtures/ios/ (#1757). Needs Node
+# and pnpm, so also not in `check:repo`.
 bash scripts/check-capacitor-generated.test.sh
 
 # The cost model (#54). Recomputes every figure in docs/cost-model.md from the
@@ -645,6 +795,16 @@ pnpm --filter @onyourleft/instance run race-load ride --url https://… --room �
 docker exec -i <container> node src/operator/cli.ts load-accounts add < public-keys.txt
 docker exec <container> node src/operator/cli.ts load-accounts erase
 
+# #3751's report-age model (spike 0047): races of identical riders through the
+# shipped room core on a VIRTUAL clock, with a network delay added per rider
+# (`--rtt`, one round trip a rider). Prints each rider's report age at the tick
+# and every pair's finish gaps. `--delay 300 --delay-on mapped|sent` puts the
+# proposed uniform input delay in front of the room, as a model: nothing in the
+# room changes. NOT a gate, and it needs no instance and no network. Run on
+# 2026-12-05: 1 000 twenty-minute races of four riders took about five minutes
+# (295 s) by themselves, and about seven with eight such rows running at once.
+pnpm --filter @onyourleft/instance run report-age --rtt 10,100,250 --races 20
+
 # #1235's round-trip measurement (spike 0023): a throwaway device starts an
 # analysis job, follows it to its decrypted result and times every leg it can
 # see, sealed by default, `--transport plaintext` against an instance with no
@@ -746,16 +906,35 @@ npm view typescript-eslint peerDependencies.typescript
 # image must be pinned by digest (IMG005) and is pulled as its own step, so a
 # registry that will not serve it is IMG004 -- the registry, named -- rather
 # than an IMG001 that reads like a broken Dockerfile. Since #1231 every base
-# image must come from the project's GHCR mirror, ghcr.io/openzigs/ (IMG008),
-# never Docker Hub (§4c). ⚠️ Since #852 that is
+# image must come from the project's GHCR mirror (IMG008), never Docker Hub
+# (§4c), and since #3778 from its Docker Hardened Images, ghcr.io/openzigs/dhi/. ⚠️ Since #852 that is
 # EVERY `FROM`, in any case, with options such as `--platform=` before the
 # image; a stage naming an earlier stage, and `scratch`, are not base images.
 # Until then it read the first line beginning `FROM` alone. A base image already
 # on the machine is not pulled again. Removes the container and the image
 # whatever happens. About 1 s with the base image cached and 2 s without on a
 # developer's machine, and 10 to 15 s on the CI runner, measured 2026-09-29.
-# In CI since #771 (§4c).
+# In CI since #771 (§4c). Since #3776, for the shell-less Docker Hardened Image
+# base: no `RUN` in the final stage (IMG010, read before any pull), and the
+# built image runs as `node`, uid 1000, never root (IMG011). Since #3778 the
+# build runs as `docker buildx build` with BUILDX_METADATA_PROVENANCE=max and
+# --metadata-file, and every image BuildKit's provenance says the build
+# resolved -- each FROM, COPY --from=, RUN --mount from= and # syntax= image,
+# however the Dockerfile spells it -- must be a pin verify-dhi-pins.sh verifies
+# (IMG012, scripts/check-build-provenance.sh, BPV001-005). REL005 reads the
+# Dockerfile's text and can drift from BuildKit's parser; this cannot.
 bash scripts/check-instance-image.sh
+# The provenance reader's suite: jq and a stand-in pin listing, no Docker.
+bash scripts/check-build-provenance.test.sh
+
+# The VPS compose files as Docker Compose resolves them (#3729, #3806's second
+# security review): the authoritative half of REL005's compose reader. Every
+# service's image a pinned ghcr.io/openzigs/dhi/ image or the instance image's
+# placeholder, service keys on an allow-list, no `type: image` volume. Needs
+# `docker compose` (no daemon: `config` only parses) and jq, and fails without
+# them. Its suite runs the real Compose over throwaway trees, about 10 s.
+bash scripts/check-compose-images.sh
+bash scripts/check-compose-images.test.sh
 
 # Its own suite (#841). A fake `docker`, `curl` and `sleep` go first on PATH,
 # the way check-third-party-notices.test.sh fakes `pnpm`, so it needs no Docker
@@ -787,13 +966,37 @@ bash scripts/make-instance-bundle.sh ghcr.io/openzigs/onyourleft-instance@sha256
 # the zip and reads the folder's mode back.
 bash scripts/make-instance-bundle.test.sh
 
-# The mirror's script and its suite (#1231). The script copies Docker Hub's
-# official image, by the digest the Dockerfile pins, to ghcr.io/openzigs/, and
-# needs skopeo and a GHCR login with `packages: write`, so it is run by
-# .github/workflows/mirror-base-image.yml and not by hand. The suite fakes
-# `skopeo` and needs neither; it runs in the required `checks` shard.
-bash scripts/mirror-base-image.sh
-bash scripts/mirror-base-image.test.sh
+# Docker Hardened Images (#3776). verify-dhi-image.sh checks an image pinned by
+# digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
+# signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
+# and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
+# signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
+# on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
+# VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
+# GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
+# the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
+# mirror-base-image.yml's `dhi` job on main holds, so they are not run by
+# hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
+# --vex document clears, printing counts only (CVE001-002); --project-vex
+# passes the project's own apps/instance/deploy/instance.vex.json, refused
+# unless every statement is a justified not_affected for a versioned package
+# URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
+# TRIVY_* variable (#3944); it needs Trivy and
+# is run by scan-instance-image.yml. The three suites fake their tools and
+# run in the required `checks` shard. verify-dhi-pins.sh (#3778) is the one
+# of them that needs no login: it verifies every ghcr.io/openzigs/dhi/ pin
+# the Dockerfile and deploy/vps/ name, anonymously, in the required `checks`
+# shard (DHP001-003), so a pin is trusted because it verifies, not by its path.
+# Needs cosign, regctl and jq; its suite needs none.
+bash scripts/verify-dhi-pins.sh
+bash scripts/verify-dhi-pins.test.sh
+bash scripts/verify-dhi-image.sh [--vex-dir DIR] <registry>/<name>:<tag>@sha256:<digest>...
+bash scripts/mirror-dhi-image.sh [--list] [<name>:<tag>[@sha256:<digest>]...]
+bash scripts/scan-image-cves.sh [--vex FILE]... [--project-vex FILE]... <image>
+bash scripts/verify-dhi-image.test.sh
+bash scripts/mirror-dhi-image.test.sh
+bash scripts/scan-image-cves.test.sh
 
 # The basemap build's suite (#1557). build.sh itself is run by hand on the
 # owner's machine (apps/web/tools/basemap/README.md); its suite fakes `curl`,
@@ -844,6 +1047,8 @@ bash deploy.sh --image ghcr.io/openzigs/onyourleft-instance@sha256:<digest>
 | `SPIKE003` | `docs/spikes/` is absent, or holds no write-up. ⚠️ This is what stops the two above passing over nothing: a rule that walks a path which is not there reports clean for ever, which is `LIC006`'s reason applied to a directory and #142's shape applied to a selector — failing closed against *deleting* the directory and **open** against *renaming* it. The directory is therefore **asserted**, as `check-wiring.mjs` asserts `WATCHED_PREFIXES` and as `ASSET005` asserts the manifest is present. Measured 2026-09-23: removing its two `report` calls turns exactly two of the suite's 206 cases red and nothing else; pointing the walk at a suffix nothing uses makes it fire on this repository |
 | `REL001` | signing key material is committed anywhere — by name (`.jks`, `.keystore`, `.p12`, `.pfx`, `.key`, `keystore.properties`, and since #1761 iOS's `.mobileprovision` and `.cer`) **or** by content (a `PRIVATE KEY` block in a file with an innocent name, which is how an App Store Connect `.p8` key is caught). `.gitignore` ignores the same names. #95, and the one rule here whose violation cannot be undone by fixing it. ⚠️ Since #229 both halves walk the **same** prune list every other rule walks: it used to keep its own, which excluded `fixtures` and kept `coverage`, so a `.jks` under `packages/fit/fixtures/` was invisible while a PEM beside it was reported |
 | `REL002` | any Gradle file under `apps/mobile/android` declares a target API level below **36**, or the project declares none at all. Checked here rather than in Gradle because CI does not build Android — a rule that only fires inside a build nobody runs never fires. ⚠️ Since #95 it reads **every** Gradle file and follows the value rather than the filename: it used to open `variables.gradle`, take the first match and pass silently when that file was absent, so deleting it, overriding the ext property with a literal in `app/build.gradle`, appending a lower value below a compliant one, and AGP's current `targetSdk` spelling were four green regressions |
+| `REL003` | a **tracked** file (`git ls-files`, so a `git add -f` past `.gitignore` is caught) matches a hosted-setup secret path in `scripts/hosted-secret-paths.txt`, read by `scripts/hosted-secret-paths.sh` with `.gitignore`'s meaning (a glob with no `/` matches a name at any depth, `**/` the end of a path, `/**/` any number of directories, a trailing `/` a directory, and the last matching line wins): the MCP configs (`.mcp.json` at any depth, `.cursor/` and `.vscode/` `mcp.json`, `.claude.json`), `*.pem`, `*.ppk`, `id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*_ed25519`, `*.env`, `.env.*`, every deploy's `secrets` **by prefix** (any file or directory in a deploy whose name starts with it, so `secrets.tar.gz` and `secrets copy 2/` too, #3805; the deploy's lines take `apps*/instance*/deploy*/` as a prefix too, so a copy of a directory above them, `deploy copy/`, `instance-old/` or `apps.1/`, holds nothing they refuse), and **by name at any depth** what a deploy's `secrets/` holds (`instance-secret-key`, `setup-code`, `metrics-token`, `smtp-password`, `discord-bot-token`, `application-key`), `.deployed*`, `known_hosts`, `ssh_config` and the deploy's key `deploy_ed25519.pub`, so a copy of a deploy directory moved elsewhere (`ops/vps.1/`) is refused too (#3805), restic, rclone and B2 credential files, Terraform state and variables, `.dev.vars`, `.netrc`, and since #3726 setup, drill and check logs, `*.token`, `grafana-*.json` exports, the deploy's `*.pub` (refused again below the `!` lines), Caddy's `caddy_data/` and `caddy_config/`, `tailscaled.state` and exported Tailscale policy files. **In any case** (`nocasematch`), **as a backup** (`.bak`, `~`, and since #3761 `.old`, `.rej`, `.tmp`, `.swn`; since #3780 `.backup`, `-old`, ` copy`, a numbered `.1` or `.~1~`, and vim's `.name.un~`), and **as a directory** with everything under it (`id_rsa_keys/`, a copied `secrets.bak/` or `secrets copy/`, #3761); a directory glob matches a directory only, and a `*` in the last part of a glob with a `/` stops at `/` as git's does (#3805). `.gitignore` ignores `*.[0-9]`, `*-old` and `* copy` as files anywhere and as directories only in the deploy tree (#3805), so `docs/v1.2/` stays committable. Only the `!` lines re-allow, and the list's are an allow-list: a deploy's `secrets-docs/` directory (#3805), `*.env.example`, `.mcp.json.example`, the two template names #3724 allowed, and `id_*.pub`; never anything under `secrets/`. **Fails closed**: it is silent only where there is no `.git` (a tarball); a `.git` git cannot read (a corrupt index, a bad `GIT_DIR`, no git), a missing list or matcher, or a list naming nothing is a finding, and so is a path more than 32 directories deep or longer than 4096 characters, which is refused without being matched (#3805: matching time grows with a power of the depth, and with the length of the names). The suite tracks both samples of every line, in upper case and as backups, checks `.gitignore` ignores the same samples and holds the list's globs verbatim and in order, and runs the hooks and the range check below. #3724, #3738 |
+| `REL004` | a real deployment value in `apps/instance/deploy/`, `docs/self-hosting/`, `.github/`, `docs/agents/`, `docs/operating-an-instance.md` or a file directly inside `apps/instance/` (the last four since #3737): a public IPv4 or IPv6 address, a healthchecks ping URL with a UUID, an `ntfy.sh/<topic>` URL, a `*.ts.net` name, a `*.grafana.net` stack, a Backblaze key ID or key, a Resend `re_` key, or the project's real hostname; and that hostname anywhere in `apps/`, `packages/` or `scripts/` (source and tests stay host-neutral; an ADR or an issue may name it). **One exception** (#3965, owner ruling 2026-12-08): `apps/web/hosted-instance.card`, the hosted instance's card the app compiles in (#3510), is read for every kind, and the hostname is admitted on its one card line alone, when the file is plain text and that line is, whole, a well-formed `oyl-instance:https://<one lower-case label under the domain>#<52 base32>` card (`-hybrid` optional); the hostname anywhere else in it, or in any other file, still fails. The hooks apply the same exception (`deploy_value_card_line`, `deploy_value_path_findings` in `scripts/deploy-values.sh`). Fails closed (#3737): a file in those every-kind paths that holds a NUL byte (UTF-16, a binary) is a finding of its own, every grep reads with `-a` so a stray byte cannot make a file "binary" and skipped, the walk there prunes only `.git` and `node_modules` (a deploy's `build/` is read), and a pattern library that does not load is a finding. Allowed: RFC 1918, RFC 5737, loopback, link-local, `0.0.0.0/8`, `224.0.0.0/3`, ULA, `2001:db8::/32`, the tailnet range written as exactly `100.64.0.0/10`, Tailscale's MagicDNS resolver `100.100.100.100` (the same on every tailnet), the tile host, and a placeholder (`<…>`, `${…}`, a label starting `your-`, or the label `example`). The one key-shaped item that may be committed is the public release-signing key's **fingerprint**, the trust anchor for `git verify-tag`: no pattern matches one, and a near-miss pins it. The patterns are `scripts/deploy-values.sh`, which `scripts/check-pr-text.sh` reads too; the cases are `scripts/deploy-values.cases.sh`, one red and one near-miss per kind, which both suites read. A finding names the file, line and kind, **never the value**, because the CI log is public. Every path read for every kind is asserted present. #3726, #3737 |
 | `XML001` | `--` appears inside an XML comment in a non-generated `.xml` file, which XML 1.0 §2.5 forbids and no parser accepts. #225 — the rule exists because `AndroidManifest.xml` shipped in #87 with three of them and passed every gate here for months, until the first Gradle build ever run failed on it |
 | `XML002` | an XML comment is never closed — the `DOC002` failure mode in XML, where the scanner's state sticks, everything after it is silently skipped, and a parser drops every element that follows |
 | `XML003` | a `<![CDATA[` section is never closed. #229, and it is the rule that keeps the two above honest: before it, an unclosed CDATA set the scanner's state and nothing cleared it, so **`XML001` and `XML002` went silent for the rest of the file and it reported clean** — `DOC002`'s own failure mode inside the rule written because of `DOC002`. Closure is now decided where a region opens, so the section is reported **and** the scan carries on |

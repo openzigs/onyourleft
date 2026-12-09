@@ -88,6 +88,8 @@ function states(): readonly RideSnapshot[] {
         fault: undefined,
         rescue: undefined,
         timeline: expandWorkout(WORKOUT.workout),
+        // #3619: on a trainer that can ride a flat road, the ERG switch.
+        ergSwitch: 'on',
       },
     },
     // #1244: an accepted re-plan waiting for the next block, which is the
@@ -166,7 +168,7 @@ describe('#669 — the ride-time size is on the controls the ruling names', () =
   it('on the sound controls, the mute wears it', async () => {
     mounted = await mount(
       <SoundControls
-        preference={{ enabled: true, muted: false, volume: 0.5 }}
+        preference={{ enabled: true, muted: false, volume: 0.5, tone: false, blockNotes: true }}
         onChange={() => undefined}
       />,
     );

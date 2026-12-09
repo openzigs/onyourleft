@@ -14,7 +14,8 @@
  *   {@link RAMP_STEP_SHARE} of threshold until the rider cannot hold the
  *   target. `analysis/threshold-estimate.ts` takes 0.75 of the best minute.
  * - {@link TWENTY_MINUTE_TEST}: a warm-up and openers, then twenty minutes
- *   ridden as a **free-ride block** — rider-paced, the trainer released — and
+ *   ridden as a **free-ride block** — rider-paced, the trainer eased off (a
+ *   flat road where it takes simulation, its ERG floor where not) — and
  *   0.95 of its average.
  *
  * Both are `scaling: 'fixed'` and offer no intensity offset, so
@@ -38,7 +39,8 @@
  */
 
 import type { ThresholdTestKind } from '../../analysis/threshold-estimate';
-import { seconds } from '../../quantities';
+import { seconds, watts, type Watts } from '../../quantities';
+import { targetWattsOf } from '../player';
 import type { FixedMainSet, WorkoutTemplate } from '../template';
 import { thresholdShare, type WorkoutBlock } from '../workout';
 
@@ -130,7 +132,7 @@ export const TWENTY_MINUTE_TEST: ThresholdTest = {
     name: '20-minute test',
     summary:
       'A warm-up and three openers, then twenty minutes as hard as you can hold them with the ' +
-      'trainer released; your threshold estimate is 95 % of that average.',
+      'trainer eased off; your threshold estimate is 95 % of that average.',
     category: 'test',
     warmUp: [
       {
@@ -169,6 +171,47 @@ export const TWENTY_MINUTE_TEST: ThresholdTest = {
     parameters: { intensityPercent: { minimum: 0, maximum: 0 } },
   },
 };
+
+/**
+ * The ramp in watts, for a rider ridden against `against` — #3681: what a
+ * sentence may say about the steps, read from {@link RAMP_TEST}'s own blocks
+ * and rounded by the player's own {@link targetWattsOf}, so the sentence and
+ * the trainer cannot disagree.
+ */
+export interface RampInWatts {
+  /** The first step's target. */
+  readonly startWatts: Watts;
+  /** The last step's target. */
+  readonly topWatts: Watts;
+  /** How many one-minute steps are written. */
+  readonly steps: number;
+  /** {@link RAMP_STEP_SHARE} of `against`, to a whole watt. */
+  readonly stepWatts: number;
+  /**
+   * Whether every step is exactly {@link stepWatts} above the one before.
+   * Each target is rounded on its own, so against 237 W the steps are 142,
+   * 156, 171, 185 …: 14 or 15 W apart, and a sentence must say "about".
+   */
+  readonly exact: boolean;
+}
+
+/** {@link RampInWatts} for a ramp ridden against `against` watts. */
+export function rampInWatts(against: Watts): RampInWatts {
+  // Every step is a steady block (`rampSteps`), so this is every step.
+  const targets = RAMP_TEST.template.mainSet.blocks.flatMap((block) =>
+    block.kind === 'steady' ? [targetWattsOf(against, block.target)] : [],
+  );
+  const stepWatts = targetWattsOf(against, RAMP_STEP_SHARE);
+  return {
+    startWatts: targets[0] ?? watts(0),
+    topWatts: targets.at(-1) ?? watts(0),
+    steps: targets.length,
+    stepWatts,
+    exact: targets.every(
+      (target, index) => index === 0 || target - (targets[index - 1] ?? target) === stepWatts,
+    ),
+  };
+}
 
 /** Both tests, the ramp first. */
 export const THRESHOLD_TESTS: readonly ThresholdTest[] = [RAMP_TEST, TWENTY_MINUTE_TEST];

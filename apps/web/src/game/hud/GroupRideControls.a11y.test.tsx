@@ -35,10 +35,15 @@ import { TOUCH_LOCK_NAME } from '../../design/TouchLockButton';
 import { paletteColours, THEMES } from '../../design/tokens';
 import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
+import { GROUP_PULL_SECONDS_LEAST, GROUP_PULL_SECONDS_MOST } from '../group-ride/rider-input';
 import {
+  PULL_LENGTH_LABEL,
+  PULL_LONGER_LABEL,
   PULL_OFF_BUTTON_LABEL,
   PULL_OFF_BY_KEY_SENTENCE,
+  PULL_OFF_AHEAD_SENTENCE,
   PULL_OFF_NOT_ON_FRONT_SENTENCE,
+  PULL_SHORTER_LABEL,
   SIT_IN_BUTTON_LABEL,
 } from './GroupRideControls';
 import { CONTROL_MINIMUM_PIXELS } from './HudCore';
@@ -80,7 +85,12 @@ function route(): ReturnType<typeof routeProfile> {
   return routeProfile(points);
 }
 
-function hud(onFront: boolean, sittingIn = false): React.ReactElement {
+function hud(
+  onFront: boolean,
+  sittingIn = false,
+  ahead?: boolean,
+  pullSeconds = 30,
+): React.ReactElement {
   const profile = route();
   return (
     <main>
@@ -96,9 +106,12 @@ function hud(onFront: boolean, sittingIn = false): React.ReactElement {
         announcement=""
         groupRideInput={{
           onFront,
+          ...(ahead === undefined ? {} : { ahead }),
           sittingIn,
           pullOff: () => undefined,
           sitIn: () => undefined,
+          pullSeconds,
+          pullLength: () => undefined,
         }}
       />
     </main>
@@ -170,6 +183,26 @@ describe('the group-ride controls on the HUD — #3307', () => {
     expect(note?.classList.contains('oyl-visually-hidden')).toBe(true);
   });
 
+  it('off the front of the line, says the rider is ahead of the group, not on their turn (#3493)', async () => {
+    mounted = await mount(hud(false, false, true));
+
+    const button = named(PULL_OFF_BUTTON_LABEL) as HTMLButtonElement;
+    expect(button.getAttribute('aria-disabled')).toBe('true');
+    expect(tabbableElements(document)).toContain(button);
+    const note = document.getElementById(button.getAttribute('aria-describedby') ?? '');
+    expect(note?.textContent).toBe(PULL_OFF_AHEAD_SENTENCE);
+    expect(note?.classList.contains('oyl-visually-hidden')).toBe(true);
+    expect(document.body.textContent).not.toContain(PULL_OFF_NOT_ON_FRONT_SENTENCE);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+
+    // Back in the line, the ordinary reason again.
+    await mounted.rerender(hud(false, false, false));
+    const back = document.getElementById(
+      named(PULL_OFF_BUTTON_LABEL)?.getAttribute('aria-describedby') ?? '',
+    );
+    expect(back?.textContent).toBe(PULL_OFF_NOT_ON_FRONT_SENTENCE);
+  });
+
   it('are reached by keyboard after Pause and End ride, pull off before sit in, lock on or off', async () => {
     mounted = await mount(hud(true));
 
@@ -183,6 +216,93 @@ describe('the group-ride controls on the HUD — #3307', () => {
     tap(lock());
     expect(order()).toContain(PULL_OFF_BUTTON_LABEL);
     expect(order()).toContain(SIT_IN_BUTTON_LABEL);
+  });
+
+  it.each([
+    ['at the shortest', GROUP_PULL_SECONDS_LEAST, PULL_SHORTER_LABEL],
+    ['in the middle', 30, undefined],
+    ['at the longest', GROUP_PULL_SECONDS_MOST, PULL_LONGER_LABEL],
+  ])(
+    '#3631: the pull length %s is a named group of two buttons and the length, and audits clean',
+    async (_s, seconds, unavailable) => {
+      mounted = await mount(hud(false, false, undefined, seconds));
+
+      const group = document.querySelector('.oyl-hud__pull-length');
+      expect(group?.getAttribute('role')).toBe('group');
+      expect(group?.getAttribute('aria-label')).toBe(PULL_LENGTH_LABEL);
+      // What a screen reader reads between the two buttons: the words and the length.
+      expect(group?.querySelector('.oyl-hud__pull-length-now')?.textContent).toBe(
+        `${PULL_LENGTH_LABEL} ${String(seconds)} s`,
+      );
+      // Not live: the new length is said by the announcer's one region.
+      expect(group?.closest('[role="status"], [aria-live]')).toBeNull();
+      expect(group?.querySelector('[role="status"], [aria-live]')).toBeNull();
+      const steps = [...(group?.querySelectorAll('button') ?? [])];
+      expect(steps.map((each) => each.getAttribute('aria-label'))).toEqual([
+        PULL_SHORTER_LABEL,
+        PULL_LONGER_LABEL,
+      ]);
+      for (const step of steps) {
+        expect(step.getAttribute('type')).toBe('button');
+        // The sign it draws is not its name.
+        expect(step.querySelector('[aria-hidden="true"]')?.textContent).toMatch(/^[−+]$/);
+        // Described by the length now, so focus on it reads the value (the review of PR 3696).
+        const described = document.getElementById(step.getAttribute('aria-describedby') ?? '');
+        expect(described?.textContent).toBe(`${String(seconds)} s`);
+        expect(described?.closest('.oyl-hud__pull-length')).toBe(group);
+        // At its end of the range it says so, and stays in the tab order.
+        expect(step.getAttribute('aria-disabled')).toBe(
+          step.getAttribute('aria-label') === unavailable ? 'true' : null,
+        );
+        expect(step.hasAttribute('disabled')).toBe(false);
+        expect(tabbableElements(document)).toContain(step);
+        // The ride-time target: the declared 3rem each way, which is 48 px.
+        expect(step.classList.contains(RIDE_SIZE_CLASS)).toBe(true);
+        expect(step.classList.contains('oyl-hud__control')).toBe(true);
+      }
+      expect(formatViolations(auditAccessibility(document))).toBe('');
+    },
+  );
+
+  it('#3631: the pull length is reached by keyboard after Sit in, shorter before longer, lock on or off', async () => {
+    mounted = await mount(hud(true));
+    const order = (): (string | null)[] =>
+      tabbableElements(document).map((each) => each.getAttribute('aria-label') ?? each.textContent);
+    const places = (): number[] =>
+      [SIT_IN_BUTTON_LABEL, PULL_SHORTER_LABEL, PULL_LONGER_LABEL].map((name) =>
+        order().indexOf(name),
+      );
+    expect(places().every((place) => place >= 0)).toBe(true);
+    expect([...places()].sort((a, b) => a - b)).toStrictEqual(places());
+    tap(lock());
+    expect(order()).toContain(PULL_SHORTER_LABEL);
+    expect(order()).toContain(PULL_LONGER_LABEL);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('#3631: the length is in the HUD’s ink and its words muted, and a button at its end is muted and dashed', () => {
+    expect(declared('.oyl-hud__pull-length-now', 'color')).toEqual(['var(--oyl-color-hud-ink)']);
+    expect(declared('.oyl-hud__pull-length-label', 'color')).toEqual([
+      'var(--oyl-color-hud-ink-muted)',
+    ]);
+    expect(
+      declared(`.oyl-hud__pull-length .oyl-hud__pull-step[aria-disabled='true']`, 'border-style'),
+    ).toEqual(['dashed']);
+    // No fill of its own: the panel's surface (`hud-surface.a11y.test.ts`).
+    for (const selector of [
+      '.oyl-hud__pull-length',
+      '.oyl-hud__pull-length-now',
+      '.oyl-hud__pull-length .oyl-hud__pull-step',
+    ]) {
+      expect(declared(selector, 'background'), selector).toEqual([]);
+    }
+    for (const theme of THEMES) {
+      const palette = paletteColours(theme);
+      expect(contrastRatio(palette.hudInk, palette.hudSurface)).toBeGreaterThanOrEqual(AA_TEXT);
+      expect(contrastRatio(palette.hudInkMuted, palette.hudSurface)).toBeGreaterThanOrEqual(
+        AA_TEXT,
+      );
+    }
   });
 
   it('gives both a ride-time target of 48 px at the least: pull off the HUD’s 72 px floor, sit in the declared 3rem', async () => {

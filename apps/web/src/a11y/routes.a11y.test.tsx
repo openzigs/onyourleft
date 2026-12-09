@@ -70,7 +70,11 @@ import {
 import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
 import { answerTwoPanes } from '../testing/panes';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
-import { hrefForSelection } from '../shell/routes';
+import { hrefForFileJob, hrefForSelection } from '../shell/routes';
+import type { StoreHarness } from '@onyourleft/store/testing';
+import { emptyTransferPort } from '../testing/transfer-port';
+import { FILE_JOBS } from '../transfer/file-jobs';
+import { ERASE_CONFIRM_HEADING } from '../transfer/TransferView';
 
 import {
   accessibleName,
@@ -358,13 +362,18 @@ describe('criterion 4 — every route passes the automated audit', () => {
     // audit had something to look at. #238's radio group and #325's weight box
     // are both gone the moment a port is missing, and the file header records
     // that this has already happened once.
-    await open('/settings');
-    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
-    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
+    // #3642: each in its group, opened at its own address.
+    await open('/settings/selected/maps');
     // The map-tiles switch (the owner's decision of 2026-09-25) renders only
     // for a build with a basemap, so `open` hands the shell the published one
     // and this says the audit had the switch to look at.
     expect(document.querySelector('.oyl-map-tiles input[type="checkbox"]')).not.toBeNull();
+    expectClean('settings, the Maps group');
+    mounted?.unmount();
+
+    await open('/settings/selected/you');
+    expect(queryAll(document, 'input[type="radio"]').length).toBeGreaterThan(0);
+    expect(document.querySelector('#oyl-rider-mass')).not.toBeNull();
 
     // And the state the loop cannot reach: a refusal, which is a live region
     // beside a labelled input and is where an `aria-describedby` goes dangling.
@@ -379,6 +388,59 @@ describe('criterion 4 — every route passes the automated audit', () => {
 
     expect(document.body.textContent).toContain('Your weight must be a number');
     expectClean('settings with a refused weight');
+  });
+
+  it('the Ride screen group passes with its Advanced disclosure closed and open — #3643', async () => {
+    await open('/settings/selected/ride-screen');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-ride-screen"]',
+    );
+    expect(details, 'no Advanced disclosure in the Ride screen group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Ride screen group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The readings' own heading is now laid out, under the HUD's.
+    expect(details?.querySelector('h3')?.textContent).toBe('Ride screen readings');
+    expectClean('settings, the Ride screen group, Advanced open');
+  });
+
+  it('the Look and sound group passes with its Advanced disclosure closed and open — #3644', async () => {
+    await open('/settings/selected/look-and-sound');
+    const details = document.querySelector<HTMLDetailsElement>(
+      'details[data-oyl-advanced="settings-look-and-sound"]',
+    );
+    expect(details, 'no Advanced disclosure in the Look and sound group').not.toBeNull();
+    expect(details?.open).toBe(false);
+    expectClean('settings, the Look and sound group, Advanced closed');
+    if (details !== null) details.open = true;
+    await settle();
+    // The four rows are inside a group with a name a screen reader meets first.
+    const group = details?.querySelector('[role="group"]');
+    expect(group === null || group === undefined ? '' : accessibleName(group)).toBe(
+      'How often each announcement is spoken',
+    );
+    expect(group?.querySelectorAll('fieldset')).toHaveLength(4);
+    expectClean('settings, the Look and sound group, Advanced open');
+  });
+
+  it('the You and Games and world groups pass with #3645’s sections on screen', async () => {
+    // #3645: the loop above audits only the list of groups. You ends with a
+    // section that is a link and nothing else, and Games and world draws two
+    // switches under one Draft heading: both are where a name or a reference
+    // goes missing, so each group is audited with them on screen.
+    await open('/settings/selected/you');
+    const thresholds = document.querySelector('#oyl-thresholds-pointer-heading');
+    expect(thresholds?.tagName).toBe('H3');
+    expect(thresholds?.closest('section')?.querySelector('a')).not.toBeNull();
+    expectClean('settings, the You group');
+    mounted?.unmount();
+
+    await open('/settings/selected/games-and-world');
+    expect(
+      queryAll(document, 'main h3').map((heading) => (heading.textContent ?? '').trim()),
+    ).toEqual(['Game world', 'Draft', 'Help in Delivery', 'Help in a lap race']);
+    expectClean('settings, the Games and world group');
   });
 
   it('the devices route passes in a browser with no Bluetooth at all', async () => {
@@ -422,6 +484,32 @@ describe('criterion 4 — every route passes the automated audit', () => {
     ).not.toBeNull();
     expect(section?.querySelector('button'), 'no ask control is on the page').not.toBeNull();
     expectClean('activity-detail with a write-up');
+  });
+
+  it('the workouts route passes with its import closed and open, and no heading in the summary — #3649', async () => {
+    // The import is a closed disclosure under the builder. Its `h2` went with
+    // it: a heading may not sit in a summary, and the outline runs on from the
+    // builder's sections with no gap where it stood.
+    mounted = await openRoute(routeById('workouts'), true);
+    const details = document.querySelector('#workout-file')?.closest('details');
+    expect(details, 'the workout file picker is not in a disclosure').not.toBeNull();
+    expect(details?.open).toBe(false);
+    const summary = details?.querySelector(':scope > summary');
+    expect(summary?.textContent).toBe('Import a workout file');
+    expect(summary?.querySelector('h1, h2, h3, h4, h5, h6')).toBeNull();
+    expect(
+      queryAll(document, 'main [data-oyl-pane="detail"] :is(h2, h3)').map((heading) => [
+        heading.tagName,
+        heading.textContent,
+      ]),
+    ).toEqual([
+      ['H2', 'Build a workout'],
+      ['H3', 'This workout'],
+      ['H3', 'Add a block'],
+    ]);
+    expectClean('workouts, the import closed');
+    details?.setAttribute('open', '');
+    expectClean('workouts, the import open');
   });
 
   it('the ride route passes with no controller, which is what Safari and Firefox get', async () => {
@@ -543,7 +631,7 @@ describe('criterion 3 — everything interactive is reachable by keyboard', () =
     // The jsdom half of #666's fourth criterion; `controls-first.browser.spec.ts`
     // presses Tab through the same route in a real Chromium. Since #1031 the
     // disclosure is a section's ⓘ, which is where Settings' links are tucked.
-    await open('/settings');
+    await open('/settings/selected/you');
     const tucked = queryAll(document, 'details.oyl-section-help').find(
       (details) => details.querySelector('a[href]') !== null,
     );
@@ -819,6 +907,62 @@ describe('#670 — a list beside its detail, at both widths', () => {
       expect(heading?.closest('[data-oyl-pane]')?.getAttribute('data-oyl-pane')).toBe('detail');
       expectClean(`${route.id}, an unknown id`);
     });
+  }
+});
+
+/*
+ * #3648: Files is a list of four jobs. Each is opened at its own address over
+ * a store holding one ride — so the export's choosers and the erase's box are
+ * drawn, which the route loop's portless Files never draws — at both widths,
+ * audited, and its outline read: the title, the list's heading where the list
+ * is beside it, the job's `h2`, and the erase's confirmation an `h3` under it.
+ */
+describe('#3648 — every job of Files, at both widths', () => {
+  let transferHarness: StoreHarness | undefined;
+
+  afterEach(async () => {
+    await transferHarness?.destroy();
+    transferHarness = undefined;
+  });
+
+  for (const job of FILE_JOBS) {
+    for (const wide of [false, true]) {
+      const width = wide ? 'two panes' : 'one pane';
+      it(`${job.id}, ${width}: audit clean, and the outline is the title, the job, its parts`, async () => {
+        restorePanes = answerTwoPanes(wide, THEME);
+        const transfer = await emptyTransferPort({ withRide: true });
+        transferHarness = transfer.harness;
+        mounted = await openRoute(
+          routeById('transfer'),
+          true,
+          undefined,
+          { transfer: transfer.port },
+          hrefForFileJob(job.id),
+        );
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(job.label);
+        expectClean(`transfer → ${job.id}, ${width}`);
+        const outline = queryAll(document, 'main :is(h1, h2, h3, h4)')
+          .filter((heading) => heading.closest('[hidden]') === null)
+          .map((heading) => `${heading.tagName} ${heading.textContent ?? ''}`);
+        expect(outline.slice(0, wide ? 3 : 2)).toEqual([
+          'H1 Import and export',
+          ...(wide ? ['H2 File jobs'] : []),
+          `H2 ${job.label}`,
+        ]);
+        // Nothing after the job's heading is at its level or above it.
+        expect(
+          outline.slice(wide ? 3 : 2).filter((heading) => !heading.startsWith('H3')),
+          `transfer → ${job.id}: a heading not under the job's`,
+        ).toEqual([]);
+        if (job.id === 'erase') {
+          expect(outline).toContain(`H3 ${ERASE_CONFIRM_HEADING}`);
+          const box = document.querySelector<HTMLInputElement>('#oyl-erase-confirm');
+          expect(box === null ? '' : accessibleName(box)).toBe(
+            'Type “erase everything” to confirm',
+          );
+        }
+      });
+    }
   }
 });
 

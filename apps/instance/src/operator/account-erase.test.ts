@@ -346,7 +346,12 @@ describe('account-erase — one rider’s account, by the recovery code they ema
       () => Promise.resolve('abcd-efgh-jkmn-pqr0\n'),
       /does not hold a recovery code/,
     ],
-    ['too short', () => Promise.resolve('abcd-efgh-jkmn\n'), /does not hold a recovery code/],
+    [
+      'too short',
+      () => Promise.resolve('abcd-efgh-jkmn\n'),
+      // Both lengths named (#3799's review): every new code is 24, an earlier one 16.
+      /does not hold a recovery code: twenty-four letters and digits, or sixteen for an older code/,
+    ],
     [
       'two codes',
       ({ anna, ben }) =>

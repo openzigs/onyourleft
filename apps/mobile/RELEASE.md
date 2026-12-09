@@ -3,7 +3,8 @@
 [#95](https://github.com/openzigs/onyourleft/issues/95). Read [§1](#1-what-has-and-has-not-been-done) before trusting anything else here.
 
 §1 to §11 are Android. **§12 to §15 are iOS** (export compliance, #1777; the App Privacy label,
-#1776; building and signing in CI, #1778; the App Store submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
+#1776; building, signing and uploading to TestFlight in CI, #1778 and #1779; the App Store
+submission, #1780) and stand on their own: nothing in §1 to §11 applies to them, and they change nothing in them.
 
 ## 1. What has and has **not** been done
 
@@ -138,7 +139,7 @@ both on 2026-09-30 and enters them in Play Console:
 - **Do you provide a way for users to request that their data is deleted? Yes**:
   in the app, with *Delete my account on this instance* on the Instance screen
   ([#906](https://github.com/openzigs/onyourleft/issues/906)), or by email to
-  `DELETION_REQUEST_EMAIL` (matt@openzigs.ai), named in the privacy policy.
+  `DELETION_REQUEST_EMAIL` (matt@openzigs.com), named in the privacy policy.
   ⚠️ **This used to say "by email, until in-app deletion ships"; a reader who
   remembers that is reading the old file** (#906, 2026-10-27).
 
@@ -675,9 +676,11 @@ and the policy must carry _"developer information and a privacy point of contact
 or a mechanism to submit inquiries."_ [`docs/privacy-policy.md`](../../docs/privacy-policy.md)
 opens by naming the app (_"the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`)"_) and has a **Contact** section giving
-matt@openzigs.ai. That meets both, so **no wording change is made**. The owner
+matt@openzigs.com. That meets both, so **no wording change is made**. The owner
 ruled on 2026-09-30 that the policy does **not** name Zylos Labs LLC; any change
-to its wording is held for the owner's approval.
+to its wording is held for the owner's approval. On 2026-12-08 the owner ruled
+that the policy's hosted-instance section names Zylos Labs LLC as that service's
+operator (#3515), and moved the contact address to the one above.
 
 ### What the owner enters in Play Console (no pull request)
 
@@ -697,7 +700,7 @@ to its wording is held for the owner's approval.
 - [ ] Data Safety: the answers in `src/android/data-safety.ts`, with the two
       section answers of 2026-09-30 (§4): **encrypted in transit: Yes**, except a
       picture or a ride's numbers sent to the rider's own computer; **deletion:
-      Yes, in the app or by email to matt@openzigs.ai** (#906).
+      Yes, in the app or by email to matt@openzigs.com** (#906).
 - [ ] Data Safety, with the **next release** after #2013 (the owner's ruling of
       2026-11-24): the answers are unchanged, but the approximate-location
       row's explanation changed (a drawn route's heights are read from the
@@ -828,13 +831,14 @@ rather than under-declared; each row records the date and where it was given. **
 in App Store Connect yet**: enter the label as the rows give it (#1780). Nothing tracks, and every
 collected type is *Linked to You* for *App Functionality*.
 
-## 14. iOS: building and signing in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778))
+## 14. iOS: building, signing and uploading in CI ([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779))
 
 [`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml), **iOS release**,
-run by hand (`workflow_dispatch`) on `macos-latest` and nowhere else. It builds the app, signs it for
-the App Store with an App Store Connect API key, reads the signed product back, and keeps the `.ipa`
-as the run's `ios-ipa` artefact. **It publishes nothing**: the upload to App Store Connect is
-[#1779](https://github.com/openzigs/onyourleft/issues/1779). The owner's ruling D-8 on #15: the key in
+run by hand (`workflow_dispatch`) on `macos-latest` and nowhere else. It builds the app with a new
+build number, signs it for the App Store with an App Store Connect API key, reads the signed product
+back, keeps the `.ipa` as the run's `ios-ipa` artefact, and **uploads that `.ipa` to App Store
+Connect**, where it becomes a TestFlight build (#1779). Nothing else publishes: no GitHub Release, and
+no tester is added or build submitted for review from CI. The owner's ruling D-8 on #15: the key in
 repository secrets plus `xcodebuild`, with no fastlane and no `match` repository.
 
 ### Running it
@@ -854,8 +858,8 @@ binary goes to TestFlight and, once submitted, to the App Store, so the build ca
 | `ASC_ISSUER_ID` | the issuer ID of the team's API keys |
 | `APPLE_TEAM_ID` | the Apple Developer team's ten-character ID |
 
-The first three were set on 2026-11-29. ⚠️ **`APPLE_TEAM_ID` is not set yet**, and the workflow
-refuses to run without it: the archive is built unsigned and records no team, so the export must be
+The first three were set on 2026-11-29 and `APPLE_TEAM_ID` by run 2 (2026-11-30), which signed. The
+workflow refuses to run without any of the four, and it needs the team ID because the archive is built unsigned and records no team, so the export must be
 told one (`teamID` in its export options), and `apps/mobile/CLAUDE.md` keeps everything that names
 the team out of the repository. It is a secret rather than a variable so that the export's log does
 not print it.
@@ -876,10 +880,11 @@ not print it.
    authentication-key flags, `-authenticationKeyPath`, `-authenticationKeyID` and
    `-authenticationKeyIssuerID` (flag names read from `xcodebuild -help`, Xcode 27.2). Xcode makes
    the distribution profile and the cloud-managed distribution certificate itself.
-   `manageAppVersionAndBuildNumber` is off, so the version is the one step 1 compared.
+   `manageAppVersionAndBuildNumber` is off, so the version is the one step 1 compared and the build
+   number the one the run derived ("The build number" below).
 5. **The key is on disk for that one step**: written to the runner's temporary directory, readable
    by the runner's user alone, immediately before it, and deleted by a step that runs even when the
-   export fails.
+   export fails. It is written again for the upload (step 8) and deleted again after it.
 6. **The signed product is read back** (`tools/ios-ci.mjs signed-ipa`): the `.ipa` is unpacked and
    the app inside it must verify with `codesign`, be signed by an **Apple Distribution**
    certificate, not be debuggable (`get-task-allow`), have the bundle ID `dev.openzigs.onyourleft`
@@ -887,7 +892,77 @@ not print it.
    `RELEASE_ENTITLEMENTS` in `tools/ios-ci.mjs`. Release 1's list has no HealthKit entitlement
    (D-6). The entitlements come from the profile Xcode makes for the App ID, so a capability switched
    on in Apple's portal reaches the app with no change here; this step is where it turns a run red.
-   Adding a key to the list is a decision for review, never a fix for a red run.
+   Adding a key to the list is a decision for review, never a fix for a red run. Its build number
+   (`CFBundleVersion`) must be the one the run derived (#1779).
+7. **The `.ipa` is kept** as the run's `ios-ipa` artefact, before the upload, so a failed upload
+   still leaves it to download.
+8. **The upload** (#1779): `xcrun altool --upload-app -f App.ipa -t ios --apiKey … --apiIssuer …`,
+   the same `.ipa` step 6 read. `altool` finds a key only by its ID, as `AuthKey_<ID>.p8` in a
+   directory it searches, so the key is written to `private_keys/` in the runner's temporary
+   directory, which `API_PRIVATE_KEYS_DIR` names, just before the upload, and the directory is
+   deleted by a step that always runs just after it. `altool` exits 1 on a failed upload, which fails
+   the run. App Store Connect then processes the build, which takes minutes and is not waited for:
+   the build appears under the app's **TestFlight** tab when it is ready.
+
+### The build number
+
+App Store Connect refuses a second build with a build number (`CFBundleVersion`) it already has for
+the version, so every upload must carry a new one. The workflow derives it from the run, in the step
+**Derive the build number**: **the run number × 100 + the attempt**. GitHub raises the run number by
+one for every run of the workflow, and the attempt by one for every re-run of the same run. Run 3 is
+build 301; a re-run of it is build 302; run 4 is build 401.
+
+- Two runs, or two attempts of one run, cannot share a number, and a later run's number is higher.
+  `src/ios/release-pipeline.test.ts` runs the step for consecutive runs and re-runs and proves both.
+- An attempt past 99 would reach the next run's numbers, so the step refuses it: run the workflow
+  again instead.
+- Every number is above 100, so above **build 1 of 0.9.0**, which was uploaded from a Mac on
+  2026-11-29. `CURRENT_PROJECT_VERSION` in the project stays `1`; the archive is built with
+  `CURRENT_PROJECT_VERSION=<the number>`, and the read-back refuses a signed app with any other.
+- ⚠️ Upload from CI, not from a Mac. A local upload carries the project's `1`, which App Store
+  Connect already has, and is refused.
+- ⚠️ Re-run only the latest run. A re-run of an older one makes a number below the latest upload's,
+  which is unique but which App Store Connect has been reported to refuse as lower than the previous
+  upload ([Apple Developer Forums thread 723790](https://developer.apple.com/forums/thread/723790)).
+  A refusal fails the run and uploads nothing; it never makes two builds with one number.
+- The run number counts runs of this workflow file. Renaming the file starts a new workflow, whose
+  run numbers start again at 1: build 101, below every build before it.
+
+### TestFlight: testers, the review and the 90-day expiry
+
+What happens to an uploaded build is entered in App Store Connect, under the app's **TestFlight**
+tab, by the owner, not by CI. **No tester's email, Apple ID or name belongs in this repository**, in
+an issue or in a pull request.
+
+| | Internal testers | External testers |
+| --- | --- | --- |
+| Who | members of the App Store Connect team, each with a user account and a role | anyone, by email invitation or a public link |
+| How many | up to 100 | up to 10,000 per app |
+| Review | none: a processed build can be installed at once | **the first build of a version sent to external testers needs Beta App Review**; later builds of the same version may not |
+| How one is added | *Users and Access*: add the person as a user; then *TestFlight* → **+** beside *Internal Testing* → a group → *Invite Testers* | *TestFlight* → **+** beside *External Testing* → a group → **+** beside *Testers* (*Email*, *Existing* or *Import*), or *Create Public Link* |
+
+- **A build expires 90 days after it is uploaded**: TestFlight stops installing it, and testers need
+  a newer one. A run of this workflow makes one.
+- **Before the first external build is submitted**, App Store Connect asks for the test information:
+  *What to Test*, a feedback email and review contact details. Only one build of a version can be in
+  review at a time.
+- **The export compliance answer** is in the built `Info.plist` (`ITSAppUsesNonExemptEncryption`,
+  §12), so App Store Connect does not ask it for each build.
+- An internal group created with **automatic distribution** gets each processed build without a
+  step in App Store Connect.
+
+### The order #1779 asks for
+
+1. **Internal.** Run the workflow; when the build has processed, add it to an internal group and
+   install it from the TestFlight app on the test iPad. Launch it and pair a sensor. Record the result
+   on #1779; this repository is public, so the device's model and iOS version are recorded where the
+   owner keeps device details, not in it. The owner's rulings on #1779 (2026-11-29): there is no iPhone, so
+   the internal stage runs on the iPad alone, and the iPhone half of D-3 is met by the iOS Simulator
+   until one is available.
+2. **External.** Add the same build to an external group and submit it for Beta App Review. If it is
+   rejected, record the reason on #1779 and file a follow-up under #15. Whether external TestFlight
+   distribution is "conveying" under the AGPL is #1750's question; D-5 places counsel before the
+   **App Store** release, not before TestFlight.
 
 ### What has and has not been proved
 
@@ -895,8 +970,12 @@ not print it.
 | --- | --- |
 | The workflow's shape and its scripts | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the trigger, the runner, the pins, the permissions, no secret printed, the key's removal, nothing published; the version, key, export, removal and web-build steps executed against stub tools |
 | The read-back's decisions | **Tested** in `tools/ios-ci.test.mjs`; the `codesign` read itself was run on a Mac against an ad hoc signed app carrying a HealthKit entitlement, which it refused |
-| A signed `.ipa` from CI | ⚠️ **Not yet.** A workflow can be dispatched only once it is on `main`, and it needs `APPLE_TEAM_ID` |
-| The allow-list against a real distribution signature | ⚠️ **Not yet.** It lists the keys an App Store signature is expected to carry; the first run prints the keys it found |
+| A signed `.ipa` from CI | **Done**: run 2, [46481676770](https://github.com/openzigs/onyourleft/actions/runs/46481676770) (2026-11-30), signed by Apple Distribution and passed the read-back. It was built before #1779, so its build number is `1` |
+| The allow-list against a real distribution signature | **Done** by the same run: it printed `application-identifier`, `beta-reports-active`, `com.apple.developer.team-identifier` and `get-task-allow`, all in the list |
+| The build number's derivation | **Tested on every pull request** by `src/ios/release-pipeline.test.ts`: the step executed for consecutive runs, re-runs and refused inputs, and the archive and read-back given its output |
+| The derived build number in a signed app | ⚠️ **Not yet.** The first run after #1779 merges; its read-back fails unless the signed app carries it |
+| The upload to App Store Connect | ⚠️ **Not yet.** Tested against a stub `xcrun`, which checks that the key is where `altool` looks; the first run after #1779 merges is the first real upload |
+| A CI build installed from TestFlight | ⚠️ **Not yet.** On the test iPad, then external testers after Beta App Review: "The order #1779 asks for" above |
 
 ⚠️ **The key's role.** The key set on 2026-11-29 has the **App Manager** role. Developers report that
 cloud-managed distribution signing with an API key needs the **Admin** role and fails otherwise with
@@ -906,8 +985,8 @@ turns that line into an annotation. If the first run shows it, the fix is an Adm
 three secrets.
 
 ⚠️ **The build number.** `CURRENT_PROJECT_VERSION` is `1`, and build 1 of 0.9.0 was uploaded from a
-Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. This workflow keeps
-artefacts only, so it does not change the number; raising it before an upload is #1779's.
+Mac on 2026-11-29, so App Store Connect refuses another build 1 of 0.9.0. The workflow builds with a
+number derived from the run instead ("The build number" above).
 
 ## 15. iOS: the App Store submission ([#1780](https://github.com/openzigs/onyourleft/issues/1780))
 
@@ -921,7 +1000,8 @@ Connect, and **nothing is entered yet** (2026-11-30).
 
 | Piece | State |
 | --- | --- |
-| Listing text and review notes | **Written and tested**, `APP_STORE.md`. Not entered |
+| Listing text and review notes | **Written and tested**, `APP_STORE.md`, and since 2026-12-01 naming no feature the iOS app hides. Not entered |
+| Unready features hidden on iOS | **Done** (#1780's pull request, the ruling of 2026-12-01): the side camera, the rider's own computer, and the instance with everything that needs one (`apps/web/src/shell/offered.ts`) |
 | Screenshots | **Candidates taken 2026-11-30, not uploaded and not committed** (#1780's pull request says where): Home from the iOS Simulator at both sizes, and a *Preview without a trainer* ride from the same web build in Chromium at both sizes. The final set is the owner's, from the iOS Simulator (the ruling of 2026-11-29 on #1780) |
 | App Privacy label | **Answered** (§13). Not entered |
 | Export compliance | **Answered** (§12), and `ITSAppUsesNonExemptEncryption` is in `Info.plist` |
@@ -932,6 +1012,37 @@ Connect, and **nothing is entered yet** (2026-11-30).
 | The submission | **Not made** |
 
 ### What must be true before it is submitted
+
+**The owner's ruling of 2026-12-01 on [#15](https://github.com/openzigs/onyourleft/issues/15):** the
+first submission goes ahead once the [#1763](https://github.com/openzigs/onyourleft/issues/1763)
+kill test and the [#3597](https://github.com/openzigs/onyourleft/pull/3597) ERG check (#1762) pass,
+provided every feature not yet working on iOS is hidden there and not mentioned in the review notes.
+For this submission:
+
+- [ ] **#1763's kill test** passes on the test iPad, and is recorded on #1763.
+- [ ] **The ERG check on pull request #3597** (#1762) passes on the test iPad, and is recorded there.
+- [x] **Hidden on iOS, and named in no field of `APP_STORE.md`** (#1780's pull request): the side
+      camera ([#1769](https://github.com/openzigs/onyourleft/issues/1769),
+      [#1770](https://github.com/openzigs/onyourleft/issues/1770),
+      [#1771](https://github.com/openzigs/onyourleft/issues/1771)); the picture sent to the rider's
+      own computer ([#1774](https://github.com/openzigs/onyourleft/issues/1774)), because
+      [#3596](https://github.com/openzigs/onyourleft/pull/3596) had not merged when it was hidden;
+      and using an instance ([#1772](https://github.com/openzigs/onyourleft/issues/1772),
+      [#1773](https://github.com/openzigs/onyourleft/issues/1773)), with rooms, sync, leaderboards
+      and AI analysis, which runs only on an instance (ADR 0046 D-1). These six issues no longer
+      block this submission; each feature comes back on iOS when its issue lands. With no instance
+      the app creates no account, so the notes no longer send the reviewer to account deletion
+      (5.1.1(v), #906); the notes must again the day iOS offers an instance, and
+      `src/ios/app-store-listing.test.ts` fails until they do.
+- [x] **[#1766](https://github.com/openzigs/onyourleft/issues/1766) and
+      [#1768](https://github.com/openzigs/onyourleft/issues/1768) count as met for this
+      submission** on the 2026-12-01 real-iPad run: a 10-minute realistic-world lap race with 7 bots,
+      no web-content or GPU-process termination, 53 fps after 10 minutes. The write-up goes on each
+      issue, and their full criteria stay open for the next release.
+- [ ] **[#1767](https://github.com/openzigs/onyourleft/issues/1767)** (the 2-hour locked ride)
+      follows the submission, by the ruling of 2026-12-01; it does not block it.
+- The test iPad stands in for the iPhone in the device checks (#1767, #1768, #1770, #1771); the
+  iPhone parts are a known gap (the ruling of 2026-12-01).
 
 ⚠️ **The review notes describe the app as it must be at submission, not as `main` is on
 2026-11-30.** Two of their statements rest on issues still open when they were written, and
@@ -945,10 +1056,10 @@ submitting before those land submits a false statement to App Review:
   [#1763](https://github.com/openzigs/onyourleft/issues/1763) and
   [#1767](https://github.com/openzigs/onyourleft/issues/1767) (the 2-hour locked-screen validation).
 
-The rest of #1780's blocked-by list is the app working on iOS at all (#1762, #1766, #1768, #1770 to
-#1774) and the build being complete (#1757, #1758). Read each one closed before submitting, and
-read the review notes again on the TestFlight build: every path they give is pressed by the person
-submitting, on that build.
+The rest of #1780's blocked-by list is the app working on iOS at all (#1762) and the build being
+complete (#1757, #1758); #1766, #1768 and #1769 to #1774 are settled for this submission as the
+list above says. Read the rest closed before submitting, and read the review notes again on the
+TestFlight build: every path they give is pressed by the person submitting, on that build.
 
 ### What the owner enters in App Store Connect (no pull request)
 
@@ -971,15 +1082,22 @@ submitting, on that build.
       is open (§12, "France — open"): leave France out or take the ruling first. **No alternative
       distribution and no web distribution** in the EU (D-13).
 - [ ] **App Privacy**: enter §13's rows one for one. The owner checks the entered label against
-      `src/ios/app-privacy.ts` and records the check on #1780.
+      `src/ios/app-privacy.ts` and records the check on #1780. ⚠️ With the instance and the side
+      camera hidden on iOS, most collected rows are not collected by this iOS build (#1780's pull
+      request lists them). The rows stay as the owner confirmed them until the owner rules on
+      narrowing them; over-declaring is the safe direction.
 - [ ] **Age rating**: the questionnaire, answered from the draft below.
 - [ ] **Screenshots**: the sets below.
 - [ ] **App Review Information**: *Sign-in required* off (nothing in the app needs one); the
       notes from `APP_STORE.md`; the contact name, phone and email are the owner's and are entered
       there only, never committed.
-- [ ] **The build**: the one TestFlight tested (#1779). Before submitting, on that build: create
-      an account on an instance from the app, delete it with *Delete my account on this instance*,
-      and sign in with it again — the sign-in must fail (#906, 5.1.1(v)). Record it on #1780.
+- [ ] **The build**: the one TestFlight tested (#1779), built from a commit that has #1780's
+      hiding in it. Before submitting, on that build: *More* lists no *Camera* and no *Instance*,
+      Settings has no *Instance* line and no *Your words*, *Your goals* or *Your documents* card,
+      a ride's page has no write-up, and the game's route picker has no *Ride with others*. Record
+      it on #1780. The account check (create an account on an instance, delete it with *Delete my
+      account on this instance*, and see the sign-in fail; #906, 5.1.1(v)) is for the first
+      submission that offers an instance on iOS.
 - [ ] **Version release**: *manually release this version*, so an approval does not publish a
       build nobody has looked at since.
 
@@ -1013,7 +1131,7 @@ is a recommendation with its reason; the owner answers the form.
 | --- | --- | --- |
 | Parental controls, age assurance | No | The app has neither |
 | Unrestricted web access | No | Links open outside the app; there is no browser in it |
-| User-generated content | **Yes** | On an instance, riders' names and shared routes are seen by other riders, and `docs/moderation.md` exists for them |
+| User-generated content | **No** for this submission | Riders' names and shared routes are seen by other riders only on an instance, which the iOS app hides for now (#1780). **Yes** again for the first submission that offers an instance, with `docs/moderation.md` behind it |
 | Social media | No | No feed, likes or amplification |
 | Messaging and chat | No | Riders in a room cannot write to each other |
 | Shared location | No | Riders in a room see a position along a route ridden indoors, never the device's location (D-10: the app reads none) |
@@ -1022,10 +1140,12 @@ is a recommendation with its reason; the owner answers the form.
 | Medical or treatment information | None | ADR 0048 D-12 and ADR 0030: the app says nothing medical |
 | Health or wellness topics | **Yes** | Workouts, heart rate and a training load are exercise recommendations in Apple's sense (9+) |
 | Gambling, simulated gambling, loot boxes | No / None | None |
-| Contests | **Infrequent** | Lap races, leaderboards and Delivery scores are *"sport or fitness contests"*; *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
+| Contests | **Infrequent** | Lap races against bots and Delivery scores are *"sport or fitness contests"* (leaderboards are on an instance, hidden on iOS for now); *Frequent* would make the app 13+, and is the answer if the owner reads races as central |
 
 On those answers the rating is **9+**, from *Health or wellness topics*. The owner ruled on
-2026-11-30 that *Contests* is answered **Infrequent**, so the rating is 9+.
+2026-11-30 that *Contests* is answered **Infrequent**, so the rating is 9+. The *User-generated
+content* answer of **No** above is a recommendation of 2026-12-01 for the owner, not yet a ruling:
+the rating is 9+ either way.
 
 ### Review times, and a rejection
 
@@ -1034,7 +1154,7 @@ Apple's two pages disagree (90% in under 24 hours, or 50% in 24 and 90% in 48): 
 14 days). Plan on at least one rejection round. The guidelines most likely to be raised are 4.2
 (more than a repackaged website: native Bluetooth, background recording and the trainer game are
 the answer), 2.5.4 (the background mode, answered by the review notes), 5.1.1(v) (account deletion,
-#906) and a reviewer with no trainer (the notes' *Preview without a trainer* path).
+#906, which applies again once iOS offers an instance) and a reviewer with no trainer (the notes' *Preview without a trainer* path).
 
 **Every rejection reason** is recorded on #1780, word for word as App Review gave it, and gets its
 own follow-up issue under #15 (`area: mobile-app`, linked as a sub-issue). The resubmission's

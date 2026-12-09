@@ -766,6 +766,8 @@ export function HudCore(props: HudCoreProps): JSX.Element {
             steering={props.steering ?? groupPad?.steering}
             items={props.items ?? groupPad?.items}
             turning={props.junction?.press}
+            // #3631: and a group ride's pull length, on the buttons nothing else reads.
+            pullLength={props.groupRideInput?.pullLength}
             onPadInUse={setPadInUse}
             // #2600: a pad's press brings the hidden controls back.
             onPress={reveal}
@@ -1174,7 +1176,20 @@ function Field(props: { readonly reading: HudReading }): JSX.Element {
           // number and the words describing it were heard as one thing
           // while meaning another. `fields.ts` §`HudReading.detail` says
           // why the phrase is not folded into the value instead.
-          <span className="oyl-hud__detail"> {reading.detail}</span>
+          // #3655: where the phrase is drawn in symbols, it is heard in words
+          // (`fields.ts` §`HudReading.detailSaid`), still inside this `dd`.
+          <>
+            <span
+              className="oyl-hud__detail"
+              aria-hidden={reading.detailSaid === undefined ? undefined : true}
+            >
+              {' '}
+              {reading.detail}
+            </span>
+            {reading.detailSaid === undefined ? null : (
+              <VisuallyHidden> {reading.detailSaid}</VisuallyHidden>
+            )}
+          </>
         )}
         {reading.said === undefined ? null : <VisuallyHidden> {reading.said}</VisuallyHidden>}
         {reading.gauge === undefined ? null : <Gauge fraction={reading.gauge} />}

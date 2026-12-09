@@ -32,9 +32,17 @@
  *    front's odometer against the group's riding time. A late group lifts, an
  *    early one eases, proportionally, inside ±{@link GROUP_LEDGER_BAND} of the
  *    base power, and never outside the envelope of rules 2 and 4.
- * 6. **Waiting is not chased back** (proposed for ADR 0101, #3297): a ledger
- *    step booked as paused adds no riding time, so after a wait the plan rides
- *    exactly as if the wait had never happened.
+ * 6. **A stop is not chased back; a wait is made up on level road, within a
+ *    bound** (#3593, the owner's ruling of 2026-12-01, ADR 0101's
+ *    Amendments, which reverses D-2.6 for a rider who is riding). A ledger
+ *    step booked as paused adds no riding time, and `step.ts` books so only
+ *    the time a rider is stopped and the time ridden at a pace cut for them.
+ *    Time the line waits for a rider who is riding is riding time, so the
+ *    group is late by it, and {@link GroupPlan.powerAt} asked with a share
+ *    `makeUp` lifts the front by up to {@link GROUP_MAKEUP_BAND} of the base power on
+ *    road flatter than {@link GROUP_MAKEUP_GRADE_PERCENT}, in proportion to
+ *    how late it is and whole at {@link GROUP_MAKEUP_FULL_SECONDS}. Without
+ *    `makeUp`, and on any steeper road, rule 5's band and envelope hold.
  * 7. **An unreachable target is refused, not approximated**: if no base power
  *    up to the group's capacity makes the average on this route,
  *    {@link planGroupRide} returns an error naming the highest average it can
@@ -131,6 +139,27 @@ export const GROUP_LEDGER_BAND = 0.05;
 export const GROUP_LEDGER_FULL_BAND_SECONDS = 20;
 
 /**
+ * The most a late group lifts its front to make time up, as a share of the
+ * base power: **18 %**, about +5.5 % of speed on level road (20.35 mph to
+ * 21.5 mph at a 20 mph target). The owner's ruling of 2026-12-01 (#3593):
+ * 21.5 mph is what the weakest rider of the diagnosis, 150 W, held in the
+ * draft.
+ */
+export const GROUP_MAKEUP_BAND = 0.18;
+
+/** The top of the front's envelope while it makes time up, as a multiplier of the base power. Derived. */
+export const GROUP_MAKEUP_FACTOR_CEILING = 1 + GROUP_MAKEUP_BAND;
+
+/** How late the group is when the make-up is whole, seconds: **60**. Under it, in proportion. */
+export const GROUP_MAKEUP_FULL_SECONDS = 60;
+
+/**
+ * No make-up on road steeper than this, up or down, per cent: **1**. There
+ * the front's envelope stays as rules 2 to 5 have it.
+ */
+export const GROUP_MAKEUP_GRADE_PERCENT = 1;
+
+/**
  * The gentlest base power the plan will solve for: #92's gentlest pace, 0.5
  * W/kg at the bot's 75 kg (37.5 W). The floor of rule 4 is a share of it, so
  * the front never pedals at zero.
@@ -223,8 +252,14 @@ export interface GroupPlan {
    * at the end, and on a loop that again for each lap before the one `odometer` is on.
    */
   plannedSecondsAt(odometer: number): number;
-  /** The front's power at `odometer`, with the ledger's correction (rule 5). */
-  powerAt(odometer: number, ledger: GroupLedger): Watts;
+  /**
+   * The front's power at `odometer`, with the ledger's correction (rule 5).
+   * With `makeUp`, a late group on road flatter than
+   * {@link GROUP_MAKEUP_GRADE_PERCENT} lifts by up to {@link GROUP_MAKEUP_BAND}
+   * (rule 6), by the share `makeUp` of it, 0 to 1: the caller's word for how
+   * long the rider has been on a wheel at the plan's pace. Absent, none.
+   */
+  powerAt(odometer: number, ledger: GroupLedger, makeUp?: number): Watts;
   /** The group's speed now: the planned steady speed on the road under the front. */
   speedNowAt(odometer: number): MetresPerSecond;
 }
@@ -321,8 +356,23 @@ function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
 }
 
 /**
+ * What {@link solveGroupPlan} found: every number of a plan that costs a
+ * question of the speed model — #3614. **Plain data**, so a caller may solve
+ * where it likes (a worker's thread, say), carry the answer across, and make
+ * the plan from it with {@link groupPlanOf} at the cost of one pass over the
+ * route and no question of the model at all.
+ */
+export interface GroupPlanSolution {
+  /** The front's power on the flat, watts: {@link GroupPlan.basePower}. */
+  readonly basePower: number;
+  /** The front's steady speed in each cell of the route's grid at that power, metres a second. */
+  readonly speeds: readonly number[];
+}
+
+/**
  * Plan the group's power over `input.course` so that its average is
  * `input.targetSpeed`, or refuse a target it cannot make.
+ * {@link solveGroupPlan}, then {@link groupPlanOf}.
  *
  * @throws {GroupRideError} `target-out-of-range` for a target that is not a
  * finite speed above zero, `capacity-out-of-range` for a capacity under
@@ -330,6 +380,18 @@ function timeOver(cells: readonly Cell[], speeds: readonly number[]): number {
  * that answers anything but a finite speed above zero.
  */
 export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
+  const solved = solveGroupPlan(input);
+  return 'error' in solved ? solved : groupPlanOf(input, solved);
+}
+
+/**
+ * The whole of the plan's search, and every question it asks of the speed
+ * model: the base power whose time over the route is `distance ÷ target`, and
+ * the speeds at it. This is what a long route costs (rule 1).
+ *
+ * @throws {GroupRideError} as {@link planGroupRide} does.
+ */
+export function solveGroupPlan(input: GroupPlanInput): GroupPlanSolution | GroupPlanRefusal {
   const target: number = input.targetSpeed;
   if (!Number.isFinite(target) || !(target > 0)) {
     throw new GroupRideError(
@@ -401,7 +463,37 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
       moved = 'high';
     }
   }
-  const speeds = speedsAt(cells, base, input.frontSpeed);
+  return { basePower: base, speeds: speedsAt(cells, base, input.frontSpeed) };
+}
+
+/**
+ * The plan `solution` describes on `input.course`: {@link planGroupRide}'s
+ * own, to the bit, for the solution {@link solveGroupPlan} gave the same
+ * course and target. One pass over the route, and no speed model.
+ *
+ * @throws {GroupRideError} `solution-invalid` for a solution that is not this
+ * course's: another count of speeds, a speed or a base power that is not a
+ * finite number above zero.
+ */
+export function groupPlanOf(
+  input: Pick<GroupPlanInput, 'course' | 'targetSpeed'>,
+  solution: GroupPlanSolution,
+): GroupPlan {
+  const distance = input.course.totalDistance as number;
+  const cells = cellsOf(input.course);
+  const base = solution.basePower;
+  const speeds = solution.speeds;
+  if (
+    speeds.length !== cells.length ||
+    !Number.isFinite(base) ||
+    !(base > 0) ||
+    speeds.some((speed) => !Number.isFinite(speed) || !(speed > 0))
+  ) {
+    throw new GroupRideError(
+      'solution-invalid',
+      "a group plan's solution must be the one solved for this course",
+    );
+  }
   const before: number[] = [];
   let elapsed = 0;
   for (let index = 0; index < cells.length; index += 1) {
@@ -460,14 +552,27 @@ export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefus
     distance: metres(distance),
     targetSpeed: input.targetSpeed,
     plannedSecondsAt,
-    powerAt(odometer: number, ledger: GroupLedger): Watts {
-      const index = cellIndexAt(passAt(odometer));
+    powerAt(odometer: number, ledger: GroupLedger, makeUp = 0): Watts {
+      const cell = cells[cellIndexAt(passAt(odometer))] as Cell;
       const late = ledger.ridingSeconds - plannedSecondsAt(odometer);
       const share = Math.min(1, Math.max(-1, late / GROUP_LEDGER_FULL_BAND_SECONDS));
-      const factor = Math.min(
+      const banded = Math.min(
         GROUP_PLAN_FACTOR_CEILING,
-        Math.max(PACING_FACTOR_FLOOR, (cells[index] as Cell).factor + share * GROUP_LEDGER_BAND),
+        Math.max(PACING_FACTOR_FLOOR, cell.factor + share * GROUP_LEDGER_BAND),
       );
+      // Rule 6: late, on level road, with the caller's word. Never under rule 5's answer.
+      const level =
+        cell.grade < GROUP_MAKEUP_GRADE_PERCENT && cell.grade > -GROUP_MAKEUP_GRADE_PERCENT;
+      const asked = Math.min(1, Math.max(0, makeUp));
+      const lifted =
+        asked > 0 && level && late > 0
+          ? Math.min(
+              GROUP_MAKEUP_FACTOR_CEILING,
+              cell.factor +
+                asked * Math.min(1, late / GROUP_MAKEUP_FULL_SECONDS) * GROUP_MAKEUP_BAND,
+            )
+          : banded;
+      const factor = Math.max(banded, lifted);
       return watts(base * factor);
     },
     speedNowAt(odometer: number): MetresPerSecond {

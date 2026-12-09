@@ -161,16 +161,28 @@ const NOW = unixSeconds(1_790_000_000);
 let loaded: IdentityTesting | undefined;
 const worlds: OperateInstance[] = [];
 const harnesses: StoreHarness[] = [];
+/**
+ * Device stores a closed world gave back, each still holding its local athlete
+ * and signing key (#3943). A world is a fresh instance with fresh devices'
+ * sessions, and no case here depends on a key no other world has used, so a
+ * later world's device takes one of these rather than opening a new store and
+ * making a new key: every world opened three, and that was a third of a
+ * case's time. Within one world every device's store is still its own.
+ */
+const spareHarnesses: StoreHarness[] = [];
 
 async function identityTesting(): Promise<IdentityTesting> {
   loaded ??= (await import(/* @vite-ignore */ INSTANCE_TESTING)) as IdentityTesting;
   return loaded;
 }
 
-/** Close every instance and device store this module opened: each test file's `afterEach`. */
+/**
+ * Close every instance this module opened, and take back every device store
+ * for a later world's devices (#3943): each test file's `afterEach`.
+ */
 export async function closeOperateWorlds(): Promise<void> {
   for (const world of worlds.splice(0)) await world.close();
-  for (const harness of harnesses.splice(0)) await harness.destroy();
+  spareHarnesses.push(...harnesses.splice(0));
 }
 
 /** A device's `localStorage`, in memory. */
@@ -201,7 +213,7 @@ export async function anOperateDevice(
   card: () => Promise<string | undefined>,
 ): Promise<OperateDevice> {
   const testing = await identityTesting();
-  const store = createStoreHarness();
+  const store = spareHarnesses.pop() ?? createStoreHarness();
   harnesses.push(store);
   const storage = deviceStorage();
   const signingKey = () =>

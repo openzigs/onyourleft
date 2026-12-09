@@ -512,10 +512,12 @@ function landmarksAhead(
  * wrapped plan past them is its extrusion, and still drawn.
  * ⚠️ **And never at a building's cost**: where the wraps would leave the
  * frame fewer buildings, fewer procedural structures ranked in, or more plans
- * passed over for want of a surface, than the same refill draws with no wrap, the walk is run again with one wrap fewer
- * until it does not — at most eight walks a refill, and a refill is a chunk's,
- * not a frame's. What the wraps do take is what `refillMappedBuildings` would
- * have left the field boundaries (walls, hedges, fences).
+ * passed over for want of a surface, than the same refill draws with no wrap,
+ * the walk is run again with one wrap fewer until it does not — at most eight
+ * walks a refill, and a refill is a chunk's, or a stride's, not a frame's.
+ * The walk returned is the last one compared (#3354). What the wraps do take
+ * is what `refillMappedBuildings` would have left the field boundaries
+ * (walls, hedges, fences).
  * Without `kit` every wrapped plan is its extrusion, as before #3334.
  *
  * **A city centre's far boxes** — #1638, off by default. Where `buildings`
@@ -543,82 +545,50 @@ export function selectMappedBuildings(
   /** #3282: how far a building is drawn at all; the rung's `mappedBuildingReach`. */
   reach: number = MAPPED_BUILDING_REACH_METRES,
 ): void {
-  // No closure and no object here: since #3334 the belt runs this between chunks too, to ask
-  // whether the wraps would change, on a frame that may write nothing.
-  const most = kit ? MAPPED_KIT_NEAR_MAX : 0;
-  walkMappedBuildings(
-    buildings,
-    x,
-    z,
-    triangleBudget,
-    into,
-    surfaceSlots,
-    rivals,
-    models,
-    ahead,
-    most,
-    reach,
-  );
+  // One closure, `walk`, so the four walks below read as what differs between them: how many
+  // wraps each may draw. Each walk makes closures and a view of its own (`rivalsWithin`, the
+  // sort's comparator and its `subarray`), so a selection allocates a little whatever this
+  // does. The belt runs it at a refill and, between chunks, at most once a stride
+  // (`three-renderer.ts` §`MappedBuildingBelt.needsRefill`), never on every frame.
+  const walk = (wraps: number): void => {
+    walkMappedBuildings(
+      buildings,
+      x,
+      z,
+      triangleBudget,
+      into,
+      surfaceSlots,
+      rivals,
+      models,
+      ahead,
+      wraps,
+      reach,
+    );
+  };
+  // The walk with no wrap first: with no kit it is the refill's, and with one it is what the
+  // wraps must not leave the frame short of.
+  walk(0);
   if (!kit) return;
   // #3334: never fewer buildings, nor fewer structures ranked in, nor more passed over, than
   // the same refill draws with no wrap at all. Where the wraps took triangles or a surface slot
-  // a farther building or a structure was drawn in, one wrap fewer, until none is. ⚠️ Not
-  // skipped where the first walk took no wrap: a wrap tried and not fitting stops that walk
-  // short, and the bare walk is what it must not be shorter than.
-  const firstCount = into.count;
-  const firstRivals = into.rivals;
-  const firstPassed = into.passed;
-  let wraps = into.kitCount;
-  walkMappedBuildings(
-    buildings,
-    x,
-    z,
-    triangleBudget,
-    into,
-    surfaceSlots,
-    rivals,
-    models,
-    ahead,
-    0,
-    reach,
-  );
+  // a farther building or a structure was drawn in, one wrap fewer, until none is. ⚠️ Compared
+  // where it took no wrap too: a wrap tried and not fitting stops a walk short.
   const bareCount = into.count;
   const bareRivals = into.rivals;
   const barePassed = into.passed;
-  if (wraps === 0) return;
-  if (firstCount >= bareCount && firstRivals >= bareRivals && firstPassed <= barePassed) {
-    walkMappedBuildings(
-      buildings,
-      x,
-      z,
-      triangleBudget,
-      into,
-      surfaceSlots,
-      rivals,
-      models,
-      ahead,
-      wraps,
-      reach,
-    );
-    return;
-  }
-  while (wraps > 0) {
-    wraps -= 1;
-    walkMappedBuildings(
-      buildings,
-      x,
-      z,
-      triangleBudget,
-      into,
-      surfaceSlots,
-      rivals,
-      models,
-      ahead,
-      wraps,
-      reach,
-    );
+  let wraps = MAPPED_KIT_NEAR_MAX;
+  // #3354: what is returned is always the walk just compared, never one walked again after
+  // it. A walk allowed fewer wraps chooses among fewer candidates (`nearWraps`), so walking
+  // again with the count the first walk took can draw other plans than the ones compared.
+  for (let tried = 0; ; tried += 1) {
+    walk(wraps);
     if (into.count >= bareCount && into.rivals >= bareRivals && into.passed <= barePassed) return;
+    // The first walk's fewer: from what it took, one at a time, as before #3354.
+    wraps = (tried === 0 ? into.kitCount : wraps) - 1;
+    if (wraps <= 0) break;
   }
+  // No wrap fits without a cost: the bare walk again, which the guard holds by definition.
+  walk(0);
 }
 
 const NO_WRAPS: readonly number[] = [];
@@ -730,7 +700,8 @@ function wrapsNearRider(
     return into;
   }
   const facing = ((plans[nearest] as FootprintPlan).kit as KitWrap).facing;
-  // Each side's `most` nearest, kept in order in scratch: `SIDE_PLANS[side * most + rank]`.
+  // Each side's `most` nearest, kept in order in scratch:
+  // `SIDE_PLANS[side * MAPPED_KIT_NEAR_MAX + rank]`.
   let counts0 = 0;
   let counts1 = 0;
   for (let index = 0; index < plans.length; index += 1) {
@@ -975,7 +946,7 @@ function walkMappedBuildings(
 }
 
 /** Whether `(x, z)` is inside `ring` (`(x, z)` pairs), by the even-odd rule. */
-function insideRing(ring: Float32Array, x: number, z: number): boolean {
+export function insideRing(ring: Float32Array, x: number, z: number): boolean {
   let inside = false;
   const n = ring.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
@@ -989,7 +960,7 @@ function insideRing(ring: Float32Array, x: number, z: number): boolean {
 }
 
 /** The squared distance from `(x, z)` to `ring`'s nearest edge. */
-function squaredToRing(ring: Float32Array, x: number, z: number): number {
+export function squaredToRing(ring: Float32Array, x: number, z: number): number {
   let nearest = Number.POSITIVE_INFINITY;
   const n = ring.length / 2;
   for (let i = 0, j = n - 1; i < n; j = i, i += 1) {
@@ -1004,6 +975,34 @@ function squaredToRing(ring: Float32Array, x: number, z: number): number {
     nearest = Math.min(nearest, ex * ex + ez * ez);
   }
   return nearest;
+}
+
+/**
+ * Calls `visit` with the index of every plan listed in a cell of the clearing
+ * grid that lies within `reach` of `(x, z)` — #3319's town trees, which look
+ * for the houses beside a stretch of road. A plan is listed in every cell its
+ * outline reaches with #1534's margin, so every plan whose centroid is within
+ * `reach` is visited; one may be visited more than once, and one a little
+ * further out may be too. Allocates nothing.
+ */
+export function plansNear(
+  buildings: MappedBuildings,
+  x: number,
+  z: number,
+  reach: number,
+  visit: (index: number) => void,
+): void {
+  const fromX = Math.floor((x - reach) / CELL_METRES);
+  const toX = Math.floor((x + reach) / CELL_METRES);
+  const fromZ = Math.floor((z - reach) / CELL_METRES);
+  const toZ = Math.floor((z + reach) / CELL_METRES);
+  for (let ix = fromX; ix <= toX; ix += 1) {
+    for (let iz = fromZ; iz <= toZ; iz += 1) {
+      const list = buildings.cells.get(cellKey(ix, iz));
+      if (list === undefined) continue;
+      for (const index of list) visit(index);
+    }
+  }
 }
 
 /**

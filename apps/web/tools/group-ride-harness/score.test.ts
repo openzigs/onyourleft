@@ -20,6 +20,7 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
 import {
+  BEHIND_FLICKER_ISSUE,
   belowGate,
   CHANGE_MOST_SECONDS,
   FRONT_DRAG_MOST_KMH,
@@ -29,6 +30,7 @@ import {
   type MarkResult,
   ON_TIME_PULL_SECONDS,
   OVERSTAY_MOST_SECONDS,
+  PLACE_GRACE_SECONDS,
   RECOVERY_SECONDS,
   STUCK_ON_FRONT_SECONDS,
 } from './marks';
@@ -49,6 +51,8 @@ const NO_MARKS = {
   surging: 0,
   'eased-too-much': 0,
   'close-gap': 0,
+  'move-up': 0,
+  'drop-back': 0,
   'shorter-pull': 0,
 } as const;
 
@@ -66,12 +70,15 @@ function window(seconds: number, over: Partial<WindowSample> = {}): WindowSample
     phase: 'steady',
     role: 'in-line',
     front: 'bot-1',
+    second: 'bot-2',
     widestGapM: 0.6,
     behindM: 0.6,
     groupSpeedMps: 30 / 3.6,
     shownPlace: 4,
     drawnPlace: 4,
     lineSpeedMps: 30 / 3.6,
+    pullBehind: false,
+    exposedOnWheel: false,
     ...over,
   };
 }
@@ -273,6 +280,8 @@ describe('the marks', () => {
       'no-pass-through',
       'place-agrees',
       'change-bounded',
+      'pulls-from-the-front',
+      'sheltered-on-a-wheel',
       'cue-ceiling',
     ]);
     const nagged = scoreRide(
@@ -438,13 +447,58 @@ describe("#3502's scores", () => {
     expect(score.offFrontSpells).toBe(2);
   });
 
-  it('a turn out of order is a new front who is not the one after the last in the line as it set off', () => {
-    const fronts = (...ids: readonly string[]) =>
-      scoreRide(record(ids.map((front, at) => window(at + 1, { front })))).turnsOutOfOrder;
-    expect(fronts('bot-1', 'bot-2', GROUP_RIDE_RIDER_ID, 'bot-1')).toBe(0);
-    // The rider passed over, the owner's ride: bot-2 to bot-1.
-    expect(fronts('bot-1', 'bot-2', 'bot-1')).toBe(1);
-    expect(fronts('bot-1', GROUP_RIDE_RIDER_ID)).toBe(1);
+  it("a turn out of order is a bot new to the front that was not on the old front's wheel at the window before", () => {
+    /** Windows with these fronts, each with the next one named on its wheel unless `wheels` names another. */
+    const fronts = (ids: readonly string[], wheels: readonly (string | null)[] = []) =>
+      scoreRide(
+        record(
+          ids.map((front, at) =>
+            window(at + 1, { front, second: wheels[at] ?? ids[at + 1] ?? null }),
+          ),
+        ),
+      ).turnsOutOfOrder;
+    expect(fronts(['bot-1', 'bot-2', GROUP_RIDE_RIDER_ID, 'bot-1'])).toBe(0);
+    // The rider passed over, the owner's ride: on bot-2's wheel, and bot-1 had the front.
+    expect(fronts(['bot-1', 'bot-2', 'bot-1'], ['bot-2', GROUP_RIDE_RIDER_ID])).toBe(1);
+    expect(fronts(['bot-1', 'bot-3'], ['bot-2'])).toBe(1);
+    // #3498: a rider who rides up the line has the front when they ride past it, from any
+    // seat, out of the order the line set off in, and nobody is passed over.
+    expect(fronts(['bot-3', GROUP_RIDE_RIDER_ID, 'bot-3'], ['bot-5'])).toBe(0);
+  });
+
+  it('#3622: the longest the pull is shown with a rider of the line drawn ahead, and the longest on a wheel with no shelter', () => {
+    // Two spells of each, two and four windows long: the longer one is the score.
+    const spells = (at: number): boolean => (at >= 2 && at < 4) || (at >= 10 && at < 14);
+    const score = scoreRide(
+      record(seconds(20, (at) => ({ pullBehind: spells(at), exposedOnWheel: spells(at + 1) }))),
+    );
+    expect(score.pullBehindMostSeconds).toBe(4);
+    expect(score.exposedOnWheelMostSeconds).toBe(4);
+    const clean = scoreRide(record(seconds(20)));
+    expect(clean.pullBehindMostSeconds).toBe(0);
+    expect(clean.exposedOnWheelMostSeconds).toBe(0);
+  });
+
+  it('#3622: both are held to the grace a change of place has, 3 s, for the riders who roll up the line', () => {
+    expect(PLACE_GRACE_SECONDS).toBe(3);
+    const held = (rider: 'effort-180' | 'screen', over: Partial<WindowSample>) =>
+      only(markRide(rider, 'flat', scoreRide(record(seconds(20, (at) => (at < 4 ? over : {}))))), [
+        'pulls-from-the-front',
+        'sheltered-on-a-wheel',
+      ]).map((each) => [each.mark, each.passed]);
+    expect(held('effort-180', {})).toEqual([
+      ['pulls-from-the-front', true],
+      ['sheltered-on-a-wheel', true],
+    ]);
+    // Four windows of either is past the grace.
+    expect(held('effort-180', { pullBehind: true })).toEqual([
+      ['pulls-from-the-front', false],
+      ['sheltered-on-a-wheel', true],
+    ]);
+    expect(held('screen', { exposedOnWheel: true })).toEqual([
+      ['pulls-from-the-front', true],
+      ['sheltered-on-a-wheel', false],
+    ]);
   });
 
   it('the place agrees in the windows where In line reads the place drawn', () => {
@@ -464,16 +518,16 @@ describe("#3502's scores", () => {
   });
 
   it('a ride written red awaits its issue and is not below the gate; the same mark elsewhere is a gate', () => {
-    const ahead = scoreRide(
-      record(seconds(60, (at) => ({ role: at < 5 ? 'off-the-front' : 'last-wheel' }))),
-    );
-    const never = (course: 'flat' | 'hilly') =>
-      markRide('screen', course, ahead).find((each) => each.mark === 'never-ahead') as MarkResult;
-    expect(WRITTEN_RED['never-ahead']?.screen?.hilly).toBe(3498);
-    expect(never('hilly')).toMatchObject({ passed: false, awaits: 3498 });
-    expect(belowGate(never('hilly'))).toBe(false);
-    expect(never('flat')).toMatchObject({ passed: false, awaits: null });
-    expect(belowGate(never('flat'))).toBe(true);
+    const passed = scoreRide(record(seconds(60), { passesThrough: 1 }));
+    const through = (course: 'flat' | 'rolling') =>
+      markRide('screen', course, passed).find(
+        (each) => each.mark === 'no-pass-through',
+      ) as MarkResult;
+    expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
+    expect(through('rolling')).toMatchObject({ passed: false, awaits: BEHIND_FLICKER_ISSUE });
+    expect(belowGate(through('rolling'))).toBe(false);
+    expect(through('flat')).toMatchObject({ passed: false, awaits: null });
+    expect(belowGate(through('flat'))).toBe(true);
     // #3500 took change-bounded off WRITTEN_RED: it is a gate for every rider and course now.
     expect(WRITTEN_RED['change-bounded']).toBeUndefined();
     const slow = scoreRide(record(seconds(60), { changeSeconds: [CHANGE_MOST_SECONDS + 1] }));

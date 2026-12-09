@@ -91,7 +91,13 @@ interface IdentityInstance {
 
 interface IdentityTesting {
   readonly TEST_ORIGIN: string;
-  startIdentityInstance(options?: { bodyLimitBytes?: number }): Promise<IdentityInstance>;
+  startIdentityInstance(options?: {
+    bodyLimitBytes?: number;
+    /** #3983: the hosted sign-up, which holds an unconfirmed account's writes. */
+    usernames?: 'required';
+    emailRecovery?: boolean;
+    config?: { usernames?: 'required' };
+  }): Promise<IdentityInstance>;
 }
 
 const INSTANCE = (path: string): string =>
@@ -114,8 +120,16 @@ afterEach(async () => {
   for (const harness of harnesses.splice(0)) await harness.destroy();
 });
 
-async function world(): Promise<{ w: IdentityInstance; send: InstanceSend; seen: string[] }> {
-  const w = await testing.startIdentityInstance({ bodyLimitBytes: 1024 * 1024 });
+async function world(
+  hosted = false,
+): Promise<{ w: IdentityInstance; send: InstanceSend; seen: string[] }> {
+  const w = await testing.startIdentityInstance({
+    bodyLimitBytes: 1024 * 1024,
+    // #3983: one setting, read by the identity and by `GET /instance`, as one Config is.
+    ...(hosted
+      ? { usernames: 'required', emailRecovery: true, config: { usernames: 'required' } }
+      : {}),
+  });
   worlds.push(w);
   const seen: string[] = [];
   const send: InstanceSend = async (url, init) => {
@@ -182,8 +196,8 @@ async function connected(send: InstanceSend, w: IdentityInstance, name: string):
   return on;
 }
 
-/** A ride from the corpus, imported, and synced to the instance. */
-async function syncedRide(on: Device): Promise<{ id: ActivityId; startedAt: number }> {
+/** A ride from the corpus, imported on the device only. */
+async function importedRide(on: Device): Promise<ActivityId> {
   const report = await on.harness.write((store) =>
     importActivityFiles({
       sources: [
@@ -203,7 +217,12 @@ async function syncedRide(on: Device): Promise<{ id: ActivityId; startedAt: numb
       timeZone: 'Europe/London',
     }),
   );
-  const id = report.outcomes[0]?.activityId as ActivityId;
+  return report.outcomes[0]?.activityId as ActivityId;
+}
+
+/** A ride from the corpus, imported, and synced to the instance. */
+async function syncedRide(on: Device): Promise<{ id: ActivityId; startedAt: number }> {
+  const id = await importedRide(on);
   expect(await on.sync.sync()).toMatchObject({ kind: 'synced', report: { failures: [] } });
   const ride = await on.store().getActivity(LOCAL_ATHLETE, id);
   return { id, startedAt: ride!.startedAt };
@@ -963,5 +982,51 @@ describe('what is taken as a board (#68)', () => {
     expect(parseSegmentList({ items: [{ ...item, segmentId: '../x' }] })).toBeUndefined();
     expect(parseSegmentList({ items: [{ ...item, sport: 'swim' }] })).toBeUndefined();
     expect(parseSegmentList({})).toBeUndefined();
+  });
+});
+
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('reads each held refusal as `unconfirmed`, through the real instance, and nothing is kept', async () => {
+    const { w, send } = await world(true);
+    const bea = await device(send);
+    const card = (await w.instanceKeys.show()).card;
+    // Signed up with an address the rider has not confirmed yet: every held route refuses.
+    expect(
+      await bea.instance.connect(testing.TEST_ORIGIN, 'Bea', card, {
+        username: 'bea_r',
+        recoveryEmail: 'bea@example.org',
+        confirmsAdult: true,
+        consentsToHealthData: true,
+      }),
+    ).toMatchObject({ kind: 'connected' });
+    const segment = await withSegment(bea, ownSegment());
+    const segmentId = await publishedSegmentId(publishedDefinitionOf(segment), webCryptoSha256);
+
+    expect(await bea.boards.publish(segment)).toBe('unconfirmed');
+    // Read back through the instance: nothing was published.
+    expect(await bea.boards.standing(segment)).toEqual({ kind: 'not-published', segmentId });
+    expect(await bea.boards.flagHazard(segmentId, 'traffic')).toBe('unconfirmed');
+    expect(await bea.boards.flagEffort(segmentId, 'c'.repeat(32), 'vehicle')).toBe('unconfirmed');
+
+    // A ride this device synced before the hold (a recovery reset, say): the
+    // instance holds making it public, so the share fails and says why.
+    const id = await importedRide(bea);
+    const ride = await bea.store().getActivity(LOCAL_ATHLETE, id);
+    await bea.harness.write((store) =>
+      store.putSyncBase({
+        athleteId: LOCAL_ATHLETE,
+        kind: 'activity',
+        key: 'd'.repeat(64),
+        activityId: id,
+        localDigest: 'd'.repeat(64),
+        remoteDigest: 'd'.repeat(64),
+      }),
+    );
+    await bea.reopen();
+    expect(
+      await bea.boards.share(segment, [effortOn(segment, { id, startedAt: ride!.startedAt }, 95)]),
+    ).toEqual({ rides: 0, notSynced: 0, failed: 1, unconfirmed: true });
+    // Put back as it was on the device.
+    expect((await bea.store().getActivity(LOCAL_ATHLETE, id))?.visibility).toBe(ride!.visibility);
   });
 });

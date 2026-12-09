@@ -53,6 +53,7 @@ import {
   isSealedRequired,
   type InstanceStorage,
 } from '../instance/instance-port';
+import { isAccountUnconfirmed } from '../instance/account-unconfirmed';
 import type { LoadedFrom } from '../instance/instance-pin';
 import {
   instanceRoomSocket,
@@ -73,6 +74,7 @@ import {
   type RoomTimers,
   type TicketAnswer,
 } from './room-session';
+import type { ForegroundPort } from './foreground-port';
 import type { DrawnRemoteRider } from './snapshots';
 
 /** What the game asks to join a room with. */
@@ -167,6 +169,15 @@ export interface RoomPortOptions {
   readonly openSocket?: OpenInstanceSocket | undefined;
   readonly timers?: RoomTimers | undefined;
   readonly now?: (() => number) | undefined;
+  /**
+   * Whether the app is in front of the rider, and when it comes back (#3750,
+   * `foreground-port.ts`): a joined session looks at its link on each return,
+   * and reads no frame silence while hidden. Absent, always in front and
+   * never told of a return.
+   */
+  readonly foreground?: ForegroundPort | undefined;
+  /** @see RoomSessionOptions.wallNow — `Date.now` when absent. */
+  readonly wallNow?: (() => number) | undefined;
   /** @see RoomSessionOptions.acceptFrame — the browser gate's control, never the product's. */
   readonly acceptFrame?: (() => boolean) | undefined;
 }
@@ -201,10 +212,16 @@ function instanceRoomLink(
         body: { declaredMassKilograms },
       });
       if (isSealedRequired(answer)) return { kind: 'refused', reason: 'cannot-seal' };
-      const ticket = (answer.body as { ticket?: unknown } | null)?.ticket;
+      const body = answer.body as { ticket?: unknown; rejoinToken?: unknown } | null;
+      const ticket = body?.ticket;
       if (answer.status === 200 && typeof ticket === 'string' && ticket !== '') {
-        return { kind: 'ticket', ticket };
+        // #3793: an instance from before the rejoin token sends none.
+        const rejoinToken = body?.rejoinToken;
+        return typeof rejoinToken === 'string'
+          ? { kind: 'ticket', ticket, rejoinToken }
+          : { kind: 'ticket', ticket };
       }
+      if (isAccountUnconfirmed(answer)) return { kind: 'refused', reason: 'account-unconfirmed' };
       return refusalFor(answer.status) ?? { kind: 'unreachable' };
     },
     report: async (roomId, riderId, reason): Promise<RoomReportAnswer> => {
@@ -218,10 +235,16 @@ function instanceRoomLink(
       if (isSealedRequired(answer)) return { kind: 'refused' };
       return reportAnswerFor(answer.status);
     },
-    open: (roomId, events) => {
+    open: (roomId, events, rejoinToken) => {
       const session = heldInstanceSession(options.storage, options.send);
       if (session === undefined) throw new Error('not signed in to an instance');
-      return instanceRoomSocket(session.http.origin, roomId, events, options.openSocket);
+      return instanceRoomSocket(
+        session.http.origin,
+        roomId,
+        events,
+        options.openSocket,
+        rejoinToken,
+      );
     },
   };
 }
@@ -274,6 +297,7 @@ export function roomPortOver(
     join: (request) => {
       const release = options.keepAlive?.();
       let released = false;
+      let stopListening: (() => void) | undefined;
       const joined =
         request.declaredMassKilograms === undefined
           ? NO_DECLARED_MASS
@@ -287,14 +311,23 @@ export function roomPortOver(
         sample: request.sample,
         routeSha256: request.routeSha256,
         acceptFrame: options.acceptFrame,
+        visible: () => options.foreground?.isForeground() ?? true,
+        wallNow: options.wallNow ?? (() => Date.now()),
         onChange: () => {
-          // A session that has stopped trying no longer needs the screen off.
+          // A session that has stopped trying no longer needs the screen off,
+          // nor to hear that the app came back (#3750).
           const kind = session.status.kind;
           if (!released && (kind === 'refused' || kind === 'gone' || kind === 'left')) {
             released = true;
             release?.();
+            stopListening?.();
+            stopListening = undefined;
           }
         },
+      });
+      // #3750: on each return, a look at the link.
+      stopListening = options.foreground?.onForegroundReturn(() => {
+        session.returned();
       });
       return {
         status: () => session.status,

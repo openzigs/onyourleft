@@ -37,7 +37,14 @@ export const NETWORK_APIS: readonly (readonly [name: string, pattern: RegExp])[]
   ['CFNetwork', /\bCF(?:Stream|Socket|Host|HTTP|ReadStream|WriteStream|NetService)\w*\b/],
   ['Stream to a host', /\bgetStreamsToHost\b|\bgetBoundStreams\b/],
   ['NetService', /\bNetService(?:Browser)?\b/],
-  ['BSD socket', /\b(?:socket|connect|getaddrinfo|gethostbyname|sendto|recvfrom)\s*\(/],
+  // A free function, or one named through the C module that declares it. A
+  // METHOD of that name is not one (#1763): CoreBluetooth's
+  // `CBCentralManager.connect(_:options:)` opens a Bluetooth link, not a
+  // socket, and `Darwin.connect(` is still caught.
+  [
+    'BSD socket',
+    /(?:(?<![.\w])|\b(?:Darwin|Glibc|Foundation)\.)(?:socket|connect|getaddrinfo|gethostbyname|sendto|recvfrom)\s*\(/,
+  ],
   [
     'contentsOf:',
     /\b(?:Data|String|NSData|NSString|NSArray|NSDictionary|XMLParser)\s*\(\s*contentsOf\s*:/,

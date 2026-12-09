@@ -94,9 +94,40 @@ node apps/mobile/tools/ios-ci.mjs built-app /tmp/oyl-ios/Build/Products/Debug-ip
 node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphonesimulator/App.app
 ```
 
-- **Exempt, as template output**: the four Swift files `AppDelegate.swift`, `SceneDelegate.swift`,
-  `CapApp-SPM/Package.swift` and `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a
-  time in `.spdx-exempt` since `LIC002` scans `.swift`. The template's icon and white splash
+- **Exempt, as template output**: the two Swift files `CapApp-SPM/Package.swift` and
+  `CapApp-SPM/Sources/CapApp-SPM/CapApp-SPM.swift`, named one at a time in `.spdx-exempt` since
+  `LIC002` scans `.swift`. `SceneDelegate.swift` left the list in
+  [#1765](https://github.com/openzigs/onyourleft/issues/1765), which edited it to show
+  `OnYourLeftBridgeViewController`, and `AppDelegate.swift` in
+  [#1763](https://github.com/openzigs/onyourleft/issues/1763), which edited it to re-create the
+  restoration central at launch; both carry the AGPL header.
+- **The ride keep-alive (#1765)**: `RideKeepAlivePlugin.swift`, registered by
+  `OnYourLeftBridgeViewController.swift`, is the iOS side of `apps/web/src/ride/keep-alive-port.ts`.
+  The mechanism is spike S1's V1, the `bluetooth-central` background mode alone, so `start` starts
+  nothing: it answers with the build's own `UIBackgroundModes`, and `src/recording/ride-keep-alive.ts`
+  refuses a keep-alive the build cannot give, which the ride shows as "keep the screen on". The
+  simulator build compiles it; that it keeps a locked ride recording in the shipped app is #1767's
+  2-hour run on a device.
+- **CoreBluetooth state restoration (#1763)**: `RideRestorationCentral.swift` is our own central
+  manager, beside `@capacitor-community/bluetooth-le` (which keeps the GATT work and the samples),
+  created with a constant restore identifier and re-created first thing in `AppDelegate`. While a
+  ride is kept alive it holds a connection request to each remembered sensor and subscribes to its
+  ride-data measurement (Heart Rate, Cycling Power, CSC or Indoor Bike Data; never a control point),
+  whose notifications are what make iOS relaunch the app after terminating it to reclaim memory (a
+  held connection alone did not, on the owner's device check of 2026-12-01), and the web side reconnects as it does when the app
+  opens. The hold keeps the id of the recording it was made for beside its sensors (none for a
+  joined room with no ride), and on that relaunch, and only on it, the recovered ride with that id
+  carries on recording with no press, if it can be continued (owner, 2026-12-01;
+  `apps/web/src/ride/shell-ride-controller.ts`). Every other ride on offer, and every ride after a
+  launch the rider makes after a crash or a force-quit, is offered back. *Erase everything* lets
+  the hold go. A failed connect is asked again after a doubling back-off,
+  and a sensor the rider forgets mid-ride is let go. It never survives a force-quit, and the
+  Devices screen says so. The decisions (what to
+  re-adopt from `willRestoreState`, what to connect, what to cancel, the held list on disk) are the
+  local package `ios/App/RideRestoration/`, linked into the app and tested with XCTest in the
+  simulator by the `ios` CI shard (`tools/ios-ci.mjs swift-tests`).
+  `src/ios/ride-restoration-source.test.ts` pins `IOS_TRAITS.canRestoreConnectionsInBackground` to
+  that code path. A relaunch on a device is the issue's device check, not proved here. The template's icon and white splash
   pictures are gone (#1759).
 - **The icon and the launch screen (#1759)**: every picture in `Assets.xcassets` is an output of the
   brand pipeline (`apps/web/tools/brand/brand.json`), from the same source, family and kind as the
@@ -109,7 +140,9 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   warning from the asset compiler, and `built-app` reads the icon sizes and both launch colours back
   from the built `Assets.car`. A cold start on a device is not proved here.
 - **Ours to maintain**, and carrying no extension the header rules scan: `App/App/Info.plist` (the
-  Bluetooth and camera usage strings, `UIBackgroundModes` holding `bluetooth-central` alone, and
+  Bluetooth and camera usage strings, which `src/ios/usage-descriptions.test.ts` holds to exactly
+  the protected resources the native code and the web client reach, #3989; `UIBackgroundModes`
+  holding `bluetooth-central` alone, and
   `ITSAppUsesNonExemptEncryption`, which must match the answer [`RELEASE.md`](RELEASE.md) §12
   records, #1777) and
   `App/App.xcodeproj/project.pbxproj` (the deployment target, iOS 17.0 by D-9; iPhone and iPad by
@@ -123,14 +156,31 @@ node apps/mobile/tools/ios-ci.mjs launch /tmp/oyl-ios/Build/Products/Debug-iphon
   is **MIT, Copyright (c) 2022-present Drifty Co.**; it ships Capacitor and Cordova as prebuilt
   `xcframework`s whose download checksums its `Package.swift` pins. Its licence refers to a NOTICE
   file for third-party components, and the repository at that commit has none. `Package.resolved`
-  pins that commit, and the CI build refuses any other resolution. The iOS native closure and its
-  notices are #1758.
+  pins that commit, and the CI build refuses any other resolution. The iOS native closure is
+  [`ios-native-closure.json`](ios-native-closure.json) (#1758), rendered into part 6 of the third-party
+  notices the app carries; `src/ios/native-closure.test.ts` holds it to `Package.resolved` and
+  `Package.swift`, and `tools/ios-ci.mjs built-app` to the built app.
 - **No system back, and no swipe-back (#3238)**: iOS has no counterpart of Android's back press
   (`apps/web/src/shell/android-back.ts`), and WebKit's edge swipe-back
   (`allowsBackForwardNavigationGestures`) is off: nothing in the app's Swift, its two plugins or the
   Capacitor sources the framework is built from turns it on, which `src/ios/swipe-back.test.ts`
   holds. A screen is left by its own controls: `apps/web/src/shell/ios-no-back.test.tsx` walks every
   route for the way to Home. That every screen can be left on a device is not proved here.
+- **The Simulator cannot ride the realistic world for long (#3588)**: WebKit's GPU process crashes
+  there within minutes, on the iPad and the iPhone simulator alike. Every crash report has the same
+  stack: `RemoteGraphicsContextGL::compressedTexSubImage2D` into ANGLE's Metal backend, where
+  `UploadTextureContents` copies through a staging buffer and `memmove` reads past the end of the
+  texture data. ANGLE sends a block-compressed upload that way only when the Metal texture is not
+  CPU-accessible, which in ANGLE's own source is the Simulator's case and not a device's; the copy
+  counts pixel rows where a compressed level has block rows, so it reads four times the level's
+  bytes for 4×4 blocks; it faults only when that overrun crosses into an unmapped page, so the ride
+  lasts minutes, not seconds. A crash loses the WebGL context, three restores it and uploads the
+  textures again, and the next crash can follow within a second. A third GPU-process crash within
+  30 s makes WebKit end the page's process (`WebProcessPool.cpp`,
+  `maximumGPUProcessRelaunchAttemptsBeforeKillingWebProcesses`), and Capacitor's
+  `webViewWebContentProcessDidTerminate` reloads it. The cause is in WebKit, not this repository:
+  ride the realistic world on a device. A recorded ride is offered back after the reload
+  (`apps/web/src/recording/recovery.ts`).
 - `cap sync ios` also writes `App/App/public` (the copied web build), `App/App/config.xml`,
   `App/App/capacitor.config.json` and `capacitor-cordova-ios-plugins/`, all ignored by Capacitor's
   `ios/.gitignore`, pruned by `scripts/check-repo-rules.sh` and named in `.prettierignore`.

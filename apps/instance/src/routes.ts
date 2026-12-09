@@ -4,6 +4,7 @@ import { HOSTED_ROUTES } from './analysis/hosted-routes.ts';
 import { ANALYSIS_ROUTES } from './analysis/routes.ts';
 import { TACTICS_ROUTES } from './analysis/tactics-routes.ts';
 import { CAMERA_ROUTES } from './camera/routes.ts';
+import { MAIL_LINK_ROUTES } from './auth/mail-link-page.ts';
 import { IDENTITY_ROUTES } from './auth/routes.ts';
 import { INSTANCE_KEY_ROUTES } from './keys/routes.ts';
 import { errorResponse } from './errors.ts';
@@ -13,6 +14,7 @@ import { OPERATE_ROUTES } from './operate/routes.ts';
 import { pageResponse } from './html.ts';
 import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
+import { SECURITY_TXT_PATH, securityTxt, securityTxtExpired } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
 import { HISTORY_ROUTES } from './history/routes.ts';
@@ -82,7 +84,7 @@ export const ROUTES: readonly Route[] = [
     operationId: 'getInstance',
     reaches: 'own',
     summary:
-      'What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes.',
+      'What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes. And whether it takes usernames (#3509): `off`, `on`, or `required` — the hosted sign-up, which asks a new rider for a username, an email address, the 18+ declaration and the consent to health data — so the app asks for them before it signs up.',
     response: {
       contentType: 'application/json',
       schema: {
@@ -90,13 +92,18 @@ export const ROUTES: readonly Route[] = [
         properties: {
           name: { type: ['string', 'null'] },
           termsVersion: { type: ['string', 'null'] },
+          usernames: { type: 'string', enum: ['off', 'on', 'required'] },
         },
-        required: ['name', 'termsVersion'],
+        required: ['name', 'termsVersion', 'usernames'],
         additionalProperties: false,
       },
     },
     handle: ({ config }) =>
-      json({ name: config.name, termsVersion: config.terms?.version ?? null }),
+      json({
+        name: config.name,
+        termsVersion: config.terms?.version ?? null,
+        usernames: config.usernames,
+      }),
   },
   {
     method: 'GET',
@@ -149,6 +156,24 @@ export const ROUTES: readonly Route[] = [
       'The terms of service this instance publishes (#909), from the operator’s own file, with the date the version in force took effect — or a page saying it publishes none. HTML, with no script.',
     response: { contentType: 'text/html' },
     handle: ({ config }) => pageResponse(termsPage(config.terms, config.name)),
+  },
+  {
+    method: 'GET',
+    path: SECURITY_TXT_PATH,
+    operationId: 'getSecurityTxt',
+    reaches: 'own',
+    summary:
+      'Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none, and from the moment its Expires passes (#3882): an expired file is never served.',
+    errors: ['not_found'],
+    response: { contentType: 'text/plain' },
+    // #3882: the clock on each request, not the start's, so an instance
+    // started before the date stops serving the file at it.
+    handle: ({ config, log }) =>
+      config.securityTxt === null || securityTxtExpired(config.securityTxt, Date.now(), log)
+        ? errorResponse('not_found')
+        : new Response(securityTxt(config.securityTxt), {
+            headers: { 'content-type': 'text/plain; charset=utf-8' },
+          }),
   },
   {
     method: 'GET',
@@ -242,6 +267,7 @@ export const ROUTES: readonly Route[] = [
   ...INSTANCE_KEY_ROUTES,
   ...SEALED_ROUTES,
   ...IDENTITY_ROUTES,
+  ...MAIL_LINK_ROUTES,
   ...MODERATION_ROUTES,
   ...OPERATE_ROUTES,
   ...SYNC_ROUTES,
@@ -259,6 +285,7 @@ export const ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'startRoom',
+    whileUnconfirmed: 'held',
     reaches: {
       exempt:
         'a race’s riders share its countdown, and blocking inside a room is #789’s (ADR 0028 D-6.4)',
@@ -267,7 +294,7 @@ export const ROUTES: readonly Route[] = [
       'Starts a race’s countdown, for the athlete who made the room, seated and connected in it — the owner’s ruling of 2026-09-30 (a room an operator opened has no creator, and any athlete seated and connected in it may start it). `not_found` for anybody else, and for a race that is not waiting.',
     identity: true,
     auth: 'session',
-    errors: ['unauthenticated', 'not_found', 'unavailable'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'not_found', 'unavailable'],
     response: {
       contentType: 'application/json',
       schema: {

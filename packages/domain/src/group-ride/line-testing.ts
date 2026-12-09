@@ -58,6 +58,11 @@ export interface LineScript {
   readonly ticksPerWindow?: number;
   /** The rider's pull's target, ms (#3425): `RotationSetup.riderPullMs`; absent, none is named. */
   readonly riderPullMs?: number;
+  /**
+   * The pull length the rider has chosen at each instant, ms (#3631):
+   * `RotationView.riderPullMs`; absent, or `undefined` at an instant, none is handed.
+   */
+  readonly chosenPullMs?: (atMs: number) => number | undefined;
 }
 
 /** One decision window of a scripted ride. */
@@ -116,7 +121,9 @@ export function rideLine(script: LineScript): {
       }
     }
     const frontM = (members[frontOf(state)] as MemberView).distanceM;
+    const chosen = script.chosenPullMs?.(atMs);
     return {
+      ...(chosen === undefined ? {} : { riderPullMs: chosen }),
       atMs,
       groupSpeedMps: speedAt(atMs),
       members,

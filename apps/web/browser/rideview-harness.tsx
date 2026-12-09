@@ -74,9 +74,11 @@ import {
   expandWorkout,
   kilocalories,
   metres,
+  RAMP_TEST,
   seconds,
   tailorWorkout,
   thresholdShare,
+  TWENTY_MINUTE_TEST,
   unixSeconds,
   watts,
   type WorkoutRescue,
@@ -102,7 +104,7 @@ import type { WorkoutBlock } from '@onyourleft/domain';
 import type { WorkoutHold } from '../src/workout/hold-text';
 import { replanSentence } from '../src/workout/replan-text';
 import { raiseRefusedText } from '../src/workout/session';
-import type { WorkoutTraceSample } from '../src/workout/workout-graph';
+import { withTraceSample, type WorkoutTraceSample } from '../src/workout/workout-graph';
 import { workoutStub } from '../src/workouts/testing';
 
 // The shipping stylesheet, which is the whole point — see this file's header.
@@ -128,11 +130,19 @@ const PATIENCE_MS = 10_000;
 const REPLANS_AVAILABLE =
   new URLSearchParams(window.location.search).get('replans') === 'available';
 
+/**
+ * `rideview.html?threshold=none` — #3682: a rider with no threshold power, so
+ * the chooser refuses every workout. With `&from=150` the address offers the
+ * ramp test from a starting point of 150 W, which is the one *Ride* then.
+ */
+const NO_THRESHOLD = new URLSearchParams(window.location.search).get('threshold') === 'none';
+const STARTING_POINT = new URLSearchParams(window.location.search).get('from');
+
 const RIDER: AthleteRecord = {
   id: ATHLETE,
   displayName: 'Harness',
   createdAt: unixSeconds(1),
-  thresholdPower: watts(250),
+  ...(NO_THRESHOLD ? {} : { thresholdPower: watts(250) }),
   ...(REPLANS_AVAILABLE ? { thresholdHeartRate: beatsPerMinute(170) } : {}),
 };
 
@@ -471,6 +481,22 @@ const GRAPH_FIXTURES: Readonly<Record<string, GraphFixture>> = {
     // Hard from 300 s, two minutes on and two off; the write lands a second late.
     target: (at) => (Math.floor((at - 301) / 120) % 2 === 0 ? 263 : 138),
   },
+  /*
+   * #3658: the widest the Now card's two readings can be — a four-digit
+   * confirmed target and a block with more than an hour left (`1:39:59`) —
+   * for the reflow cases, as `?readings=widest` is the live cards'.
+   */
+  widest: {
+    name: 'Long steady',
+    blocks: [
+      { kind: 'steady', seconds: seconds(6000), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.5) },
+    ],
+    elapsedSeconds: 1,
+    holdingWatts: 1888,
+    nowRiding: '100 min at 60%',
+    target: () => 1888,
+  },
 };
 
 function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workout']> {
@@ -518,6 +544,48 @@ function fixtureWorkout(fixture: GraphFixture): NonNullable<RideSnapshot['workou
 }
 
 const GRAPH_FIXTURE = WORKOUT_STATE === null ? undefined : GRAPH_FIXTURES[WORKOUT_STATE];
+
+/**
+ * `rideview.html?workout=…&tick` — #3660: the graph's snapshot moves as a
+ * ride's does. The controller hands over a new snapshot four times a second
+ * — a power or heart-rate notification, the same values in a new object —
+ * and once a second the workout's clock moves on and the trace takes a
+ * sample. `rideview.browser.spec.ts` §"#3660" reads that the plan's bands are
+ * not written again on a tick while the now line moves.
+ */
+const TICKING =
+  GRAPH_FIXTURE !== undefined && new URLSearchParams(window.location.search).has('tick');
+
+/** Notifications a second, as a trainer's and a heart-rate strap's arrive. */
+const TICK_NOTIFICATIONS_A_SECOND = 4;
+
+function tick(set: (next: Partial<RideSnapshot>) => void): void {
+  const first = snapshot().workout;
+  if (first === undefined || first === null) return;
+  let workout = first;
+  let notification = 0;
+  window.setInterval(() => {
+    notification += 1;
+    if (notification % TICK_NOTIFICATIONS_A_SECOND === 0) {
+      const at = workout.elapsedSeconds + 1;
+      const last = workout.trace?.at(-1);
+      workout = {
+        ...workout,
+        elapsedSeconds: at,
+        trace: withTraceSample(workout.trace ?? [], {
+          at,
+          target: last?.target,
+          power: last?.power,
+          heartRate: last?.heartRate,
+          range: last?.range,
+        }),
+      };
+    } else {
+      workout = { ...workout };
+    }
+    set({ workout });
+  }, 1000 / TICK_NOTIFICATIONS_A_SECOND);
+}
 
 const FLOOR: WorkoutRescue = {
   kind: 'floor',
@@ -698,6 +766,8 @@ const SAVED_TEST =
             basis: watts(359),
             windowSeconds: 60,
             multiplier: 0.75,
+            range: { low: watts(251), high: watts(288) },
+            caveats: [],
           },
         },
       }
@@ -768,6 +838,15 @@ function snapshot(): RideSnapshot {
       saveState: 'saved',
       savedActivityId: SAVED_RIDE.activityId,
       savedRide: { ...SAVED_RIDE, ...SAVED_TEST },
+      // #3626: the controller holds an estimate to answer apart from the card.
+      thresholdOffer:
+        SAVED_TEST.thresholdTest === undefined
+          ? undefined
+          : {
+              activityId: SAVED_RIDE.activityId,
+              offer: SAVED_TEST.thresholdTest,
+              answered: false,
+            },
     };
   }
   if (RIDE_STATE === 'armed') {
@@ -861,6 +940,12 @@ function snapshot(): RideSnapshot {
   if (WORKOUT_STATE === 'cadence') {
     return { ...riding, workout: cadenceWorkout() };
   }
+  if (WORKOUT_STATE === 'ramp-test') {
+    return { ...riding, workout: rampTestWorkout() };
+  }
+  if (WORKOUT_STATE === 'twenty-test' || WORKOUT_STATE === 'twenty-test-cue') {
+    return { ...riding, workout: twentyTestWorkout(WORKOUT_STATE === 'twenty-test-cue') };
+  }
   if (WORKOUT_STATE !== 'eased' && WORKOUT_STATE !== 'running') {
     return riding;
   }
@@ -878,7 +963,78 @@ function snapshot(): RideSnapshot {
       timeline: expandWorkout(WORKOUT.workout),
       thresholdWatts: 250,
       trace: graphTrace(WORKOUT_STATE === 'eased' ? 0 : 225),
+      // #3619: a trainer that can ride a flat road offers the ERG switch on
+      // the controls row, so every fold measured here is measured with it.
+      ergSwitch: 'on',
     },
+  };
+}
+
+/**
+ * `rideview.html?workout=ramp-test` — #3681: the ramp test in its fifth step,
+ * so the protocol sentence (`workout/test-protocol-text.ts`) stands above
+ * *"Now: …"* in the running workout's section. Against 237 W, whose sentence
+ * says "about", the longer of the two the effort can say. Through the stub's
+ * snapshot, for {@link WORKOUT_STATE}'s reason: which stage the sentence is
+ * chosen by is `ride/test-protocol.test.tsx`'s to assert.
+ */
+function rampTestWorkout(): NonNullable<RideSnapshot['workout']> {
+  const workout = tailorWorkout(RAMP_TEST.template, {});
+  return {
+    name: workout.name,
+    status: 'running',
+    elapsedSeconds: 480 + 4 * 60 + 30,
+    totalSeconds: 480 + 24 * 60 + 600,
+    holdingWatts: 199,
+    nowRiding: '1 min at 84%',
+    fault: undefined,
+    rescue: undefined,
+    timeline: expandWorkout(workout),
+    thresholdWatts: 237,
+    test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
+    trace: graphTrace(199),
+  };
+}
+
+/**
+ * `rideview.html?workout=twenty-test-cue` and `?workout=twenty-test` — #3685:
+ * the 20-minute test's effort against 250 W, with its pace guide and time
+ * left. With `-cue`, 0:05 in, so the cue line holds the longest cue on the
+ * list ("Twenty minutes start now, at your pace."); without, 3:20
+ * in, where no cue is on the line. `rideview.browser.spec.ts` §"#3685"
+ * measures that nothing under the line moves between the two.
+ */
+function twentyTestWorkout(withCue: boolean): NonNullable<RideSnapshot['workout']> {
+  const workout = tailorWorkout(TWENTY_MINUTE_TEST.template, {});
+  const timeline = expandWorkout(workout);
+  const effort = timeline.segments.find(
+    (segment) => segment.endsAt - segment.startsAt === 1200 && segment.from === undefined,
+  );
+  if (effort === undefined) throw new Error('rideview harness: the 20-minute test has no effort');
+  const second = withCue ? 5 : 200;
+  return {
+    name: workout.name,
+    status: 'running',
+    elapsedSeconds: effort.startsAt + second,
+    totalSeconds: timeline.totalSeconds,
+    holdingWatts: 50,
+    nowRiding: '20 min free ride',
+    fault: undefined,
+    rescue: undefined,
+    timeline,
+    thresholdWatts: 250,
+    test: {
+      kind: 'twenty-minute',
+      stage: 'effort',
+      endedBy: undefined,
+      over: undefined,
+      effort: {
+        startsAt: effort.startsAt,
+        endsAt: effort.startsAt + 1200,
+        power: Array.from({ length: second + 1 }, () => 255),
+      },
+    },
+    trace: graphTrace(50),
   };
 }
 
@@ -1010,6 +1166,11 @@ export interface RideViewMeasurement {
    * not in {@link controls}' live group, whose fold assertions predate it),
    * and whether anything inside a fact spills out of it.
    */
+  /**
+   * #3658: the running workout's Now card, if one stands — its box, how far
+   * anything in it is wider than it, and each of its two large readings.
+   */
+  readonly workoutNow: RideViewWorkoutNow | undefined;
   readonly resultCard:
     | {
         readonly box: Box;
@@ -1051,6 +1212,24 @@ export interface RideViewReading {
    * metrics of the font the page loaded, not the line box around it.
    */
   readonly digitHeight: number;
+}
+
+/** #3658: the Now card. @see RideViewMeasurement.workoutNow */
+export interface RideViewWorkoutNow {
+  readonly box: Box;
+  /** `scrollWidth − clientWidth` of the card: above zero, something spilled. */
+  readonly spill: number;
+  /** The card's right edge less its border and padding: where a value must end. */
+  readonly contentRight: number;
+  readonly readings: readonly {
+    readonly label: string;
+    readonly value: string;
+    readonly box: Box;
+    /** How many lines the value is laid out on: more than one, it wrapped. */
+    readonly lines: number;
+    /** @see RideViewReading.digitHeight */
+    readonly digitHeight: number;
+  }[];
 }
 
 /** One standing notice. @see RideViewMeasurement.notices */
@@ -1129,6 +1308,11 @@ declare global {
       readonly cardAfterTheReadings: () => void;
       /** #1083's control: the card's facts on fixed 5.5rem tracks. @see narrowResultFacts */
       readonly narrowResultFacts: () => void;
+      /** #3658's controls. @see nowReadingsAtFactSize @see nowReadingsSideBySide */
+      readonly nowReadingsAtFactSize: () => void;
+      readonly nowReadingsSideBySide: () => void;
+      /** #3658: the reading as `main` drew it. @see nowCardAsBefore */
+      readonly nowCardAsBefore: () => void;
     };
   }
 }
@@ -1242,7 +1426,81 @@ function measure(): RideViewMeasurement {
     readings: readingsOf(metricGrid),
     sensorBanner: sensorBannerOf(),
     resultCard: resultCardOf(),
+    workoutNow: workoutNowOf(),
   };
+}
+
+/** @see RideViewMeasurement.workoutNow */
+function workoutNowOf(): RideViewWorkoutNow | undefined {
+  const card = document.querySelector('[data-oyl-workout-now]');
+  if (card === null) return undefined;
+  const style = window.getComputedStyle(card);
+  const box = boxOf(card);
+  return {
+    box,
+    spill: card.scrollWidth - card.clientWidth,
+    contentRight: box.right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
+    readings: [...card.querySelectorAll('[data-oyl-workout-now-reading]')].map((reading) => {
+      const value = reading.querySelector('.oyl-reading__value');
+      return {
+        label: reading.getAttribute('data-oyl-workout-now-reading') ?? '',
+        value: value === null ? '' : textOf(value),
+        box: boxOf(reading.querySelector('.oyl-reading') ?? reading),
+        lines: value === null ? 0 : value.getClientRects().length,
+        digitHeight: digitHeightOf(value),
+      };
+    }),
+  };
+}
+
+/**
+ * #3658: the running section's reading as `main` drew it before the Now card
+ * — the clock, "Now: …", the cadence cue and the trainer's sentence as plain
+ * paragraphs, the clock first — in the card's place. What the spec compares
+ * *End workout* against: a card that moved it would leave it somewhere else
+ * than this puts it.
+ */
+function nowCardAsBefore(): void {
+  const card = document.querySelector('[data-oyl-workout-now]');
+  if (card === null) throw new Error('rideview harness: there is no Now card to put back');
+  const lines = [...card.querySelectorAll(':scope > p')]
+    .filter((each) => !each.classList.contains('oyl-workout-now__next'))
+    .map((each) => textOf(each).replace(/ · block \d+ of \d+$/, ''));
+  const clock = lines.pop();
+  const paragraphs = [clock, ...lines].map((line) => {
+    const paragraph = document.createElement('p');
+    paragraph.textContent = line ?? '';
+    return paragraph;
+  });
+  card.replaceWith(...paragraphs);
+}
+
+/**
+ * #3658's first control: the Now card's readings at a menu fact's size
+ * (`xxl`) rather than the metric one — which the spec requires to fall under
+ * the 48 px digit. Without it, "the digits are 48 px" is as true of a
+ * measurement that returned anything large.
+ */
+function nowReadingsAtFactSize(): void {
+  const style = document.createElement('style');
+  style.textContent =
+    '.oyl-workout-now .oyl-reading--metric .oyl-reading__value { font-size: var(--oyl-font-size-xxl) !important; }';
+  document.head.append(style);
+}
+
+/**
+ * #3658's second control: the Now card's two readings side by side however
+ * narrow the card is — the container query's step taken out. The spec
+ * requires a value to pass the card's edge then, at a phone at twice the
+ * text size; without it, "nothing overflows" is as true of a card that was
+ * never narrow.
+ */
+function nowReadingsSideBySide(): void {
+  const style = document.createElement('style');
+  style.textContent =
+    '.oyl-workout-now__readings { flex-flow: row nowrap !important; }' +
+    ' .oyl-workout-now__reading { flex: 1 1 0 !important; min-width: 0 !important; }';
+  document.head.append(style);
 }
 
 function resultCardOf(): RideViewMeasurement['resultCard'] {
@@ -1798,7 +2056,10 @@ async function run(): Promise<void> {
   if (host === null) {
     throw new Error('rideview harness: #shell is missing from rideview.html');
   }
-  window.location.hash = '#/ride';
+  window.location.hash =
+    STARTING_POINT === null
+      ? '#/ride'
+      : `#/ride?workout=built-in%3Aramp-test&from=${encodeURIComponent(STARTING_POINT)}`;
   if (ZOOMED) {
     localStorage.setItem(RIDE_READINGS_STORAGE_KEY, JSON.stringify({ zoomed: true }));
   } else {
@@ -1819,7 +2080,8 @@ async function run(): Promise<void> {
       ]
     : [WORKOUT];
   const root = createRoot(host);
-  const { controller } = stubRideController(snapshot(), REPLANS_AVAILABLE);
+  const stub = stubRideController(snapshot(), REPLANS_AVAILABLE);
+  const { controller } = stub;
   const analysis = stubAnalysis(ATHLETE, [], RIDER);
   const render = (workouts: ReturnType<typeof workoutStub>): void => {
     flushSync(() => {
@@ -1880,20 +2142,39 @@ async function run(): Promise<void> {
   } else if (
     WORKOUT_STATE === 'eased' ||
     WORKOUT_STATE === 'running' ||
+    WORKOUT_STATE === 'ramp-test' ||
+    WORKOUT_STATE === 'twenty-test' ||
+    WORKOUT_STATE === 'twenty-test-cue' ||
     GRAPH_FIXTURE !== undefined
   ) {
+    // #3677: a threshold test's one control says *Stop the test* in its place.
+    const ends =
+      WORKOUT_STATE === 'ramp-test' ||
+      WORKOUT_STATE === 'twenty-test' ||
+      WORKOUT_STATE === 'twenty-test-cue'
+        ? 'Stop the test'
+        : 'End workout';
     await until('the running workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === 'End workout',
+        (each) => textOf(each) === ends,
       ),
     );
     if (WORKOUT_STATE === 'eased') {
       await until('the Eased notice', easedElement);
     }
+  } else if (NO_THRESHOLD && STARTING_POINT === null) {
+    // #3682: no threshold and no starting point: the sentence, and no *Ride*.
+    await until('the refusal with no threshold', () =>
+      [...document.querySelectorAll('.oyl-ride__group--trainer p')].find((each) =>
+        textOf(each).startsWith('Set your threshold power'),
+      ),
+    );
   } else {
+    // #3682: from a starting point, the offered test is the one to ride.
+    const name = STARTING_POINT === null ? WORKOUT.name : 'Ramp test';
     await until('the control that starts a workout', () =>
       [...document.querySelectorAll('.oyl-ride__group--trainer button')].find(
-        (each) => textOf(each) === `Ride ${WORKOUT.name}`,
+        (each) => textOf(each) === `Ride ${name}`,
       ),
     );
   }
@@ -1917,6 +2198,11 @@ async function run(): Promise<void> {
     );
   }
   await document.fonts.ready;
+  if (TICKING) {
+    tick((next) => {
+      stub.set(next);
+    });
+  }
 
   window.__oylRideView = {
     ready: true,
@@ -1934,6 +2220,9 @@ async function run(): Promise<void> {
     crammedReadings,
     cardAfterTheReadings,
     narrowResultFacts,
+    nowReadingsAtFactSize,
+    nowReadingsSideBySide,
+    nowCardAsBefore,
   };
 }
 
@@ -1955,5 +2244,8 @@ run().catch((error: unknown) => {
     crammedReadings,
     cardAfterTheReadings,
     narrowResultFacts,
+    nowReadingsAtFactSize,
+    nowReadingsSideBySide,
+    nowCardAsBefore,
   };
 });

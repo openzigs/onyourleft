@@ -45,7 +45,10 @@ since [#2272](https://github.com/openzigs/onyourleft/issues/2272) — `bash scri
 beside `lint` in the concurrent step (§"Lint, a project per process — #2272"), and — since
 [#3205](https://github.com/openzigs/onyourleft/issues/3205) — `node scripts/check-commit-identity.mjs`
 as a `checks` step of its own before the install, with its suite `bash
-scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205").
+scripts/check-commit-identity.test.sh` in the concurrent step (§"Commit identity — #3205"), and —
+since [#3738](https://github.com/openzigs/onyourleft/issues/3738) — `bash scripts/check-secret-paths.sh
+range` as the `checks` step after it, its cases in `check-repo-rules.test.sh` (§"Secret paths added in
+the range — #3738").
 ⚠️ **Since #1280 it takes no coverage and publishes none**: the coverage table and the HTML
 artefact are the NIGHTLY workflow's (§"The nightly job — #866"), where the two reporting steps
 still cannot fail the job: the run where coverage moved unexpectedly is exactly the one whose
@@ -101,23 +104,66 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   auth outage, which a logged-in pull goes through too, left a fork's pull request unauthenticated,
   and was the job's one secret — it was the stop-gap from 2026-10-09 to #1231's mirror, and both its
   steps are gone. (c), accepting re-runs, leaves `main` red on a day nobody chose. The mirror fixes
-  both failures, needs no secret in the required job, and a fork pulls the same image:
-  `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/node:<tag>@<digest>`, **Docker Hub's own
-  digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base image from
-  elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner. `.github/workflows/mirror-base-image.yml`
-  copies it (`scripts/mirror-base-image.sh`: `skopeo copy --all --preserve-digests` by the pinned
-  digest, then a read-back from GHCR by that digest). That workflow is **not a required check** and
-  holds the run's own `GITHUB_TOKEN` with `packages: write` and `contents: read`, nothing more; it
-  runs on a push to `main` or a pull request that touches the Dockerfile, the script or itself (a
-  fork's or Dependabot's is skipped: its token cannot push), copies only a digest GHCR does not already serve, and by hand. Why a mirror is safe to trust: the
-  Dockerfile pins the digest, and a registry cannot serve other bytes under one, so a tampered tag
-  cannot change a build. ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older commits); swapping the `FROM` back to Docker Hub's `node` at the same digest is a valid local fallback. ⚠️ **The GHCR package must be PUBLIC** — the required job and a
-  self-hoster both pull it anonymously, and GHCR creates a package private, changeable only by its
-  owner in the package's settings. Until it is public every pull outside the mirror workflow fails
-  as `IMG004`, naming `ghcr.io`. ⚠️ **To move the base image**: change the digest (and tag) in both
-  `FROM` lines to Docker Hub's, read with `docker buildx imagetools inspect node:<tag>`; that pull
-  request's own run of the mirror workflow copies it across before a re-run of its required check
-  pulls it.
+  both failures, needs no secret in the required job, and a fork pulls the same image. Until #3778
+  the mirror was of Docker Hub's own `node` image (`ghcr.io/openzigs/node`, copied by a `mirror` job
+  and `scripts/mirror-base-image.sh`, both retired); since #3778 it is of the Docker Hardened Images
+  in the next entry: `apps/instance/Dockerfile` builds from `ghcr.io/openzigs/dhi/node:<tag>@<digest>`,
+  **dhi.io's own digest**, unchanged, and `IMG008` (`scripts/check-instance-image.sh`) fails any base
+  image from elsewhere — a bare `node:…`, `docker.io/…`, another GHCR owner, the retired
+  `ghcr.io/openzigs/node`. Why a mirror is safe to trust: the Dockerfile pins the digest, and a
+  registry cannot serve other bytes under one, so a tampered tag cannot change a build; and the
+  required check verifies every pinned digest's signature (`scripts/verify-dhi-pins.sh`).
+  ⚠️ **Do not prune the mirror's untagged versions** (a cleanup policy would break builds of older
+  commits). ⚠️ **The GHCR package must be PUBLIC** — the required job and a self-hoster both pull it
+  anonymously, and GHCR creates a package private, changeable only by its owner in the package's
+  settings. Until it is public every pull outside the mirror workflow fails as `IMG004`, naming
+  `ghcr.io`. ⚠️ **To move the base image**: the owner runs the mirror workflow by hand on `main` with
+  `dhi_images` (`<name>:<tag>` each), and a pull request pins the references it prints in both
+  `FROM` lines.
+- **Docker Hardened Images: the hosted box's images, verified and mirrored**
+  ([#3776](https://github.com/openzigs/onyourleft/issues/3776), the owner's ruling of 2026-12-05).
+  Every image `apps/instance/Dockerfile` and `apps/instance/deploy/vps/` name must be a DHI from
+  `ghcr.io/openzigs/dhi/<name>:<tag>@sha256:…`, or named with its reason and approving issue in
+  `apps/instance/deploy/image-exceptions.txt` (none since #3731, which builds restic from source on DHI
+  images in `deploy/vps/restic/Dockerfile`; a compose file names it as `${OYL_RESTIC_IMAGE}`, as it names
+  the instance image): `REL005` in `check-repo-rules.sh`, which
+  since #3778 also reads a continued instruction, `RUN --mount=…,from=`, `# syntax=`, `ONBUILD` and
+  a `Containerfile`, and fails closed on a line whose first word is not an instruction (`// syntax=`,
+  a heredoc) and on a leading parser directive other than `# syntax=` and `# escape=`. Since #3803's
+  second review it reads a narrower language rather than chasing BuildKit's parser: a continuation
+  that splits a word, a quote, backslash or backtick in a flag, a control character, a non-ASCII
+  instruction line and any `<<` are refused. Since #3729 (#3779's review, F4) it fails closed on a
+  compose file under `deploy/vps/` too: an image is an `image: <reference>` line, and an alias on it,
+  `image` as a key in any other form, `build:`, `extends:`, `include:` and a file type it does not
+  read are findings. Two security reviews on #3806 found forms that line reader passed, so the
+  compose half has an authoritative check too: `scripts/check-compose-images.sh` (the `compose images`
+  entry of the `checks` shard, with its suite) asks `docker compose config --format json`, with every
+  profile on and placeholder values, for the model the box would run, from the directory's own file
+  set and from `compose.yaml` with each other YAML file beside it. It fails unless every service's
+  image is a pinned mirror image or the instance image's placeholder, every service key is on an
+  allow-list, no volume is of `type: image`, and no other `image` key is anywhere; and it fails
+  closed when Compose is missing or refuses the file. For the Dockerfile it is the fast check; the authoritative one is
+  `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
+  fails unless every image BuildKit's provenance says the build resolved is a pin
+  `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
+  build, the shell-less runtime image to run), and the required `checks` shard verifies every such
+  pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
+  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
+  listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
+  workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
+  runs its own copy of a workflow, `if:` and all, with the repository's secrets, so `WF002` also
+  fails any workflow that names the credential and has a `pull_request` trigger of either kind.
+  Since #3803 (owner ruling 2026-12-05) both are secrets of the `dhi-mirror` environment, which
+  only `main` can deploy to: `WF002` fails a `dhi` job without `environment: dhi-mirror`, a `vars.`
+  fallback, and any other job that names the environment.
+  It verifies each image on dhi.io (`scripts/verify-dhi-image.sh`, against the committed key
+  `scripts/dhi/dhi-2.pub`), copies it by digest with its attestations, and verifies the copy. The CVE
+  scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
+  published rather than when the tree does, so it runs on image-changing pull requests, on `main`
+  and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
+  verified by `verify-dhi-image.sh --vex-dir`; since #3934 also the project's own,
+  `apps/instance/deploy/instance.vex.json` (`--project-vex`, held to `CVE003`).
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
   [`.github/workflows/instance-image.yml`](../../.github/workflows/instance-image.yml) builds the
@@ -284,9 +330,40 @@ Locally (an Apple M4 Pro, 4 144 MB limit, run alone), on the same tree: the whol
 died at the limit after 124 s; the split run passed in 107 to 154 s, `apps/web` peaking at
 3 309 MB sampled and **2 740 MB live** (the largest heap left after a mark-compact, from
 `--trace-gc`), `apps/instance` 1 353 MB, every package 200 to 530 MB, the rest 178 MB. Given 8 GB,
-the whole-tree process peaked at 5 357 MB. ⚠️ **`apps/web` is now the margin**: one program, so
-splitting its files across processes would not shrink it. When its line nears the limit, the next
-lever is a smaller program — `apps/web/tsconfig.json` split in two — not a bigger heap.
+the whole-tree process peaked at 5 357 MB.
+
+⚠️ **`apps/web` is seven processes since #3741, and the sentence that stood here, "splitting its
+files across processes would not shrink it", was wrong.** By 2026-12-04 the one `apps/web` process
+peaked at 4 023 MB of its 4 192 MB limit (95 %), and a small change to `main` pushed it into exit
+134. The program is one (`apps/web/tsconfig.json` is the only tsconfig under it, so there is no
+tsconfig to split by), and loading it costs about 1.6 GB before a single file is linted (one file:
+1 643 MB). Past that the heap grows with the files a process lints: `apps/web/src/game`'s 811 files
+alone peaked at 3 222 MB, its `browser/` 173 files at 2 681 MB, `src/camera`'s 133 at 2 080 MB.
+`scripts/lint.sh` therefore gives `apps/web` several processes, chosen by measured peak:
+`slices_of` in that script names them, each takes what its paths name except what an earlier slice
+named, and the last takes the rest of the project, so a file is linted once and a new directory is
+linted by the last process until it is named. The owner's ruling was to split the process and not
+to raise `--max-old-space-size`; the target is a peak of at most about 75 % of the limit (3 144 MB).
+
+Same tree (2 315 `apps/web` files before and after, none twice, the same paths and no message),
+local, an Apple M4 Pro, 4 192 MB limit:
+
+| Process | Files | Peak heap | Peak RSS |
+|---|--:|--:|--:|
+| Before: all of `apps/web` | 2 315 | 4 023 MB | 4 318 MB |
+| slice 1, `src/game/[a-o]*` | 245 | 2 544 MB | 3 297 MB |
+| slice 2, `src/game/[p-z]*` | 245 | 2 763 MB | 3 307 MB |
+| slice 3, the rest of `src/game/` and `src/views/` | 493 | 2 787 MB | 3 763 MB |
+| slice 4, `browser/` and `src/camera/` | 306 | 2 545 MB | 3 365 MB |
+| slice 5, `tools/`, `src/ride`, `design`, `shell` | 409 | 2 647 MB | 3 279 MB |
+| slice 6, ten more `src/` directories | 341 | 2 620 MB | 2 999 MB |
+| slice 7, the rest of `apps/web` | 276 | 2 441 MB | 2 769 MB |
+
+The largest, 2 787 MB, is 66 % of the limit. The seven took about 85 s together, the same as the
+one process (85 s): each pays its program load, and each holds far less garbage. ⚠️ **Re-measure
+before moving a line of `slices_of`, and when a slice's `lint-memory:` line nears 3 144 MB, add a
+slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
+lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
 
 #### The merge queue — #2198
 
@@ -1514,10 +1591,16 @@ one job over every shard":
   `success` fails — `failure`, `cancelled` (a shard past its own stop, or a cancelled run) and
   `skipped` (a shard given an `if:` that was false) — and so does no shard at all. Its suite runs
   in the `checks` shard. No `continue-on-error` anywhere in the file: on a job it reports a failure
-  to `needs` as `success`.
+  to `needs` as `success`. **One exception since [#3615](https://github.com/openzigs/onyourleft/issues/3615)**:
+  `SKIP_ALLOWED` names `ios` when the `changes` job succeeded and said `false`, and then a skipped
+  `ios`, and only that, passes (§"The iOS shard — #1756"). **And one `abandoned`
+  since [#3924](https://github.com/openzigs/onyourleft/issues/3924)**: `NEVER_ACQUIRED` names `ios`
+  on a merge-queue run whose `ios` no runner ever took, and then its `abandoned`, and only that,
+  passes (§"The iOS shard — #1756").
 - **The name.** Exactly one job is named `Repository rules`, and the workflow is.
 - **No other condition can switch a gate off.** The verdict step has no `if:`, `shell:` or
-  `continue-on-error`, the only `if:` lines in `rules.yml` are the two `always()` ones, and
+  `continue-on-error`, the only `if:` lines in `rules.yml` are the aggregating job's `always()` and,
+  since #3615, the `ios` shard's own, and
   `pull_request:` has no path filter; the test fails on each. A superseded pull-request run
   (`cancel-in-progress`) is expected to report `Repository rules` as failure on the old commit
   rather than cancelled, since the job runs `always()`; reasoned, not observed.
@@ -2026,8 +2109,11 @@ From #1231's stop-gap of 2026-10-09 to its GHCR mirror there was a third, `Log i
 (with a `Log out of Docker Hub` at the end of the job), reading a read-only Docker Hub token, the
 repository secret `DOCKERHUB_TOKEN`, and the repository variable `DOCKERHUB_USERNAME`. Both steps
 are gone: the base image is pulled anonymously from `ghcr.io` (§"Its pull-rate limit DID apply
-here"), so the job holds no secret. The secret and the variable can be deleted from the
-repository's settings; nothing reads them.
+here"), so the job holds no secret. Since #3776 the `dhi` job of `mirror-base-image.yml` is the one
+place that reads the token, and `WF002` keeps it so. Since the owner's ruling of 2026-12-05 on #3803
+it reads `DOCKERHUB_TOKEN` and `DOCKERHUB_USERNAME` as the secrets of the GitHub environment
+`dhi-mirror`, which only `main` can deploy to, with no `vars.` fallback; the repository-level copies
+are deleted once a mirror run with the environment has passed.
 
 > ⚠️ **The workflow's `name:` and its last job's `name:` are both `Repository rules`, and `main`
 > requires a status check whose context is exactly that string.** Rename either and the required
@@ -2344,13 +2430,15 @@ the SHA**: a Dependabot bump changes only the pin, which leaves the comment nami
 commit than the one running.
 
 [`.github/workflows/ios-release.yml`](../../.github/workflows/ios-release.yml) — **`iOS release`**
-([#1778](https://github.com/openzigs/onyourleft/issues/1778)) — on `workflow_dispatch` only, on
-`macos-latest`, with `contents: read`: archives the iOS app unsigned, signs it in
+([#1778](https://github.com/openzigs/onyourleft/issues/1778), [#1779](https://github.com/openzigs/onyourleft/issues/1779)) — on `workflow_dispatch` only, on
+`macos-latest`, with `contents: read`: archives the iOS app unsigned with a build number of the run
+number × 100 + the attempt, signs it in
 `xcodebuild -exportArchive` with the App Store Connect API key in secrets (`ASC_API_KEY_P8`,
 `ASC_KEY_ID`, `ASC_ISSUER_ID`, `APPLE_TEAM_ID`), deletes the key in an `if: always()` step, reads the
 signed app back (`apps/mobile/tools/ios-ci.mjs signed-ipa`: Apple Distribution, an entitlement
-allow-list with no HealthKit, the bundle ID, the version) and keeps the `.ipa` as the `ios-ipa`
-artefact. It publishes nothing. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
+allow-list with no HealthKit, the bundle ID, the version, the build number), keeps the `.ipa` as the
+`ios-ipa` artefact, and uploads that `.ipa` to App Store Connect with `xcrun altool`, the key written
+for that step alone and deleted in another `if: always()` step. The upload is all it publishes. Not a required check: `apps/mobile/src/ios/release-pipeline.test.ts`
 reads it and runs its scripts on every pull request. [`apps/mobile/RELEASE.md`](../../apps/mobile/RELEASE.md)
 §14 is how to run it and what it has proved.
 
@@ -2761,17 +2849,15 @@ pairs, the shape it already accepts.
 [46474480276](https://github.com/openzigs/onyourleft/actions/runs/46474480276), attempts 1 to 3, the
 `tests-3` shard red on the one case that reads this table, before it had its `tests-4` column
 (`the table has a "tests-4" column`); every other case passed and each duration is the whole part's.
-Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts` reads**: a
-row added here moves every bound, a cell that is not a whole number fails the test, and a shard with
-no column fails it too.
+Columns as in §"Three browser shards — #1720". This was the table `nightly-split.test.ts` reads
+until #3874 gave `bare-clone` and `vps` columns: the table it reads is §"The bare-clone and VPS
+shards — #3874"'s now, in the same shape, and this one is the record.
 
-<!-- shard-measurements:start -->
 | Run | Wall | `checks` on | checks | `lint` on | lint | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
 |---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
 | 46474480276 attempt 2 | 626 | **EPYC 7763** | 314 | EPYC 9V74 | 376 | **EPYC 7763** | 478 | EPYC 9V74 | 439 | **EPYC 7763** | 569 | EPYC 9V45 | 314 | EPYC 9V74 | 458 | EPYC 9V45 | 371 | EPYC 9V45 | 317 | EPYC 9V45 | 535 | EPYC 9V74 | 334 | 19 | 436 | 350 | 299 | 516 | 315 |
 | attempt 3 | 838 | EPYC 9V45 | 217 | **EPYC 7763** | 307 | EPYC 9V74 | 344 | **EPYC 7763** | 564 | EPYC 9V74 | 444 | EPYC 9V45 | 319 | **EPYC 7763** | 531 | **EPYC 7763** | 535 | **EPYC 7763** | 514 | EPYC 9V74 | 580 | EPYC 9V45 | 281 | 23 | 508 | 510 | 461 | 556 | 260 |
 | attempt 4 | 781 | EPYC 9V45 | 203 | **EPYC 7763** | 328 | **EPYC 7763** | 472 | EPYC 9V74 | 433 | Xeon 8573C | 482 | **EPYC 7763** | 535 | EPYC 9V74 | 449 | EPYC 9V74 | 441 | Xeon 8370C | 478 | Xeon 8573C | 702 | **EPYC 7763** | 439 | 23 | 430 | 422 | 456 | 678 | 412 |
-<!-- shard-measurements:end -->
 
 - **The slowest Vitest job took 569 s, 391 s inside its 960 s stop** (`tests-3` on the EPYC 7763,
   attempt 2). The two parts of `src/game/` took 344 to 478 s (`tests-1`) and 314 to 535 s
@@ -2806,6 +2892,75 @@ a fifth part and job (a script, a job in `needs:`, a column here). Not a longer 
 unsigned for the iOS Simulator and launches it, which only a macOS runner can do. It is a shard like
 the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required check under that name.
 
+- **It runs only on a change that can affect the iOS app**
+  ([#3615](https://github.com/openzigs/onyourleft/issues/3615), the owner's decision of 2026-12-01).
+  On 2026-12-01 the `macos-latest` pool left the job unassigned until GitHub gave up on it, about
+  fifteen minutes after it was queued, on two pushes to `main`, three pull-request runs and merge-queue
+  run [46749846091](https://github.com/openzigs/onyourleft/actions/runs/46749846091), which threw a
+  passing pull request out of the queue. **What cancels it is GitHub's hosted-runner assignment, not
+  a setting here**: the job's annotation reads *"The job was not acquired by Runner of type hosted
+  even after multiple attempts"* beside the notice *"Due to capacity constraints, jobs targeting macOS
+  arm64 runners may experience longer queue times"*; it has no runner name and no step, and it ran
+  from 21:31:43 to 21:46:45. Its `timeout-minutes: 25` counts only once a runner has it, the
+  `concurrency` group never cancels a merge-queue or `main` run, and the merge queue's
+  `check_response_timeout_minutes` is 60. No repository setting moves the fifteen minutes, so the
+  answer is to ask for a macOS runner less often.
+- **The filter is the `changes` job** (`Change filter` since #3767, `ubuntu-latest`, seconds) and
+  [`scripts/ios-affected.sh`](../../scripts/ios-affected.sh), which `ios` `needs` and runs on only
+  when it wrote exactly `ios=true`. It diffs, with `--no-renames` so that a file moved out of the
+  app counts as the deletion it is, against the test merge's first parent on a pull request (the
+  base it merges into, not its own history), the queue's `base_sha` on a merge group (so an entry
+  ahead of it counts) and `github.event.before` on a push to `main`. **What it cannot read builds**:
+  another event, a base of zeros or none, a base it cannot fetch, a diff that fails.
+- **The rule, and why.** A change can affect the app when it touches `apps/mobile/**` (Markdown
+  included: `built-app` reads `RELEASE.md`'s export-compliance answer); `apps/web/**` but its
+  Markdown, since `cap sync` copies the web build in; `packages/**` but its Markdown, since every
+  workspace package is a dependency of one of the two (the suite derives that from the manifests);
+  `package.json`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `.npmrc` and `.nvmrc`, which decide the
+  install and the Node; `tsconfig.json` and `tsconfig.base.json`, which `apps/web`'s tsconfig
+  extends; `ASSETS.toml`, which the credits page imports raw; `rules.yml`, `ios-release.yml` and the
+  filter itself. Nothing else: `docs/`, `apps/instance/` (`apps/web` imports nothing from it), other
+  workflows, the checkers under `scripts/`, Markdown elsewhere, and the root's lint, format and test
+  configuration. The rule is wide on purpose; a narrower one would be a skip that should have built.
+- **How a skip is reported.** The `iOS simulator build` check shows as skipped; the `changes`
+  job's log and run summary say `iOS simulator build: SKIPPED.` with how many paths changed and why
+  none counted; and `Repository rules` prints `ios: skipped, as allowed`. It passes because the
+  aggregating job sets `SKIP_ALLOWED: ios` only when `changes` **succeeded** and wrote `false`. A
+  failed or cancelled `ios` still fails the check, so does a skipped one on any other answer, and a
+  filter that failed fails it too, being in `needs:`. `check-shard-results.test.sh` and
+  `ios-affected.test.sh` run in `checks`; `nightly-split.test.ts` pins the job's `if:`, its `needs`,
+  the filter's inputs and the one `SKIP_ALLOWED` line.
+- **A job no runner took passes in the merge queue**
+  ([#3924](https://github.com/openzigs/onyourleft/issues/3924), the owner's conditions of
+  2026-12-08: no weaker gate for a real iOS failure, no raised timeout). The pool's fifteen-minute
+  give-up recurred on changes that *can* affect the app: merge-queue runs
+  [47890008611](https://github.com/openzigs/onyourleft/actions/runs/47890008611),
+  [47895158568](https://github.com/openzigs/onyourleft/actions/runs/47895158568) and
+  [48170528377](https://github.com/openzigs/onyourleft/actions/runs/48170528377) each threw a
+  passing pull request out of the queue, every time with the same annotation, runner id 0 and no
+  step. **The checks page and the API call that job `cancelled`, but `toJSON(needs)` gives the
+  verdict `abandoned`**, a result GitHub does not document (every one of those runs, and this
+  pull request's own run 48181803917, logged `ios: abandoned`). Before its verdict the `rules` job
+  runs [`scripts/never-acquired.sh`](../../scripts/never-acquired.sh), which, **on `merge_group`
+  only** and only when `needs.ios.result` is `abandoned`, lists this run attempt's jobs from the API
+  (`actions: read`, that job's alone) and writes `shards=ios` when `iOS simulator build` is
+  `cancelled` with runner id 0 (or none) and zero steps. The verdict reads it as `NEVER_ACQUIRED`
+  and passes that `abandoned`, printing `ios: abandoned before any runner took it, as allowed`, and
+  the lookup leaves a warning on the run. Why it holds the gate: none of the app ran, so nothing of it
+  failed; and the queue only takes a pull request whose own run passed `Repository rules`, so its
+  iOS build ran there. What still fails: a failed `ios`; a `cancelled` one (a build a runner took
+  and stopped at its `timeout-minutes`, or a run someone cancelled); an `abandoned` one on a pull
+  request or a push to `main`, where a re-run is the answer; and a record the lookup cannot read,
+  which names nothing. Not observed: whether a queue run that someone cancels while `ios` is still
+  queued reports `abandoned` too. If it does, that run passes, and the pull request's own run had
+  still built the app. `never-acquired.test.sh` runs in `checks`;
+  `nightly-split.test.ts` pins the step's inputs, its place before the verdict, the one
+  `NEVER_ACQUIRED` line and the job's permissions.
+- **The app is still built every night.** `nightly.yml`'s `ios` job runs these steps line for line
+  (`nightly-split.test.ts` fails when the two differ) on every scheduled and dispatched run, with no
+  condition, and its `report` job opens the nightly issue when it goes red. `ios-release.yml` builds
+  the app on every run. A break the rule did not foresee is seen the next morning.
+
 - **Runner: exactly `macos-latest`.** It is a standard hosted runner, free on this public
   repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge` and every other `-large`
   or `-xlarge` label are larger runners and are charged (CLAUDE.md §8); `nightly-split.test.ts`
@@ -2822,6 +2977,36 @@ the others, in `Repository rules`'s `needs:`, so a red `ios` fails the required 
   Pro's 83.5 pt icon taken out and fails unless `actool` names it, so the step cannot go quietly
   blind. `built-app` reads every icon size and the launch background in each appearance back from
   the built `Assets.car` through `assetutil`.
+- **The Swift packages are cached and their resolution retried**
+  ([#3565](https://github.com/openzigs/onyourleft/issues/3565)). Resolving them downloads
+  `Capacitor.xcframework.zip` and `Cordova.xcframework.zip` from `capacitor-swift-pm`'s GitHub
+  release. On 2026-11-30 that host refused both with HTTP 618 (the status
+  `release-assets.githubusercontent.com` gives when it refuses the signed redirect's token, which
+  lives 300 s) in two merge-queue runs in a row, while another runner fetched them in the same
+  minute and GitHub's status page showed no incident. So `actions/cache` restores
+  `$RUNNER_TEMP/ios-packages`, keyed on `Package.resolved`, CapApp-SPM's `Package.swift` and the
+  selected Xcode, with no `restore-keys`; `ios-ci.mjs resolve` resolves into it, up to three
+  attempts 30 s apart; and the build passes `-disableAutomaticPackageResolution` beside
+  `-onlyUsePackageVersionsFromResolvedFile`, so it fetches nothing itself. A pin that does not exist
+  fails all three attempts. This is the one dependency cache in `rules.yml`, against §"no dependency
+  cache" above, because it is there for a download the job cannot otherwise survive, not for
+  seconds: it is saved only by a job that succeeded, and a pull request's entry is visible to that
+  pull request alone. `ios-ci.test.mjs` fails a build that could fetch, a cache keyed without
+  `Package.resolved` or with a partial key, and three steps that name different directories.
+  **Proved both ways** on [#3573](https://github.com/openzigs/onyourleft/pull/3573)'s first run,
+  [46548281281](https://github.com/openzigs/onyourleft/actions/runs/46548281281), a cache miss:
+  attempt 1 got the same `badResponseStatusCode(618)` for both frameworks, attempt 2 resolved them
+  30 s later, and the job passed. The throwaway [#3574](https://github.com/openzigs/onyourleft/pull/3574)
+  (closed unmerged) pinned `capacitor-swift-pm` to revision `000…0`, and run
+  [46548329654](https://github.com/openzigs/onyourleft/actions/runs/46548329654) failed at
+  `Resolve the Swift packages` after three attempts.
+- **Swift unit tests run in the simulator** ([#1763](https://github.com/openzigs/onyourleft/issues/1763)).
+  After the launch, `ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration` runs that local
+  package's XCTest suite (CoreBluetooth state restoration's decisions) with `xcodebuild test` on the
+  same iPad simulator. It fails on a non-zero exit, on a missing `** TEST SUCCEEDED **`, and on a
+  summary that names any failure or fewer cases than `SWIFT_TESTS_MINIMUM`, which
+  `ios-ci.test.mjs` holds to the number of `func test…()` the suite writes, so a run that found no
+  test is red. The package has no dependency, so the step fetches nothing.
 - **Its stop is `timeout-minutes: 25`**, and `nightly-split.test.ts` holds it at least five minutes
   (300 s) clear of the slowest figure in the table below, read the same way as the shard table above
   (a cell that is not a whole number, or fewer than three rows, fails the test).
@@ -2842,6 +3027,46 @@ noise; the figure the stop is held against is the slowest. The runner's CPU was 
 
 The slowest, 771 s, is 729 s inside the 1 500 s stop. ⚠️ **When a row of this table brings `ios`
 within five minutes of its stop**, find the slow step in that run's log; do not lengthen the stop.
+
+#### The web shards on a pull request — #3767
+
+⚠️ **Since [#3767](https://github.com/openzigs/onyourleft/issues/3767) a pull request can skip
+`tests-1` to `tests-4` and `browser-1` to `browser-5`**, and a reviewer who remembers all nineteen
+checks on every pull request is reading the old file. The owner's request of 2026-12-05: a pull
+request that touches only shell scripts, docs or deploy files spent about 40 runner-minutes on those
+nine shards and added to the queue that was timing merge-queue runs out.
+
+- **Pull requests only.** The nine jobs `needs: changes` and run on
+  `github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'`. **The merge queue
+  and every push to `main` run them whatever changed**, so nothing reaches `main` untested; a skip
+  that should not have been one costs a queue entry, never a red `main`. An output the filter did
+  not write is not `'false'`, so it runs them.
+- **The filter** is a second step of the `changes` job,
+  [`scripts/web-affected.sh`](../../scripts/web-affected.sh). On a pull request it diffs the test
+  merge against its first parent, with `--no-renames`; on any other event it writes `web=true`
+  without reading anything. What it cannot read runs, as `ios-affected.sh`'s does.
+- **The rule, wide on purpose.** A change runs them when it touches `apps/web/**`, `apps/mobile/**`
+  or `packages/**` (Markdown included: the suite reads `apps/mobile/README.md`); `apps/instance/**`,
+  whose tests are `tests-2`'s and which the browser gate starts, except `deploy/` outside `home/`
+  (the instance's tests read the home compose file, `deploy.sh` and the env template); the
+  install's manifests, lockfile, `.npmrc` and `.nvmrc`; the root `tsconfig*.json` and the eslint,
+  vite, vitest and playwright configs; every file under `.github/workflows/`; `ASSETS.toml`,
+  `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
+  under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
+  in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+- **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
+  browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
+  `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
+  web shard runs through `package.json` (`check:a11y-suite`). A path built from a variable is
+  outside that scan; the merge queue still runs it.
+- **How a skip is reported.** The nine checks show as skipped; the `changes` job's summary says
+  `Web tests and browser gate: SKIPPED.` with how many paths changed; `Repository rules` prints
+  each as `skipped, as allowed`. Its `SKIP_ALLOWED` adds the nine only when the event is
+  `pull_request`, `changes` succeeded and `web` is exactly `false`; under `merge_group` and `push`
+  that half is empty, so a skipped test shard fails the required check there. `checks` and `lint`
+  always run. `nightly-split.test.ts` pins the nine `if:`s, their `needs`, the filter step and the
+  `SKIP_ALLOWED` line; `check-shard-results.test.sh` holds the list as it is rendered.
 
 #### Commit identity — #3205
 
@@ -2879,6 +3104,37 @@ author or committer name or email, any trailer, or its message.
   queue's field or sits behind `event_name != 'pull_request'`; `nightly-split.test.ts` holds both.
 - **Locally**: `PRIVATE_TERMS_FILE=<your copy> node scripts/check-commit-identity.mjs --base
   origin/main --head HEAD` (§4a). It read the whole history of `main` clean on 2026-11-25.
+
+#### Secret paths added in the range — #3738
+
+`REL003` reads the tip's index, and a secret path added in one commit and deleted in the next is in
+the history all the same, which a merge commit keeps. The step after `Commit identity`, `Secret paths
+added in the range`, runs `bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"` and
+fails on any path in `scripts/hosted-secret-paths.txt` that **any** commit of the range adds (`git
+log -m --no-renames --diff-filter=A`), merges included.
+
+- **The range is `Commit identity`'s**, read the same way, and on a push falls back on the same
+  conditions to the last 50 commits that add a path (`-n` counts after `--diff-filter=A`), so at
+  least the last 50 commits and usually more. Since [#3761](https://github.com/openzigs/onyourleft/issues/3761)
+  only on a push: under a pull request or a merge-queue entry (`GITHUB_EVENT_NAME`, the runner's own)
+  the base is always known, and one that does not resolve exits 2. It reads the pull request's payload as that step does, each read falling back
+  to the queue's field; `nightly-split.test.ts` holds both and allows the two steps alone.
+- **It fetches again**: `Commit identity` fetched commit objects only (`tree:0`), and the names a
+  commit adds are in its trees. `git fetch --refetch --filter=blob:none` brings every commit and tree
+  without blobs, about 10 MB for this repository (6 641 commits and 41 000 trees on 2026-12-04).
+  `--refetch` because a negotiated fetch would see the commits already here and send no trees.
+- **It fails closed**: a head it cannot read, a base it cannot read outside a push, a shallow clone
+  (a walk stops at the boundary; `Commit identity` unshallows first, #3761), or a list or matcher it
+  cannot load, exits 2.
+- The same script is the `pre-commit` and `pre-push` hooks in `.githooks/`, on once per clone with
+  `git config core.hooksPath .githooks` (`CONTRIBUTING.md`). There it also runs `REL004`'s content
+  rule (#3726) over the staged copy and each pushed commit's files. This step does not: it fetched
+  no blobs, and `REL004` reads the tip in `Checks, concurrently`. A new branch's push is read against
+  the tracking refs of the remote it goes to, not every remote's (#3761), named exactly: a push to a
+  URL or path, `m*` included, matches no tracking ref and reads the whole pushed history (#3780).
+  A name in a tree that holds a `/` is refused in both walks: git never writes one, and `git fsck`
+  calls it `fullPathname` (#3780). The hooks run only where
+  a clone has turned them on, which `check-repo-rules.sh` notes outside CI when it has not.
 
 #### Browser shard 4's headroom — #3544
 
@@ -2951,3 +3207,98 @@ Xeon 8370C, the CPU that took the old list to its stop (720 s, run 46374795678):
 own. `ride-hud-group`'s 14 cases took 216 s in `browser-5` on the EPYC 9V74. ⚠️ No run of these
 lists landed on an EPYC 7763; the simulation above gives 453 s there for `browser-4` and 464 s for
 `browser-5`.
+
+#### The bare-clone and VPS shards — #3874
+
+⚠️ **`check:repo`'s nine commands and the hosted box's shell suites are two shards of their own
+since [#3874](https://github.com/openzigs/onyourleft/issues/3874), `bare-clone` and `vps`, and a
+reviewer who remembers them in `Checks, concurrently` is reading the old file.** Each hosted-deploy
+suite (#3728, #3732, #3730, #3849) was one more entry in that step, and on 2026-12-06 the `checks`
+job took 613 to 676 s of its 720 s stop on `main`. **No stop moved**: every job keeps its
+`timeout-minutes`, and nothing left the required check.
+
+**Before**, the last three `main` push runs, read from `run-concurrently.sh`'s own summary (whole
+seconds from a command's start to its output closing, with forty-nine commands on the runner's four
+CPUs, two cores of two threads):
+
+| Run | CPU | `checks` | `Checks, concurrently` | `vps checklist tests` | `check-repo-rules tests` | `vps bootstrap tests` | `format:check` |
+|---|---|--:|--:|--:|--:|--:|--:|
+| [47713544023](https://github.com/openzigs/onyourleft/actions/runs/47713544023) | **EPYC 7763** | 662 | 608 | 538 | 607 | 374 | 409 |
+| [47716449718](https://github.com/openzigs/onyourleft/actions/runs/47716449718) | EPYC 9V74 | 613 | 563 | 563 | 488 | 307 | 320 |
+| [47730355479](https://github.com/openzigs/onyourleft/actions/runs/47730355479) (dd12ea6ad) | EPYC 9V45 | 676 | 625 | 624 | 498 | 332 | 320 |
+
+The six VPS entries summed to 1 500 s of the 5 463 s its forty-nine entries summed to on run
+47730355479, and its two long
+poles, the checklist suite and check-repo-rules' fixture suite, are each one bash process after
+another: a part of the step that no number of CPUs shortens.
+
+**What was tried on this change's pull request**, each layout measured before the next:
+
+| Layout | Run | What it showed |
+|---|---|---|
+| the six VPS entries to a `vps` shard | [47746258143](https://github.com/openzigs/onyourleft/actions/runs/47746258143) | `checks` 420 s on an EPYC 9V45, exactly five minutes inside its stop: check-repo-rules' fixture suite, now its long pole, took 373 s. `vps` 404 s on the EPYC 7763, the checklist suite 394 s of it |
+| one no-install shard, the VPS suites and the fixture suite | [47748193988](https://github.com/openzigs/onyourleft/actions/runs/47748193988) | `checks` 234 s, but the shard 456 s on the EPYC 7763: the checklist suite 448 s beside the fixture suite (319 s), 54 s slower than beside the VPS suites alone. Two long single-process suites on two cores slow each other |
+| **`bare-clone` (`check:repo`) and `vps`, a runner each** | [47750447675](https://github.com/openzigs/onyourleft/actions/runs/47750447675) | the rows below |
+
+Neither new shard installs anything: they run bash, coreutils, git, gpg, jq and shellcheck from the
+runner image, so each is a checkout, the CPU line and its concurrent step. `bare-clone` is
+`check:repo` command for command, as a contributor runs it on a bare clone. A command that comes
+to need Node fails there by name. `run-concurrently.test.sh` stays in `checks`, which `Repository
+rules` needs as it needs these two.
+
+**Measured** on this change's own pull request, run 47750447675, attempts 1 to 3, the `tests-3`
+shard red on the one case that reads this table, before it had its `bare-clone` and `vps` columns
+(`the table has a "bare-clone" column`); every other case passed and each duration is the whole
+job's. Columns as in §"Three browser shards — #1720". **This is the table `nightly-split.test.ts`
+reads**: a row added here moves every bound, a cell that is not a whole number fails the test, and a
+shard with no column fails it too.
+
+<!-- shard-measurements:start -->
+| Run | Wall | `checks` on | checks | `lint` on | lint | `bare-clone` on | bare-clone | `vps` on | vps | `tests-1` on | tests-1 | `tests-2` on | tests-2 | `tests-3` on | tests-3 | `tests-4` on | tests-4 | `browser-1` on | browser-1 | `browser-2` on | browser-2 | `browser-3` on | browser-3 | `browser-4` on | browser-4 | `browser-5` on | browser-5 | Gate starts | browser-1 step | browser-2 step | browser-3 step | browser-4 step | browser-5 step |
+|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|---|--:|--:|--:|--:|--:|--:|--:|
+| 47750447675 attempt 1 | 668 | Xeon 6973P-C | 238 | EPYC 9V45 | 326 | **EPYC 7763** | 282 | **EPYC 7763** | 404 | EPYC 9V74 | 363 | EPYC 9V74 | 495 | **EPYC 7763** | 639 | Xeon 8573C | 494 | **EPYC 7763** | 554 | EPYC 9V74 | 476 | **EPYC 7763** | 572 | **EPYC 7763** | 532 | Xeon 6975P-C | 434 | 27 | 534 | 450 | 552 | 510 | 403 |
+| attempt 2 | 850 | Xeon 8573C | 310 | EPYC 9V74 | 336 | **EPYC 7763** | 270 | EPYC 9V74 | 363 | EPYC 9V74 | 384 | EPYC 9V74 | 472 | **EPYC 7763** | 630 | EPYC 9V74 | 420 | Xeon 8573C | 553 | Xeon 6975P-C | 415 | Xeon 8573C | 560 | **EPYC 7763** | 519 | EPYC 9V74 | 498 | 28 | 530 | 383 | 534 | 499 | 480 |
+| attempt 3 | 692 | Xeon 6975P-C | 228 | Xeon 8573C | 332 | EPYC 9V74 | 241 | Xeon 6975P-C | 266 | EPYC 9V45 | 279 | **EPYC 7763** | 622 | Xeon 6975P-C | 407 | **EPYC 7763** | 531 | EPYC 9V45 | 420 | EPYC 9V74 | 446 | EPYC 9V45 | 408 | EPYC 9V74 | 412 | **EPYC 7763** | 623 | 21 | 402 | 426 | 387 | 389 | 599 |
+<!-- shard-measurements:end -->
+
+- **`checks` took 228 to 310 s, 410 s inside its 720 s stop at the slowest**, against 613 to 676 s
+  before; its long poles are now `format:check` (177 to 251 s) and `typecheck` (164 to 229 s).
+- **`vps` took 266 to 404 s, the slowest 316 s inside its stop, on the EPYC 7763**, and the
+  checklist suite was 250 to 397 s of it every time: it is the column to watch. #3863 divides
+  that suite in three (`--part`) and adds two suites of its own, all `vps` entries;
+  `nightly-split.test.ts` fails a suite of `apps/instance/deploy/vps/` that runs anywhere else,
+  and requires the checklist suite as exactly its three parts. Its `host` part keeps nearly all of today's inside cases, which took 416 of the
+  suite's 448 s on run 47748193988, so dividing it does not by itself shorten this column.
+- **`bare-clone` took 241 to 282 s**, check-repo-rules' fixture suite 230 to 272 s of it.
+- **Two more runners per required run**: fourteen shard jobs with `ios`, and `rules`, each Linux job
+  a standard `ubuntu-latest` runner, free on this public repository (CLAUDE.md §8). Neither new job
+  installs, so the runner time added is two checkouts; the work itself moved, it did not grow.
+- `tests-2` (622 s) and `tests-3` (639 s), each on the EPYC 7763, are the Vitest parts nearest their
+  stops here, 338 and 321 s inside 960 s. No Vitest or browser file moved in this change.
+- `Wall` reached 850 s in attempt 2 because `iOS simulator build` took 816 s; `ios` is not in this
+  table (§"The iOS shard — #1756") and the bound on `Wall` is 900 s.
+
+⚠️ **When a row of this table brings `vps` or `bare-clone` within five minutes of its stop**, divide
+its long suite or move an entry to the other no-install shard. Not a longer stop.
+
+#### The box's git package, cached — #3884
+
+Since #3871 the `vps` shard runs the deploy and release suites through `scripts/with-box-git.sh`,
+which fetches Ubuntu 24.04's git package from Ubuntu's archive. That fetch failed two required runs
+on #3880, a pull request that touches neither suite (the last of three attempts read the three
+`InRelease` files and printed no error, so the wrapper never had a version to download). **Since [#3884](https://github.com/openzigs/onyourleft/issues/3884) the
+pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
+`scripts/with-box-git.pin`, no `restore-keys`), and the wrapper finds it through
+`WITH_BOX_GIT_CACHE`.
+
+- **A cached file is never used unverified.** With the archive's signed index readable it must hash
+  to that index's `SHA256:`; with it unreadable, or listing no git, to the hash in the pin file. A
+  file that fails either is refused and deleted. A miss with the archive down fails closed with the
+  message it always had.
+- **A pin the signed index contradicts fails the run**, so a wrong pin is red in the pull request
+  that makes it. When the archive's git is newer than the pin, the run uses the newer one, says
+  `update scripts/with-box-git.pin`, and caches nothing until the pin is updated.
+- `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
+  `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
+  `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing
+  else moved: `contents: read`, `persist-credentials: false`, no secret, no stop raised.

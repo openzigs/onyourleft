@@ -197,6 +197,7 @@ function athleteAction(
     // ADR 0047 D-7: every moderator route is sealed and signed (#1192).
     sealed: 'only',
     operationId,
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     // ADR 0069 D-9: only a registration's approval and refusal, from #2646's Accounts page.
     ...(admin === undefined ? {} : { admin }),
@@ -272,6 +273,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/statements/{statementId}/appeal',
     sealed: 'only',
     operationId: 'appealStatement',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     // #911: a SUSPENDED rider appeals through the way-out session, and that
     // grants nothing else.
@@ -298,6 +300,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/items/hide',
     sealed: 'only',
     operationId: 'hideItem',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'Hide one item (#913) — a room’s listing (`room:<room id>`), the route shown in a room (`route:<room id>`) or one row of a race’s result (`result:<room id>:<row>`) — by the identifier a notice names it by, with a reason and a statement of reasons its owner is shown, written to the log in one transaction. Nothing is deleted: every read a rider makes of the room leaves the item out, and its owner still sees it.',
@@ -367,6 +370,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/appeals/{appealId}/decide',
     sealed: 'only',
     operationId: 'decideAppeal',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'Decide an appeal (#911): `upheld` leaves the restriction; `reversed` lifts the suspension or restores the display name, in one transaction with the log entry. `decision` is what the rider is told. A moderator who took the decision appealed may decide it; the conflict is declared to the rider and recorded (the owner’s ruling of 2026-09-30).',
@@ -491,6 +495,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/notices/{noticeId}/steps',
     sealed: 'only',
     operationId: 'recordNoticeStep',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'Record a step taken on a notice (#912): `acknowledged` (receipt confirmed to the notifier’s address, by hand), `decided` (with the decision and, if an action was taken, its moderation log entry) or `notifier_told`. Each once; never acknowledged or told for a notifier who gave no address; told only once decided. Append-only.',
@@ -611,6 +616,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     // ADR 0047 D-7's phase 2 names "`GET`, `POST` and `DELETE /v1/blocks…`".
     sealed: 'only',
     operationId: 'unblockByHandle',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'names one of the caller’s own blocks by its opaque handle, never an athlete; deletes only the caller’s own row, and answers 204 whether or not there was one (#1529)',
@@ -632,6 +638,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'blockAthlete',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'blocking must work against anybody, a rider who already blocked you included; it answers 204 whether or not the athlete exists, so it tells nobody about a block',
@@ -654,6 +661,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'unblockAthlete',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'deletes only the caller’s own block row, and answers 204 whether or not there was one',
@@ -674,6 +682,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     // #1210: phase 2 of ADR 0047 D-7.
     sealed: 'only',
     operationId: 'reportAthlete',
+    whileUnconfirmed: 'open',
     reaches: {
       exempt:
         'a report goes to the moderators, not to the athlete named; a rider may report somebody they blocked, and it answers 204 whether or not the athlete exists',
@@ -733,6 +742,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/reports/{reportId}/dismiss',
     sealed: 'only',
     operationId: 'dismissReport',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'Dismiss a report, with a reason. Written to the moderation log. A report about the caller is refused while another moderator is named, and otherwise logged as `dismiss_own_report`, the reason being their declaration of the conflict (#905).',
@@ -756,6 +766,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/rooms/{roomId}/athletes/{athleteId}/remove',
     sealed: 'only',
     operationId: 'removeFromRoom',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'Remove an athlete from a room, any room, with a reason and a statement of reasons the athlete is shown (#1384, as for #910’s restrictions), optionally deciding a report (#789): their socket is closed if a worker holds the room, they are refused a ticket for it from then on, and the removal is written to the moderation log with the room. Refused `validation_failed`, changing nothing, without the statement.',
@@ -865,6 +876,7 @@ export const MODERATION_ROUTES: readonly Route[] = [
     path: '/v1/moderation/invites',
     sealed: 'only',
     operationId: 'createInvite',
+    whileUnconfirmed: 'open',
     reaches: 'moderation',
     summary:
       'A single-use invitation, good for seven days, for an instance whose registration is invite-only. Written to the moderation log.',

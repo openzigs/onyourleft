@@ -701,7 +701,13 @@ function Harness(): JSX.Element {
               ? {
                   sound: (
                     <SoundControls
-                      preference={{ enabled: true, volume: 0.5, muted: false }}
+                      preference={{
+                        enabled: true,
+                        volume: 0.5,
+                        muted: false,
+                        tone: false,
+                        blockNotes: true,
+                      }}
                       onChange={() => undefined}
                     />
                   ),

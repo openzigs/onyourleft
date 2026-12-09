@@ -1,0 +1,854 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Tests for bootstrap.sh beside this file (#3728).
+#
+# Each case runs the real bootstrap.sh against a fake box: a directory standing
+# in for `/` (OYL_VPS_TEST_ROOT) and fakes first on PATH for every command it
+# runs (`apt-get`, `systemctl`, `ufw`, `tailscale`, `loginctl`, `gpg`, ...).
+# The fakes keep the box's state in files, as the real commands do: ufw writes
+# its policy and logging level into /etc/default/ufw and /etc/ufw/ufw.conf
+# under the fake root, and the rest keep theirs in ${tmp}/state. Every command
+# that changes something also appends a line to ${tmp}/state/actions.
+#
+# The fake ufw keeps each rule as it was added, and prints it back through
+# ${S}/ufw-wording, a sed script that is empty unless a case wants ufw to word
+# a rule its own way (a comment, another release's syntax), as a real ufw
+# may. Adding a rule that is already there is skipped, and deleting matches a
+# rule however it is worded, as the real one does. `ufw status verbose` is
+# built from the same rules; ${S}/ufw-status-drop, when it holds a pattern,
+# leaves matching lines out (a rule ufw has but has not loaded).
+#
+# The login records are binary, as on a box: fixed-width records padded with
+# NUL bytes (utmp_record, lastlog_record below).
+#
+# The idempotence case is "against a recorded first run": after a first run
+# every file is dated in the year 2000 and the action log is recorded; a second
+# run must leave no file newer, add no file and log no action.
+#
+# ⚠️ Synthetic values only: RFC 5737 / RFC 3849 addresses and example.org. The
+# tailnet's IPv4 addresses are built from their octets when the suite runs,
+# because that range has no documentation block. The signing keys are stand-in
+# files that the fake `gpg` reads a fingerprint from; the fingerprints in them
+# are the vendors' real, public ones, written here a second time on purpose, so
+# that changing one digit of a constant in bootstrap.sh turns this suite red.
+#
+# Run: bash apps/instance/deploy/vps/bootstrap.test.sh
+
+# `check` takes its condition as a single-quoted string and evals it later, so
+# the variables in it are meant not to expand where it is written (SC2016), and
+# the ones only those strings read look unused (SC2034).
+# shellcheck disable=SC2016,SC2034
+
+set -uo pipefail
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BOOTSTRAP="${HERE}/bootstrap.sh"
+
+DOCKER_FPR='9DC858229FC7DD38854AE2D88D81803C0EBFCD88'
+TAILSCALE_FPR='2596A99EAAB33821893C0A79458CA832957F5868'
+TS4="$(printf '%d.%d.%d.%d' 100 64 0 7)"
+TS6='fd7a:115c:a1e0::7'
+WANT_RULES=$'allow 80/tcp\nallow 443/tcp\nallow in on tailscale0 to any port 22 proto tcp'
+
+pass=0
+fail=0
+tmp=""
+out=""
+code=0
+
+cleanup() { [ -n "${tmp}" ] && rm -rf "${tmp}"; }
+trap cleanup EXIT
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+bad() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n' "$1"
+  printf '%s\n' "${out}" | sed 's/^/     | /'
+}
+check() {
+  if eval "$2"; then ok "$1"; else bad "$1"; fi
+}
+
+write_fakes() {
+  mkdir -p "${tmp}/bin"
+  cat > "${tmp}/bin/fake" << 'FAKE'
+#!/usr/bin/env bash
+S="${OYL_FAKE_STATE}"
+R="${OYL_VPS_TEST_ROOT}"
+log() { printf '%s %s\n' "$(basename "$0")" "$*" >> "${S}/actions"; }
+last() { local a; for a in "$@"; do :; done; printf '%s' "${a}"; }
+unit_field() { awk -v u="$1" -v f="$2" '$1 == u { print $f }' "${S}/units"; }
+unit_set() {
+  # A unit the box does not have yet (one bootstrap.sh writes) is added.
+  awk -v u="$1" -v e="$2" -v a="$3" '$1 == u { if (e != "") $2 = e; if (a != "") $3 = a; seen = 1 } { print }
+    END { if (!seen) print u, (e != "" ? e : "disabled"), (a != "" ? a : "inactive") }' \
+    "${S}/units" > "${S}/units.new"
+  mv "${S}/units.new" "${S}/units"
+}
+setting() { sed "s|^$2=.*|$2=$3|" "${R}$1" > "${R}$1.new" && mv "${R}$1.new" "${R}$1"; }
+case "$(basename "$0")" in
+  id)
+    case "$1" in
+      -u) printf '0\n' ;;
+      -nG) printf '%s %s\n' "$2" "$(cat "${S}/groups")" ;;
+    esac
+    ;;
+  getent) [ "$2" = ops ] && printf 'ops:x:1000:1000::/home/ops:/bin/bash\n' || exit 2 ;;
+  dpkg) printf 'amd64\n' ;;
+  dpkg-query) grep -qxF "$(last "$@")" "${S}/dpkg" && printf 'install ok installed' ;;
+  apt-get)
+    # What apt prints to stderr when a mirror is slow: its address.
+    printf 'W: Failed to fetch http://mirror.example.org/  Could not connect to 192.0.2.80:80\n' >&2
+    case " $* " in
+      *' update '*) log update ;;
+      *' install '*)
+        log "$@"
+        for a in "$@"; do
+          case "${a}" in -* | install) ;; *) printf '%s\n' "${a}" >> "${S}/dpkg" ;; esac
+        done
+        ;;
+    esac
+    ;;
+  curl)
+    printf 'curl: (28) Failed to connect to 192.0.2.81 port 443 after 3000 ms\n' >&2
+    url="" dest=""
+    while [ $# -gt 0 ]; do
+      case "$1" in
+        -o) dest="$2"; shift 2 ;;
+        --proto | --tlsv1.2) [ "$1" = --proto ] && shift; shift ;;
+        -*) shift ;;
+        *) url="$1"; shift ;;
+      esac
+    done
+    case "${url}" in
+      https://download.docker.com/linux/ubuntu/gpg) cp "${S}/keys/docker" "${dest}" ;;
+      https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg) cp "${S}/keys/tailscale" "${dest}" ;;
+      *) exit 22 ;;
+    esac
+    ;;
+  gpg)
+    while read -r kind fpr; do
+      case "${kind}" in
+        KEY) printf 'pub:-:4096:1:0000000000000000:1487788586:::-:::scESC:\nfpr:::::::::%s:\n' "${fpr}" ;;
+        SUB) printf 'sub:-:4096:1:0000000000000000:1487788586::::::e:\nfpr:::::::::%s:\n' "${fpr}" ;;
+      esac
+    done < "$(last "$@")"
+    ;;
+  systemctl)
+    case "$1" in
+      is-enabled) e="$(unit_field "$2" 2)"; printf '%s\n' "${e:-not-found}"; [ "${e}" = enabled ] ;;
+      is-active) a="$(unit_field "$2" 3)"; printf '%s\n' "${a:-inactive}"; [ "${a}" = active ] ;;
+      list-unit-files) e="$(unit_field "$3" 2)"; [ -z "${e}" ] || printf '%s %s\n' "$3" "${e}" ;;
+      enable)
+        log "$@"
+        if [ "$2" = --now ]; then unit_set "$3" enabled active; else unit_set "$2" enabled ""; fi
+        ;;
+      disable) log "$@"; unit_set "$3" disabled inactive ;;
+      start) log "$@"; unit_set "$2" "" active ;;
+      restart | daemon-reload)
+        log "$@"
+        # The connection cap's unit runs the script bootstrap.sh wrote, with
+        # the fake iptables below (#3814).
+        if [ "$1" = restart ] && [ "$2" = onyourleft-connection-cap.service ]; then
+          sh "${R}/usr/local/sbin/onyourleft-connection-cap" || exit 1
+          unit_set "$2" "" active
+        fi
+        ;;
+    esac
+    ;;
+  iptables | ip6tables)
+    # Each family's DOCKER-USER chain, kept as `-S` prints it.
+    f="${S}/$(basename "$0")"
+    [ -e "${S}/$(basename "$0")-broken" ] && exit 1
+    case "$1" in
+      -S) cat "${f}" ;;
+      -I)
+        # -I DOCKER-USER <position> <rule>: the rule goes in at that position
+        # (line 1 is the chain's -N). With ${S}/<family>-loses-inserts the
+        # command reports success and the rule is not there (#3850).
+        n="$3"
+        shift 3
+        log "$(basename "$0")" -I "${n}" "$@"
+        [ -e "${S}/$(basename "$0")-loses-inserts" ] && exit 0
+        { head -n "${n}" "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
+        ;;
+      -D)
+        shift 2
+        log "$(basename "$0")" -D "$@"
+        grep -vxF -- "-A DOCKER-USER $*" "${f}" > "${f}.new"; mv "${f}.new" "${f}"
+        ;;
+    esac
+    ;;
+  sshd) [ ! -e "${S}/sshd-invalid" ] ;;
+  # `ssh -Q kex`: the key exchanges this OpenSSH knows (#3902).
+  # ${S}/no-ssh: no ssh client on the box (#3919), as the shell answers one.
+  ssh)
+    if [ -e "${S}/no-ssh" ]; then
+      printf 'ssh: command not found\n' >&2
+      exit 127
+    fi
+    [ "$1" = -Q ] && [ "$2" = kex ] && cat "${S}/ssh-kex"
+    ;;
+  tailscale)
+    case "$*" in
+      'ip -4') cat "${S}/ip4" ;;
+      'ip -6') cat "${S}/ip6" ;;
+      'debug prefs') printf '{\n  "RunSSH": %s\n}\n' "$(cat "${S}/ssh")" ;;
+      'set --ssh=false') log "$@"; printf 'false\n' > "${S}/ssh" ;;
+    esac
+    ;;
+  loginctl)
+    case "$1" in
+      list-sessions) for f in "${S}"/sessions/*; do [ -f "${f}" ] && printf '%s 1000 ops - pts/0\n' "${f##*/}"; done ;;
+      show-session) cat "${S}/sessions/$2" ;;
+    esac
+    ;;
+  passwd) printf '%s %s 12/04/2026 0 99999 7 -1\n' "$2" "$(cat "${S}/passwd")" ;;
+  swapon) cat "${S}/swaps" ;;
+  swapoff) log "$@"; printf 'swapoff: /swap.img: 192.0.2.82\n' >&2; : > "${S}/swaps" ;;
+  sysctl)
+    case "$1" in
+      -n) cat "${S}/sysctl-$2" ;;
+      --system)
+        log "$@"
+        printf '|/bin/false\n' > "${S}/sysctl-kernel.core_pattern"
+        printf '0\n' > "${S}/sysctl-fs.suid_dumpable"
+        ;;
+    esac
+    ;;
+  journalctl)
+    case "$1" in
+      --rotate) log "$@" ;;
+      --vacuum-time=*) log "$@"; [ -e "${S}/journal-keeps" ] || : > "${S}/journal" ;;
+      *) cat "${S}/journal" ;;
+    esac
+    ;;
+  ufw)
+    [ "$1" = --force ] && shift
+    worded() { printf '%s\n' "$1" | sed -f "${S}/ufw-wording"; }
+    # same <stored rule> <rule as given>: the same rule, however worded.
+    same() {
+      local w
+      w="$(worded "$1")"
+      [ "$1" = "${2%% comment *}" ] || [ "${w%% comment *}" = "${2%% comment *}" ]
+    }
+    case "$1" in
+      show)
+        printf "Added user rules (see 'ufw status' for running firewall):\n"
+        if [ -s "${S}/ufw-rules" ]; then
+          while IFS= read -r r; do printf 'ufw %s\n' "$(worded "${r}")"; done < "${S}/ufw-rules"
+        else
+          printf '(None)\n'
+        fi
+        ;;
+      status)
+        if grep -qx ENABLED=yes "${R}/etc/ufw/ufw.conf"; then
+          printf 'Status: active\nLogging: off\nDefault: deny (incoming), allow (outgoing), deny (routed)\nNew profiles: skip\n\n'
+          printf 'To                         Action      From\n--                         ------      ----\n'
+          {
+            while IFS= read -r r; do
+              case "${r}" in
+                'allow in on tailscale0 to any port 22 proto tcp') to='22/tcp on tailscale0' ;;
+                *) to="${r#allow }" ;;
+              esac
+              printf '%-25s  %-10s  %s\n' "${to}" 'ALLOW IN' Anywhere
+            done < "${S}/ufw-rules"
+            if grep -qx IPV6=yes "${R}/etc/default/ufw"; then
+              while IFS= read -r r; do
+                case "${r}" in
+                  'allow in on tailscale0 to any port 22 proto tcp') to='22/tcp (v6) on tailscale0' ;;
+                  *) to="${r#allow } (v6)" ;;
+                esac
+                printf '%-25s  %-10s  %s\n' "${to}" 'ALLOW IN' 'Anywhere (v6)'
+              done < "${S}/ufw-rules"
+            fi
+          } | grep -vE "$(cat "${S}/ufw-status-drop" 2> /dev/null || printf '^$')" || true
+        else
+          printf 'Status: inactive\n'
+        fi
+        ;;
+      default) log "$@"; setting /etc/default/ufw DEFAULT_INPUT_POLICY '"DROP"' ;;
+      logging) log "$@"; setting /etc/ufw/ufw.conf LOGLEVEL "$2" ;;
+      enable) log "$@"; setting /etc/ufw/ufw.conf ENABLED yes ;;
+      delete)
+        shift
+        log delete "$@"
+        while IFS= read -r r; do same "${r}" "$*" || printf '%s\n' "${r}"; done < "${S}/ufw-rules" > "${S}/ufw-rules.new"
+        mv "${S}/ufw-rules.new" "${S}/ufw-rules"
+        ;;
+      allow | deny | limit)
+        while IFS= read -r r; do same "${r}" "$*" && exit 0; done < "${S}/ufw-rules"
+        log "$@"
+        printf '%s\n' "$*" >> "${S}/ufw-rules"
+        ;;
+    esac
+    ;;
+  ip) ;;
+  ss) cat "${S}/tcp" ;;
+esac
+FAKE
+  chmod +x "${tmp}/bin/fake"
+  local name
+  for name in id getent dpkg dpkg-query apt-get curl gpg systemctl sshd ssh tailscale loginctl passwd \
+    swapon swapoff sysctl journalctl ufw ip ss iptables ip6tables; do
+    ln -s fake "${tmp}/bin/${name}"
+  done
+}
+
+# session <id> <host> [user]: a remote login session, of the ops user unless
+# another is named.
+session() { printf 'Name=%s\nRemote=yes\nRemoteHost=%s\nState=active\n' "${3:-ops}" "$2" > "${S}/sessions/$1"; }
+
+# pad <text> <width>: the text, then NUL bytes up to the width.
+pad() {
+  printf '%s' "$1"
+  [ "$(($2 - ${#1}))" -le 0 ] || head -c "$(($2 - ${#1}))" /dev/zero
+}
+# utmp_record <line> <user> <host>: one wtmp/btmp record as glibc lays it out
+# on x86-64 (384 bytes): type, pid, line[32], id[4], user[32], host[256],
+# then exit status, session, time and address, all zero here.
+utmp_record() {
+  printf '\007\000\000\000\000\000\000\000'
+  pad "$1" 32
+  pad "$(printf '%s' "${1#pts/}" | cut -c 1-4)" 4
+  pad "$2" 32
+  pad "$3" 256
+  head -c 52 /dev/zero
+}
+# lastlog_record <line> <host>: one lastlog record (292 bytes): time, line[32],
+# host[256].
+lastlog_record() {
+  head -c 4 /dev/zero
+  pad "$1" 32
+  pad "$2" 256
+}
+
+new_box() {
+  cleanup
+  tmp="$(mktemp -d)"
+  write_fakes
+  ROOT="${tmp}/root"
+  S="${tmp}/state"
+  mkdir -p "${ROOT}/etc/default" "${ROOT}/etc/ufw" "${ROOT}/home/ops/.ssh" "${ROOT}/var/log" \
+    "${S}/keys" "${S}/sessions"
+  printf 'NAME="Ubuntu"\nID=ubuntu\nVERSION_CODENAME=noble\n' > "${ROOT}/etc/os-release"
+  printf 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample ops@example.org\n' > "${ROOT}/home/ops/.ssh/authorized_keys"
+  printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="ACCEPT"\nDEFAULT_OUTPUT_POLICY="ACCEPT"\n' > "${ROOT}/etc/default/ufw"
+  printf 'ENABLED=no\nLOGLEVEL=low\n' > "${ROOT}/etc/ufw/ufw.conf"
+  printf 'LABEL=cloudimg-rootfs / ext4 discard,errors=remount-ro 0 1\n/swap.img none swap sw 0 0\n' > "${ROOT}/etc/fstab"
+  printf 'Dec  4 20:00:00 box sshd[800]: Accepted publickey for ops from 203.0.113.9 port 40000 ssh2\n' \
+    | tee "${ROOT}/var/log/auth.log" > "${ROOT}/var/log/auth.log.1"
+  # A user name ending in a digit and a `pts/0` terminal: with the NULs
+  # deleted rather than read as field ends, each glues a digit to the address.
+  utmp_record pts/0 ops2 203.0.113.9 > "${ROOT}/var/log/wtmp"
+  utmp_record ssh:notty rider7 203.0.113.9 > "${ROOT}/var/log/btmp"
+  { head -c 292000 /dev/zero; lastlog_record pts/0 203.0.113.9; } > "${ROOT}/var/log/lastlog"
+  printf 'sshd: Accepted publickey for ops from 203.0.113.9\n' > "${S}/journal"
+  : > "${S}/actions"
+  # Ubuntu 24.04's OpenSSH 9.6p1, as `ssh -Q kex` lists them (#3902).
+  printf '%s\n' diffie-hellman-group1-sha1 diffie-hellman-group14-sha1 diffie-hellman-group14-sha256 \
+    diffie-hellman-group16-sha512 diffie-hellman-group18-sha512 diffie-hellman-group-exchange-sha1 \
+    diffie-hellman-group-exchange-sha256 ecdh-sha2-nistp256 ecdh-sha2-nistp384 ecdh-sha2-nistp521 \
+    curve25519-sha256 curve25519-sha256@libssh.org sntrup761x25519-sha512@openssh.com > "${S}/ssh-kex"
+  printf 'sudo\n' > "${S}/groups"
+  printf 'ca-certificates\ncurl\ngnupg\n' > "${S}/dpkg"
+  printf 'KEY %s\nSUB D3306A018370199E527AE7997EA0A9C3F273FCD8\n' "${DOCKER_FPR}" > "${S}/keys/docker"
+  printf 'KEY %s\nSUB 2F625B3A774B946822EDDBEEB1547A3DDAAF03C6\n' "${TAILSCALE_FPR}" > "${S}/keys/tailscale"
+  cat > "${S}/units" << 'EOF'
+unattended-upgrades disabled inactive
+docker enabled active
+tailscaled enabled active
+ssh.socket enabled active
+ssh.service disabled active
+ModemManager.service enabled active
+multipathd.service enabled active
+udisks2.service disabled inactive
+EOF
+  printf '%s\n' "${TS4}" > "${S}/ip4"
+  printf '%s\n' "${TS6}" > "${S}/ip6"
+  printf 'true\n' > "${S}/ssh"
+  printf 'P\n' > "${S}/passwd"
+  printf '/swap.img file 2G 0B -2\n' > "${S}/swaps"
+  : > "${S}/ufw-rules"
+  : > "${S}/ufw-wording"
+  : > "${S}/tcp"
+  printf '|/usr/share/apport/apport -p%%p\n' > "${S}/sysctl-kernel.core_pattern"
+  printf '2\n' > "${S}/sysctl-fs.suid_dumpable"
+  # The owner is logged in over the tailnet already.
+  session 3 "${TS4}"
+  # Docker's DOCKER-USER chain as current Docker leaves it: empty. (Docker
+  # before 28 put a RETURN in it; a case below keeps one.)
+  printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+}
+
+# cap_rule <above> <mask>: one rule of the connection cap as `iptables -S`
+# prints it (read from real iptables, #3850). Written here a second time, so
+# that a changed word in lib.sh turns this suite red.
+cap_rule() {
+  printf -- '-A DOCKER-USER -p tcp -m tcp --tcp-flags FIN,SYN,RST,ACK SYN -m multiport --dports 80,443 -m conntrack --ctstate DNAT -m connlimit --connlimit-above %s --connlimit-mask %s --connlimit-saddr -m comment --comment onyourleft-connection-cap -j REJECT --reject-with tcp-reset\n' "$1" "$2"
+}
+# capped_chains <rules after the cap, the same in both families>: true when
+# each family's chain is -N, then its cap rules in order, then those rules.
+capped_chains() {
+  [ "$(cat "${S}/iptables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 32; printf '%s' "${1:-}")" ] \
+    && [ "$(cat "${S}/ip6tables")" = "$(printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; printf '%s' "${1:-}")" ]
+}
+
+run_bootstrap() {
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_STATE="${S}" OYL_VPS_TEST_ROOT="${ROOT}" OYL_VPS_OPS_USER=ops \
+    OYL_VPS_PROOF_WAIT_SECONDS=0 bash "${BOOTSTRAP}" 2>&1)"
+  code=$?
+}
+
+rules() { cat "${S}/ufw-rules"; }
+# The fake apt-get, curl and swapoff write an address to stderr, as the real
+# ones do on an error; the run's output is PASS/FAIL and `bootstrap:` lines.
+pass_or_fail_only() { ! grep -vE '^(PASS|FAIL) |^bootstrap: ' <<< "${out}" > /dev/null; }
+no_values() {
+  local v
+  for v in 203.0.113.9 192.0.2.80 192.0.2.81 192.0.2.82 "${TS4}" "${TS6}" fd7a:115c ops@example.org; do
+    if grep -qF -- "${v}" <<< "${out}"; then return 1; fi
+  done
+}
+sshd_dropin() { cat "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf" 2> /dev/null; }
+
+# --- static: what the script must never contain ------------------------------
+
+code_lines() { grep -vE '^[[:space:]]*#' "$1"; }
+for f in "${HERE}"/*.sh; do
+  out="$(grep -nE '\|[[:space:]]*(sudo[[:space:]]+)?(ba|z|da)?sh([[:space:]]|$)' "${f}")"
+  check "static: nothing is piped into a shell in ${f##*/}" '[ -z "${out}" ]'
+done
+out="$(code_lines "${BOOTSTRAP}" | grep -nE '443/udp|443 proto udp|port 443 proto udp')"
+check "static: no 443/udp rule (no HTTP/3 in the beta)" '[ -z "${out}" ]'
+out="$(code_lines "${BOOTSTRAP}" | grep -nE 'logging (on|low|medium|high|full)')"
+check "static: ufw logging is never turned on" '[ -z "${out}" ]'
+out="$(code_lines "${BOOTSTRAP}" | grep -cF 'ufw logging off')"
+check "static: ufw logging is turned off" '[ "${out}" -ge 1 ]'
+out="$(code_lines "${BOOTSTRAP}" | grep -E '^UFW_RULES=')"
+check "static: the kept rules allow 22 only on tailscale0" \
+  '[ "${out}" = "UFW_RULES=(\"allow 80/tcp\" \"allow 443/tcp\" \"allow in on tailscale0 to any port 22 proto tcp\")" ]'
+out="$(code_lines "${BOOTSTRAP}" | grep -E "^(DOCKER|TAILSCALE)_KEY_FINGERPRINT=")"
+check "static: both signing keys are pinned to their published fingerprints" \
+  "[ \"\${out}\" = \"DOCKER_KEY_FINGERPRINT='${DOCKER_FPR}'
+TAILSCALE_KEY_FINGERPRINT='${TAILSCALE_FPR}'\" ]"
+
+# --- a first run on a fresh box ----------------------------------------------
+
+new_box
+run_bootstrap
+check "first run: exits 0" '[ "${code}" -eq 0 ]'
+check "first run: prints PASS/FAIL lines only, and no address or tailnet value" 'pass_or_fail_only && no_values'
+check "first run: no FAIL" '! grep -q "^FAIL" <<< "${out}"'
+check "first run: ufw keeps exactly 80/tcp, 443/tcp and 22 on tailscale0" '[ "$(rules)" = "${WANT_RULES}" ]'
+check "first run: ufw logging off, default deny, enabled" \
+  'grep -qx LOGLEVEL=off "${ROOT}/etc/ufw/ufw.conf" && grep -qx ENABLED=yes "${ROOT}/etc/ufw/ufw.conf" && grep -qx "DEFAULT_INPUT_POLICY=\"DROP\"" "${ROOT}/etc/default/ufw"'
+check "first run: public 22 was allowed before ufw was enabled" \
+  '[ "$(grep -n "^ufw allow 22/tcp" "${S}/actions" | cut -d: -f1)" -lt "$(grep -n "^ufw enable" "${S}/actions" | cut -d: -f1)" ]'
+check "first run: public 22 was closed again" 'grep -q "^ufw delete allow 22/tcp" "${S}/actions"'
+check "first run: both keyrings installed from the pinned keys" \
+  'cmp -s "${S}/keys/docker" "${ROOT}/etc/apt/keyrings/docker.asc" && cmp -s "${S}/keys/tailscale" "${ROOT}/etc/apt/keyrings/tailscale.gpg"'
+check "first run: the repositories are signed-by their own keyring" \
+  'grep -q "signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" "${ROOT}/etc/apt/sources.list.d/docker.list" && grep -q "signed-by=/etc/apt/keyrings/tailscale.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main" "${ROOT}/etc/apt/sources.list.d/tailscale.list"'
+check "first run: the packages are installed" \
+  '(for p in ufw unattended-upgrades docker-ce docker-compose-plugin tailscale; do grep -qx "$p" "${S}/dpkg" || exit 1; done)'
+check "first run: unattended-upgrades for all three origins, and enabled" \
+  'u="${ROOT}/etc/apt/apt.conf.d/52onyourleft-unattended-upgrades"; grep -qF "\"origin=Ubuntu,archive=\${distro_codename}-security\";" "$u" && grep -qF "\"origin=Docker,archive=\${distro_codename}\";" "$u" && grep -qF "\"origin=Tailscale,codename=\${distro_codename}\";" "$u" && grep -qx "APT::Periodic::Unattended-Upgrade \"1\";" "${ROOT}/etc/apt/apt.conf.d/20auto-upgrades" && grep -qx "unattended-upgrades enabled active" "${S}/units"'
+check "first run: daemon.json has the local driver, a max-size, IPv6 and ip6tables" \
+  'd="$(tr -d " \n" < "${ROOT}/etc/docker/daemon.json")"; grep -q "\"log-driver\":\"local\"" <<< "$d" && grep -q "\"max-size\":\"10m\"" <<< "$d" && grep -q "\"ipv6\":true" <<< "$d" && grep -q "\"ip6tables\":true" <<< "$d" && grep -q "^systemctl restart docker" "${S}/actions"'
+check "first run: daemon.json publishes ports on loopback unless told otherwise" \
+  'd="$(tr -d " \n" < "${ROOT}/etc/docker/daemon.json")"; grep -q "\"ip\":\"127.0.0.1\"" <<< "$d" && grep -q "\"default-network-opts\":{\"bridge\":{\"com.docker.network.bridge.host_binding_ipv4\":\"127.0.0.1\"}}" <<< "$d"'
+check "first run: sshd keys only, no root, the ops user only, on the tailnet only" \
+  '[ "$(sshd_dropin | grep -v "^#")" = "PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+AllowUsers ops
+KexAlgorithms sntrup761x25519-sha512@openssh.com
+ListenAddress ${TS4}
+ListenAddress ${TS6}" ]'
+check "first run: sshd runs as a service, not from ssh.socket" \
+  'grep -qx "ssh.socket disabled inactive" "${S}/units" && grep -q "^ssh.service enabled" "${S}/units" && [ -f "${ROOT}/etc/systemd/system/ssh.service.d/50-onyourleft.conf" ]'
+check "first run: Tailscale SSH turned off" '[ "$(cat "${S}/ssh")" = false ]'
+check "first run: core dumps off" \
+  'grep -qx "kernel.core_pattern = |/bin/false" "${ROOT}/etc/sysctl.d/99-onyourleft-no-core.conf" && grep -qx "fs.suid_dumpable = 0" "${ROOT}/etc/sysctl.d/99-onyourleft-no-core.conf" && grep -qx "Storage=none" "${ROOT}/etc/systemd/coredump.conf.d/99-onyourleft.conf" && grep -q "^sysctl --system" "${S}/actions" && [ "$(cat "${S}/sysctl-kernel.core_pattern")" = "|/bin/false" ]'
+check "first run: swap off now and after a reboot" \
+  '[ ! -s "${S}/swaps" ] && ! grep -qE "^[^#].* swap " "${ROOT}/etc/fstab" && grep -q "^LABEL=cloudimg-rootfs" "${ROOT}/etc/fstab"'
+check "first run: the unneeded services that were enabled are disabled" \
+  'grep -qx "ModemManager.service disabled inactive" "${S}/units" && grep -qx "multipathd.service disabled inactive" "${S}/units" && ! grep -q "disable --now udisks2" "${S}/actions"'
+check "first run: auth.log, the login records and the journal are purged" \
+  '[ ! -s "${ROOT}/var/log/auth.log" ] && [ ! -e "${ROOT}/var/log/auth.log.1" ] && [ ! -s "${ROOT}/var/log/wtmp" ] && [ ! -s "${ROOT}/var/log/btmp" ] && [ ! -s "${ROOT}/var/log/lastlog" ] && [ ! -s "${S}/journal" ]'
+check "first run: the window is recorded as closed and purged" '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+check "first run: the cap heads DOCKER-USER: 256 a source in both families, and 1024 an IPv6 /48" 'capped_chains'
+check "first run: nothing in DOCKER-USER logs" '! grep -qE -- "-j (LOG|NFLOG|ULOG)" "${S}/iptables" "${S}/ip6tables"'
+check "first run: the cap's unit runs after Docker, with it, and is enabled" \
+  'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "After=docker.service" "$u" && grep -qx "PartOf=docker.service" "$u" && grep -qx "WantedBy=docker.service" "$u" && grep -qx "ExecStart=/usr/local/sbin/onyourleft-connection-cap" "$u" && grep -q "^onyourleft-connection-cap.service enabled" "${S}/units" && [ -x "${ROOT}/usr/local/sbin/onyourleft-connection-cap" ]'
+check "first run: the cap step passes, as changed" 'grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}"'
+
+# --- a second run changes nothing ----------------------------------------------
+
+find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
+before_files="$(cd "${tmp}" && find root state -type f | sort)"
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+after_files="$(cd "${tmp}" && find root state -type f | sort)"
+newer="$(find "${ROOT}" "${S}" -type f ! -name actions -newermt '2000-01-02' -print)"
+check "second run: exits 0 with no FAIL" '[ "${code}" -eq 0 ] && ! grep -q "^FAIL" <<< "${out}"'
+check "second run: rewrites no file" '[ -z "${newer}" ]'
+check "second run: adds no file" '[ "${before_files}" = "${after_files}" ]'
+check "second run: runs no command that changes the box" '[ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ]'
+check "second run: reports nothing as changed" '! grep -q "(changed)" <<< "${out}"'
+
+# --- the connection cap (#3814, #3850) ---------------------------------------------
+
+# A reboot: Docker starts with its chain empty, before the unit runs.
+printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+run_bootstrap
+check "after a reboot that lost the cap: the next run puts it back, both families" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
+
+new_box
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' | tee "${S}/iptables" > "${S}/ip6tables"
+run_bootstrap
+check "a Docker that still adds a RETURN to DOCKER-USER: the cap goes in before it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j RETURN"'
+
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 64 32; } > "${S}/iptables"
+run_bootstrap
+check "an older cap (another number) is replaced, and exactly one is left" '[ "${code}" -eq 0 ] && capped_chains'
+
+# The box as #3814 left it: IPv6 capped per /64 only.
+new_box
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } > "${S}/iptables"
+{ printf -- '-N DOCKER-USER\n'; cap_rule 256 64; } > "${S}/ip6tables"
+run_bootstrap
+check "a box with #3814's cap: the /48 cap is added after the /64 one, and nothing doubled" \
+  '[ "${code}" -eq 0 ] && grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}" && capped_chains'
+
+# Something put a rule at the head of the chain, above the cap.
+new_box
+run_bootstrap
+for f in iptables ip6tables; do
+  { head -n 1 "${S}/${f}"; printf -- '-A DOCKER-USER -j my-rules\n'; tail -n +2 "${S}/${f}"; } > "${S}/${f}.new"
+  mv "${S}/${f}.new" "${S}/${f}"
+done
+run_bootstrap
+check "a rule put above the cap: the cap is moved back to the head, the rule kept after it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j my-rules"'
+
+# A second copy further down the chain.
+new_box
+run_bootstrap
+cap_rule 256 32 >> "${S}/iptables"
+run_bootstrap
+check "a second copy of the cap further down: removed, one copy left" '[ "${code}" -eq 0 ] && capped_chains'
+
+new_box
+: > "${S}/ip6tables-broken"
+run_bootstrap
+check "ip6tables refuses: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL per-source connection cap" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+# The unit says it ran and the kernel holds no cap: the read-back after it
+# is what catches it (#3850).
+new_box
+: > "${S}/ip6tables-loses-inserts"
+run_bootstrap
+check "the unit succeeds and the cap is not there: FAIL and stop, before the window or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL per-source connection cap -- the cap is not in DOCKER-USER for both families" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
+check "static: the cap logs nothing" '[ -z "${out}" ]'
+
+# --- pinned keys ----------------------------------------------------------------
+
+new_box
+printf 'KEY 9DC858229FC7DD38854AE2D88D81803C0EBFCD89\n' > "${S}/keys/docker"
+run_bootstrap
+check "docker key with another fingerprint: FAIL and stop" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL apt repository docker -- signing key fingerprint does not match" <<< "${out}" && [ "$(grep -c "^PASS" <<< "${out}")" -eq 1 ]'
+check "docker key with another fingerprint: no keyring, no repository, nothing installed" \
+  '[ ! -e "${ROOT}/etc/apt/keyrings/docker.asc" ] && [ ! -e "${ROOT}/etc/apt/sources.list.d/docker.list" ] && ! grep -q "^apt-get" "${S}/actions"'
+
+new_box
+printf 'KEY 2596A99EAAB33821893C0A79458CA832957F5869\n' > "${S}/keys/tailscale"
+run_bootstrap
+check "tailscale key with another fingerprint: FAIL and stop, nothing installed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL apt repository tailscale" <<< "${out}" && [ ! -e "${ROOT}/etc/apt/keyrings/tailscale.gpg" ] && ! grep -q "^apt-get" "${S}/actions"'
+
+new_box
+printf 'KEY %s\nKEY 0123456789ABCDEF0123456789ABCDEF01234567\n' "${DOCKER_FPR}" > "${S}/keys/docker"
+run_bootstrap
+check "a second key appended to the pinned one: FAIL and stop" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL apt repository docker" <<< "${out}" && [ ! -e "${ROOT}/etc/apt/keyrings/docker.asc" ]'
+
+# --- the bootstrap window ---------------------------------------------------------
+
+new_box
+rm -f "${S}"/sessions/*
+session 1 203.0.113.9
+run_bootstrap
+check "no tailnet login yet: FAIL, exit non-zero" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: tailnet login proven" <<< "${out}"'
+check "no tailnet login yet: public 22 stays open, so the owner is not locked out" \
+  'grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q "^ufw delete allow 22/tcp" "${S}/actions"'
+check "no tailnet login yet: sshd still listens everywhere" '! grep -q ListenAddress <<< "$(sshd_dropin)"'
+# #3919: the drop-in written while the window is open is hybrid-only too, not
+# only the one written once it closes.
+check "no tailnet login yet: sshd already offers only hybrid post-quantum key exchange" \
+  '[ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms sntrup761x25519-sha512@openssh.com" ]'
+check "no tailnet login yet: nothing is purged" \
+  '[ -s "${ROOT}/var/log/auth.log" ] && [ -s "${S}/journal" ] && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+
+new_box
+rm -f "${S}"/sessions/*
+session 1 203.0.113.9
+session 2 "$(printf '%d.%d.%d.%d' 100 128 0 7)"
+run_bootstrap
+check "a login from just outside the tailnet range proves nothing" \
+  '[ "${code}" -ne 0 ] && grep -qx "allow 22/tcp" "${S}/ufw-rules"'
+
+new_box
+rm -f "${S}"/sessions/*
+session 1 203.0.113.9
+session 2 "${TS6}"
+run_bootstrap
+check "tailnet login with a session from outside still open: public 22 closed" \
+  '[ "$(rules)" = "${WANT_RULES}" ] && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)"'
+check "tailnet login with a session from outside still open: purge refused" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged" <<< "${out}" && [ -s "${ROOT}/var/log/auth.log" ] && [ -s "${S}/journal" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = closed ]'
+rm -f "${S}/sessions/1"
+run_bootstrap
+check "the session from outside ends: the next run purges" \
+  '[ "${code}" -eq 0 ] && [ ! -s "${ROOT}/var/log/auth.log" ] && [ ! -s "${S}/journal" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# --- refusals ------------------------------------------------------------------------
+
+new_box
+: > "${S}/ip4"
+run_bootstrap
+check "not signed in to the tailnet: FAIL before sshd or ufw is touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL tailnet signed in" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions"'
+
+new_box
+printf 'L\n' > "${S}/passwd"
+run_bootstrap
+check "no break-glass password: FAIL, and the window does not close without it" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL break-glass password set" <<< "${out}" && grep -q "^FAIL bootstrap window: public 22 closed -- no break-glass password" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+printf 'P\n' > "${S}/passwd"
+run_bootstrap
+check "the password is set: the next run closes the window" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+new_box
+printf 'allow 443/udp\nallow OpenSSH\nallow 22\n' > "${S}/ufw-rules"
+run_bootstrap
+check "rules a provider image left behind are deleted" '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ]'
+
+# #3902: an OpenSSH that knows ML-KEM too (9.9 and later) offers every hybrid
+# name it knows, ML-KEM first, and still no classical one.
+new_box
+printf '%s\n' curve25519-sha256 ecdh-sha2-nistp256 mlkem768x25519-sha256 sntrup761x25519-sha512 \
+  sntrup761x25519-sha512@openssh.com >> "${S}/ssh-kex"
+run_bootstrap
+check "a newer OpenSSH: sshd offers ML-KEM first, then both NTRU Prime names, and nothing classical" \
+  '[ "${code}" -eq 0 ] && [ "$(grep "^KexAlgorithms " <<< "$(sshd_dropin)")" = "KexAlgorithms mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com" ]'
+
+# An OpenSSH with no hybrid post-quantum key exchange: refused before the
+# drop-in is written, and before ufw is touched.
+new_box
+grep -v x25519-sha512 "${S}/ssh-kex" > "${S}/ssh-kex.new" && mv "${S}/ssh-kex.new" "${S}/ssh-kex"
+run_bootstrap
+check "no hybrid post-quantum key exchange: FAIL, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- this OpenSSH offers no hybrid post-quantum key exchange; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
+# #3919: a box with no ssh client cannot say which key exchanges its OpenSSH
+# knows. Its own FAIL, not "no hybrid key exchange", and nothing changed.
+new_box
+touch "${S}/no-ssh"
+run_bootstrap
+check "no ssh client: FAIL that names it, no drop-in, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -qx "FAIL sshd hardened -- the ssh client is not installed or could not list its key exchanges (ssh -Q kex): install openssh-client; nothing was changed" <<< "${out}" && [ -z "$(sshd_dropin)" ] && ! grep -q "^ufw" "${S}/actions" && pass_or_fail_only && no_values'
+
+new_box
+touch "${S}/sshd-invalid"
+run_bootstrap
+check "sshd -t refuses the drop-in: FAIL, the drop-in is taken back, ufw untouched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL sshd hardened" <<< "${out}" && [ ! -e "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf" ] && ! grep -q "^ufw" "${S}/actions"'
+
+new_box
+printf 'adm\n' > "${S}/groups"
+run_bootstrap
+check "an ops user without sudo: preflight FAIL, nothing changed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+new_box
+printf 'sudo docker\n' > "${S}/groups"
+run_bootstrap
+check "an ops user in the docker group: preflight FAIL, nothing changed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight -- the ops user is in the docker group" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+new_box
+: > "${ROOT}/home/ops/.ssh/authorized_keys"
+run_bootstrap
+check "an ops user with no key: preflight FAIL, nothing changed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL preflight" <<< "${out}" && [ ! -s "${S}/actions" ]'
+
+# --- ufw words a rule its own way (Fable review of #3764) ---------------------
+
+TS_RULE='allow in on tailscale0 to any port 22 proto tcp'
+
+# The reviewer's lock-out: ufw prints the kept tailscale0 rule with a comment.
+# The exact-text match added it again (skipped as existing), deleted it as
+# unknown, closed public 22 and printed PASS with no SSH rule left.
+new_box
+printf 's/^%s$/& comment '"'"'ssh over the tailnet'"'"'/\n' "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the tailscale0 rule with a comment: the rule is kept, never deleted" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw delete allow in on tailscale0" "${S}/actions"'
+check "ufw words the tailscale0 rule with a comment: public 22 closed only with SSH on tailscale0 left" \
+  'grep -q "^ufw delete allow 22/tcp" "${S}/actions" && grep -qxF "${TS_RULE}" "${S}/ufw-rules" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+find "${ROOT}" "${S}" -exec touch -t 200001010000 {} +
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+check "ufw words the tailscale0 rule with a comment: a second run deletes nothing" \
+  '[ "${code}" -eq 0 ] && [ "$(wc -l < "${S}/actions")" -eq "${before_actions}" ] && [ "$(rules)" = "${WANT_RULES}" ]'
+
+# Another release's wording of the same three rules.
+new_box
+printf 's/^allow 80\\/tcp$/allow proto tcp from any to any port 80/\ns/^%s$/allow in on tailscale0 proto tcp from any to any port 22/\n' \
+  "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the rules in another release's syntax: kept, and the window closes" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw delete allow in on tailscale0" "${S}/actions" && ! grep -q "^ufw delete allow 80" "${S}/actions"'
+
+# A wording this script cannot read: it refuses rather than delete anything.
+new_box
+printf 's/^%s$/allow in on tailscale0 log to any port 22 proto tcp/\n' "${TS_RULE}" > "${S}/ufw-wording"
+run_bootstrap
+check "ufw words the tailscale0 rule in a way the script cannot read: FAIL, nothing deleted, 22 stays open" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- a rule this script keeps is not in ufw" <<< "${out}" && ! grep -q "^ufw delete" "${S}/actions" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && grep -qxF "${TS_RULE}" "${S}/ufw-rules" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+
+# The rule is in ufw's list but `ufw status` does not show it loaded.
+for drop in 'on tailscale0' '\(v6\) on tailscale0'; do
+  new_box
+  printf '%s' "${drop}" > "${S}/ufw-status-drop"
+  run_bootstrap
+  check "ufw status does not show SSH on tailscale0 (${drop}): public 22 stays open, sshd stays everywhere" \
+    '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: public 22 closed -- ufw status does not show SSH on tailscale0" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules" && ! grep -q "^ufw delete allow 22/tcp" "${S}/actions" && ! grep -q ListenAddress <<< "$(sshd_dropin)" && [ ! -e "${ROOT}/var/lib/onyourleft/bootstrap-window" ]'
+done
+
+# After the window: the tailscale0 rule stops showing. FAIL, and public 22 is
+# not re-opened by the script.
+new_box
+run_bootstrap
+printf 'on tailscale0' > "${S}/ufw-status-drop"
+run_bootstrap
+check "window closed, then SSH on tailscale0 not loaded: FAIL, public 22 not re-opened" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- the SSH rule on tailscale0 is not active" <<< "${out}" && [ "$(rules)" = "${WANT_RULES}" ]'
+
+new_box
+edit_ipv6() { sed 's/^IPV6=yes/IPV6=no/' "${ROOT}/etc/default/ufw" > "${tmp}/u" && mv "${tmp}/u" "${ROOT}/etc/default/ufw"; }
+edit_ipv6
+run_bootstrap
+check "ufw with IPV6=no: FAIL before any rule, public 22 not touched" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL ufw -- IPv6 is off" <<< "${out}" && ! grep -q "^ufw" "${S}/actions"'
+
+# --- the window, continued -------------------------------------------------------
+
+new_box
+rm -f "${S}"/sessions/*
+session 1 203.0.113.9
+session 2 "${TS4}" deploy
+run_bootstrap
+check "a tailnet session of another user proves nothing" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: tailnet login proven" <<< "${out}" && grep -qx "allow 22/tcp" "${S}/ufw-rules"'
+
+# A lost state file must not re-open public 22.
+new_box
+run_bootstrap
+rm -f "${ROOT}/var/lib/onyourleft/bootstrap-window"
+before_actions="$(wc -l < "${S}/actions")"
+run_bootstrap
+check "the state file is lost: public 22 stays closed and sshd stays on the tailnet" \
+  '[ "${code}" -eq 0 ] && [ "$(rules)" = "${WANT_RULES}" ] && ! grep -q "^ufw allow 22/tcp" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")" && grep -qx "ListenAddress ${TS4}" <<< "$(sshd_dropin)" && ! grep -q "^systemctl restart ssh" <<< "$(tail -n +"$((before_actions + 1))" "${S}/actions")"'
+check "the state file is lost: it is written back, and the logs are purged again" \
+  '[ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# A connection to 22 from outside with no login session (sshd's grace time).
+new_box
+printf 'ESTAB 0 0 192.0.2.10:22 203.0.113.9:40000\n' > "${S}/tcp"
+run_bootstrap
+check "a connection to 22 from outside is still open: public 22 closed, purge refused" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- a connection from outside" <<< "${out}" && [ "$(rules)" = "${WANT_RULES}" ] && [ -s "${ROOT}/var/log/auth.log" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = closed ]'
+printf 'ESTAB 0 0 [::ffff:192.0.2.10]:22 [2001:db8:bad::9]:40000\n' > "${S}/tcp"
+run_bootstrap
+check "a connection to 22 from outside over IPv6: purge refused" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- a connection from outside" <<< "${out}"'
+printf 'ESTAB 0 0 %s:22 %s:50000\nESTAB 0 0 192.0.2.10:443 203.0.113.9:40001\n' "${TS4}" "$(printf '%d.%d.%d.%d' 100 64 0 9)" > "${S}/tcp"
+run_bootstrap
+check "only tailnet connections to 22 (and a web client on 443): the purge runs" \
+  '[ "${code}" -eq 0 ] && [ ! -s "${ROOT}/var/log/auth.log" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# The purge is read back.
+new_box
+touch "${S}/journal-keeps"
+run_bootstrap
+check "the journal still holds an address after the purge: FAIL, state stays closed" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL bootstrap window: logs purged -- an address is still there" <<< "${out}" && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = closed ]'
+rm -f "${S}/journal-keeps"
+run_bootstrap
+check "the journal still holds an address after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && [ ! -s "${S}/journal" ] && [ "$(cat "${ROOT}/var/lib/onyourleft/bootstrap-window")" = purged ]'
+
+# Purged once is not purged for good: an address logged afterwards.
+new_box
+run_bootstrap
+lastlog_record pts/0 203.0.113.9 > "${ROOT}/var/log/lastlog"
+run_bootstrap
+check "an address in lastlog after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/lastlog" ]'
+utmp_record ssh:notty rider7 203.0.113.9 > "${ROOT}/var/log/btmp"
+run_bootstrap
+check "an address in btmp after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/btmp" ]'
+printf 'Dec  4 22:00:00 box sshd[990]: Connection closed by 203.0.113.9 port 40002 [preauth]\n' >> "${ROOT}/var/log/auth.log"
+run_bootstrap
+check "an address in auth.log after the purge: the next run purges again" \
+  '[ "${code}" -eq 0 ] && grep -q "^PASS bootstrap window: logs purged (changed)" <<< "${out}" && [ ! -s "${ROOT}/var/log/auth.log" ]'
+
+# --- convergence of what is on the box, not only of the files -------------------
+
+new_box
+run_bootstrap
+printf '|/usr/share/apport/apport -p%%p\n' > "${S}/sysctl-kernel.core_pattern"
+: > "${S}/actions"
+run_bootstrap
+check "something resets the live core_pattern: the next run applies the file again" \
+  '[ "${code}" -eq 0 ] && grep -q "^sysctl --system" "${S}/actions" && grep -q "^PASS core dumps off (changed)" <<< "${out}"'
+
+new_box
+run_bootstrap
+chmod 0666 "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf"
+run_bootstrap
+check "a file with the right content and a drifted mode: its mode is put back" \
+  '[ "${code}" -eq 0 ] && [ -n "$(find "${ROOT}/etc/ssh/sshd_config.d/10-onyourleft.conf" -perm 644)" ] && grep -q "^PASS sshd hardened (changed)" <<< "${out}"'
+
+new_box
+run_bootstrap
+rm -f "${S}/keys/docker" "${S}/keys/tailscale"
+run_bootstrap
+check "keyrings already installed with the pinned fingerprints: no download needed" \
+  '[ "${code}" -eq 0 ] && ! grep -q "^FAIL" <<< "${out}"'
+printf 'KEY 9DC858229FC7DD38854AE2D88D81803C0EBFCD89\n' > "${ROOT}/etc/apt/keyrings/docker.asc"
+run_bootstrap
+check "an installed keyring with another fingerprint: downloaded again, and FAIL when that fails" \
+  '[ "${code}" -ne 0 ] && grep -q "^FAIL apt repository docker -- could not download" <<< "${out}"'
+
+printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
+[ "${fail}" -eq 0 ]

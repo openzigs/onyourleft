@@ -19,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { startInstance, type StartedInstance } from '../instance.ts';
-import { freeLoopbackPort, testConfig } from '../instance-testing.ts';
+import { heldLoopbackPort, testConfig } from '../instance-testing.ts';
 import { secretBytes } from '../keys/instance-keys-testing.ts';
 import { adminCode, adminPasskeysConfirm } from '../operator/commands.ts';
 import { readServerConfig } from '../server-config.ts';
@@ -57,16 +57,17 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
   const store = await openSqlStore(path);
   await store.registerAthlete(registrationFixture(OWNER));
   await store.close();
-  const port = await freeLoopbackPort();
-  const origin = `http://localhost:${String(port)}`;
+  // The origin names a port held for the whole test, across the restart: the
+  // instance listens on 0 behind it (#3939).
+  const held = await heldLoopbackPort();
+  const origin = `http://localhost:${String(held.port)}`;
   const read = readServerConfig({ database: path, origin, roomWorkers: '1', adminPages: 'on' }, 1);
   if (!read.ok) throw new Error(read.problems.join(' '));
   const server = { ...read.config, blobsPath: paths.blobs, secretKey: secretBytes(7) };
 
-  const start = (): Promise<StartedInstance> =>
-    startInstance({
+  const start = async (): Promise<StartedInstance> => {
+    const started = await startInstance({
       config: testConfig({
-        port,
         moderators: { owner: registrationFixture(OWNER).key.publicKey },
       }),
       server,
@@ -75,6 +76,9 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
       log: () => undefined,
       migrationPollMs: 50,
     });
+    held.forwardTo(started.url);
+    return started;
+  };
   let running = await start();
   await running.opened;
 
@@ -116,6 +120,7 @@ export async function startAdminInstance(): Promise<AdminBrowserInstance> {
     },
     close: async () => {
       await running.stop();
+      await held.close();
       await rm(directory, { recursive: true, force: true });
     },
   };

@@ -24,6 +24,7 @@ import {
   pairingFailureWords,
   POWER_BUT_NO_CONTROL,
   PRESS_AGAIN,
+  servicesNotRead,
   TOO_MANY_DEVICES,
 } from './pairing-words';
 
@@ -44,6 +45,8 @@ describe('pairingFailureWords', () => {
     ['adapter-unavailable', 'linking', linkNotMade('KICKR 1F2A')],
     ['not-connected', 'linking', linkNotMade('KICKR 1F2A')],
     ['capability-unsupported', 'linking', linkNotMade('KICKR 1F2A')],
+    // #3713: never the plugin's "Characteristic not found.".
+    ['services-unresolved', 'linking', servicesNotRead('KICKR 1F2A')],
   ] as const)('%s while %s says its own sentence', (code, step, words) => {
     const said = pairingFailureWords(failure(code), step, 'KICKR 1F2A');
 
@@ -54,6 +57,12 @@ describe('pairingFailureWords', () => {
   it('names the chosen device when its link did not come up, and the one-controller cause', () => {
     expect(linkNotMade('KICKR 1F2A')).toMatch(/^KICKR 1F2A was found/);
     expect(linkNotMade('KICKR 1F2A')).toContain('one app or bike computer at a time');
+  });
+
+  it('tells a rider whose device connected but could not be read what to try — #3713', () => {
+    expect(servicesNotRead('KICKR 1F2A')).toMatch(/^KICKR 1F2A connected/);
+    expect(servicesNotRead('KICKR 1F2A')).toContain('Turn Bluetooth off and on');
+    expect(servicesNotRead('KICKR 1F2A')).not.toMatch(/characteristic/i);
   });
 
   it('keeps the message of a failure that is not a sensor state', () => {
@@ -73,6 +82,7 @@ describe('pairingFailureWords', () => {
       TOO_MANY_DEVICES,
       NOT_PAIRED_TRY_AGAIN,
       linkNotMade('X'),
+      servicesNotRead('X'),
     ];
     expect(new Set(sentences).size).toBe(sentences.length);
   });
@@ -89,6 +99,12 @@ describe('controlRefusalWords', () => {
 
     expect(said).toBe(words);
     expect(said).not.toContain('0x');
+  });
+
+  it('tells a rider whose device connected but could not be read what to try — #3713', () => {
+    expect(servicesNotRead('KICKR 1F2A')).toMatch(/^KICKR 1F2A connected/);
+    expect(servicesNotRead('KICKR 1F2A')).toContain('Turn Bluetooth off and on');
+    expect(servicesNotRead('KICKR 1F2A')).not.toMatch(/characteristic/i);
   });
 
   it('keeps the message of a failure that is not a sensor state', () => {

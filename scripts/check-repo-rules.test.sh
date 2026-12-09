@@ -19,6 +19,10 @@ pass=0
 fail=0
 
 fixture_root=""
+# #3776: images REL005 accepts, and the same digest for the ones it refuses.
+SHA='sha256:0e0ff40c39bc087845bfb27465a0df4ea419520094bc35842ff83dd8cbe6f9b6'
+DHI_DEV="ghcr.io/openzigs/dhi/node:26.14.0-debian13-dev@${SHA}"
+DHI_RUN="ghcr.io/openzigs/dhi/node:26.14.0-debian13@${SHA}"
 new_fixture() {
   fixture_root="$(mktemp -d)"
   mkdir -p "${fixture_root}/docs/adr"
@@ -44,6 +48,20 @@ new_fixture() {
   mkdir -p "${fixture_root}/docs/spikes"
   printf '# Spike 0001\n\nA dated measurement.\n' \
     > "${fixture_root}/docs/spikes/0001-segment-matching.md"
+  # REL004 requires every path it reads for every kind to be there, for the
+  # same reason (#3726, #3737). Empty is enough; the cases under REL004 fill
+  # them.
+  mkdir -p "${fixture_root}/apps/instance/deploy" "${fixture_root}/docs/self-hosting" \
+    "${fixture_root}/.github" "${fixture_root}/docs/agents"
+  printf '# Operating an instance\n' > "${fixture_root}/docs/operating-an-instance.md"
+  # REL005 requires apps/instance/Dockerfile and the image exception list to
+  # be there (#3776), so every fixture starts with a Dockerfile built only from
+  # the project's DHI mirror and a list naming restic. The cases under REL005
+  # change them.
+  printf 'FROM %s AS install\nRUN true\nFROM %s\nCOPY --from=install /srv /srv\n' \
+    "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+  printf '# exceptions\n\ndocker.io/restic/restic #3776 DHI has no restic image\n' \
+    > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
 }
 
 cleanup_fixture() {
@@ -1360,6 +1378,252 @@ write_workflow rules.yml 'on:
 '
 assert_clean "a .yml under .github/ that is not a workflow is not scanned"
 
+# --- WF002: the Docker Hub credential belongs to one job (#3776) -------------
+# The owner's update of 2026-12-05 on #3776: DOCKERHUB_TOKEN and
+# DOCKERHUB_USERNAME are used only in mirror-base-image.yml's `dhi` job, on
+# main, never on a pull request, and no other workflow may name them.
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+dhi_job='  dhi:
+    if: github.event_name != '"'"'pull_request'"'"' && github.ref == '"'"'refs/heads/main'"'"'
+    environment: dhi-mirror
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          T: ${{ secrets.DOCKERHUB_TOKEN }}
+          U: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: true
+'
+mirror_head='on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}${dhi_job}"
+assert_clean "the dhi job of mirror-base-image.yml may read the Docker Hub credential"
+
+new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+write_workflow release.yml 'on:
+  push:
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ secrets.DOCKERHUB_TOKEN }}
+'
+assert_violation "another workflow reading DOCKERHUB_TOKEN is rejected" WF002 \
+  ".github/workflows/release.yml:7"
+
+new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+write_workflow rules.yml 'on:
+  pull_request:
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    env:
+      U: ${{ vars.DOCKERHUB_USERNAME }}
+'
+assert_violation "another workflow reading DOCKERHUB_USERNAME is rejected" WF002 \
+  ".github/workflows/rules.yml:7"
+
+new_fixture
+write_workflow mirror-base-image.yml "$(printf '%s' "${mirror_head}" | sed 's/- run: true/- run: echo ${{ secrets.DOCKERHUB_TOKEN }}/')${dhi_job}"
+assert_violation "another job of mirror-base-image.yml may not read it" WF002 \
+  ".github/workflows/mirror-base-image.yml:9"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | grep -v 'if: github.event_name')"
+assert_violation "a dhi job with no pull_request refusal is rejected" WF002 \
+  "dhi job"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed "s/ && github.ref == 'refs\/heads\/main'//")"
+assert_violation "a dhi job not limited to main is rejected" WF002 \
+  "dhi job"
+
+new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+write_workflow mirror-base-image.yml "${mirror_head}"'  other:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ${{ secrets.DOCKERHUB_TOKEN }}
+'
+assert_violation "a job after dhi: that reads it is rejected" WF002 \
+  "mirror-base-image.yml"
+
+# A same-repository pull request runs its OWN copy of a workflow, `if:` and
+# all, with the repository's secrets, so a workflow that names the credential
+# may have no pull request trigger in any YAML spelling. Each spelling is its
+# own case: one regex alternative lost is silent. The fixtures are written out
+# rather than made with sed, whose newline in a replacement is not portable.
+mirror_jobs='jobs:
+  hub:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [x]
+  workflow_dispatch:
+'"${mirror_jobs}${dhi_job}"
+assert_violation "mirror-base-image.yml with a pull_request trigger is rejected, its if: notwithstanding" WF002 \
+  ".github/workflows/mirror-base-image.yml:4: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  push:
+    branches: [main]
+  pull_request_target: {}
+'"${mirror_jobs}${dhi_job}"
+assert_violation "mirror-base-image.yml with a pull_request_target trigger is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:4: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on: [push, pull_request]
+'"${mirror_jobs}${dhi_job}"
+assert_violation "an inline on: [push, pull_request] list is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:1: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow mirror-base-image.yml 'on:
+  - push
+  - "pull_request"
+'"${mirror_jobs}${dhi_job}"
+assert_violation "a quoted pull_request item of an on: list is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:3: a workflow that names the Docker Hub credential has a pull_request"
+
+new_fixture
+write_workflow other.yml 'on:
+  pull_request:
+jobs:
+  x:
+    if: github.event_name != '"'"'pull_request'"'"'
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+assert_clean "a pull_request trigger on a workflow that never names the credential is not WF002"
+
+# #3803 (owner ruling 2026-12-05): the credential is the dhi-mirror
+# environment's secrets, which only main can deploy to.
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | grep -v 'environment: dhi-mirror')"
+assert_violation "a dhi job outside the dhi-mirror environment is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:10: the dhi job does not run in the dhi-mirror environment"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed 's/environment: dhi-mirror/environment: dhi-mirror-2/')"
+assert_violation "a dhi job in another environment is rejected" WF002 \
+  "the dhi job does not run in the dhi-mirror environment"
+
+new_fixture
+# The literal ${{ ... }} is the workflow's expression, not this shell's.
+# shellcheck disable=SC2016
+write_workflow mirror-base-image.yml "${mirror_head}$(printf '%s' "${dhi_job}" | sed 's/U: \${{ secrets.DOCKERHUB_USERNAME }}/U: ${{ secrets.DOCKERHUB_USERNAME || vars.DOCKERHUB_USERNAME }}/')"
+assert_violation "a vars. fallback for the username is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:17: reads the Docker Hub credential from vars."
+
+new_fixture
+write_workflow mirror-base-image.yml "$(printf '%s' "${mirror_head}" | sed 's/    runs-on: ubuntu-latest/    environment: dhi-mirror\
+    runs-on: ubuntu-latest/')${dhi_job}"
+assert_violation "another job of mirror-base-image.yml in the dhi-mirror environment is rejected" WF002 \
+  ".github/workflows/mirror-base-image.yml:7: names the dhi-mirror environment outside the dhi job"
+
+new_fixture
+write_workflow mirror-base-image.yml "${mirror_head}${dhi_job}"
+write_workflow other.yml 'on:
+  push:
+jobs:
+  x:
+    environment:
+      name: dhi-mirror
+    runs-on: ubuntu-latest
+    steps:
+      - run: true
+'
+assert_violation "a job of another workflow in the dhi-mirror environment is rejected, in the name: form too" WF002 \
+  ".github/workflows/other.yml:6: names the dhi-mirror environment outside the dhi job"
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+cp "${SCRIPT_DIR}/../.github/workflows/mirror-base-image.yml" "${fixture_root}/.github/workflows/"
+assert_clean "the committed mirror-base-image.yml passes WF002"
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+grep -vE '^    environment: dhi-mirror$' "${SCRIPT_DIR}/../.github/workflows/mirror-base-image.yml" \
+  > "${fixture_root}/.github/workflows/mirror-base-image.yml"
+assert_violation "the committed mirror-base-image.yml without its environment line fails" WF002 \
+  "the dhi job does not run in the dhi-mirror environment"
+
+# --- WF003: the DHI pins are verified in the required check (#3778) ---------
+# #3803's review: deleting the `DHI pins` line from rules.yml left every check
+# green, though that line is what makes REL005's and IMG008's trust in
+# ghcr.io/openzigs/dhi/ sound. Read on the committed workflow, so the case
+# moves with it. Each fixture carries a stand-in verify-dhi-pins.sh: WF003
+# holds a repository that has the script.
+dhi_pins_script() {
+  mkdir -p "${fixture_root}/scripts"
+  printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\n' > "${fixture_root}/scripts/verify-dhi-pins.sh"
+}
+new_fixture
+dhi_pins_script
+mkdir -p "${fixture_root}/.github/workflows"
+cp "${SCRIPT_DIR}/../.github/workflows/rules.yml" "${fixture_root}/.github/workflows/rules.yml"
+assert_clean "the committed rules.yml runs the DHI pins check"
+
+new_fixture
+dhi_pins_script
+mkdir -p "${fixture_root}/.github/workflows"
+grep -vF "'DHI pins' 'bash scripts/verify-dhi-pins.sh'" "${SCRIPT_DIR}/../.github/workflows/rules.yml" \
+  > "${fixture_root}/.github/workflows/rules.yml"
+assert_violation "the committed rules.yml without its DHI pins line fails" WF003 \
+  ".github/workflows/rules.yml: the checks job's 'Checks, concurrently' step does not run 'DHI pins' 'bash scripts/verify-dhi-pins.sh'"
+
+new_fixture
+dhi_pins_script
+write_workflow rules.yml "on:
+  push:
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checks, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'check-repo-rules' 'bash scripts/check-repo-rules.sh'
+      - name: Later
+        run: >-
+          bash scripts/run-concurrently.sh
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checks, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+"
+assert_violation "the line in another step or another job does not count" WF003 \
+  "does not run 'DHI pins' 'bash scripts/verify-dhi-pins.sh'"
+
 # --- LIC001/LIC002 reach Kotlin, Java, Gradle and Android XML (#87) ----------
 #
 # `apps/mobile` is the first tree in this repository that is not TypeScript, and
@@ -1695,6 +1959,1862 @@ printf '{"license":"Apache-2.0"}\n' > "${fixture_root}/packages/domain/package.j
 printf -- '-----BEGIN PUBLIC KEY-----\nAAAA\n-----END PUBLIC KEY-----\n' \
   > "${fixture_root}/packages/domain/device.pub"
 assert_clean "a public key and a file named monkey.ts are not key material"
+
+# --- REL003: no hosted-setup secret path is tracked (#3724, #3738) -----------
+#
+# The paths a hosted instance's setup writes secrets to. The rule reads
+# scripts/hosted-secret-paths.txt, and so does this section: every line's two
+# samples are tracked in fixture repositories -- as written, in upper case, and
+# as a `.bak` and a `~` backup -- so a path added to the list is proved without
+# anybody remembering to add a case. Files are added with `git add -f`, because
+# that is the act the rule exists for: .gitignore keeps an ordinary `git add`
+# out, and the rule is what still holds after a force. The rule reads
+# `git ls-files`, so a fixture needs an index, not a commit.
+#
+# One fixture per KIND of sample rather than per sample, and the checker run
+# once over each: each sample is asserted by its own line of output, so a
+# missing one is still a failure of its own, at a fraction of the runs.
+SECRET_LIST="${SCRIPT_DIR}/hosted-secret-paths.txt"
+SECRET_LIB="${SCRIPT_DIR}/hosted-secret-paths.sh"
+SECRET_PATHS="${SCRIPT_DIR}/check-secret-paths.sh"
+REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+# secret_entries: "glob sample second" per line of the shared list.
+secret_entries() {
+  grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SECRET_LIST}"
+}
+# refusing_entries / allowing_entries: the lines without and with a leading `!`.
+refusing_entries() { secret_entries | grep -v '^!'; }
+allowing_entries() { secret_entries | grep '^!'; }
+
+ok() {
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "$1"
+}
+not_ok() {
+  fail=$((fail + 1))
+  printf 'FAIL %s\n%s' "$1" "${2:+     $2
+}"
+}
+
+# track_in_fixture <path>...: write each file and force-add it to the fixture,
+# making the fixture a repository first if it is not one yet.
+track_in_fixture() {
+  local path
+  [ -e "${fixture_root}/.git" ] || git -C "${fixture_root}" init -q
+  for path in "$@"; do
+    mkdir -p "${fixture_root}/$(dirname "${path}")"
+    printf 'placeholder, not a secret\n' > "${fixture_root}/${path}"
+    git -C "${fixture_root}" add -f -- "${path}"
+  done
+}
+
+upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
+
+# rel003_reported <output> <path>: whether a REL003 line opens with the path.
+# A prefix match, not a substring: `.env.example: tracked` is a substring of
+# `apps/x/.env.example: tracked`.
+rel003_reported() {
+  local line
+  while IFS= read -r line; do
+    case "${line}" in "REL003: $2: tracked"*) return 0 ;; esac
+  done <<< "$1"
+  return 1
+}
+
+# expect_refused <label> <path>... / expect_allowed: run the checker once over
+# the current fixture and assert each path's own REL003 line, or its absence.
+# Both read the output of the last `run_fixture`.
+fixture_out=""
+run_fixture() {
+  fixture_out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  cleanup_fixture
+}
+expect_refused() {
+  local label="$1" path
+  shift
+  for path in "$@"; do
+    if rel003_reported "${fixture_out}" "${path}"; then
+      ok "REL003 refuses ${label} ${path}"
+    else
+      not_ok "REL003 refuses ${label} ${path}" "no REL003 line for it in:
+${fixture_out}"
+    fi
+  done
+}
+expect_allowed() {
+  local label="$1" path
+  shift
+  for path in "$@"; do
+    if rel003_reported "${fixture_out}" "${path}"; then
+      not_ok "REL003 allows ${label} ${path}" "${fixture_out}"
+    else
+      ok "REL003 allows ${label} ${path}"
+    fi
+  done
+}
+
+# The list cannot be emptied or thinned without a case going red here: the
+# loops below pass vacuously over an empty list, so pin the paths #3724 and
+# #3738 name.
+listed_globs="$(secret_entries | awk '{print $1}')"
+for required in '.mcp.json' '**/.cursor/mcp.json' '**/.vscode/mcp.json' '.claude.json' \
+  '*.pem' '*.ppk' 'id_rsa*' 'id_dsa*' 'id_ecdsa*' 'id_ed25519*' '*_ed25519' \
+  '*.env' '.env.*' 'apps*/instance*/deploy*/*/secrets*' '.deployed*' \
+  'instance-secret-key' 'setup-code' 'metrics-token' 'smtp-password' 'discord-bot-token' \
+  'application-key' \
+  'restic-password*' '.restic-password*' 'restic_password*' 'rclone.conf' \
+  '.b2_account_info' 'b2_account_info' '*.tfstate*' '*.tfvars' '*.tfvars.json' \
+  '.dev.vars' '.netrc'; do
+  if grep -qxF -- "${required}" <<< "${listed_globs}"; then
+    ok "hosted-secret-paths.txt names ${required}"
+  else
+    not_ok "hosted-secret-paths.txt names ${required}"
+  fi
+done
+
+# The allow-list is EXACTLY these (#3738 criterion 3). `!*.example` let
+# `id_rsa.example` through, and one more `!` line is how that comes back.
+# #3805 added the one directory the deploy prefix `secrets*` must not refuse.
+expected_allowing="$(printf '%s\n' '!apps*/instance*/deploy*/*/secrets-docs/' \
+  '!*.env.example' '!.mcp.json.example' \
+  '!restic-password*.example' '!*.tfstate*.example' '!id_*.pub')"
+if [ "$(allowing_entries | awk '{print $1}')" = "${expected_allowing}" ]; then
+  ok "hosted-secret-paths.txt re-allows exactly secrets-docs/, the templates and id_*.pub"
+else
+  not_ok "hosted-secret-paths.txt re-allows exactly secrets-docs/, the templates and id_*.pub" \
+    "got: $(allowing_entries | awk '{print $1}' | tr '\n' ' ')"
+fi
+
+# No glob twice: #3726 adds to this list too, and whichever change merges
+# second must take its duplicate out rather than keep both.
+duplicates="$(printf '%s\n' "${listed_globs}" | sort | uniq -d)"
+if [ -z "${duplicates}" ]; then
+  ok "hosted-secret-paths.txt names no glob twice"
+else
+  not_ok "hosted-secret-paths.txt names no glob twice" "twice: ${duplicates}"
+fi
+
+# A `*` in the last part of an anchored glob stops at `/` (#3805), which loses
+# nothing only while that last part ends in `*` (a directory it matches is
+# refused first) or follows `**/` (which crosses directories still). A glob
+# such as `apps/instance/deploy/*/x*.key` would lose `vps/xa/b.key`.
+while read -r glob _; do
+  glob="${glob#!}"
+  case "${glob%/}" in '**/'*) continue ;; */*) ;; *) continue ;; esac
+  last="${glob%/}"
+  last="${last##*/}"
+  case "${last}" in *'*'*) ;; *) continue ;; esac
+  case "${glob%/}" in
+    *'*' | *'/**/'"${last}") ok "hosted-secret-paths.txt: ${glob} loses nothing to the last part's stop at /" ;;
+    *) not_ok "hosted-secret-paths.txt: ${glob} loses nothing to the last part's stop at /" \
+      "a * in its last part neither ends it nor follows **/" ;;
+  esac
+done < <(secret_entries)
+
+# Every line has two samples, the second in another directory, and for a glob
+# not anchored at the root, at another depth: a rule matched against the whole
+# path instead of the name (root-only) passes one sample and not both.
+while read -r glob sample second extra; do
+  depth_one="${sample//[!\/]/}"
+  depth_two="${second//[!\/]/}"
+  # Anchored at the root: a `/` with something after it, and no `**/` before.
+  anchored=0
+  case "${glob#!}" in '**/'*) ;; *?/?*) anchored=1 ;; esac
+  if [ -z "${second}" ] || [ -n "${extra}" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} two samples" "got: ${sample} ${second} ${extra}"
+  elif [ "$(dirname "${sample}")" = "$(dirname "${second}")" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} samples in two directories"
+  elif [ "${anchored}" -eq 0 ] && [ "${depth_one}" = "${depth_two}" ]; then
+    not_ok "hosted-secret-paths.txt gives ${glob} samples at two depths"
+  else
+    ok "hosted-secret-paths.txt gives ${glob} two samples, ${sample} and ${second}"
+  fi
+done < <(secret_entries)
+
+# Every sample of a refusing line is refused, and every sample of a `!` line is
+# allowed: as written, at its second depth, and in upper case (#3738 criterion
+# 2: `nocasematch`). A case-insensitive file system opens `.MCP.JSON` as
+# `.mcp.json`. Separate fixtures, because on one the two names are one file.
+refusing_samples=()
+refusing_seconds=()
+allowing_samples=()
+allowing_seconds=()
+while read -r _ sample second; do
+  refusing_samples+=("${sample}")
+  refusing_seconds+=("${second}")
+done < <(refusing_entries)
+while read -r _ sample second; do
+  allowing_samples+=("${sample}")
+  allowing_seconds+=("${second}")
+done < <(allowing_entries)
+
+new_fixture
+track_in_fixture "${refusing_samples[@]}" "${allowing_samples[@]}"
+run_fixture
+expect_refused "a tracked" "${refusing_samples[@]}"
+expect_allowed "a tracked" "${allowing_samples[@]}"
+
+new_fixture
+track_in_fixture "${refusing_seconds[@]}" "${allowing_seconds[@]}"
+run_fixture
+expect_refused "at another depth" "${refusing_seconds[@]}"
+expect_allowed "at another depth" "${allowing_seconds[@]}"
+
+upper_refusing=()
+upper_allowing=()
+for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}"; do
+  upper_refusing+=("$(upper "${sample}")")
+done
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}"; do
+  upper_allowing+=("$(upper "${sample}")")
+done
+new_fixture
+track_in_fixture "${upper_refusing[@]}" "${upper_allowing[@]}"
+run_fixture
+expect_refused "in upper case" "${upper_refusing[@]}"
+expect_allowed "in upper case" "${upper_allowing[@]}"
+
+# A backup of a refused name is refused (#3738 criterion 4).
+backups=()
+for sample in "${refusing_samples[@]}"; do backups+=("${sample}.bak"); done
+for sample in "${refusing_seconds[@]}"; do backups+=("${sample}~"); done
+new_fixture
+track_in_fixture "${backups[@]}"
+run_fixture
+expect_refused "a backup" "${backups[@]}"
+
+# An editor's or merge tool's copy of a refused name is refused as well (the
+# #3758 security review): it holds the file's content, and `git add -A` while
+# the file is open stages vim's swap file with no force needed. Every sample as
+# vim's `.name.swp`, `.name.swo` and `.name.swn`, Emacs's `#name#`, a merge
+# tool's `.orig`, nano's `.save`, `.old`, a rejected hunk's `.rej`, `.tmp`, and
+# a backup of a backup (`.bak~`), which unwraps twice (#3761 added four). #3780
+# added `.backup`, a file manager's ` copy`, logrotate's `.1`, `-old`, the
+# numbered `.~1~` of `cp --backup=numbered`, and vim's undo file `.name.un~`.
+# `sample_copy <sample> <prefix> <suffix>`: the sample's name wrapped, in the
+# sample's own directory.
+sample_copy() {
+  local dir="" name="${1##*/}"
+  case "$1" in */*) dir="${1%/*}/" ;; esac
+  printf '%s%s%s%s' "${dir}" "$2" "${name}" "$3"
+}
+editor_copies=()
+for sample in "${refusing_samples[@]}"; do
+  editor_copies+=("$(sample_copy "${sample}" . .swp)" "$(sample_copy "${sample}" '#' '#')" \
+    "${sample}.orig" "${sample}.old" "${sample}.tmp" "${sample}.backup" "${sample} copy" \
+    "${sample}.1")
+done
+for sample in "${refusing_seconds[@]}"; do
+  editor_copies+=("$(sample_copy "${sample}" . .swo)" "$(sample_copy "${sample}" . .swn)" \
+    "${sample}.save" "${sample}.bak~" "${sample}.rej" "${sample}-old" "${sample}.~1~" \
+    "$(sample_copy "${sample}" . .un~)")
+done
+new_fixture
+track_in_fixture "${editor_copies[@]}"
+run_fixture
+expect_refused "an editor copy" "${editor_copies[@]}"
+
+# The copies that need the unwrapping itself, not a glob that happens to match
+# the copy's own name: vim's swap file for `id_rsa` is `.id_rsa.swp`, which
+# `id_rsa*` does not match until the leading `.` is off; the same in upper
+# case, which `nocasematch` must reach in the unwrapping too.
+# #3780: vim's undo file, which needs the leading `.` off too; a numbered copy,
+# and one whose stem holds a `.N` of its own, which must not be read as `.N`
+# with `pem.~1~` for its number.
+named_copies=(deploy/.id_rsa.swp deploy/.id_ed25519.swo '#.mcp.json#' 'deploy/#id_rsa#'
+  .mcp.json.swp .mcp.json.bak~ deploy/server.pem.orig deploy/rclone.conf.save
+  deploy/.id_rsa.un~ 'deploy/.mcp.json.~2~' 'deploy/id.2.pem.~1~' deploy/rclone.conf.3
+  'deploy/.netrc copy' deploy/rclone.conf-old deploy/rclone.conf.backup)
+new_fixture
+track_in_fixture "${named_copies[@]}"
+run_fixture
+expect_refused "an editor copy" "${named_copies[@]}"
+# Any number of digits, in REL003; `.gitignore` ignores one (`*.[0-9]`), and
+# `*~` every `.~N~`, so these are not among the `.gitignore` cases below.
+numbered_copies=(deploy/rclone.conf.12 'deploy/server.pem.~123~'
+  apps/instance/deploy/vps/secrets.10/instance-secret-key)
+new_fixture
+track_in_fixture "${numbered_copies[@]}"
+run_fixture
+expect_refused "a numbered copy:" "${numbered_copies[@]}"
+new_fixture
+track_in_fixture DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK '#.MCP.JSON#' RCLONE.CONF.ORIG \
+  DEPLOY/RCLONE.CONF.BACKUP 'DEPLOY/.NETRC COPY' DEPLOY/.ID_RSA.UN~ DEPLOY/RCLONE.CONF-OLD
+run_fixture
+expect_refused "an editor copy in upper case" DEPLOY/.ID_RSA.SWP DEPLOY/SERVER.PEM.BAK \
+  '#.MCP.JSON#' RCLONE.CONF.ORIG DEPLOY/RCLONE.CONF.BACKUP 'DEPLOY/.NETRC COPY' \
+  DEPLOY/.ID_RSA.UN~ DEPLOY/RCLONE.CONF-OLD
+# And not a copy of a name the list does not refuse.
+ordinary_copies=(notes.md.orig .notes.md.swp '#notes.md#' notes.md.save docs/.readme.swo
+  notes.md.backup 'notes.md copy' notes.md.1 readme-old 'notes.md.~1~' docs/.readme.un~
+  notes.md.12 'v1.2.pem-notes.~1~')
+new_fixture
+track_in_fixture "${ordinary_copies[@]}"
+run_fixture
+expect_allowed "an editor copy of an ordinary name" "${ordinary_copies[@]}"
+
+# The `.example` exemption is an allow-list now, not a suffix (#3738 criterion
+# 3). A key name with `.example` on it is a key; anything under a deploy's
+# `secrets/` is refused whatever its name, even one the allow-list names; and a
+# directory named like a template exempts nothing under it -- the exemption is
+# read from the file's own name, not from anywhere in its path.
+new_fixture
+track_in_fixture deploy/id_rsa.example \
+  apps/instance/deploy/vps/secrets/key.example \
+  apps/instance/deploy/vps/secrets/instance.env.example \
+  apps/instance/deploy/vps/secrets/id_ed25519.pub \
+  deploy/instance.env.example/server.pem \
+  .mcp.json.example/.netrc
+run_fixture
+expect_refused "a template that is not on the allow-list:" deploy/id_rsa.example
+expect_refused "under secrets/, even an allowed name:" \
+  apps/instance/deploy/vps/secrets/key.example \
+  apps/instance/deploy/vps/secrets/instance.env.example \
+  apps/instance/deploy/vps/secrets/id_ed25519.pub
+expect_refused "below a directory named like a template:" \
+  deploy/instance.env.example/server.pem .mcp.json.example/.netrc
+
+# No `!` line re-allows anything below a directory a refusing directory glob
+# matched, any directory glob and not only `secrets/` (the #3758 security
+# review): git cannot re-include a file below an ignored directory, so
+# `caddy_data/x.env.example` is ignored there and must be refused here.
+below_ignored_dir=(caddy_data/x.env.example ops/caddy_data/id_foo.pub
+  caddy_config/.mcp.json.example apps/instance/deploy/vps/caddy_config/restic-password.example)
+# And no `!` line re-allows a key name (#3738 criterion 3): `!*.env.example`
+# and `!*.tfstate*.example` match `id_rsa.env.example` too.
+key_templates=(id_rsa.env.example deploy/id_dsa.env.example ops/id_ecdsa.tfstate.example
+  id_ed25519.env.example deploy/id_rsa_backup.tfstate.example)
+new_fixture
+track_in_fixture "${below_ignored_dir[@]}" "${key_templates[@]}"
+run_fixture
+expect_refused "below an ignored directory, even an allowed name:" "${below_ignored_dir[@]}"
+expect_refused "a key name with a template's suffix:" "${key_templates[@]}"
+
+# A listed NAME used as a directory (#3761): `.gitignore` ignores a directory a
+# glob with no trailing `/` matches, and everything under it, so the rule
+# refuses it too. Each directory is decided as a directory, shallowest first;
+# below one that is refused, no `!` line re-allows even a template name. And a
+# copied directory (`secrets.bak/`, `caddy_data~/`) is a copy like a file's.
+name_as_dir=(id_rsa_keys/notes.txt .env.local/x.txt deploy/id_ed25519_old/readme.md
+  certs/server.pem/notes.txt ops/.netrc/config backup/rclone.conf/remote.txt
+  id_rsa_keys/instance.env.example apps/web/.cursor/mcp.json/notes.txt
+  apps/instance/deploy/vps/.deployed/log.txt)
+copied_dirs=(apps/instance/deploy/vps/secrets.bak/instance-secret-key
+  apps/instance/deploy/home/secrets~/b2/application-key ops/caddy_data.old/caddy/account.json
+  caddy_config.orig/autosave.json deploy/server.pem.tmp/notes.txt
+  apps/instance/deploy/vps/secrets.backup/instance-secret-key
+  apps/instance/deploy/vps/secrets-old/instance-secret-key
+  'apps/instance/deploy/vps/secrets copy/instance-secret-key'
+  apps/instance/deploy/vps/secrets.1/instance-secret-key)
+new_fixture
+track_in_fixture "${name_as_dir[@]}" "${copied_dirs[@]}"
+run_fixture
+expect_refused "below a directory a name glob matches:" "${name_as_dir[@]}"
+expect_refused "below a copied directory:" "${copied_dirs[@]}"
+# Not a directory that merely contains a listed name, nor one a `!` line
+# re-allows as a directory (`.gitignore` re-includes `id_rsa.pub/` too).
+dir_near_misses=(my_id_rsa/notes.md .envrc.d/notes.md docs/env/readme.md
+  apps/instance/deploy/vps/secrets-docs/readme.md id_rsa.pub/readme.md)
+new_fixture
+track_in_fixture "${dir_near_misses[@]}"
+run_fixture
+expect_allowed "below a directory that is not refused:" "${dir_near_misses[@]}"
+
+# Under a deploy, a secret name is refused BY PREFIX (#3805): any file or
+# directory whose name starts with `secrets` or `.deployed`. Two rounds of copy
+# suffixes kept missing names (an archive, `secrets copy 2/`, `secrets (copy)/`),
+# so the list stopped naming them. The one name meant to be committed,
+# `secrets-docs/`, is re-allowed by a `!` line, as a directory only; a file of
+# that name, and anything under it the list refuses by its own name, is not.
+deploy_prefix=(apps/instance/deploy/vps/secrets.tar.gz apps/instance/deploy/home/secrets.zip
+  apps/instance/deploy/vps/secrets apps/instance/deploy/vps/.deployed-2026-12-05
+  'apps/instance/deploy/vps/secrets copy 2/instance-secret-key'
+  'apps/instance/deploy/vps/secrets (copy)/instance-secret-key'
+  'apps/instance/deploy/home/secrets - Copy/b2/application-key'
+  apps/instance/deploy/vps/secrets_old/instance-secret-key
+  apps/instance/deploy/home/secrets-backup/b2/application-key
+  apps/instance/deploy/vps/secrets-docs/server.pem)
+# Not a name that only holds `secrets` somewhere else in it, nor one outside a
+# deploy's own directory, nor a template under `secrets-docs/`.
+deploy_prefix_near_misses=(apps/instance/deploy/vps/rotate-secrets.sh
+  apps/instance/deploy/vps/my.secrets apps/instance/deploy/secrets.md docs/secrets.md
+  apps/instance/src/secrets.ts apps/instance/deploy/vps/deployed.txt
+  apps/instance/deploy/home/secrets-docs/instance.env.example apps/instance/src/setup/setup-code.ts
+  apps/instance/src/setup/setup-code.test.ts)
+new_fixture
+track_in_fixture "${deploy_prefix[@]}" "${deploy_prefix_near_misses[@]}"
+run_fixture
+expect_refused "a deploy name that starts with a secret name:" "${deploy_prefix[@]}"
+expect_allowed "a deploy name that does not start with a secret name:" \
+  "${deploy_prefix_near_misses[@]}"
+# A FILE named `secrets-docs`: the `!` line is a directory glob, so it does not
+# re-allow it. On its own fixture: the path above is a directory.
+deploy_prefix_file=(apps/instance/deploy/vps/secrets-docs)
+new_fixture
+track_in_fixture "${deploy_prefix_file[@]}"
+run_fixture
+expect_refused "a file named like the re-allowed directory:" "${deploy_prefix_file[@]}"
+
+# A copy of a directory ABOVE a deploy's secrets (#3805 review): `deploy copy/`,
+# `deploy-old/`, `instance.1/`, `apps copy/`. The deploy's lines are prefixes
+# at every level, `apps*/instance*/deploy*/`, so what such a copy holds is
+# refused by REL003 and the hooks and ignored by `.gitignore`, as the directory
+# lines `* copy`, `*-old` and `*.[0-9]` ignored it before they became files-only
+# outside the deploy tree. The matcher's unwrapping did not reach these: it
+# unwraps a copy of a REFUSED name, and `deploy` is not one.
+copied_parents=('apps/instance/deploy copy/vps/secrets/instance-secret-key'
+  apps/instance/deploy-old/home/secrets/b2/application-key
+  apps/instance.1/deploy/vps/.deployed
+  'apps copy/instance/deploy/vps/secrets/x'
+  apps/instance-old/deploy/home/secrets/b2/application-key
+  apps.1/instance/deploy/vps/.deployed
+  'apps/instance/deploy - Copy/vps/known_hosts' apps-old/instance/deploy/vps/ssh/ssh_config
+  apps/instance.2/deploy/vps/deploy_ed25519.pub 'apps/instance/deploy (copy)/home/secrets.tar.gz')
+new_fixture
+track_in_fixture "${copied_parents[@]}"
+run_fixture
+expect_refused "below a copy of a directory above the secret:" "${copied_parents[@]}"
+
+# Every deploy-anchored secret path with each of `apps`, `instance` and the
+# deploy directory in turn given each copy ending a file manager, a person or
+# logrotate gives it: refused, and ignored. One line each, not one per path.
+copy_endings=(' copy' ' copy 2' ' - Copy' ' (copy)' '-old' '_old' '.old' '.1' '.10' '.bak' '~'
+  '.backup' '-backup')
+copy_parent_corpus=()
+for secret in vps/secrets/instance-secret-key home/secrets/b2/application-key vps/.deployed \
+  vps/known_hosts vps/ssh_config vps/deploy_ed25519.pub; do
+  for ending in "${copy_endings[@]}"; do
+    copy_parent_corpus+=("apps${ending}/instance/deploy/${secret}"
+      "apps/instance${ending}/deploy/${secret}" "apps/instance/deploy${ending}/${secret}")
+  done
+done
+new_fixture
+track_in_fixture "${copy_parent_corpus[@]}"
+run_fixture
+corpus_unrefused=""
+for path in "${copy_parent_corpus[@]}"; do
+  rel003_reported "${fixture_out}" "${path}" || corpus_unrefused="${corpus_unrefused}${path}; "
+done
+if [ -z "${corpus_unrefused}" ]; then
+  ok "REL003 refuses all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy"
+else
+  not_ok "REL003 refuses all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy" \
+    "not refused: ${corpus_unrefused}"
+fi
+corpus_unignored=""
+for path in "${copy_parent_corpus[@]}"; do
+  git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${path}" ||
+    corpus_unignored="${corpus_unignored}${path}; "
+done
+if [ -z "${corpus_unignored}" ]; then
+  ok ".gitignore ignores all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy"
+else
+  not_ok ".gitignore ignores all ${#copy_parent_corpus[@]} secret paths under a copy of apps, instance or deploy" \
+    "not ignored: ${corpus_unignored}"
+fi
+
+# A copy of a deploy directory MOVED out of the deploy tree under a copy's
+# name (#3805, second review): `ops/vps.1/`, `deploy-old/` at the root,
+# `apps/instance/vps-old/`. `.gitignore` no longer ignores a copy-named
+# directory outside the deploy tree, so the files a deploy's `secrets/` holds,
+# its `.deployed`, its SSH client files and its key `deploy_ed25519.pub` are
+# refused and ignored by their own names at any depth, and a copy of one of
+# those names is a copy like any other.
+moved_copies=(apps/instance/vps-old/secrets/instance-secret-key
+  deploy-old/vps/secrets/instance-secret-key ops/vps.1/.deployed
+  'backup/home copy/secrets/b2/application-key' 'apps/deploy copy/vps/known_hosts'
+  ops/secrets/instance-secret-key.1 'ops/secrets/setup-code copy' backup/metrics-token.bak
+  ops/vps.1/deploy_ed25519.pub 'backup/deploy_ed25519.pub copy' ops/deploy_ed25519.pub.1
+  apps/instance/deploy/vps/secrets-docs/instance-secret-key)
+new_fixture
+track_in_fixture "${moved_copies[@]}"
+run_fixture
+expect_refused "a deploy secret moved out of the deploy tree:" "${moved_copies[@]}"
+
+# The same shape as one case each: every deploy secret file under a copy of
+# `vps`, `home`, `deploy` or `instance`, made with each copy ending, and put
+# at the root, under `ops/`, `backup/` or `apps/instance/`.
+moved_corpus=()
+for secret in secrets/instance-secret-key secrets/b2/application-key secrets/discord-bot-token \
+  secrets/setup-code secrets/metrics-token secrets/smtp-password .deployed known_hosts ssh/ssh_config \
+  deploy_ed25519.pub; do
+  for place in '' ops/ backup/ apps/instance/; do
+    for ending in ' copy' '-old' '.1' ' - Copy'; do
+      moved_corpus+=("${place}vps${ending}/${secret}" "${place}home${ending}/${secret}"
+        "${place}deploy${ending}/vps/${secret}" "${place}instance${ending}/deploy/vps/${secret}")
+    done
+  done
+done
+new_fixture
+track_in_fixture "${moved_corpus[@]}"
+run_fixture
+corpus_unrefused=""
+for path in "${moved_corpus[@]}"; do
+  rel003_reported "${fixture_out}" "${path}" || corpus_unrefused="${corpus_unrefused}${path}; "
+done
+if [ -z "${corpus_unrefused}" ]; then
+  ok "REL003 refuses all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree"
+else
+  not_ok "REL003 refuses all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree" \
+    "not refused: ${corpus_unrefused}"
+fi
+corpus_unignored=""
+for path in "${moved_corpus[@]}"; do
+  git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${path}" ||
+    corpus_unignored="${corpus_unignored}${path}; "
+done
+if [ -z "${corpus_unignored}" ]; then
+  ok ".gitignore ignores all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree"
+else
+  not_ok ".gitignore ignores all ${#moved_corpus[@]} deploy secrets in a copy moved out of the deploy tree" \
+    "not ignored: ${corpus_unignored}"
+fi
+
+# A path more than 32 directories deep is refused without being matched
+# (#3805): matching one takes time that grows with a power of its depth, and a
+# pull request of such paths would hold the range check and a contributor's
+# pre-push hook for hours. Exactly 32 is matched as usual; 33 is refused,
+# though it holds no secret.
+deep_path() {
+  local n="$1" out="$2"
+  while [ "${n}" -gt 0 ]; do
+    out="${out}/d"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}/readme.md"
+}
+depth_edge="$(deep_path 31 notes)"
+depth_over="$(deep_path 32 docs)"
+depth_attack="$(deep_path 37 apps/instance/deploy/v/secrets-docs)"
+new_fixture
+track_in_fixture "${depth_edge}" "${depth_over}" "${depth_attack}"
+run_fixture
+expect_allowed "a path exactly 32 directories deep:" "${depth_edge}"
+for edge in "${depth_over}" "${depth_attack}"; do
+  if grep -qF -- "REL003: ${edge}: tracked, and it matches the hosted-secret path \`more than 32 directories deep" \
+    <<< "${fixture_out}"; then
+    ok "REL003 refuses a path deeper than 32 directories by the bound: ${edge%%/*}/"
+  else
+    not_ok "REL003 refuses a path deeper than 32 directories by the bound: ${edge%%/*}/" "${fixture_out}"
+  fi
+done
+
+# And a path longer than 4096 characters, git's own PATH_MAX (#3805): the depth
+# bound alone does not bound the time, because a hand-built tree can hold names
+# of any length. Exactly 4096 is matched as usual; 4097 is refused, though it
+# holds no secret. In the index only (`--cacheinfo`): no file system holds a
+# name this long, and REL003 reads `git ls-files`.
+long_path() {
+  local length="$1" out="$2" name=""
+  while [ $((${#out} + 202)) -lt "${length}" ]; do
+    out="${out}/$(printf 'a%.0s' $(seq 200))"
+  done
+  while [ $((${#out} + 1 + ${#name})) -lt "${length}" ]; do
+    name="${name}b"
+  done
+  printf '%s' "${out}/${name}"
+}
+length_edge="$(long_path 4096 notes)"
+length_over="$(long_path 4097 docs)"
+new_fixture
+git -C "${fixture_root}" init -q
+length_blob="$(printf 'placeholder, not a secret\n' | git -C "${fixture_root}" hash-object -w --stdin)"
+for path in "${length_edge}" "${length_over}"; do
+  git -C "${fixture_root}" update-index --add --cacheinfo "100644,${length_blob},${path}"
+done
+run_fixture
+if [ "${#length_edge}" -eq 4096 ] && [ "${#length_over}" -eq 4097 ]; then
+  ok "the length bound's fixtures are 4096 and 4097 characters long"
+else
+  not_ok "the length bound's fixtures are 4096 and 4097 characters long" \
+    "got ${#length_edge} and ${#length_over}"
+fi
+expect_allowed "a path exactly 4096 characters long:" "${length_edge}"
+if grep -qF -- "REL003: ${length_over}: tracked, and it matches the hosted-secret path \`longer than 4096 characters" \
+  <<< "${fixture_out}"; then
+  ok "REL003 refuses a path longer than 4096 characters by the bound"
+else
+  not_ok "REL003 refuses a path longer than 4096 characters by the bound" "$(head -c 2000 <<< "${fixture_out}")"
+fi
+
+# The unwrapping has a bound and checks each form once (#3761). Every form is a
+# piece of the name, but vim's swap file strips a `.` as well as `.swp`, so a
+# name of many dots and many `.swp`s used to unwrap to 2^n forms and run for
+# hours. Three dots and fifteen `.swp`s: 58 distinct forms, under the bound, so
+# the deepest (`...server.pem`) is reached and refused by `*.pem` itself, not
+# by the bound. Thirty of each: hundreds of distinct forms, so the name is
+# refused by the bound, at once, though it is no copy of a secret.
+many_swp() {
+  local n="$1" out=""
+  while [ "${n}" -gt 0 ]; do
+    out="${out}.swp"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}"
+}
+nested_pem="deploy/...server.pem$(many_swp 15)"
+nested_bound="notes/..............................readme$(many_swp 30)"
+new_fixture
+track_in_fixture "${nested_pem}" "${nested_bound}"
+run_fixture
+if grep -qF -- "REL003: ${nested_pem}: tracked, and it matches the hosted-secret path \`*.pem\`" \
+  <<< "${fixture_out}"; then
+  ok "REL003 unwraps a deeply nested swap file once per form, down to *.pem"
+else
+  not_ok "REL003 unwraps a deeply nested swap file once per form, down to *.pem" "${fixture_out}"
+fi
+if grep -qF -- "REL003: ${nested_bound}: tracked, and it matches the hosted-secret path \`more than 64 editor or backup copy forms" \
+  <<< "${fixture_out}"; then
+  ok "REL003 refuses a name with more copy forms than the bound"
+else
+  not_ok "REL003 refuses a name with more copy forms than the bound" "${fixture_out}"
+fi
+
+# The bound's edge (#3780): a name with exactly 64 forms is unwrapped to its
+# last and decided there; one with 65 is refused by the bound. Each `~` taken
+# off is one more form, so a name with n of them has n + 1. A bound read as
+# "more than 64 forms" past the 65th (`-gt`) passes the plain 65-form name.
+many_tilde() {
+  local n="$1" out=""
+  while [ "${n}" -gt 0 ]; do
+    out="${out}~"
+    n=$((n - 1))
+  done
+  printf '%s' "${out}"
+}
+bound_note="matches the hosted-secret path \`more than 64 editor or backup copy forms"
+edge_secret="deploy/server.pem$(many_tilde 63)"
+edge_secret_over="ops/server.pem$(many_tilde 64)"
+edge_plain="notes/readme$(many_tilde 63)"
+edge_plain_over="docs/readme$(many_tilde 64)"
+new_fixture
+track_in_fixture "${edge_secret}" "${edge_secret_over}" "${edge_plain}" "${edge_plain_over}"
+run_fixture
+if grep -qF -- "REL003: ${edge_secret}: tracked, and it matches the hosted-secret path \`*.pem\`" \
+  <<< "${fixture_out}"; then
+  ok "REL003 decides a name with exactly 64 copy forms by its last form, *.pem"
+else
+  not_ok "REL003 decides a name with exactly 64 copy forms by its last form, *.pem" "${fixture_out}"
+fi
+for edge in "${edge_secret_over}" "${edge_plain_over}"; do
+  if grep -qF -- "REL003: ${edge}: tracked, and it ${bound_note}" <<< "${fixture_out}"; then
+    ok "REL003 refuses a name with 65 copy forms by the bound: ${edge%%/*}/"
+  else
+    not_ok "REL003 refuses a name with 65 copy forms by the bound: ${edge%%/*}/" "${fixture_out}"
+  fi
+done
+expect_allowed "a name with exactly 64 copy forms of an ordinary name:" "${edge_plain}"
+
+# A directory glob matches a directory only (#3780), as in `.gitignore`: a FILE
+# named `secrets` in a deploy, or `caddy_data`, is not what `secrets/` and
+# `caddy_data/` refuse. At any depth (`dirtail`) here; the anchored kind
+# (`dir`) is `!apps*/instance*/deploy*/*/secrets-docs/`, which re-allows the
+# directory and not a file of that name (#3805, in `deploy_prefix` above).
+dir_globs_as_files=(ops/caddy_data caddy_config)
+new_fixture
+track_in_fixture "${dir_globs_as_files[@]}"
+run_fixture
+expect_allowed "a file named like a directory glob:" "${dir_globs_as_files[@]}"
+
+# `.mcp.json` at the root and deep, side by side in one repository: the pair the
+# review asked for, so a rule that only reads one of them fails here by name.
+new_fixture
+track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
+assert_violation_all "REL003 refuses .mcp.json at the root" REL003 ".mcp.json: tracked" "matches the hosted-secret path \`.mcp.json\`"
+new_fixture
+track_in_fixture .mcp.json apps/instance/deploy/vps/.mcp.json
+assert_violation "REL003 refuses .mcp.json deep in the same repository" REL003 \
+  "apps/instance/deploy/vps/.mcp.json: tracked"
+
+# The same samples against the repository's real .gitignore, so an ordinary
+# `git add` never gets as far as the rule. `--no-index` so a path that happens
+# to be tracked here would not hide a missing ignore line. Upper case is not
+# asked: git ignores by case only where core.ignorecase is on, which is the
+# file system's call, and REL003 and the hooks refuse it either way.
+check_ignored() {
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "$1"; then
+    ok ".gitignore ignores $1"
+  else
+    not_ok ".gitignore ignores $1"
+  fi
+}
+check_committable() {
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "$1"; then
+    not_ok ".gitignore leaves $1 committable"
+  else
+    ok ".gitignore leaves $1 committable"
+  fi
+}
+for sample in "${refusing_samples[@]}" "${refusing_seconds[@]}" "${backups[@]}" \
+  "${editor_copies[@]}" "${named_copies[@]}" "${below_ignored_dir[@]}" "${key_templates[@]}" \
+  "${name_as_dir[@]}" "${copied_dirs[@]}" "${deploy_prefix[@]}" "${deploy_prefix_file[@]}" \
+  "${copied_parents[@]}" "${moved_copies[@]}"; do
+  check_ignored "${sample}"
+done
+for sample in "${allowing_samples[@]}" "${allowing_seconds[@]}" "${dir_near_misses[@]}" \
+  "${dir_globs_as_files[@]}" "${deploy_prefix_near_misses[@]}"; do
+  check_committable "${sample}"
+done
+# The file-manager and logrotate copy names `*.[0-9]`, `*-old` and `* copy`
+# are ignored as FILES anywhere, and as DIRECTORIES only under the deploy tree
+# (#3805): a `docs/v1.2/` or `release-1.0/` directory must stay committable.
+# Their lines open the file, so every later line still ignores a name that
+# ends like one (`id_rsa.1/`, `restic-password-old/`, `.claude/scratch.1/`).
+for sample in notes.1 docs/notes.md-old 'docs/notes copy' .claude/scratch.1/notes.txt \
+  apps/instance/deploy/vps/conf.2/notes.txt apps/instance/deploy/vps/conf-old/notes.txt \
+  'apps/instance/deploy/home/conf copy/notes.txt' id_rsa.1/notes.txt \
+  backup/restic-password-old/notes.txt 'ops/.env.prod copy/notes.txt' infra/x.tfstate.2/y.txt; do
+  check_ignored "${sample}"
+done
+for sample in docs/v1.2/readme.md release-1.0/notes.md tools/archive-old/readme.md \
+  'docs/screens copy/readme.md' apps/web/public/v2.0/index.html; do
+  check_committable "${sample}"
+done
+# A signing key name stays ignored whatever `!` line the section above it gains
+# (#3738 criterion 8): the signing block is last, and the last match wins.
+for sample in release-key.env.example upload-key.env.example \
+  deploy/release-key.tfstate.example upload-key.mcp.json.example; do
+  check_ignored "${sample}"
+done
+
+# The section of .gitignore holds every glob of the list VERBATIM and in the
+# same order (#3738 criterion 7). It is the lines after its opening comment, up
+# to the first blank line; comment lines are skipped, and a line that is not in
+# the list (`*.bak`, `*~`) may sit among them.
+gitignore_section="$(awk '
+  /^# Every secret a hosted instance.s setup creates stays off GitHub/ { on = 1 }
+  on && /^$/ { exit }
+  on && !/^#/ { print }
+' "${REPO_ROOT}/.gitignore")"
+section_listed="$(while IFS= read -r line; do
+  grep -qxF -- "${line}" <<< "${listed_globs}" && printf '%s\n' "${line}"
+done <<< "${gitignore_section}")"
+if [ -n "${gitignore_section}" ] && [ "${section_listed}" = "${listed_globs}" ]; then
+  ok ".gitignore's #3724 section holds every glob of the list, verbatim, in order"
+else
+  not_ok ".gitignore's #3724 section holds every glob of the list, verbatim, in order" \
+    "list: $(tr '\n' ' ' <<< "${listed_globs}")
+     section: $(tr '\n' ' ' <<< "${section_listed}")"
+fi
+
+# A secret that is only on disk -- ignored, never added -- is not a violation:
+# the owner's real .mcp.json sits in the working tree all the time. The rule
+# reads the index, not the walk.
+new_fixture
+git -C "${fixture_root}" init -q
+printf '{}\n' > "${fixture_root}/.mcp.json"
+assert_clean "REL003 does not flag an untracked .mcp.json on disk"
+
+# Where there is no `.git` there is no index, so nothing a commit could carry:
+# the rule says nothing rather than failing every fixture tree and source
+# tarball. This is the ONE case it is silent (#3738 criterion 1).
+new_fixture
+printf '{}\n' > "${fixture_root}/.mcp.json"
+assert_clean "REL003 has nothing to read in a tree with no .git"
+
+# Fail closed (#3738 criterion 1): `.git` is there and git cannot read it.
+# A corrupt index: rev-parse still works, `ls-files` does not.
+new_fixture
+track_in_fixture .mcp.json
+printf 'not an index\n' > "${fixture_root}/.git/index"
+assert_violation "REL003 reports a corrupt index rather than passing" REL003 \
+  "git could not list the index"
+
+# A bad GIT_DIR, as a hook or a wrapper can leave in the environment.
+new_fixture
+track_in_fixture .mcp.json
+out="$(GIT_DIR="${fixture_root}/no-such-git-dir" bash "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL003: .git: present, but git could not open the repository' <<< "${out}"; then
+  ok "REL003 reports a bad GIT_DIR rather than passing"
+else
+  not_ok "REL003 reports a bad GIT_DIR rather than passing" "exit ${status}: ${out}"
+fi
+cleanup_fixture
+
+# No git on PATH. Every other command the checker runs stays reachable: a
+# directory of links to each PATH entry's programs, less git.
+no_git_bin="$(mktemp -d)"
+IFS=: read -r -a path_dirs <<< "${PATH}"
+for dir in "${path_dirs[@]}"; do
+  [ -d "${dir}" ] || continue
+  for program in "${dir}"/*; do
+    name="${program##*/}"
+    [ -x "${program}" ] && [ ! -e "${no_git_bin}/${name}" ] && ln -s "${program}" "${no_git_bin}/${name}"
+  done
+done
+rm -f "${no_git_bin}/git"
+new_fixture
+track_in_fixture .mcp.json
+bash_path="$(command -v bash)"
+out="$(PATH="${no_git_bin}" "${bash_path}" "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL003: .git: present, but git could not open the repository' <<< "${out}"; then
+  ok "REL003 reports git missing from PATH rather than passing"
+else
+  not_ok "REL003 reports git missing from PATH rather than passing" "exit ${status}: ${out}"
+fi
+cleanup_fixture
+rm -rf "${no_git_bin}"
+
+# The list missing, naming nothing, or naming only `!` lines, and the matcher
+# missing: each is a finding, not a pass. A copy of the checker in a directory
+# of its own, beside whichever of its two files the case keeps.
+copy_checker() {
+  copy_dir="$(mktemp -d)"
+  cp "${CHECKER}" "${copy_dir}/check-repo-rules.sh"
+  [ "$1" = no-lib ] || cp "${SECRET_LIB}" "${copy_dir}/hosted-secret-paths.sh"
+}
+rel003_copy_case() {
+  local name="$1" needle="$2" out status
+  out="$(bash "${copy_dir}/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] && grep -qF -- "REL003: ${needle}" <<< "${out}"; then
+    ok "${name}"
+  else
+    not_ok "${name}" "exit ${status}: ${out}"
+  fi
+  rm -rf "${copy_dir}"
+  cleanup_fixture
+}
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+rel003_copy_case "REL003 reports a missing list" "scripts/hosted-secret-paths.txt: not found"
+
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+printf '# only a comment\n\n' > "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports an empty list" "scripts/hosted-secret-paths.txt: names no path"
+
+new_fixture
+track_in_fixture README.md
+copy_checker lib
+printf '!*.env.example x.env.example y/x.env.example\n' > "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports a list of only ! lines as empty" "scripts/hosted-secret-paths.txt: names no path"
+
+new_fixture
+track_in_fixture README.md
+copy_checker no-lib
+cp "${SECRET_LIST}" "${copy_dir}/hosted-secret-paths.txt"
+rel003_copy_case "REL003 reports a missing matcher" "scripts/hosted-secret-paths.sh: could not be loaded"
+
+# Order decides, as in .gitignore: a refusing line BELOW a `!` line wins again.
+# #3726 refuses `*.pub` under the deploy; placed after `!id_*.pub`, that must
+# hold. The real list is copied with one line appended.
+new_fixture
+track_in_fixture apps/instance/deploy/vps/id_ed25519.pub deploy/id_ed25519.pub
+copy_checker lib
+cp "${SECRET_LIST}" "${copy_dir}/hosted-secret-paths.txt"
+printf 'apps/instance/deploy/*.pub a/b.pub c/d.pub\n' >> "${copy_dir}/hosted-secret-paths.txt"
+out="$(bash "${copy_dir}/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+if rel003_reported "${out}" apps/instance/deploy/vps/id_ed25519.pub \
+  && ! rel003_reported "${out}" deploy/id_ed25519.pub; then
+  ok "REL003 lets a refusing line below a ! line win again, as .gitignore does"
+else
+  not_ok "REL003 lets a refusing line below a ! line win again, as .gitignore does" "${out}"
+fi
+rm -rf "${copy_dir}"
+cleanup_fixture
+
+# A near miss is not a hit: id_rsa.pub is a public key, a name that merely
+# contains .env is not an env file, a name that merely contains `secrets` is
+# not a deploy's secrets (one that STARTS with it is, since #3805), and a `.bak`
+# of a name the list does not refuse is fine.
+new_fixture
+track_in_fixture deploy/id_rsa.pub environment.txt \
+  apps/instance/deploy/vps/readme-secrets.md notes.md.bak .envrc.md my_rsa_notes.md
+assert_clean "REL003 does not flag id_rsa.pub, environment.txt, readme-secrets.md or notes.md.bak"
+
+# --- The hooks and the range check (#3738 criteria 5 and 6) -------------------
+#
+# scripts/check-secret-paths.sh, run by the tracked .githooks/ and by CI. The
+# hooks are exercised for real: a fixture repository with core.hooksPath set to
+# this repository's .githooks, a `git commit` and a `git push` to a bare remote.
+HOOKS_DIR="${REPO_ROOT}/.githooks"
+fixture_git() {
+  git -C "${fixture_root}" -c user.name=fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false "$@"
+}
+expect_status() {
+  local name="$1" want="$2" got="$3" out="$4" needle="${5:-}"
+  if [ "${got}" -eq "${want}" ] && { [ -z "${needle}" ] || grep -qF -- "${needle}" <<< "${out}"; }; then
+    ok "${name}"
+  else
+    not_ok "${name}" "expected exit ${want}${needle:+ and \"${needle}\"}, got ${got}: ${out}"
+  fi
+}
+
+# pre-commit: a staged secret is refused, in any case; a clean commit goes in.
+new_fixture
+git -C "${fixture_root}" init -q
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+out="$(fixture_git commit -q -m clean 2>&1)"
+expect_status "the pre-commit hook lets a clean commit through" 0 $? "${out}"
+printf '{}\n' > "${fixture_root}/.MCP.JSON"
+git -C "${fixture_root}" add -f .MCP.JSON
+out="$(fixture_git commit -q -m secret 2>&1)"
+expect_status "the pre-commit hook refuses a staged .MCP.JSON" 1 $? "${out}" "REL003: .MCP.JSON: staged"
+if [ "$(fixture_git rev-list --count HEAD)" = 1 ]; then
+  ok "the refused commit was not made"
+else
+  not_ok "the refused commit was not made"
+fi
+cleanup_fixture
+
+# pre-push: a secret added in one commit and deleted in the next is refused,
+# though the pushed tip does not hold it; a clean push goes through. The
+# commits are made with the hooks off, as `--no-verify` would.
+new_fixture
+remote_dir="$(mktemp -d)"
+git init -q --bare "${remote_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${remote_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook lets a clean new branch through" 0 $? "${out}"
+mkdir -p "${fixture_root}/deploy"
+printf 'x\n' > "${fixture_root}/deploy/id_ed25519"
+git -C "${fixture_root}" add -f deploy/id_ed25519
+fixture_git -c core.hooksPath=/dev/null commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q deploy/id_ed25519
+fixture_git -c core.hooksPath=/dev/null commit -q -m delete
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook refuses a secret added and deleted inside the push" 1 $? "${out}" \
+  "REL003: deploy/id_ed25519: added in ${added}"
+if [ "$(git -C "${remote_dir}" rev-list --count main)" = 1 ]; then
+  ok "the refused push did not reach the remote"
+else
+  not_ok "the refused push did not reach the remote"
+fi
+# The same on a new branch, which has no remote tip to start from.
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook refuses it on a new branch too" 1 $? "${out}" \
+  "REL003: deploy/id_ed25519: added in ${added}"
+rm -rf "${remote_dir}"
+cleanup_fixture
+
+# The hooks fail closed: with no list beside the script, a commit is refused.
+# git exits 1 for any hook that refuses; the message says why.
+new_fixture
+tooling="$(mktemp -d)"
+mkdir -p "${tooling}/.githooks" "${tooling}/scripts"
+cp "${HOOKS_DIR}/pre-commit" "${HOOKS_DIR}/pre-push" "${tooling}/.githooks/"
+cp "${SECRET_PATHS}" "${SECRET_LIB}" "${SCRIPT_DIR}/deploy-values.sh" "${tooling}/scripts/"
+git -C "${fixture_root}" init -q
+git -C "${fixture_root}" config core.hooksPath "${tooling}/.githooks"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+out="$(fixture_git commit -q -m clean 2>&1)"
+expect_status "the pre-commit hook refuses when the list is missing" 1 $? "${out}" \
+  "hosted-secret-paths.txt was not found"
+# And when REL004's patterns are missing, with the list back.
+cp "${SECRET_LIST}" "${tooling}/scripts/"
+rm -f "${tooling}/scripts/deploy-values.sh"
+out="$(fixture_git commit -q -m clean 2>&1)"
+expect_status "the pre-commit hook refuses when REL004's patterns are missing" 1 $? "${out}" \
+  "deploy-values.sh could not be loaded"
+rm -rf "${tooling}"
+cleanup_fixture
+
+# REL004 in the hooks (#3738 criterion 5, now that #3726 is in): a real value
+# is refused before it leaves the machine, by file, line and kind, and the
+# value itself is never printed. 8.8.8.8 is the suite's own synthetic public
+# address (deploy-values.cases.sh).
+public_address='8.8.8.8'
+new_fixture
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps" "${fixture_root}/notes" "${fixture_root}/scripts"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+out="$(fixture_git commit -q -m value 2>&1)"
+expect_status "the pre-commit hook refuses a public address staged in the deploy" 1 $? "${out}" \
+  "REL004: apps/instance/deploy/vps/up.sh:2: staged"
+if grep -qF -- "${public_address}" <<< "${out}"; then
+  not_ok "the pre-commit hook does not print the value it refused" "${out}"
+else
+  ok "the pre-commit hook does not print the value it refused"
+fi
+# The staged copy is what is read: fixed in the index, the commit goes in
+# though the working tree still holds the value.
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=<public address>\n' > "${fixture_root}/up.sh.fixed"
+git -C "${fixture_root}" update-index --add --cacheinfo \
+  "100644,$(git -C "${fixture_root}" hash-object -w up.sh.fixed),apps/instance/deploy/vps/up.sh"
+rm -f "${fixture_root}/up.sh.fixed"
+out="$(fixture_git commit -q -m placeholder 2>&1)"
+expect_status "the pre-commit hook reads the staged copy, not the working tree" 0 $? "${out}"
+# Outside REL004's paths an address is not its business; under scripts/ only
+# the project's hostname is.
+printf 'see %s\n' "${public_address}" > "${fixture_root}/notes/dns.md"
+printf '# %s\n' "${public_address}" > "${fixture_root}/scripts/dns.sh"
+git -C "${fixture_root}" add notes/dns.md scripts/dns.sh
+out="$(fixture_git commit -q -m notes 2>&1)"
+expect_status "the pre-commit hook leaves an address outside REL004's every-kind paths alone" 0 $? "${out}"
+cleanup_fixture
+
+# The hosted instance's card (#3965): the hooks admit the hostname on the card
+# file's one card line, as REL004 does, and refuse it anywhere else in the file.
+# The synthetic hostname is the cases table's, assembled from pieces there.
+# shellcheck source=scripts/deploy-values.cases.sh
+. "${SCRIPT_DIR}/deploy-values.cases.sh"
+hook_card="oyl-instance:https://${_dv_project_host}#ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS""A"
+new_fixture
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+mkdir -p "${fixture_root}/apps/web"
+printf '# The hosted instance card.\n%s\n' "${hook_card}" > "${fixture_root}/apps/web/hosted-instance.card"
+git -C "${fixture_root}" add apps/web/hosted-instance.card
+out="$(fixture_git commit -q -m card 2>&1)"
+expect_status "the pre-commit hook admits a well-formed card in apps/web/hosted-instance.card" 0 $? "${out}"
+printf '# Served at https://%s.\n%s\n' "${_dv_project_host}" "${hook_card}" \
+  > "${fixture_root}/apps/web/hosted-instance.card"
+git -C "${fixture_root}" add apps/web/hosted-instance.card
+out="$(fixture_git commit -q -m comment 2>&1)"
+expect_status "the pre-commit hook refuses the hostname in a comment of the card file" 1 $? "${out}" \
+  "REL004: apps/web/hosted-instance.card:1: staged"
+if grep -qF -- "${_dv_host_label}" <<< "${out}" || grep -qF -- "hosted-instance.card:2:" <<< "${out}"; then
+  not_ok "the pre-commit hook reports the comment alone, without the value" "${out}"
+else
+  ok "the pre-commit hook reports the comment alone, without the value"
+fi
+# The exception is the one path: the same card at another path is refused.
+git -C "${fixture_root}" reset -q
+mkdir -p "${fixture_root}/apps/mobile"
+printf '%s\n' "${hook_card}" > "${fixture_root}/apps/mobile/hosted-instance.card"
+git -C "${fixture_root}" add apps/mobile/hosted-instance.card
+out="$(fixture_git commit -q -m elsewhere 2>&1)"
+expect_status "the pre-commit hook refuses the same card at another path" 1 $? "${out}" \
+  "REL004: apps/mobile/hosted-instance.card:1: staged"
+cleanup_fixture
+
+# pre-push: a value added in one commit and taken out in the next is refused,
+# by the commit that added it.
+new_fixture
+remote_dir="$(mktemp -d)"
+git init -q --bare "${remote_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${remote_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+mkdir -p "${fixture_root}/docs/self-hosting"
+printf 'Point it at %s.\n' "${public_address}" > "${fixture_root}/docs/self-hosting/dns.md"
+git -C "${fixture_root}" add docs/self-hosting/dns.md
+fixture_git commit -q -m value
+added="$(fixture_git rev-parse --short=12 HEAD)"
+printf 'Point it at <your address>.\n' > "${fixture_root}/docs/self-hosting/dns.md"
+git -C "${fixture_root}" add docs/self-hosting/dns.md
+fixture_git commit -q -m placeholder
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook refuses a value any pushed commit carried" 1 $? "${out}" \
+  "REL004: docs/self-hosting/dns.md:1: in ${added}"
+if grep -qF -- "${public_address}" <<< "${out}"; then
+  not_ok "the pre-push hook does not print the value it refused" "${out}"
+else
+  ok "the pre-push hook does not print the value it refused"
+fi
+rm -rf "${remote_dir}"
+cleanup_fixture
+
+# range (CI): every commit of base..head, merges included; a base that is no
+# use falls back to the last 50 commits; a head that is not a commit is a
+# failure, never a pass.
+new_fixture
+git -C "${fixture_root}" init -q -b main
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m base
+base="$(fixture_git rev-parse HEAD)"
+git -C "${fixture_root}" checkout -q -b side
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q .netrc
+fixture_git commit -q -m delete
+git -C "${fixture_root}" checkout -q main
+printf 'y\n' > "${fixture_root}/other.md"
+git -C "${fixture_root}" add other.md
+fixture_git commit -q -m other
+fixture_git merge -q --no-ff -m merge side
+head="$(fixture_git rev-parse HEAD)"
+# With the runner's GITHUB_EVENT_NAME unset, as on a push or by hand: under a
+# pull request a base that is no use is a failure (cases below).
+run_range() { (cd "${fixture_root}" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range "$@" 2>&1); }
+out="$(run_range "${base}" "${head}")"
+expect_status "the range check refuses a file added in any commit, behind a merge" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "${head}" "${head}")"
+expect_status "the range check passes an empty range" 0 $? "${out}"
+out="$(run_range 0000000000000000000000000000000000000000 "${head}")"
+expect_status "the range check falls back to the last 50 commits for a zero base" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "" "${head}")"
+expect_status "the range check falls back for an empty base too" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+out="$(run_range "${base}" 1234567890abcdef1234567890abcdef12345678)"
+expect_status "the range check fails closed on a head that is not a commit" 2 $? "${out}" \
+  "is not a commit"
+# A merge that brings a secret in by itself: added in the merge commit only.
+git -C "${fixture_root}" checkout -q -b evil "${base}"
+printf 'z\n' > "${fixture_root}/z.md"
+git -C "${fixture_root}" add z.md
+fixture_git commit -q -m z
+git -C "${fixture_root}" checkout -q main
+fixture_git merge -q --no-ff --no-commit evil
+printf 'x\n' > "${fixture_root}/.dev.vars"
+git -C "${fixture_root}" add -f .dev.vars
+fixture_git commit -q -m 'evil merge'
+merged="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${head}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check refuses a file a merge commit adds" 1 $? "${out}" \
+  "REL003: .dev.vars: added in ${merged}"
+out="$(cd "${fixture_root}" && bash "${SECRET_PATHS}" sideways 2>&1)"
+expect_status "the range check fails closed on an unknown mode" 2 $? "${out}" "usage"
+# The commit marker's nonce is 32 HEX characters, not merely 32 (#3805): an `od`
+# that prints something else is a draw that failed. A stand-in `od` first on
+# PATH, printing 32 characters that are not all hex, and one printing 3 bytes.
+od_dir="$(mktemp -d)"
+for od_out in 'zz zz zz zz zz zz zz zz zz zz zz zz zz zz zz zz' 'ab cd ef'; do
+  printf '#!/bin/sh\nprintf %%s\\\\n %q\n' "${od_out}" > "${od_dir}/od"
+  chmod +x "${od_dir}/od"
+  out="$(cd "${fixture_root}" && PATH="${od_dir}:${PATH}" bash "${SECRET_PATHS}" range \
+    "${head}" "${head}" 2>&1)"
+  expect_status "the range check fails closed on a nonce that is not 32 hex: ${od_out:0:8}" 2 $? \
+    "${out}" "could not draw a random commit marker"
+done
+rm -rf "${od_dir}"
+# A secret renamed into place reads as the add it is (`--no-renames`; the #3758
+# security review): added under a harmless name, `git mv`'d to `.mcp.json` in a
+# later commit, and deleted in a third. With rename detection on, which is
+# `git log`'s default, the second commit is a rename and no commit adds it.
+renamed_base="$(fixture_git rev-parse HEAD)"
+printf '{"placeholder": "not a secret, long enough to read as a rename"}\n' \
+  > "${fixture_root}/notes.txt"
+git -C "${fixture_root}" add notes.txt
+fixture_git commit -q -m notes
+git -C "${fixture_root}" mv notes.txt .mcp.json
+fixture_git commit -q -m rename
+renamed="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" rm -q .mcp.json
+fixture_git commit -q -m delete
+out="$(run_range "${renamed_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check refuses a secret renamed into place and deleted" 1 $? "${out}" \
+  "REL003: .mcp.json: added in ${renamed}"
+# A base that is no use is a failure under a pull request or a merge-queue
+# entry, where the base is always known (#3761); only a push falls back.
+# `GITHUB_EVENT_NAME` is the runner's own variable, so the cases above run with
+# it unset (`run_range`) and these set it.
+range_head="$(fixture_git rev-parse HEAD)"
+for event in pull_request merge_group; do
+  out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME="${event}" bash "${SECRET_PATHS}" range \
+    0000000000000000000000000000000000000000 "${range_head}" 2>&1)"
+  expect_status "the range check fails closed on a zero base under ${event}" 2 $? "${out}" \
+    "a ${event} always has one"
+  out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME="${event}" bash "${SECRET_PATHS}" range \
+    1234567890abcdef1234567890abcdef12345678 "${range_head}" 2>&1)"
+  expect_status "the range check fails closed on a base not in the clone under ${event}" 2 $? \
+    "${out}" "a ${event} always has one"
+done
+out="$(cd "${fixture_root}" && GITHUB_EVENT_NAME=push bash "${SECRET_PATHS}" range \
+  0000000000000000000000000000000000000000 "${range_head}" 2>&1)"
+expect_status "the range check still falls back on a push" 1 $? "${out}" \
+  "REL003: .netrc: added in ${added}"
+
+# A path whose first byte is 0x01 is checked, not read as a commit header
+# (#3761): the walks marked a commit with that byte, so this one was skipped.
+ctl_base="$(fixture_git rev-parse HEAD)"
+ctl_path="$(printf '\001')keys/.mcp.json"
+mkdir -p "${fixture_root}/$(printf '\001')keys"
+printf '{}\n' > "${fixture_root}/${ctl_path}"
+git -C "${fixture_root}" add -f -- "${ctl_path}"
+fixture_git commit -q -m ctl
+ctl_added="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${ctl_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check reads a path that starts with 0x01 as a path" 1 $? "${out}" \
+  "keys/.mcp.json: added in ${ctl_added}"
+# And a secret under a directory called "\n" that is not the commit's first
+# name: only the first name after a header loses a newline, so "\n/.mcp.json"
+# is not read as the header "/.mcp.json". The 0x01 name sorts before it.
+nl_base="$(fixture_git rev-parse HEAD)"
+nl_dir="$(printf '\nx')"
+nl_dir="${nl_dir%x}"
+mkdir -p "${fixture_root}/${nl_dir}"
+printf 'x\n' > "${fixture_root}/$(printf '\001')a"
+printf '{}\n' > "${fixture_root}/${nl_dir}/.mcp.json"
+git -C "${fixture_root}" add -f -- "$(printf '\001')a" "${nl_dir}/.mcp.json"
+fixture_git commit -q -m newline
+nl_added="$(fixture_git rev-parse --short=12 HEAD)"
+out="$(run_range "${nl_base}" "$(fixture_git rev-parse HEAD)")"
+expect_status "the range check reads a name under a directory called newline as a path" 1 $? \
+  "${out}" "/.mcp.json: added in ${nl_added}"
+
+# A shallow clone exits 2 (#3761): a walk stops at its boundary, so the range
+# is not read in full, whatever the base.
+shallow_dir="$(mktemp -d)"
+git clone -q --depth 1 "file://${fixture_root}" "${shallow_dir}/clone" 2> /dev/null
+shallow_head="$(git -C "${shallow_dir}/clone" rev-parse HEAD)"
+out="$(cd "${shallow_dir}/clone" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range \
+  "${shallow_head}" "${shallow_head}" 2>&1)"
+expect_status "the range check fails closed in a shallow clone" 2 $? "${out}" "is shallow"
+out="$(cd "${shallow_dir}/clone" && env -u GITHUB_EVENT_NAME bash "${SECRET_PATHS}" range \
+  0000000000000000000000000000000000000000 "${shallow_head}" 2>&1)"
+expect_status "the range check does not fall back in a shallow clone" 2 $? "${out}" "is shallow"
+rm -rf "${shallow_dir}"
+cleanup_fixture
+
+# pre-push reads a path whose first byte is 0x01 as a path, and it no longer
+# turns the commit's other files into unreadable ones (#3761): the 0x01 name
+# was taken for a header, every file after it in that commit was read as
+# `<name>:<file>`, which git could not find, and REL004 passed over a value.
+# The same for a name under a directory called "\n": git puts a newline before
+# a commit's first name only, and taking one off every name made "\n/notes"
+# read as the header "/notes". The 0x01 name sorts first, so "\n/notes" is not.
+new_fixture
+remote_dir="$(mktemp -d)"
+git init -q --bare "${remote_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${remote_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+newline_dir="$(printf '\nx')"
+newline_dir="${newline_dir%x}"
+printf 'x\n' > "${fixture_root}/$(printf '\001')notes"
+mkdir -p "${fixture_root}/${newline_dir}" "${fixture_root}/apps/instance/deploy/vps"
+printf 'x\n' > "${fixture_root}/${newline_dir}/notes"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add -- "$(printf '\001')notes" "${newline_dir}/notes" \
+  apps/instance/deploy/vps/up.sh
+fixture_git commit -q -m value
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+expect_status "the pre-push hook reads a commit with a 0x01 name in it" 1 $? "${out}" \
+  "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+rm -rf "${remote_dir}"
+cleanup_fixture
+
+# A new branch is checked against the tracking refs of the remote it is pushed
+# to, not every remote's (#3761): a commit another remote already has is still
+# published by this push. The secret goes to `mirror` first, with the hooks
+# off; pushing the same commit to `origin` as a new branch is refused.
+new_fixture
+origin_dir="$(mktemp -d)"
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m add
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" -c core.hooksPath=/dev/null push -q mirror main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook reads a new branch against the remote it is pushed to" 1 $? \
+  "${out}" "REL003: .netrc: added in ${added}"
+if git -C "${origin_dir}" rev-parse -q --verify refs/heads/feature > /dev/null; then
+  not_ok "the refused new branch did not reach the remote"
+else
+  ok "the refused new branch did not reach the remote"
+fi
+# Run by hand with no remote, it says how git runs it rather than guessing.
+out="$(cd "${fixture_root}" && printf '' | bash "${SECRET_PATHS}" pre-push 2>&1)"
+expect_status "pre-push with no remote fails closed" 2 $? "${out}" "usage"
+rm -rf "${origin_dir}" "${mirror_dir}"
+cleanup_fixture
+
+# The same for REL004's content walk (#3780), with a commit only the content
+# check catches: a deployment value in a deploy script, no secret path. The
+# case above holds the path walk to the remote pushed to; this one holds the
+# content walk, which reads every remote's tracking refs if it is let.
+new_fixture
+origin_dir="$(mktemp -d)"
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+fixture_git commit -q -m value
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" push -q mirror main
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main:feature 2>&1)"
+expect_status "the pre-push hook reads a new branch's content against the remote it is pushed to" 1 $? \
+  "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+if git -C "${origin_dir}" rev-parse -q --verify refs/heads/feature > /dev/null; then
+  not_ok "the new branch refused for its content did not reach the remote"
+else
+  ok "the new branch refused for its content did not reach the remote"
+fi
+rm -rf "${origin_dir}" "${mirror_dir}"
+cleanup_fixture
+
+# Pushed to a URL or path, git hands the hook that instead of a remote's name,
+# and a glob character in it is read as itself (#3780): a push to the path `m*`
+# used to read `--remotes=m*`, which matched `mirror`'s tracking refs and left
+# out every commit already pushed there. The secret path and the value go to
+# `mirror` first, with the hooks off; the push to `m*` is refused for both.
+new_fixture
+mirror_dir="$(mktemp -d)"
+git init -q --bare "${mirror_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add mirror "${mirror_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+printf 'x\n' > "${fixture_root}/.netrc"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+git -C "${fixture_root}" add -f .netrc
+fixture_git commit -q -m both
+added="$(fixture_git rev-parse --short=12 HEAD)"
+git -C "${fixture_root}" push -q mirror main
+git init -q --bare "${fixture_root}/m*"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q 'm*' main 2>&1)"
+status=$?
+expect_status "the pre-push hook reads a push to a path with a glob character as that path" 1 \
+  "${status}" "${out}" "REL003: .netrc: added in ${added}"
+expect_status "the pre-push hook reads the content of a push to a path with a glob character" 1 \
+  "${status}" \
+  "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${added}"
+if git -C "${fixture_root}/m*" rev-parse -q --verify refs/heads/main > /dev/null; then
+  not_ok "the push refused to a path with a glob character did not reach it"
+else
+  ok "the push refused to a path with a glob character did not reach it"
+fi
+rm -rf "${mirror_dir}"
+cleanup_fixture
+
+# A name in a tree with a `/` in it is refused, and it cannot pose as a commit
+# header (#3780). git never writes one (`git fsck`: fullPathname), so the tree
+# is built by hand: the deploy script with a deployment value, and beside it a
+# root entry named `/<the parent's sha>`. With the fixed header `/`, that name
+# was read as the parent's header, and the deploy script after it was looked
+# for in the parent, not found and passed over unread: in the range check, the
+# name itself was never checked either. Now the header holds a nonce drawn per
+# run, and the name is a finding of its own.
+new_fixture
+origin_dir="$(mktemp -d)"
+git init -q --bare "${origin_dir}"
+git -C "${fixture_root}" init -q -b main
+git -C "${fixture_root}" remote add origin "${origin_dir}"
+printf 'x\n' > "${fixture_root}/README.md"
+git -C "${fixture_root}" add README.md
+fixture_git commit -q -m clean
+git -C "${fixture_root}" push -q origin main
+forged_parent="$(fixture_git rev-parse HEAD)"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'echo ok\nOYL_PUBLIC_ADDRESS=%s\n' "${public_address}" \
+  > "${fixture_root}/apps/instance/deploy/vps/up.sh"
+git -C "${fixture_root}" add apps/instance/deploy/vps/up.sh
+forged_root="$(git -C "${fixture_root}" write-tree)"
+forged_blob="$(printf 'x\n' | git -C "${fixture_root}" hash-object -w --stdin)"
+# A tree entry is `<mode> <name>` NUL `<the blob's id as raw bytes>`. `/` sorts
+# before `README.md` and `apps`, so the entry goes first and the tree stays
+# sorted. `--literally`, because hash-object refuses such a tree otherwise.
+forged_tree="$({
+  printf '100644 /%s\0' "${forged_parent}"
+  printf '%b' "$(printf '%s' "${forged_blob}" | sed 's/../\\x&/g')"
+  git -C "${fixture_root}" cat-file tree "${forged_root}"
+} | git -C "${fixture_root}" hash-object -t tree -w --literally --stdin)"
+forged="$(fixture_git commit-tree "${forged_tree}" -p "${forged_parent}" -m forged)"
+git -C "${fixture_root}" update-ref refs/heads/main "${forged}"
+forged_note="and a name in it holds a \`/\`"
+out="$(run_range "${forged_parent}" "${forged}")"
+expect_status "the range check refuses a name that starts with /, shaped as a commit header" 1 $? \
+  "${out}" "REL003: /${forged_parent}: added in ${forged:0:12}, ${forged_note}"
+git -C "${fixture_root}" config core.hooksPath "${HOOKS_DIR}"
+out="$(git -C "${fixture_root}" push -q origin main 2>&1)"
+status=$?
+expect_status "the pre-push hook reads the files after a name shaped as a commit header" 1 \
+  "${status}" "${out}" "REL004: apps/instance/deploy/vps/up.sh:2: in ${forged:0:12}"
+expect_status "the pre-push hook refuses a name that starts with /" 1 "${status}" \
+  "${out}" "REL003: /${forged_parent}: added in ${forged:0:12}, ${forged_note}"
+rm -rf "${origin_dir}"
+cleanup_fixture
+
+# check-repo-rules.sh says when its own clone has not turned the hooks on
+# (#3761), outside CI, and stays silent once it has. A copy of the checker in
+# a fixture repository's own scripts/, run with no root, so the fixture is its
+# own checkout. The notice is a note and not a finding; the copy's other
+# findings (it has none of the repository's files) are not this case's.
+new_fixture
+git -C "${fixture_root}" init -q
+mkdir -p "${fixture_root}/scripts" "${fixture_root}/.githooks"
+cp "${CHECKER}" "${SECRET_LIB}" "${SECRET_LIST}" "${fixture_root}/scripts/"
+cp "${HOOKS_DIR}/pre-commit" "${HOOKS_DIR}/pre-push" "${fixture_root}/.githooks/"
+hooks_note='check-repo-rules: note: core.hooksPath is unset, not .githooks'
+out="$(env -u CI bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- "${hooks_note}" <<< "${out}"; then
+  ok "check-repo-rules.sh notes a clone whose hooks are off"
+else
+  not_ok "check-repo-rules.sh notes a clone whose hooks are off" "${out}"
+fi
+out="$(CI=true bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- 'core.hooksPath' <<< "${out}"; then
+  not_ok "check-repo-rules.sh says nothing of the hooks in CI" "${out}"
+else
+  ok "check-repo-rules.sh says nothing of the hooks in CI"
+fi
+git -C "${fixture_root}" config core.hooksPath .githooks
+out="$(env -u CI bash "${fixture_root}/scripts/check-repo-rules.sh" 2>&1)"
+if grep -qF -- 'core.hooksPath' <<< "${out}"; then
+  not_ok "check-repo-rules.sh says nothing once the hooks are on" "${out}"
+else
+  ok "check-repo-rules.sh says nothing once the hooks are on"
+fi
+cleanup_fixture
+
+# --- REL003: the paths #3726 added ------------------------------------------
+#
+# The loop above already proves every entry red and ignored, from the list. This
+# pins that the list still NAMES them, as the block above pins #3724's.
+# Since #3738 the list is `.gitignore`'s lines, so the deploy's SSH files are
+# `/**/` globs and Caddy's state one directory glob each.
+for required in '.claude.json' '*.check.log' 'drill-*.txt' 'setup-log.txt' 'setup-log-*.txt' \
+  'setup-log-*.md' '*.setup-log' '*.token' \
+  'grafana-*.json' 'known_hosts' 'ssh_config' \
+  'apps*/instance*/deploy*/**/*.pub' 'deploy_ed25519.pub' 'caddy_data/' 'caddy_config/' \
+  'tailscaled.state' '*.hujson' 'tailscale-acl*.json'; do
+  if grep -qxF -- "${required}" <<< "$(secret_entries | awk '{print $1}')"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "hosted-secret-paths.txt names ${required}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' "hosted-secret-paths.txt names ${required}"
+  fi
+done
+
+# "At any depth" for the two MCP configs: the list's samples put `.mcp.json`
+# at the root and `.claude.json` below it, so these are the other way round.
+for sample in 'apps/instance/deploy/vps/.mcp.json' '.claude.json'; do
+  new_fixture
+  track_in_fixture "${sample}"
+  assert_violation "REL003 refuses ${sample}" REL003 "${sample}: tracked"
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore ignores ${sample}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore ignores ${sample}"
+  fi
+done
+
+# Near misses for #3726's globs: a public key outside the deploy, a directory
+# whose name merely ends in caddy_data, a Grafana file not named as an export,
+# a name that contains "token" without being `*.token`, and source and docs
+# whose names merely start like the setup log's.
+new_fixture
+track_in_fixture "docs/release-signing.pub"
+track_in_fixture "notcaddy_data/readme.md"
+track_in_fixture "dashboards/grafana.json"
+track_in_fixture "docs/tokens.md"
+track_in_fixture "apps/web/src/setup-logger.ts"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nexport {};\n' \
+  > "${fixture_root}/apps/web/src/setup-logger.ts"
+track_in_fixture "docs/setup-logging.md"
+assert_clean "REL003 does not flag a .pub outside the deploy, notcaddy_data/, grafana.json, tokens.md, setup-logger.ts or setup-logging.md"
+
+# The same names are not dropped by the real .gitignore either: a source file
+# an ignore line silently swallows is never added, and `git add` only hints.
+for sample in 'apps/web/src/setup-logger.ts' 'docs/setup-logging.md' 'notcaddy_data/readme.md' \
+  'docs/tokens.md' 'dashboards/grafana.json'; do
+  if git -C "${REPO_ROOT}" check-ignore -q --no-index -- "${sample}"; then
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' ".gitignore leaves ${sample} committable"
+  else
+    pass=$((pass + 1))
+    printf 'ok   %s\n' ".gitignore leaves ${sample} committable"
+  fi
+done
+
+# --- REL004: no real deployment value in a host-neutral template (#3726) -----
+#
+# The cases are scripts/deploy-values.cases.sh, the table check-pr-text.test.sh
+# reads as well. Each red case is written into one of the two template trees,
+# alternately, and must be reported as its kind on its line -- WITHOUT the
+# value, which would otherwise be printed into a public CI log. The value
+# asserted absent is the case's TOKEN, the secret part itself (the topic, the
+# UUID, the label, the key), so a message that printed only the matched token
+# goes red as well as one that quoted the whole line.
+# shellcheck source=scripts/deploy-values.sh
+. "${SCRIPT_DIR}/deploy-values.sh"
+# shellcheck source=scripts/deploy-values.cases.sh
+. "${SCRIPT_DIR}/deploy-values.cases.sh"
+
+template_path() {
+  if [ $(($1 % 2)) -eq 0 ]; then
+    printf 'apps/instance/deploy/vps/notes.txt'
+  else
+    printf 'docs/self-hosting/vps.md'
+  fi
+}
+
+case_index=0
+for entry in "${DEPLOY_VALUE_RED[@]}"; do
+  kind="${entry%%|*}"
+  rest="${entry#*|}"
+  token="${rest%%|*}"
+  text="${rest#*|}"
+  target="$(template_path "${case_index}")"
+  case_index=$((case_index + 1))
+  name="REL004 refuses ${kind} in ${target%%/*}/: ${text:0:40}"
+  new_fixture
+  mkdir -p "${fixture_root}/$(dirname "${target}")"
+  printf '# A template.\n\n%s\n' "${text}" > "${fixture_root}/${target}"
+  out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] \
+    && grep -qF -- "REL004: ${target}:3: $(deploy_value_describe "${kind}");" <<< "${out}" \
+    && ! grep -qF -- "${token}" <<< "${out}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "${name}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     expected a REL004 line for %s:3 that does not print the token; got exit %s\n%s\n' \
+      "${name}" "${target}" "${status}" "${out}"
+  fi
+  cleanup_fixture
+done
+
+case_index=0
+for entry in "${DEPLOY_VALUE_NEAR_MISS[@]}"; do
+  kind="${entry%%|*}"
+  text="${entry#*|}"
+  target="$(template_path "${case_index}")"
+  case_index=$((case_index + 1))
+  new_fixture
+  mkdir -p "${fixture_root}/$(dirname "${target}")"
+  printf '%s\n' "${text}" > "${fixture_root}/${target}"
+  assert_clean "REL004 passes a ${kind} near miss in ${target%%/*}/: ${text:0:40}"
+done
+
+# Outside the templates only the hostname is read: in source and in tests.
+new_fixture
+write_good_package domain
+printf '// SPDX-License-Identifier: Apache-2.0\nexport const origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/packages/domain/src/origin.ts"
+assert_violation "REL004 refuses the project's hostname in source" REL004 \
+  "packages/domain/src/origin.ts:2: the project's real hostname; source and tests"
+
+new_fixture
+write_good_app web
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nconst url = "https://%s/health";\n' \
+  "${_dv_project_host}" > "${fixture_root}/apps/web/src/origin.test.ts"
+assert_violation "REL004 refuses the project's hostname in a test" REL004 \
+  "apps/web/src/origin.test.ts:2: the project's real hostname"
+
+# An ADR may name it, the tile host is every install's, and a public address
+# in source is not this rule's business: only the templates are read for it.
+new_fixture
+write_good_package domain
+{
+  printf '# 0001. The hosted instance\n\nIt answers at https://%s.\n\n' "${_dv_project_host}"
+  adr_sections
+} > "${fixture_root}/docs/adr/0001-the-hosted-instance.md"
+printf '// SPDX-License-Identifier: Apache-2.0\nexport const tiles = "https://tiles.openzigs.com";\nexport const resolver = "8.8.8.8";\n' \
+  > "${fixture_root}/packages/domain/src/tiles.ts"
+assert_clean "REL004 allows the hostname in an ADR, the tile host in source, and an address outside the templates"
+
+# A template tree that is not there is reported, not passed over.
+new_fixture
+rm -rf "${fixture_root}/docs/self-hosting"
+assert_violation "REL004 reports a missing template tree" REL004 \
+  "docs/self-hosting/: not found"
+
+# --- REL004 fails closed, and reads every path an operator pastes into (#3737) --
+#
+# assert_rel004 <name> <needle> <token>: a REL004 line containing the needle,
+# and the token -- the value itself -- nowhere in the output.
+assert_rel004() {
+  local name="$1" needle="$2" token="$3" out status
+  out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  status=$?
+  if [ "${status}" -ne 0 ] \
+    && grep -qF -- "${needle}" <<< "$(grep '^REL004: ' <<< "${out}")" \
+    && ! grep -qF -- "${token}" <<< "${out}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "${name}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     expected a REL004 line containing "%s" that does not print the value; got exit %s\n%s\n' \
+      "${name}" "${needle}" "${status}" "${out}"
+  fi
+  cleanup_fixture
+}
+
+# One NUL byte, or UTF-16 (what a PowerShell `>` writes), used to make grep call
+# the file binary and REL004 skip it whole. Now the file is a finding of its
+# own, and a value grep can still read in it is reported as well.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\000 and %s\n' "${_dv_project_host}" \
+  > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+assert_rel004 "REL004 reports a template holding a NUL byte as not plain text" \
+  "apps/instance/deploy/vps/notes.txt: not plain text" '203.0.114.7'
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\000 and %s\n' "${_dv_project_host}" \
+  > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+assert_rel004 "REL004 still reads the value in a template holding a NUL byte" \
+  "apps/instance/deploy/vps/notes.txt:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+new_fixture
+printf '# Notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' | iconv -f UTF-8 -t UTF-16 \
+  > "${fixture_root}/docs/self-hosting/vps.md"
+assert_rel004 "REL004 reports a UTF-16 template as not plain text" \
+  "docs/self-hosting/vps.md: not plain text" '203.0.114.7'
+
+# A Latin-1 byte is not valid UTF-8, which GNU grep in a UTF-8 locale (CI's)
+# would call binary without `-a`. The value beside it is still found.
+new_fixture
+printf '# Caf\351 notes\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/docs/self-hosting/vps.md"
+assert_rel004 "REL004 reads a template holding an invalid UTF-8 byte" \
+  "docs/self-hosting/vps.md:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# The deploy tree's walk does not prune GENERATED: a `build/` directory there
+# is an image's build context, not build output.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/build"
+printf 'OYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/apps/instance/deploy/vps/build/notes.txt"
+assert_rel004 "REL004 reads a build/ directory inside the deploy tree" \
+  "apps/instance/deploy/vps/build/notes.txt:1: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# An empty template is clean: it holds no NUL byte. (A binary in source is not a
+# finding either -- only the every-kind paths must be text. The ASSET case "a
+# named binary asset with a matching digest and a permitted licence passes"
+# runs REL004 over one and asserts the whole checker clean.)
+new_fixture
+: > "${fixture_root}/docs/self-hosting/empty.md"
+assert_clean "REL004 does not report an empty template"
+
+# The hostname pass reads a file grep would call binary (`-a`, not `-I`).
+new_fixture
+write_good_package domain
+printf '// SPDX-License-Identifier: Apache-2.0\n// \000\nexport const origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/packages/domain/src/origin.ts"
+assert_rel004 "REL004 finds the project's hostname in a source file holding a NUL byte" \
+  "packages/domain/src/origin.ts:3: the project's real hostname" "${_dv_host_label}"
+
+# Every kind is read in the workflows, the agent docs, the operator's guide and
+# the files directly inside apps/instance/.
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'env:\n  TARGET: 203.0.114.7\n' > "${fixture_root}/.github/workflows/deploy.yml"
+assert_rel004 "REL004 reads every kind in .github/" \
+  ".github/workflows/deploy.yml:2: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+new_fixture
+printf '# Hosted\n\nAlerts: https://ntfy.sh/oyl-alerts-x7q2\n' > "${fixture_root}/docs/agents/hosted.md"
+assert_rel004 "REL004 reads every kind in docs/agents/" \
+  "docs/agents/hosted.md:3: $(deploy_value_describe ntfy);" 'oyl-alerts-x7q2'
+
+new_fixture
+printf '# Operating an instance\n\nhttps://%s.tail0a1b2c.ts.net\n' "${_dv_host_label}" \
+  > "${fixture_root}/docs/operating-an-instance.md"
+assert_rel004 "REL004 reads every kind in docs/operating-an-instance.md" \
+  "docs/operating-an-instance.md:3: $(deploy_value_describe tailnet);" 'tail0a1b2c'
+
+new_fixture
+printf '# Instance\n\nOYL_PUBLIC_ADDRESS=203.0.114.7\n' > "${fixture_root}/apps/instance/README.md"
+assert_rel004 "REL004 reads every kind in apps/instance/'s top-level files" \
+  "apps/instance/README.md:3: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# Below apps/instance/'s top level, source is read for the hostname only.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/docs"
+printf '# Notes\n\nA resolver: 203.0.114.7\n' > "${fixture_root}/apps/instance/docs/notes.md"
+assert_clean "REL004 reads apps/instance/ below its top level for the hostname only"
+
+# The hostname in scripts/ and .github/, and in upper case (the prefilter is
+# case-insensitive as well as the pattern).
+new_fixture
+mkdir -p "${fixture_root}/scripts"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\ncurl https://%s/health\n' \
+  "${_dv_project_host}" > "${fixture_root}/scripts/probe.sh"
+assert_rel004 "REL004 refuses the project's hostname in scripts/" \
+  "scripts/probe.sh:3: the project's real hostname" "${_dv_host_label}"
+
+new_fixture
+mkdir -p "${fixture_root}/scripts"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\ncurl HTTPS://%s/health\n' \
+  "${_dv_project_host_upper}" > "${fixture_root}/scripts/probe.sh"
+assert_rel004 "REL004 refuses the project's hostname in upper case in scripts/" \
+  "scripts/probe.sh:3: the project's real hostname" 'NOT-A-HOST'
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'env:\n  ORIGIN: https://%s\n' "${_dv_project_host}" > "${fixture_root}/.github/workflows/probe.yml"
+assert_rel004 "REL004 refuses the project's hostname in .github/" \
+  ".github/workflows/probe.yml:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# Every path read for every kind is asserted present.
+new_fixture
+rm -rf "${fixture_root}/.github"
+assert_violation "REL004 reports a missing .github/" REL004 ".github/: not found"
+
+new_fixture
+rm -f "${fixture_root}/docs/operating-an-instance.md"
+assert_violation "REL004 reports a missing operator's guide" REL004 \
+  "docs/operating-an-instance.md: not found"
+
+# --- REL004 admits the hosted instance's card, and only it (#3965) -----------
+#
+# The owner's ruling of 2026-12-08: apps/web/hosted-instance.card, the card the
+# app compiles in (#3510), may name the project's hostname on its one card line,
+# when that line is a well-formed card. The hostname anywhere else in the file,
+# and in any other file, still fails; and the file is read for every kind. The
+# fingerprint is synthetic: 51 base32 characters and an A, padding bits zero.
+card_fp='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567ABCDEFGHIJKLMNOPQRS''A'
+card_line="oyl-instance:https://${_dv_project_host}#${card_fp}"
+card_path='apps/web/hosted-instance.card'
+# write_card <line...>: a fixture whose card file is a three-line comment header
+# and then the lines given, one per line, so the first given is line 4.
+write_card() {
+  new_fixture
+  write_good_app web
+  {
+    printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n#\n# The hosted instance card.\n'
+    printf '%s\n' "$@"
+  } > "${fixture_root}/${card_path}"
+}
+
+write_card "${card_line}"
+assert_clean "REL004 admits a well-formed card in ${card_path}"
+
+write_card "${card_line}-hybrid" ''
+assert_clean "REL004 admits a well-formed hybrid card, with a blank line after it"
+
+write_card 'oyl-instance:https://hosted.example#PLACEHOLDER'
+assert_clean "REL004 passes the committed placeholder card"
+
+# The hostname in a comment of the same file is refused on its line, and the
+# card line beside it is still admitted.
+new_fixture
+write_good_app web
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n# Served at https://%s.\n\n%s\n' \
+  "${_dv_project_host}" "${card_line}" > "${fixture_root}/${card_path}"
+out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] \
+  && grep -qF -- "REL004: ${card_path}:2: the project's real hostname; this file admits it only as its one card line" <<< "${out}" \
+  && ! grep -qF -- "${card_path}:4:" <<< "${out}" \
+  && ! grep -qF -- "${_dv_host_label}" <<< "${out}"; then
+  ok "REL004 refuses the hostname in a comment of ${card_path}, and admits the card line"
+else
+  not_ok "REL004 refuses the hostname in a comment of ${card_path}, and admits the card line" \
+    "expected a REL004 line for :2 alone, without the value; got exit ${status}: ${out}"
+fi
+cleanup_fixture
+
+# Two card lines are not the file's one card line: neither is admitted.
+write_card "${card_line}" "${card_line}"
+assert_rel004 "REL004 refuses the hostname when ${card_path} holds two card lines" \
+  "${card_path}:4: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# A line that is not, whole, a well-formed card is not admitted. Each is the
+# real hostname inside something a card parser would refuse, or a card with
+# something more on its line.
+card_malformed=(
+  "oyl-instance:https://${_dv_project_host}#${card_fp:1}"
+  "oyl-instance:https://${_dv_project_host}#${card_fp%A}B"
+  "oyl-instance:https://${_dv_project_host}#${card_fp}-hybrid-x"
+  "oyl-instance:http://${_dv_project_host}#${card_fp}"
+  "oyl-instance:https://${_dv_project_host}:8443#${card_fp}"
+  "oyl-instance:https://${_dv_project_host}/x#${card_fp}"
+  "oyl-instance:https://a.${_dv_project_host}#${card_fp}"
+  "oyl-instance:https://${_dv_project_host_upper}#${card_fp}"
+  "card: ${card_line}"
+  "${card_line} https://${_dv_project_host}"
+  " ${card_line}"
+  "${card_line}"$'\r'
+)
+for malformed in "${card_malformed[@]}"; do
+  write_card "${malformed}"
+  assert_rel004 "REL004 refuses the hostname in a malformed card: ${malformed:0:60}" \
+    "${card_path}:4: $(deploy_value_describe hostname);" "${card_fp}"
+done
+
+# A NUL byte on the card line: the shell would drop it and see a card, so a
+# file that is not plain text admits nothing.
+new_fixture
+write_good_app web
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n%s\000\n' "${card_line}" \
+  > "${fixture_root}/${card_path}"
+assert_rel004 "REL004 admits no card in a ${card_path} holding a NUL byte" \
+  "${card_path}:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# The file is read for every kind, not for the hostname alone.
+write_card '# Box: 203.0.114.7' "${card_line}"
+assert_rel004 "REL004 reads every kind in ${card_path}" \
+  "${card_path}:4: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# The exception is one path. The hostname in any other file still fails while
+# a card is admitted, and so does the same card under another app.
+write_card "${card_line}"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nconst origin = "https://%s";\n' \
+  "${_dv_project_host}" > "${fixture_root}/apps/web/src/origin.ts"
+assert_rel004 "REL004 refuses the hostname elsewhere under apps/ beside an admitted card" \
+  "apps/web/src/origin.ts:2: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+write_card "${card_line}"
+mkdir -p "${fixture_root}/apps/mobile"
+printf '%s\n' "${card_line}" > "${fixture_root}/apps/mobile/hosted-instance.card"
+assert_rel004 "REL004 refuses the same card under another path" \
+  "apps/mobile/hosted-instance.card:1: $(deploy_value_describe hostname);" "${_dv_host_label}"
+
+# A pattern library that does not load is a finding, not a rule with no
+# patterns: a copy of the checker beside every script but that one.
+new_fixture
+lib_scratch="$(mktemp -d)"
+cp -R "${SCRIPT_DIR}" "${lib_scratch}/scripts"
+rm -f "${lib_scratch}/scripts/deploy-values.sh"
+out="$(bash "${lib_scratch}/scripts/check-repo-rules.sh" "${fixture_root}" 2>&1)"
+status=$?
+if [ "${status}" -ne 0 ] && grep -qF 'REL004: scripts/deploy-values.sh did not load' <<< "${out}"; then
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "REL004 reports a pattern library that does not load"
+else
+  fail=$((fail + 1))
+  printf 'FAIL %s\n     got exit %s\n%s\n' "REL004 reports a pattern library that does not load" "${status}" "${out}"
+fi
+rm -rf "${lib_scratch}"
+cleanup_fixture
 
 # --- REL001 walks the same trees every other rule walks (#229) ---------------
 #
@@ -3367,6 +5487,591 @@ mkdir -p "${fixture_root}/scripts/fixtures"
 head -c 8193 /dev/zero | tr '\0' 'x' > "${fixture_root}/scripts/fixtures/CLAUDE.md"
 assert_violation "a CLAUDE.md outside apps/ and packages/ is held to 8 KiB too" AGENT003 \
   "scripts/fixtures/CLAUDE.md: 8193 bytes"
+
+# --- REL005: the hosted box runs Docker Hardened Images (#3776) ---------------
+
+# vps_compose <yaml lines...>: a VPS compose file with these lines under one service.
+vps_compose() {
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+  { printf 'services:\n  one:\n'; printf '    %s\n' "$@"; } > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+}
+final_from() {
+  printf 'FROM %s AS install\nFROM %s\n' "${DHI_DEV}" "$1" > "${fixture_root}/apps/instance/Dockerfile"
+}
+
+new_fixture
+assert_clean "a Dockerfile on the DHI mirror, by digest, passes REL005"
+
+new_fixture
+final_from 'node:26-bookworm-slim'
+assert_violation "Docker Hub's node image back in the final stage fails" REL005 \
+  "apps/instance/Dockerfile:2: FROM node:26-bookworm-slim is not pinned by digest"
+
+new_fixture
+final_from "node:26-bookworm-slim@${SHA}"
+assert_violation "the same image pinned by digest still fails: it is not a DHI" REL005 \
+  "apps/instance/Dockerfile:2: FROM node:26-bookworm-slim@${SHA} is not a Docker Hardened Image"
+
+for lookalike in "ghcr.io/openzigs/node:26@${SHA}" "ghcr.io/openzigs/dhi-node:26@${SHA}" \
+  "ghcr.io/openzigs.example/dhi/node:26@${SHA}" "dhi.io/node:26@${SHA}" \
+  "docker.io/openzigs/dhi/node:26@${SHA}"; do
+  new_fixture
+  final_from "${lookalike}"
+  assert_violation "an image outside ghcr.io/openzigs/dhi/ fails: ${lookalike%%@*}" REL005 \
+    "FROM ${lookalike} is not a Docker Hardened Image"
+done
+
+new_fixture
+final_from "ghcr.io/openzigs/dhi/node:26.14.0-debian13"
+assert_violation "a DHI by tag alone fails" REL005 "is not pinned by digest"
+
+# #3778: the tag and one path segment are required, the shape the mirror
+# writes and scripts/verify-dhi-pins.sh lists, so every pin REL005 accepts is
+# one that is verified in the required check.
+for unlisted in "ghcr.io/openzigs/dhi/node@${SHA}" "ghcr.io/openzigs/dhi/library/node:26@${SHA}"; do
+  new_fixture
+  final_from "${unlisted}"
+  assert_violation "a DHI pin verify-dhi-pins.sh would not list fails: ${unlisted%%@*}" REL005 \
+    "FROM ${unlisted} is not a Docker Hardened Image from the project's mirror (ghcr.io/openzigs/dhi/<name>:<tag>@sha256:...)"
+done
+
+new_fixture
+final_from scratch
+assert_violation "scratch fails: it is not a DHI either" REL005 "FROM scratch is not pinned by digest"
+
+new_fixture
+# The literal ${BASE} is the Dockerfile's, not this shell's.
+# shellcheck disable=SC2016
+final_from '${BASE}'
+assert_violation "an image from a build argument fails, as unreadable" REL005 \
+  "FROM \${BASE} comes from a variable"
+
+new_fixture
+printf 'FROM --platform=linux/amd64 %s AS build\nfrom BUILD as run\nCOPY --from=build /a /a\nCOPY --from=0 /b /b\n' \
+  "${DHI_DEV}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "a stage, by name in any case or by index, is not an image"
+
+new_fixture
+printf 'FROM %s\nCOPY --chown=1000:1000 --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# #3778 (#3779's review, F3): the forms that pull an image and were read as clean.
+new_fixture
+printf 'FROM %s\nCOPY \\\n  --chown=1000:1000 \\\n  # a comment inside the instruction\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= on a continuation line fails, reported at the instruction's first line" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+# The backticks are the Dockerfile's escape character, not this shell's.
+# shellcheck disable=SC2016
+printf '# escape=`\nFROM %s\nCOPY `\n  --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation with the escape character a directive names is joined too" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\n# a note ending in the escape character \\\nCOPY --from=busybox:1@%s /bin/sh /bin/sh\n' \
+  "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a comment ending in the escape character does not swallow the next instruction" REL005 \
+  "apps/instance/Dockerfile:3: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM \\\n  %s\n' "node:26@${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a FROM continued onto the next line is read" REL005 \
+  "apps/instance/Dockerfile:1: FROM node:26@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN --network=none --mount=type=bind,FROM=busybox:1@%s,target=/b true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s AS install\nRUN \\\n  --mount=type=cache,target=/c \\\n  --mount=type=bind,from=alpine,target=/a true\nFROM %s\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "RUN --mount from= on a continuation line, by tag, fails" REL005 \
+  "apps/instance/Dockerfile:2: RUN --mount from= alpine is not pinned by digest"
+
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nRUN --mount=type=bind,from=install,target=/i --mount=from=0,target=/z true\nRUN echo --mount=from=busybox\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "RUN --mount from= a stage, by name or index, passes, and a command's own words are not options"
+
+new_fixture
+printf '# syntax=docker/dockerfile:1\nFROM %s\n' "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by tag fails" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1 is not pinned by digest"
+
+new_fixture
+printf '#SYNTAX = docker/dockerfile:1@%s\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a # syntax= frontend by digest still fails: it is not a DHI" REL005 \
+  "apps/instance/Dockerfile:1: # syntax= docker/dockerfile:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\nONBUILD COPY --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an ONBUILD COPY --from= an outside image fails" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# #3803's review: three forms Docker honours that REL005 read as clean. Each
+# was checked against `docker buildx build --check` (Docker 29.5) before its
+# case was written.
+#
+# 1. `// syntax=` on the first line: BuildKit runs that image as the frontend.
+#    Fail closed: a line whose first word is not an instruction is a finding.
+new_fixture
+printf '// syntax=busybox:1@%s\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a // syntax= line fails: its first word is no instruction" REL005 \
+  "apps/instance/Dockerfile:1: '//' is not a Dockerfile instruction"
+
+new_fixture
+printf '{"syntax": "busybox:1@%s"}\nFROM %s\n' "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a JSON syntax line fails the same way" REL005 \
+  "apps/instance/Dockerfile:1: '{\"syntax\":' is not a Dockerfile instruction"
+
+new_fixture
+printf 'FROM %s\n--from=busybox:1@%s\n' "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an option on a line of its own, continuing nothing, fails" REL005 \
+  "apps/instance/Dockerfile:2: '--from=busybox:1@${SHA}' is not a Dockerfile instruction"
+
+new_fixture
+printf '# check=skip=all\nFROM %s\n' "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a leading parser directive other than syntax and escape fails" REL005 \
+  "apps/instance/Dockerfile:1: parser directive # check= is not one REL005 reads"
+
+new_fixture
+printf 'FROM %s AS install\nRUN <<EOF\ntrue\nEOF\nFROM %s\n' "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a heredoc fails: its lines are not read" REL005 \
+  "apps/instance/Dockerfile:2: a heredoc (<<EOF) is not read by REL005"
+
+# 2. A blank line inside a continued instruction: Docker skips it and keeps
+#    joining, so the `--from=` after it belongs to the COPY.
+new_fixture
+printf 'FROM %s\nCOPY \\\n\n   \t\n  --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "COPY --from= after a blank line inside the continuation fails, as the COPY's" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+printf 'FROM %s\nCOPY --from=busybox:1@%s /bin/sh /bin/sh %s' "${DHI_RUN}" "${SHA}" "\\" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "an instruction still continued at the end of the file is read" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# 3. `# escape=` is honoured only in the leading directives, before the first
+#    instruction, comment or blank line. Docker ignores it anywhere else and
+#    keeps the backslash, so the backslash continuation is still joined.
+for before in 'an instruction' 'a comment' 'a blank line'; do
+  new_fixture
+  {
+    case "${before}" in
+      'an instruction') printf 'FROM %s\n' "${DHI_RUN}" ;;
+      'a comment') printf '# a comment\n' ;;
+      'a blank line') printf '\n' ;;
+    esac
+    # The backtick is the Dockerfile's escape character, not this shell's.
+    # shellcheck disable=SC2016
+    printf '# escape=`\nFROM %s\nCOPY \\\n  --from=busybox:1@%s /bin/sh /bin/sh\n' "${DHI_RUN}" "${SHA}"
+  } > "${fixture_root}/apps/instance/Dockerfile"
+  assert_violation "a # escape= after a ${before} is not honoured: the backslash still continues" REL005 \
+    "apps/instance/Dockerfile:4: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+done
+
+new_fixture
+printf '# syntax=%s\n#escape=\\\nFROM %s\n' "${DHI_RUN}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "leading # syntax= on the mirror and # escape=\\ pass"
+
+# #3803's second review: five more forms Docker honours that REL005 read as
+# clean. Each was checked with a real `docker buildx build` (Docker 29.5)
+# against a name that cannot resolve: Docker went to fetch the image named.
+# REL005 now reads a narrower language rather than chasing BuildKit's parser,
+# and BuildKit's own provenance (IMG012, scripts/check-build-provenance.sh) is
+# the authoritative check in the required job.
+#
+# 1-3. Docker joins a continued line with nothing between the two parts, so a
+#      continuation that splits a word is refused.
+new_fixture
+printf 'FROM %s AS install\nFROM %s\nCOPY --from=install\\\ner.example/x:1@%s /a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" "${SHA}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in COPY --from= fails" REL005 \
+  "apps/instance/Dockerfile:4: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s AS install\nFROM install\\\ner.example/x:1@%s\n' "${DHI_DEV}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a stage name continued mid-word in FROM fails" REL005 \
+  "apps/instance/Dockerfile:3: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --fr\\\n# a comment between\n\nom=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a flag name continued mid-word, past a comment and a blank line, fails" REL005 \
+  "apps/instance/Dockerfile:5: a line continuation splits a word"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\\\n  --from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a continuation whose next line is indented is joined, as Docker joins it, and read" REL005 \
+  "apps/instance/Dockerfile:2: COPY --from= busybox:1@${SHA} is not a Docker Hardened Image"
+
+# 4. A quote in a flag: BuildKit reads --mount's value as CSV and drops the
+#    quotes, and unquotes a flag's name too.
+new_fixture
+printf 'FROM %s AS install\nRUN --mount=type=bind,"from=busybox:1@%s",target=/m true\nFROM %s\n' \
+  "${DHI_DEV}" "${SHA}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted field in --mount fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --mount=type=bind,\"from=busybox:1@${SHA}\",target=/m is not a plain --name=value"
+
+new_fixture
+printf 'FROM %s\nCOPY --"from"=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a quoted flag name fails" REL005 \
+  "apps/instance/Dockerfile:2: the flag --\"from\"=busybox:1@${SHA} is not a plain --name=value"
+
+# 5. Whitespace other than space and tab: Docker splits flags on any Unicode
+#    space, and this reader on space and tab.
+new_fixture
+printf 'FROM %s\nCOPY --link\f--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a form feed between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: a control character"
+
+new_fixture
+printf 'FROM %s\nCOPY --link\xc2\xa0--from=busybox:1@%s /a /b\n' "${DHI_RUN}" "${SHA}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a no-break space between two flags fails" REL005 \
+  "apps/instance/Dockerfile:2: an instruction line that is not printable ASCII"
+
+new_fixture
+printf 'FROM %s AS install\nRUN 1<<EOF\ntrue\nEOF\nFROM %s\n' "${DHI_DEV}" "${DHI_RUN}" \
+  > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a heredoc with a descriptor in front fails as well" REL005 \
+  "apps/instance/Dockerfile:2: a heredoc (1<<EOF) is not read by REL005"
+
+new_fixture
+printf '# A note \xe2\x80\x94 with a dash\nFROM %s AS install\nRUN true \\\n  && true\nFROM %s\nCOPY --from=install \\\n/a /b\n' \
+  "${DHI_DEV}" "${DHI_RUN}" > "${fixture_root}/apps/instance/Dockerfile"
+assert_clean "a continuation between words, and other text in a comment, pass"
+
+for name in Containerfile Containerfile.proxy proxy.Containerfile; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps/proxy"
+  printf 'FROM caddy:2@%s\n' "${SHA}" > "${fixture_root}/apps/instance/deploy/vps/proxy/${name}"
+  assert_violation "a ${name} under deploy/vps/ is read as a Dockerfile" REL005 \
+    "apps/instance/deploy/vps/proxy/${name}:1: FROM caddy:2@${SHA} is not a Docker Hardened Image"
+done
+
+new_fixture
+rm "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "a missing apps/instance/Dockerfile fails rather than passing unread" REL005 \
+  "apps/instance/Dockerfile: not found"
+
+# The committed Dockerfile and exception list pass, and the mutation #3776
+# names -- Docker Hub's node image back in the final stage -- is red on them.
+new_fixture
+cp "${SCRIPT_DIR}/../apps/instance/Dockerfile" "${fixture_root}/apps/instance/Dockerfile"
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "the committed Dockerfile and exception list pass REL005"
+
+new_fixture
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+awk -v hub='node:26-bookworm-slim' '/^FROM /{n++} /^FROM / && n==2 {print "FROM " hub; next} {print}' \
+  "${SCRIPT_DIR}/../apps/instance/Dockerfile" > "${fixture_root}/apps/instance/Dockerfile"
+assert_violation "the committed Dockerfile with node:26-bookworm-slim in its final stage fails" REL005 \
+  "FROM node:26-bookworm-slim is not pinned by digest"
+
+# The VPS deploy (#3729): compose `image:` lines, and any Dockerfile under it.
+new_fixture
+vps_compose "image: ${DHI_RUN}"
+assert_clean "a VPS service on a DHI by digest passes"
+
+new_fixture
+vps_compose "image: ghcr.io/openzigs/dhi/caddy:2.11.9-debian13 # the proxy"
+assert_violation "a VPS image: with its @sha256: dropped fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: image: ghcr.io/openzigs/dhi/caddy:2.11.9-debian13 is not pinned by digest"
+
+new_fixture
+vps_compose "image: 'docker.io/library/nginx:1@${SHA}'"
+assert_violation "an unlisted non-DHI image fails, quotes read past" REL005 \
+  "image: docker.io/library/nginx:1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1@${SHA}"
+assert_clean "restic, named in the exception list, passes by digest"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1"
+assert_violation "an excepted image by tag alone still fails" REL005 \
+  "image: restic/restic:0.18.1 is not pinned by digest"
+
+new_fixture
+vps_compose "image: restic/restic:0.18.1@${SHA}"
+printf '# nothing excepted\n' > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_violation "restic removed from the exception list while still in use fails" REL005 \
+  "image: restic/restic:0.18.1@${SHA} is not a Docker Hardened Image"
+
+new_fixture
+vps_compose "image: \${OYL_INSTANCE_IMAGE:?set it}" "image: \${OYL_INSTANCE_IMAGE}" \
+  "image: &proxy ${DHI_RUN}"
+assert_clean "the instance image by its variable, and an anchor on image:, pass"
+
+# #3779's review, F4: the compose forms a line reader cannot read are refused,
+# failing closed, and the one form it reads still passes beside them.
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-image: &image\n  image: %s\nservices:\n  one:\n    <<: *image\n    environment:\n      OYL_INSTANCE_IMAGE: x\n' \
+  "${DHI_RUN}" > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_clean "a merge key whose anchored mapping has its own image: line passes"
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-img: &img docker.io/library/nginx:1\nservices:\n  one:\n    image: *img\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_violation "an alias on image: whose anchor is set on another key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:4: image: *img is an alias"
+
+for form in "one: {image: docker.io/library/nginx:1}" "'image': docker.io/library/nginx:1" \
+  '"image": docker.io/library/nginx:1' 'image : docker.io/library/nginx:1' '? image' \
+  'x: [a, {image: nginx}]'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "image as a key in a form REL005 does not read fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: names \`image\` as a key in a form REL005 does not read"
+done
+
+for key in 'build: .' 'build:' '- build:' 'dockerfile_inline: FROM nginx' 'extends:' '"include":' 'include:'; do
+  new_fixture
+  vps_compose "${key}"
+  case "${key}" in
+    dockerfile_inline*) ;;
+    *)
+      assert_violation "${key} under deploy/vps/ fails" REL005 \
+        "apps/instance/deploy/vps/compose.yaml:3: \`"
+      continue ;;
+  esac
+  # dockerfile_inline: alone is not a key REL005 refuses: it lives under the
+  # build: that is, and a build: is refused wherever it is.
+  assert_clean "dockerfile_inline: without its build: is just a key"
+done
+
+# #3806's review: build/extends/include and an escaped key, in the forms a line
+# start anchor missed. `docker compose config` accepts every one of them.
+for form in 'svc: {build: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"}}' \
+  'svc: {extends: {file: ../home/compose.yaml, service: x}}' 'x: [a, {"build": .}]' \
+  '? build' '- ? "extends"' '? include'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "build, extends or include in a form past the line start fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: \`"
+done
+
+for form in '"\x69mage": docker.io/library/nginx:1' 'svc: {"\x69mage": nginx}' '? "\x69mage"' \
+  '"b\u0075ild": .'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a double-quoted key with an escape fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a double-quoted key with an escape"
+done
+
+# #3806's security review: eight forms `docker compose config` resolved to an
+# unpinned image that REL005 read as clean, and a build smuggled the same way.
+# A carriage return, U+2028 or U+0085 ends a YAML comment; the reader skipped
+# the line as a comment.
+for form in $'# note\r    image: docker.io/library/nginx:1' \
+  $'# note\r    build: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"}'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a carriage return inside a comment line fails: ${form##*$'\r'}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a control character"
+done
+for break in $'\xe2\x80\xa8' $'\xe2\x80\xa9' $'\xc2\x85'; do
+  new_fixture
+  vps_compose "# note${break}    image: docker.io/library/nginx:1"
+  assert_violation "a Unicode line break inside a comment line fails: $(printf '%s' "${break}" | od -An -tx1 | tr -d ' ')" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a line that is not printable ASCII"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+printf 'x-k: &k image\nservices:\n  one:\n    *k : docker.io/library/nginx:1\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/compose.yaml"
+assert_violation "an alias as a key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:4: an alias other than a merge key's"
+
+for form in '? |-' '? >-' '?' '- ?'; do
+  new_fixture
+  vps_compose "${form}" "  image" ": docker.io/library/nginx:1"
+  assert_violation "a complex key with the key on the next line fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+done
+new_fixture
+vps_compose '? |-' '  build' ':' '  context: .' '  dockerfile_inline: "FROM docker.io/library/nginx:1"'
+assert_violation "a build: written as a block-scalar complex key fails" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+
+new_fixture
+vps_compose '!!binary aW1hZ2U=: docker.io/library/nginx:1'
+assert_violation "a tagged key fails: !!binary spells image" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: a tag"
+
+for link in vps/compose.override.yaml home/compose.yaml; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps" "${fixture_root}/apps/instance/deploy/home"
+  printf 'services:\n  one:\n    image: docker.io/library/nginx:1\n' > "${fixture_root}/elsewhere.yaml"
+  ln -s ../../../../elsewhere.yaml "${fixture_root}/apps/instance/deploy/${link}"
+  assert_violation "a symbolic link under deploy/ fails: ${link}" REL005 \
+    "apps/instance/deploy/${link}: a symbolic link"
+done
+
+# #3806's second security review: a complex key inside a flow collection that
+# spans lines, and an image mounted as a volume. `docker compose config`
+# resolved each to an unpinned image (or an inline Dockerfile).
+for form in 'evil: { ?|  image|: docker.io/library/nginx:1 }' \
+  'evil: { ?|  "image"|: docker.io/library/nginx:1 }' \
+  '<<: { ?|  image|: docker.io/library/nginx:1 }' \
+  '<<: [ ?|  image|: docker.io/library/nginx:1 ]' \
+  'evil: { ?|  build|: {context: ., dockerfile_inline: "FROM docker.io/library/nginx:1"} }' \
+  'evil: {|  ? image|  : docker.io/library/nginx:1 }'; do
+  new_fixture
+  IFS='|' read -r -a lines <<< "${form}"
+  vps_compose "${lines[@]}"
+  assert_violation "a flow collection over several lines fails: ${form%%|*}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a \`{\` or \`[\` that does not close on its line"
+done
+for form in 'x: { ? a }' 'x: [a, ? b]' 'x: [a,? b]'; do
+  new_fixture
+  vps_compose "${form}"
+  assert_violation "a complex key after { [ or , fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:3: a complex key"
+done
+for form in '- type: image' '- "type": "image"' "- {type: image, source: docker.io/library/nginx:1, target: /x}" \
+  '- type:' '- type: &t image' '- type: !!str image'; do
+  new_fixture
+  vps_compose "volumes:" "  ${form}" "    source: docker.io/library/nginx:1" "    target: /x"
+  assert_violation "a volume type that is not volume, bind or tmpfs on its line fails: ${form}" REL005 \
+    "apps/instance/deploy/vps/compose.yaml:4: a \`type:\` that is not"
+done
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/home"
+printf 'services:\n  x:\n    volumes:\n      - type: image\n        source: nginx\n        target: /x\n' \
+  > "${fixture_root}/apps/instance/deploy/home/compose.yaml"
+assert_violation "type: image anywhere else under deploy/ fails" REL005 \
+  "apps/instance/deploy/home/compose.yaml:4: \`type: image\` mounts an image"
+new_fixture
+vps_compose "image: ${DHI_RUN}" "command: ['node', 'a', '\${X:-[}']" 'entrypoint: ["a", "{"]' \
+  "x: {a: [b, c]} # [ in a comment" "volumes:" "  - type: bind" "    source: ." "    target: /x" \
+  "  - {type: tmpfs, target: /y}" "  - type: volume # data" "environment:" "  A: \${X:-[}"
+assert_clean "a flow collection closed on its line, brackets in quotes, a variable and a comment, and bind, tmpfs and volume types pass"
+
+new_fixture
+vps_compose "build:" "  dockerfile_inline: FROM docker.io/library/nginx:1"
+assert_violation "a build: with dockerfile_inline: fails at the build:" REL005 \
+  "apps/instance/deploy/vps/compose.yaml:3: \`build:\` can bring in an image"
+
+new_fixture
+vps_compose "image: ${DHI_RUN}" "# image: docker.io/library/nginx:1" "environment:" \
+  "  OYL_INSTANCE_IMAGE: \${OYL_INSTANCE_IMAGE:?set the instance image built from a tag}" \
+  "  x-instance-image: y" "<<: *instance-image"
+assert_clean "a comment, an upper-case IMAGE and a key ending in -image are not image keys"
+
+for name in compose.json proxy.toml job.nomad; do
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+  printf '{"services": {"one": {"image": "nginx"}}}\n' > "${fixture_root}/apps/instance/deploy/vps/${name}"
+  assert_violation "a ${name} under deploy/vps/ fails: REL005 does not read its type" REL005 \
+    "apps/instance/deploy/vps/${name}: a file type REL005 does not read"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/caddy"
+printf '#!/usr/bin/env bash\n# SPDX-License-Identifier: AGPL-3.0-or-later\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/smoke.sh"
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\n' > "${fixture_root}/apps/instance/deploy/vps/caddy/Caddyfile"
+printf '# SPDX-License-Identifier: AGPL-3.0-or-later\nA=\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/instance.env.example"
+printf '<!-- SPDX-License-Identifier: AGPL-3.0-or-later -->\n# x\n' > "${fixture_root}/apps/instance/deploy/vps/README.md"
+printf 'notes\n' > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/alloy"
+printf '// SPDX-License-Identifier: AGPL-3.0-or-later\nlogging {\n  level = "error"\n}\n' \
+  > "${fixture_root}/apps/instance/deploy/vps/alloy/config.alloy"
+assert_clean "a script, the Caddyfile, the .env template, prose and Alloy's config under deploy/vps/ pass"
+
+# #3803's third review: no workflow passes a named build context.
+for form in 'docker build --build-context base=docker-image://nginx:1 -f apps/instance/Dockerfile .' \
+  'build-contexts: |'; do
+  new_fixture
+  mkdir -p "${fixture_root}/.github/workflows"
+  printf 'name: x\njobs:\n  b:\n    steps:\n      - run: %s\n' "${form}" > "${fixture_root}/.github/workflows/build.yml"
+  assert_violation "a workflow with a named build context fails: ${form%% *}" REL005 \
+    ".github/workflows/build.yml:5: a named build context can replace a stage"
+done
+
+new_fixture
+mkdir -p "${fixture_root}/.github/workflows"
+printf 'name: x\n# never --build-context here\njobs: {}\n' > "${fixture_root}/.github/workflows/build.yml"
+assert_clean "a workflow comment that names --build-context passes"
+
+# The committed VPS deploy passes, beside the committed Dockerfile.
+new_fixture
+while IFS= read -r tracked; do
+  mkdir -p "$(dirname "${fixture_root}/${tracked}")"
+  cp "${SCRIPT_DIR}/../${tracked}" "${fixture_root}/${tracked}"
+done < <(git -C "${SCRIPT_DIR}/.." ls-files apps/instance/deploy/vps)
+cp "${SCRIPT_DIR}/../apps/instance/deploy/image-exceptions.txt" \
+  "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "the committed deploy/vps/ passes REL005"
+
+new_fixture
+vps_compose "image: \${OYL_INSTANCE_IMAGE:-docker.io/library/node:latest}"
+assert_violation "a default that names another image for the instance variable fails" REL005 \
+  "comes from a variable"
+
+# #3731: the restic image built on the box from deploy/vps/restic/Dockerfile.
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:?set it}" "image: \${OYL_RESTIC_IMAGE}"
+assert_clean "the restic image by its variable passes"
+
+new_fixture
+vps_compose "image: \${OYL_RESTIC_IMAGE:-restic/restic:0.18.1}"
+assert_violation "a default that names the upstream restic image for the restic variable fails" REL005 \
+  "comes from a variable"
+
+new_fixture
+vps_compose "image: \${PROXY_IMAGE:-caddy:2}"
+assert_violation "any other variable fails, as unreadable" REL005 \
+  "image: \${PROXY_IMAGE:-caddy:2} comes from a variable"
+
+new_fixture
+mkdir -p "${fixture_root}/apps/instance/deploy/vps/restic"
+printf 'FROM golang:1.25@%s AS build\nFROM %s\n' "${SHA}" "${DHI_RUN}" \
+  > "${fixture_root}/apps/instance/deploy/vps/restic/Dockerfile"
+assert_violation "a Dockerfile the VPS deploy builds is held to it too" REL005 \
+  "apps/instance/deploy/vps/restic/Dockerfile:1: FROM golang:1.25@${SHA} is not a Docker Hardened Image"
+
+# The exception list itself.
+new_fixture
+rm "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_violation "a missing exception list fails" REL005 \
+  "apps/instance/deploy/image-exceptions.txt: not found"
+
+for entry in 'docker.io/restic/restic DHI has no restic image' 'docker.io/restic/restic #3776' \
+  'docker.io/restic/restic:0.18 #3776 a tag' "docker.io/restic/restic@${SHA} #3776 a digest" \
+  'Docker.io/Restic #3776 capitals'; do
+  new_fixture
+  printf '%s\n' "${entry}" > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+  assert_violation "a malformed exception fails: ${entry:0:40}" REL005 \
+    "apps/instance/deploy/image-exceptions.txt:1: not '<repository> #<issue> <reason>'"
+done
+
+new_fixture
+vps_compose "image: docker.io/restic/restic@${SHA}"
+printf 'restic/restic #3776 short form\n' > "${fixture_root}/apps/instance/deploy/image-exceptions.txt"
+assert_clean "an exception in Docker Hub's short form matches the long form"
 
 # --- The real repository is NOT checked here (#1076) ---------------------------
 #

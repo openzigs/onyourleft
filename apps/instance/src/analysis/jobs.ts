@@ -105,6 +105,7 @@ import type {
   SqlStore,
 } from '../store/sql-store.ts';
 import type { AgentEvent, AgentFailure, AgentUsage } from './agent.ts';
+import type { AllowanceKind, JobAllowance, JobSpend } from './allowance.ts';
 import { pictureFaults, readRideInput } from './job-input.ts';
 import type { ReplanFailure } from './replan-agent.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
@@ -186,6 +187,8 @@ export const JOB_FAILURES: readonly JobFailure[] = [
 
 /** The job, as an engine runs it: the session's athlete and the checked input. */
 export interface EngineJob {
+  /** The job's own id: what a reservation on the project's key is held under (#3513). */
+  readonly id: string;
   readonly athleteId: string;
   readonly input: RideAnalysisInput;
   readonly source: AnalysisSource;
@@ -199,6 +202,8 @@ export interface EngineJob {
 
 /** A re-plan job, as its engine runs it (#1243): the session's athlete and the checked input. */
 export interface ReplanEngineJob {
+  /** The job's own id (#3513), as {@link EngineJob.id}. */
+  readonly id: string;
   readonly athleteId: string;
   readonly input: ReplanInput;
   readonly source: AnalysisSource;
@@ -321,6 +326,14 @@ export interface AnalysisJobsOptions {
    * refuses a job with no consent.
    */
   readonly hostedConsent?: (athleteId: string) => Promise<string | undefined>;
+  /**
+   * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS` (#3992): `true`, a re-plan or its
+   * warm-up naming `instance-hosted` is refused `hosted_unavailable` at the
+   * start, before the operator's settings, a consent or a key is read, and
+   * nothing is queued — on the rider's own key as on any other, whichever
+   * client asks. A write-up is not touched. Absent or `false`, as before.
+   */
+  readonly refuseHostedReplans?: boolean;
   /** Unix milliseconds. */
   readonly now: () => number;
   readonly log?: LogSink;
@@ -330,6 +343,13 @@ export interface AnalysisJobsOptions {
    * looks again. Absent, nothing is ever held.
    */
   readonly hold?: RaceHold;
+  /**
+   * The hosted instance's allowance (#3513, `allowance.ts`): a job on the
+   * project's key is admitted against its rider's quota and the month's
+   * ceiling before it is queued, and settled when it ends. Absent, nothing
+   * is metered.
+   */
+  readonly allowance?: JobAllowance;
   /** {@link DEFAULT_HEARTBEAT_MS} unless the operator sets another; 0 sends none. */
   readonly heartbeatMs?: number;
   readonly timers?: JobTimers;
@@ -534,6 +554,11 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
   const listeners = new Map<string, Set<() => void>>();
   /** The running jobs' abort controllers. */
   const running = new Map<string, AbortController>();
+  /**
+   * The jobs whose engine was started (#3513): a cancel releases a job's
+   * reservation only when its engine never was, since then nothing was sent.
+   */
+  const engineStarted = new Set<string>();
   /** Every open stream's way of ending itself, for `stop`. */
   const streams = new Set<() => void>();
   let working: Promise<void> | undefined;
@@ -564,6 +589,33 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     });
   };
 
+  /** Settle a job's reservation, if it has one (#3513). Never throws. */
+  async function settle(job: Pick<AnalysisJob, 'athleteId' | 'id'>, spend: JobSpend) {
+    await options.allowance?.settle(job.athleteId, job.id, spend).catch(() => undefined);
+  }
+
+  /**
+   * Admit a job on the project's key (#3513), after `recover` has settled
+   * what a stopped instance left open, and queue it; a refusal queues nothing,
+   * and a reservation for a job that could not be queued is released.
+   */
+  async function admitAndCreate(
+    caller: Caller,
+    kind: AllowanceKind,
+    row: Parameters<JobStore['createAnalysisJob']>[0],
+  ): Promise<Outcome<{ jobId: string }>> {
+    const refusal = await options.allowance?.admit(caller.athleteId, row.id, row.source, kind);
+    if (refusal !== undefined) return { ok: false, code: refusal };
+    const created = await store.createAnalysisJob(row);
+    if (created === 'busy') {
+      await settle({ athleteId: caller.athleteId, id: row.id }, 'nothing-sent');
+      return { ok: false, code: 'job_running' };
+    }
+    logged('queued');
+    schedule();
+    return { ok: true, value: { jobId: row.id } };
+  }
+
   async function runJob(job: AnalysisJob): Promise<void> {
     notify(job.id);
     logged('running');
@@ -575,9 +627,12 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     const claimed = await store.getAnalysisJob(job.athleteId, job.id);
     if (claimed?.status !== 'running') {
       running.delete(job.id);
+      // Ended before its engine started: nothing was sent (#3513).
+      await settle(job, 'nothing-sent');
       notify(job.id);
       return;
     }
+    engineStarted.add(job.id);
     let appended: Promise<void> = Promise.resolve();
     const emit = (event: AgentEvent): void => {
       const [kind, data] = recorded(event);
@@ -599,6 +654,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
           input.ok && options.replan !== undefined
             ? await options.replan.run(
                 {
+                  id: job.id,
                   athleteId: job.athleteId,
                   input: input.value,
                   source: job.source,
@@ -613,6 +669,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
         outcome = input.ok
           ? await engine.run(
               {
+                id: job.id,
                 athleteId: job.athleteId,
                 input: input.value,
                 source: job.source,
@@ -632,8 +689,24 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     await appended;
     running.delete(job.id);
     // Stopped by the instance, not by the rider: left `running`, for the next
-    // start to end `interrupted` (`recover`), never ended `cancelled` here.
+    // start to end `interrupted` (`recover`), never ended `cancelled` here —
+    // and its reservation, if any, left for that start to settle (#3513).
     if (stopping) return;
+    // #3513: what the run came to. Refused by its source's own gate, it sent
+    // nothing; a run that reported its tokens settles to them; any other keeps
+    // its whole worst case. So does a run the rider cancelled: the agent
+    // counts a turn only once it returns, so a turn in flight when the signal
+    // aborted was sent, and billed, without being reported.
+    await settle(
+      job,
+      outcome.kind === 'failed' &&
+        (outcome.why === 'hosted_unavailable' || outcome.why === 'local_unavailable')
+        ? 'nothing-sent'
+        : usage === undefined || controller.signal.aborted
+          ? 'unknown'
+          : { tokensIn: usage.tokensIn, tokensOut: usage.tokensOut },
+    );
+    engineStarted.delete(job.id);
     const ended = ending(controller.signal.aborted ? { kind: 'cancelled' } : outcome, now());
     if ((await store.endAnalysisJob(job.athleteId, job.id, ended)) !== undefined) {
       logged(ended.status, ended.failure, usage);
@@ -789,6 +862,17 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
     };
   }
 
+  /** {@link refusedSource} for a re-plan, after #3992's refusal of every hosted one. */
+  async function refusedReplanSource(
+    athleteId: string,
+    source: AnalysisSource,
+  ): Promise<Outcome<never> | undefined> {
+    if (source === 'instance-hosted' && options.refuseHostedReplans === true) {
+      return { ok: false, code: 'hosted_unavailable' };
+    }
+    return refusedSource(athleteId, source);
+  }
+
   return {
     async start(caller, body) {
       if (!(await options.available())) return { ok: false, code: 'analysis_off' };
@@ -842,7 +926,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       }
       await recovering.catch(() => undefined);
       const id = jobId();
-      const created = await store.createAnalysisJob({
+      return admitAndCreate(caller, 'write-up', {
         id,
         athleteId: caller.athleteId,
         source: body.source as AnalysisSource,
@@ -851,10 +935,6 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
         rideId: typeof rideId === 'string' ? rideId : null,
         createdAt: now(),
       });
-      if (created === 'busy') return { ok: false, code: 'job_running' };
-      logged('queued');
-      schedule();
-      return { ok: true, value: { jobId: id } };
     },
 
     async startReplan(caller, body) {
@@ -884,13 +964,13 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       ) {
         return refused([{ field: 'source', problem: 'must be instance-local or instance-hosted' }]);
       }
-      const notOffered = await refusedSource(caller.athleteId, body.source as AnalysisSource);
+      const notOffered = await refusedReplanSource(caller.athleteId, body.source as AnalysisSource);
       if (notOffered !== undefined) return notOffered;
       const input = readReplanInput(body.input);
       if (!input.ok) return refused(input.fields);
       await recovering.catch(() => undefined);
       const id = jobId();
-      const created = await store.createAnalysisJob({
+      return admitAndCreate(caller, 're-plan', {
         id,
         athleteId: caller.athleteId,
         source: body.source as AnalysisSource,
@@ -898,10 +978,6 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
         inputJson: JSON.stringify(input.value),
         createdAt: now(),
       });
-      if (created === 'busy') return { ok: false, code: 'job_running' };
-      logged('queued');
-      schedule();
-      return { ok: true, value: { jobId: id } };
     },
 
     async warmReplan(caller, body) {
@@ -916,7 +992,7 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       if (body.source !== 'instance-local' && body.source !== 'instance-hosted') {
         return refused([{ field: 'source', problem: 'must be instance-local or instance-hosted' }]);
       }
-      const notOffered = await refusedSource(caller.athleteId, body.source);
+      const notOffered = await refusedReplanSource(caller.athleteId, body.source);
       if (notOffered !== undefined) return notOffered;
       // A hosted model is never loaded by anyone but its service; one in flight is enough.
       if (body.source !== 'instance-local' || engine.warm === undefined || stopping) {
@@ -964,6 +1040,9 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
       // Again, after the end: a worker's claim can land between the read above
       // and the end, when there was no controller yet to abort.
       running.get(id)?.abort();
+      // #3513: an engine that never started sent nothing, and its reservation
+      // goes back whole; one that did settles when its run returns.
+      if (!engineStarted.has(id)) await settle(job, 'nothing-sent');
       notify(id);
       return (await store.getAnalysisJob(caller.athleteId, id))?.status;
     },
@@ -976,7 +1055,13 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
 
     async recover() {
       const interrupted = ending({ kind: 'failed', why: 'interrupted' }, now());
-      const pass = store.interruptAnalysisJobs('interrupted', interrupted.data, interrupted.at);
+      const pass = store
+        .interruptAnalysisJobs('interrupted', interrupted.data, interrupted.at)
+        .then(async (ended) => {
+          // #3513: what those jobs spent cannot be known, so each keeps its worst case.
+          await options.allowance?.recover();
+          return ended;
+        });
       recovering = pass;
       const count = await pass;
       if (count > 0) logged('failed', 'interrupted');

@@ -12,8 +12,9 @@ import {
   PROTOCOL_VERSION,
 } from '@onyourleft/protocol';
 
-import { FINISH_CUT_OFF_TICKS, type Outbound, type Room } from './room.ts';
+import { createRoom, FINISH_CUT_OFF_TICKS, type Outbound, type Room } from './room.ts';
 import {
+  admitByTable,
   closed,
   COURSE_SHA256,
   FLAT_COURSE,
@@ -144,6 +145,75 @@ describe('capacity — ruling Q4', () => {
     expect(() => testRoom({ capacity: 101 })).toThrow(RoomSettingsError);
     expect(() => testRoom({ capacity: 0 })).toThrow(RoomSettingsError);
     expect(() => testRoom({ capacity: 50.5 })).toThrow(RoomSettingsError);
+  });
+});
+
+describe('the instance’s seat ceiling — #3749', () => {
+  /** A ride whose instance has room while `open` says so, counting how often it was asked. */
+  function ceilinged(open: () => boolean) {
+    let asked = 0;
+    const room = createRoom(
+      roomSettings({ kind: 'race', ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 }),
+      admitByTable(),
+      () => {
+        asked += 1;
+        return open();
+      },
+    );
+    return { room, asked: () => asked };
+  }
+
+  it('refuses a new rider instance-full, and changes nothing in the room', () => {
+    let open = true;
+    const { room } = ceilinged(() => open);
+    room.receive(1, helloText('ticket-ann'), 0);
+    open = false;
+    const before = room.view();
+    const out = room.receive(2, helloText('ticket-bob'), 0);
+    expect(sentTo(out, 2)).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    expect(closed(out)).toEqual([2]);
+    // Nobody else was told anything, and the room is as it was.
+    expect(out.every((o) => o.connection === 2)).toBe(true);
+    expect(room.view()).toEqual(before);
+  });
+
+  it('never asks for a rider rejoining the seat they hold, so the ceiling cannot refuse them', () => {
+    let open = true;
+    const { room, asked } = ceilinged(() => open);
+    room.receive(1, helloText('ticket-ann'), 0);
+    room.receive(2, helloText('ticket-bob'), 0);
+    room.start(0);
+    room.tick(SECOND);
+    room.disconnect(1, SECOND);
+    open = false;
+    const askedBefore = asked();
+    const out = room.receive(3, helloText('ticket-ann'), 2 * SECOND);
+    expect(sentTo(out, 3)[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(asked()).toBe(askedBefore);
+  });
+
+  it('seats a version-5 client and a version-6 client alike — the owner’s ruling of 2026-12-05', () => {
+    const { room } = ceilinged(() => true);
+    const five = room.receive(1, helloText('ticket-ann', { protocol: 5 }), 0);
+    const six = room.receive(2, helloText('ticket-bob', { protocol: 6 }), 0);
+    expect(sentTo(five, 1)[0]).toMatchObject({ type: 'welcome', riderId: 0 });
+    expect(sentTo(six, 2)[0]).toMatchObject({ type: 'welcome', riderId: 1 });
+  });
+
+  it('refuses a version-5 client instance-full by its close alone, never with a refusal it cannot decode', () => {
+    const { room } = ceilinged(() => false);
+    const out = room.receive(1, helloText('ticket-ann', { protocol: 5 }), 0);
+    expect(sentTo(out, 1)).toEqual([]);
+    expect(out).toEqual([{ kind: 'close', connection: 1, refusal: 'instance-full' }]);
+    expect(room.view().seats).toEqual([]);
+  });
+
+  it('is asked last: a refused ticket and a full room keep their own reasons', () => {
+    const { room, asked } = ceilinged(() => false);
+    expect(sentTo(room.receive(1, helloText('forged'), 0), 1)).toEqual([
+      { type: 'refuse', reason: 'ticket-refused' },
+    ]);
+    expect(asked()).toBe(0);
   });
 });
 

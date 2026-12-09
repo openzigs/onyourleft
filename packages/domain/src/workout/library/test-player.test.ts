@@ -247,6 +247,30 @@ describe('the rider’s I’m done', () => {
     expect(state.test.effortEndsAt).toBe(RAMP_WRITTEN_END);
   });
 
+  it('ends the effort pressed during a pause, and the cool-down waits for Resume', () => {
+    const player = playerFor(RAMP_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(600));
+    player.pause(seconds(601));
+    const state = player.done(seconds(640));
+    expect(state.test).toMatchObject({ effortEndsAt: 601, endedBy: 'done' });
+    expect(state.status).toBe('paused');
+    // Paused through the press: the cool-down's clock has not moved.
+    expect(player.tick(seconds(700)).elapsed).toBe(601);
+    const resumed = player.resume(seconds(700));
+    expect(resumed.status).toBe('running');
+    // The first tick after Resume is the cool-down's release, not a ramp step.
+    expect(player.tick(seconds(701)).intent).toEqual({ kind: 'release', reason: TEST_OVER_REASON });
+  });
+
+  it('is nothing during a pause that began after the effort', () => {
+    const player = playerFor(RAMP_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(RAMP_WRITTEN_END + 10));
+    player.pause(seconds(RAMP_WRITTEN_END + 11));
+    expect(player.done(seconds(RAMP_WRITTEN_END + 20)).test.endedBy).toBeUndefined();
+  });
+
   it('is nothing the second time', () => {
     const player = playerFor(RAMP_TEST);
     player.start(seconds(0));
@@ -324,6 +348,20 @@ describe('the player around the end', () => {
 
     expect(player.stop().status).toBe('finished');
     expect(player.state().test.endedBy).toBe('done');
+  });
+
+  it('stops the clock for a suspended app, in the effort and in the cool-down — #3842', () => {
+    const player = playerFor(TWENTY_MINUTE_TEST);
+    player.start(seconds(0));
+    player.tick(seconds(1200));
+    expect(player.suspended(seconds(1200), seconds(1380)).elapsed).toBe(1200);
+    expect(player.tick(seconds(1380)).elapsed).toBe(1200);
+    // Once the effort has ended, the cool-down's own player is the one stopped.
+    // The effort ends at 1210 s of the test's clock, the cool-down's 0 s.
+    expect(player.done(seconds(1390)).elapsed).toBe(1210);
+    player.tick(seconds(1400));
+    expect(player.suspended(seconds(1400), seconds(1600)).elapsed).toBe(1220);
+    expect(player.tick(seconds(1601)).elapsed).toBe(1221);
   });
 
   it('is made for every built-in test, and refuses one with no cool-down to end into', () => {

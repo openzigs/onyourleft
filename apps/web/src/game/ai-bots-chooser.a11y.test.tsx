@@ -34,6 +34,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watts, type ModelTacticsInput } from '@onyourleft/domain';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { endRideAnswer } from './end-ride-testing';
@@ -382,5 +383,25 @@ describe('the consent names what the privacy policy says is sent (D-5.2)', () =>
       expect(POLICY_SENT, `the policy names ${words}`).toContain(words);
       expect(consent, `the consent names ${words}`).toContain(words);
     }
+  });
+});
+
+describe('#3983 — AI bots on an account the hosted sign-up still holds', () => {
+  it('says to confirm the address beside the option when the consent was held, and keeps the option', async () => {
+    const home = instance(OFFERED);
+    home.port.recordTacticsConsent = () => {
+      home.calls.push('consent');
+      return Promise.resolve({ kind: 'unconfirmed' });
+    };
+    await game(home.port);
+    await chooseAiBots();
+    await activateWithKeyboard(button(AI_BOTS_TEXT.agree) as HTMLElement);
+    await settle();
+    const status = document.querySelector('.oyl-game__ai-bots [role="status"]');
+    expect(status?.textContent).toBe(ACCOUNT_UNCONFIRMED_TEXT);
+    // The option and its consent are still there, to agree to once the address is confirmed.
+    expect(button(AI_BOTS_TEXT.agree)).toBeDefined();
+    expect(document.body.textContent).not.toContain(AI_BOTS_TEXT.problem);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 });

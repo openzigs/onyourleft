@@ -324,6 +324,7 @@ describe('the id the trainer path is handed', () => {
   it('is the plugin’s own id, unchanged', async () => {
     const port = await startedPort();
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin: port,
       profiles: [],
       now: () => unixSeconds(1_700_000_000),

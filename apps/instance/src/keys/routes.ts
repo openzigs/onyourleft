@@ -26,7 +26,9 @@ const seconds: Schema = { type: 'integer' };
 const STATEMENT: Schema = {
   type: 'object',
   properties: {
-    purpose: { type: 'string', enum: ['oyl-instance-key-v1'] },
+    // `oyl-instance-key-v2` (#3913, ADR 0109 D-4): the X-Wing key, with `kem`.
+    purpose: { type: 'string', enum: ['oyl-instance-key-v1', 'oyl-instance-key-v2'] },
+    kem: { type: 'string', enum: ['MLKEM768-X25519'] },
     instanceOrigin: { type: 'string' },
     keyId: hex,
     encryptionKey: hex,
@@ -83,7 +85,7 @@ export const INSTANCE_KEY_ROUTES: readonly Route[] = [
     operationId: 'getInstanceKeys',
     reaches: 'own',
     summary:
-      'The instance’s Ed25519 identity key, and each in-date `oyl-instance-key-v1` statement it signed for an X25519 encryption key still held, highest `serial` first, with its signature over the statement’s RFC 8785 bytes (ADR 0047 D-4, D-5). After a planned identity rotation, the old key’s `oyl-instance-identity-rotation-v1` endorsement. Plaintext: a device trusts it by the identity key it pinned from a card (D-6). `unavailable`, naming the variable, on an instance with no `OYL_INSTANCE_SECRET_KEY`.',
+      'The instance’s Ed25519 identity key, and each in-date `oyl-instance-key-v1` statement it signed for an X25519 encryption key still held — and, once it holds one, each `oyl-instance-key-v2` statement for its X-Wing (`MLKEM768-X25519`) key, which carries `kem` and shares its X25519 key’s `serial` (ADR 0109 D-4) — highest `serial` first, with its signature over the statement’s RFC 8785 bytes (ADR 0047 D-4, D-5). After a planned identity rotation, the old key’s `oyl-instance-identity-rotation-v1` endorsement. Plaintext: a device trusts it by the identity key it pinned from a card (D-6). `unavailable`, naming the variable, on an instance with no `OYL_INSTANCE_SECRET_KEY`.',
     errors: ['unavailable'],
     response: {
       contentType: 'application/json',

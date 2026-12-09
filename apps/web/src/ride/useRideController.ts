@@ -22,6 +22,7 @@
 
 import { useEffect, useSyncExternalStore } from 'react';
 
+import { NO_SCREEN_LOCK, type ScreenLock, type ScreenLockSource } from '../game/hud/wake-lock';
 import { rideInProgress, type RideController, type RideSnapshot } from './controller';
 
 /** How often the screen advances its clock. The 1 Hz grid FIT expects. */
@@ -67,6 +68,48 @@ export function useRideClock(controller: RideController): void {
       globalThis.clearInterval(handle);
     };
   }, [controller]);
+}
+
+/**
+ * Keep the screen on while `active` — #3830: the Ride screen, for a ride from
+ * Start until it is saved or discarded, workout or not.
+ *
+ * Found on the owner's tablet on 2026-12-06: only the trainer game and the
+ * side-camera pairing took the wake lock, so the system's screen timeout put
+ * the tablet to sleep partway through a ramp test on this screen.
+ *
+ * ⚠️ **Release is the half that matters** (`game/hud/wake-lock.ts`): the lock
+ * is given back when `active` turns false (the ride saved or discarded) and
+ * when the screen unmounts (the rider left the Ride screen), and a lock the
+ * platform hands over after either is given straight back.
+ *
+ * Taking it again when the page comes back into view is the source's own
+ * (`browserScreenLockSource`, #566's review), as it is for the game.
+ */
+export function useRideScreenLock(source: ScreenLockSource | undefined, active: boolean): void {
+  useEffect(() => {
+    if (source === undefined || !active) {
+      return undefined;
+    }
+    let ended = false;
+    let lock: ScreenLock = NO_SCREEN_LOCK;
+    // `acquire` resolves rather than rejects (`wake-lock.ts`); the catch is for
+    // a source that breaks that, and a ride goes on with a screen that dims.
+    void source.acquire().then(
+      (taken) => {
+        if (ended) {
+          void taken.release();
+          return;
+        }
+        lock = taken;
+      },
+      () => undefined,
+    );
+    return () => {
+      ended = true;
+      void lock.release();
+    };
+  }, [source, active]);
 }
 
 /**

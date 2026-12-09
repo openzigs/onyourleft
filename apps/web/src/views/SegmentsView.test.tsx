@@ -221,7 +221,7 @@ describe('choosing a ride', () => {
     const action = empty?.querySelector('.oyl-empty-state__action .oyl-button');
     expect(action?.tagName).toBe('A');
     expect(action?.textContent?.trim()).toBe('Import a ride');
-    expect(action?.getAttribute('href')).toBe('#/transfer');
+    expect(action?.getAttribute('href')).toBe('#/transfer/selected/import');
     expect(action?.classList.contains('oyl-button--secondary')).toBe(false);
     expect(queryAll(container, PRIMARY_BUTTON_SELECTOR)).toEqual([action]);
     expect(empty?.textContent).not.toContain('below');

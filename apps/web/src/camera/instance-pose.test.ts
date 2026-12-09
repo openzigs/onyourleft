@@ -519,6 +519,8 @@ describe('a stop that says why (#1106, ruling 3)', () => {
     [403, 'sealed_required', 'not-sealed'],
     [401, 'unauthenticated', 'not-sealed'],
     [404, 'not_found', 'instance-without-pictures'],
+    // #3983: the hosted sign-up's hold, until the rider's address is confirmed.
+    [403, 'account_unconfirmed', 'account-unconfirmed'],
   ] as const)(
     'stops for good on %i %s, as %s, and sends nothing more',
     async (status, code, why) => {

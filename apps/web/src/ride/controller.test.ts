@@ -47,6 +47,7 @@ import {
   type CalorieRider,
   type GeographicPosition,
   type RouteProfile,
+  type Seconds,
   type UnixSeconds,
   type Watts,
   type WorkoutBlock,
@@ -181,6 +182,7 @@ import {
   type RideController,
   type RideSavePort,
   type RideWorkoutSnapshot,
+  type WorkoutChoices,
 } from './controller';
 import { gameTrainerFrom, gameTrainerPortOver } from '../game/trainer-port';
 import { lapSplits } from '../game/hud/lap-splits';
@@ -215,6 +217,7 @@ import {
   NOT_PERMITTED,
   ONE_CONTROLLER_AT_A_TIME,
   POWER_BUT_NO_CONTROL,
+  servicesNotRead,
 } from './pairing-words';
 import {
   int16,
@@ -351,7 +354,10 @@ interface BenchOptions {
    * How the simulated machine behaves — #372. `retainsTargetsThroughStop` is
    * the trainer that issue was measured on.
    */
-  readonly machine?: Pick<FtmsOptions, 'retainsTargetsThroughStop' | 'minTargetPower'>;
+  readonly machine?: Pick<
+    FtmsOptions,
+    'retainsTargetsThroughStop' | 'minTargetPower' | 'supportsSimulation'
+  >;
   /** The same for the `two-trainers` NEO, which `machine` does not reach (#1305). */
   readonly secondMachine?: Pick<FtmsOptions, 'retainsTargetsThroughStop' | 'minTargetPower'>;
   /**
@@ -568,7 +574,9 @@ function benchWith(options: BenchOptions = {}): Bench {
         },
       ),
       canSetPower: true,
-      canSimulate: true,
+      // #3619: Target Setting bit 13 as the machine was built, so a machine
+      // that refuses `0x11` is also one the controller is told cannot simulate.
+      canSimulate: options.machine?.supportsSimulation ?? true,
       powerRange,
     };
     control = connection.control;
@@ -1219,6 +1227,12 @@ describe('#14 — riding a saved workout on this screen', () => {
     // has not granted control answers every setpoint 0x05 Control Not
     // Permitted, so a workout started here would run its clock and control
     // nothing. The refusal is a return value the screen can act on.
+    //
+    // #3616 keeps this, for a different caller: the screen no longer comes
+    // here without control, because its Ride is `rideWorkout`, which asks
+    // first (§"#3616" below). `startWorkout` itself still asks nothing, so
+    // anything that is not the rider's press still cannot start a workout —
+    // and so write a target — on a trainer that has not granted control.
     const rig = benchWith();
     await rig.controller.pair('trainer');
 
@@ -1228,9 +1242,35 @@ describe('#14 — riding a saved workout on this screen', () => {
   });
 
   it('refuses to start with no controllable trainer at all', async () => {
+    // #3616: and so does the rider's press, which has no machine to ask.
     const rig = benchWith({ withTrainerControl: false });
     await rig.controller.pair('trainer');
     expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(false);
+    expect(await rig.controller.rideWorkout(twoIntervals(), THRESHOLD)).toBe(false);
+    expect(rig.controller.getSnapshot().phase).toBe('idle');
+    rig.controller.dispose();
+  });
+
+  it('refuses a start the plan does not have, and leaves the workout being ridden as it was — #3616', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(true);
+    await ride(rig, 2);
+    const other = savedWorkout(
+      [{ kind: 'steady', seconds: seconds(10), target: thresholdShare(0.5) }],
+      'Other',
+    );
+    for (const startAt of [10, 99, -1]) {
+      expect(
+        rig.controller.startWorkout(other, THRESHOLD, undefined, {
+          startAt: startAt as Seconds,
+        }),
+      ).toBe(false);
+    }
+    expect(rig.controller.getSnapshot().workout?.name).toBe('Test');
+    expect(rig.controller.getSnapshot().workout?.status).toBe('running');
     rig.controller.dispose();
   });
 
@@ -2095,6 +2135,87 @@ describe('a release is one Stop, and it is not a loss — #372', () => {
 
     await rig.controller.requestTrainerControl();
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+});
+
+describe('the rider’s ERG switch in a running workout, through the real controller — #3619', () => {
+  const THRESHOLD = watts(250);
+  const FLOOR = 40;
+  const record = (): WorkoutRecord => ({
+    id: workoutId('w3619'),
+    createdBy: ATHLETE_A,
+    name: 'Tempo',
+    workout: {
+      name: 'Tempo',
+      blocks: [{ kind: 'steady', seconds: seconds(600), target: thresholdShare(0.8) }],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  async function riding(supportsSimulation = true): Promise<Bench> {
+    const rig = benchWith({
+      machine: {
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(FLOOR),
+        supportsSimulation,
+      },
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(record(), THRESHOLD)).toBe(true);
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    return rig;
+  }
+
+  it('off writes the flat road and no 0x05; on writes the block’s target again', async () => {
+    const rig = await riding();
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBe('on');
+    const before = rig.written.length;
+
+    expect(rig.controller.setWorkoutErg(false)).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    const off = rig.written.slice(before);
+    expect(off.map((write) => write[0])).toStrictEqual([SET_SIMULATION]);
+    expect(rig.bench.device(TRAINER).inspect().ftms?.simulation?.grade).toBe(0);
+    expect(rig.targetOnTheTrainer()).toBeUndefined();
+    const snapshot = rig.controller.getSnapshot().workout;
+    expect(snapshot?.ergSwitch).toBe('off');
+    expect(snapshot?.flatRoad).toBe(true);
+    expect(snapshot?.holdingWatts).toBeUndefined();
+    expect(snapshot?.status).toBe('running');
+
+    const beforeOn = rig.written.length;
+    expect(rig.controller.setWorkoutErg(true)).toBe(true);
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(beforeOn)).toStrictEqual([[0x05, 200, 0]]);
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBe('on');
+    rig.controller.dispose();
+  });
+
+  it('is not offered, and refused, on a trainer without bit 13', async () => {
+    const rig = await riding(false);
+    expect(rig.controller.getSnapshot().workout?.ergSwitch).toBeUndefined();
+    expect(rig.controller.setWorkoutErg(false)).toBe(false);
+    const before = rig.written.length;
+    await ride(rig, 3);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before).some((write) => write[0] === SET_SIMULATION)).toBe(false);
+    expect(rig.targetOnTheTrainer()).toBe(200);
+    rig.controller.dispose();
+  });
+
+  it('is refused with no workout', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    expect(rig.controller.setWorkoutErg(false)).toBe(false);
     rig.controller.dispose();
   });
 });
@@ -4552,6 +4673,7 @@ describe('a forget Bluetooth does not confirm, inside the Android shell — #718
     };
     const deadlines: Array<() => void> = [];
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [heartRateProfile],
       now: () => unixSeconds(1),
@@ -7811,6 +7933,87 @@ describe('#2349 — ending a ride asks: Save ride, Discard ride or Keep riding',
 });
 
 describe('#1111 — the game HUD’s moving time is the recorder’s, and the saved ride’s', () => {
+  it('tells the game a pause the rider made from the recorder’s own, which pedalling ends (#3621)', async () => {
+    let presence: RiderPresence = 'present';
+    const rig = benchWith({
+      rideSave: storeSavePort(),
+      presence: { riderPresence: () => presence },
+    });
+    const hud = gameTrainerPortOver(rig.controller);
+    await rig.controller.pair('trainer');
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    await rig.controller.start();
+    await ride(rig, 5);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+
+    // The rider's Pause.
+    await rig.controller.pause();
+    await ride(rig, 3);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    await rig.controller.resume();
+    await ride(rig, 3);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+
+    // The recorder's own auto-pause: paused, and not by the rider.
+    presence = 'absent';
+    await ride(rig, DEFAULT_AUTO_PAUSE_AFTER_SECONDS + 3);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    rig.controller.dispose();
+  });
+
+  it('a recovered ride comes back paused and not by the rider, and the rider’s pedalling resumes it (#3621)', async () => {
+    const first = benchWith();
+    await first.controller.pair('trainer');
+    await first.controller.start();
+    await ride(first, 4);
+    first.controller.dispose();
+    const id = recordingSessionId(first.sessionIds[0] ?? '');
+
+    const next = benchWith();
+    const hud = gameTrainerPortOver(next.controller);
+    await next.controller.refreshRecoverable();
+    expect(await next.controller.continueRecovered(id)).toBe(true);
+    // The crash gap is the recorder's own pause: nobody asked for it.
+    expect(next.controller.getSnapshot().phase).toBe('paused');
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    // So the game says nothing of it, and the first readings of a rider pedalling end it.
+    await next.controller.pair('trainer');
+    await ride(next, 3);
+    expect(next.controller.getSnapshot().phase).toBe('recording');
+    expect(hud.recordingPaused?.()).toBe(false);
+    next.controller.dispose();
+  });
+
+  it('a ride that crashed while the rider had it paused comes back paused by the rider, and pedalling does not resume it (#3621)', async () => {
+    const first = benchWith();
+    await first.controller.pair('trainer');
+    await first.controller.start();
+    await ride(first, 4);
+    await first.controller.pause();
+    await ride(first, 2);
+    first.controller.dispose();
+    const id = recordingSessionId(first.sessionIds[0] ?? '');
+
+    const next = benchWith();
+    const hud = gameTrainerPortOver(next.controller);
+    await next.controller.refreshRecoverable();
+    expect(await next.controller.continueRecovered(id)).toBe(true);
+    expect(hud.recordingPaused?.()).toBe(true);
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    // The rider's pause is the rider's to end: pedalling leaves it, their Resume ends it.
+    await next.controller.pair('trainer');
+    await ride(next, 3);
+    expect(next.controller.getSnapshot().phase).toBe('paused');
+    expect(hud.recordingPausedByRider?.()).toBe(true);
+    await next.controller.resume();
+    expect(hud.recordingPaused?.()).toBe(false);
+    expect(hud.recordingPausedByRider?.()).toBe(false);
+    next.controller.dispose();
+  });
+
   it('climbs while riding, holds through a pause and an auto-pause, and is what the activity saves', async () => {
     // The port `main.tsx` builds over this controller — the HUD's ONLY source
     // for the figure (`GameView` reads `rideMovingSeconds()` every frame).
@@ -11205,6 +11408,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
         readonly thresholdHeartRate: ReturnType<typeof beatsPerMinute>;
         readonly assumed: { readonly power: boolean; readonly heartRate: boolean };
       };
+      readonly choices?: WorkoutChoices;
     } = {},
   ) {
     const rig = benchWith({
@@ -11225,6 +11429,7 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
         holdWorkout(),
         THRESHOLD,
         options.own === false ? undefined : (options.context ?? OWN),
+        options.choices,
       ),
     ).toBe(true);
     return rig;
@@ -11620,6 +11825,18 @@ describe('#1240 — the heart-rate hold, through the real controller, session an
     rig.controller.dispose();
   }, 30_000);
 
+  it('ridden from a starting point: no hold runs, even with the rider’s own threshold heart rate — #3682', async () => {
+    // A starting point is an assumed threshold (ADR 0048 H1): the context the
+    // screen would pass is dropped by the controller, not trusted to be absent.
+    const rig = await holding({ choices: { against: 'starting-point' } });
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    expect(targetsSent(rig)).toEqual([100]);
+    expect(rig.controller.getSnapshot().workout?.against).toBe('starting-point');
+    expect(rig.controller.getSnapshot().workout?.hold?.off).toBe('thresholds');
+    rig.controller.dispose();
+  });
+
   it('a range above the rider’s own threshold heart rate: steady, and the screen says the range is why, strap or not', async () => {
     const rig = await holding({
       context: {
@@ -11873,7 +12090,13 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     rig.controller.dispose();
   });
 
-  it('after control is lost, past a block change and the grace: no mark, no sentence, "No target" — #1307’s third review', async () => {
+  it('after control is lost the workout holds its place, short of the block change: no mark, no sentence, no write — #1307’s third review, #3616', async () => {
+    // ⚠️ #3616 changed this case's premise. It rode on PAST the block change
+    // and its grace with control lost, because the next tick used to resume a
+    // workout `onControlLost` had paused — the clock ran on while every target
+    // was refused, which #3616 found and fixed. Now the workout holds where
+    // control went, so what is asserted is that it stays there, writes
+    // nothing, and the graph still vouches for nothing.
     // 150 W for 6 s, then 250 W.
     const rig = await riding();
     rig.controller.startWorkout(
@@ -11903,15 +12126,17 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
     expect(lost.workout.hasControl).toBe(false);
     expect(rig.written.slice(writes).filter((bytes) => bytes[0] === 0x05)).toEqual([]);
-    expect(lost.workout.elapsedSeconds).toBeGreaterThanOrEqual(6 + HELD_GRACE_SECONDS);
+    // #3616: paused in the first block, fourteen seconds later.
+    expect(lost.workout.status).toBe('paused');
+    expect(lost.workout.elapsedSeconds).toBeLessThan(6);
     expect(lost.workout.holdingWatts).toBe(150);
     // Nothing is "confirmed instead" of a target that was never sent.
     expect(lost.marked).toBeUndefined();
     expect(lost.key).toBe('');
     expect([lost.plan.asked, lost.plan.heldArea, lost.plan.heldEdge]).toEqual(['', '', '']);
-    expect(lost.plan.toCome.bands.join('')).not.toBe('');
-    expect(lost.caption).toBe(`No target · You ${String(lost.livePower)} W`);
-    expect(lost.strip.startsWith('No target · ')).toBe(true);
+    expect(lost.plan.blocks.bands.join('')).not.toBe('');
+    expect(lost.caption).toBe(`Paused · No target · You ${String(lost.livePower)} W`);
+    expect(lost.strip).toBe('Paused · No target');
     expect(lost.name).toContain('Target the trainer last confirmed: 150 W.');
     expect(lost.name).not.toContain('asks for');
     rig.controller.dispose();
@@ -11936,13 +12161,14 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     rig.bench.device(TRAINER).script({ kind: 'control-permission-lost' });
     rig.bench.advance(seconds(1));
     await flushMicrotasks(20);
-    // The loss pauses the workout; riding on resumes it, with no control.
+    // The loss pauses the workout. ⚠️ Riding on used to resume it, with no
+    // control; since #3616 it stays paused until control is back.
     for (let second = 0; second < 2; second += 1) {
       await ride(rig, 1);
       await flushMicrotasks(20);
     }
-    expect(said(rig).workout.status).toBe('running');
-    expect(said(rig).strip.startsWith('No target · ')).toBe(true);
+    expect(said(rig).workout.status).toBe('paused');
+    expect(said(rig).strip).toBe('Paused · No target');
 
     await rig.controller.requestTrainerControl();
     await flushMicrotasks(20);
@@ -11953,8 +12179,9 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(retaken.workout.holdingWatts).toBe(250);
     expect(rig.controller.getSnapshot().trainer.target).toEqual({ kind: 'none' });
     // Nothing vouches for the 250 W: it was acknowledged before the loss.
-    expect(retaken.caption).toBe(`No target · You ${String(retaken.livePower)} W`);
-    expect(retaken.strip.startsWith('No target · ')).toBe(true);
+    // #3616: and the workout is still paused until the next tick resumes it.
+    expect(retaken.caption).toBe(`Paused · No target · You ${String(retaken.livePower)} W`);
+    expect(retaken.strip).toBe('Paused · No target');
     expect(retaken.marked).toBeUndefined();
 
     // The next tick writes the block's target and the trainer acknowledges it.
@@ -12022,20 +12249,25 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       // The grid shows no power from a trainer whose link is down, and the
       // graph says the same: no power, not the last one read.
       expect(dropped.livePower).toBeUndefined();
-      expect(dropped.caption).toBe('No target · No power reading');
-      expect(dropped.workout.trace?.at(-1)?.power).toBeUndefined();
-      expect(dropped.strip.startsWith('No target · ')).toBe(true);
+      // #3616: paused, where it used to run on with no trainer.
+      expect(dropped.caption).toBe('Paused · No target · No power reading');
+      // #3616: and a paused workout samples nothing, so no second after the
+      // drop is in the trace at all — where one used to be, with no power.
+      expect(dropped.workout.trace?.at(-1)?.at).toBeLessThanOrEqual(droppedAt);
+      expect(dropped.strip).toBe('Paused · No target');
       expect(dropped.marked).toBeUndefined();
 
       // Back by itself. The link is up and control is not: FTMS ends control
       // with the connection, and nothing here asks for it again unbidden.
+      // ⚠️ #3616: so the workout stays PAUSED. It said `running` here until
+      // #3616, whose ruling is that a workout without control holds its place.
       await rideOn(rig, 4);
       const back = said(rig);
       expect(states(rig)).toEqual(['connected']);
-      expect(back.workout.status).toBe('running');
+      expect(back.workout.status).toBe('paused');
       expect(back.workout.hasControl).toBe(false);
-      expect(back.caption).toBe(`No target · You ${String(back.livePower)} W`);
-      expect(back.strip.startsWith('No target · ')).toBe(true);
+      expect(back.caption).toBe(`Paused · No target · You ${String(back.livePower)} W`);
+      expect(back.strip).toBe('Paused · No target');
 
       // The rider takes control back. The session still has the 250 W it
       // wrote before the drop; nothing has acknowledged it since.
@@ -12045,8 +12277,8 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       expect(retaken.workout.hasControl).toBe(true);
       expect(retaken.workout.holdingWatts).toBe(250);
       expect(rig.controller.getSnapshot().trainer.lost).toBeUndefined();
-      expect(retaken.caption).toBe(`No target · You ${String(retaken.livePower)} W`);
-      expect(retaken.strip.startsWith('No target · ')).toBe(true);
+      expect(retaken.caption).toBe(`Paused · No target · You ${String(retaken.livePower)} W`);
+      expect(retaken.strip).toBe('Paused · No target');
       expect(retaken.marked).toBeUndefined();
 
       // The next tick writes the block's target again and it is acknowledged.
@@ -12062,11 +12294,13 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       const trace = confirmed.workout.trace ?? [];
       expect(trace.at(-1)?.target).toBe(250);
       // And no second from the drop to the write's own tick was drawn as a
-      // target the trainer held.
+      // target the trainer held. ⚠️ #3616: this counted at least five such
+      // seconds, drawn with no target while the workout ran on without its
+      // trainer; the paused stretch now draws nothing at all (the trace ended
+      // at the drop, above), so there may be none to count.
       const unvouched = trace.filter(
         (sample) => sample.at > droppedAt && sample.at < trace.at(-1)!.at,
       );
-      expect(unvouched.length).toBeGreaterThanOrEqual(5);
       expect(unvouched.filter((sample) => sample.target !== undefined)).toEqual([]);
       rig.controller.dispose();
     });
@@ -12084,8 +12318,9 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
       expect(states(rig)).toEqual(['disconnected']);
       expect(dropped.workout.hasControl).toBe(false);
       expect(dropped.livePower).toBeUndefined();
-      expect(dropped.caption).toBe('No target · No power reading');
-      expect(dropped.strip.startsWith('No target · ')).toBe(true);
+      // #3616: paused, where it used to run on with no trainer.
+      expect(dropped.caption).toBe('Paused · No target · No power reading');
+      expect(dropped.strip).toBe('Paused · No target');
 
       const id = rig.controller.getSnapshot().sensors[0]!.id;
       await rig.controller.unpair(id);
@@ -12243,7 +12478,15 @@ describe('#1307 — what the workout’s graph is drawn from, through the real c
     expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
     const before = rig.controller.getSnapshot().workout?.trace?.length ?? 0;
     await ride(rig, 4);
+    // ⚠️ #3616: the workout holds its place while control is lost, so the
+    // graph samples nothing at all — it used to sample on, with no target.
+    expect(rig.controller.getSnapshot().workout?.status).toBe('paused');
+    expect(rig.controller.getSnapshot().workout?.trace?.length).toBe(before);
 
+    // Control taken back: the first tick resumes and writes, and its sample
+    // still vouches for nothing — the 150 W from before the loss included.
+    await rig.controller.requestTrainerControl();
+    await ride(rig, 1);
     const after = (rig.controller.getSnapshot().workout?.trace ?? []).slice(before);
     expect(after.length).toBeGreaterThan(0);
     expect(after.every((each) => each.target === undefined)).toBe(true);
@@ -14205,6 +14448,330 @@ describe('#1434 — what the target band is drawn from, through the real control
   });
 });
 
+describe('#3616 — one Ride press asks for control, starts the recording and starts the workout', () => {
+  const THRESHOLD = watts(250);
+  const step = (length: number, share: number, label?: string): WorkoutBlock => ({
+    kind: 'steady',
+    seconds: seconds(length),
+    target: thresholdShare(share),
+    ...(label === undefined ? {} : { label }),
+  });
+  /** A warm-up at 100 W, then 200 W, then 150 W, a minute each. */
+  const steps: WorkoutRecord = {
+    id: workoutId('w-steps'),
+    createdBy: ATHLETE_A,
+    name: 'Steps',
+    workout: {
+      name: 'Steps',
+      blocks: [step(60, 0.4, 'Warm-up'), step(60, 0.8), step(60, 0.6)],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  };
+  const REQUEST_CONTROL = 0x00;
+  const SET_TARGET_POWER = 0x05;
+  /** Every Set Target Power written, in watts, in order. */
+  const targetsWritten = (rig: Bench): number[] =>
+    rig.written
+      .filter((octets) => octets[0] === SET_TARGET_POWER)
+      .map((octets) => (octets[1] ?? 0) + ((octets[2] ?? 0) << 8));
+
+  it('asks for control, starts recording and starts the workout, and the trainer then gets the first step’s target', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
+    expect(rig.controller.getSnapshot().phase).toBe('idle');
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(true);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.trainer.hasControl).toBe(true);
+    expect(after.phase).toBe('recording');
+    expect(after.workout?.status).toBe('running');
+    // The workout's clock and the recording's begin together.
+    expect(after.workout?.elapsedSeconds).toBe(0);
+
+    await ride(rig, 2);
+    await flushMicrotasks();
+    // Control was asked for before any target was written…
+    const opcodes = rig.written.map((octets) => octets[0]);
+    expect(opcodes.indexOf(REQUEST_CONTROL)).toBeGreaterThanOrEqual(0);
+    expect(opcodes.indexOf(REQUEST_CONTROL)).toBeLessThan(opcodes.indexOf(SET_TARGET_POWER));
+    // …and the first target is the first step's, read from the machine.
+    expect(targetsWritten(rig)[0]).toBe(100);
+    expect(rig.targetOnTheTrainer()).toBe(100);
+    rig.controller.dispose();
+  });
+
+  it('asks nothing of a trainer already in control, and starts with the ride already recording', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const sessions = rig.sessionIds.length;
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(true);
+    await ride(rig, 2);
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    // The same recording, not a second one.
+    expect(rig.sessionIds.length).toBe(sessions);
+    expect(targetsWritten(rig)[0]).toBe(100);
+    rig.controller.dispose();
+  });
+
+  it('starts nothing and writes no target when the trainer refuses control, and says the refusal', async () => {
+    const rig = benchWith({ controlHeldByAnotherApp: true });
+    await rig.controller.pair('trainer');
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.workout).toBeUndefined();
+    expect(after.phase).toBe('idle');
+    // The words the Ride screen's own Ask button gets for the same answer (#1435).
+    expect(after.trainer.refusal).toBe(POWER_BUT_NO_CONTROL);
+    await ride(rig, 5);
+    expect(targetsWritten(rig)).toEqual([]);
+    rig.controller.dispose();
+  });
+
+  it('ignores a second press while the trainer is still answering the first', async () => {
+    const rig = benchWith({ holdControlAnswer: true });
+    await rig.controller.pair('trainer');
+
+    const first = rig.controller.rideWorkout(steps, THRESHOLD);
+    await flushMicrotasks(20);
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+    rig.deliverHeldControlAnswer();
+    expect(await first).toBe(true);
+
+    expect(rig.written.filter((octets) => octets[0] === REQUEST_CONTROL)).toHaveLength(1);
+    expect(rig.sessionIds).toHaveLength(1);
+    expect(rig.controller.getSnapshot().workout?.status).toBe('running');
+    rig.controller.dispose();
+  });
+
+  it('from a ride stopped and saved, starts a NEW recording and the workout, whose clock and targets then run — the tablet check of 2026-12-02', async () => {
+    // The owner's case: a ride saved, then *Ride* on a workout. The press used
+    // to start the recording only from `idle`, so a stopped ride stayed
+    // stopped, nothing ticked the workout, and it sat at 0 s with no target.
+    const { port, saved } = savePort();
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    expect(saved).toEqual(['saved-ride']);
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    const sessions = rig.sessionIds.length;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(true);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.phase).toBe('recording');
+    // The saved ride is put away, as *Start a new ride* puts it away.
+    expect(after.saveState).not.toBe('saved');
+    expect(after.savedActivityId).toBeUndefined();
+    // A second recording, not the stopped one carried on.
+    expect(rig.sessionIds.length).toBe(sessions + 1);
+    await ride(rig, 3);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.elapsedSeconds).toBeGreaterThanOrEqual(2);
+    expect(targetsWritten(rig)[0]).toBe(100);
+    expect(rig.targetOnTheTrainer()).toBe(100);
+    rig.controller.dispose();
+  });
+
+  it('from a ride whose save failed, starts nothing and asks the trainer nothing: the failed save stays on the screen', async () => {
+    // `canStartNewRide`'s data-safety half: the recorder is the only copy.
+    const { port } = savePort({
+      putFinishedRide: () => Promise.reject(new Error('the device is full')),
+    });
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    expect(rig.controller.getSnapshot().saveState).toBe('failed');
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+
+    const after = rig.controller.getSnapshot();
+    expect(after.phase).toBe('stopped');
+    expect(after.saveState).toBe('failed');
+    expect(after.workout).toBeUndefined();
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    rig.controller.dispose();
+  });
+
+  it('while the ride is still stopping, starts nothing and asks the trainer nothing — #3626’s review', async () => {
+    // The final checkpoint is held: `stopping`, with the save not begun, so
+    // `saveState` still says the last ride's `unavailable`.
+    let holding = false;
+    let release: () => void = () => undefined;
+    const rig = benchWith({
+      rideSave: savePort().port,
+      checkpointStore: {
+        putRecordingSession: async (record) => {
+          if (holding) {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          }
+          return harness.write(async (store) => store.putRecordingSession(record));
+        },
+      },
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    holding = true;
+    const stopping = rig.controller.confirmStop();
+    await flushMicrotasks(20);
+    const during = rig.controller.getSnapshot();
+    expect(during.phase).toBe('stopped');
+    expect(during.stopping).toBe(true);
+    expect(during.saveState).toBe('unavailable');
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+
+    holding = false;
+    release();
+    await stopping;
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    expect(rig.controller.getSnapshot().phase).toBe('stopped');
+    rig.controller.dispose();
+  });
+
+  it('while the ride is still saving, starts nothing and asks the trainer nothing — #3626’s review', async () => {
+    let release: () => void = () => undefined;
+    const { port } = savePort({
+      putFinishedRide: async (finished) => {
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return finished.activity.id;
+      },
+    });
+    const rig = benchWith({ rideSave: port });
+    await rig.controller.pair('trainer');
+    await rig.controller.start();
+    await ride(rig, 3);
+    rig.controller.armStop();
+    const stopping = rig.controller.confirmStop();
+    for (let turn = 0; rig.controller.getSnapshot().saveState !== 'saving'; turn += 1) {
+      if (turn > 50) throw new Error('the save never began');
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    }
+    rig.written.length = 0;
+
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(false);
+    expect(rig.written.map((octets) => octets[0])).not.toContain(REQUEST_CONTROL);
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().saveState).toBe('saving');
+
+    release();
+    await stopping;
+    expect(rig.controller.getSnapshot().saveState).toBe('saved');
+    rig.controller.dispose();
+  });
+
+  it('started at a step, writes that step’s target first and its clock starts there', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(steps, THRESHOLD, undefined, { startAt: seconds(60) }),
+    ).toBe(true);
+    expect(rig.controller.getSnapshot().workout?.elapsedSeconds).toBe(60);
+    await ride(rig, 2);
+    await flushMicrotasks();
+    // 0.8 of 250 W. The warm-up's 100 W is never written.
+    expect(targetsWritten(rig)).toEqual([200]);
+    expect(rig.controller.getSnapshot().workout?.elapsedSeconds).toBeGreaterThanOrEqual(61);
+    rig.controller.dispose();
+  });
+
+  it('started at a time, writes the target at that time first', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    // 2:30 in: the third step's, 0.6 of 250 W.
+    expect(
+      await rig.controller.rideWorkout(steps, THRESHOLD, undefined, { startAt: seconds(150) }),
+    ).toBe(true);
+    await ride(rig, 2);
+    await flushMicrotasks();
+    expect(targetsWritten(rig)).toEqual([150]);
+    rig.controller.dispose();
+  });
+
+  it('a workout started before Start ride begins its clock with the recording, not at the press', async () => {
+    // The read-only inference the issue asked to check, and it was real: the
+    // workout's clock ran from the press, and the first recording tick put
+    // the rider as far into the plan as the gap had lasted.
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    expect(rig.controller.startWorkout(steps, THRESHOLD)).toBe(true);
+    // A minute before the rider presses Start ride; nothing is ticked meanwhile.
+    await ride(rig, 60);
+    expect(targetsWritten(rig)).toEqual([]);
+    await rig.controller.start();
+    await ride(rig, 1);
+    await flushMicrotasks();
+    expect(rig.controller.getSnapshot().workout?.elapsedSeconds).toBeLessThanOrEqual(2);
+    // Still the warm-up's target, not the second step's.
+    expect(targetsWritten(rig)[0]).toBe(100);
+    rig.controller.dispose();
+  });
+
+  it('control lost by permission (the link still up) pauses the workout clock until control is back', async () => {
+    // The second read-only inference, also real: `onControlLost` paused the
+    // workout, and the next recording tick resumed it — so after a `0xFF` the
+    // clock ran on while every target was refused.
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    expect(await rig.controller.rideWorkout(steps, THRESHOLD)).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks();
+
+    rig.permissionLost();
+    await flushMicrotasks();
+    const at = rig.controller.getSnapshot().workout?.elapsedSeconds ?? -1;
+    rig.written.length = 0;
+    await ride(rig, 10);
+    await flushMicrotasks();
+
+    const lost = rig.controller.getSnapshot();
+    expect(lost.trainer.hasControl).toBe(false);
+    // The link is still up: this is not the reconnect's hold.
+    expect(lost.sensors.map((sensor) => sensor.state)).toEqual(['connected']);
+    expect(lost.workout?.status).toBe('paused');
+    expect(lost.workout?.elapsedSeconds).toBe(at);
+    expect(targetsWritten(rig)).toEqual([]);
+
+    // The rider's Ask is granted: it picks up where it was.
+    await rig.controller.requestTrainerControl();
+    await ride(rig, 2);
+    await flushMicrotasks();
+    const back = rig.controller.getSnapshot().workout;
+    expect(back?.status).toBe('running');
+    expect(back?.elapsedSeconds).toBeGreaterThan(at);
+    expect(back?.elapsedSeconds).toBeLessThanOrEqual(at + 4);
+    expect(targetsWritten(rig)[0]).toBe(100);
+    rig.controller.dispose();
+  });
+});
+
 describe('#1319 — a workout’s blocks are the recording’s, and are saved with the ride', () => {
   const THRESHOLD = watts(250);
   const steady = (length: number, target: number): WorkoutBlock => ({
@@ -14270,6 +14837,51 @@ describe('#1319 — a workout’s blocks are the recording’s, and are saved wi
     expect(ridden[2]!.startedAt).toBe(ridden[1]!.startedAt + 6);
     // From the samples the save wrote: the bench's trainer reports power.
     expect(ridden.every((each) => each.averagePower !== undefined)).toBe(true);
+    rig.controller.dispose();
+  });
+
+  it('#3616: started at a step, the blocks before it are skipped and the one it starts in carries the offset', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(threeBlocks, THRESHOLD, undefined, { startAt: seconds(4) }),
+    ).toBe(true);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    expect(rig.controller.getSnapshot().workout?.status).toBe('finished');
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+
+    const blocks = await savedBlocks();
+    // Nothing before the start is counted as done: the warm-up is skipped,
+    // and the block started at its own beginning is ridden whole.
+    expect(blocks?.map((each) => each.outcome)).toEqual(['skipped', 'ridden', 'ridden']);
+    expect(blocks?.[0]).toEqual({ outcome: 'skipped', block: WARM });
+    const [hard, easy] =
+      blocks?.flatMap((each) => (each.outcome === 'skipped' ? [] : [each])) ?? [];
+    expect(hard?.startOffset).toBe(4);
+    expect(hard?.elapsedTime).toBe(6);
+    expect(easy?.startOffset).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('#3616: started at a time inside a block, that block is cut short and carries the offset', async () => {
+    const rig = benchWith({ rideSave: storeSavePort() });
+    await rig.controller.pair('trainer');
+    expect(
+      await rig.controller.rideWorkout(threeBlocks, THRESHOLD, undefined, { startAt: seconds(7) }),
+    ).toBe(true);
+    await rideUntil(rig, 14);
+    await ride(rig, 2);
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+
+    const blocks = await savedBlocks();
+    expect(blocks?.map((each) => each.outcome)).toEqual(['skipped', 'cut-short', 'ridden']);
+    const [hard] = blocks?.flatMap((each) => (each.outcome === 'skipped' ? [] : [each])) ?? [];
+    expect(hard?.startOffset).toBe(7);
+    // Only what was ridden of it: from 7 s to its end at 10 s.
+    expect(hard?.elapsedTime).toBe(3);
     rig.controller.dispose();
   });
 
@@ -14445,7 +15057,12 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
       connectRejectsWith: new Error('Connection timeout.'),
     });
     const controller = over(
-      createCapacitorTransport({ plugin, profiles: [heartRateProfile], now: () => unixSeconds(1) }),
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
     );
 
     await controller.pair('heart-rate');
@@ -14454,6 +15071,29 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
     // radio found the device a moment before.
     expect(controller.getSnapshot().pairingError).toBe(linkNotMade('HRM 04B1'));
     expect(controller.getSnapshot().pairingError).not.toContain('Connection timeout');
+    expect(controller.getSnapshot().sensors).toEqual([]);
+    controller.dispose();
+  });
+
+  it('says what to try, never "Characteristic not found.", when Android cannot list the services — #3713', async () => {
+    const plugin = scriptedPort({
+      chooses: { deviceId: 'AA:BB:CC:DD:EE:01', name: 'KICKR 1F2A' },
+      // Discovery fails, and so does the one silent retry.
+      discoveryFailures: 2,
+    });
+    const controller = over(
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
+    );
+
+    await controller.pair('heart-rate');
+
+    expect(controller.getSnapshot().pairingError).toBe(servicesNotRead('KICKR 1F2A'));
+    expect(controller.getSnapshot().pairingError).not.toMatch(/characteristic|discovery/i);
     expect(controller.getSnapshot().sensors).toEqual([]);
     controller.dispose();
   });

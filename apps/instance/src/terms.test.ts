@@ -60,6 +60,7 @@ describe('the terms page (#909)', () => {
     expect(await (await fetch(`${withTerms}/instance`)).json()).toEqual({
       name: 'Club',
       termsVersion: '2026-11-01',
+      usernames: 'off',
     });
     expect(await (await fetch(`${withTerms}/legal`)).text()).toContain(
       '<a href="/terms">Terms of service</a>',
@@ -69,6 +70,7 @@ describe('the terms page (#909)', () => {
     expect(await (await fetch(`${without}/instance`)).json()).toEqual({
       name: 'Club',
       termsVersion: null,
+      usernames: 'off',
     });
     expect(await (await fetch(`${without}/legal`)).text()).toContain(
       'This instance has published no terms of service.',
@@ -126,6 +128,35 @@ describe('the terms settings (#909)', () => {
     // A placeholder must never be published, and a waiting account can still export and erase.
     expect(html).not.toContain('Not settled yet');
     expect(html).not.toContain('and nothing else');
+  });
+
+  it('renders the hosted instance’s draft (#3515), which says who may use it and that no checkout is open', () => {
+    const draft = readFileSync(
+      new URL('../../../docs/hosted/terms-of-service.md', import.meta.url),
+      'utf8',
+    );
+    const problems: string[] = [];
+    const settings = readTermsSettings({ termsText: draft, termsVersion: '2026-12-08' }, problems);
+    expect(problems).toEqual([]);
+    const html = renderTerms(settings?.text ?? '');
+    expect(html.startsWith('<h1>Terms of service</h1>')).toBe(true);
+    // The beta's four limits (ADR 0105, amendment of 2026-12-04, point 2).
+    expect(html).toContain('<strong>By invitation only.</strong>');
+    expect(html).toContain('You must be <strong>18 or over</strong>');
+    expect(html).toContain('<strong>In the United States only.</strong>');
+    expect(html).toContain(
+      '<strong>It is not offered in the European Union or the United Kingdom</strong>',
+    );
+    expect(html).toContain('<strong>There is no paid plan yet.</strong> No checkout is open');
+    expect(html).toContain(
+      '<strong>The project runs this server and can read what you sync to it</strong>',
+    );
+    // The CC BY 4.0 attribution travels with the served text.
+    expect(html).toContain('Basecamp open-source policies');
+    // Nothing above the marker, and no single-asterisk emphasis the renderer would print as text.
+    expect(html).not.toContain('A draft, pending the owner');
+    expect(html).not.toContain('#3515');
+    expect(settings?.text ?? '').not.toMatch(/(^|[^*])\*[^*\s][^*]*\*(?!\*)/m);
   });
 });
 

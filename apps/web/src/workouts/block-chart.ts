@@ -25,7 +25,12 @@
  * {@link CHART_TOP_SHARE} — or the workout's hardest target, if that is higher
  * — so 100 % of threshold is drawn at the same height on every workout that
  * stays under it, and the dashed rule at 100 % ({@link BlockChartPaths.rule})
- * is a reference a rider can read a block against. No number is drawn: the
+ * is a reference a rider can read a block against.
+ *
+ * A list of cards draws every card on {@link CARD_TOP_SHARE} instead, handed
+ * in as a {@link BlockChartScale} (#3665), so that two cards compare even when
+ * one of them peaks above it: a target above a top that was handed in is
+ * clipped there, drawn flat along the top edge in its own band's fill. No number is drawn: the
  * shares are in the words beside the chart, and no watt figure is computed at
  * all (`library.ts` §`WorkoutRow`'s rule — a threshold is not an input here).
  *
@@ -61,6 +66,16 @@ export const CHART_HEIGHT = 100;
  * past it, and puts the rule at 80 % of the height on every such workout.
  */
 export const CHART_TOP_SHARE = 1.25;
+
+/**
+ * The top of EVERY card's drawing on the Workouts lists — #3665: 150 % of
+ * threshold, whatever the workout asks for, so the 100 % rule is at two thirds
+ * of the height on every card and two cards can be read against each other.
+ * A target above it — a sprint block, which is rare — is clipped at the top
+ * edge; its number is on the workout's detail. `theme.css`
+ * §`.oyl-shape-card__rule-label` sets the rule's label at the same height.
+ */
+export const CARD_TOP_SHARE = 1.5;
 
 /**
  * How high a free ride is drawn, as a share of threshold. It has no target —
@@ -188,7 +203,11 @@ function barsOf(input: readonly BlockChartSegment[]): readonly Bar[] {
 export interface BlockChartScale {
   /** The time the right-hand edge stands for. Default: the last segment's end. */
   readonly endSeconds?: number | undefined;
-  /** The share of threshold the top stands for. Default: {@link CHART_TOP_SHARE}, or the hardest target if higher. */
+  /**
+   * The share of threshold the top stands for. Default: {@link CHART_TOP_SHARE},
+   * or the hardest target if higher. A target above a top handed in is clipped
+   * at the top edge (#3665).
+   */
   readonly topShare?: number | undefined;
 }
 
@@ -212,7 +231,10 @@ export function blockChartPaths(
     scale.topShare ??
     bars.reduce((most, bar) => Math.max(most, bar.from ?? 0, bar.to ?? 0), CHART_TOP_SHARE);
   const x = (time: number): number => (time / end) * CHART_WIDTH;
-  const y = (share: number): number => CHART_HEIGHT - (share / hardest) * CHART_HEIGHT;
+  // #3665: never above the top. Only a top handed in can be lower than a
+  // target, and a block past it is drawn flat along the top edge.
+  const y = (share: number): number =>
+    CHART_HEIGHT - (Math.min(share, hardest) / hardest) * CHART_HEIGHT;
   const ground = coordinate(CHART_HEIGHT);
   const bands: string[][] = Array.from({ length: BAND_COUNT }, () => []);
   const freeRide: string[] = [];
@@ -230,10 +252,12 @@ export function blockChartPaths(
       continue;
     }
     const { from, to } = bar;
-    // Where the slope crosses a band boundary, in order along it.
+    // Where the slope crosses a band boundary, in order along it — and the
+    // top, so a ramp through it is a slope up to the edge and flat after it.
     const low = Math.min(from, to);
     const high = Math.max(from, to);
-    const cuts = POWER_ZONE_LOWER_FRACTIONS.filter((lower) => lower > low && lower < high)
+    const cuts = [...POWER_ZONE_LOWER_FRACTIONS, hardest]
+      .filter((lower) => lower > low && lower < high)
       .map((lower) => (lower - from) / (to - from))
       .sort((a, b) => a - b);
     const stops = [0, ...cuts, 1];

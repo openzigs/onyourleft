@@ -45,6 +45,7 @@
 
 import { readModelPacerAnswer, type ModelPacerInput } from '@onyourleft/domain';
 
+import { isAccountUnconfirmed } from './account-unconfirmed';
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
@@ -69,6 +70,11 @@ export type PacerStatus =
     }
   /** The instance offers this rider no local model now. */
   | { readonly kind: 'not-offered' }
+  /**
+   * #3983: the hosted sign-up held the consent (`account_unconfirmed`) until
+   * the rider's address is confirmed. Answered by {@link PacerPort.consentToPacer} only.
+   */
+  | { readonly kind: 'unconfirmed' }
   /** The instance could not be asked, or answered something that is not a status. */
   | { readonly kind: 'unavailable' };
 
@@ -178,6 +184,7 @@ export function createPacerPort(dependencies: PacerPortDependencies): PacerPort 
           token: held.token,
           body: { instance: offered.instance, modelAddress: offered.modelAddress },
         });
+        if (isAccountUnconfirmed(answer)) return { kind: 'unconfirmed' };
         return answer.status === 200 ? parsePacerStatus(answer.body) : { kind: 'unavailable' };
       } catch {
         return { kind: 'unavailable' };

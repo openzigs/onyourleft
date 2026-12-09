@@ -41,6 +41,7 @@ import {
   type ColourToken,
   type Theme,
 } from '../src/design/tokens';
+import { hrefForSettingsGroup } from '../src/shell/routes';
 
 const PAGE = '/shell.html?hierarchy=specimens';
 const WITHOUT_HOVER_RULE = `${PAGE}&hover-rule=off`;
@@ -822,8 +823,15 @@ test.describe('#668 — the segment target is declared, and nothing else holds i
  * so what it is held to there is the target and the viewport, not one row.
  */
 const SHIPPED_SEGMENTED = [
-  { name: 'units', input: 'oyl-units', count: 2, oneRowFrom: 0 },
-  { name: 'appearance', input: 'oyl-theme', count: 3, oneRowFrom: 600 },
+  // #3642: each in the Settings group that holds it, opened at its address.
+  { name: 'units', input: 'oyl-units', count: 2, oneRowFrom: 0, group: 'you' },
+  {
+    name: 'appearance',
+    input: 'oyl-theme',
+    count: 3,
+    oneRowFrom: 600,
+    group: 'look-and-sound',
+  },
 ] as const;
 
 for (const viewport of SEGMENT_VIEWPORTS) {
@@ -834,7 +842,10 @@ for (const viewport of SEGMENT_VIEWPORTS) {
       test('each segment is a 44×44 target inside the viewport', async ({ page }) => {
         await page.goto('/reflow.html?data=empty');
         await page.waitForFunction(() => window.__oylReflow?.ready === true);
-        const seen = await page.evaluate(async () => window.__oylReflow?.visit('#/settings'));
+        const seen = await page.evaluate(
+          async (hash) => window.__oylReflow?.visit(hash),
+          hrefForSettingsGroup(control.group),
+        );
         expect(seen?.h1).toBe('Settings');
         const segments = await page
           .locator(

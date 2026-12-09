@@ -35,6 +35,9 @@ export type {
   RotationView,
 } from './rotation';
 export {
+  botPullPlannedMs,
+  latchWheelOf,
+  riderLifting,
   riderSurging,
   ROTATION_BEND_RADIUS_METRES,
   ROTATION_BOT_PULL_MS,
@@ -54,6 +57,8 @@ export {
   ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_PULL_MS,
   ROTATION_RIDER_THROUGH_MS,
+  ROTATION_RIDER_UNPASSED_MS,
+  ROTATION_RIDER_UNPASSED_SHARE,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_TIRED_WBAL_SHARE,
   ROTATION_WHEEL_BAND_METRES,
@@ -61,6 +66,11 @@ export {
   startRotation,
   stepRotation,
 } from './rotation';
+
+// How far off the rider's turn on the front is (#3655): the pulls still ahead
+// of them, counted and added up. Read, never written.
+export type { TurnAhead, TurnAheadView } from './turn-ahead';
+export { riderTurnAhead } from './turn-ahead';
 
 // The climb the front is told of (#3348): 0 from a climb's start to its crest,
 // which `courseHillsAhead` alone stops reporting 200 m before the top.
@@ -101,7 +111,15 @@ export {
   CUE_LAST_WHEEL_METRES,
   CUE_LEVEL_KINDS,
   CUE_LEVELS,
+  CUE_LINE_UP_LINE_LEAST,
+  CUE_LINE_UP_SEAT,
+  CUE_NEXT_UP_AHEAD_MS,
   CUE_PAST_FRONT_DWELL_MS,
+  CUE_PAST_FRONT_METRES,
+  CUE_PLACE_GRACE_MS,
+  CUE_PLACE_KINDS,
+  CUE_PLACE_LEVEL_METRES,
+  CUE_RUN_QUIET_MS,
   CUE_REMIND_BAND_SCALE,
   CUE_REMIND_EVENT_KINDS,
   CUE_SAME_CORRECTION_MOST,
@@ -125,26 +143,62 @@ export type {
   GroupRideTick,
   GroupRoad,
 } from './step';
-export { GROUP_LEDGER_RESUME_SHARE, startGroupRide, stepGroupRide } from './step';
+export {
+  GROUP_COME_PAST_SHARE,
+  GROUP_EASE_DOWN_PER_SECOND,
+  GROUP_EASE_UP_PER_SECOND,
+  GROUP_LEDGER_RESUME_SHARE,
+  GROUP_PLAN_CARRY_LEAST_PER_SECOND,
+  GROUP_REGAIN_MPS_PER_SECOND,
+  GROUP_SET_OFF_MPS_PER_SECOND,
+  startGroupRide,
+  stepGroupRide,
+} from './step';
 
 // No-drop (#3301): where the rider stands, the sweep, and a line that holds
 // for the rider at a speed with no lower limit. Decided once a window, ridden
 // by `stepGroupRide`; nothing for the rider but a standing.
 export type { NoDropHold, NoDropState, NoDropStep, NoDropView, RiderStanding } from './no-drop';
 export {
+  NO_DROP_BREAK_AWAY_METRES,
+  NO_DROP_BREAK_CLEAR_METRES,
+  NO_DROP_BREAK_DWELL_MS,
+  NO_DROP_BREAK_OPENING_MPS,
+  NO_DROP_BREAK_SLOWING_MPS,
+  NO_DROP_CARRIED_MOST_METRES,
+  NO_DROP_CAUGHT_DWELL_MS,
+  NO_DROP_CLIMB_RISE_METRES,
+  NO_DROP_FLAT_BEHIND_METRES,
+  NO_DROP_FLAT_GRADE_PERCENT,
+  NO_DROP_FLAT_STEP_METRES,
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
-  NO_DROP_PACE_AT_PLAN,
-  NO_DROP_PACE_GAP_SECONDS,
-  NO_DROP_PACE_MARGIN,
-  NO_DROP_PACE_MEMORY_SECONDS,
-  NO_DROP_PACE_MOST,
-  NO_DROP_PACE_SECONDS,
-  NO_DROP_PACE_SLIP_METRES,
-  NO_DROP_PACE_SLIP_STEP,
+  NO_DROP_KEPT_RELEASE_MS,
+  NO_DROP_LIFT_CARRIES_MS,
+  NO_DROP_OPENING_MPS,
+  NO_DROP_PACE_CUT,
+  NO_DROP_PACE_REAL_LOSS_MS,
+  NO_DROP_PACE_REPEAT_MS,
+  NO_DROP_PACE_RISE_PER_MINUTE,
+  NO_DROP_PASS_METRES,
   NO_DROP_REACH_METRES,
+  NO_DROP_RELEASE_MS,
+  NO_DROP_SET_OFF_BUILD_MS,
+  NO_DROP_SET_OFF_OWN_SPEED_METRES,
+  NO_DROP_SET_OFF_REACHED_MPS,
+  NO_DROP_SET_OFF_WHEEL_METRES,
   NO_DROP_SETTLE_MS,
+  NO_DROP_SOFT_EASE_SHARE,
+  NO_DROP_SOFT_RELEASE_MS,
+  NO_DROP_WAIT_METRES,
+  NO_DROP_WHEEL_HELD_MS,
+  NO_DROP_WAIT_OPENING_MS,
+  NO_DROP_SWEEP_TOW_REST_MS,
+  NO_DROP_SWEEP_TOW_SHARE,
   noDropRole,
+  noDropPacedToRider,
+  noDropWaitingForRider,
+  noDropWaitTold,
   RIDER_STANDINGS,
   startNoDrop,
   stepNoDrop,

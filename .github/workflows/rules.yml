@@ -7,18 +7,18 @@
 # review", and CLAUDE.md says rule SCOPE001 "fails the build". This workflow is
 # what makes those statements true. Until it existed they were not.
 #
-# Since #1285 the work is done by jobs side by side -- the SHARDS, twelve since
-# #3548 (eleven since #1756, ten since #3019) -- and one more, `rules`, that
-# does nothing but fail unless every one of them succeeded. `main` requires a
-# status check whose context is exactly "Repository rules", and that last job
-# is the one that carries the name: a shard reports under its own context,
-# which `main` does not require, so a red shard blocks a merge ONLY through the
-# job at the bottom of this file. The owner's ruling of 2026-10-12 (#1280,
-# #1285): one job of 23 minutes on the slower runner, growing about 21 s a day,
-# had to stop being one serial run.
+# Since #1285 the work is done by jobs side by side -- the SHARDS, fourteen
+# since #3874 (twelve since #3548, eleven since #1756, ten since #3019) -- and
+# one more, `rules`, that does nothing but fail unless every one of them
+# succeeded. `main` requires a status check whose context is exactly
+# "Repository rules", and that last job is the one that carries the name: a
+# shard reports under its own context, which `main` does not require, so a red
+# shard blocks a merge ONLY through the job at the bottom of this file. The
+# owner's ruling of 2026-10-12 (#1280, #1285): one job of 23 minutes on the
+# slower runner, growing about 21 s a day, had to stop being one serial run.
 #
-#   checks   the bare-clone script checks, format, lint, typecheck, the build,
-#            every checker and its suite, the instance image, the Capacitor
+#   checks   format, typecheck, the build, every checker that needs the
+#            install and its suite, the instance image, the Capacitor
 #            and third-party-notices gates
 #   lint     `pnpm run lint` and its runner's suite, alone since #3019
 #   tests-1 to tests-4
@@ -36,7 +36,19 @@
 #            browser answers
 #   ios      since #1756, the one job on `macos-latest`: the iOS app built
 #            unsigned for the simulator, its built Info.plist read back, and
-#            the app launched in a booted simulator and still running 30 s on
+#            the app launched in a booted simulator and still running 30 s on;
+#            since #3615 only when the change can affect the app
+#   changes  since #3615, the filter that decides whether `ios` runs: a
+#            diff and scripts/ios-affected.sh, seconds on `ubuntu-latest`;
+#            since #3767 also whether a PULL REQUEST runs `tests-1` to
+#            `tests-4` and `browser-1` to `browser-5`, through
+#            scripts/web-affected.sh (the merge queue and `main` always do)
+#   bare-clone
+#            since #3874, `check:repo`: the bare-clone script checks and
+#            their suites, with no install, out of `checks`
+#   vps      since #3874, the hosted box's shell suites under
+#            apps/instance/deploy/vps/ and their shellcheck, with no install,
+#            out of `checks`, which was within a minute of its stop
 #
 # ⚠️ A new gate goes INSIDE one of those shards. A new job is a new shard, and
 # a shard the `rules` job does not `needs` is a gate that cannot block a merge:
@@ -94,7 +106,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # --- Shard 1 of 12: everything that is not lint, Vitest or a browser ---------
+  # --- Shard 1 of 14: what needs the install and is not lint, Vitest or a browser
   checks:
     name: Checks
     # Standard label only. Larger runners (`4-core`, `8-core`, any `larger`
@@ -200,6 +212,25 @@ jobs:
           git fetch --no-tags --quiet --filter=tree:0 --unshallow origin "$RANGE_HEAD"
           node scripts/check-commit-identity.mjs --base "$RANGE_BASE" --head "$RANGE_HEAD" --forced "$RANGE_FORCED"
 
+      # #3738. REL003 (in `Checks, concurrently`) reads the tip's index, and a
+      # secret path added in one commit and deleted in the next is in the
+      # history all the same. This refuses any hosted-secret path that ANY
+      # commit of the range adds, merges included, over the same range as the
+      # step above (a base that is all zeros or not fetched: the last 50
+      # commits that add a path, so at least 50 commits). The step above fetched commit objects only; the names a
+      # commit adds are in its trees, so this fetches again with trees and no
+      # blobs (`blob:none`): about 10 MB for this repository's whole history.
+      # `--refetch` because a fetch that negotiates would see the commits
+      # already here and send no trees. No secret: the token is not needed to
+      # read a public repository.
+      - name: Secret paths added in the range
+        env:
+          RANGE_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          RANGE_HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.after }}
+        run: |
+          git fetch --no-tags --quiet --refetch --filter=blob:none origin "$RANGE_HEAD"
+          bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"
+
       # pnpm comes from the `packageManager` field via corepack rather than from
       # a third-party setup action, so the version is pinned by the manifest that
       # a contributor also reads and there is one less action to trust.
@@ -244,22 +275,12 @@ jobs:
       # side (#651). Formatting, lint, the typecheck and most checkers are
       # single-threaded; one after another they left most of the runner idle.
       #
-      # ⚠️ The bare-clone checks are here too since #651, AFTER the install,
-      # though they need none of it. As a concurrent step of their own before
-      # the install they took 48 s and this one 106 s (run 36326756014); here,
-      # together, 136 s and 139 s (runs 36333257690 and 36334163962), all on the
-      # same AMD EPYC 7763 runner. They still need nothing but bash and
-      # coreutils, and `check:repo` still runs them on a bare clone.
+      # ⚠️ NOT the bare-clone checks since #3874, and a reviewer who remembers
+      # them here is reading the old file: `check:repo`'s nine commands are the
+      # `bare-clone` shard's, which installs nothing (they need nothing but
+      # bash and coreutils). check-repo-rules' fixture suite was this step's
+      # long pole once the VPS suites had left it.
       #
-      #   check-repo-rules -- LIC001-4, LIC006, SCOPE001, WF001, ADR001-4,
-      #   SPIKE001-3, REL001-2, XML001-4 and ASSET001-7, and its fixture suite.
-      #   check-licence-hashes -- LIC005. A silent edit to a licence text is a
-      #   licensing incident, not a typo, and it is the shape of diff a human
-      #   reviewer scrolls past.
-      #   check-env-example -- ENV001.
-      #   check-doc-links -- DOC001/DOC002. Relative links only: an external
-      #   URL is not checked, because that would need the network and turn a
-      #   bare-clone gate into one that fails on an aeroplane (docs/agents/commands.md §4a).
       #   shellcheck -- preinstalled on the standard Ubuntu runner image (0.9.0
       #   on ubuntu-24.04, which `ubuntu-latest` currently resolves to), so
       #   there is nothing to install. The version is printed because the
@@ -330,6 +351,18 @@ jobs:
       #   whole verdict. Its cases are the passes that job must not give --
       #   a shard skipped, cancelled, or not there at all.
       #
+      #   never-acquired.test.sh -- #3924. The suite of the lookup the `rules`
+      #   job runs before its verdict: it names the `ios` shard, whose
+      #   `abandoned` then passes, only on a merge-queue run and only when
+      #   GitHub's record says no runner ever took the job. Its cases are the
+      #   ones it must not name -- a pull request, a push, a cancel, a runner
+      #   that took the job.
+      #
+      #   ios-affected.test.sh -- #3615. The suite of the filter the `changes`
+      #   job runs: the rule path by path, every workspace package the app
+      #   depends on read from the manifests, and each event's decision
+      #   against a throwaway repository, where what it cannot read builds.
+      #
       #   instance image -- #767/#771. Builds apps/instance/Dockerfile, waits
       #   for the image's own healthcheck to answer /health INSIDE the
       #   container, and requires /source to name the commit (AGPL-3.0 s13).
@@ -337,17 +370,38 @@ jobs:
       #   so it is waiting rather than working and belongs here. The instance's
       #   Vitest project needs no step: it is one more project in the `tests`
       #   shard's run (docs/agents/ci.md section 4c says what that cost). ⚠️ The pull is
-      #   from ghcr.io/openzigs/, the project's mirror of Docker Hub's image
-      #   (#1231, IMG008), anonymous; the one registry this workflow needs that
-      #   nothing else does. An outage of it turns this red as IMG004, which
+      #   from ghcr.io/openzigs/dhi/, the project's mirror of the Docker
+      #   Hardened Images (#1231, #3778, IMG008), anonymous; the one registry
+      #   this workflow needs that nothing else does. An outage of it turns this red as IMG004, which
       #   names the registry rather than the Dockerfile (#841, docs/agents/ci.md
       #   section 4c). Its suite fakes `docker` on PATH and needs no Docker.
+      #   Since #3778 the build records BuildKit's provenance, and every image
+      #   the solve resolved must be a pin `DHI pins` verifies (IMG012,
+      #   scripts/check-build-provenance.sh): the authoritative half of REL005,
+      #   which cannot be misled by how the Dockerfile spells an image. The
+      #   build provenance checker tests are its suite: jq, no Docker.
       #   image layer checker and instance bundle script tests -- #2786. The
       #   suites of the two scripts instance-image.yml runs on the published
       #   image; plain bash, tar and zip, no Docker. The instance image check
       #   above runs the layer checker for real, on its own build, as IMG009.
-      #   mirror script tests -- #1231. The suite of the script
-      #   mirror-base-image.yml runs; a fake `skopeo`, no registry.
+      #   DHI pins -- #3778 (#3779's review, F2). Every
+      #   ghcr.io/openzigs/dhi/ image the Dockerfile and deploy/vps/ pin is
+      #   verified here, on GHCR, anonymously: Docker's signature, the signed
+      #   name and tag, and the attestations (scripts/verify-dhi-image.sh). A
+      #   name under that path proves nothing, since any branch's workflow
+      #   could push there; this is what makes REL005 and IMG008's trust in it
+      #   sound. cosign and regctl come from the step before this one. Its
+      #   suite uses a stand-in verifier and no registry.
+      #   compose images -- #3729 (#3806's second security review). The VPS
+      #   compose files as `docker compose config` resolves them, held to the
+      #   Docker Hardened Image rule: the authoritative half of REL005's line
+      #   reader, which two reviews in a row got past. Compose is on the
+      #   standard runner; `config` needs no daemon, no registry and no
+      #   secret. Its suite runs the real Compose over throwaway trees.
+      #   DHI verify and mirror script tests, CVE scan script tests -- #3776.
+      #   The suites of the scripts mirror-base-image.yml's `dhi` job and
+      #   scan-instance-image.yml run, neither of which runs on every pull
+      #   request: a fake `cosign`, `regctl` and `trivy`, no registry.
       #   basemap build script tests -- #1557. The suite of
       #   apps/web/tools/basemap/build.sh; fake `curl`, `git`, `java` and
       #   `mvn`, no network and no tiles.
@@ -370,17 +424,31 @@ jobs:
       # ⚠️ Nor, since #1285, `playwright install`: it was here because it is
       # mostly a download, and it is in each browser shard now (`browser-1` and
       # `browser-2` since #1362), the jobs that drive a browser.
+      # ⚠️ Nor, since #3874, the hosted box's shell suites under
+      # apps/instance/deploy/vps/ and their shellcheck: they are the `vps`
+      # shard's, and a new one goes there, not here (nightly-split.test.ts).
+      # For `DHI pins` below (#3778): the verifier's two tools, the versions
+      # mirror-base-image.yml's dhi job uses, pinned by version AND by
+      # SHA-256 from each release's own checksum list (read on 2026-12-05):
+      # a release URL can be re-pointed, a checksum cannot.
+      - name: Install cosign and regctl
+        run: |
+          bin="${RUNNER_TEMP}/dhi-bin"
+          mkdir -p "${bin}"
+          curl -fsSL --retry 3 -o "${bin}/cosign" \
+            https://github.com/sigstore/cosign/releases/download/v2.6.6/cosign-linux-amd64
+          curl -fsSL --retry 3 -o "${bin}/regctl" \
+            https://github.com/regclient/regclient/releases/download/v0.11.7/regctl-linux-amd64
+          printf '%s  %s\n' \
+            5fa3aa8eb78b8bdb29f129ee080a7581b411fa2240e270174f8b0ce18ef78905 "${bin}/cosign" \
+            3737fbbdd791e04e7a831640b681f3397a376498e80e2ad9b1b2d27296f239bc "${bin}/regctl" |
+            sha256sum --check --strict
+          chmod +x "${bin}/cosign" "${bin}/regctl"
+          printf '%s\n' "${bin}" >> "${GITHUB_PATH}"
+
       - name: Checks, concurrently
         run: >-
           bash scripts/run-concurrently.sh
-          'check-repo-rules' 'bash scripts/check-repo-rules.sh'
-          'check-repo-rules tests' 'bash scripts/check-repo-rules.test.sh'
-          'check-licence-hashes' 'bash scripts/check-licence-hashes.sh'
-          'check-licence-hashes tests' 'bash scripts/check-licence-hashes.test.sh'
-          'check-env-example' 'bash scripts/check-env-example.sh'
-          'check-env-example tests' 'bash scripts/check-env-example.test.sh'
-          'check-doc-links' 'bash scripts/check-doc-links.sh'
-          'check-doc-links tests' 'bash scripts/check-doc-links.test.sh'
           'shellcheck' 'shellcheck --version && shellcheck scripts/*.sh'
           'format:check' 'pnpm run format:check'
           'typecheck' 'pnpm run typecheck'
@@ -398,14 +466,25 @@ jobs:
           'demo build' 'pnpm --filter @onyourleft/web run build:demo'
           'instance image' 'bash scripts/check-instance-image.sh'
           'instance image checker tests' 'bash scripts/check-instance-image.test.sh'
+          'build provenance checker tests' 'bash scripts/check-build-provenance.test.sh'
           'image layer checker tests' 'bash scripts/check-image-layers.test.sh'
           'instance bundle script tests' 'bash scripts/make-instance-bundle.test.sh'
-          'mirror script tests' 'bash scripts/mirror-base-image.test.sh'
+          'DHI pins' 'bash scripts/verify-dhi-pins.sh'
+          'DHI pins script tests' 'bash scripts/verify-dhi-pins.test.sh'
+          'compose images' 'bash scripts/check-compose-images.sh'
+          'compose images checker tests' 'bash scripts/check-compose-images.test.sh'
+          'DHI verify script tests' 'bash scripts/verify-dhi-image.test.sh'
+          'DHI mirror script tests' 'bash scripts/mirror-dhi-image.test.sh'
+          'CVE scan script tests' 'bash scripts/scan-image-cves.test.sh'
           'basemap build script tests' 'bash apps/web/tools/basemap/build.test.sh'
           'valhalla build script tests' 'bash apps/web/tools/valhalla/build-graph.test.sh'
           'valhalla upload script tests' 'bash apps/web/tools/valhalla/upload.test.sh'
           'shard results checker tests' 'bash scripts/check-shard-results.test.sh'
+          'runner acquisition script tests' 'bash scripts/never-acquired.test.sh'
+          'iOS change filter tests' 'bash scripts/ios-affected.test.sh'
+          'web change filter tests' 'bash scripts/web-affected.test.sh'
           'commit identity checker tests' 'bash scripts/check-commit-identity.test.sh'
+          'box git wrapper tests' 'bash scripts/with-box-git.test.sh'
 
       # The generated-artefact gate (#299). `cap sync` writes two files this
       # repository commits, and pnpm's store path carries the PEER version as
@@ -417,7 +496,10 @@ jobs:
       # workflow guarantees they cannot.
       #
       # This regenerates with `cap update android` and fails if either file
-      # changes. It runs its own `pnpm install --frozen-lockfile` first, and that
+      # changes; since #1757 it does the same with `cap update ios` for
+      # ios/App/CapApp-SPM/Package.swift, the one iOS file it writes that is
+      # committed (and which the `ios` shard's `cap sync ios` would otherwise
+      # rewrite before anything read it). It runs its own `pnpm install --frozen-lockfile` first, and that
       # is not ceremony: #298 regenerated from a node_modules nobody had checked
       # against the lockfile and committed a DIFFERENT wrong path. A no-op here,
       # a few hundred milliseconds, because the install step above already ran.
@@ -460,7 +542,7 @@ jobs:
       - name: Third-party notices
         run: pnpm run check:notices
 
-  # --- Shard 2 of 12: lint, alone (#3019) -----------------------------------------
+  # --- Shard 2 of 14: lint, alone (#3019) -----------------------------------------
   #
   # ⚠️ A shard of its own since #3019, and a reviewer who remembers `lint` in
   # `Checks, concurrently` is reading the old file. It was that step's long
@@ -520,7 +602,7 @@ jobs:
       - name: Lint
         run: pnpm run lint
 
-  # --- Shards 3 to 6 of 12: everything that is Vitest, in four parts (#2154, #3019, #3548)
+  # --- Shards 3 to 6 of 14: everything that is Vitest, in four parts (#2154, #3019, #3548)
   #
   # The accessibility gate and the suite, alone on their runners. Not side by
   # side with anything else: Vitest keeps three of the four CPUs busy and has
@@ -580,6 +662,9 @@ jobs:
   # gate, leaves these three jobs.
   tests-1:
     name: Tests (1 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop, and docs/agents/ci.md section 4c "Shards
     # -- #1285". ⚠️ NOT a bound on a Vitest hang: Vitest cannot interrupt a
@@ -671,6 +756,9 @@ jobs:
 
   tests-2:
     name: Tests (2 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -755,6 +843,9 @@ jobs:
 
   tests-3:
     name: Tests (3 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -797,6 +888,9 @@ jobs:
 
   tests-4:
     name: Tests (4 of 4)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `tests-1`'s stop.
     timeout-minutes: 16
@@ -837,7 +931,7 @@ jobs:
       - name: Tests
         run: pnpm run test:required:shard-4
 
-  # --- Shards 7 to 11 of 12: the browser gate (#63), in five parts (#1362, #1720, #2376)
+  # --- Shards 7 to 11 of 14: the browser gate (#63), in five parts (#1362, #1720, #2376)
   #
   # It buys the only assertions in the repository that a real engine makes:
   # that MapLibre initialises against the style we build, that `addProtocol`
@@ -894,6 +988,9 @@ jobs:
   # #2376" has the measurements.
   browser-1:
     name: Browser gate (1 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see the `checks` shard's stop. The stops nested inside this one, on the
     # slower runner (docs/agents/ci.md section 4c "Shards -- #1285" has the
@@ -1043,6 +1140,9 @@ jobs:
   # `test:browser:shard-2` runs the `chromium` project over its own spec files.
   browser-2:
     name: Browser gate (2 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1091,6 +1191,9 @@ jobs:
   # have the CPU to themselves.
   browser-3:
     name: Browser gate (3 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1137,6 +1240,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-4:
     name: Browser gate (4 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1183,6 +1289,9 @@ jobs:
   # runs the `chromium` project over its own spec files.
   browser-5:
     name: Browser gate (5 of 5)
+    # #3767: on a pull request, only when the change can affect what it tests.
+    needs: changes
+    if: github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'
     runs-on: ubuntu-latest
     # @see `browser-1`'s stop, which has this arithmetic too.
     timeout-minutes: 25
@@ -1224,16 +1333,87 @@ jobs:
         timeout-minutes: 14
         run: timeout --verbose --kill-after=10s 825s pnpm run test:browser:shard-5
 
-  # --- Shard 12 of 12: the iOS app, built and launched in a simulator (#1756) ---
+  # --- The iOS change filter (#3615) ---------------------------------------------
+  #
+  # Decides whether `ios` below runs. On 2026-12-01 the `macos-latest` pool
+  # left `ios` unassigned until GitHub gave up on it after about fifteen
+  # minutes ("The job was not acquired by Runner of type hosted even after
+  # multiple attempts"), again and again, and each time the required check
+  # went red on a change that could not touch the app. The owner's decision on
+  # #3615: build the iOS app only when the change CAN affect it.
+  #
+  # scripts/ios-affected.sh is the rule and says why each path is in it:
+  # apps/mobile, apps/web and packages/ (less Markdown outside apps/mobile),
+  # the install's manifests and lockfile, the root tsconfigs, ASSETS.toml,
+  # this file, ios-release.yml and the script itself. It diffs against the
+  # test merge's first parent on a pull request, the queue's base on a merge
+  # group and the commit before the push on `main`, and anything it cannot
+  # read builds. Its suite runs in the `checks` shard.
+  #
+  # Since #3767 it decides the Vitest and browser shards too, on a PULL REQUEST
+  # only: scripts/web-affected.sh writes `web=false` when the pull request's
+  # diff holds no path that can affect what they test (apps/web, apps/mobile,
+  # packages/, apps/instance outside deploy/ -- less its home deploy, which the
+  # instance's tests read -- the install, the root configuration, every
+  # workflow, and each document and script a test reads), and `web=true` on
+  # every other event. Those nine shards run on any answer but exactly 'false',
+  # and on any event but `pull_request` whatever it says: the merge queue and
+  # `main` test every change. Its suite, which derives the files the tests
+  # read, runs in the `checks` shard.
+  #
+  # It is a shard like the others, in `rules`'s `needs:`, so a filter that
+  # failed fails the required check rather than allowing a skip. It reads
+  # `github.event.before` and the queue's `base_sha` and nothing from the
+  # pull_request payload: a pull request's base is the test merge's own parent.
+  # It installs nothing, and fetches the base commit's trees and not its blobs.
+  changes:
+    name: Change filter
+    runs-on: ubuntu-latest
+    # A checkout, one fetch and a diff: seconds. Five minutes is a stop.
+    timeout-minutes: 5
+    outputs:
+      ios: ${{ steps.filter.outputs.ios }}
+      web: ${{ steps.web.outputs.web }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The test merge and its first parent, the base a pull request is
+          # read against.
+          fetch-depth: 2
+
+      # Writes `ios=true` or `ios=false`, and the reason to this job's summary.
+      - name: Can this change affect the iOS app
+        id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+          QUEUE_BASE: ${{ github.event.merge_group.base_sha }}
+          PUSH_BASE: ${{ github.event.before }}
+        run: bash scripts/ios-affected.sh
+
+      # Writes `web=true` or `web=false`, and the reason to this job's summary.
+      # Every event but `pull_request` is `web=true` (#3767).
+      - name: Can this pull request affect the web tests and the browser gate
+        id: web
+        env:
+          EVENT: ${{ github.event_name }}
+        run: bash scripts/web-affected.sh
+
+  # --- Shard 12 of 14: the iOS app, built and launched in a simulator (#1756) ---
   #
   # ADR 0018 D-5 puts the platform files in the pull request that can build
   # them, and an UNSIGNED simulator build needs no Apple account, so this job
-  # builds `apps/mobile/ios/` on every pull request, every merge-queue entry and
-  # every push to `main`, like every other shard: no path filter, because a
-  # change to the web build, a Capacitor plugin or the lockfile changes the app
-  # as surely as a change under `ios/` does, and this file admits no step-level
-  # `if:` that could skip it (nightly-split.test.ts). It is a shard, so it can
-  # block a merge only through `rules` below, which `needs` it.
+  # builds `apps/mobile/ios/` on every pull request, merge-queue entry and push
+  # to `main` that can affect the app -- since #3615 not on the others: the
+  # `changes` job above decides, and when it says no this job is SKIPPED and
+  # `rules` below passes it as allowed. The filter is wide on purpose, because
+  # a change to the web build, a Capacitor plugin or the lockfile changes the
+  # app as surely as a change under `ios/` does. The nightly workflow and
+  # ios-release.yml build the app on every run, whatever changed. The job-level
+  # `if:` is the one this file admits beside `rules`'s (nightly-split.test.ts);
+  # no step-level `if:` may skip a step of it. It is a shard, so it can block a
+  # merge only through `rules` below, which `needs` it.
   #
   # ⚠️ This departs from apps/mobile/CLAUDE.md's "CI builds no Android" on
   # purpose, and that line is still true: Android's build needs the Android SDK
@@ -1252,6 +1432,10 @@ jobs:
   # (ios-ci.test.mjs) runs in `tests-2`.
   ios:
     name: iOS simulator build
+    needs: changes
+    # Exactly 'true': an output the filter did not write is a skip that
+    # `rules` then refuses, because it allows one only on 'false'.
+    if: needs.changes.outputs.ios == 'true'
     # ⚠️ The ONE job in this file that is not `ubuntu-latest`, and exactly
     # `macos-latest`: a standard GitHub-hosted runner, free on this public
     # repository. `macos-latest-large`, `macos-latest-xlarge`, `macos-26-xlarge`
@@ -1338,15 +1522,48 @@ jobs:
       - name: Sync the iOS project
         run: pnpm --filter @onyourleft/mobile exec cap sync ios
 
+      # #3565. Resolving the Swift packages downloads Capacitor.xcframework.zip
+      # and Cordova.xcframework.zip from capacitor-swift-pm's GitHub release.
+      # On 2026-11-30 the release-asset host refused both with HTTP 618 in two
+      # merge-queue runs in a row (46537768589, 46539513464) while another
+      # runner fetched them in the same minute, and the required check went
+      # red over a download. Two defences:
+      #
+      #   The resolved packages are cached, keyed on Package.resolved and
+      #   CapApp-SPM's Package.swift (after the sync, which rewrites it) and on
+      #   the Xcode selected, so a hit downloads nothing. No `restore-keys`:
+      #   a changed pin never starts from another pin's packages. The cache is
+      #   saved only by a job that went on to succeed, and a pull request's
+      #   save is visible to that pull request alone; `main`'s, to every run.
+      #
+      #   On a miss, `ios-ci.mjs resolve` asks `xcodebuild` for them up to
+      #   three times, 30 s apart. A pin that does not exist fails all three.
+      #
+      # Pinned to a full commit SHA, not a tag. Provenance:
+      #   gh api repos/actions/cache/git/ref/tags/v6.1.0 --jq .object.sha
+      #   -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9   (verified 2026-12-01)
+      - name: Cache the Swift packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/ios-packages
+          key: ios-packages-${{ runner.os }}-${{ runner.arch }}-${{ env.DEVELOPER_DIR }}-${{ hashFiles('apps/mobile/ios/App/App.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved', 'apps/mobile/ios/App/CapApp-SPM/Package.swift') }}
+
+      - name: Resolve the Swift packages
+        run: node apps/mobile/tools/ios-ci.mjs resolve "$RUNNER_TEMP/ios-packages"
+
       # Unsigned: CODE_SIGNING_ALLOWED=NO, no team, no profile, no secret.
       # `-onlyUsePackageVersionsFromResolvedFile` holds the Swift packages to
       # the committed Package.resolved: a resolution that wanted anything else
-      # fails rather than fetching it.
+      # fails rather than fetching it. It builds from the packages the step
+      # above resolved, and `-disableAutomaticPackageResolution` stops it
+      # fetching any itself, where no retry would cover the download (#3565).
       - name: Build for the simulator, unsigned
         run: |
           xcodebuild -project apps/mobile/ios/App/App.xcodeproj -scheme App \
             -configuration Debug -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/ios-build" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/ios-packages" \
+            -disableAutomaticPackageResolution \
             -onlyUsePackageVersionsFromResolvedFile \
             CODE_SIGNING_ALLOWED=NO -quiet build
 
@@ -1356,6 +1573,179 @@ jobs:
       - name: Launch in a simulator
         timeout-minutes: 10
         run: node apps/mobile/tools/ios-ci.mjs launch "$RUNNER_TEMP/ios-build/Build/Products/Debug-iphonesimulator/App.app"
+
+      # #1763: CoreBluetooth state restoration's decisions — what to re-adopt
+      # from `willRestoreState`, what to connect and what to cancel — as XCTest
+      # in the simulator booted above. A run that tested fewer cases than were
+      # written fails, as well as one with a failure. The package is ours and
+      # has no dependency, so nothing is fetched.
+      - name: Swift unit tests in the simulator
+        timeout-minutes: 8
+        run: node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration
+
+  # --- Shards 13 and 14 of 14: bash, with no install (#3874) -------------------
+  #
+  # ⚠️ Two shards of their own since #3874, and a reviewer who remembers these
+  # commands in `Checks, concurrently` is reading the old file. Each
+  # hosted-deploy suite (#3728 bootstrap and checklist, #3732 alerting, #3730
+  # deploy, #3849 release) was one more entry in that step, beside forty
+  # others on four CPUs (two cores, each two threads), and `checks` took 613
+  # to 676 s of its 720 s stop on `main` on 2026-12-06, its long poles the
+  # checklist suite (538 to 624 s) and check-repo-rules' fixture suite (488
+  # to 607 s). Each of those is one bash process after another, and each
+  # slows the other when they share a runner: the checklist suite took 394 s
+  # on an EPYC 7763 beside the other VPS suites and 448 s beside the fixture
+  # suite. So each has a runner: `vps` the checklist suite's, `bare-clone`
+  # the fixture suite's. The stops did NOT move. docs/agents/ci.md section
+  # 4c "The bare-clone and VPS shards -- #3874" has the measurements.
+  #
+  # ⚠️ The two working shards with NO install: bash, coreutils, git, gpg, jq
+  # and shellcheck, each on the standard runner image, are all they run, and
+  # an install would only add to every run. A command that comes to need
+  # Node or a dependency fails here by name. The concurrency runner's own
+  # suite, run-concurrently.test.sh, runs in `checks`, which `rules` needs as
+  # it needs these.
+  #
+  # `bare-clone` is `check:repo`, command for command: nightly-split.test.ts
+  # reads package.json's script and fails if the two differ. What each
+  # command checks:
+  #
+  #   check-repo-rules -- LIC001-4, LIC006, SCOPE001, WF001, ADR001-4,
+  #   SPIKE001-3, REL001-4, XML001-4 and ASSET001-7, and its fixture suite.
+  #   check-licence-hashes -- LIC005. A silent edit to a licence text is a
+  #   licensing incident, not a typo, and it is the shape of diff a human
+  #   reviewer scrolls past.
+  #   check-env-example -- ENV001.
+  #   check-doc-links -- DOC001/DOC002. Relative links only: an external
+  #   URL is not checked, because that would need the network and turn a
+  #   bare-clone gate into one that fails on an aeroplane (docs/agents/commands.md §4a).
+  #   check-pr-text tests -- #3726. The suite of the script a reviewer pipes
+  #   a pull request's text through: REL004's patterns over stdin.
+  bare-clone:
+    name: Bare-clone checks
+    runs-on: ubuntu-latest
+    # @see the `checks` shard's stop.
+    timeout-minutes: 12
+    steps:
+      - name: Check out the repository
+        # Pinned to a full commit SHA, as in the `checks` shard, which has the
+        # provenance.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Each shard prints its own CPU (#866, #864).
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      - name: Bare-clone checks, concurrently
+        run: >-
+          bash scripts/run-concurrently.sh
+          'check-repo-rules' 'bash scripts/check-repo-rules.sh'
+          'check-repo-rules tests' 'bash scripts/check-repo-rules.test.sh'
+          'check-licence-hashes' 'bash scripts/check-licence-hashes.sh'
+          'check-licence-hashes tests' 'bash scripts/check-licence-hashes.test.sh'
+          'check-env-example' 'bash scripts/check-env-example.sh'
+          'check-env-example tests' 'bash scripts/check-env-example.test.sh'
+          'check-doc-links' 'bash scripts/check-doc-links.sh'
+          'check-doc-links tests' 'bash scripts/check-doc-links.test.sh'
+          'check-pr-text tests' 'bash scripts/check-pr-text.test.sh'
+
+  # What `vps` runs, each with fakes on PATH and synthetic fixtures only, no
+  # box, no network and no secret. A NEW suite under apps/instance/deploy/vps/
+  # goes in this step: nightly-split.test.ts fails one that runs anywhere
+  # else, or nowhere.
+  #
+  #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
+  #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
+  #   `tailscale`, `dig`, `nc` and the rest on PATH, a directory standing in
+  #   for `/`. The checklist suite runs as three entries side by side
+  #   (--part host, backup and outside, #3731): one serial run of every case
+  #   outgrew a twelve-minute stop, which is not raised.
+  #   vps alerting tests -- #3732. The suite of the host's side of
+  #   alerting: the PAM login push, the daily check, host-metrics.sh and
+  #   alerting.sh, with a fake `curl` that records what would leave the box.
+  #   vps deploy tests -- #3730. The suite of the hosted deploy.sh: real git
+  #   and gpg over a fixture repository with throwaway keys it makes, a fake
+  #   `docker`, and the check that no workflow here reaches the box.
+  #   vps off-box backup and restore drill tests -- #3731. The suites of
+  #   restic.sh (real git over a fixture repository, fake `docker`, `curl`
+  #   and `systemctl`) and restore-drill.sh (fake `docker`, `fdesetup`,
+  #   `tmutil` and the rest): no B2, no network, no secret.
+  #   vps release tests -- #3849. The suite of the owner's one-command
+  #   release: the same fixture kind, a fake `ssh`.
+  #   vps runbooks tests -- #3733. The secrets rotation table in
+  #   docs/self-hosting/vps-runbooks.md against the secret files this
+  #   folder's scripts and compose files read, derived from them: here, so a
+  #   change to any script runs it, which the web shards would not.
+  #   Both run with the box's own git since #3871: scripts/with-box-git.sh
+  #   fetches Ubuntu 24.04's git package from Ubuntu's archive (signed,
+  #   through an apt configuration of its own; no root) and puts it first on
+  #   PATH. This runner is a later Ubuntu with a newer git; gpg, flock and
+  #   bash stay its own. A `git checkout --end-of-options` passed every suite
+  #   on newer gits and failed every deploy on 2.43. Since #3884 the pinned
+  #   package is cached between runs (the step's own comment says how it is
+  #   verified), and the wrapper's suite runs in `checks`, as `scripts/`
+  #   suites do: `vps` runs the hosted box's alone. Not a 24.04 container or
+  #   runner: the image would come from Docker Hub, which the required job
+  #   never asks (docs/agents/ci.md section 4c, #1231), and every shard runs
+  #   on ubuntu-latest (CLAUDE.md section 8, nightly-split.test.ts). In place
+  #   of the runner's git, not beside it: a newer git is what developers run.
+  #   `vps shellcheck` reads those scripts; it is its own entry because
+  #   browser/nightly-split.test.ts pins the `scripts/*.sh` command as it is.
+  vps:
+    name: VPS shell suites
+    runs-on: ubuntu-latest
+    # @see the `checks` shard's stop.
+    timeout-minutes: 12
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Record the runner's CPU
+        run: lscpu | grep -E '^(Model name|Thread|Core|Socket|CPU\(s\))'
+
+      # #3884. with-box-git.sh's fetch from Ubuntu's archive failed two
+      # required runs on #3880, a pull request that touches neither suite. The
+      # pinned version's .deb is cached, keyed on scripts/with-box-git.pin,
+      # which names that version and its SHA-256. The script never trusts the
+      # cached file unverified: against the archive's signed index when that
+      # can be read, and against the pin when it cannot; a file that fails
+      # either is refused, and a miss with the archive down still fails. No
+      # `restore-keys`: another pin's package is never a starting point. The
+      # directory exists only once the script has written a verified package
+      # into it, so a run that wrote none saves nothing; the cache is saved
+      # only by a job that succeeded, and a pull request's save is visible to
+      # that pull request alone; `main`'s, to every run.
+      #
+      # Pinned to a full commit SHA, not a tag. Provenance as in the `ios`
+      # shard's Swift package cache:
+      #   gh api repos/actions/cache/git/ref/tags/v6.1.0 --jq .object.sha
+      #   -> 55cc8345863c7cc4c66a329aec7e433d2d1c52a9   (verified 2026-12-01)
+      - name: Cache the box's git package
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/box-git
+          key: box-git-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/with-box-git.pin') }}
+
+      - name: VPS suites, concurrently
+        env:
+          WITH_BOX_GIT_CACHE: ${{ runner.temp }}/box-git
+        run: >-
+          bash scripts/run-concurrently.sh
+          'vps shellcheck' 'shellcheck apps/instance/deploy/vps/*.sh'
+          'vps bootstrap tests' 'bash apps/instance/deploy/vps/bootstrap.test.sh'
+          'vps checklist tests' 'bash apps/instance/deploy/vps/check.test.sh --part host'
+          'vps checklist backup tests' 'bash apps/instance/deploy/vps/check.test.sh --part backup'
+          'vps checklist outside tests' 'bash apps/instance/deploy/vps/check.test.sh --part outside'
+          'vps alerting tests' 'bash apps/instance/deploy/vps/alerting.test.sh'
+          'vps deploy tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/deploy.test.sh'
+          'vps off-box backup tests' 'bash apps/instance/deploy/vps/restic.test.sh'
+          'vps restore drill tests' 'bash apps/instance/deploy/vps/restore-drill.test.sh'
+          'vps release tests' 'bash scripts/with-box-git.sh bash apps/instance/deploy/vps/oyl-release.test.sh'
+          'vps runbooks tests' 'bash apps/instance/deploy/vps/runbooks.test.sh'
 
   # --- The required check ---------------------------------------------------------
   #
@@ -1383,14 +1773,45 @@ jobs:
   #   rather than naming each result is deliberate: a shard added to `needs:`
   #   is in the verdict without a second edit.
   #
+  #   ONE skip is a pass, since #3615: SKIP_ALLOWED names `ios` only when the
+  #   `changes` job succeeded AND wrote exactly 'false'. Then a skipped `ios`
+  #   passes, and the log of this job says it was skipped as allowed. A failed
+  #   or cancelled `ios` still fails; so does a skipped one on any other
+  #   answer, an empty one included.
+  #
+  #   And since #3767 the nine Vitest and browser shards, on a PULL REQUEST
+  #   only, when the same `changes` job succeeded AND its `web` output is
+  #   exactly 'false'. Under `merge_group` and `push` that part is empty, so
+  #   a skipped test shard fails the check there whatever the filter said.
+  #   Every other shard (`checks`, `lint`, `changes`) is as strict as before.
+  #
+  #   And ONE `abandoned` is a pass, since #3924: NEVER_ACQUIRED names `ios`
+  #   only on a MERGE-QUEUE run whose `ios` ended `abandoned` -- the result
+  #   `needs` gives a job no runner took, which the checks page shows as
+  #   cancelled -- and whose record, read from the API by
+  #   scripts/never-acquired.sh, says no runner ever took it (runner id 0, no
+  #   step). The `macos-latest` pool gives up on a job after about fifteen
+  #   minutes when it has no capacity, and on the queue that threw passing
+  #   pull requests out (#3912, #3977). None of the app ran, and the queue
+  #   only takes a pull request whose own run passed this check, so its iOS
+  #   build had run there. A failed `ios`, a `cancelled` one (a runner took it
+  #   and it ran past its `timeout-minutes`), and an `abandoned` one on a pull
+  #   request or a push still fail. No timeout is raised by it.
+  #
+  #   `actions: read` is the lookup's: it lists this run attempt's jobs. It is
+  #   this job's alone, and reads only.
+  #
   # No `continue-on-error` anywhere in this file, for the same reason: on a job
   # it reports a failure here as `success`.
   rules:
     name: Repository rules
-    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, ios]
+    needs: [checks, lint, tests-1, tests-2, tests-3, tests-4, browser-1, browser-2, browser-3, browser-4, browser-5, changes, bare-clone, vps, ios]
     if: always()
     runs-on: ubuntu-latest
-    # A checkout and one bash script: seconds. Five minutes is a stop.
+    permissions:
+      contents: read
+      actions: read
+    # A checkout, one API call and one bash script: seconds. Five minutes is a stop.
     timeout-minutes: 5
     steps:
       - name: Check out the repository
@@ -1398,7 +1819,20 @@ jobs:
         with:
           persist-credentials: false
 
+      # Writes `shards=ios` or `shards=` for the verdict below (#3924). It
+      # calls the API only on a merge-queue run whose `ios` was abandoned, and
+      # names nothing, without failing, when it cannot read the record.
+      - name: Did GitHub ever give the iOS shard a runner
+        id: acquired
+        env:
+          EVENT: ${{ github.event_name }}
+          RESULT: ${{ needs.ios.result }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/never-acquired.sh ios 'iOS simulator build'
+
       - name: Every shard succeeded
         env:
           NEEDS: ${{ toJSON(needs) }}
+          NEVER_ACQUIRED: ${{ steps.acquired.outputs.shards }}
+          SKIP_ALLOWED: ${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}
         run: bash scripts/check-shard-results.sh

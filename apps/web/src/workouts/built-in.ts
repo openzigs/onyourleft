@@ -49,7 +49,7 @@ import {
 } from '@onyourleft/domain';
 
 import { hrefFor, hrefForSelection, routeById } from '../shell/routes';
-import { blockChartPaths, type BlockChartPaths } from './block-chart';
+import { blockChartPaths, CARD_TOP_SHARE, type BlockChartPaths } from './block-chart';
 import { hardestShare } from './library';
 
 /** What a built-in's selection id starts with: `built-in:sweet-spot-2x20`. */
@@ -58,13 +58,18 @@ export const BUILT_IN_ID_PREFIX = 'built-in:';
 /**
  * Each category's plain name, as a filter and a card say it. A `Record`, so a
  * category added to the domain's type is a compile error here until it has one.
+ *
+ * #3838, Owner decision D4 of 2026-12-06: the tests are "Tests: find your
+ * threshold" and the training ridden at threshold is "At threshold". Before
+ * it the two were "Threshold tests" and "Threshold", and the owner chose
+ * Threshold looking for the test and found a list of training sessions.
  */
 export const CATEGORY_NAMES: Readonly<Record<WorkoutCategory, string>> = {
   recovery: 'Recovery',
   endurance: 'Endurance',
   tempo: 'Tempo',
   'sweet-spot': 'Sweet spot',
-  threshold: 'Threshold',
+  threshold: 'At threshold',
   'over-under': 'Over-unders',
   vo2: 'VO2 max',
   anaerobic: 'Anaerobic',
@@ -72,7 +77,7 @@ export const CATEGORY_NAMES: Readonly<Record<WorkoutCategory, string>> = {
   pyramid: 'Pyramids',
   cadence: 'Cadence drills',
   'race-simulation': 'Race simulation',
-  test: 'Threshold tests',
+  test: 'Tests: find your threshold',
 };
 
 /**
@@ -129,7 +134,10 @@ export interface BuiltInCard {
   readonly hardestPercent: number | undefined;
   /** Whether any block holds a heart-rate range rather than a power target. */
   readonly heartRate: boolean;
-  /** The card's drawing (#941), from the default workout's own expansion. */
+  /**
+   * The card's drawing (#941), from the default workout's own expansion, on
+   * every card's one scale (#3665, `block-chart.ts` §`CARD_TOP_SHARE`).
+   */
   readonly chart: BlockChartPaths;
 }
 
@@ -175,17 +183,24 @@ export function builtInCard(template: WorkoutTemplate): BuiltInCard {
     shape: workoutShapeText(workout),
     hardestPercent: hardest === undefined ? undefined : workoutPercent(hardest),
     heartRate: hasHeartRateTarget(template),
-    chart: blockChartPaths(timeline.segments),
+    chart: blockChartPaths(timeline.segments, { topShare: CARD_TOP_SHARE }),
   };
 }
 
 /** Every built-in as a card, in the library's own order (easiest category first). */
 export const BUILT_IN_CARDS: readonly BuiltInCard[] = BUILT_IN_WORKOUTS.map(builtInCard);
 
-/** The categories the library holds, in its order: only those a filter can find. */
+/**
+ * The categories the library holds: only those a filter can find. The tests
+ * first, then the rest in the library's order (easiest first).
+ *
+ * #3838, Owner decision D4: the tests come straight after "All". Last of 14,
+ * they were off the screen when the tablet's native list opened under the
+ * filter row (#3825), and the owner could not find the threshold test.
+ */
 export const BUILT_IN_CATEGORIES: readonly WorkoutCategory[] = [
   ...new Set(BUILT_IN_CARDS.map((card) => card.category)),
-];
+].sort((a, b) => Number(b === 'test') - Number(a === 'test'));
 
 /** Whether a selection id names a built-in rather than a saved workout. */
 export function isBuiltInId(id: string | undefined): boolean {

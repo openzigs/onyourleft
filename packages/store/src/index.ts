@@ -88,6 +88,8 @@ export {
   DEFAULT_PRIVACY_ZONE_RADIUS_METRES,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_PULL_SECONDS_LEAST,
+  GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
   RIDE_WRITE_UP_SOURCES,
@@ -323,3 +325,8 @@ export {
   webCryptoSha256,
   webCryptoVerifier,
 } from './web-crypto';
+/**
+ * The device's X-Wing encapsulation (#3913, ADR 0109 D-2): the one client port
+ * file that imports `@noble/post-quantum`. Its test-only half is not exported.
+ */
+export { webXWingEncapsulator } from './hpke-xwing';

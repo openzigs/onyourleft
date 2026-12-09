@@ -38,5 +38,79 @@
  * - **8** (#3501): a queued event whose moment has passed is dropped, not
  *   said late (`cues.ts` §`stillSo`), so a replay says the cues it was ridden
  *   with.
+ * - **9** (#3443): the rotation asks the rider on the front to pull off on a
+ *   climb or a bend as on the level; only the changes the line starts, the
+ *   next rider coming through among them, still wait for the road to clear.
+ * - **10** (#3498): the rider's seat follows the road inside a rotating line, a
+ *   rider is off the front only on a real break (clear of every bot by a bike
+ *   length and the wheel band for 3 s), once per break, and a bot easing off
+ *   a pull latches onto the last bot behind a rider who is up the road of it.
+ *   A member coming through keeps the front until it is past the rider; a
+ *   surge is a jump in the rider's power, so a steady effort is followed; and
+ *   the sweep tows a rider on its wheel back up to the line (the owner's
+ *   rulings of 2026-11-30).
+ * - **11** (#3593, the owner's rulings of 2026-12-01): the line waits at once
+ *   past 15 m and, inside it, only eases (by 8 % at most) for a gap that has
+ *   kept opening for 5 s; its pace is a cruise share cut in steps on level
+ *   road and never by a climb's regroup, with no speed given back for the
+ *   gap; the speed asked moves by at most 3 % a second down and 2 % up; time
+ *   spent waiting for a rider who is riding is booked, and a late group
+ *   makes it up on level road by up to 18 % of its base power; and a rider
+ *   off the front is back once they have been behind the front bot for 5 s.
+ * - **12** (#3593, the owner's ruling and the ride of 2026-12-01): a soft
+ *   wait and a set-off say nothing (`no-drop.ts` §`noDropWaitTold`), so
+ *   `regroup` is selected only for a wait past 15 m, a stop or a regroup; a
+ *   line sets off with the rider, from the ride's start and from a stop,
+ *   asked no more than keeps it inside the wheel band of them for up to
+ *   30 s; and with the rider on the front it is never asked less than they
+ *   ride.
+ * - **13** (#3593, the sample rides and the owner's decision of 2026-12-01):
+ *   the plan's speed is carried into a slower road as a rider at the plan's
+ *   power carries it, and its fall and the ease of a cut pace do not add; a
+ *   set-off eases by 2.5 m/s a second at most; a drop ride sets off with the
+ *   rider from its start; the front comes past a rider who has not eased at
+ *   2 % over the speed asked, rides up to that speed while they are aside,
+ *   and a rider it is not passing is seated 15 s into the change; a rider
+ *   carried clear of the line (no lift in their power, or with no reading
+ *   under its pace or losing speed, and no more than 15 m further clear
+ *   than when first so) is on no break and has the front; and a climbing
+ *   share already read goes for a rider gapped on the climb, no lower than
+ *   8 % under their own speed.
+ * - **14** (#3622, the owner's ruling of 2026-12-01 and ride of 2026-12-02):
+ *   the cue selector tells the rider where to be. Two corrections,
+ *   `move-up` and `drop-back`, for a rider on a wheel whose place on the
+ *   road is not their seat for 3 s, at most once for a seat; and an event,
+ *   `hold-place`, once for a pull-off whose bot stays beside the rider that
+ *   long. The kept ride lists the two corrections with the others
+ *   (`GroupRideFact.corrections`). Nothing a bot rides is changed: the line
+ *   decides what it decided under 13.
+ * - **15** (#3621, the owner's ruling of 2026-12-01): a paused ride freezes
+ *   the whole group. While the recording under the ride is paused, by the
+ *   rider or by the recorder's auto-pause, the line is not stepped: its
+ *   clock, its bots, the rotation's and the cues' timers, the ledger and the
+ *   log stand still, and it carries on from there when the ride resumes.
+ *   Until now a paused ride was a rider who had stopped, and the line rode
+ *   on, waited and booked it. A rider with no live power reading is still
+ *   waited for, as under 13. (14 is #3622's, which changes the cues and no
+ *   rule of the line.)
+ * - **16** (#3631, the owner's request of 2026-12-02; 15 is #3635's): the
+ *   rider may change their pull's length while they ride
+ *   (`RotationView.riderPullMs`), for the pull running and every one after:
+ *   the ask, its repeat and the come-through are measured from the new end.
+ *   The kept ride lists each change with its length
+ *   (`GroupRideFact.presses`, `pull-length`), so a replay could hand the
+ *   line the lengths it was ridden with (none exists yet; a kept press is
+ *   taken at the next decision window). A ride on which no length is changed is
+ *   ridden as under 14, and no bot's pull is changed.
+ * - **17** (#3655, the owner's ride of 2026-12-03; 15 is #3635's and 16 is
+ *   #3631's): the cue selector says when the rider's turn is coming.
+ *   `next-up` is said about ten seconds before the pull ahead of the rider
+ *   ends, once for that pull, where it was said as they reached the second
+ *   wheel; and a new event, `line-up`, is said for the pull change that
+ *   makes the rider third, in a line of six or more. Raised as 8 was, so a
+ *   replay says the cues it was ridden with: an event said in another window
+ *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
+ *   on. Nothing a bot rides is changed: the line decides what it decided
+ *   under 14.
  */
-export const GROUP_RIDE_CODE_VERSION = 8;
+export const GROUP_RIDE_CODE_VERSION = 17;
