@@ -44,6 +44,7 @@ import {
   type GroupRideState,
   type GroupRoad,
 } from './step';
+import { GROUP_RIDE_CODE_VERSION } from './version';
 
 const CP = 300;
 const MASS = 75;
@@ -1533,5 +1534,11 @@ describe("the rider's pull, handed to the rotation — #3425", () => {
     });
     expect(named.rotation.riderPullMs).toBe(15_000);
     expect('riderPullMs' in start().rotation).toBe(false);
+  });
+});
+
+describe('the rules’ version', () => {
+  it('is raised for the held line’s brake and the walkthrough’s end (#3406, #3542): 18, after #3655’s 17', () => {
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(18);
   });
 });
