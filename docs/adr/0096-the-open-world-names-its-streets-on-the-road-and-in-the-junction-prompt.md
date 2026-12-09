@@ -160,6 +160,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   on pull request [#2966](https://github.com/openzigs/onyourleft/pull/2966), option (a)): the
   on-device ridden-block cache (ADR 0090 D-6) keeps each street's name, read back under D-1.3's
   rules, so a block ridden before still names its streets on the road and in the junction prompt.
-  It is the only store that does. A name is still never logged or sent (D-1.4, D-4.2), never
+  It is one of two stores that do: since ADR 0100 (the entries above), a saved route also keeps
+  the names the atlas can paint. A name is still never logged or sent (D-1.4, D-4.2), never
   exported, and is erased with the athlete. (Written for #2966 on 2026-11-25; appended on
   2026-12-09, when #2966 merged after the two 2026-11-26 entries above.)
