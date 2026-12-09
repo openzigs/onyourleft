@@ -3961,6 +3961,8 @@ export function createRideController(options: RideControllerOptions): RideContro
                     power: finished.streams.channels.power,
                     // #3679: the number its steps were shares of.
                     thresholdWatts: testInRide.workout.thresholdWatts,
+                    // #3687: a refusal offers the test again from a starting point it had.
+                    against: testInRide.workout.against,
                   }),
                 }),
           }
@@ -3968,7 +3970,11 @@ export function createRideController(options: RideControllerOptions): RideContro
     // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
     // held apart from the card, so putting the ride away loses no offer. A
     // save with none leaves an earlier unanswered one where it was.
-    if (savedRide?.thresholdTest?.estimate.kind === 'estimate') {
+    // #3687: an "at least" is offered too; a refusal never is.
+    if (
+      savedRide?.thresholdTest !== undefined &&
+      savedRide.thresholdTest.estimate.kind !== 'refused'
+    ) {
       thresholdOffer = {
         activityId: savedRide.activityId,
         offer: savedRide.thresholdTest,

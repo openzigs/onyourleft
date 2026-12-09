@@ -37,15 +37,19 @@
  *   `RAMP_STEP_SHARE`, rounded to a whole watt, so the domain can say the
  *   steps were small or large for the estimate it makes.
  *
- * Until #3687 the offer shows an `'at-least'` result as an estimate.
+ * Since #3687 the offer words each: an estimate with its range, an "at least",
+ * and a refusal with a way on (`ride/ThresholdOffer.tsx`).
  */
 
 import {
   estimateThreshold,
+  lowerStartingPoint,
   RAMP_STEP_SHARE,
+  targetWattsOf,
   THRESHOLD_TEST_RULES,
   THRESHOLD_TESTS,
   watts,
+  type EstimateCaveat,
   type ThresholdEstimate,
   type ThresholdTest,
   type ThresholdTestKind,
@@ -65,6 +69,12 @@ export function thresholdTestOf(workoutId: string): ThresholdTest | undefined {
 export interface TestRideEstimate {
   readonly test: ThresholdTestKind;
   readonly estimate: ThresholdEstimate;
+  /**
+   * The number the test was ridden against — #3687, for a way on from a
+   * refusal: the rider's own threshold, or a starting point (#3682), which the
+   * test is offered again from. Absent where the ride did not say.
+   */
+  readonly against?: { readonly watts: number; readonly by: 'own' | 'starting-point' } | undefined;
 }
 
 /** The part of a saved ride that a ride's estimate is read from. */
@@ -83,6 +93,8 @@ export interface RideOfTest {
    * shares of it. Absent, a ramp's steps have no size and get no caveat.
    */
   readonly thresholdWatts?: number | undefined;
+  /** What {@link thresholdWatts} is: the rider's own threshold (absent) or a starting point. */
+  readonly against?: 'own' | 'starting-point' | undefined;
 }
 
 /**
@@ -127,7 +139,13 @@ export function estimateFromRide(test: ThresholdTest, ride: RideOfTest): TestRid
         }
       : {}),
   };
-  return { test: test.kind, estimate: estimateThreshold(test.kind, recording) };
+  return {
+    test: test.kind,
+    estimate: estimateThreshold(test.kind, recording),
+    ...(ride.thresholdWatts === undefined
+      ? {}
+      : { against: { watts: ride.thresholdWatts, by: ride.against ?? 'own' } }),
+  };
 }
 
 /**
@@ -147,29 +165,246 @@ const TEST_NAMES: Readonly<Record<ThresholdTestKind, string>> = {
 
 /** The window the estimate is taken over, in words. */
 function windowWords(test: ThresholdTestKind): string {
-  return test === 'ramp' ? 'your best minute' : 'your twenty-minute average';
+  return test === 'ramp' ? 'your best minute' : 'your 20-minute average';
+}
+
+/**
+ * The rules the sentences are made from: `THRESHOLD_TEST_RULES`, the numbers
+ * the domain computes with, unless a test hands in a double to show that every
+ * sentence follows them.
+ */
+export type ThresholdTestRules = typeof THRESHOLD_TEST_RULES;
+
+/** A share as a whole percentage: 0.75 is "75 %". */
+function percent(share: number): string {
+  return `${String(Math.round(share * 100))} %`;
+}
+
+/** The estimate's kinds that carry a number. */
+type Made = Exclude<ThresholdEstimate, { kind: 'refused' }>;
+
+/** The threshold now, as the sentences beside a number say it (#3687 rule 4). */
+function nowWords(current: Watts | undefined): string {
+  return current === undefined ? 'you have none set now' : `it is ${String(current)} W now`;
+}
+
+/**
+ * The reading's words: "about 234 W" for an estimate — the uncertainty in the
+ * same phrase as the number (ADR 0030 R8) — and "at least 225 W" for a ramp
+ * ridden to its top.
+ */
+export function readingWords(estimate: Made): string {
+  return `${estimate.kind === 'at-least' ? 'at least' : 'about'} ${String(estimate.thresholdPower)} W`;
 }
 
 /**
  * The offer's first sentence: what the test suggests, and what the threshold
- * is now — a suggestion, worded as one.
+ * is now — a suggestion, worded as one. A ramp ridden to its top says it
+ * started too low and gives a floor (#3687). A refusal has its own sentence,
+ * {@link noEstimateText}.
  */
 export function suggestionText(offer: TestRideEstimate, current: Watts | undefined): string {
   const name = TEST_NAMES[offer.test];
   if (offer.estimate.kind === 'refused') {
-    return `Your ${name} made no threshold estimate. ${offer.estimate.reason}`;
+    return noEstimateText(offer);
   }
-  const now = current === undefined ? 'you have none set now' : `it is ${String(current)} W now`;
+  if (offer.estimate.kind === 'at-least') {
+    return (
+      'You rode the whole ramp without stopping, so it started too low for you. Your threshold ' +
+      `is at least ${String(offer.estimate.thresholdPower)} W.`
+    );
+  }
   return (
-    `Your ${name} suggests a threshold of ${String(offer.estimate.thresholdPower)} W ` + `(${now}).`
+    `Your ${name} suggests a threshold of about ${String(offer.estimate.thresholdPower)} W ` +
+    `(${nowWords(current)}).`
   );
 }
 
-/** The offer's second sentence: that the estimate is a convention, and which one. */
-export function conventionText(test: ThresholdTestKind): string {
-  const rule = THRESHOLD_TEST_RULES[test];
+/** *How it was worked out*: the rule's share of the best effort, with the rider's own numbers. */
+export function workedOutText(
+  test: ThresholdTestKind,
+  estimate: Made,
+  rules: ThresholdTestRules = THRESHOLD_TEST_RULES,
+): string {
   return (
-    `The estimate is a convention, not a measurement: ${String(rule.multiplier)} of ` +
-    `${windowWords(test)}.`
+    `${percent(rules[test].multiplier)} of ${windowWords(test)} (${String(estimate.basis)} W) is ` +
+    `${String(estimate.thresholdPower)} W.`
   );
+}
+
+/**
+ * *How sure*: the range, and what the share is. `undefined` for an "at
+ * least", which has no upper bound to say. Not a confidence interval, and
+ * never called one (`threshold-estimate.ts` §"The range is a pick").
+ */
+export function rangeText(
+  test: ThresholdTestKind,
+  estimate: Made,
+  rules: ThresholdTestRules = THRESHOLD_TEST_RULES,
+): string | undefined {
+  const high = estimate.range.high;
+  if (estimate.kind === 'at-least' || high === undefined) return undefined;
+  const share = percent(rules[test].multiplier);
+  const what =
+    test === 'ramp'
+      ? `The ${share} is an average across riders, not a measurement of you.`
+      : `The ${share} is an average across riders, and for many it reads a little high.`;
+  return (
+    `For most riders the real figure is between about ${String(estimate.range.low)} and ` +
+    `${String(high)} W. ${what}`
+  );
+}
+
+/** The share of threshold *What it changes* shows a block at. */
+export const CHANGES_EXAMPLE_SHARE = 0.9;
+
+/**
+ * *What it changes*: workout targets and zones, with one block in watts at
+ * the new number and, where there is one, at the threshold now — rounded the
+ * player's way (`targetWattsOf`), so the example is what a trainer would hold.
+ */
+export function changesText(power: Watts, current: Watts | undefined): string {
+  const at = (threshold: Watts): string =>
+    `${String(targetWattsOf(threshold, CHANGES_EXAMPLE_SHARE))} W`;
+  const now = current === undefined ? '' : ` (it is ${at(current)} now)`;
+  return (
+    `Workout targets and your power zones. At ${String(power)} W, a block at ` +
+    `${percent(CHANGES_EXAMPLE_SHARE)} is ${at(power)}${now}.`
+  );
+}
+
+/** When to test again, under an estimate. */
+export const RETEST_TEXT =
+  'When to test again: after four to eight weeks of regular riding, or sooner if workouts ' +
+  'start to feel too easy or too hard. Use the same test each time, so the results compare.';
+
+/** Under an "at least", in place of {@link RETEST_TEXT}. */
+export const AT_LEAST_NEXT_TEXT =
+  'Set it, and ride the ramp again another day: it will start higher and give a closer figure.';
+
+/** What a caveat says, under *How sure*. */
+export const CAVEAT_TEXT: Readonly<Record<EstimateCaveat, string>> = {
+  'steps-small':
+    'The steps were small for you, so this probably reads a little low. A second ramp, ' +
+    'started from this figure, will be closer.',
+  'steps-large':
+    'The steps were large for you, so this may read a little high. Your next few workouts ' +
+    'will tell: if they feel too hard, lower it a little.',
+};
+
+/** The heading of a test that made no estimate. Never "failed". */
+export const NO_ESTIMATE_HEADING = 'No estimate this time';
+
+/** Whole minutes ridden, rounded down. */
+function wholeMinutes(riddenSeconds: number): number {
+  return Math.max(0, Math.floor(riddenSeconds / 60));
+}
+
+/**
+ * What happened, what it means, and that nothing changed: one or two
+ * sentences, kind, for a test that made no estimate.
+ */
+export function noEstimateText(
+  offer: TestRideEstimate,
+  rules: ThresholdTestRules = THRESHOLD_TEST_RULES,
+): string {
+  const estimate = offer.estimate;
+  if (estimate.kind !== 'refused') return '';
+  const unchanged = 'Nothing was changed.';
+  const needs = Math.round(rules[offer.test].minimumSeconds / 60);
+  switch (estimate.why) {
+    case 'effort-not-reached':
+      return (
+        'The test was stopped during its warm-up, before the part that makes an estimate. ' +
+        unchanged
+      );
+    case 'effort-too-short': {
+      if (offer.test === 'ramp') {
+        return (
+          `The ramp ended in its first ${String(needs)} minutes, which usually means it started ` +
+          `too high for today. ${unchanged}`
+        );
+      }
+      const minutes = wholeMinutes(estimate.riddenSeconds);
+      if (minutes < 1) {
+        return (
+          `The estimate needs all ${String(needs)} minutes, and you rode less than one of them. ` +
+          unchanged
+        );
+      }
+      const those =
+        minutes === 1
+          ? 'That hard minute is still worth riding.'
+          : `Those ${String(minutes)} hard minutes are still a good session.`;
+      return (
+        `The estimate needs all ${String(needs)} minutes, and you rode ${String(minutes)} of ` +
+        `them. ${those} ${unchanged}`
+      );
+    }
+    case 'power-dropout':
+      return (
+        'Power dropped out during the test, and a gap is never counted as zero, so no estimate ' +
+        `was made. ${unchanged}`
+      );
+    case 'no-power':
+      return `No power was recorded during the test, so there is nothing to estimate from. ${unchanged}`;
+  }
+}
+
+/** A way on from a test that made no estimate: always a link, never a start. */
+export interface WayOn {
+  readonly text: string;
+  /**
+   * Where it goes: a threshold test's Ride address, ridden from `from` when it
+   * has one, or the Devices screen.
+   */
+  readonly to:
+    | {
+        readonly kind: 'test';
+        readonly test: ThresholdTestKind;
+        readonly from?: Watts | undefined;
+      }
+    | { readonly kind: 'devices' };
+}
+
+/**
+ * The ways on from a test that made no estimate. `from` is the starting point
+ * it was ridden from, when it was ridden from one: the test is offered again
+ * from it, or — for a ramp that ended in its first minutes — from
+ * `lowerStartingPoint` of it, or of the threshold it was ridden against.
+ */
+export function waysOn(offer: TestRideEstimate): readonly WayOn[] {
+  const estimate = offer.estimate;
+  if (estimate.kind !== 'refused') return [];
+  const from = offer.against?.by === 'starting-point' ? watts(offer.against.watts) : undefined;
+  const again = (text: string): WayOn => ({ text, to: { kind: 'test', test: offer.test, from } });
+  switch (estimate.why) {
+    case 'effort-not-reached':
+      return [again('Ride it again when you are ready')];
+    case 'effort-too-short': {
+      if (offer.test === 'twenty-minute') {
+        return [
+          {
+            text: 'Try the ramp test next time: it needs no pacing',
+            to: { kind: 'test', test: 'ramp' },
+          },
+          again('Ride the 20-minute test again another day'),
+        ];
+      }
+      const against = offer.against === undefined ? undefined : watts(offer.against.watts);
+      const lower = against === undefined ? undefined : lowerStartingPoint(against);
+      return lower === undefined || against === undefined || lower >= against
+        ? [again('Ride it again when you are ready')]
+        : [
+            {
+              text: 'Ride it again from a lower starting point',
+              to: { kind: 'test', test: 'ramp', from: lower },
+            },
+          ];
+    }
+    case 'power-dropout':
+      return [again('Check the sensor’s battery and connection, then ride it again')];
+    case 'no-power':
+      return [{ text: 'Check your power sensor on the Devices screen', to: { kind: 'devices' } }];
+  }
 }
