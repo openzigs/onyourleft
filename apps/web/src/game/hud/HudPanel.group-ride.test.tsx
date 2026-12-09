@@ -40,8 +40,13 @@ import {
   GROUP_PULL_SECONDS_MOST,
   pullSecondsAfter,
   type GroupPullChange,
+  type GroupTargetChange,
+  type GroupTargetLimit,
 } from '../group-ride/rider-input';
 import {
+  GROUP_TARGET_FASTER_LABEL,
+  GROUP_TARGET_LIMIT_SENTENCE,
+  GROUP_TARGET_SLOWER_LABEL,
   PULL_LENGTH_LABEL,
   PULL_LONGER_LABEL,
   PULL_OFF_BUTTON_LABEL,
@@ -59,12 +64,15 @@ let pulls = 0;
 let choices: boolean[] = [];
 /** Every pull-length change the HUD handed the ride, in order (#3631). */
 let lengths: GroupPullChange[] = [];
+/** Every step of the group's target the HUD handed the ride, in order (#3424). */
+let targets: GroupTargetChange[] = [];
 let listed: (PadSnapshot | null)[] = [];
 
 beforeEach(() => {
   pulls = 0;
   choices = [];
   lengths = [];
+  targets = [];
   listed = [];
   Object.defineProperty(window.navigator, 'getGamepads', {
     configurable: true,
@@ -100,6 +108,7 @@ function GroupRide(props: {
   readonly onFront: boolean;
   readonly group?: boolean;
   readonly pullSeconds?: number;
+  readonly targetLimit?: GroupTargetLimit;
 }): JSX.Element {
   const profile = useMemo(route, []);
   const [sittingIn, setSittingIn] = useState(false);
@@ -133,18 +142,29 @@ function GroupRide(props: {
                 lengths.push(change);
                 setPullSeconds((seconds) => pullSecondsAfter(seconds, change));
               },
+              // #3424: each step of the target the HUD hands the ride.
+              changeTarget: (change: GroupTargetChange) => {
+                targets.push(change);
+              },
+              targetLimit: props.targetLimit,
             },
           })}
     />
   );
 }
 
-async function ride(onFront = true, group = true, pullSeconds?: number): Promise<void> {
+async function ride(
+  onFront = true,
+  group = true,
+  pullSeconds?: number,
+  targetLimit?: GroupTargetLimit,
+): Promise<void> {
   mounted = await mount(
     <GroupRide
       onFront={onFront}
       group={group}
       {...(pullSeconds === undefined ? {} : { pullSeconds })}
+      {...(targetLimit === undefined ? {} : { targetLimit })}
     />,
   );
   await settle();
@@ -493,6 +513,97 @@ describe('the pull length on the HUD — #3631, the owner’s request of 2026-12
     padPress([12]);
     padPress([13]);
     expect(lengths).toStrictEqual([]);
+  });
+});
+
+/**
+ * A key held on a focused button, as a browser does it: each keydown that is
+ * not cancelled makes a click (Enter activates a button on its keydown), and
+ * the browser marks each keydown after the first `repeat`.
+ */
+function holdKey(target: HTMLElement, repeats: number): void {
+  target.focus();
+  for (let each = 0; each <= repeats; each += 1) {
+    const down = new KeyboardEvent('keydown', {
+      key: 'Enter',
+      bubbles: true,
+      cancelable: true,
+      repeat: each > 0,
+    });
+    act(() => {
+      if (target.dispatchEvent(down)) target.click();
+    });
+  }
+  act(() => {
+    target.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+  });
+}
+
+describe('the group’s target on the HUD, Slower and Faster — #3424', () => {
+  it('draws both on a group ride, and a tap is one step each', async () => {
+    await ride();
+    tap(button(GROUP_TARGET_FASTER_LABEL));
+    tap(button(GROUP_TARGET_SLOWER_LABEL));
+    tap(button(GROUP_TARGET_FASTER_LABEL));
+    expect(targets).toStrictEqual(['faster', 'slower', 'faster']);
+  });
+
+  it('hands the ride one step for a held key, whatever its repeats, and one more once it is let go and pressed again', async () => {
+    await ride();
+    holdKey(button(GROUP_TARGET_FASTER_LABEL), 5);
+    expect(targets).toStrictEqual(['faster']);
+    holdKey(button(GROUP_TARGET_FASTER_LABEL), 0);
+    expect(targets).toStrictEqual(['faster', 'faster']);
+  });
+
+  it('is reached by keyboard, off the front too', async () => {
+    await ride(false);
+    await activateWithKeyboard(button(GROUP_TARGET_SLOWER_LABEL));
+    expect(document.activeElement).toBe(button(GROUP_TARGET_SLOWER_LABEL));
+    expect(targets).toStrictEqual(['slower']);
+  });
+
+  it.each([
+    ['fastest', GROUP_TARGET_FASTER_LABEL, GROUP_TARGET_SLOWER_LABEL],
+    ['slowest', GROUP_TARGET_SLOWER_LABEL, GROUP_TARGET_FASTER_LABEL],
+  ] as const)(
+    'at its %s, says so in the panel in words that describe the refused button, and the other still steps',
+    async (limit, refused, other) => {
+      await ride(true, true, undefined, limit);
+      const sentence = GROUP_TARGET_LIMIT_SENTENCE[limit];
+      const note = [...document.querySelectorAll('p')].find(
+        (each) => each.textContent === sentence,
+      );
+      expect(note).toBeDefined();
+      // Plain text, never a live region (#445).
+      expect(note?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+      expect(button(refused).getAttribute('aria-describedby')).toBe(note?.id);
+      expect(button(other).hasAttribute('aria-describedby')).toBe(false);
+      tap(button(other));
+      expect(targets).toHaveLength(1);
+    },
+  );
+
+  it('says nothing of a limit with none', async () => {
+    await ride();
+    for (const sentence of Object.values(GROUP_TARGET_LIMIT_SENTENCE)) {
+      expect(document.body.textContent).not.toContain(sentence);
+    }
+  });
+
+  it('is not drawn on a ride with no group', async () => {
+    await ride(true, false);
+    expect(document.querySelector('.oyl-hud__group-target')).toBeNull();
+  });
+
+  it('is inside the touch lock: a tap while it is on is refused, and neither is exempt', async () => {
+    await ride();
+    tap(button(TOUCH_LOCK_NAME));
+    tap(button(GROUP_TARGET_FASTER_LABEL));
+    expect(targets).toStrictEqual([]);
+    for (const name of [GROUP_TARGET_SLOWER_LABEL, GROUP_TARGET_FASTER_LABEL]) {
+      expect(button(name).closest(`[${TOUCH_LOCK_EXEMPT}]`)).toBeNull();
+    }
   });
 });
 

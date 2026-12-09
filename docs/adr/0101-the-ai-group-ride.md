@@ -1374,3 +1374,42 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   counts nothing for a bot that is tired already, which pulls off in its first window.
   Built in `packages/domain/src/group-ride/turn-ahead.ts` and `cues.ts`, and
   `apps/web/src/game/hud/group-ride-hud.ts`, `GROUP_RIDE_CODE_VERSION` 17. (#3655)
+- **2026-12-09** — **D-2.1's *"over the whole route"* and D-2.2's *"the plan solves once, at the
+  start"* are no longer the whole of the target: the rider changes it while they ride.**
+  Accepted by the owner on 2026-11-28, with every recommendation of the Phase 2 issues (#3296:
+  #3424's questions, the average for the rest of the ride and for each lap on a loop, a step of
+  1 km/h or 1 mph in the rider's units, two buttons beside *Pull off* and no key). Its wording
+  (*Slower*, *Faster*, the two sentences below, and the debrief's *Target average from {m:ss}*)
+  was approved on PR #3468 on 2026-12-01.
+  **What is changed:**
+  1. **Two buttons, *Slower* and *Faster*, under the pull length,** each the ride-time 48 px and
+     reached by the tab order after *Longer pull*. A press moves the group's target one step in
+     the rider's display units (ADR 0020): one km/h, or one mph. A held key is one press.
+  2. **A press solves the plan again, for the road left** (D-2.2 at the press): from the front
+     rider's odometer to the finish, or for the whole lap on a loop, at the new target and on the
+     same make-up headroom the start's plan had (1.2 × 1.18 of the base power, the entry of
+     2026-12-01). The new target is the group's average **over the road left**, not over the whole
+     route: the time already ridden is not chased up or given back. The solve runs off the frame,
+     on the plan's worker (#3614); the line rides the old plan until the answer comes. Measured on
+     a 40 km road, a solve of the road left at its middle took 860 ms and taking its answer on the
+     frame 11 ms, the cost the ride's start already pays once.
+  3. **D-2.5's ledger restarts at the press**: the planned time at the front's odometer on the new
+     plan, plus the group's own time since the press. So the band corrects drift from the press
+     on, never toward the old target.
+  4. **A target the group cannot make on the road left is refused, with the target unchanged**
+     (D-2.2's refusal), and the HUD says so: *The group is at its fastest: it cannot average more
+     on the road ahead.* or *The group is at its slowest: it cannot average less on the road
+     ahead.* A press toward what the group can make, from past it, is taken to the edge of what it
+     can make, once. The sentence is cleared at the next press (the owner's tablet ride on PR #3468
+     found it left standing after a later *Faster* was taken).
+  5. **A press is kept with the ride** (`GroupRidePress` `slower`/`faster`): when it was pressed,
+     the target it set and when its plan was taken, so a replay takes the same plan on the same
+     frame. The debrief lists each target with the minute it was set from.
+  6. **Not on a phone's ride screen**, as the pull length is not (#3631): the row is not drawn
+     there. *Proposed* for the owner's ruling.
+  The ride's code version is raised to 18. Nothing here sets, moves or reads a trainer target
+  (D-6.1, D-2.8): `group-ride-cannot-reach-trainer.test.tsx` presses *Slower* and *Faster* through
+  a ride and compares it write for write with the same power at the same draft factors with no
+  group. Built in `packages/domain/src/group-ride/plan.ts` and `step.ts`,
+  `apps/web/src/game/group-ride/ride-group.ts` and `plan-solve.ts`,
+  `apps/web/src/game/hud/GroupRideControls.tsx`, `GROUP_RIDE_CODE_VERSION` 18. (#3424)

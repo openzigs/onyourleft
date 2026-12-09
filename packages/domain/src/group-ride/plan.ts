@@ -66,6 +66,16 @@
  * one pass of the route. On a route with a finish an odometer is clamped to
  * `[0, totalDistance]`.
  *
+ * **A plan for the road left** (#3424, ADR 0101's amendment of 2026-12-09):
+ * {@link GroupPlanInput.fromOdometer} solves it for the road from that point
+ * to the finish, the rider's new target being the average over that road and
+ * nothing before it. The cell the point falls in is cut there, keeping its
+ * grade and its share of the base power, and every cell before it is left
+ * out, so the shaping of rules 2 and 3 is the whole route's, read where it
+ * always was. Before the point the plan books no time. On a loop a lap
+ * begun anywhere is the same road as a whole lap, so the point is not read
+ * and the plan is the lap's.
+ *
  * **On a loop the plan is ridden lap after lap** (#3369): an odometer is read
  * at `odometer mod totalDistance`, so the power and the speed follow the road
  * on every lap as on the first, and {@link GroupPlan.plannedSecondsAt} counts
@@ -202,6 +212,12 @@ export interface GroupPlanInput {
   readonly frontSpeed: GroupSpeedModel;
   /** The most base power the group can hold, watts; {@link GROUP_PLAN_DEFAULT_CAPACITY_WATTS} by default. */
   readonly capacityWatts?: number;
+  /**
+   * Where the road the plan is for begins, metres (#3424): the rider's
+   * odometer when they changed the target. Absent, the route's start. Not
+   * read on a loop (see the file comment); under nought, nought.
+   */
+  readonly fromOdometer?: number;
 }
 
 /**
@@ -243,7 +259,10 @@ export function stepGroupLedger(
 export interface GroupPlan {
   /** The front's power on the flat, solved once from the course. */
   readonly basePower: Watts;
-  /** The route's length: what the target is an average over (on a loop, one lap). */
+  /**
+   * The road's length: what the target is an average over. On a loop, one
+   * lap; from a {@link GroupPlanInput.fromOdometer}, the road left (#3424).
+   */
   readonly distance: Metres;
   /** The average the plan makes: the rider's target. */
   readonly targetSpeed: MetresPerSecond;
@@ -294,6 +313,53 @@ interface Cell {
   readonly length: number;
   readonly grade: number;
   readonly factor: number;
+}
+
+/**
+ * Where the road `input` asks for begins, metres: nought on a loop or with no
+ * odometer named, else the odometer, at least nought.
+ *
+ * @throws {GroupRideError} `odometer-not-finite` for one that is not a finite
+ * number of metres, `odometer-past-finish` for one at or past the finish.
+ */
+function roadStartOf(input: Pick<GroupPlanInput, 'course' | 'fromOdometer'>): number {
+  const from = input.fromOdometer;
+  if (from === undefined || input.course.loop) return 0;
+  if (!Number.isFinite(from)) {
+    throw new GroupRideError(
+      'odometer-not-finite',
+      "a group's odometer must be a finite number of metres",
+    );
+  }
+  if (from >= (input.course.totalDistance as number)) {
+    throw new GroupRideError(
+      'odometer-past-finish',
+      'a group plan cannot start at or past the finish of its route',
+    );
+  }
+  return Math.max(0, from);
+}
+
+/**
+ * The cells of the road `input` asks for, with the shaped factor of rules 2
+ * to 4 on each, and the road's length: the whole route's, or from
+ * {@link GroupPlanInput.fromOdometer} on (#3424), the cell under it cut there.
+ */
+function roadOf(input: Pick<GroupPlanInput, 'course' | 'fromOdometer'>): {
+  readonly cells: readonly Cell[];
+  readonly distance: number;
+} {
+  const total = input.course.totalDistance as number;
+  const from = roadStartOf(input);
+  const whole = cellsOf(input.course);
+  if (from === 0) return { cells: whole, distance: total };
+  const cells: Cell[] = [];
+  for (const cell of whole) {
+    const end = cell.start + cell.length;
+    if (!(end > from)) continue;
+    cells.push(cell.start >= from ? cell : { ...cell, start: from, length: end - from });
+  }
+  return { cells, distance: total - from };
 }
 
 /** The cells of `course`, with the shaped factor of rules 2 to 4 on each. */
@@ -377,7 +443,9 @@ export interface GroupPlanSolution {
  * @throws {GroupRideError} `target-out-of-range` for a target that is not a
  * finite speed above zero, `capacity-out-of-range` for a capacity under
  * {@link GROUP_PLAN_LEAST_BASE_WATTS}, `speed-out-of-range` for a speed model
- * that answers anything but a finite speed above zero.
+ * that answers anything but a finite speed above zero, and
+ * `odometer-not-finite` or `odometer-past-finish` for a
+ * {@link GroupPlanInput.fromOdometer} that is not on the route.
  */
 export function planGroupRide(input: GroupPlanInput): GroupPlan | GroupPlanRefusal {
   const solved = solveGroupPlan(input);
@@ -407,8 +475,7 @@ export function solveGroupPlan(input: GroupPlanInput): GroupPlanSolution | Group
         `${String(GROUP_PLAN_LEAST_BASE_WATTS)} W`,
     );
   }
-  const distance = input.course.totalDistance as number;
-  const cells = cellsOf(input.course);
+  const { cells, distance } = roadOf(input);
   const goal = distance / target;
   const timeAt = (base: number): number => timeOver(cells, speedsAt(cells, base, input.frontSpeed));
 
@@ -476,11 +543,10 @@ export function solveGroupPlan(input: GroupPlanInput): GroupPlanSolution | Group
  * finite number above zero.
  */
 export function groupPlanOf(
-  input: Pick<GroupPlanInput, 'course' | 'targetSpeed'>,
+  input: Pick<GroupPlanInput, 'course' | 'targetSpeed' | 'fromOdometer'>,
   solution: GroupPlanSolution,
 ): GroupPlan {
-  const distance = input.course.totalDistance as number;
-  const cells = cellsOf(input.course);
+  const { cells, distance } = roadOf(input);
   const base = solution.basePower;
   const speeds = solution.speeds;
   if (

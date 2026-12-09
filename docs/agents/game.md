@@ -1256,7 +1256,24 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through the live region
                         (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
                         PHONE, where a third row does not fit (`theme.css`
-                        §"#3631"; a pad still steps it). Three inputs, one press: the lane
+                        §"#3631"; a pad still steps it). **The group's
+                        target** (#3424): *Slower* and *Faster* under the
+                        pull length, one km/h or mph a press in the
+                        rider's units (`groupTargetAfter`), no key and no
+                        pad, a held key one press. `ride-group.ts`
+                        §`pressGroupTarget` sets `session.retarget`;
+                        `GameView` wants its plan of the ROAD LEFT from a
+                        planner of its own (`groupRetargetWant`, domain
+                        `fromOdometer`) and, each frame, takes the answer
+                        once the worker has it (`takeGroupRetarget`): the
+                        new plan, the ledger restarted at the press
+                        (domain `retargetGroupRide`), the press kept with
+                        `targetSpeed` and `takenAt` so a replay takes it on
+                        the same frame. ⚠️ A refused target stays as it
+                        was and the HUD says why (`targetLimit`, cleared at
+                        the next press); a press toward the reach from past
+                        it snaps to its edge, once. NOT DRAWN ON A PHONE,
+                        as the pull length is not. Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1295,9 +1312,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         word). One solve of a 48 km route is 1.6 s on a
                         desk, and the chooser ran up to four on its own
                         thread on every change. ⚠️ A plan reads **the
-                        route and the speed, nothing else**: an answer is
+                        route and the speed, nothing else**, and a ride's
+                        re-plan on *Slower* or *Faster* (#3424) also its
+                        odometer and capacity (`GroupPlanRoad`): an answer is
                         kept under the route's profile object and the
-                        speed (`GROUP_PLANS_KEPT` a route), so the size,
+                        speed (`GROUP_PLANS_KEPT` a route; `keyOf` adds the
+                        road left when there is one), so the size,
                         the kind and the coaching ask nothing. The chooser
                         never solves: `choice.ts` §`groupRideSetup` reads
                         what is KNOWN and lists what it lacks,
@@ -1381,6 +1401,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         **The walkthrough** (#3425): started by the setup's
                         *Show me how it works*, held write for write to the
                         same ride at the same factors with no group.
+                        **Slower and Faster** (#3424): five of each and four
+                        more *Faster*, the last refused, pressed on the HUD
+                        through a minute's ride, held write for write to
+                        its twin at the same factors with no press.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and

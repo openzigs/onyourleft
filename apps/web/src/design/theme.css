@@ -9911,6 +9911,20 @@ html:has(.oyl-open-world__go) {
   border-style: dashed;
 }
 
+/* #3424: THE GROUP'S TARGET, *Slower* and *Faster*, a row under the pull's
+   length, each at the ride-time 48 px (`.oyl-button--ride`) and half the
+   row, so the two are the same size and neither moves as the other's word
+   does. Spaced as the pull length is under *Sit in*. */
+.oyl-hud__group-target {
+  display: flex;
+  gap: var(--oyl-space-xs);
+  margin-block-start: var(--oyl-space-xs);
+}
+
+.oyl-hud__group-target .oyl-hud__target-step {
+  flex: 1 1 0;
+}
+
 /* #2898: AN OPEN-WORLD RIDE'S JUNCTION PROMPT: every way on from the next
    junction as a ride-time control at #94's 72 px floor (set inline from
    CONTROL_MINIMUM_PIXELS), each with an arrow pointing the way's own
@@ -11846,6 +11860,12 @@ html:has(.oyl-open-world__go) {
    * when they do. On a tablet it is drawn, under *Sit in*.
    */
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__pull-length {
+    display: none;
+  }
+
+  /* #3424: nor the group's target, a fourth row, for the same reason; and
+     it has no pad button to step it instead. ⚠️ For the owner's ruling. */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
     display: none;
   }
 }

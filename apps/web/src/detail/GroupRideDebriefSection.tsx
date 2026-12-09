@@ -46,6 +46,8 @@ export const GROUP_RIDE_DEBRIEF_WORDS = {
   gapsClosed: 'Gaps closed',
   drops: 'Times dropped',
   target: 'Target average',
+  /** #3424: before the group's time a target was set at. Approved by the owner on PR #3468. */
+  targetFrom: 'Target average from',
   ridden: 'Average ridden',
   riddenNote: 'Time the group waited is not made up.',
   riddenWholeNote:
@@ -141,6 +143,35 @@ export function GroupRideDebriefSection({
             <Reading value={target.value} unit={target.unit} />
           </dd>
         </div>
+        {/* #3424: each target set during the ride, from when it was set; the average ridden beside the last. */}
+        {debrief.targets.map((each, index) => {
+          const set = formatSpeed(each.speed, units);
+          return (
+            <div key={index}>
+              <dt>{`${WORDS.targetFrom} ${formatDuration(each.at)}`}</dt>
+              <dd>
+                <Reading value={set.value} unit={set.unit} />
+              </dd>
+            </div>
+          );
+        })}
+        {ridden === undefined ? null : (
+          <div>
+            <dt>{WORDS.ridden}</dt>
+            <dd>
+              <Reading value={ridden.value} unit={ridden.unit} />
+              {/* A drop ride's group never waits (#3420): there is no waiting to make up. */}
+              {debrief.riddenOver === 'group' && debrief.kind === 'drop' ? null : (
+                <>
+                  {' '}
+                  <span className="oyl-ride-summary__note oyl-muted">
+                    {debrief.riddenOver === 'group' ? WORDS.riddenNote : WORDS.riddenWholeNote}
+                  </span>
+                </>
+              )}
+            </dd>
+          </div>
+        )}
         {debrief.corrections === undefined ? null : (
           <div>
             <dt>{WORDS.corrections}</dt>
@@ -153,23 +184,6 @@ export function GroupRideDebriefSection({
                     {`${WORDS.including} ${String(debrief.corrections.quiet)} ${
                       debrief.corrections.quiet === 1 ? WORDS.quietMark : WORDS.quietMarks
                     }`}
-                  </span>
-                </>
-              )}
-            </dd>
-          </div>
-        )}
-        {ridden === undefined ? null : (
-          <div>
-            <dt>{WORDS.ridden}</dt>
-            <dd>
-              <Reading value={ridden.value} unit={ridden.unit} />
-              {/* A drop ride's group never waits (#3420): there is no waiting to make up. */}
-              {debrief.riddenOver === 'group' && debrief.kind === 'drop' ? null : (
-                <>
-                  {' '}
-                  <span className="oyl-ride-summary__note oyl-muted">
-                    {debrief.riddenOver === 'group' ? WORDS.riddenNote : WORDS.riddenWholeNote}
                   </span>
                 </>
               )}

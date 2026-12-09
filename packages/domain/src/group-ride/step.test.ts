@@ -10,6 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 
+import * as domain from '../index';
 import { BOT_TACTIC_WHEEL_GAP_METRES, botWheelWatts } from '../lap-race/tactics';
 import type { BotCapacity } from '../lap-race/wbal';
 import {
@@ -38,6 +39,8 @@ import {
   GROUP_PLAN_CARRY_LEAST_PER_SECOND,
   GROUP_REGAIN_MPS_PER_SECOND,
   GROUP_SET_OFF_MPS_PER_SECOND,
+  groupFrontOdometer,
+  retargetGroupRide,
   startGroupRide,
   stepGroupRide,
   type GroupPhysics,
@@ -1400,5 +1403,56 @@ describe("the rider's pull, handed to the rotation — #3425", () => {
     });
     expect(named.rotation.riderPullMs).toBe(15_000);
     expect('riderPullMs' in start().rotation).toBe(false);
+  });
+});
+
+describe('a change of the target, taken on a new plan — #3424', () => {
+  /** A plan for a new target that books its time from 4 000 m on, at 9 m/s. */
+  const LATER: GroupPlan = {
+    ...PLAN,
+    targetSpeed: metresPerSecond(9),
+    plannedSecondsAt: (odometer) => Math.max(0, odometer - 4_000) / 9,
+  };
+
+  /** A state some way into a ride, 12 s late on its ledger. */
+  const ridden = (): GroupRideState => ({ ...start(), ledger: { ridingSeconds: 512 } });
+
+  it('restarts the ledger at the press: on time at the front’s odometer on the new plan, plus what was ridden since', () => {
+    const now = ridden();
+    // Pressed at 4 090 m with 500 s booked; 12 s ridden since, while it was solved.
+    const taken = retargetGroupRide(now, LATER, { frontM: 4_090, ridingSeconds: 500 });
+    expect(taken.ledger.ridingSeconds).toBe(90 / 9 + 12);
+  });
+
+  it('changes nothing else of the state: the rotation, the bots and the speed asked are the same objects', () => {
+    const now = ridden();
+    const taken = retargetGroupRide(now, LATER, { frontM: 4_090, ridingSeconds: 512 });
+    expect({ ...taken, ledger: now.ledger }).toStrictEqual(now);
+    expect(taken.rotation).toBe(now.rotation);
+    expect(taken.bots).toBe(now.bots);
+  });
+
+  it('never books riding time back: a ledger read after the press counts nothing ridden before it', () => {
+    const taken = retargetGroupRide(ridden(), LATER, { frontM: 4_090, ridingSeconds: 600 });
+    expect(taken.ledger.ridingSeconds).toBe(10);
+  });
+
+  it('reads the front as the first of the order: a bot’s odometer, or the rider’s on the front', () => {
+    const state = start();
+    const front = state.rotation.order[0] as string;
+    expect(groupFrontOdometer(state, RIDER_AT)).toBe(state.bots[front]?.distanceM);
+    const riderFirst: GroupRideState = {
+      ...state,
+      rotation: {
+        ...state.rotation,
+        order: ['you', ...state.rotation.order.filter((id) => id !== 'you')],
+      },
+    };
+    expect(groupFrontOdometer(riderFirst, { distanceM: 777, speedMps: 8 })).toBe(777);
+  });
+
+  it('is exported from the package', () => {
+    expect(domain.retargetGroupRide).toBe(retargetGroupRide);
+    expect(domain.groupFrontOdometer).toBe(groupFrontOdometer);
   });
 });

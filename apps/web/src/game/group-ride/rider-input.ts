@@ -21,6 +21,13 @@
  * pull running, if they are on the front, and on every pull after
  * (`@onyourleft/domain` §`RotationView.riderPullMs`). No bot's pull changes.
  *
+ * ## The group's target: slower and faster (#3424)
+ *
+ * Two buttons on the HUD, each a step of the group's target average, the
+ * new number being the average for the rest of the ride. No key and no pad
+ * button: the lane keys are steering's and the pull-off's (the owner's
+ * acceptance of #3424's question 3, 2026-11-28).
+ *
  * ## The three inputs are one press
  *
  * The lane key toward {@link GROUP_RIDE_PULL_OFF_SIDE}, the HUD's *Pull off*
@@ -71,6 +78,22 @@ export function pullSecondsAfter(seconds: number, change: GroupPullChange): numb
 }
 
 /**
+ * The two things a press can ask of the group's target average (#3424): a
+ * step slower or a step faster, 1 km/h or 1 mph (`ride-group.ts`
+ * §`pressGroupTarget`).
+ */
+export const GROUP_TARGET_CHANGES = ['slower', 'faster'] as const;
+
+/** One of {@link GROUP_TARGET_CHANGES}. */
+export type GroupTargetChange = (typeof GROUP_TARGET_CHANGES)[number];
+
+/**
+ * Why the last step of the target was refused (#3424): the group is at its
+ * fastest, or its slowest, on the road left.
+ */
+export type GroupTargetLimit = 'fastest' | 'slowest';
+
+/**
  * The side the rider pulls off to: **their left**, one fixed side for the
  * whole of Phase 1 (ADR 0101 D-3.7, Q6), so the lane key is `lanes.ts`
  * §`STEER_KEYS`' **A**. Proposed in #3307's pull request, for the owner.
@@ -97,6 +120,10 @@ export interface GroupRideRiderInput {
   readonly pullSeconds: number;
   /** The rider asked for a shorter or a longer pull: a tap, a key on a focused button, or a pad's button. */
   readonly pullLength: (change: GroupPullChange) => void;
+  /** The rider asked for the group's target a step slower or faster (#3424): a tap, or a key on a focused button. */
+  readonly changeTarget: (change: GroupTargetChange) => void;
+  /** The last step was refused, and why (#3424); absent, it was not. */
+  readonly targetLimit?: GroupTargetLimit | undefined;
 }
 
 /**

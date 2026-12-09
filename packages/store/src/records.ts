@@ -707,7 +707,17 @@ export interface GroupRideLogEntry {
 }
 
 /** Every press a group ride keeps. @see GroupRidePress */
-export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out', 'pull-length'] as const;
+export const GROUP_RIDE_PRESSES = [
+  'pull-off',
+  'sit-in',
+  'sit-out',
+  'pull-length',
+  'slower',
+  'faster',
+] as const;
+
+/** The presses that change the group's target (#3424), each kept with the target it set. */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
 
 /** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
 export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
@@ -729,12 +739,32 @@ export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
  * §`group-ride/rider-input.ts`); what is kept is held only to
  * {@link GROUP_RIDE_PULL_SECONDS_LEAST} – {@link GROUP_RIDE_PULL_SECONDS_MOST},
  * so a later build may offer other lengths without a fact going unread.
+ *
+ * **`slower` and `faster`** (#3424, rules version 18): the rider changed the
+ * group's target average by a step, and `targetSpeed` is the target it set,
+ * metres a second, the average from `at` on (on a loop, of each lap). The
+ * plan for it is solved off the ride's thread, from the rider's odometer at
+ * `at`, and the group rode it from `takenAt`, the first tick after it was
+ * solved: a replay needs both. Only a press the group took is kept: one
+ * refused at the end of the group's range, or overtaken by a newer press
+ * before it was solved, changed nothing.
  */
 export type GroupRidePress =
   | {
       /** Seconds of the group ride ridden when it was made, from nought. */
       readonly at: number;
-      readonly press: Exclude<(typeof GROUP_RIDE_PRESSES)[number], 'pull-length'>;
+      readonly press: Exclude<
+        (typeof GROUP_RIDE_PRESSES)[number],
+        'pull-length' | (typeof GROUP_RIDE_TARGET_PRESSES)[number]
+      >;
+    }
+  | {
+      readonly at: number;
+      readonly press: (typeof GROUP_RIDE_TARGET_PRESSES)[number];
+      /** The target average it set, metres a second. */
+      readonly targetSpeed: number;
+      /** Seconds of the group ride ridden when the group took the new plan: never before {@link at}. */
+      readonly takenAt: number;
     }
   | {
       readonly at: number;
@@ -800,7 +830,11 @@ export interface GroupRideFact {
    * #3449, whose average is read from the whole ride's totals instead.
    */
   readonly riddenDistance?: number;
-  /** The average speed the rider chose for the whole ride, metres a second (ADR 0101 D-2.1). */
+  /**
+   * The average speed the rider chose for the whole ride, metres a second
+   * (ADR 0101 D-2.1): the one at the start. A `slower` or `faster` press in
+   * {@link presses} sets another from its time on (#3424).
+   */
   readonly targetSpeed: number;
   /** How many bots rode in the line beside the rider. */
   readonly bots: number;

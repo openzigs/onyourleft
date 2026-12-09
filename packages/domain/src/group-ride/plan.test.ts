@@ -725,3 +725,198 @@ describe('the make-up on level road (#3593, the owner’s ruling of 2026-12-01)'
     expect(share(1_000, 0, 1)).toBeCloseTo(1, 9);
   });
 });
+
+describe('the plan for the road left, from a change of the target — #3424', () => {
+  /** The plan for the road from `from` at `target`, refused or not. */
+  const fromHere = (
+    course: RouteProfile,
+    from: number,
+    target: MetresPerSecond,
+  ): GroupPlan | GroupPlanRefusal =>
+    planGroupRide({ course, targetSpeed: target, frontSpeed: standInSpeed, fromOdometer: from });
+  const leftPlan = (course: RouteProfile, from: number, target: MetresPerSecond): GroupPlan => {
+    const made = fromHere(course, from, target);
+    if ('error' in made) throw made.error;
+    return made;
+  };
+
+  interface Changed {
+    /** The odometer the plan changed at. */
+    readonly pressedAt: number;
+    /** Seconds from the start to the change, and from it to the finish. */
+    readonly before: number;
+    readonly after: number;
+    /** Every tick's odometer and power, the change included. */
+    readonly odometers: readonly number[];
+    readonly powers: readonly number[];
+    /** What the ledger moved the power by after the change, as a share of the new base power. */
+    readonly corrections: readonly number[];
+  }
+
+  /**
+   * Ride `first` on the ledger, as `ride` does, and at the first tick at or
+   * past `at` change to `second(odometer)` with the ledger restarted there, on
+   * time (`step.ts` §`retargetGroupRide`, the press at the front's odometer
+   * with nothing ridden since).
+   */
+  function rideChanged(
+    first: GroupPlan,
+    course: RouteProfile,
+    at: number,
+    second: (odometer: number) => GroupPlan,
+  ): Changed {
+    const total = course.totalDistance as number;
+    let plan = first;
+    let odometer = 0;
+    let seconds = 0;
+    let ledger: GroupLedger = GROUP_LEDGER_START;
+    let pressedAt: number | undefined;
+    let before = 0;
+    const odometers: number[] = [];
+    const powers: number[] = [];
+    const corrections: number[] = [];
+    for (;;) {
+      if (pressedAt === undefined && odometer >= at) {
+        pressedAt = odometer;
+        before = seconds;
+        plan = second(odometer);
+        ledger = { ridingSeconds: plan.plannedSecondsAt(odometer) };
+      }
+      const power = plan.powerAt(odometer, ledger) as number;
+      odometers.push(odometer);
+      powers.push(power);
+      if (pressedAt !== undefined) {
+        const onPlan = plan.powerAt(odometer, { ridingSeconds: plan.plannedSecondsAt(odometer) });
+        corrections.push((power - (onPlan as number)) / (plan.basePower as number));
+      }
+      const speed = standInSpeed(power, gradeAt(course, odometer));
+      if (odometer + speed * TICK_SECONDS >= total) {
+        const end = seconds + (total - odometer) / speed;
+        return {
+          pressedAt: pressedAt ?? total,
+          before,
+          after: end - before,
+          odometers,
+          powers,
+          corrections,
+        };
+      }
+      odometer += speed * TICK_SECONDS;
+      seconds += TICK_SECONDS;
+      ledger = stepGroupLedger(ledger, TICK_SECONDS, false);
+    }
+  }
+
+  it('on the flat course, a press at half distance to 33 km/h averages 33 km/h over the road left, inside the ledger’s band, and leaves the first half as it was', () => {
+    const first = planned(flat);
+    const changed = rideChanged(first, flat, 5_000, (from) => leftPlan(flat, from, kmh(33)));
+    const unchanged = ride(first, flat);
+    // The road left, at the new target, within 0.5 %.
+    const left = (10_000 - changed.pressedAt) / changed.after;
+    expect(Math.abs(left - kmh(33)) / kmh(33)).toBeLessThan(0.005);
+    // Every tick after the press inside the ledger's ±5 % of the new base power.
+    for (const correction of changed.corrections) {
+      expect(Math.abs(correction)).toBeLessThanOrEqual(0.05 + 1e-12);
+    }
+    // The first half is the unpressed ride, tick for tick, and its mean is 30 km/h.
+    const ticks = changed.odometers.findIndex((odometer) => odometer >= 5_000);
+    expect(changed.odometers.slice(0, ticks)).toStrictEqual(unchanged.odometers.slice(0, ticks));
+    expect(changed.powers.slice(0, ticks)).toStrictEqual(unchanged.powers.slice(0, ticks));
+    expect(Math.abs(changed.pressedAt / changed.before - TARGET) / TARGET).toBeLessThan(0.005);
+  });
+
+  it('on the hilly course, solves for the road left and not the whole route: no time before the point, the road left’s length, and the target over it', () => {
+    const target = kmh(28);
+    const plan = leftPlan(hilly, 3_500, target);
+    expect(plan.distance as number).toBe(6_500);
+    expect(plan.targetSpeed).toBe(target);
+    expect(plan.plannedSecondsAt(0)).toBe(0);
+    expect(plan.plannedSecondsAt(3_500)).toBe(0);
+    expect(plan.plannedSecondsAt(10_000)).toBeCloseTo(6_500 / target, 6);
+    // Ridden from the point on, on the ledger, it makes the target over the road left.
+    const changed = rideChanged(planned(hilly), hilly, 3_500, (from) =>
+      leftPlan(hilly, from, target),
+    );
+    const left = (10_000 - changed.pressedAt) / changed.after;
+    expect(Math.abs(left - target) / target).toBeLessThan(0.005);
+    // The whole route's plan at the same target is another base power.
+    expect(plan.basePower).not.toBe(planned(hilly, target).basePower);
+  });
+
+  it('keeps the whole route’s shaping on the road left: each point’s share of the base power is the whole route plan’s', () => {
+    // From inside the 300 m eased before the climb, so the ease is read from the road before the point.
+    const left = leftPlan(hilly, 2_850, TARGET);
+    const whole = planned(hilly);
+    const share = (plan: GroupPlan, odometer: number): number =>
+      (plan.powerAt(odometer, { ridingSeconds: plan.plannedSecondsAt(odometer) }) as number) /
+      (plan.basePower as number);
+    for (const odometer of [2_860, 2_990, 3_100, 4_400, 4_550, 5_000, 6_100, 7_000, 9_000]) {
+      expect(share(left, odometer)).toBeCloseTo(share(whole, odometer), 12);
+    }
+  });
+
+  it('cuts the cell the point falls in at the point', () => {
+    const plan = leftPlan(flat, 5_004, TARGET);
+    expect(plan.distance as number).toBe(4_996);
+    expect(plan.plannedSecondsAt(5_010)).toBeCloseTo(6 / (plan.speedNowAt(5_010) as number), 9);
+  });
+
+  it('refuses a target the road left cannot make, naming what it can, where the whole route could', () => {
+    const climbToFinish = courseOf([
+      [3_000, 0],
+      [1_500, 8],
+    ]);
+    const climb = fromHere(climbToFinish, 3_000, kmh(80));
+    const most = (climb as GroupPlanRefusal).error.reachableAverageMetresPerSecond as number;
+    const over = metresPerSecond(most * 1.05);
+    expect('error' in fromHere(climbToFinish, 0, over)).toBe(false);
+    const made = fromHere(climbToFinish, 3_000, over);
+    expect('error' in made).toBe(true);
+    const error = (made as GroupPlanRefusal).error;
+    expect(error.code).toBe('target-unreachable');
+    expect(error.reachableAverageMetresPerSecond).toBe(most);
+  });
+
+  it('reads no point on a loop: a lap begun anywhere is the lap', () => {
+    const loop: RouteProfile = { ...hilly, loop: true };
+    const from = leftPlan(loop, 4_321, kmh(31));
+    expect(from.basePower).toBe(planned(loop, kmh(31)).basePower);
+    expect(from.distance).toBe(loop.totalDistance);
+  });
+
+  it('reads a point behind the start as the start', () => {
+    expect(leftPlan(hilly, -50, TARGET).basePower).toBe(planned(hilly).basePower);
+  });
+
+  it('refuses a point that is not a number, or at or past the finish', () => {
+    expect(() => fromHere(hilly, Number.NaN, TARGET)).toThrow(
+      expect.objectContaining({ code: 'odometer-not-finite' }),
+    );
+    expect(() => fromHere(hilly, 10_000, TARGET)).toThrow(
+      expect.objectContaining({ code: 'odometer-past-finish' }),
+    );
+    expect(() => fromHere(hilly, 12_000, TARGET)).toThrow(
+      expect.objectContaining({ code: 'odometer-past-finish' }),
+    );
+  });
+
+  it('makes the same plan from a carried solution for the same point, and refuses the whole route’s solution for it', () => {
+    const solved = solveGroupPlan({
+      course: hilly,
+      targetSpeed: TARGET,
+      frontSpeed: standInSpeed,
+      fromOdometer: 4_000,
+    });
+    if ('error' in solved) throw solved.error;
+    const carried = JSON.parse(JSON.stringify(solved)) as GroupPlanSolution;
+    const made = groupPlanOf({ course: hilly, targetSpeed: TARGET, fromOdometer: 4_000 }, carried);
+    const direct = leftPlan(hilly, 4_000, TARGET);
+    for (const odometer of [3_000, 4_000, 4_005, 6_000, 10_000]) {
+      expect(made.plannedSecondsAt(odometer)).toBe(direct.plannedSecondsAt(odometer));
+      expect(made.speedNowAt(odometer)).toBe(direct.speedNowAt(odometer));
+    }
+    expect(() => groupPlanOf({ course: hilly, targetSpeed: TARGET }, carried)).toThrow(
+      expect.objectContaining({ code: 'solution-invalid' }),
+    );
+  });
+});
