@@ -251,6 +251,17 @@ export const ROTATION_FADE_DWELL_MS = 5_000;
  * gaining on the level after a climb, in 17 s, and the line that waits for
  * them has to have them back inside 20 s, so their dwell is a fade. A least
  * rate of 0.05 m/s², the rule this replaced, read that rider as closing.
+ *
+ * **Its margin** (#4053), measured on the rules' version 22 over every
+ * scripted rider of the harness on its three courses, at its seed: the
+ * dwells read as closing would be on the group's speed in 2.7 to 8.9 s
+ * (`effort-200` on the hilly course the nearest, 11 % under this), and the
+ * dwells read as fading, still within the pull's grace, in 23.8 s or more
+ * (`fixed-power` on the hilly course). Anywhere from about 9 to 23 s, no
+ * harness ride decides otherwise. `weak`'s descent dwells, read at 9.4 s at
+ * the re-review of PR #3450, read 6.0 and 7.1 s here. No mark gates this margin: a
+ * change to the rotation that moves a dwell across it changes the rides
+ * without a mark seeing it, so measure it again with such a change.
  */
 export const ROTATION_FADE_CLOSING_WITHIN_MS = 10_000;
 
