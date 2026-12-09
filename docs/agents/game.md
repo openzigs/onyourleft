@@ -1352,7 +1352,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         press and no rule waits for a step; the ordinary
                         cues are not shown while it runs nor for the shown
                         time of its last sentence. Sitting in ends it with
-                        one sentence. The fact says so
+                        one sentence; a rider brought round by the
+                        hand-over (#3499) ends it at *done* (#3542,
+                        `GROUP_RIDE_CODE_VERSION` **11**). The fact says so
                         (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
                         is handed to it yet (#3423), and after it the ride
                         keeps the walkthrough's speed: changing to the
