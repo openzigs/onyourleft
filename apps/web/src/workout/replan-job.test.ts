@@ -355,6 +355,7 @@ describe('startReplan', () => {
     };
     expect(await startReplan(scripted.session, replanRequest(input()))).toEqual({
       kind: 'refused',
+      status: 429,
       code: 'rate_limited',
     });
   });
@@ -364,10 +365,12 @@ describe('startReplan', () => {
     scripted.startAnswer = { status: 202, body: { jobId: '../../cancel' } };
     expect(await startReplan(scripted.session, replanRequest(input()))).toEqual({
       kind: 'refused',
+      status: 202,
     });
     scripted.startAnswer = { status: 500, body: { error: { code: 'Not A Code' } } };
     expect(await startReplan(scripted.session, replanRequest(input()))).toEqual({
       kind: 'refused',
+      status: 500,
     });
   });
 
@@ -378,6 +381,7 @@ describe('startReplan', () => {
       scripted.startAnswer = { status, body: { jobId: 'job-9' } };
       expect(await startReplan(scripted.session, replanRequest(input()))).toEqual({
         kind: 'refused',
+        status,
       });
     },
   );
