@@ -143,9 +143,11 @@ import { routeOf, sceneryAnchor, sceneryGrid, type SceneryAnchor } from './scene
 import { slotHash, uniformFrom } from './seeded';
 import {
   DRY,
+  TURNED_ROW,
   waterNearRoute,
   waterShaping,
   waterways,
+  type TurnedRows,
   type WaterShaping,
   type Waterways,
 } from './waterways';
@@ -419,6 +421,14 @@ export interface TerrainMesh {
    * realistic ground turns to scree. `ground-blend.ts` §`treeLineHeight`.
    */
   readonly treeLine: number;
+  /**
+   * #4065: the rows turned round a turning point ({@link retracedRoles}'
+   * `CAP`), each one's anchor, angle and way — absent where no row is. Lent
+   * with the rest of the mesh. `waterways.ts` §`waterSurface` reads it to
+   * draw a lake's water over the ground {@link retracedGround} shapes there
+   * for it.
+   */
+  readonly turned?: TurnedRows | undefined;
   /**
    * Which build lent {@link vertices}, {@link normals}, {@link colours} and
    * {@link fields} — #469 — and, since #2700, {@link surfaces}. Absent on a
@@ -845,6 +855,11 @@ export function terrainCorridor(
           Math.max(1, Math.round(routeOf(profile).totalDistance / FIELD_SPAN_METRES))
         : UNWRAPPED_FIELD_COUNT,
     treeLine: treeLineHeight(origin),
+    // #4065: so the water drawn on this ground meets it round a turning point.
+    turned:
+      roles === undefined
+        ? undefined
+        : { roles, anchor: lent.capAnchor, angle: lent.capAngle, way: lent.capWay },
     lease: terrainLease,
   };
 }
@@ -852,7 +867,8 @@ export function terrainCorridor(
 /** {@link retracedGround}'s roles: a row drawn as it always was, sunk, or turned round a turning point. */
 const KEPT = 0;
 const SUNK = 1;
-const CAP = 2;
+/** #4065: `waterways.ts` reads it, to draw a lake's water on a turned row. */
+const CAP = TURNED_ROW;
 
 /**
  * How far under its own road a point of another pass is sunk, in metres:

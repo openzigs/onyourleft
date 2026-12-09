@@ -463,6 +463,9 @@ const CEILING_RELEASE_METRES = 50;
 /** How far along the road either side {@link inWater} looks for a lake's shore: a row's spacing. */
 const SHORE_SEARCH_METRES = 12;
 
+/** A quarter of a turn, in radians: where a turned row's ground changes side. */
+const QUARTER_TURN = Math.PI / 2;
+
 /** The band index lakes are hashed under, outside any `scatter.ts` or `landform.ts` uses. */
 const LAKE_KEY = 0x3_0000;
 
@@ -1743,6 +1746,36 @@ export function onOpenWater(
 export interface DrapeGround {
   readonly vertices: Float32Array;
   readonly rows: number;
+  /**
+   * #4065: the rows turned round a turning point, where the ground has them
+   * (`landform.ts` §`TerrainMesh.turned`). {@link waterSurface} draws a
+   * lake's water on them where that ground is shaped for it.
+   */
+  readonly turned?: TurnedRows | undefined;
+}
+
+/**
+ * #4065: the value of {@link TurnedRows.roles} at a row turned round a
+ * turning point (`landform.ts` §`retracedRoles`' `CAP`, which is this).
+ */
+export const TURNED_ROW = 2;
+
+/**
+ * #4065: the rows of a frame's ground that are turned round a turning point
+ * — where a road ridden out and back doubles back on itself, the other
+ * pass's first rows past the turn, swung through half a circle round the
+ * last drawn row (`landform.ts` §`retracedRoles`). Every array is one entry a
+ * row and BORROWED, as the mesh's own (`landform.ts` §`TerrainMesh.lease`).
+ */
+export interface TurnedRows {
+  /** {@link TURNED_ROW} where a row is turned; anything else where it is not. */
+  readonly roles: Uint8Array;
+  /** The drawn row a turned row is swung round. */
+  readonly anchor: Int32Array;
+  /** How far round it is swung, from 0 (the anchor's right) to π (its left). */
+  readonly angle: Float64Array;
+  /** Which way along the road "beyond the anchor" is: 1 ahead, −1 behind. */
+  readonly way: Int8Array;
 }
 
 /**
@@ -1966,6 +1999,76 @@ export function waterSurface(
       }
     }
   };
+  /**
+   * #4065: a lake's water over the rows turned round each turning point — the
+   * anchor's shores on the lake's side, swung round with the ground there.
+   * `landform.ts` §`retracedGround` shapes a turned row at angle θ by the
+   * anchor's lakes on its right while cos θ > 0 and on its left past the
+   * quarter turn, so its ground past the end of an out-and-back was this
+   * lake's bed; until #4065 no water was drawn on it, and the sea round the
+   * end of a spit was a dry bed to the ground's edge. Each side's water runs
+   * to the quarter turn, where the ground's side changes, so none is missing
+   * between the last row on one side and the first on the other.
+   */
+  const turnedWater = (lake: Lake, turned: TurnedRows, normals: Float64Array): void => {
+    const { roles, anchor, angle, way } = turned;
+    const past = surfacePastShore(lake);
+    for (let first = 0; first < centre.length; first += 1) {
+      if (roles[first] !== TURNED_ROW) continue;
+      const at = anchor[first] as number;
+      let last = first;
+      while (
+        last + 1 < centre.length &&
+        roles[last + 1] === TURNED_ROW &&
+        anchor[last + 1] === at
+      ) {
+        last += 1;
+      }
+      const point = centre[at] as CorridorPoint;
+      const shore = lakeShore(lake, profile, point.distance);
+      if (shore !== undefined) {
+        const level = lakeLevel(lake, profile, point.distance) - origin.elevation;
+        const normalX = normals[at * 2] as number;
+        const normalZ = normals[at * 2 + 1] as number;
+        const turn = way[first] as number;
+        const emit = (swung: number): void => {
+          const cos = Math.cos(swung);
+          const sin = Math.sin(swung) * turn;
+          station(
+            point.x,
+            level,
+            point.z,
+            normalX * cos + normalZ * sin,
+            normalZ * cos - normalX * sin,
+            shore.near - past,
+            shore.far + past,
+          );
+        };
+        // A run is turned through ascending angles one way along it or the other.
+        const ascending = (angle[last] as number) >= (angle[first] as number);
+        let base = vertexCount;
+        let previous = Number.NaN;
+        for (let step = 0; step <= last - first; step += 1) {
+          const swung = angle[ascending ? first + step : last - step] as number;
+          if (previous <= QUARTER_TURN && swung > QUARTER_TURN) {
+            if (lake.side === 1 && previous < QUARTER_TURN) emit(QUARTER_TURN);
+            strip(base);
+            base = vertexCount;
+            if (lake.side === -1) emit(QUARTER_TURN);
+          }
+          previous = swung;
+          if (Math.sign(Math.cos(swung)) === lake.side) {
+            emit(swung);
+          } else {
+            strip(base);
+            base = vertexCount;
+          }
+        }
+        strip(base);
+      }
+      first = last;
+    }
+  };
 
   for (const crossing of ways.crossings) {
     // ⚠️ **Once, however many laps of a short loop the corridor spans**: every
@@ -2056,6 +2159,11 @@ export function waterSurface(
         );
       }
       strip(base);
+      // #4065: and over the ground turned round a turning point, where it is
+      // shaped for this lake.
+      if (ground?.turned !== undefined && lake.channel === undefined) {
+        turnedWater(lake, ground.turned, normals);
+      }
     }
   }
 
