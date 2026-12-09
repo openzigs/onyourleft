@@ -71,15 +71,16 @@ const lineOn = (session: GroupRideSession): string | undefined =>
   groupRideCueShowing(groupRideLineOf(session), session.state.atMs / 1_000);
 
 /** How the scripted rider ends their pull. */
-type Ending = 'press-at-target' | 'never-press';
+type Ending = 'press-at-target' | 'never-press' | 'overstay';
 
 /**
  * A rider who holds the wheel: on the wheel ahead while in the line; at the
  * group's speed on the front, until the pull's target, where they press pull
  * off (`press-at-target`, on the frame after *Pull off now* is shown) or
  * ease under the group's speed and never press (`never-press`, so the fade
- * rule brings the line round); easing while drifting back; on the last wheel
- * after. `sitIn` turns sitting in on, then off, at those seconds.
+ * rule brings the line round), or hold the group's speed and never press
+ * (`overstay`, so the next rider comes through, #3499); easing while drifting
+ * back; on the last wheel after. `sitIn` turns sitting in on, then off, at those seconds.
  *
  * A press, and a sit-in choice, is a frame of its own: the HUD redraws for it
  * before the next steps run.
@@ -117,7 +118,8 @@ function holdTheWheel(
     const ahead = wheel === undefined ? undefined : session.state.bots[wheel];
     let rider = session.rider;
     if (seat === 0) {
-      const speedMps = pastTarget ? Math.max(0, session.groupSpeedMps - 1) : session.groupSpeedMps;
+      const fade = pastTarget && ending === 'never-press';
+      const speedMps = fade ? Math.max(0, session.groupSpeedMps - 1) : session.groupSpeedMps;
       rider = { distanceM: rider.distanceM + speedMps * frame, speedMps };
     } else if (seat < 0 && session.role === 'drifting-back') {
       const speedMps = 0.85 * session.groupSpeedMps;
@@ -292,6 +294,64 @@ describe('a rider who never presses — #3425', () => {
     };
     const without = holdTheWheel(bare, 200, 'never-press');
     expect(without.at(-1)?.session.walkthrough).toBeUndefined();
+    expect(frames.at(-1)?.session.log).toStrictEqual(without.at(-1)?.session.log);
+    expect(frames.at(-1)?.session.state).toStrictEqual(without.at(-1)?.session.state);
+  });
+});
+
+describe('a rider who overstays the front and is brought round — #3542', () => {
+  const frames = holdTheWheel(walkthroughStart(), 200, 'overstay');
+  const said = sentencesOf(frames);
+  // The frame the next rider came through: the rider on the front in the frame before, second wheel in it.
+  const handedOver = frames.findIndex(
+    ({ session }, frame) =>
+      frame > 0 &&
+      frames[frame - 1]?.session.role === 'on-front' &&
+      session.role === 'second-wheel' &&
+      session.presses.length === 0,
+  );
+
+  it('is brought round with no press: the next rider comes through', () => {
+    expect(handedOver).toBeGreaterThan(0);
+    expect(frames.at(-1)?.session.presses).toStrictEqual([]);
+    expect(frames[handedOver - 1]?.line).toBe(textOf('pull-off'));
+  });
+
+  it('no longer shows "Pull off now" once the rider is on second wheel', () => {
+    for (const { line, session } of frames.slice(handedOver)) {
+      if (session.role !== 'on-front') expect(line).not.toBe(textOf('pull-off'));
+    }
+    expect(frames[handedOver]?.line).not.toBe(textOf('pull-off'));
+  });
+
+  it('reaches its end, there and then, and the ordinary cues follow', () => {
+    expect(frames[handedOver]?.session.walkthrough).toStrictEqual({
+      step: 'done',
+      ended: 'completed',
+    });
+    expect(frames[handedOver]?.line).toBe(textOf('done'));
+    const doneAt = said.findIndex(({ text }) => text === textOf('done'));
+    // Every step up to the pull-off, then the end: nothing of a drift back that never happened.
+    expect(said.slice(0, doneAt + 1).map(({ text }) => text)).toStrictEqual([
+      textOf('hold-wheel'),
+      textOf('turn-coming'),
+      textOf('on-front'),
+      textOf('pull-off'),
+      textOf('done'),
+    ]);
+    const cues = Object.values(GROUP_RIDE_CUE_TEXT);
+    const after = said.slice(doneAt + 1);
+    expect(after.length).toBeGreaterThan(0);
+    for (const { text } of after) expect(cues, text).toContain(text);
+  });
+
+  it('waits for nothing: the line rides exactly as the same ride with no walkthrough on it', () => {
+    const bare: GroupRideSession = {
+      ...walkthroughStart(),
+      walkthrough: undefined,
+      walkthroughLine: undefined,
+    };
+    const without = holdTheWheel(bare, 200, 'overstay');
     expect(frames.at(-1)?.session.log).toStrictEqual(without.at(-1)?.session.log);
     expect(frames.at(-1)?.session.state).toStrictEqual(without.at(-1)?.session.state);
   });

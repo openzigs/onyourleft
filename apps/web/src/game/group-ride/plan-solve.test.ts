@@ -22,6 +22,7 @@ import {
   groupPlanFromAnswer,
   groupPlanWorkerCore,
   solveGroupPlanAnswer,
+  type GroupPlanAnswer,
   type GroupPlanReply,
 } from './plan-solve';
 import { HeldPlanWorker } from './plan-worker-testing';
@@ -183,6 +184,47 @@ describe('the planner', () => {
     expect(HeldPlanWorker.made).toHaveLength(1);
     expect(HeldPlanWorker.live()?.asked).toHaveLength(1);
     expect(solves.count).toBe(1);
+  });
+
+  it('#3424: hands a ride’s plan of the road left to the worker with its odometer and capacity, and keeps it apart from the chooser’s at the same speed', () => {
+    const planner = held();
+    const course = road();
+    const left = { from: 600, capacityWatts: 300 };
+    planner.want([{ course, targetSpeed: KMH_30, ...left }]);
+    expect(HeldPlanWorker.live()?.asked[0]).toMatchObject({ targetSpeed: KMH_30, ...left });
+    HeldPlanWorker.live()?.answer();
+    const answer = planner.peek(course, KMH_30, left);
+    expect(answer).toStrictEqual(solveGroupPlanAnswer(course, KMH_30, left));
+    // The road left is another answer than the whole route's at the same speed.
+    expect(answer).not.toStrictEqual(solveGroupPlanAnswer(course, KMH_30));
+    expect(planner.peek(course, KMH_30)).toBeUndefined();
+    expect(planner.peek(course, KMH_30, { from: 601, capacityWatts: 300 })).toBeUndefined();
+    expect(planner.peek(course, KMH_30, { from: 600 })).toBeUndefined();
+    // Made into the plan of the road left, as `planGroupRide` makes it.
+    const plan = groupPlanFromAnswer(answer as GroupPlanAnswer, course, KMH_30, left) as GroupPlan;
+    expect(plan.plannedSecondsAt(600)).toBe(0);
+    expect(plan.distance).toBeCloseTo((course.totalDistance as number) - 600, 9);
+  });
+
+  it('#3424: a newer press’s want stops the solve of the one it overtook', () => {
+    const planner = held();
+    const course = road();
+    planner.want([{ course, targetSpeed: KMH_30, from: 600, capacityWatts: 300 }]);
+    planner.want([{ course, targetSpeed: KMH_31, from: 600, capacityWatts: 300 }]);
+    expect(HeldPlanWorker.made[0]?.ended).toBe(true);
+    expect(HeldPlanWorker.live()?.asked[0]?.targetSpeed).toBe(KMH_31);
+  });
+
+  it('#3424: the worker’s handler refuses a request whose odometer or capacity is not a number', () => {
+    const course = road();
+    expect(groupPlanWorkerCore({ id: 1, course, targetSpeed: KMH_30, from: '6' })).toBeUndefined();
+    expect(
+      groupPlanWorkerCore({ id: 1, course, targetSpeed: KMH_30, capacityWatts: null }),
+    ).toBeUndefined();
+    expect(groupPlanWorkerCore({ id: 1, course, targetSpeed: KMH_30, from: 6 })).toStrictEqual({
+      id: 1,
+      answer: solveGroupPlanAnswer(course, KMH_30, { from: 6 }),
+    });
   });
 
   it('solves again for another speed, and for another route', () => {

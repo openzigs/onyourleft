@@ -80,6 +80,7 @@ export type {
   SegmentRecord,
   WorkoutRecord,
   WorldCorridorRecord,
+  RiddenBlockRecord,
   WorldCorridorTileState,
 } from './records';
 export {
@@ -88,6 +89,7 @@ export {
   DEFAULT_PRIVACY_ZONE_RADIUS_METRES,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_TARGET_PRESSES,
   GROUP_RIDE_PULL_SECONDS_LEAST,
   GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
@@ -99,6 +101,8 @@ export {
   SIDE_SESSION_KINDS,
   SIDE_SESSION_SOURCES,
   WORLD_CORRIDOR_FEATURES_LIMIT_BYTES,
+  RIDDEN_BLOCK_FEATURES_LIMIT_BYTES,
+  RIDDEN_BLOCKS_LIMIT,
 } from './records';
 
 // --- Identifiers ------------------------------------------------------------

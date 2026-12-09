@@ -3,7 +3,7 @@
 /**
  * The realistic water reflecting the environment map — #629. What jsdom can
  * say: which material the belt wears in which world, the uniforms it writes
- * from a frame, and three's own cube-UV arithmetic. What it cannot — that the
+ * from a frame, and that it samples three 0.187's cube PMREM. What it cannot — that the
  * reflection is Fresnel-shaped on a screen — is `game.browser.spec.ts`
  * §"#629".
  */
@@ -15,9 +15,9 @@ import { lakeValleyRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { metres } from '@onyourleft/domain';
-import { cubeUvDefines, WaterBelt } from './three-renderer';
+import { WaterBelt } from './three-renderer';
 
-/** A stand-in for a PMREM map: three reads only its image's height when it builds the material. */
+/** A stand-in for a PMREM map: the material only holds it as its `envMap` uniform. */
 const ENVIRONMENT = { image: { width: 768, height: 256 } } as unknown as Parameters<
   WaterBelt['setEnvironment']
 >[0];
@@ -41,16 +41,24 @@ function uniformsOf(belt: WaterBelt): Uniforms {
 }
 
 describe('the realistic water — #629', () => {
-  it('writes three’s own cube-UV defines for a PMREM map of a given height', () => {
-    // WebGLProgram.js §generateCubeUVSize, three 0.185.1: maxMip = log2(h) − 2,
-    // texelHeight = 1 / h, texelWidth = 1 / (3 · max(2^maxMip, 7 · 16)).
-    expect(cubeUvDefines(256)).toEqual({
-      ENVMAP_TYPE_CUBE_UV: '',
-      CUBEUV_TEXEL_WIDTH: String(1 / 336),
-      CUBEUV_TEXEL_HEIGHT: String(1 / 256),
-      CUBEUV_MAX_MIP: '6.0',
-    });
-    expect(cubeUvDefines(1024).CUBEUV_TEXEL_WIDTH).toBe(String(1 / 768));
+  it('samples the PMREM as the cube three 0.187 makes, and includes no chunk the plain water does not — #3559', () => {
+    type Shaded = { fragmentShader: string; defines?: Record<string, string> };
+    const includes = (shader: Shaded): string[] =>
+      [...shader.fragmentShader.matchAll(/#include <(\w+)>/g)].map((found) => found[1] ?? '');
+    const belt = new WaterBelt();
+    const plain = belt.mesh.material as unknown as Shaded;
+    belt.setEnvironment(ENVIRONMENT);
+    const reflecting = belt.mesh.material as unknown as Shaded;
+    // three 0.187 removed `cube_uv_reflection_fragment`, and an include three
+    // cannot resolve is a program that never compiles: the realistic world
+    // reports it as an error. The plain water's chunks are the ones every
+    // ride compiles, so the reflection may add none of its own.
+    expect(includes(plain).length).toBeGreaterThan(0);
+    expect(includes(reflecting)).toEqual(includes(plain));
+    expect(reflecting.fragmentShader).toContain('uniform samplerCube envMap;');
+    expect(reflecting.fragmentShader).toMatch(/textureLod\(envMap, envMapRotation \* /);
+    expect(reflecting.defines ?? {}).not.toHaveProperty('ENVMAP_TYPE_CUBE_UV');
+    belt.dispose();
   });
 
   it('reflects an environment only once handed one, and only while the water is shaded', () => {
@@ -111,7 +119,7 @@ describe('the realistic water — #629', () => {
     const belt = new WaterBelt();
     belt.setEnvironment(ENVIRONMENT);
     const fragment = (belt.mesh.material as unknown as { fragmentShader: string }).fragmentShader;
-    expect(fragment).toContain('textureCubeUV(envMap, envMapRotation *');
+    expect(fragment).toContain('textureLod(envMap, envMapRotation *');
     expect(fragment).toContain('0.02 + 0.98 * pow(1.0 - facing, 5.0)');
     expect(fragment).toContain(
       'min(mix(body, sky, fresnel) + sunGlint * glint * fresnel, vec3(1.0))',

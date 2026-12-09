@@ -116,7 +116,7 @@
  * |---|---|
  * | `close-gap` | on a wheel, more than {@link CUE_GAP_METRES} behind it for {@link CUE_GAP_DWELL_MS} |
  * | `surging` | on the front, over the group's speed by {@link CUE_SURGE_MPS} for {@link CUE_SURGE_DWELL_MS} |
- * | `past-front` | on a wheel, more than {@link CUE_PAST_FRONT_METRES} ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS} |
+ * | `past-front` | on a wheel, more than {@link CUE_PAST_FRONT_METRES} ahead of the front rider for {@link CUE_PAST_FRONT_DWELL_MS}; and aside after a pull, the change's grace (`ROTATION_RIDER_GRACE_MS`) run, more than that ahead of every bot of the line for that long (#3442) |
  * | `eased-too-much` | latching, more than {@link CUE_EASED_METRES} behind the last wheel for {@link CUE_EASED_DWELL_MS} |
  * | `shorter-pull` | after the rider's pull, back on a wheel, when that pull's mean power was over {@link CUE_SHORTER_PULL_SHARE} of the rider's own threshold |
  * | `move-up` | on a wheel and no more than {@link CUE_GAP_METRES} off the wheel ahead, a member the line has behind them up the road of them for {@link CUE_PLACE_GRACE_MS} (#3622) |
@@ -193,6 +193,7 @@
 import { GroupRideError } from './errors';
 import { unknownValue, type LinePhase, type RiderRole } from './roles';
 import {
+  ROTATION_RIDER_GRACE_MS,
   ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
   type MemberView,
@@ -821,10 +822,23 @@ function outOfBand(
   // ahead keeps their seat, and a bot coming through one who sits in is that near behind.
   const downTheRoad = (id: string): boolean =>
     member(line, id).distanceM < me.distanceM - CUE_PAST_FRONT_METRES * scale;
+  // #3442: aside after their pull, the change's grace run, and up the road of
+  // every bot of the line, which is still meant to come past them. Not off the
+  // front, which is a real break (ADR 0101, the amendment of 2026-12-01): their
+  // role stays `drifting-back` (up the road of the last wheel, never `latching`),
+  // and only this correction says where they are. A rider in a seat is one of
+  // `order`, never up the road of themself, so only one out of it can be: aside,
+  // or `dropped`, whom no-drop puts back on the last wheel before they are past it.
+  const { pull } = rotation.state;
+  const aheadAside =
+    pull !== null &&
+    line.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
+    order.every((id) => me.distanceM > member(line, id).distanceM + CUE_PAST_FRONT_METRES * scale);
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
     'past-front':
       role === 'off-the-front' ||
+      aheadAside ||
       (onWheel(role) && me.distanceM > front.distanceM + CUE_PAST_FRONT_METRES * scale),
     surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS * scale,
     'eased-too-much':

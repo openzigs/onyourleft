@@ -112,5 +112,49 @@
  *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
  *   on. Nothing a bot rides is changed: the line decides what it decided
  *   under 14.
+ * - **18** (#3406 and #3542, merged together; 9 to 17 are the entries above,
+ *   whatever number each branch first took): down a descent, the bots of a
+ *   line that holds for a rider who stopped brake, for what sitting up cannot
+ *   take, and stand at rest there (`step.ts`), where they coasted on down
+ *   it; a line that holds for a rider who is riding does not. And the
+ *   first-ride walkthrough ends when the rider is brought round by the
+ *   hand-over of 7, rather than holding *Pull off now* (the app's
+ *   `walkthrough.ts`): the line decides nothing new for that, but a
+ *   walkthrough ride with a hand-over in it replays a different run of cues.
+ * - **19** (#3410): a rider on the front who is under the group's speed but
+ *   closing on it is not brought round as fading. At the end of a fade's
+ *   dwell, a rider whose speed rose over it fast enough to be on the group's
+ *   speed within 10 s at that rate (`ROTATION_FADE_CLOSING_WITHIN_MS`) starts
+ *   a new dwell instead, as over a crest, where the group's speed steps up
+ *   faster than anyone can follow. Not once the pull's grace is over: then
+ *   the dwell running is the last, so the turn is never longer than the pull,
+ *   its grace and one dwell (#4053). One gaining more slowly, or not at all,
+ *   fades as under 17, so a ride on which nobody climbs to a crest on the
+ *   front is ridden as under 17.
+ * - **20** (#3543): a rider is measured from the line's tail, and a bot that
+ *   is last ahead of them in the order but up the road of the bot ahead of
+ *   it (a sweep let go, riding back to its seat, or any tail out of road
+ *   order) is not that tail: the rider is measured from the nearest bot
+ *   ahead of them in the order that is still up the road of them. Until now
+ *   such a bot was the tail the window after its release, so a rider on the
+ *   line's last wheel was off the back, the sweep was sent again, and the two
+ *   flipped every window until it was back.
+ * - **21** (#3442, the owner's ruling of 2026-12-09): the cue selector's
+ *   `past-front` correction is also said to a rider aside after a pull who
+ *   is more than the wheel band up the road of every bot of the line, the
+ *   change's 10 s grace past. Their standing stays `with` and their role
+ *   `drifting-back`: off the front is a real break (ADR 0101, 2026-12-01).
+ *   Raised as 14 and 17 were, so a replay says the cues it was ridden with.
+ *   Nothing a bot rides is changed: the line decides what it decided under
+ *   17.
+ * - **22** (#3424, ADR 0101's amendment of 2026-12-09): the rider may change
+ *   the group's target while they ride, a step *Slower* or *Faster*. The plan
+ *   is solved again for the road left from the rider's odometer at the press
+ *   (on a loop, the lap) and taken once it is solved, and the ledger restarts
+ *   at the press (`step.ts` §`retargetGroupRide`). The kept ride lists each
+ *   change taken with the target it set and the ride time it was taken at
+ *   (`GroupRideFact.presses`, `slower` and `faster`), so a replay hands the
+ *   line the same plan on the same tick. A ride with no such press is ridden
+ *   as under 17.
  */
-export const GROUP_RIDE_CODE_VERSION = 17;
+export const GROUP_RIDE_CODE_VERSION = 22;

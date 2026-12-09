@@ -64,6 +64,22 @@
  * 2026-11-27 and recorded in ADR 0101's Amendments (its entry of that date,
  * on D-3.2); how it feels is for the harness (#3309) and the owner's ride.
  *
+ * **Down a descent, a line that holds for the rider brakes** (#3406, D-4.4:
+ * *"It does not roll on"*). Sitting up does not stop a bot that pedals
+ * nothing on a descent: gravity carries it on, and a line waiting for a
+ * rider who stopped just short of a crest coasted hundreds of metres down
+ * the far side. So while the line holds for a rider who stopped (from the
+ * window they stop in until that hold ends, `no-drop.ts` §`restarting`), a
+ * bot on a descent that its rule asks for less than nothing takes what sitting up
+ * cannot off its speed, as the scripted rider's brake does
+ * (`@onyourleft/physics` §`group-ride-testing.ts`): the remaining watts over
+ * its mass and speed, for the tick. At rest there, the brake holds it
+ * against the slope: only what it pedals moves it, as on the level, so a
+ * line that has stopped stands. On the level and up a climb the road and
+ * the air slow a bot that pedals nothing as they slow the rider, so nothing
+ * brakes there; a line that is not held never brakes, nor does one held for
+ * a rider who is riding (a wait past 15 m, a soft wait, a regroup).
+ *
  * ## The rider is read and never written
  *
  * {@link GroupRideInput.rider} is the rider's odometer and speed, from their
@@ -87,8 +103,8 @@
  * the held line's speed is what the rotation is told the group rides, so
  * {@link GroupRideTick.groupSpeedMps} is the group's speed now; the sweep
  * rides to a place just ahead of the rider; and the rider's role carries
- * their standing. A bot has no brake here either: a held line loses speed by
- * pedalling nothing and sitting up, as any bot does.
+ * their standing. A held line loses speed by pedalling nothing and sitting
+ * up, as any bot does, and down a descent by braking too (above).
  *
  * After a real loss of the wheel the line rides **a share of the plan's
  * speed** (`no-drop.ts` §5, #3593): a cruise share on level road, cut in
@@ -554,6 +570,46 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
 }
 
 /**
+ * The front of the line's odometer, metres, with the rider at `rider`: what
+ * the ledger is read at (a bot's, or the rider's own while they are on the front).
+ */
+export function groupFrontOdometer(state: GroupRideState, rider: MemberView): number {
+  const front = state.rotation.order[0];
+  const bot = front === undefined ? undefined : state.bots[front];
+  return bot === undefined ? rider.distanceM : bot.distanceM;
+}
+
+/** The ledger as it stood at a press that changed the target (#3424). */
+export interface GroupRetargetPoint {
+  /** The front's odometer at the press, metres ({@link groupFrontOdometer}). */
+  readonly frontM: number;
+  /** The ledger's riding seconds at the press. */
+  readonly ridingSeconds: number;
+}
+
+/**
+ * The group on `plan`, a new target's, from a press made at `pressed`
+ * (#3424, ADR 0101's amendment of 2026-12-09): **the ledger restarts at the
+ * press**, on time at the front's odometer there on the new plan, and keeps
+ * the riding booked since (the plan may be taken some ticks after the press,
+ * once it is solved). So what the group was late or early before the press is
+ * not chased after it, and the new number is the average from the press on.
+ * Nothing else of the state changes: the speed asked is carried into the new
+ * plan's as it is into a change of grade.
+ */
+export function retargetGroupRide(
+  state: GroupRideState,
+  plan: GroupPlan,
+  pressed: GroupRetargetPoint,
+): GroupRideState {
+  const since = Math.max(0, state.ledger.ridingSeconds - pressed.ridingSeconds);
+  return {
+    ...state,
+    ledger: { ridingSeconds: plan.plannedSecondsAt(pressed.frontM) + since },
+  };
+}
+
+/**
  * The group one tick on. See the file comment for what each bot rides.
  *
  * @throws {GroupRideError} `view-out-of-range` for a tick that does not cover
@@ -676,8 +732,8 @@ export function stepGroupRide(
       ? Math.max(wantedMps, Math.min(askedWasMps, lineMps) - GROUP_SET_OFF_MPS_PER_SECOND * elapsed)
       : wantedMps;
   // Nor does the fall bind over a crest: a regrouping line stops pedalling
-  // at once, as it always has (#3421). It cannot brake (#3406), so every
-  // second it pedalled on down the descent was road the rider had to make up.
+  // at once, as it always has (#3421). Before #3406 it could not brake, and
+  // every second it pedalled on down the descent is road the rider makes up.
   // And the two falls do not add. At the foot of a climb the plan's speed is
   // falling as the hill takes it, and a share cut for the rider on an earlier
   // climb comes in on the same road: the speed asked falls by the greater of
@@ -702,6 +758,11 @@ export function stepGroupRide(
             : Math.min(wantedShare, state.easeShare + GROUP_EASE_UP_PER_SECOND * elapsed);
   const easing = easeShare < 1;
   const groupSpeedMps = easing ? planSpeedMps * easeShare : planSpeedMps;
+  // Held for a rider who stopped, until that hold ends: its bots may brake
+  // (#3406). Not in a hold for a rider who is riding: since #3593 the line
+  // waits past 15 m and eases inside it for riders who follow it, and a line
+  // that braked for them down every descent fell far under the plan.
+  const holding = noDrop.hold !== null && (stopped || noDrop.restarting);
 
   // The road a held line covered in the last tick, at the plan's own time for it.
   const ledger =
@@ -950,12 +1011,29 @@ export function stepGroupRide(
     // Asked for less than nothing, it sits up: the share of the open air's
     // extra drag that the missing watts are.
     let dragFactor = k;
+    let open = 0;
     if (wanted < 0 && k < 1) {
-      const open =
-        physics.holdWatts(own.speedMps, grade, 1) - physics.holdWatts(own.speedMps, grade, k);
+      open = physics.holdWatts(own.speedMps, grade, 1) - physics.holdWatts(own.speedMps, grade, k);
       if (open > 0) dragFactor = k + (1 - k) * Math.min(1, -wanted / open);
     }
-    const next = physics.advance(own, powerWatts, grade, elapsed, dragFactor);
+    // Down a descent, in a line that holds for the rider, it brakes too (#3406):
+    // at rest the brake holds it against the slope, so only what it pedals
+    // moves it; moving, it takes off what sitting up cannot.
+    const braking = holding && grade < 0;
+    let next = physics.advance(
+      own,
+      powerWatts,
+      braking && own.speedMps === 0 ? 0 : grade,
+      elapsed,
+      dragFactor,
+    );
+    if (braking && wanted < 0 && own.speedMps > 0) {
+      const braked = -wanted - Math.max(0, open);
+      if (braked > 0) {
+        const slower = (braked / (physics.massKilograms * own.speedMps)) * elapsed;
+        next = { distanceM: next.distanceM, speedMps: Math.max(0, next.speedMps - slower) };
+      }
+    }
     bots[id] = {
       distanceM: next.distanceM,
       speedMps: next.speedMps,

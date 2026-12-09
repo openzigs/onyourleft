@@ -27,7 +27,7 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BOT_TACTIC_WHEEL_GAP_METRES, watts, type CueKind } from '@onyourleft/domain';
 import type { GroupRideFact } from '@onyourleft/store';
@@ -56,6 +56,7 @@ import type { GameRenderer, SceneFrame } from '../port';
 import { DEFAULT_LAP_RACE_CHOICE } from '../lap-race/choice';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
+import { DELIVERY_SETUP_TEXT } from '../StageChooser';
 import type { GameSensors } from '../sensors';
 import type { GameSimulation } from '../simulation';
 import { RIDER_DRAFT_STORAGE_KEY } from '../rider-draft-preference';
@@ -332,7 +333,8 @@ function ridePort(
   };
 }
 
-beforeEach(() => {
+/** A screen as a case finds it: no ride, the clock at its start, announcements silenced. */
+function freshScreen(): void {
   seen.simulations.length = 0;
   seen.frames.length = 0;
   seen.session = undefined;
@@ -360,15 +362,19 @@ beforeEach(() => {
       climbLeadMetres: 'never',
     }),
   );
-});
+}
 
-afterEach(() => {
+/** Leave a case's ride: unmounted, and nothing it kept on the device or stubbed. */
+function leaveScreen(): void {
   mounted?.unmount();
   mounted = undefined;
   localStorage.clear();
   globalThis.location.hash = '';
   vi.unstubAllGlobals();
-});
+}
+
+beforeEach(freshScreen);
+afterEach(leaveScreen);
 
 async function clickThrough(element: HTMLElement | undefined): Promise<void> {
   expect(element).toBeDefined();
@@ -1005,6 +1011,14 @@ describe('one mode a ride', () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     globalThis.location.hash = '#/game?play=delivery';
     await open();
+    // #2579: a Delivery course opens Delivery's own page, with no group switch; the
+    // whole setup is a press away, the round still on.
+    expect(groupSwitch()).toBeUndefined();
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find(
+        (each) => each.textContent === DELIVERY_SETUP_TEXT.allOptions,
+      ),
+    );
     expect(toggle('Ride a Delivery round')?.checked).toBe(true);
     expect(groupSwitch()?.disabled).toBe(false);
     expect(groupSwitch()?.checked).toBe(false);
@@ -1402,25 +1416,28 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   /** What `navigator.getGamepads()` lists now. */
   let pads: (PadSnapshot | null)[] = [];
 
-  beforeEach(() => {
+  /** No pad connected, and one line for every ride: the seed `ride-group.ts` draws at the press. */
+  function noPadsOneLine(): void {
     pads = [];
     Object.defineProperty(window.navigator, 'getGamepads', {
       configurable: true,
       value: () => pads,
     });
-    // One line for every case: the seed `ride-group.ts` draws at the press.
     vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
       <T extends ArrayBufferView>(array: T): T => {
         (array as unknown as Uint32Array)[0] = 7;
         return array;
       },
     );
-  });
+  }
 
-  afterEach(() => {
+  function padsAndLineRestored(): void {
     Reflect.deleteProperty(window.navigator, 'getGamepads');
     vi.restoreAllMocks();
-  });
+  }
+
+  beforeEach(noPadsOneLine);
+  afterEach(padsAndLineRestored);
 
   /** The power that holds the wheel, from the line as the newest step left it. */
   function holdingWatts(): number {
@@ -1510,31 +1527,29 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   }
 
   /**
-   * The log an unpressed ride to the front was handed, kept by the control
-   * case for the lane-key case to compare with. Every ride here starts from
-   * the same seed, clock and readings, so the two cases' unpressed rides are
-   * one ride; riding it twice in the lane-key case ran it past Vitest's 5 s
-   * on CI (#3391). A copy, so the control's later frames cannot reach it.
+   * The log an unpressed ride to the front was handed, for the lane-key case
+   * to compare its pressed ride with. Every ride here starts from the same
+   * seed, clock and readings, so it is the control case's ride too. Ridden
+   * once, before every case, on a screen as a case finds it and left as a
+   * case leaves it, so the lane-key case rides once in any order and run
+   * alone: riding both in it ran past Vitest's 5 s on CI (#3391). A copy, so
+   * nothing ridden after can reach it.
    */
   let unpressedLog: Awaited<ReturnType<typeof rideToTheFront>> | undefined;
 
-  /** The unpressed ride's log: the control case's, or ridden here when the case runs alone. */
-  async function unpressedRide(): Promise<Awaited<ReturnType<typeof rideToTheFront>>> {
-    if (unpressedLog !== undefined) return unpressedLog;
-    const log = structuredClone(await rideToTheFront());
-    mounted?.unmount();
-    mounted = undefined;
-    facts = [];
-    seen.session = undefined;
-    seen.frames.length = 0;
-    nowMs = 1_000_000;
-    // The picker as a first visit finds it, so the switch is pressed on again.
-    localStorage.removeItem(GROUP_RIDE_STORAGE_KEY);
-    return log;
-  }
+  beforeAll(async () => {
+    freshScreen();
+    noPadsOneLine();
+    try {
+      unpressedLog = structuredClone(await rideToTheFront());
+    } finally {
+      padsAndLineRestored();
+      leaveScreen();
+    }
+  });
 
   it('leaves a rider who presses nothing on the front: the control for the three below', async () => {
-    unpressedLog = structuredClone(await rideToTheFront());
+    await rideToTheFront();
     // On the front the button is available, and the rider is drawn in the line's lane.
     expect(hudButton(PULL_OFF_BUTTON_LABEL)?.hasAttribute('aria-disabled')).toBe(false);
     await aWindowOn();
@@ -1546,7 +1561,8 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   });
 
   it('ends the pull on the lane key toward the pull-off side, and hears no key off the front', async () => {
-    const unpressed = await unpressedRide();
+    const unpressed = unpressedLog;
+    expect(unpressed).toBeDefined();
     // The same line again, the key pressed before every frame in every role but on-front…
     const roles = new Set<string>();
     const pressed = await rideToTheFront(() => {

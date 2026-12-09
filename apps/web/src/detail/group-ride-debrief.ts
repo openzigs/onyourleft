@@ -45,6 +45,11 @@
  *   no metres of its own: its average is the whole ride's distance over its
  *   moving time, as a lap's is (`recording/laps.ts`), and
  *   {@link GroupRideDebrief.riddenOver} says so, for the section to say it.
+ * - **Each target set during the ride** (#3424): a *Slower* or *Faster*
+ *   press the group took, oldest first, with the group's seconds it was
+ *   pressed at, from when it is the average. The average ridden is the
+ *   whole group ride's: a press keeps no odometer, so the average since the
+ *   last one is not known.
  *
  * - **Corrections** (#3383, ADR 0101 D-5.6): each the cue selector returned,
  *   said or kept as a quiet mark on the role strip, and how many of them
@@ -85,6 +90,12 @@ export interface GroupRideDebrief {
   readonly drops: number;
   /** The average the rider chose for the ride. */
   readonly targetSpeed: MetresPerSecond;
+  /**
+   * Each target the rider set with *Slower* or *Faster* while they rode
+   * (#3424), oldest first, with the group's seconds it was pressed at: the
+   * average from then on. Empty for a ride with none.
+   */
+  readonly targets: readonly { readonly at: number; readonly speed: MetresPerSecond }[];
   /**
    * The average ridden, or `undefined` with no distance or no time: the
    * group's, or for a fact kept before #3449 the whole ride's. @see riddenOver
@@ -171,6 +182,12 @@ export function groupRideDebrief(
     kind: fact.kind ?? GROUP_RIDE_DEFAULT_KIND,
     drops,
     targetSpeed: metresPerSecond(fact.targetSpeed),
+    // #3424: the targets set during the ride, each from its press.
+    targets: (fact.presses ?? []).flatMap((each) =>
+      each.press === 'slower' || each.press === 'faster'
+        ? [{ at: each.at, speed: metresPerSecond(each.targetSpeed) }]
+        : [],
+    ),
     riddenSpeed: time > 0 && distance > 0 ? metresPerSecond(distance / time) : undefined,
     riddenOver,
     logCut: fact.logCut === true,
