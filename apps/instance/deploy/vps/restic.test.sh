@@ -372,6 +372,22 @@ else
   bad "backup: the prune is the first thing it reports"
 fi
 
+# #3870: the bound is by age, not by count. deploy.sh keeps the last three,
+# so on a box that deploys rarely the only snapshot in pre-deploy/ may be
+# months old: it goes all the same, though it is the newest and the only one.
+new_case
+rm -rf "${B}/pre-deploy/${P_RECENT}"
+mkdir -p "${B}/pre-deploy/${P_MONTHS}"
+printf 'erased rider\n' > "${B}/pre-deploy/${P_MONTHS}/instance.sqlite"
+run backup
+expect "backup: with one pre-deploy snapshot, months old, the backup is still pinged" 0 '^PASS backup -- its check pinged$'
+if [ ! -e "${B}/pre-deploy/${P_MONTHS}" ] &&
+  grep -qxF 'PASS pre-deploy -- 1 snapshot(s) taken 21 days ago or more removed' <<< "${out}"; then
+  ok "backup: a pre-deploy snapshot past 21 days is removed when it is the only one, fewer than the three deploy.sh keeps"
+else
+  bad "backup: a pre-deploy snapshot past 21 days is removed when it is the only one, fewer than the three deploy.sh keeps"
+fi
+
 # #3986: what cannot be dated is left, but it is a FAIL and holds the ping:
 # the 30-day bound no longer holds for it. A name the backup command does not
 # write, a hand copy, a time ahead of the clock, a day the month does not
