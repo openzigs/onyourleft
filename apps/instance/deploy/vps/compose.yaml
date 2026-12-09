@@ -88,6 +88,15 @@ services:
       # mail: the instance refuses to start with `required` and no
       # OYL_INSTANCE_SMTP_* settings (docs/self-hosting/vps.md, 5.5). Empty: off.
       OYL_INSTANCE_USERNAMES: ${OYL_INSTANCE_USERNAMES:-}
+      # #4006: this is the project's own instance, so it serves the project's
+      # privacy policy, Consumer Health Data page and deletion page, which the
+      # app and the store listings link to, and the hosted terms at /terms
+      # from the date in `.env` (empty: no terms published).
+      OYL_INSTANCE_PROJECT_DOCUMENTS: 'on'
+      OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
+      # #3515: the Consumer Health Data page stays off at launch, until it
+      # has had legal review; then `on` in `.env`. Empty: off.
+      OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: ${OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE:-off}
       # ADR 0105 D-9: rooms on the hosted instance are private.
       OYL_INSTANCE_PUBLIC_ROOMS: 'off'
       # #3992: no re-plan goes to a hosted AI service, on any key, whichever
@@ -168,6 +177,11 @@ services:
       OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
       OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
       OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
+      # #4004: minutes a month of the AI pacer and AI bots on the operator's
+      # key. From .env and empty, so neither runs on it, until the owner sets
+      # the figure from #4004's measurement; the consent to the shared key
+      # names them (docs/self-hosting/vps.md, 5.6).
+      OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH: ${OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH:-}
       # #3512 (ADR 0105 D-0, D-6.7): only the project's own .env, on its
       # hosted instance, sets OYL_INSTANCE_HOSTED=true. Empty, as every other
       # instance built from this template leaves it, Share mode (the

@@ -19,13 +19,14 @@ import {
   pictureHostedKeyState,
   jobHostedKeyState,
   jobKeyHolder,
+  hostedOriginOf,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
-import type { SourceOptions, SourcesForJob } from './analysis/source.ts';
+import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
 import { hostedBehindMasking, readMaskingGuard } from './analysis/hosted.ts';
 import { forgetMaskingOnRefusal } from './analysis/masking-item.ts';
@@ -33,6 +34,7 @@ import {
   createTactics,
   tacticsLocalOf,
   type Tactics,
+  type TacticsHosted,
   type TacticsLocal,
 } from './analysis/tactics.ts';
 import { createRaceHold } from './analysis/tactics-hold.ts';
@@ -275,6 +277,13 @@ export interface StartedInstance {
    * until the store is open on an instance with accounts.
    */
   sidePose(): SidePose | undefined;
+  /**
+   * The AI pacer's and AI bots' calls (#2709, #2712), as the routes are handed
+   * them: what `instance.test.ts` reads to show a call on the project's key is
+   * admitted, keyed, sourced and masked as a write-up is (#4004). `undefined`
+   * until the store is open on an instance with accounts.
+   */
+  tactics(): Tactics | undefined;
   /**
    * The hosted model key (#1097), opened with `OYL_INSTANCE_SECRET_KEY` if it
    * can be — what `analysis/source.ts` §`modelForSource` is handed by the
@@ -1049,13 +1058,32 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
       // operator's own account included: a picture is not counted against it.
       const hostedKey = async (athleteId: string): Promise<HostedKeyState> =>
         pictureHostedKeyState(reading, await secretKey, athleteId, metered);
+      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
+      // one key, while no key of the rider's own is held — is admitted
+      // against the rider's quota and the month's ceiling before it is
+      // queued. Unset on a self-hosted instance: nothing is metered.
+      const allowance = createHostedAllowance({
+        settings: options.config.allowance,
+        store,
+        // #3512: the operator's key serves other riders only in Share mode.
+        onProjectKey: async (athleteId) =>
+          (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
+        now,
+        // #3991: a release that fails is said.
+        log,
+      });
       const jobKey = async (athleteId: string, jobId?: string) =>
         jobHostedKeyState(
           reading,
           await secretKey,
           athleteId,
           jobId,
-          metered ? reading : undefined,
+          metered
+            ? {
+                hasHostedAiReservation: (who, job) => reading.hasHostedAiReservation(who, job),
+                release: (who, job) => allowance.release(who, job),
+              }
+            : undefined,
           shared,
         );
       const local = analysisModel;
@@ -1113,18 +1141,6 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
       };
-      // #3513 (ADR 0105 D-6.4): a job on the project's key — the operator's
-      // one key, while no key of the rider's own is held — is admitted
-      // against the rider's quota and the month's ceiling before it is
-      // queued. Unset on a self-hosted instance: nothing is metered.
-      const allowance = createHostedAllowance({
-        settings: options.config.allowance,
-        store,
-        // #3512: the operator's key serves other riders only in Share mode.
-        onProjectKey: async (athleteId) =>
-          (await jobKeyHolder(reading, athleteId, shared)).on === 'project',
-        now,
-      });
       hostedAllowance = allowance;
       hostedSettings = createHostedSettings({
         store,
@@ -1144,10 +1160,46 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           effectiveAnalysisSettings(await reading.getAnalysisSetting(), options.config),
           (await roles.roleOf(athleteId)) === 'owner',
         );
+      // #4004 (the owner's ruling of 2026-12-08): on the hosted instance in
+      // Share mode, with a monthly allowance of minutes set, a rider the local
+      // model is not offered to may have the AI pacer and AI bots on the
+      // project's key — admitted, keyed, sourced and masked as a write-up is,
+      // and only once their consent to the service names its origin. On every
+      // other instance `shared` is false (ADR 0105 D-6.7), and this is absent.
+      const rideMinutes = options.config.allowance?.rideMinutesPerMonth ?? 0;
+      const tacticsHosted: TacticsHosted | undefined =
+        shared && rideMinutes > 0
+          ? {
+              offered: async (athleteId) => {
+                const settings = effectiveAnalysisSettings(
+                  await reading.getAnalysisSetting(),
+                  options.config,
+                );
+                if (!settings.offerHosted) return undefined;
+                const holder = await jobKeyHolder(reading, athleteId, shared);
+                if (holder.on !== 'project') return undefined;
+                const address = hostedOriginOf(holder.row.url);
+                const consent = await reading.getHostedConsent(athleteId);
+                // Offered only under the rider's consent to the service, naming its origin.
+                if (address === undefined || hostedOriginOf(consent?.origin ?? '') !== address) {
+                  return undefined;
+                }
+                return { address, model: holder.row.model };
+              },
+              admit: (athleteId, id) =>
+                allowance.admit(athleteId, id, 'instance-hosted', 'ride-ai'),
+              model: async (athleteId, id) => {
+                const got = await modelForSource('instance-hosted', athleteId, sources, id);
+                return got.ok ? got.model : undefined;
+              },
+              settle: (athleteId, id, spend) => allowance.settle(athleteId, id, spend),
+            }
+          : undefined;
       tactics = createTactics({
         store,
         origin: identity.origin,
         local: tacticsLocal,
+        ...(tacticsHosted === undefined ? {} : { hosted: tacticsHosted }),
         hold,
         resolve,
         now,
@@ -1223,7 +1275,23 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         heartbeatMs: server.analysisHeartbeatMs,
         // #2709: write-ups wait while a model race holds the slot; re-plans do not.
         hold,
-        allowance,
+        // #3991 (the Fable review of #3979): in Share mode, before any job is
+        // admitted or run (each waits for `recover`), every consent to the
+        // operator's key's origin of a keyless rider, but its holder's, that
+        // was not given to the shared key is withdrawn, list and all. Share
+        // mode switched on over a key already set then carries none over.
+        // Tidying only (the Fable review of #3999): the shared key opens for
+        // another rider on a consent given to it alone (`jobHostedKeyState`),
+        // so a sweep that fails lets no stale consent through.
+        allowance: shared
+          ? {
+              ...allowance,
+              recover: async () => {
+                await reading.withdrawUnsharedConsents(Math.floor(now() / 1000));
+                return allowance.recover();
+              },
+            }
+          : allowance,
       });
       analysisJobs = jobs;
       jobsRecovered = jobs.recover().then(
@@ -1552,6 +1620,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     analysisModel: () => analysisModel,
     analysisJobs: () => analysisJobs,
     hostedSettings: () => hostedSettings,
+    tactics: () => tactics,
     sidePose: () => sidePose,
     jobsRecovered: opened.then(() => jobsRecovered),
     hostedModelKey: async () =>

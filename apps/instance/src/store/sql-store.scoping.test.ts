@@ -617,7 +617,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   eraseAthlete: { notAScopedRead: 'erasure: sql-store.erasure.test.ts' },
   putHostedModelKey: {
     notAScopedRead:
-      'the operator’s write, for the operator’s athlete (sql-store.hosted-key.test.ts)',
+      'the operator’s write, for the operator’s athlete (sql-store.hosted-key.test.ts); since #3512 it also withdraws OTHER athletes’ consents and masking lists to the key’s origin — on a move, a first set and (#3991) a change of holder — by design (sql-store.shared-key.test.ts)',
   },
   getAnalysisSetting: {
     notAScopedRead:
@@ -646,6 +646,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   getHostedConsent: {
     probe: async (store, athleteId) => one(await store.getHostedConsent(athleteId)),
+  },
+  withdrawUnsharedConsents: {
+    notAScopedRead:
+      'the instance’s, at a start in Share mode (#3991): every keyless rider’s consent to the operator’s key not given to the shared key, by design (sql-store.shared-key.test.ts)',
   },
   clearHostedConsent: {
     notAScopedRead: 'a write; scoping is sql-store.rider-hosted-key.test.ts’s (#1199)',

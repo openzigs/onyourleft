@@ -217,7 +217,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   local_unavailable:
     'This instance’s own model is not offered to you now: its operator has turned it off, or has not let riders other than themselves use it. Nothing was queued.',
   hosted_quota_used:
-    'You have used the hosted write-ups or re-plans this instance gives you on its own key for now: a new account’s free write-ups are given once, and a monthly allowance starts again next month. Nothing was read or sent. A key of your own still works.',
+    'You have used the hosted write-ups, re-plans or minutes of the AI pacer and AI bots this instance gives you on its own key for now: a new account’s free write-ups are given once, and a monthly allowance starts again next month. Nothing was read or sent. A key of your own still works for write-ups, and a ride carries on with the app’s own pacer and bots.',
   hosted_ceiling_reached:
     'This instance’s hosted model has reached its spending limit for this month. Nothing was read or sent. It is offered again next month, and a key of your own still works.',
   tactics_consent_required:

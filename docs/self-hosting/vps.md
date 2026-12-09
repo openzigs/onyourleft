@@ -620,10 +620,22 @@ one of every rider who has no key of their own, and deletes their masking list. 
 origin for the first time withdraws, the same way, every consent to that origin of every rider who has
 no key of their own, except yours: those were given while no shared key was on offer there.
 
-Turn Share mode on before you set the key. If the key is already set when you turn it on, run
-`operator model-key clear` and then `operator model-key set` again, so that no consent recorded while
-Share mode was off is used for the shared key. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
-hosted instance until the shared key's consent covers re-plans: today it names write-ups only.
+Setting the key again at the same origin for another athlete, after the owner key changed, withdraws
+the former holder's consent unless they hold a key of their own. Each start with Share mode on
+withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
+that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
+over a key that is already set: no consent recorded while Share mode was off is used for the shared
+key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
+hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
+pacer and the AI bots.
+
+`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
+gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
+with any of their calls counts once. Leave it empty, so that neither runs on the key, until the owner
+has set the figure from #4004's measurement of the cost per riding hour. A rider is offered them only
+once their consent to the shared key's service is recorded, and asked again for each at the ride's
+own switch; when the minutes are used, or the ceiling is reached, the ride carries on with the app's
+own pacer and bots.
 
 ## 6. Deploy a signed tag: `deploy.sh`
 

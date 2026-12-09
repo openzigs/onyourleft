@@ -399,11 +399,70 @@ describe('the consent names what the privacy policy says is sent (D-5.2)', () =>
     expect(policy.split(POLICY_SENT).length - 1, 'the policy’s list, in §AI bots and its row').toBe(
       2,
     );
-    const consent = plain(AI_BOTS_TEXT.consent(INSTANCE, MODEL));
-    for (const words of SENT) {
-      expect(POLICY_SENT, `the policy names ${words}`).toContain(words);
-      expect(consent, `the consent names ${words}`).toContain(words);
+    for (const consent of [
+      plain(AI_BOTS_TEXT.consent(INSTANCE, MODEL)),
+      // #4004: the hosted instance's consent names the same, for the AI service.
+      plain(AI_BOTS_TEXT.hostedConsent(INSTANCE, MODEL)),
+    ]) {
+      for (const words of SENT) {
+        expect(POLICY_SENT, `the policy names ${words}`).toContain(words);
+        expect(consent, `the consent names ${words}`).toContain(words);
+      }
     }
+  });
+});
+
+describe('#4004 — AI bots on the project’s hosted instance, on its own key', () => {
+  const SERVICE = 'https://models.example';
+  const HOSTED: TacticsStatus = { ...OFFERED, modelAddress: SERVICE, hosted: true };
+
+  it('words the option and its consent for the AI service and its minutes, and records the service’s origin', async () => {
+    const home = instance(HOSTED);
+    home.port.recordTacticsConsent = (consent) => {
+      home.consents.push({ instance: consent.instance, modelAddress: consent.modelAddress });
+      home.status = { ...HOSTED, consented: true };
+      return Promise.resolve(home.status);
+    };
+    await game(home.port);
+    await activateWithKeyboard(switchNamed(LAP_RACE_CHOICE_TEXT.label) as HTMLElement);
+    const box = switchNamed(AI_BOTS_TEXT.label) as HTMLInputElement;
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      AI_BOTS_TEXT.hostedHint,
+    );
+    await activateWithKeyboard(box);
+    const group = document.querySelector('[role="group"][aria-labelledby$="ai-consent-title"]');
+    expect(group?.textContent).toContain(AI_BOTS_TEXT.hostedConsent(INSTANCE, SERVICE));
+    // Nothing of the instance's own model: no write-up waits for a race on the project's key.
+    expect(group?.textContent).not.toContain('write-ups');
+    expect(group?.textContent).toContain('monthly AI minutes');
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    await activateWithKeyboard(button(AI_BOTS_TEXT.agree) as HTMLElement);
+    expect(home.consents).toEqual([{ instance: INSTANCE, modelAddress: SERVICE }]);
+    expect(document.body.textContent).toContain(AI_BOTS_TEXT.hostedConsented(INSTANCE, SERVICE));
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('says the month’s minutes are used, rides the race seeded, and asks nothing more', async () => {
+    const home = instance({ ...HOSTED, consented: true });
+    const decide = home.port.decideTactics.bind(home.port);
+    home.port.decideTactics = async (input) => {
+      await decide(input);
+      return { kind: 'refused', code: 'hosted_quota_used' };
+    };
+    await game(home.port);
+    await chooseAiBots();
+    await activateWithKeyboard(button('Ride ') as HTMLElement);
+    // Past the countdown and into the race, where the first ask is refused.
+    await pump(20 + 24);
+    expect(home.decided).toHaveLength(1);
+    // Said where the standings are drawn, and in the HUD's notice where they are not.
+    expect(standingsNote()).toBe(AI_BOTS_RACE_TEXT.minutesUsed);
+    expect(aiBotsNotice()).toBe(`${RACE_NOTICE_LABEL}: ${AI_BOTS_RACE_TEXT.minutesUsed}`);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    // The race rides on, seeded, and asks nothing more.
+    await pump(24);
+    expect(home.decided).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('could not be reached');
   });
 });
 

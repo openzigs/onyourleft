@@ -52,6 +52,7 @@ describe('the hosted allowance’s settings (#3513)', () => {
         freeWriteUps: 3,
         writeUpsPerMonth: 30,
         replansPerMonth: 0,
+        rideMinutesPerMonth: 0,
       },
       problems: [],
     });
@@ -65,6 +66,7 @@ describe('the hosted allowance’s settings (#3513)', () => {
       freeWriteUps: 0,
       writeUpsPerMonth: 0,
       replansPerMonth: 0,
+      rideMinutesPerMonth: 0,
     });
   });
 
@@ -108,12 +110,27 @@ describe('the hosted allowance’s settings (#3513)', () => {
     ['aiFreeWriteUps', '2.5', 'OYL_INSTANCE_AI_FREE_WRITE_UPS'],
     ['aiWriteUpsPerMonth', '100001', 'OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH'],
     ['aiReplansPerMonth', '01', 'OYL_INSTANCE_AI_REPLANS_PER_MONTH'],
+    ['aiRideMinutesPerMonth', '30m', 'OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH'],
   ] as const)('refuses %s = %s, naming %s and never the value', (field, value, name) => {
     const { settings, problems } = read({ ...HOSTED, [field]: value });
     expect(settings).toBeUndefined();
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(name);
     expect(problems[0]).not.toContain(value);
+  });
+
+  it('reads the monthly minutes of the AI pacer and AI bots, zero while unset, and refuses them without a ceiling (#4004)', () => {
+    expect(read({ ...HOSTED, aiRideMinutesPerMonth: '30' }).settings?.rideMinutesPerMonth).toBe(30);
+    expect(read(HOSTED).settings?.rideMinutesPerMonth).toBe(0);
+    expect(read({ aiRideMinutesPerMonth: '30' })).toEqual({
+      settings: undefined,
+      problems: [
+        'OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH is read only with OYL_INSTANCE_AI_SPEND_CEILING: set the ceiling too, or empty it.',
+      ],
+    });
+    const base = { commit: 'a'.repeat(40) };
+    const configured = readConfig({ ...base, ...HOSTED, aiRideMinutesPerMonth: '45' });
+    expect(configured.ok && configured.config.allowance?.rideMinutesPerMonth).toBe(45);
   });
 
   it('is a refusal to start through readConfig, and the allowance is on the config when set', () => {

@@ -201,6 +201,34 @@ describe('the generator is a pinned tool — ADR 0049 D-1, ADR 0026 D-5', () => 
     expect(ezTreeThreeFault(manifest.dependencies['three'] ?? '', moved)).toBeUndefined();
   });
 
+  /**
+   * The trees recorded as made on {@link EZ_TREE_THREE}, frozen — #4060. The
+   * app runs a later three (the case above), so a tree added now would be
+   * generated and digested on THAT three while `GENERATED_TOOL` still writes
+   * {@link EZ_TREE_THREE} into its rows: a record nobody checked. Adding a tree
+   * turns this red, and the change that adds it makes the choice
+   * `sources.ts` §`EZ_TREE_VERSION` states: make it on {@link EZ_TREE_THREE},
+   * or move the constant and rewrite every row that names it.
+   */
+  it('records exactly these trees as made on three 0.185.1, so a new tree is a decision — #4060', () => {
+    const recorded = [
+      'generated_oak_a',
+      'generated_oak_c',
+      'generated_hornbeam_a',
+      'generated_hornbeam_c',
+      'generated_fir_a',
+      'generated_fir_b',
+    ];
+    expect(EZ_TREE_THREE).toBe('0.185.1');
+    expect(GENERATED_TREES.map((tree) => tree.name)).toEqual(recorded);
+    // And the rows that say so: four files a tree (two levels, an impostor
+    // strip and its normals), each naming the three it was made on.
+    const rows = readFileSync(join(REPOSITORY, 'ASSETS.toml'), 'utf8').split(
+      `on three ${EZ_TREE_THREE} `,
+    );
+    expect(rows.length - 1).toBe(recorded.length * 4);
+  });
+
   it('refuses an older or inexact three, and a later one that moves any tree', () => {
     expect(ezTreeThreeFault(EZ_TREE_THREE, [])).toBeUndefined();
     expect(ezTreeThreeFault('0.187.0', [])).toBeUndefined();

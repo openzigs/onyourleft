@@ -72,7 +72,12 @@ import { gapAgainst, type ChasedGap, type TrainerLine } from './hud/fields';
 import { HudPanel } from './hud/HudPanel';
 import { NO_SCREEN_LOCK, type ScreenLock, type ScreenLockSource } from './hud/wake-lock';
 import { DEFAULT_PACER_INTENSITY, pacerChoice } from './pacer-choice';
-import { ModelPacer, modelPacerInput, modelPacerTerrain } from './model-pacer';
+import {
+  AI_PACER_NOTICE_LABEL,
+  ModelPacer,
+  modelPacerInput,
+  modelPacerTerrain,
+} from './model-pacer';
 import type { PacerDoing } from './pacer-doing';
 import { DEFAULT_WIND_FROM_BEARING, windChoice } from './wind-choice';
 import {
@@ -2278,6 +2283,15 @@ function GameScreen({
     { readonly text: string; readonly from: number } | undefined
   >(undefined);
   /**
+   * #4004: the AI pacer refused for the rest of the ride on the project's
+   * hosted instance — the rider's monthly AI minutes used, or the month's AI
+   * budget — said on {@link aiBotsNotice}'s rule, from the ride time it was
+   * refused at. `undefined` on every other ride.
+   */
+  const [aiPacerNotice, setAiPacerNotice] = useState<
+    { readonly text: string; readonly from: number } | undefined
+  >(undefined);
+  /**
    * Whether the HUD says the round is waiting for the town — #2392, the
    * owner's ruling of 2026-11-09: from the press of a realistic Delivery ride
    * until its round begins (@see deliveryWaitingRef). `false` on every other ride.
@@ -3876,6 +3890,7 @@ function GameScreen({
       // simulated ride. Every ask is logged with the recording under the ride.
       modelPacerRef.current?.director.end();
       modelPacerRef.current = undefined;
+      setAiPacerNotice(undefined);
       const aiPacer = aiPacerRef.current;
       const offer = port?.aiPacer;
       if (
@@ -4900,6 +4915,10 @@ function GameScreen({
         });
         pacerArrived = said.arrived;
         pacerDoingRef.current = said.doing;
+        // #4004: refused for the rest of the ride, and said so.
+        if (said.notice !== undefined) {
+          setAiPacerNotice({ text: said.notice, from: simulation.state.elapsed });
+        }
         if (said.showing !== pacerSayRef.current) {
           pacerSayRef.current = said.showing;
           setPacerSay(said.showing);
@@ -5584,7 +5603,17 @@ function GameScreen({
         if (send !== undefined) {
           void tacticsRef.current?.decideTactics(send.input).then((reply) => {
             const now = lapRaceRef.current;
-            if (now !== undefined) lapRaceRef.current = answerLapRaceRide(now, send.ask, reply);
+            if (now === undefined) return;
+            const answered = answerLapRaceRide(now, send.ask, reply);
+            lapRaceRef.current = answered;
+            // #4004: a refusal that holds for the rest of the race (the month's
+            // AI minutes used on the hosted instance) is said, as a refused start is.
+            if (now.model?.unavailable === undefined && answered.model?.unavailable !== undefined) {
+              const line = lapRaceModelNote(answered);
+              if (line !== undefined) {
+                setAiBotsNotice({ text: line, from: simulationRef.current?.state.elapsed ?? 0 });
+              }
+            }
           });
         }
         // #2461, ADR 0067 D-3.3: the rider's draft from the field, ridden from
@@ -6690,6 +6719,8 @@ function GameScreen({
                     instance: tacticsStatus.instance,
                     modelAddress: tacticsStatus.modelAddress,
                     consented: tacticsStatus.consented,
+                    // #4004: the project's hosted instance's AI service, worded as one.
+                    ...(tacticsStatus.hosted === true ? { hosted: true as const } : {}),
                     onConsent: () => {
                       consentToTactics(tacticsStatus);
                     },
@@ -7633,6 +7664,13 @@ function GameScreen({
           (state?.elapsed ?? 0) - aiBotsNotice.from >= STANDING_NOTICE_SECONDS ? undefined : (
             <StatusMessage key="ai-bots" tone="info" label={RACE_NOTICE_LABEL}>
               {aiBotsNotice.text}
+            </StatusMessage>
+          ),
+          // #4004: the AI pacer off for the rest of the ride, on the same rule.
+          aiPacerNotice === undefined ||
+          (state?.elapsed ?? 0) - aiPacerNotice.from >= STANDING_NOTICE_SECONDS ? undefined : (
+            <StatusMessage key="ai-pacer" tone="info" label={AI_PACER_NOTICE_LABEL}>
+              {aiPacerNotice.text}
             </StatusMessage>
           ),
           // #1818: a Delivery round asked for, and none ridden. The world

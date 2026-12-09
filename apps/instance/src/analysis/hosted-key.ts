@@ -321,7 +321,20 @@ export async function jobKeyHolder(
     : { on: 'none' };
 }
 
-/** A job that would run on the project's key, and was not admitted on it: no reservation (#3513). */
+/**
+ * Where a job's reservation on the project's key is looked up and, for a job
+ * that runs on the rider's own key, released (#3513): the store's lookup and
+ * `allowance.ts` §`HostedAllowance.release`.
+ */
+export interface JobReservations {
+  hasHostedAiReservation(athleteId: string, jobId: string): Promise<boolean>;
+  release(athleteId: string, jobId: string): Promise<void>;
+}
+
+/**
+ * A job that would run on the project's key, and was not admitted on it: no
+ * reservation (#3513), or, on the shared key, no consent given to it (#3991).
+ */
 export interface UnadmittedKey {
   readonly kind: 'unadmitted';
 }
@@ -345,11 +358,11 @@ export interface UnadmittedKey {
  * and Share mode does not change that.
  */
 export async function jobHostedKeyState(
-  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey' | 'getHostedConsent'>,
   secret: SecretKey | undefined,
   athleteId: string,
   jobId: string | undefined,
-  reservations: Pick<SqlStore, 'hasHostedAiReservation' | 'settleHostedAi'> | undefined,
+  reservations: JobReservations | undefined,
   shared = false,
 ): Promise<HostedKeyState | UnadmittedKey> {
   const holder = await jobKeyHolder(store, athleteId, shared);
@@ -357,8 +370,11 @@ export async function jobHostedKeyState(
   if (holder.on === 'own' && reservations !== undefined && jobId !== undefined) {
     // Nothing of this job goes on the project's key: no reservation of its is
     // left open (a second release finds none and changes nothing). A release
-    // that fails leaves it open, to settle at its worst case at the next start.
-    await reservations.settleHostedAi(athleteId, jobId, 'released').catch(() => false);
+    // that fails is logged, and the job's own settlement when it ends settles
+    // the reservation at zero rather than at the tokens its run reported,
+    // which the rider's key paid for (#3991); a restart before then settles
+    // it at its worst case, as it does every reservation left open.
+    await reservations.release(athleteId, jobId).catch(() => undefined);
   }
   if (
     holder.on === 'project' &&
@@ -368,6 +384,20 @@ export async function jobHostedKeyState(
       !(await reservations.hasHostedAiReservation(athleteId, jobId)))
   ) {
     return { kind: 'unadmitted' };
+  }
+  // #3991 (the Fable review of #3999): checked at use, not only swept. The
+  // shared key opens for another rider only on a consent they gave TO it, at
+  // its origin. A consent recorded under the own-key words (Share mode off,
+  // or a key of their own then) is refused here whatever the start's sweep
+  // did, and so is one written after a withdrawal it raced.
+  if (holder.on === 'project' && holder.row.athleteId !== athleteId) {
+    const consent = await store.getHostedConsent(athleteId);
+    if (
+      consent?.shared !== true ||
+      hostedOriginOf(consent.origin) !== hostedOriginOf(holder.row.url)
+    ) {
+      return { kind: 'unadmitted' };
+    }
   }
   return opened(holder.row, secret);
 }

@@ -55,10 +55,13 @@ export const DEFAULT_LAP_RACE_CHOICE: LapRaceChoice = Object.freeze({
  * Here and not in `ride-race.ts` since #2868, because the chooser now says
  * {@link AI_BOTS_RACE_TEXT.racing} before the race (`StageChooser.tsx`
  * §`AiBotsControl`), and this is the race's one module the chooser may
- * import. The standings carry only {@link AI_BOTS_RACE_TEXT.unavailable}
+ * import. The standings carry only {@link AI_BOTS_RACE_TEXT.unavailable}, or
+ * on the project's hosted instance {@link AI_BOTS_RACE_TEXT.minutesUsed}
  * (`ride-race.ts` §`lapRaceStandingsNote`).
  */
 export const AI_BOTS_RACE_TEXT = {
   racing: 'AI bots: your instance’s model picks their moves.',
   unavailable: 'AI bots are not available right now. The bots race on their own.',
+  /** #4004: the rider's monthly minutes on the project's hosted instance are used. */
+  minutesUsed: 'AI bots: your AI minutes for this month are used. The bots race on their own.',
 } as const;

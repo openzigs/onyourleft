@@ -48,7 +48,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { botName } from '../hud/lap-race-hud';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from '../rider';
 import { circuitRoute } from '../route-fixtures-testing';
-import { LAP_RACE_MOST_BOTS } from './choice';
+import { AI_BOTS_RACE_TEXT, LAP_RACE_MOST_BOTS } from './choice';
 import { modelTacticsRaceOf, type LapRaceModelAsk, type ModelTacticsReply } from './model-race';
 import {
   answerLapRaceRide,
@@ -57,6 +57,7 @@ import {
   LAP_RACE_TICK_SECONDS,
   lapRaceBotConditions,
   lapRaceDrawing,
+  lapRaceModelNote,
   lapRaceRideFact,
   startedLapRaceRide,
   startLapRaceRide,
@@ -491,6 +492,37 @@ describe('a decision applies, and every miss falls back to the seeded choice (D-
     const fine = startRace(true);
     expect(startedLapRaceRide(fine, { kind: 'answer', body: { warming: true } })).toBe(fine);
     expect(startedLapRaceRide(fine, { kind: 'unreachable' })).toBe(fine);
+  });
+
+  it.each(['hosted_quota_used', 'hosted_ceiling_reached', 'hosted_unavailable'] as const)(
+    'stops asking once a decision is refused %s on the project’s key, and rides seeded for the rest of the race (#4004)',
+    (code) => {
+      const ridden = ride(startRace(true), 60, () => ({
+        reply: { kind: 'refused', code },
+        afterMs: 200,
+      }));
+      // One ask, refused, and none after it: the ride neither stalls nor errors.
+      expect(ridden.sent).toHaveLength(1);
+      expect(ridden.ride.model?.unavailable).toBe(code);
+      expect(ridden.ride.model?.log.map((entry) => [entry.outcome, entry.reason])).toEqual([
+        ['refused', code],
+      ]);
+      expect(lapRaceModelNote(ridden.ride)).toBe(
+        code === 'hosted_quota_used'
+          ? AI_BOTS_RACE_TEXT.minutesUsed
+          : AI_BOTS_RACE_TEXT.unavailable,
+      );
+    },
+  );
+
+  it('keeps asking after a refusal that holds for one ask only', () => {
+    const ridden = ride(startRace(true), 30, () => ({
+      reply: { kind: 'refused', code: 'rate_limited' },
+      afterMs: 200,
+    }));
+    expect(ridden.sent.length).toBeGreaterThan(1);
+    expect(ridden.ride.model?.unavailable).toBeUndefined();
+    expect(lapRaceModelNote(ridden.ride)).toBe(AI_BOTS_RACE_TEXT.racing);
   });
 
   it('asks nothing of a seeded race', () => {

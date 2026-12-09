@@ -289,9 +289,17 @@ describe('agreeing', () => {
     expect(shown).toContain(
       "This service is reached on your instance's own key, which whoever runs your instance pays for, not on a key of yours.",
     );
+    // #4004: the version of 2026-12-09 names the AI pacer and AI bots, what each sends and the minutes.
     expect(shown).toContain(
-      'The AI pacer, the AI bots and the bike-fit check do not use this service',
+      'This agreement also covers the AI pacer and the AI bots, each only once you turn it on for a ride and agree to it there.',
     );
+    expect(shown).toContain('your power per kilogram, cadence and heart rate');
+    expect(shown).toContain('your place in the race');
+    expect(shown).toContain('counts against your monthly minutes');
+    expect(shown).toContain(
+      'The bike-fit check does not use this service; if it ever does, you are asked again first.',
+    );
+    expect(shown).not.toContain('The AI pacer, the AI bots and the bike-fit check do not use');
     expect(shown).toContain('Your instance deletes them when you withdraw your agreement.');
     expect(shown).not.toContain('It also deletes them when you remove your key');
     expect(shown).not.toContain('Your key is held by your instance');
