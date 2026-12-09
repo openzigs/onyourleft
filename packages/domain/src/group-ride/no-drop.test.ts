@@ -276,17 +276,37 @@ describe('the sweep', () => {
     const after = stepNoDrop(released, viewOf(members, { atMs: released.nextWindowAtMs })).state;
     expect(after).toMatchObject({ standing: 'with', sweep: null });
     expect(after.behindM).toBeCloseTo(0.65, 6);
-    // Past b2, the rider is measured from b3: the nearest of the line still ahead of them.
+    // Past b2, the rider is measured from b1, the nearest of the line still ahead of them (#4059).
     const through = membersAt({ b1: 500, b2: 499.35, b3: 503, you: 499.5 });
     const past = stepNoDrop(START, viewOf(through)).state;
     expect(past).toMatchObject({ standing: 'with', sweep: null });
-    expect(past.behindM).toBeCloseTo(3.5, 6);
+    expect(past.behindM).toBeCloseTo(0.5, 6);
     // A bot in its seat behind the one ahead of it is still the tail: 12 m back from b3 is gapped.
     const gapped = membersAt({ b1: 500, b2: 499.35, b3: 498.7, you: 486.7 });
     expect(stepNoDrop(START, viewOf(gapped)).state).toMatchObject({
       standing: 'gapped',
       sweep: 'b3',
     });
+  });
+
+  it('let go 60 m up the road, does not flip a rider just past the bot ahead of it, window after window (#4059)', () => {
+    // 10 cm past b2, b1 0.55 m ahead: on the line, whatever b3 does.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 560, you: 499.45 });
+    let state: NoDropState = START;
+    for (let window = 0; window < 6; window += 1) {
+      state = stepNoDrop(state, viewOf(members, { atMs: state.nextWindowAtMs })).state;
+      expect(state, `window ${String(window)}`).toMatchObject({ standing: 'with', sweep: null });
+      expect(state.behindM).toBeCloseTo(0.55, 6);
+    }
+  });
+
+  it('measures from the nearer of any tail out of road order, not only a released sweep, on purpose (#3543)', () => {
+    // b3 in its seat, 10 cm up the road of b2, nobody ever swept: the rider is
+    // 4.95 m off b2 and 5.05 m off b3. From the nearer, they are with the line.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 499.45, you: 494.4 });
+    const state = stepNoDrop(START, viewOf(members)).state;
+    expect(state).toMatchObject({ standing: 'with', sweep: null });
+    expect(state.behindM).toBeCloseTo(4.95, 6);
   });
 });
 

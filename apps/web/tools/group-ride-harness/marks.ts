@@ -181,7 +181,7 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // Their rolling ride came off with #3543: on the front they ride the speed the line is asked
   // and no longer flip. That held their hilly ride with the line over the climb, where a sweep
   // let go 60 m up the road of the line was measured as its tail and the rider flipped between
-  // its last wheel and off the back every window; `no-drop.ts` §`sweepReturning` ends that.
+  // its last wheel and off the back every window; `no-drop.ts` §`outOfOrder` ends that.
   'no-flicker': {
     'effort-150': on(BEHIND_FLICKER_ISSUE, 'rolling'),
   },
