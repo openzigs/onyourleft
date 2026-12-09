@@ -1033,7 +1033,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ON, through its course picker (`game/courses.ts`
                         §`coursesFor`, `?play=delivery`), which counts the
                         same way, and offers no course without the realistic
-                        world. **The press**, in `GameView`:
+                        world. Since #2579 a course chosen there opens
+                        Delivery's OWN setup (`StageChooser.tsx`
+                        §`DeliverySetup`, the page titled *Delivery*): the
+                        notices, Ride, the course and its round, no cards,
+                        loadout or rooms, and *All ride options* for the
+                        whole setup. **The press**, in `GameView`:
                         `ride-round.ts` §`startDeliveryRide` reads the week
                         and `assist-preference.ts` (#1813), draws ONE seed,
                         and `targets.ts` picks the houses (#1808, #1856) and
@@ -1669,6 +1674,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         before, so the wheels never rolled. Its indicator is
                         lit steadily under reduced motion
                         (`DeliveryDrawInput.steadyIndicators`)
+                        Since #2577 a parcel's landing is SHOWN for 1.5 s
+                        (`ride-round.ts` §`DeliveryRide.landed`, with the
+                        points it moved the score by): a `delivered` ring on
+                        the house, a `missed` cross where it fell (two marker
+                        kinds, 28 triangles an instance, no draw call), the
+                        Score field's word under the score and its
+                        sentence. It is heard once, by #3012's game-bus
+                        `delivery-delivered`; #2577's own cue-bus pair was
+                        dropped as a duplicate (owner, 2026-12-09)
     src/game/delivery/steer.ts, src/game/lanes.ts, src/game/steer-port.ts
                         lane steering in a Delivery round (#1820): three
                         lanes, a steady 0.4 s move between them, keys A and

@@ -40,6 +40,12 @@
  *   holds where they crashed. If the offset reaches the bound the stop ends
  *   there and the drawn rider moves with the ride. While down no throw is
  *   taken and no contact counts; a parcel already in the air still lands.
+ *   The stop's seconds are the crash clock's (#3076,
+ *   {@link DeliveryRideStep.clockMs}), the clock the crash is drawn on, not
+ *   a count of steps: the frame after a pause runs every step the pause owed
+ *   (`simulation.ts` §`advanceTo`), and counted in steps those spent the stop
+ *   while the rider was still drawn lying. That burst goes to the offset
+ *   instead, up to the bound, which ends the stop as any other step does.
  * - **The payout** (D-4): after the stop the drawn rider moves faster than the
  *   ride by {@link CRASH_PAYOUT_SHARE} of its speed, never past
  *   `obstacles.ts` §`AVOIDABLE_FASTEST_METRES_PER_SECOND` and never slower
@@ -99,6 +105,14 @@
  * crashes — and {@link DeliveryRide.score} is `obstacles.ts` §`roundScore` of
  * them. The week's score is `round.ts` §`endRound`'s, deliveries only, and a
  * crash never reaches it.
+ *
+ * ## Where a parcel came down, and what it earned (#2577)
+ *
+ * Each step's landings are kept for {@link LANDING_SHOWN_SECONDS} of the throw
+ * clock as {@link DeliveryRide.landed}, each with the points it moved the
+ * score by, so the frame can mark the house hit or the spot missed, the HUD
+ * can say it under the score, and `GameView` can play its sound. A drawing
+ * and a word: nothing the round decides reads them.
  *
  * ## When the round ends
  *
@@ -179,6 +193,7 @@ import {
   levelObstacleMix,
   placeObstacles,
   roundScore,
+  scoreAfter,
   startObstacles,
   stepObstacles,
   type Obstacle,
@@ -213,11 +228,53 @@ import {
   NO_PARCELS,
   stepThrows,
   throwSideFor,
+  type Landing,
   type ThrowSide,
   type ThrowState,
   type ThrowTarget,
   type ThrowWindow,
 } from './throw';
+
+/**
+ * How long a parcel's landing is shown, seconds — #2577: **1.5**. The mark at
+ * the house (or where the parcel came down) and the Score field's word under
+ * the score stand this long after the landing, on the ride's own ticks. This
+ * project's own number, for the owner's approval in #2577's pull request.
+ */
+export const LANDING_SHOWN_SECONDS = 1.5;
+
+/** {@link LANDING_SHOWN_SECONDS} in the game's ticks: **30**. */
+export const LANDING_SHOWN_TICKS = Math.round(LANDING_SHOWN_SECONDS / DELIVERY_TICK_SECONDS);
+
+/**
+ * A parcel that came down, as the rider is shown it — #2577: the owner, on
+ * the tablet, *"I cant tell when I throw a package if it actually gets to the
+ * house. Is there a reward for hitting it."* A hit is a delivery; a miss is a
+ * parcel no house caught; a no-delivery is one a house that must not get a
+ * parcel caught (#2365). Held in memory for {@link LANDING_SHOWN_SECONDS}, for
+ * the drawing, the HUD and the sound, and never stored (DL11).
+ */
+export interface ParcelLanded {
+  readonly kind: 'delivered' | 'missed' | 'no-delivery';
+  /** The throw clock's tick it came down on (`throw.ts` §`ThrowState.tick`). */
+  readonly tick: number;
+  /**
+   * What it did to the round's score, as the score moved: `+1` for a
+   * delivery, the no-delivery's cost (nought with the assist's no fail on, or
+   * with the score already at nought), nought for a miss and for anything
+   * after the round's end.
+   */
+  readonly points: number;
+  /** Where it came down, metres along the route and from the road's centre, and to which side. */
+  readonly along: number;
+  readonly across: number;
+  readonly side: ThrowSide;
+  /**
+   * The house that caught it: its round position for a delivery, its place in
+   * {@link DeliveryRide.noDeliveryTargets} for a no-delivery. Absent for a miss.
+   */
+  readonly house?: number;
+}
 
 /**
  * How long a crash stops the drawn rider, in seconds — ADR 0094 D-3.1: the
@@ -226,8 +283,12 @@ import {
  */
 export const CRASH_STOP_SECONDS = CRASH_SECONDS;
 
-/** The stop in the game's ticks: **36**. */
-const CRASH_STOP_TICKS = Math.round(CRASH_STOP_SECONDS / DELIVERY_TICK_SECONDS);
+/**
+ * What is left of a stop below which it is over, seconds: a stop is spent a
+ * share of a frame at a time, so 1.8 s less 36 ticks of 0.05 s is a rounding
+ * error from nought, not a 37th tick down.
+ */
+const STOP_SPENT_SECONDS = 1e-9;
 
 /**
  * How far the drawn rider may fall behind the ride, metres — ADR 0094 D-2.5's
@@ -273,6 +334,12 @@ export interface DeliveryRide {
   readonly changes: readonly ScoreChange[];
   /** The round's score with every crash in it, never below nought: `roundScore` of {@link changes}. */
   readonly score: number;
+  /**
+   * The parcels that came down in the last {@link LANDING_SHOWN_SECONDS} of
+   * the throw clock, oldest first (#2577): what the frame marks at the house
+   * and the Score field says. A few at most: the throw's cool-down is 0.5 s.
+   */
+  readonly landed: readonly ParcelLanded[];
   /** The assist's wider windows (#1813), for the throw and for the misses. */
   readonly widerWindows: boolean;
   /**
@@ -303,8 +370,19 @@ export interface DeliveryRide {
   readonly crashOffset: number;
   /** {@link crashOffset} one step before the last, which the drawing blends from. */
   readonly crashOffsetBefore: number;
-  /** Steps left of a crash's stop: nought while the rider is up (ADR 0094 D-3). */
-  readonly stopTicks: number;
+  /**
+   * Seconds left of a crash's stop, on the crash's own clock (#3076): nought
+   * while the rider is up (ADR 0094 D-3). Spent by the time the loop ran,
+   * {@link DeliveryRideStep.clockMs}, never by how many steps a frame caught
+   * up on, so a resume burst after a pause while down spends none of it.
+   */
+  readonly stopSeconds: number;
+  /**
+   * The crash clock at the last step that ran, ms ({@link DeliveryRideStep.clockMs}),
+   * which the next step's time is counted from; `undefined` before the first
+   * step, or when the caller hands no clock.
+   */
+  readonly clockMs: number | undefined;
   /** The round's end, once every house is settled or the ride has ended it. */
   readonly outcome: RoundOutcome | undefined;
   /** A built-in level's round (#2362): its end is never kept as the week's (ADR 0065 D-9.3). */
@@ -448,6 +526,7 @@ export function startDeliveryRide(input: DeliveryRideStart): DeliveryRide | unde
     obstacleState: startObstacles(obstacles),
     changes: [],
     score: 0,
+    landed: [],
     widerWindows: assist.widerWindows,
     // #2931: a level's own window; a rider's own route keeps the throw's.
     throwWindow: input.level?.throwWindow ?? DEFAULT_THROW_WINDOW,
@@ -456,7 +535,8 @@ export function startDeliveryRide(input: DeliveryRideStart): DeliveryRide | unde
     rideAlong: input.riderDistance,
     crashOffset: 0,
     crashOffsetBefore: 0,
-    stopTicks: 0,
+    stopSeconds: 0,
+    clockMs: undefined,
     outcome: undefined,
     onLevel: input.level !== undefined,
     noDeliveryTargets: pick.noDelivery,
@@ -495,6 +575,15 @@ export interface DeliveryRideStep {
   readonly speed: number;
   /** A throw the rider asked for since the last step, already resolved to a side. */
   readonly throwTo?: ThrowSide | undefined;
+  /**
+   * #3076: `GameView`'s crash clock after this frame, ms — the frames the loop
+   * ran and nothing else (`GameView.tsx` §`crashClockRef`), the clock the
+   * crash is drawn on. A stop is spent by what it moved since the last step
+   * that ran, shared between this frame's steps. Absent, each step spends
+   * {@link DELIVERY_TICK_SECONDS}, which is the same on every frame but a
+   * catch-up burst.
+   */
+  readonly clockMs?: number | undefined;
 }
 
 /** What one frame's steps did. */
@@ -506,6 +595,8 @@ export interface DeliveryRideStepped {
   readonly thrown: boolean;
   /** Parcels a house that must not get one caught on these steps (#2365); nought once the round is over. */
   readonly noDeliveries: number;
+  /** Every parcel that came down on these steps, in the order it did (#2577), after the round's end too. */
+  readonly landed: readonly ParcelLanded[];
 }
 
 /** Every house whose window has closed behind the rider with no parcel still able to reach it, missed. */
@@ -541,15 +632,32 @@ export function stepDeliveryRide(ride: DeliveryRide, step: DeliveryRideStep): De
   if (!Number.isInteger(ticks) || ticks < 0) {
     throw new RangeError('a Delivery ride step runs a whole number of ticks, 0 or more');
   }
-  if (ticks === 0) return { ride, crashes: 0, thrown: false, noDeliveries: 0 };
+  if (ticks === 0) return { ride, crashes: 0, thrown: false, noDeliveries: 0, landed: [] };
   const scale = ride.widerWindows ? ASSISTED_THROW_SCALE : 1;
   const from = ride.rideAlong;
   // Never backwards: a room's correction does not run on a Delivery ride
   // (DL9), and a distance that went back would sweep no road.
   const to = Math.max(from, step.along);
-  let { round, throws, obstacleState, outcome, steer, crashOffset, crashOffsetBefore, stopTicks } =
-    ride;
+  let {
+    round,
+    throws,
+    obstacleState,
+    outcome,
+    steer,
+    crashOffset,
+    crashOffsetBefore,
+    stopSeconds,
+  } = ride;
+  // #3076: the stop is spent on the crash's clock, so the steps a frame owed
+  // since a pause, all run on the resume frame, spend only that frame's time.
+  const spent =
+    step.clockMs === undefined || ride.clockMs === undefined
+      ? DELIVERY_TICK_SECONDS
+      : Math.max(0, step.clockMs - ride.clockMs) / 1000 / ticks;
   const changes = [...ride.changes];
+  // #2577: the score as it moves change by change, so each landing says what it earned.
+  let score = ride.score;
+  const landedNow: ParcelLanded[] = [];
   let crashes = 0;
   let noDeliveries = 0;
   let thrown = false;
@@ -560,13 +668,15 @@ export function stepDeliveryRide(ride: DeliveryRide, step: DeliveryRideStep): De
     const covered = rideAt - rideBefore;
     rideBefore = rideAt;
     // #3021, ADR 0094: the drawn rider, held while down and paid out after.
-    const down = stopTicks > 0;
+    const down = stopSeconds > 0;
     const paying = !down && crashOffset < 0;
     crashOffsetBefore = crashOffset;
     if (down) {
       // D-3.1, D-3.2: held, until the bound is reached, which ends the stop.
       crashOffset = Math.max(-CRASH_OFFSET_BOUND_METRES, crashOffset - covered);
-      stopTicks = crashOffset <= -CRASH_OFFSET_BOUND_METRES ? 0 : stopTicks - 1;
+      const left = stopSeconds - spent;
+      stopSeconds =
+        crashOffset <= -CRASH_OFFSET_BOUND_METRES || left <= STOP_SPENT_SECONDS ? 0 : left;
     } else if (paying) {
       // D-4.1, D-4.3: faster than the ride by P, never past the fastest avoidable speed.
       const drawnMove = payoutSpeed(covered / DELIVERY_TICK_SECONDS) * DELIVERY_TICK_SECONDS;
@@ -613,21 +723,32 @@ export function stepDeliveryRide(ride: DeliveryRide, step: DeliveryRideStep): De
     // #2362: a parked car hit is drawn as a crash, the rider beside it, never through it.
     steer = clearOfParkedCars(ride.obstacles, obstacleState, { along: at, ...steer }) ?? steer;
     before = at;
-    if (outcome !== undefined) continue;
     for (const landing of thrownNow.landings) {
-      if (landing.kind === 'delivery') changes.push('delivery');
-      // #2365: a parcel at a house that must not get one costs, and never pays.
-      if (landing.kind === 'no-delivery') {
-        noDeliveries += 1;
-        if (ride.noDeliveryCosts) changes.push({ scoreDelta: NO_DELIVERY_SCORE_DELTA });
+      const scoreBefore = score;
+      if (outcome === undefined) {
+        let change: ScoreChange | undefined;
+        if (landing.kind === 'delivery') change = 'delivery';
+        // #2365: a parcel at a house that must not get one costs, and never pays.
+        if (landing.kind === 'no-delivery') {
+          noDeliveries += 1;
+          if (ride.noDeliveryCosts) change = { scoreDelta: NO_DELIVERY_SCORE_DELTA };
+        }
+        if (change !== undefined) {
+          changes.push(change);
+          score = scoreAfter(score, change);
+        }
       }
+      // #2577: every landing is shown, the round over or not; only what it earned is the round's.
+      landedNow.push(landedOf(landing, score - scoreBefore));
     }
+    if (outcome !== undefined) continue;
     // D-3.3: a contact while the rider is down costs nothing. A crash counted
     // starts a stop from the offset as it stands (D-4.4).
     if (!down && obstaclesNow.crashes.length > 0) {
+      for (const crash of obstaclesNow.crashes) score = scoreAfter(score, crash);
       changes.push(...obstaclesNow.crashes);
       crashes += obstaclesNow.crashes.length;
-      stopTicks = CRASH_STOP_TICKS;
+      stopSeconds = CRASH_STOP_SECONDS;
     }
     round = recordMisses(thrownNow.round, throws, ride.throwTargets, at, ride.throwWindow, scale);
     if (roundTally(round).expecting === 0) outcome = endRound(ride.week, round);
@@ -640,18 +761,42 @@ export function stepDeliveryRide(ride: DeliveryRide, step: DeliveryRideStep): De
       obstacleState,
       changes,
       score: roundScore(changes),
+      // #2577: what came down in the last LANDING_SHOWN_TICKS of the throw clock.
+      landed: [...ride.landed, ...landedNow].filter(
+        (landed) => throws.tick - landed.tick < LANDING_SHOWN_TICKS,
+      ),
       steer,
       along: to + crashOffset,
       rideAlong: to,
       crashOffset,
       crashOffsetBefore,
-      stopTicks,
+      stopSeconds,
+      clockMs: step.clockMs,
       outcome,
     },
     crashes,
     thrown,
     noDeliveries,
+    landed: landedNow,
   };
+}
+
+/** A throw's landing as the rider is shown it, with what it earned (#2577). */
+function landedOf(landing: Landing, points: number): ParcelLanded {
+  const at = {
+    tick: landing.tick,
+    along: landing.along,
+    across: landing.across,
+    side: landing.side,
+  };
+  switch (landing.kind) {
+    case 'delivery':
+      return { kind: 'delivered', points, house: landing.position, ...at };
+    case 'no-delivery':
+      return { kind: 'no-delivery', points, house: landing.house, ...at };
+    case 'wasted':
+      return { kind: 'missed', points: 0, ...at };
+  }
 }
 
 /**

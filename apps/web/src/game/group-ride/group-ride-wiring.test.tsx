@@ -56,6 +56,7 @@ import type { GameRenderer, SceneFrame } from '../port';
 import { DEFAULT_LAP_RACE_CHOICE } from '../lap-race/choice';
 import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
+import { DELIVERY_SETUP_TEXT } from '../StageChooser';
 import type { GameSensors } from '../sensors';
 import type { GameSimulation } from '../simulation';
 import { RIDER_DRAFT_STORAGE_KEY } from '../rider-draft-preference';
@@ -1005,6 +1006,14 @@ describe('one mode a ride', () => {
     localStorage.setItem(REALISTIC_WORLD_STORAGE_KEY, 'on');
     globalThis.location.hash = '#/game?play=delivery';
     await open();
+    // #2579: a Delivery course opens Delivery's own page, with no group switch; the
+    // whole setup is a press away, the round still on.
+    expect(groupSwitch()).toBeUndefined();
+    await clickThrough(
+      queryAll<HTMLButtonElement>(root(), 'button').find(
+        (each) => each.textContent === DELIVERY_SETUP_TEXT.allOptions,
+      ),
+    );
     expect(toggle('Ride a Delivery round')?.checked).toBe(true);
     expect(groupSwitch()?.disabled).toBe(false);
     expect(groupSwitch()?.checked).toBe(false);

@@ -247,8 +247,10 @@ import {
   courseLineEvent,
   courseProgressEvent,
 } from './course-laps';
+import { readMusicAndMaster } from './audio-mix';
 import type { CueOutput } from './audio-port';
 import { groupRideLineSound, RideCues } from './audio-cues';
+import { GameEffects } from './game-effects';
 import {
   DEFAULT_CUES,
   readCuePreference,
@@ -263,6 +265,7 @@ import {
   type RidableRoute,
 } from './StageChooser';
 import { sharedCueOutput } from './web-audio';
+import { deliverySounds } from './delivery/delivery-sounds';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
 import {
   describeOpenWorldRefusal,
@@ -325,6 +328,7 @@ import { END_RIDE_TEXT, EndRideQuestion, type EndRideStep } from '../ride/EndRid
 import { readDeliveryProgress } from './delivery/delivery-progress';
 import { countCourses } from './delivery/courses';
 import type { LevelFile } from './delivery/levels/level-file';
+import { chosenSky, type LevelWeatherChoice } from './delivery/levels/level-weather';
 import {
   levelCorridor,
   levelOfRouteId,
@@ -334,6 +338,7 @@ import {
 import { eyeLateralBesideParkedCars } from './delivery/camera-clear';
 import { levelStanding, readLevelProgress } from './delivery/level-progress';
 import { deliveryInView } from './delivery/in-view';
+import { noDeliveryCount } from './delivery/targets';
 import { layNameTags, nameTags } from './name-tags';
 import {
   HUD_PANELS_SELECTOR,
@@ -375,6 +380,7 @@ import {
   askRaceLane,
   countLapRaceDown,
   lapRaceModelNote,
+  lapRaceStandingsNote,
   lapRaceRideFact,
   startedLapRaceRide,
   lapRaceCounting,
@@ -446,6 +452,7 @@ import {
   NO_ROUND_LABEL,
   NOTHING_OWED,
   oweCrash,
+  oweLanded,
   oweObstacleAhead,
   oweNoRound,
   oweSkipHouse,
@@ -815,6 +822,12 @@ export interface GameViewProps {
    * a ride starts and when this unmounts.
    */
   readonly onLevelChosen?: ((chosen: boolean) => void) | undefined;
+  /**
+   * Whether the setup is Delivery's own — #2579: the shell titles the page
+   * as Delivery's while it is. Told `false` when the rider asks for the whole
+   * setup, when a ride starts and when this unmounts.
+   */
+  readonly onDeliverySetup?: ((focused: boolean) => void) | undefined;
   /**
    * The tablet's side-camera pairing — #551. While a phone is paired its state
    * is one line on the HUD, its link going is said through the HUD's one
@@ -1798,6 +1811,13 @@ function GameScreen({
    */
   const [withDelivery, setWithDelivery] = useState(() => played === 'delivery');
   /**
+   * Whether the setup is Delivery's own — #2579: opened from Delivery's
+   * course picker, it shows the course, its round and Ride, and none of the
+   * trainer game's route cards and loadout, until the rider asks for the
+   * whole setup (`StageChooser.tsx` §`DeliverySetup`).
+   */
+  const [deliverySetup, setDeliverySetup] = useState(() => played === 'delivery');
+  /**
    * Each saved route's houses for a round, by route id, once the round is
    * chosen — #2294, `delivery/courses.ts`. In memory only, and one number a
    * route. `courseCountsRef` keeps the counts made by profile, for the next
@@ -2013,6 +2033,8 @@ function GameScreen({
    * one.
    */
   const [position, setPosition] = useState<RidingPosition>(DEFAULT_RIDING_POSITION);
+  /** #2578: the weather a level's round rides in, chosen in the setup; the level's own unless changed. */
+  const [levelWeather, setLevelWeather] = useState<LevelWeatherChoice>('level');
   const [withWind, setWithWind] = useState(false);
   const [windSpeed, setWindSpeed] = useState('');
   const [windFrom, setWindFrom] = useState(String(DEFAULT_WIND_FROM_BEARING));
@@ -2244,9 +2266,10 @@ function GameScreen({
    * race's start, that they are not available (ADR 0071 D-6.3). On the world
    * notice's rule, for STANDING_NOTICE_SECONDS of ride (a held countdown is
    * not ride, so it stands through the countdown and that long after it),
-   * because the standings that carry the same line for the whole race are
-   * drawn on a tablet only (ADR 0051 D-7): at 1024×600, and on every phone,
-   * this is the line's one visible place. `undefined` on every other ride.
+   * because the standings are drawn on a tablet only (ADR 0051 D-7), and
+   * since #2868 they carry only the line that the bots are not available:
+   * that they race is said on the pre-race screen and, during the race,
+   * here. `undefined` on every other ride.
    */
   const [aiBotsNotice, setAiBotsNotice] = useState<
     { readonly text: string; readonly from: number } | undefined
@@ -2540,6 +2563,8 @@ function GameScreen({
    * find the context awake.
    */
   const cuesRef = useRef<RideCues | undefined>(undefined);
+  /** #3012: this ride's game sounds, on the game bus; made only for a ride that runs a round. */
+  const effectsRef = useRef<GameEffects | undefined>(undefined);
   /** What the rider chose for sound, read at the start of each ride. */
   const [sound, setSound] = useState<CuePreference>(DEFAULT_CUES);
   const soundsOut = props.sounds;
@@ -3256,12 +3281,17 @@ function GameScreen({
     // expects to find awake. Read NOW, not at the start of the ride: the
     // workout may have finished meanwhile. @see trainerPortRef
     const cues = cuesRef.current;
-    if (cues !== undefined) {
+    // #3012: the game sounds let go of the audio on the same terms.
+    const effects = effectsRef.current;
+    effectsRef.current = undefined;
+    if (cues !== undefined || effects !== undefined) {
       const live = trainerPortRef.current?.readTrainer();
       if (live?.kind === 'workout' && live.workoutFinished !== true) {
-        cues.end();
+        cues?.end();
+        effects?.end();
       } else {
-        cues.release();
+        cues?.release();
+        effects?.release();
       }
     }
     void lockRef.current.release();
@@ -3545,6 +3575,25 @@ function GameScreen({
       cuesRef.current?.end();
       cuesRef.current = new RideCues(soundsOut ?? sharedCueOutput(), soundChoice);
       cuesRef.current.begin();
+      // #3012: and, in the same press, the game sounds of a ride that asks
+      // for a round: on by default, muted by the ride's *Mute sounds* and the
+      // master (the owner's ruling of 2026-11-29), never by *Menu sounds*.
+      // Whether it asks is decided here, as the round below reads it: a level
+      // always, never a circuit or the open world (#2293), else the switch.
+      const deliveryWanted =
+        onLevel ||
+        (!onCircuit &&
+          !onOpenWorld &&
+          (props.delivery ?? (delivery || gameDeliveryFromHash(globalThis.location.hash))));
+      effectsRef.current?.end();
+      effectsRef.current = deliveryWanted
+        ? new GameEffects(
+            soundsOut ?? sharedCueOutput(),
+            soundChoice,
+            () => readMusicAndMaster(deviceStorage()).masterMuted,
+          )
+        : undefined;
+      effectsRef.current?.begin();
       ghostRiderRef.current = undefined;
       if (captureScene !== undefined) {
         // #3153: a capture races a bundled synthetic best, or nobody — never
@@ -3563,6 +3612,7 @@ function GameScreen({
           // The ride does not start: a rider who chose a race is told why on
           // the picker, rather than being given a ride alone.
           cuesRef.current?.end();
+          effectsRef.current?.end();
           setRiderGhostProblem(RIDER_GHOST_REFUSAL_TEXT[asked.kind]);
           return;
         }
@@ -3621,11 +3671,7 @@ function GameScreen({
       // HERE, before the trainer is asked or a session made, as an ordinary
       // ride rather than a throw from a ride already begun.
       // #2293: never on a built-in circuit, whatever the address says.
-      const deliveryWanted =
-        onLevel ||
-        (!onCircuit &&
-          !onOpenWorld &&
-          (props.delivery ?? (delivery || gameDeliveryFromHash(globalThis.location.hash))));
+      // (`deliveryWanted` is read at the top of the press, for its sounds: #3012.)
       // #784: the room entered on the picker's panel — but only for a ride
       // started from the panel, on the room's own road: a rider in a room who
       // presses *Ride* on one of their own routes rides it alone. Else the
@@ -4165,6 +4211,8 @@ function GameScreen({
                     ? undefined
                     : {
                         ...levelRidden.file.round,
+                        // #2578: in the weather and light the setup chose.
+                        ...chosenSky(levelWeather, levelRidden.file.round),
                         lengthMetres: levelRidden.file.lengthMetres,
                         id: levelRidden.file.id,
                       },
@@ -4304,6 +4352,7 @@ function GameScreen({
       captureSensors,
       inventedSensors,
       level,
+      levelWeather,
       preview,
       rideSky,
     ],
@@ -4406,6 +4455,21 @@ function GameScreen({
       onLevelChosen(false);
     };
   }, [levelPicked, onLevelChosen]);
+  // #2579: Delivery's own setup, where a round is offered on the chosen
+  // course (the realistic world, or a built-in level: DL6, #2362), as the
+  // chooser decides it; and the shell's title follows it.
+  const deliveryFocused =
+    deliverySetup &&
+    phase === 'choosing' &&
+    (levelPicked || readRealisticWorldChoice(deviceStorage()));
+  const onDeliverySetup = props.onDeliverySetup;
+  useEffect(() => {
+    if (onDeliverySetup === undefined) return;
+    onDeliverySetup(deliveryFocused);
+    return () => {
+      onDeliverySetup(false);
+    };
+  }, [deliveryFocused, onDeliverySetup]);
 
   // The loop. Deliberately the only place `requestAnimationFrame` appears.
   useEffect(() => {
@@ -5423,14 +5487,25 @@ function GameScreen({
           along: simulation.state.ride.distance,
           speed: simulation.state.ride.speed,
           throwTo: throwAskedRef.current,
+          // #3076: the stop is spent on the clock the crash is drawn on.
+          clockMs: crashClock,
         });
         throwAskedRef.current = undefined;
         deliveryRef.current = stepped.ride;
+        // #3012: the round's game sounds, each beside what the screen and the
+        // words already say of it. Sound only: nothing here reaches the trainer.
+        for (const name of deliverySounds(delivery, stepped)) effectsRef.current?.play(name);
         if (stepped.ride.score !== delivery.score) {
           captureLogRef.current?.note({ kind: 'score', score: stepped.ride.score });
         }
         let owed = oweRoundChange(deliveryOwedRef.current, delivery.round, stepped.ride.round);
         for (let crash = 0; crash < stepped.crashes; crash += 1) owed = oweCrash(owed);
+        // #2577: each parcel that came down, said with what it earned. It is
+        // heard once, by #3012's `delivery-delivered` or `delivery-missed` on
+        // the game bus above, and by nothing on the cue bus (the owner's ruling
+        // of 2026-12-09). Its sentence is owed on the same step and the Score
+        // field shows it, so the sound is never the only carrier (`audio-cues.ts`).
+        for (const landed of stepped.landed) owed = oweLanded(owed, landed);
         // #2454: and drawn — the rider goes down where they are and gets back
         // up. A drawing only: nothing here is read by the simulation above.
         if (stepped.crashes > 0) {
@@ -5689,6 +5764,9 @@ function GameScreen({
           structureItems: structureItemsRef.current,
           // #1541: the people the rung draws — none but on the realistic top rung.
           people: peopleRef.current,
+          // #2969: and on both verges of a built-in level's round, which maps
+          // no footway and builds no village street.
+          vergeWalkers: deliveryRef.current?.onLevel === true,
           // #2722: other cyclists on the road, on a free ride or a workout
           // only — never in a room, a lap race, a Delivery round, or beside
           // the pacer or a ghost — and, through `people`, only where the rung
@@ -5932,6 +6010,19 @@ function GameScreen({
                   sinceStep: simulation.pendingSecondsAt(at) / SIMULATION_STEP_SECONDS,
                   // A car's indicator is lit steadily, not flashing, under reduced motion.
                   steadyIndicators: reducedMotionRef.current,
+                  // #3077, ADR 0094 D-3.3: while a crash draws the rider down,
+                  // where they lie, for an oncoming rider to steer round them.
+                  held:
+                    crashRef.current === undefined || crashShownRef.current === undefined
+                      ? undefined
+                      : {
+                          along: roundDrawnDistance,
+                          lateral: round.steer.offset,
+                          fallenTo: crashRef.current.side,
+                          seconds: (crashClockRef.current - crashRef.current.atMs) / 1000,
+                        },
+                  // #2577: where each parcel came down lately, a hit or a miss.
+                  landed: round.landed,
                 }),
               };
         // #1902, #1906: a lap race's pick-ups and puddles, on the frame's own corridor.
@@ -6412,6 +6503,12 @@ function GameScreen({
           }
           // #940: the card the rider chose, kept here so it survives a ride.
           picked={picked}
+          // #2579: Delivery's own setup, from its course picker, until the
+          // rider asks for the whole one.
+          focus={deliveryFocused ? 'delivery' : undefined}
+          onAllOptions={() => {
+            setDeliverySetup(false);
+          }}
           onPick={setPicked}
           units={units}
           // ⚠️ Read **here** rather than reusing the ride's captured state: a
@@ -6437,6 +6534,17 @@ function GameScreen({
                   routeId: level.route.id,
                   credit: OSM_ATTRIBUTION,
                   houses: level.file.round.houses,
+                  // #2970: how many of them get no parcel, so the setup says the round the HUD counts.
+                  noDelivery: noDeliveryCount(
+                    level.file.round.houses,
+                    level.file.round.noDeliveryShare,
+                  ),
+                  // #2578: the round's weather, the level's own unless chosen.
+                  weather: {
+                    own: level.file.round,
+                    chosen: levelWeather,
+                    onChoose: setLevelWeather,
+                  },
                 }
           }
           releaseNotice={trainerNow?.releaseFault}
@@ -6594,8 +6702,10 @@ function GameScreen({
           shared by its code. Ridden with no ghost, no pacer and no wind — a
           room rides everybody alike (ADR 0028 D-1, D-7.4) — at the room's
           own riding position.
+          #2579: not on Delivery's own setup, whose round is ridden solo
+          (DL9), unless a room is already entered; the whole setup offers it.
         */}
-        {!offered.instance ? null : (
+        {!offered.instance || (deliveryFocused && entered === undefined) ? null : (
           <RoomPanel
             rooms={props.rooms}
             routes={routes ?? []}
@@ -6967,8 +7077,9 @@ function GameScreen({
             ? undefined
             : {
                 ...lapRaceStandings(riderLapRaceHud(lapRaceRef.current)),
-                // #2710: whether AI bots are racing, or not available (D-6.3).
-                note: lapRaceModelNote(lapRaceRef.current),
+                // #2710, #2868: only that AI bots are not available (D-6.3); that
+                // they race is said before the race and in the notice cell.
+                note: lapRaceStandingsNote(lapRaceRef.current),
               })
         }
         // #1816: the round on the HUD — its houses and its score, crashes in
@@ -6983,8 +7094,12 @@ function GameScreen({
                 score: deliveryRef.current.score,
                 // #2454: "Crashed" on the HUD while a crash is drawn.
                 crashed: crashShownRef.current !== undefined,
+                // #2577: what the latest parcel did, while it is shown.
+                landed: deliveryRef.current.landed.at(-1),
                 // #2453: where the next house is, so the rider knows where to throw.
                 next: nextHouse(deliveryRef.current),
+                // #2970: a level's round is not the week's, so no day under the score.
+                onLevel: deliveryRef.current.onLevel,
               },
               throwing: throwPortRef.current,
               steering: steerPortRef.current,
@@ -7082,7 +7197,12 @@ function GameScreen({
         }
         // #400: the mute and the volume, on the ride's own screen — SC 1.4.2.
         // Only for a rider who turned sounds on: there is nothing to mute
-        // otherwise, and a control that does nothing is noise on a HUD.
+        // otherwise, and a control that does nothing is noise on a HUD. #3012:
+        // its mute and volume are a Delivery round's game sounds' too. Shown
+        // in a round with the ride's sounds off it does not fit the phone
+        // layouts beside the throw control (`ride-delivery.browser.spec.ts`),
+        // so that is left to the owner; the header's *Mute all sound* mutes
+        // the game sounds there.
         sound={
           sound.enabled ? (
             <SoundControls
@@ -7091,10 +7211,13 @@ function GameScreen({
                 setSound(next);
                 writeCuePreference(deviceStorage(), next);
                 cuesRef.current?.set(next);
+                // #3012: Mute sounds and the volume are the game sounds' too.
+                effectsRef.current?.set(next);
                 // Inside the press, so a context the platform suspended is
                 // resumed here — `web-audio.ts` §"What happens when it is
                 // suspended".
                 cuesRef.current?.begin();
+                effectsRef.current?.begin();
               }}
             />
           ) : undefined
