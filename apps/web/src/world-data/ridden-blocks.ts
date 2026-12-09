@@ -41,6 +41,7 @@ import {
   packTileStreets,
   unpackCorridorFeatures,
   unpackTileStreets,
+  type CorridorFeatures,
 } from '../game/world-data/corridor';
 
 /** The store calls the cache makes, every one naming the owner. */
@@ -57,6 +58,17 @@ export interface RiddenBlockCacheOptions {
   /** `readBasemapConfig`'s `archiveUrl`: blocks from another archive are not trusted. */
   readonly archiveUrl: string;
   readonly now: () => Date;
+}
+
+/** `features` with no street's `name` (ADR 0098 D-1.1: the names are kept in `streets`). */
+function withoutStreetNames(features: CorridorFeatures): CorridorFeatures {
+  return {
+    ...features,
+    streets: features.streets.map((street) => {
+      const { name, ...unnamed } = street;
+      return name === undefined ? street : unnamed;
+    }),
+  };
 }
 
 export function riddenBlockCache(options: RiddenBlockCacheOptions): AreaCache {
@@ -89,7 +101,10 @@ export function riddenBlockCache(options: RiddenBlockCacheOptions): AreaCache {
         readAt: at,
         riddenAt: at,
         tiles: kept.tiles,
-        features: await packCorridorFeatures(kept.features),
+        // ADR 0098 D-1.1: a kept name is in `streets` alone. Since ADR 0100
+        // the corridor packer keeps a street's `name` too, so it is dropped
+        // here: the street graph, which paints the names, reads `streets`.
+        features: await packCorridorFeatures(withoutStreetNames(kept.features)),
         streets: await packTileStreets(kept.streets),
         licence: 'ODbL-1.0',
       });
