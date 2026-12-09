@@ -756,5 +756,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      The name is entered there when those pages go live, and a line that still reads *"the
      provider is not chosen yet (ADR 0105 Q1)"* is out of date from today and is corrected by that
      work.
-  - **Still open**: Q1's open-weight model (to be picked after #3516) and its EU routing, Q3,
-    Q4(b), the rest of Q5, Q8 and Q9.
+  - **Still open**: Q1's open-weight model (to be picked after #3516) and its EU routing, Q4(b),
+    and the rest of Q5. Q3, Q8 and Q9 were answered earlier the same day, in the owner's comment
+    on #3504, and are recorded with #3510's work.
