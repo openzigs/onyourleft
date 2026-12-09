@@ -7155,8 +7155,11 @@ ${waterSlopeGlsl()}
  * `world.ts`'s one sun.
  *
  * - **The environment, not a second sky.** The same PMREM map the realistic
- *   world's materials are lit by (ADR 0026 D-9), through three's own
- *   `textureCubeUV` at roughness 0 and three's own rotation of it, so a cloud
+ *   world's materials are lit by (ADR 0026 D-9), read at its sharpest level
+ *   (`textureLod` at 0) with three's own rotation of it. Since three 0.187
+ *   (#3559) a PMREM is a cube render target with its prefiltered levels as
+ *   mipmaps, so it is a `samplerCube` and the water needs no defines; 0.185's
+ *   was a cube-UV atlas read through a chunk 0.187 removed. So a cloud
  *   in the sky is the cloud in the lake. It is scaled by `environmentScale`,
  *   which brings the zenith band down to the brightness #459's water was tuned
  *   against (`realistic-light.ts` §`reflectedSkyColour`'s own target): this
@@ -7178,13 +7181,12 @@ function reflectingWaterFragment(): string {
     [
       'uniform vec3 skyColour;',
       `uniform vec3 skyColour;
-uniform sampler2D envMap;
+uniform samplerCube envMap;
 uniform mat3 envMapRotation;
 uniform float environmentScale;
 uniform vec3 sunDirection;
 uniform vec3 sunGlint;
-uniform float fresnelHeld;
-#include <cube_uv_reflection_fragment>`,
+uniform float fresnelHeld;`,
     ],
     [
       'float fresnel = 0.02 + 0.98 * pow(1.0 - facing, 5.0);',
@@ -7192,7 +7194,7 @@ uniform float fresnelHeld;
     ],
     [
       'vec3 sky = mix(horizonColour, skyColour, smoothstep(0.0, 0.4, r.y));',
-      `vec3 sky = textureCubeUV(envMap, envMapRotation * normalize(vec3(r.x, max(r.y, 0.0), r.z)), 0.0).rgb * environmentScale;
+      `vec3 sky = textureLod(envMap, envMapRotation * normalize(vec3(r.x, max(r.y, 0.0), r.z)), 0.0).rgb * environmentScale;
   float glint = pow(max(dot(r, sunDirection), 0.0), ${glslFloat(WATER_GLINT_EXPONENT)});`,
     ],
     [
@@ -7229,25 +7231,6 @@ const WATER_GLINT_PEAK = 0.6;
 
 /** The glint's colour at its peak: a warm white, times {@link WATER_GLINT_PEAK}. */
 const WATER_GLINT_COLOUR = new Color(1, 0.96, 0.88).multiplyScalar(WATER_GLINT_PEAK);
-
-/**
- * `defines` three writes for a material whose environment is a PMREM cube UV
- * map of this height — #629. The water is a `ShaderMaterial`, which three
- * does not give an environment, so they are written here from three's own
- * arithmetic (`WebGLProgram.js` §`generateCubeUVSize`, 0.185.1), and a test
- * holds this to it.
- */
-export function cubeUvDefines(imageHeight: number): Record<string, string> {
-  const maxMip = Math.log2(imageHeight) - 2;
-  const texelHeight = 1 / imageHeight;
-  const texelWidth = 1 / (3 * Math.max(2 ** maxMip, 7 * 16));
-  return {
-    ENVMAP_TYPE_CUBE_UV: '',
-    CUBEUV_TEXEL_WIDTH: String(texelWidth),
-    CUBEUV_TEXEL_HEIGHT: String(texelHeight),
-    CUBEUV_MAX_MIP: `${String(maxMip)}.0`,
-  };
-}
 
 /** Relative luminance of a colour in the linear working space, Rec. 709. */
 function linearLuminance(colour: Color): number {
@@ -7504,14 +7487,12 @@ export class WaterBelt {
  * @see reflectingWaterFragment
  */
 function reflectingWaterMaterial(environment: Texture): ShaderMaterial {
-  const height = (environment.image as { height?: number } | null)?.height ?? 256;
   const material = constructed(
     new ShaderMaterial({
       vertexShader: WATER_VERTEX,
       fragmentShader: reflectingWaterFragment(),
       fog: true,
       side: DoubleSide,
-      defines: cubeUvDefines(height),
       uniforms: UniformsUtils.merge([
         UniformsLib.fog,
         {

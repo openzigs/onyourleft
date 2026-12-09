@@ -618,8 +618,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   move owed, taken from the installed tree on 2026-12-09: `PMREMGenerator`, `HDRLoader.js`,
   `GLTFLoader.js` and `KTX2Loader.js` still resolve where they did, and
   `examples/jsm/libs/basis/` is byte-identical to 0.185.1's, so D-8's 527 333-byte
-  `basis_transcoder.wasm` is unchanged. One change reaches this ADR's world: 0.187's `GLTFLoader`
+  `basis_transcoder.wasm` is unchanged. Two changes reach this ADR's world. 0.187's `GLTFLoader`
   hands an embedded KTX2 image to `KTX2Loader` as bytes instead of fetching it back through a
   `blob:` URL (mrdoob/three.js#35193), so the demo page's `connect-src` no longer allows `blob:`.
+  And a `PMREMGenerator` map is now a cube render target with its prefiltered levels as mipmaps,
+  not a cube-UV atlas, and the `cube_uv_reflection_fragment` chunk is gone: the realistic water
+  samples it as a `samplerCube`, and a 2K sky's environment map is estimated at 16 776 192 bytes
+  rather than 25 165 824 (`realistic-budget.ts` §`environmentMapBytes`).
   The generated trees stay recorded as made on three 0.185.1; their digests are unchanged under
   0.187.0, and `generated-trees.test.ts` holds that.

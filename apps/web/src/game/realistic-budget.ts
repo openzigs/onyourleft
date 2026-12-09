@@ -2255,23 +2255,24 @@ export function estimatedTextureBytes(shape: TextureShape): number {
 /**
  * What prefiltering an equirectangular sky into an environment map costs.
  *
- * three's `PMREMGenerator` renders it into one atlas whose cube face is the
- * largest power of two not over a quarter of the image's width, three faces
- * wide and four high — `_setSize` and `_allocateTargets` in
- * `PMREMGenerator.js`, three 0.185.1, read rather than guessed — at half-float
- * RGBA with no mipmaps. The generator's own ping-pong target, the same size, is
- * released when the generator is disposed, which `three-renderer.ts` does as
- * soon as the map is made.
+ * three's `PMREMGenerator` renders it into a cube render target whose face is
+ * the largest power of two not over a quarter of the image's width, and never
+ * under 256 — six faces at half-float RGBA, each with the prefiltered mip
+ * levels down to an 8-texel face — `_setSize` and `_allocateTarget` in
+ * `PMREMGenerator.js`, three 0.187.0, read rather than guessed (#3559: 0.185's
+ * was one cube-UV atlas, three faces wide and four high, with no mipmaps). The
+ * generator's own source cube is released when the generator is disposed,
+ * which `three-renderer.ts` does as soon as the map is made.
  *
  * @test-facing held by `realistic-budget.test.ts`, which reads every committed
  * realistic file back off disk against it; the renderer spends it only on the
  * realistic path, which a ride takes only for a rider who chose it (#475)
  */
 export function environmentMapBytes(skyWidth: number): number {
-  const cube = 2 ** Math.floor(Math.log2(skyWidth / 4));
-  const width = 3 * Math.max(cube, 16 * 7);
-  const height = 4 * cube;
-  return width * height * 8;
+  const face = Math.max(256, 2 ** Math.floor(Math.log2(skyWidth / 4)));
+  let texels = 0;
+  for (let size = face; size >= 8; size /= 2) texels += size * size;
+  return 6 * texels * 8;
 }
 
 /**
