@@ -209,6 +209,8 @@ const steerOutputs = vi.hoisted((): (number | undefined)[] => []);
  * to the odometer), so it is read back off the input the frame was made from.
  */
 const drawnAlongInputs = vi.hoisted((): (number | undefined)[] => []);
+/** #2969: whether each frame asked for people on the verges, which only a level's round does. */
+const vergeInputs = vi.hoisted((): (boolean | undefined)[] => []);
 /**
  * #3278: the `parkedCars` of every input `GameView` built a frame from, in
  * order. `scene.ts` §`SceneInput.parkedCars` says whether a ride may stand
@@ -226,6 +228,7 @@ vi.mock('./scene', async (importOriginal) => {
       cameraInputs.push(args[0].cameraLateral);
       swayInputs.push(args[0].steeredSway);
       drawnAlongInputs.push(args[0].riderDistance);
+      vergeInputs.push(args[0].vergeWalkers);
       parkedInputs.push(args[0].parkedCars);
       movingInputs.push(args[0].movingCars);
       const frame = actual.sceneFrame(...args);
@@ -804,6 +807,9 @@ describe('a Delivery round inside a game ride — #1816', () => {
     expect(ride.drawn.at(-1)?.delivery?.markers).toEqual([]);
     expect(ride.drawn.some((frame) => (frame.delivery?.parcels.length ?? 0) > 0)).toBe(true);
     expect(ride.drawn.some((frame) => (frame.delivery?.obstacles.length ?? 0) > 0)).toBe(true);
+    // #2969: a rider's own route walks its streets and footways only, never the verges.
+    expect(vergeInputs.length).toBeGreaterThan(100);
+    expect(vergeInputs.filter((asked) => asked !== false)).toEqual([]);
   });
 
   it('shows each parcel’s landing under the score with its point, says it, and plays a hit’s sound for it — #2577', async () => {
