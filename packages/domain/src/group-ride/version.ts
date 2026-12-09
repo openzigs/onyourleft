@@ -112,5 +112,11 @@
  *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
  *   on. Nothing a bot rides is changed: the line decides what it decided
  *   under 14.
+ * - **18** (#3543): a rider is measured from the line's tail, and a bot that
+ *   is last ahead of them in the order but up the road of the bot ahead of
+ *   it (a sweep let go, riding back to its seat) is not that tail. Until now
+ *   such a bot was the tail the window after its release, so a rider on the
+ *   line's last wheel was off the back, the sweep was sent again, and the two
+ *   flipped every window until it was back.
  */
-export const GROUP_RIDE_CODE_VERSION = 17;
+export const GROUP_RIDE_CODE_VERSION = 18;

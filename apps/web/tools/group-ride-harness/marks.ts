@@ -140,6 +140,13 @@ export const UNPASSED_SEATED_LAST_ISSUE = 3629;
  */
 export const RULES_LINE_LENGTH_ISSUE = 3633;
 
+/**
+ * The issue for a rider whose lift to close a gap behind the line, carrying
+ * them through it at the foot of a climb, is read as a break (#4048, found by
+ * #3543).
+ */
+export const CHASE_READ_AS_BREAK_ISSUE = 4048;
+
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
   Partial<Record<ScriptedRider, Readonly<Partial<Record<CourseName, number>>>>>
@@ -171,8 +178,11 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // 2026-12-01): the line now carries its speed into a climb, so this rider loses the wheel at
   // its foot and not half way up, and is once gapped, off the back and gapped again there.
   // And the screen rider's hilly ride came off with it: no flip, so it is a gate from here.
+  // Their rolling ride came off with #3543: on the front they ride the speed the line is asked
+  // and no longer flip. That held their hilly ride with the line over the climb, where a sweep
+  // let go 60 m up the road of the line was measured as its tail and the rider flipped between
+  // its last wheel and off the back every window; `no-drop.ts` §`sweepReturning` ends that.
   'no-flicker': {
-    screen: on(BEHIND_FLICKER_ISSUE, 'rolling'),
     'effort-150': on(BEHIND_FLICKER_ISSUE, 'rolling'),
   },
   // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
@@ -186,7 +196,10 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // The ride on `main` (e047ca1c3) held this mark and was no ride with the group: cohesion
   // 0.066, 3 952 s beyond the reach, 644 m behind after a rejoin, one pull. On #3622's head:
   // cohesion 0.601 and five pulls, and 149 s off the front of it.
-  'never-ahead': { screen: on(3543, 'hilly', 'rolling') },
+  // #3543 held the hilly ride: 0. On the rolling course the rider is counted off the front for
+  // another reason (#4048): the lift that chased them back onto the line at a climb's foot,
+  // which carried them through it, is read as a break. 244 s.
+  'never-ahead': { screen: on(CHASE_READ_AS_BREAK_ISSUE, 'rolling') },
   // #3622's own mark, red on one ride: rolling through the line down a descent, the 150 W rider
   // has the front by the rules a second before the last of the line is drawn behind them, 4 s
   // against the 3 s grace. The rules' line is a wheel gap a rider and the drawn one a bicycle
@@ -202,8 +215,9 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // speed aside is not passed and is seated last 15 s into the change
   // (`ROTATION_RIDER_UNPASSED_MS`), up the road of the bots the rules then have ahead of them.
   // On the flat course it holds: 0.
+  // The screen rider's hilly ride came off with #3543: with the line over the climb, 0.
   'no-pass-through': {
-    screen: on(BEHIND_FLICKER_ISSUE, 'hilly', 'rolling'),
+    screen: on(BEHIND_FLICKER_ISSUE, 'rolling'),
     'presses-holds': on(UNPASSED_SEATED_LAST_ISSUE, 'hilly', 'rolling'),
   },
   // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the

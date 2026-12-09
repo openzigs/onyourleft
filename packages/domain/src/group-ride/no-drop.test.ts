@@ -264,6 +264,25 @@ describe('the sweep', () => {
       sweep: null,
     });
   });
+
+  it('let go while still up the road of the bot ahead of it, is not the tail: no flip back to off the back (#3543)', () => {
+    // The screen rider's hilly ride: b3, the sweep, left 60 m up the road of
+    // the line, which the rider has caught; they are on b2's wheel.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 560, you: 498.7 });
+    const sweeping: NoDropState = { ...START, standing: 'gapped', sweep: 'b3' };
+    const released = stepNoDrop(sweeping, viewOf(members)).state;
+    expect(released).toMatchObject({ standing: 'with', sweep: null });
+    // The window after the release, with nobody sweeping, they are still with it.
+    const after = stepNoDrop(released, viewOf(members, { atMs: released.nextWindowAtMs })).state;
+    expect(after).toMatchObject({ standing: 'with', sweep: null });
+    expect(after.behindM).toBeCloseTo(0.65, 6);
+    // A bot in its seat behind the one ahead of it is still the tail: 12 m back from b3 is gapped.
+    const gapped = membersAt({ b1: 500, b2: 499.35, b3: 498.7, you: 486.7 });
+    expect(stepNoDrop(START, viewOf(gapped)).state).toMatchObject({
+      standing: 'gapped',
+      sweep: 'b3',
+    });
+  });
 });
 
 describe('the seat follows the road (#3498, the owner’s ruling of 2026-11-29)', () => {
