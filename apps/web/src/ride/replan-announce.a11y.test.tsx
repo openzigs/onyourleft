@@ -36,6 +36,7 @@ import {
   replanDisclosureSentences,
 } from '../workout/replan-disclosure';
 import {
+  REPLAN_ACCOUNT_UNCONFIRMED,
   REPLAN_DISCARDED,
   REPLAN_OFF_BUTTON,
   REPLANS_OFF,
@@ -334,6 +335,35 @@ describe('a waiting move a pause or a lost trainer discarded, on the Ride screen
   it('audits clean', async () => {
     await ride([[100, undefined, 1]], storageWith(true));
     expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+});
+
+describe('the hosted hold’s line, on the Ride screen — #4019', () => {
+  it('audits clean, shows the line once, and says nothing of it', async () => {
+    mounted = await mount(
+      onTheRideScreen(
+        <WorkoutPanel
+          trainer={trainer}
+          workout={{
+            ...riding(400, undefined),
+            replan: { waiting: undefined, kept: false, notice: REPLAN_ACCOUNT_UNCONFIRMED },
+          }}
+          port={workoutStub(ATHLETE, [record])}
+          thresholdPower={watts(250)}
+          onStart={() => undefined}
+          onEnd={() => undefined}
+          onKeepPlan={() => undefined}
+          announcements={storageWith(true)}
+        />,
+      ),
+    );
+    await settle();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    expect(document.body.textContent?.split(REPLAN_ACCOUNT_UNCONFIRMED)).toHaveLength(2);
+    // One short line, never spoken (D-9): in no live region, and not the announcer's.
+    expect(region()).toBe('');
+    const live = [...document.querySelectorAll('[aria-live], [role="status"], [role="alert"]')];
+    expect(live.some((each) => each.textContent?.includes(REPLAN_ACCOUNT_UNCONFIRMED))).toBe(false);
   });
 });
 

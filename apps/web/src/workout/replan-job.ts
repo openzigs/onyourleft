@@ -254,8 +254,12 @@ const CODE = /^[a-z][a-z0-9_-]{0,63}$/;
 /** How a start went. */
 export type StartedReplan =
   | { readonly kind: 'started'; readonly jobId: string }
-  /** The instance refused; `code` is its error code, when it named one. */
-  | { readonly kind: 'refused'; readonly code?: string }
+  /**
+   * The instance refused: `status` is the answer's HTTP status, and `code`
+   * its error code, when it named one. Both are read because a code means
+   * what it says only under its status (`instance/account-unconfirmed.ts`).
+   */
+  | { readonly kind: 'refused'; readonly status: number; readonly code?: string }
   /** No answer: nothing is known to have been queued. */
   | { readonly kind: 'unreachable' };
 
@@ -280,6 +284,7 @@ export async function startReplan(
   const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
   return {
     kind: 'refused',
+    status: answer.status,
     ...(typeof code === 'string' && CODE.test(code) ? { code } : {}),
   };
 }
