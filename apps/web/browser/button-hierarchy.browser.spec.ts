@@ -653,14 +653,42 @@ for (const theme of THEMES) {
         expect(checked.shadow).toMatch(/inset/);
         expect(checked.shadow).toContain(rgbOf('accentText'));
         expect(declared('accentText', 'selected', 3)).toBe(true);
-        // #2118: the radio is a FILL (`accent-color`) on the segment's fill.
-        expect(declared('accent', 'selected', 3)).toBe(true);
-        // The radio itself: checked, drawn in the accent, on the segment's fill.
+        // #4007: ONE style — the segment is drawn and its radio is not, so no
+        // radio dot sits inside the filled segment. The radio is still the
+        // control: checked, and laid over the whole segment, so a press on any
+        // part of the segment lands on it.
         const radio = segment(page, 'Miles').locator('input');
         expect(await radio.isChecked()).toBe(true);
-        expect(await radio.evaluate((input) => getComputedStyle(input).accentColor)).toBe(
-          rgbOf('accent'),
-        );
+        const laid = await segment(page, 'Miles').evaluate((label) => {
+          const input = label.querySelector('input');
+          if (input === null) throw new Error('no radio in the segment');
+          const outer = label.getBoundingClientRect();
+          const inner = input.getBoundingClientRect();
+          const border = Number.parseFloat(getComputedStyle(label).borderTopWidth);
+          return {
+            opacity: getComputedStyle(input).opacity,
+            width: inner.width - (outer.width - 2 * border),
+            height: inner.height - (outer.height - 2 * border),
+          };
+        });
+        expect(laid.opacity, 'the radio dot is drawn inside the segment').toBe('0');
+        expect(Math.abs(laid.width), 'the radio covers the segment across').toBeLessThan(0.5);
+        expect(Math.abs(laid.height), 'the radio covers the segment down').toBeLessThan(0.5);
+      });
+
+      test('a press anywhere on a segment chooses it — the radio under the pointer', async ({
+        page,
+      }) => {
+        await open(page);
+        const kilometres = segment(page, 'Kilometres');
+        await kilometres.scrollIntoViewIfNeeded();
+        const box = await kilometres.boundingBox();
+        if (box === null) throw new Error('no box for Kilometres');
+        // A real pointer at the segment's far corner, away from where a dot
+        // would have been.
+        await page.mouse.click(box.x + box.width - 6, box.y + box.height - 6);
+        expect(await kilometres.locator('input').isChecked()).toBe(true);
+        expect(await segment(page, 'Miles').locator('input').isChecked()).toBe(false);
       });
 
       test('an unchecked segment under a pointer is a declared pair', async ({ page }) => {
@@ -679,14 +707,21 @@ for (const theme of THEMES) {
       }) => {
         await open(page);
         const miles = segment(page, 'Miles').locator('input');
+        const ringOf = (label: string) =>
+          segment(page, label).evaluate((element) => {
+            const style = getComputedStyle(element);
+            return { style: style.outlineStyle, colour: style.outlineColor };
+          });
+        // #4007: the radio is undrawn, so the ring is drawn on its SEGMENT —
+        // and only while the radio has the keyboard's focus.
+        expect((await ringOf('Miles')).style).toBe('none');
+        await page.keyboard.press('Tab');
         await miles.focus();
-        const ring = await miles.evaluate((input) => {
-          const style = getComputedStyle(input);
-          return { style: style.outlineStyle, colour: style.outlineColor };
-        });
+        const ring = await ringOf('Miles');
         expect(ring.style).toBe('solid');
-        expectToken(ring.colour, 'focus', 'the focused radio, its ring');
+        expectToken(ring.colour, 'focus', 'the focused segment, its ring');
         expect(declared('focus', 'selected', 3)).toBe(true);
+        expect(declared('focus', 'canvas', 3)).toBe(true);
         await page.keyboard.press('ArrowRight');
         expect(await segment(page, 'Nautical miles').locator('input').isChecked()).toBe(true);
         expect(await miles.isChecked()).toBe(false);
@@ -758,10 +793,12 @@ for (const viewport of SEGMENT_VIEWPORTS) {
       await open(page);
       const segments = await segmentBoxes(page, false);
       expect(segments.map((segment) => segment.label)).toEqual(SEGMENTS);
-      // The three-option specimen wraps on a phone and not on a tablet, so the
-      // row-start check below is measured on a wrapped row, not passed over one.
+      // The three-option specimen wraps on the narrowest phone and not from
+      // 390 px (it wrapped there too until #4007 took the radio's dot and its
+      // gap out of each segment), so the row-start check below is measured on
+      // a wrapped row, not passed over one.
       const rows = new Set(segments.map((segment) => segment.top)).size;
-      expect(rows > 1, `${String(rows)} rows at ${viewport.name}`).toBe(viewport.width < 400);
+      expect(rows > 1, `${String(rows)} rows at ${viewport.name}`).toBe(viewport.width < 390);
       for (const segment of segments) {
         expect(segment.height, `${segment.label}'s height`).toBeGreaterThanOrEqual(
           TOUCH_TARGET_PIXELS,
@@ -962,3 +999,155 @@ test.describe('#668 — an on toggle under forced colours', () => {
     expect(on.width).toBe(off.width);
   });
 });
+
+/**
+ * A chosen SEGMENT under a forced palette — #4007. Until then its radio's dot,
+ * which the platform draws in system colours, was what told it there; the dot
+ * is undrawn since, so the chosen segment is given the on toggle's double
+ * border. The control deletes that one rule and finds the chosen segment drawn
+ * as the others are.
+ */
+test.describe('#4007 — a chosen segment under forced colours', () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  const RULE = '.oyl-segmented__options > label:has(> input:checked)';
+
+  async function edges(page: Page) {
+    const read = (label: string) =>
+      page.locator(`[data-oyl-segment="${label}"]`).evaluate((element) => {
+        const style = getComputedStyle(element);
+        return {
+          style: style.borderTopStyle,
+          width: Number.parseFloat(style.borderTopWidth),
+          height: element.getBoundingClientRect().height,
+        };
+      });
+    return { chosen: await read('Miles'), other: await read('Kilometres') };
+  }
+
+  test('is told by a double border, and the box does not move', async ({ page }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await open(page);
+    expect(await page.evaluate(() => matchMedia('(forced-colors: active)').matches)).toBe(true);
+    const { chosen, other } = await edges(page);
+    expect(chosen.style).toBe('double');
+    expect(chosen.width).toBe(4);
+    expect(other.style).toBe('solid');
+    expect(other.width).toBe(2);
+    expect(chosen.height).toBe(other.height);
+  });
+
+  test('the control — without the rule, the chosen segment is drawn as the others', async ({
+    page,
+  }) => {
+    await page.emulateMedia({ forcedColors: 'active' });
+    await open(page);
+    const removed = await page.evaluate((selector) => {
+      let count = 0;
+      for (const sheet of document.styleSheets) {
+        for (const rule of [...sheet.cssRules]) {
+          if (!(rule instanceof CSSMediaRule) || !rule.conditionText.includes('forced-colors')) {
+            continue;
+          }
+          for (let index = rule.cssRules.length - 1; index >= 0; index -= 1) {
+            const inner = rule.cssRules[index];
+            if (inner instanceof CSSStyleRule && inner.selectorText === selector) {
+              rule.deleteRule(index);
+              count += 1;
+            }
+          }
+        }
+      }
+      return count;
+    }, RULE);
+    expect(removed, 'the forced-colours segment rule was not found to remove').toBe(1);
+    const { chosen, other } = await edges(page);
+    expect(chosen.style).toBe(other.style);
+    expect(chosen.width).toBe(other.width);
+  });
+});
+
+/**
+ * #4007 — *How you are riding*, the stage chooser's riding position, as the
+ * game's own harness lays it out (`ride.html?picker=chooser`, the real chooser
+ * before a ride). Its three labels are sentences, and in a row they fell
+ * one-then-two on a 390 px phone, of different widths, the second row's
+ * borders over the first's. It is a STACK since (`theme.css`
+ * §`.oyl-segmented--stacked`): one option to a row, each the group's full
+ * width, joined by one shared border, at every width from 320 px up.
+ */
+const POSITION_VIEWPORTS = [
+  { name: '320×640', width: 320, height: 640 },
+  { name: '390×844', width: 390, height: 844 },
+  { name: '844×390', width: 844, height: 390 },
+  { name: '800×1280', width: 800, height: 1280 },
+  { name: '1280×800', width: 1280, height: 800 },
+] as const;
+
+for (const viewport of POSITION_VIEWPORTS) {
+  test.describe(`#4007 — How you are riding at ${viewport.name}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    test('one full-width option to a row, joined by one border, none overlapping', async ({
+      page,
+    }) => {
+      const response = await page.goto('/ride.html?picker=chooser');
+      expect(response?.status()).toBe(200);
+      await page.waitForFunction(
+        () => (window as unknown as { __oylRide?: { ready: boolean } }).__oylRide?.ready === true,
+      );
+      const advanced = page.locator('details[data-oyl-advanced="pre-ride"]');
+      if ((await advanced.getAttribute('open')) === null) {
+        await advanced.locator('> summary').click();
+      }
+      await expect(advanced).toHaveAttribute('open', '');
+      const seen = await page.evaluate(() => {
+        const fieldset = document.querySelector(
+          'fieldset.oyl-segmented:has(input[name="oyl-riding-position"])',
+        );
+        if (fieldset === null) throw new Error('no riding position choice');
+        const row = fieldset.getBoundingClientRect();
+        return {
+          row: { left: row.left, right: row.right },
+          options: [...fieldset.querySelectorAll('.oyl-segmented__options > label')].map(
+            (label) => {
+              const box = label.getBoundingClientRect();
+              return {
+                label: (label.textContent ?? '').trim(),
+                top: box.top,
+                bottom: box.bottom,
+                left: box.left,
+                right: box.right,
+                height: box.height,
+                border: Number.parseFloat(getComputedStyle(label).borderTopWidth),
+              };
+            },
+          ),
+        };
+      });
+      expect(seen.options.map((option) => option.label)).toEqual([
+        'Sitting up, hands on the tops',
+        'On the hoods',
+        'In the drops',
+      ]);
+      for (const option of seen.options) {
+        expect(option.height, `${option.label}'s height`).toBeGreaterThanOrEqual(
+          TOUCH_TARGET_PIXELS,
+        );
+        // The group's full width, and inside the viewport.
+        expect(Math.abs(option.left - seen.row.left), `${option.label}'s start`).toBeLessThan(1);
+        expect(Math.abs(option.right - seen.row.right), `${option.label}'s end`).toBeLessThan(1);
+        expect(option.left).toBeGreaterThanOrEqual(0);
+        expect(option.right).toBeLessThanOrEqual(viewport.width);
+      }
+      // One to a row, each below the last by exactly the border they share:
+      // never side by side, never one laid over the next.
+      for (let index = 1; index < seen.options.length; index += 1) {
+        const above = seen.options[index - 1];
+        const below = seen.options[index];
+        if (above === undefined || below === undefined) throw new Error('an option went missing');
+        expect(Math.abs(below.top - (above.bottom - above.border)), below.label).toBeLessThan(0.5);
+      }
+    });
+  });
+}

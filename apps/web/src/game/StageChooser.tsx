@@ -2868,7 +2868,9 @@ function PositionControl(props: {
 }): JSX.Element {
   return (
     <div className="oyl-game__position tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
-      <fieldset className="oyl-segmented tw:mb-0">
+      {/* #4007: a stack, one full-width option to a row — the labels are
+          sentences, and three of them in a row fell one-then-two on a phone. */}
+      <fieldset className="oyl-segmented oyl-segmented--stacked tw:mb-0 tw:self-stretch">
         <legend>How you are riding</legend>
         <div className="oyl-segmented__options">
           {RIDING_POSITION_ORDER.map((id) => (
