@@ -55,12 +55,12 @@ Part 1 — in the app (80 packages)
   @radix-ui/react-use-effect-event 0.0.5 — MIT
   @radix-ui/react-use-layout-effect 1.1.4 — MIT
   @types/geojson 7946.0.16 — MIT
-  @types/react 19.3.0 — MIT
+  @types/react 19.3.3 — MIT
   @types/react-dom 19.3.0 — MIT
   @types/web-bluetooth 0.0.20 — MIT
   aria-hidden 1.2.6 — MIT
   bidi-js 1.1.0 — MIT
-  csstype 3.2.3 — MIT
+  csstype 3.2.4 — MIT
   detect-node-es 1.1.0 — MIT
   dexie 4.4.6 — Apache-2.0
   earcut 3.2.4 — ISC
@@ -1645,7 +1645,7 @@ Part: app
 
 ========================================================================
 Name: @types/react
-Version: 19.3.0
+Version: 19.3.3
 Licence: MIT
 Part: app
 
@@ -1796,7 +1796,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ========================================================================
 Name: csstype
-Version: 3.2.3
+Version: 3.2.4
 Licence: MIT
 Part: app
 

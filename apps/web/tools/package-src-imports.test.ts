@@ -55,7 +55,11 @@ const syntaxRuleFor = new Map<FileKind, Linter.RuleEntry | undefined>();
 beforeAll(async () => {
   const eslint = new ESLint({ cwd: ROOT });
   for (const [kind, file] of Object.entries(FILES) as [FileKind, string][]) {
-    const config = (await eslint.calculateConfigForFile(join(ROOT, file))) as Linter.Config;
+    // ESLint 10.16 types this `CalculatedConfig | undefined`: undefined is a
+    // file the configuration ignores, which would read as "no rule" and let a
+    // refusal expected here pass vacuously, so it fails instead.
+    const config = await eslint.calculateConfigForFile(join(ROOT, file));
+    if (config === undefined) throw new Error(`${file} is ignored by eslint.config.js`);
     ruleFor.set(kind, config.rules?.['no-restricted-imports']);
     syntaxRuleFor.set(kind, config.rules?.['no-restricted-syntax']);
   }
