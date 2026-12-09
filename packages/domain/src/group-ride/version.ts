@@ -139,5 +139,13 @@
  *   such a bot was the tail the window after its release, so a rider on the
  *   line's last wheel was off the back, the sweep was sent again, and the two
  *   flipped every window until it was back.
+ * - **21** (#3442, the owner's ruling of 2026-12-09): the cue selector's
+ *   `past-front` correction is also said to a rider aside after a pull who
+ *   is more than the wheel band up the road of every bot of the line, the
+ *   change's 10 s grace past. Their standing stays `with` and their role
+ *   `drifting-back`: off the front is a real break (ADR 0101, 2026-12-01).
+ *   Raised as 14 and 17 were, so a replay says the cues it was ridden with.
+ *   Nothing a bot rides is changed: the line decides what it decided under
+ *   17.
  */
-export const GROUP_RIDE_CODE_VERSION = 20;
+export const GROUP_RIDE_CODE_VERSION = 21;

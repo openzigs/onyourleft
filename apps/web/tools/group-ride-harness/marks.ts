@@ -36,6 +36,8 @@
  * | `pulls-from-the-front` | the four efforts, `steady`, `never-presses`, `screen`, `presses-holds` | all | the strip never shows the rider's pull for longer than {@link PLACE_GRACE_SECONDS} with a bot of the line drawn ahead of them (#3622) |
  * | `sheltered-on-a-wheel` | as `pulls-from-the-front` | all | never drawn on a wheel with none of its shelter for longer than that (#3622) |
  * | `pulls-when-told` | `presses-when-told` | all, and `told.climb.test.ts`'s long climb | no turn on the front longer than {@link TOLD_PULL_SECONDS} (#3443) |
+ * | `aside-not-ahead` | `surger` (flat, hilly); `effort-180`, `effort-200` (hilly) | | never `off-the-front`: aside and up the road of the line is no break (#3442) |
+ * | `aside-told` | `surger` | flat, hilly | `past-front` said or marked at least once: aside and up the road of the line, past the change's grace (#3442) |
  *
  * **What the group's speed does on level road at a steady effort** (#3593,
  * the owner's ride of 2026-12-01) is not a mark here: it is held by
@@ -591,6 +593,32 @@ export const PASS_MARKS: readonly PassMark[] = [
       "#3499: a rider who surges on the front does not drag the line with them: it holds the plan's speed and the rider gaps off the front",
     scored: (score) => score.frontDragKmh,
     most: FRONT_DRAG_MOST_KMH,
+  },
+  // #3442, the owner's ruling of 2026-12-09: these riders pull off and stay up the road of the
+  // line beside it, the surger at its surge and the efforts at their power.
+  ...(
+    [
+      ['surger', ['flat', 'hilly']],
+      ['effort-180', ['hilly']],
+      ['effort-200', ['hilly']],
+    ] as const
+  ).map(([rider, courses]): PassMark => ({
+    mark: 'aside-not-ahead',
+    rider,
+    courses,
+    reason:
+      '#3442, ADR 0101 (2026-12-01): a rider aside after their pull and up the road of the line is told past-front, and is not counted off the front: off the front is a real break',
+    scored: (score) => score.offFrontSeconds,
+    most: 0,
+  })),
+  {
+    mark: 'aside-told',
+    rider: 'surger',
+    courses: ['flat', 'hilly'],
+    reason:
+      '#3442: a rider aside after their pull and up the road of every bot of the line, past the change’s grace, is told past-front',
+    scored: (score) => score.corrections['past-front'],
+    least: 1,
   },
   ...PLACED_RIDERS.flatMap((rider): PassMark[] => [
     {
