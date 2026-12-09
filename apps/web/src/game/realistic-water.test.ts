@@ -17,10 +17,8 @@ import { atStartLine } from './simulation';
 import { metres } from '@onyourleft/domain';
 import { WaterBelt } from './three-renderer';
 
-/** A stand-in for a PMREM map: the material only holds it as its `envMap` uniform. */
-const ENVIRONMENT = { image: { width: 768, height: 256 } } as unknown as Parameters<
-  WaterBelt['setEnvironment']
->[0];
+/** A stand-in for a PMREM map: the material only holds it as its `envMap` uniform, and reads nothing of it. */
+const ENVIRONMENT = {} as unknown as Parameters<WaterBelt['setEnvironment']>[0];
 
 function lakeside(): ReturnType<typeof sceneFrame> {
   const profile = lakeValleyRoute();

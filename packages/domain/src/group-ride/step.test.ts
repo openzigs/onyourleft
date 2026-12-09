@@ -1545,6 +1545,19 @@ describe('the rules’ version', () => {
   it('is raised for the held line’s brake and the walkthrough’s end (#3406, #3542): 18, after #3655’s 17', () => {
     expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(18);
   });
+
+  // Each of these changes what a ride replays, so reverting its raise must go red (#4063).
+  it('is raised for the tail out of road order (#3543): 20, after #3410’s 19', () => {
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(20);
+  });
+
+  it('is raised for past-front said to a rider aside up the road (#3442): 21', () => {
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(21);
+  });
+
+  it('is raised for a change of the target while riding (#3424): 22', () => {
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(22);
+  });
 });
 
 describe('a change of the target, taken on a new plan — #3424', () => {

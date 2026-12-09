@@ -130,7 +130,7 @@
  *   the dwell running is the last, so the turn is never longer than the pull,
  *   its grace and one dwell (#4053). One gaining more slowly, or not at all,
  *   fades as under 17, so a ride on which nobody climbs to a crest on the
- *   front is ridden as under 17.
+ *   front is ridden as under 18.
  * - **20** (#3543): a rider is measured from the line's tail, and a bot that
  *   is last ahead of them in the order but up the road of the bot ahead of
  *   it (a sweep let go, riding back to its seat, or any tail out of road
@@ -146,7 +146,7 @@
  *   `drifting-back`: off the front is a real break (ADR 0101, 2026-12-01).
  *   Raised as 14 and 17 were, so a replay says the cues it was ridden with.
  *   Nothing a bot rides is changed: the line decides what it decided under
- *   17.
+ *   20.
  * - **22** (#3424, ADR 0101's amendment of 2026-12-09): the rider may change
  *   the group's target while they ride, a step *Slower* or *Faster*. The plan
  *   is solved again for the road left from the rider's odometer at the press
@@ -155,6 +155,14 @@
  *   change taken with the target it set and the ride time it was taken at
  *   (`GroupRideFact.presses`, `slower` and `faster`), so a replay hands the
  *   line the same plan on the same tick. A ride with no such press is ridden
- *   as under 17.
+ *   as under 21.
+ * - **23** (#4061): a rider who has passed every bot of the line ahead of
+ *   them but a tail out of road order (a sweep let go, still up the road of
+ *   the line), and is more than the wheel band behind it, has passed the
+ *   line, and is measured from the bot before that tail, which is behind
+ *   them: they are `with` it. Until now they were measured from that tail,
+ *   behind it, so the sweep was sent, and with it sweeping they were with the
+ *   line again, a flip every window. A ride on which no rider passes the
+ *   whole line that way is ridden as under 22.
  */
-export const GROUP_RIDE_CODE_VERSION = 22;
+export const GROUP_RIDE_CODE_VERSION = 23;

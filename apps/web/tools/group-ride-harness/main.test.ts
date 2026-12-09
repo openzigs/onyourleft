@@ -14,7 +14,13 @@ import { describe, expect, it } from 'vitest';
 
 import type { HarnessCourse } from './courses';
 import { main, readCommand, runHarness } from './main';
-import { BEHIND_FLICKER_ISSUE, marksFor, PASS_MARKS, WRITTEN_RED } from './marks';
+import {
+  BEHIND_FLICKER_ISSUE,
+  FULL_PULL_SECONDS,
+  marksFor,
+  PASS_MARKS,
+  WRITTEN_RED,
+} from './marks';
 import { assertNumbersOnly, resultFileText } from './results';
 import {
   HARNESS_SEED,
@@ -223,6 +229,27 @@ describe('the group-ride harness', () => {
     expect([...files.keys()]).toEqual([
       `out/group-ride-v${String(GROUP_RIDE_CODE_VERSION)}-seed-3309.json`,
     ]);
+  });
+
+  it('exits 0 at every pass mark: the same ride with the full pull it is too short for (#4053)', async () => {
+    // The case above, with the two marks a full pull holds given one: the
+    // rider on the front for the pull's length from the start, then pull off
+    // pressed. Every gated mark held is the only way to exit 0.
+    const fullPull = (asked: RideAsked): RideRecord => {
+      const record = shortRide(asked);
+      return {
+        ...record,
+        presses: Math.max(1, record.presses),
+        windows: record.windows.map((each, at) =>
+          at < FULL_PULL_SECONDS ? { ...each, role: 'on-front' } : each,
+        ),
+      };
+    };
+    const { code, lines } = await run(['--rider', 'steady', '--course', 'flat'], fullPull);
+    const gates = marksFor('steady', 'flat').length;
+    expect(lines).toContain(`pass: ${String(gates)} of ${String(gates)} gated marks held`);
+    expect(lines.some((line) => line.startsWith('BELOW'))).toBe(false);
+    expect(code).toBe(0);
   });
 
   it('exits 1 below a pass mark, and says which and why', async () => {
