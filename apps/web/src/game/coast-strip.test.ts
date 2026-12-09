@@ -39,6 +39,8 @@ import {
   LAKE_DEPTH_METRES,
   MAPPED_LAKE_FAR_METRES,
   MAPPED_LAKE_NEAR_METRES,
+  waterShaping,
+  waterways,
 } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -306,6 +308,19 @@ describe('#4065 the sea beyond a strip of land beside the road', () => {
           `${String(lateral)} m out, looking ${String(target)} m out`,
         ).toBeLessThan(sight);
       }
+    }
+  });
+
+  it('wets the ground by the water drawn beside it, not by the sea’s lowest level', () => {
+    // The level the ground's wetness is measured from, past the shore: the
+    // water as drawn at ALONG, 6.3 m over where the run's lowest road puts it.
+    const ways = waterways(FALLING, 1, land);
+    const { groundAt, waterAt } = drawnBeside();
+    const road = groundAt(3.6);
+    for (const lateral of [130, 300]) {
+      const shaping = waterShaping(ways, FALLING, FALLING_ORIGIN, ALONG, lateral, road);
+      expect(shaping.shore, `${String(lateral)} m out`).toBeGreaterThan(0);
+      expect(shaping.level, `${String(lateral)} m out`).toBeCloseTo(waterAt(lateral), 1);
     }
   });
 
