@@ -90,8 +90,14 @@ export type PacerReply =
   | { readonly kind: 'answer'; readonly say: string }
   /** The instance or this device read the model's answer as no line. */
   | { readonly kind: 'invalid' }
-  /** Refused before a model was called: no consent, not offered, busy, rate limited. */
-  | { readonly kind: 'refused' }
+  /**
+   * Refused before a model was called: no consent, not offered, busy, rate
+   * limited. `hosted` (#4004): refused on the project's hosted instance for
+   * the rest of the ride, because the rider's monthly AI minutes are used
+   * (`minutes-used`) or the month's AI budget is, or there is no service to
+   * send to (`unavailable`) — which the rider is told. Absent on any other.
+   */
+  | { readonly kind: 'refused'; readonly hosted?: 'minutes-used' | 'unavailable' }
   /** No answer: the model gave none in time, or the instance could not be reached. */
   | { readonly kind: 'failed' };
 
@@ -167,6 +173,10 @@ export function parsePacerReply(status: number, body: unknown): PacerReply {
   }
   const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
   if (code === 'tactics_invalid') return { kind: 'invalid' };
+  if (code === 'hosted_quota_used') return { kind: 'refused', hosted: 'minutes-used' };
+  if (code === 'hosted_ceiling_reached' || code === 'hosted_unavailable') {
+    return { kind: 'refused', hosted: 'unavailable' };
+  }
   return REFUSALS.has(code) ? { kind: 'refused' } : { kind: 'failed' };
 }
 

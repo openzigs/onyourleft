@@ -17,7 +17,7 @@
  * | `OYL_INSTANCE_AI_FREE_WRITE_UPS` | The write-ups a new account is given once (ADR 0106 D-2): `3` |
  * | `OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH` | A paying rider's write-ups a month: `30` |
  * | `OYL_INSTANCE_AI_REPLANS_PER_MONTH` | Re-plans a month, any rider; still ADR 0105 Q5 |
- * | `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` | Minutes a month of riding with the AI pacer or AI bots on the project's key, any rider (#4004, ADR 0105's amendment of 2026-12-04, point 8). Unset or `0`: neither runs on it |
+ * | `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` | Minutes a month of riding with the AI pacer or AI bots on the project's key, each rider (#4004, ADR 0105's amendment of 2026-12-04, point 8). Unset or `0`: neither runs on it |
  *
  * ⚠️ **Once metering is on, an unset quota is ZERO, not unlimited** (the
  * review of #3506, on #3513): until Q5 sets a re-plan quota, re-plans on the

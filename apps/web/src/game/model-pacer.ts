@@ -160,7 +160,31 @@ export interface ModelPacerFrameResult {
    * when the pacer rides #92's own rule.
    */
   readonly doing?: PacerDoing;
+  /**
+   * #4004: on the frame a refusal on the project's hosted instance settles,
+   * what the HUD tells the rider ({@link AI_PACER_RIDE_TEXT}): the AI pacer is
+   * off for the rest of the ride, and why. `undefined` on every other.
+   */
+  readonly notice?: string;
 }
+
+/**
+ * #4004: what the rider is told when the project's hosted instance refuses
+ * the pacer's question for the rest of the ride — the bots' equivalent is
+ * `lap-race/ride-race.ts` §`AI_BOTS_RACE_TEXT`. The pacer rides on, on the
+ * device's own decisions, and asks nothing more.
+ */
+export const AI_PACER_RIDE_TEXT = {
+  minutesUsed:
+    'Your AI minutes for this month are used up; the AI pacer is off for the rest of the ride, ' +
+    'and the pacer rides as usual.',
+  unavailable:
+    'The AI pacer is not available right now; it is off for the rest of the ride, and the ' +
+    'pacer rides as usual.',
+} as const;
+
+/** #4004: the word {@link AI_PACER_RIDE_TEXT}'s notice is labelled with on the HUD. */
+export const AI_PACER_NOTICE_LABEL = 'AI pacer';
 
 /**
  * What the pacer is doing at `atS` under a decision for `reason` (the owner's
@@ -577,6 +601,7 @@ export class ModelPacer {
   frame(frame: ModelPacerFrame): ModelPacerFrameResult {
     const at = frame.riddenSeconds;
     let arrived: string | undefined;
+    let notice: string | undefined;
     const settled = this.#settled;
     const asked = this.#asked;
     if (settled !== undefined && asked !== undefined) {
@@ -589,7 +614,12 @@ export class ModelPacer {
           : 'none';
       this.#keep(recordOf(asked, at, outcome, line));
       this.#release();
-      if (settled.kind === 'refused') this.#stopped = true;
+      if (settled.kind === 'refused') {
+        this.#stopped = true;
+        // #4004: a refusal that holds for the rest of the ride is said.
+        if (settled.hosted === 'minutes-used') notice = AI_PACER_RIDE_TEXT.minutesUsed;
+        else if (settled.hosted === 'unavailable') notice = AI_PACER_RIDE_TEXT.unavailable;
+      }
       if (line === 'shown' && settled.kind === 'answer') {
         this.#line = { text: settled.say, until: at + MODEL_PACER_SAY_SHOWN_S };
         arrived = settled.say;
@@ -616,6 +646,7 @@ export class ModelPacer {
       ...(arrived === undefined ? {} : { arrived }),
       ...(this.#line === undefined ? {} : { showing: this.#line.text }),
       ...(doing === undefined ? {} : { doing }),
+      ...(notice === undefined ? {} : { notice }),
     };
   }
 

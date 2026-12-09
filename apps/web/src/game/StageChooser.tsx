@@ -472,8 +472,8 @@ export const AI_BOTS_TEXT = {
     'Nothing in the race changes what your trainer is sent.',
   consentTitle: 'Agree to AI bots',
   consent: (instance: string, modelAddress: string): string =>
-    `Every few seconds of the race, this device sends the race as it stands to your instance ` +
-    `at ${instance}, and your instance asks its own model at ${modelAddress} for the bots’ ` +
+    `About once a second during the race, this device sends the race as it stands to your ` +
+    `instance at ${instance}, and your instance asks its own model at ${modelAddress} for the bots’ ` +
     `moves. What is sent: each bot’s place, gaps, energy and move, and your place, who is just ` +
     `ahead of you, your gaps, whether you are drafting, and your watts per kilogram. No ` +
     `location, no names and no dates. Your instance keeps none of it. ` +
@@ -494,8 +494,8 @@ export const AI_BOTS_TEXT = {
     'any move the model misses is ridden the usual way. Nothing in the race changes what your ' +
     'trainer is sent.',
   hostedConsent: (instance: string, service: string): string =>
-    `About every second of the race, this device sends the race as it stands to your instance ` +
-    `at ${instance}, and your instance asks the AI service at ${service}, on your instance’s ` +
+    `About once a second during the race, this device sends the race as it stands to your ` +
+    `instance at ${instance}, and your instance asks the AI service at ${service}, on your instance’s ` +
     `own key, for the bots’ moves. What is sent: each bot’s place, gaps, energy and move, and ` +
     `your place in the race, who is just ahead of you, your gaps, whether you are drafting, and ` +
     `your watts per kilogram. No location, no names and no dates. That service is not yours ` +
@@ -2891,10 +2891,10 @@ const AI_PACER_TEXT = {
  */
 function aiPacerConsentText(instance: string, modelAddress: string): string {
   return (
-    `Every few seconds this ride sends your gap to the pacer, whether you are in its draft, ` +
-    `the grade ahead, the pacer's last few lines and, from the sensors you have paired, your ` +
-    `power per kilogram, cadence and heart rate, with how they are trending and their zones ` +
-    `if you set thresholds, to the AI model at ${modelAddress}, run by your instance ` +
+    `At the start of the ride and then about once every 30 to 60 seconds, this ride sends your ` +
+    `gap to the pacer, whether you are in its draft, the grade ahead, the pacer's last few ` +
+    `lines and, from the sensors you have paired, your power per kilogram, cadence and heart ` +
+    `rate, with how they are trending and their zones if you set thresholds, to the AI model at ${modelAddress}, run by your instance ` +
     `${instance}. No place, no name and nothing of your trainer is sent. ` +
     // #2835, ADR 0083: the AI no longer picks how the pacer rides, so the consent stops saying so.
     `The app picks how the pacer rides; the AI writes a short line for you and never sets your ` +
@@ -2909,15 +2909,17 @@ function aiPacerConsentText(instance: string, modelAddress: string): string {
  */
 function aiPacerHostedConsentText(instance: string, service: string): string {
   return (
-    `Every few seconds this ride sends your gap to the pacer, whether you are in its draft, ` +
-    `the grade ahead, the pacer's last few lines and, from the sensors you have paired, your ` +
-    `power per kilogram, cadence and heart rate, with how they are trending and their zones ` +
-    `if you set thresholds, to your instance ${instance}, which asks the AI service at ` +
-    `${service} on its own key. That service is not yours and not ours, and is asked to keep ` +
-    `none of it. No place, no name and nothing of your trainer is sent. ` +
+    `At the start of the ride and then about once every 30 to 60 seconds, this ride sends your ` +
+    `gap to the pacer, whether you are in its draft, the grade ahead, the pacer's last few ` +
+    `lines and, from the sensors you have paired, your power per kilogram, cadence and heart ` +
+    `rate, with how they are trending and their zones if you set thresholds, to your ` +
+    `instance ${instance}, which asks the AI service at ${service} on its own key. That ` +
+    `service is not yours and not ours, and is asked to keep none of it. No place, no name ` +
+    `and nothing of your trainer is sent. ` +
     `The app picks how the pacer rides; the AI writes a short line for you and never sets your ` +
-    `trainer. Each minute of a ride with a line counts against your monthly AI minutes; when ` +
-    `they are used, or the instance's AI budget for the month is, the pacer rides as usual. ` +
+    `trainer. Each minute of the ride in which the pacer asks the AI a question counts against ` +
+    `your monthly AI minutes; when they are used, or the instance's AI budget for the month ` +
+    `is, the pacer rides as usual. ` +
     `The same consent lets AI bots race you. You can withdraw it here at any time.`
   );
 }

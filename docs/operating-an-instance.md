@@ -389,7 +389,8 @@ is not stopped; re-plans do not wait). They start when the race ends, after 30 s
 request, or 2 hours after the race began, whichever is first.
 
 **An AI pacer (#2712, ADR 0072; #2835, ADR 0083).** The same consent lets your **local** model
-write for a rider's pacer during a solo ride: every few seconds it is told what the pacer is doing
+write for a rider's pacer during a solo ride: at the start and then about once every 30 to 60
+seconds it is told what the pacer is doing
 and writes one short line of encouragement, which the instance screens before it answers. It no
 longer picks how the pacer rides: the rider's app does. It takes the same slot as an AI-bots race,
 so while such a ride runs, post-ride write-ups wait, and an AI-bots race on the instance waits for

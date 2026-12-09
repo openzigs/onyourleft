@@ -188,11 +188,12 @@ export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
         'your own, if you store one, takes its place for write-ups and is never counted; the AI ' +
         'pacer and AI bots are then not offered on this service.',
       'This agreement also covers the AI pacer and the AI bots, each only once you turn it on ' +
-        'for a ride and agree to it there. Every few seconds of that ride your instance sends ' +
-        'this service the ride as it stands. For the AI pacer: your gap to it, whether you are ' +
-        "in its draft, the grade ahead, the pacer's last few lines and, from the sensors you " +
-        'have paired, your power per kilogram, cadence and heart rate, with how they are ' +
-        'trending and their zones if you set thresholds. For the AI bots: each bot’s place, ' +
+        'for a ride and agree to it there. Your instance then sends this service the ride as it ' +
+        'stands: for the AI pacer at the start of the ride and then about once every 30 to 60 ' +
+        'seconds, for the AI bots about once a second during the race. For the AI pacer: your ' +
+        "gap to it, whether you are in its draft, the grade ahead, the pacer's last few lines " +
+        'and, from the sensors you have paired, your power per kilogram, cadence and heart ' +
+        'rate, with how they are trending and their zones if you set thresholds. For the AI bots: each bot’s place, ' +
         'gaps, energy and move, and your place in the race, who is just ahead of you, your gaps, ' +
         'whether you are drafting, and your watts per kilogram. No place, no name, no date and ' +
         'nothing of your trainer. Each minute of a ride with one of their questions counts ' +

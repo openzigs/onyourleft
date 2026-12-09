@@ -1,11 +1,12 @@
 # ADR 0110: The AI pacer and the AI bots on the hosted instance's key
 
-- **Status**: **Proposed**, for the owner's acceptance. Not in force until the owner accepts it
+- **Status**: **Accepted (2026-12-09)**, by the owner, on the owner's rulings of 2026-12-09 on the
+  pull request #4044
 - **Date**: 2026-12-09
 - **Deciders**: **the owner**, who ruled on 2026-12-08 on
   [#4004](https://github.com/openzigs/onyourleft/issues/4004) to offer the AI bots and the AI pacer
   on the hosted beta, on the project's key, metered against the ceiling. The author writes the
-  decision down; the owner accepts it
+  decision down; the owner accepted it on 2026-12-09
 - **Issue**: [#4004](https://github.com/openzigs/onyourleft/issues/4004)
 - **Number**: **0110**, the next free number on `main` on 2026-12-09; no open pull request claimed it
 - **Supersedes, in part**:
@@ -55,5 +56,8 @@ superseding ADR, so the ruling needs one.
 
 1. Accept this ADR, so ADR 0071 D-5.1 and ADR 0072 D-8.1 are superseded on the hosted instance?
    Recommendation: yes; it is the ruling of 2026-12-08, and every self-hosted instance is unchanged.
+   **Answered 2026-12-09: accepted** (the owner's rulings of that day on #4044).
 2. Which monthly minutes figure after the measurement? Recommendation: start at the 30 minutes
    ADR 0105's entry of 2026-12-04 proposed, and move it on the measured cost per riding hour.
+   **Answered 2026-12-09**: it ships at **0**; the owner sets the figure in `.env` after the #3516
+   measurement on the server.

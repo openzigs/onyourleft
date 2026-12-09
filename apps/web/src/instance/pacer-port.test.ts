@@ -296,16 +296,16 @@ describe('what this device reads back from the instance (#2712)', () => {
 
   it('reads a refusal before a model, a model miss and anything else apart', () => {
     const coded = (code: string) => ({ error: { code } });
-    for (const code of [
-      'tactics_consent_required',
-      'local_unavailable',
-      'tactics_busy',
-      // #4004: the project's key, refused for the rest of the ride.
-      'hosted_quota_used',
-      'hosted_ceiling_reached',
-      'hosted_unavailable',
-    ]) {
+    for (const code of ['tactics_consent_required', 'local_unavailable', 'tactics_busy']) {
       expect(parsePacerReply(409, coded(code))).toEqual({ kind: 'refused' });
+    }
+    // #4004: the project's key, refused for the rest of the ride, and why, so the rider is told.
+    expect(parsePacerReply(409, coded('hosted_quota_used'))).toEqual({
+      kind: 'refused',
+      hosted: 'minutes-used',
+    });
+    for (const code of ['hosted_ceiling_reached', 'hosted_unavailable']) {
+      expect(parsePacerReply(409, coded(code))).toEqual({ kind: 'refused', hosted: 'unavailable' });
     }
     expect(parsePacerReply(502, coded('tactics_invalid'))).toEqual({ kind: 'invalid' });
     expect(parsePacerReply(502, coded('tactics_failed'))).toEqual({ kind: 'failed' });
