@@ -403,6 +403,8 @@ const REFUSALS_THAT_STOP: Readonly<Record<string, SideUnavailableReason>> = {
   unavailable: 'not-sealed',
   account_suspended: 'not-sealed',
   registration_pending: 'not-sealed',
+  // #3983: the hosted sign-up holds the route until the address is confirmed.
+  account_unconfirmed: 'account-unconfirmed',
   // An instance from before this route: it has nothing at that path.
   not_found: 'instance-without-pictures',
 };

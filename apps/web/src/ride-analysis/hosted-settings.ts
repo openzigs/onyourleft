@@ -43,6 +43,7 @@
 
 import type { MaskingGuard } from '@onyourleft/analysis';
 
+import { ACCOUNT_UNCONFIRMED_TEXT, isAccountUnconfirmed } from '../instance/account-unconfirmed';
 import { INSTANCE_AGREEMENT_STORAGE_KEYS, type HeldSealedSession } from '../instance/instance-port';
 import { InstanceUnreachableError, type SealedCallOptions } from '../instance/instance-transport';
 import {
@@ -239,20 +240,21 @@ export interface MaskingChannel {
     method: 'POST',
     path: string,
     options: SealedCallOptions,
-  ): Promise<{ readonly status: number }>;
+  ): Promise<{ readonly status: number; readonly body?: unknown }>;
 }
 
 /**
  * Give the instance the rider's masking guard, as its one `masking` item.
  * `true` only when the instance said it holds it. Never throws: a guard that
  * cannot be read here, or a call that fails, is `false`, and the caller sends
- * a service nothing.
+ * a service nothing. `account-unconfirmed` when the hosted sign-up held it
+ * (#3983): the caller says what the rider can do, and sends nothing either.
  */
 export async function sendMaskingGuard(
   sealed: MaskingChannel,
   token: string,
   guard: () => Promise<MaskingGuard>,
-): Promise<boolean> {
+): Promise<boolean | 'account-unconfirmed'> {
   try {
     const { words, zones } = await guard();
     const item = {
@@ -268,6 +270,7 @@ export async function sendMaskingGuard(
       token,
       body: { body: JSON.stringify(item) },
     });
+    if (isAccountUnconfirmed(answer)) return 'account-unconfirmed';
     return answer.status === 200;
   } catch {
     return false;
@@ -334,6 +337,8 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
     }
     if (answer.status === 404 || answer.status === 503) return failed(HOSTED_NOT_OFFERED);
     if (answer.status === 400) return failed(HOSTED_NOT_ACCEPTED);
+    // #3983: held by the hosted sign-up, so nothing was changed.
+    if (isAccountUnconfirmed(answer)) return failed(ACCOUNT_UNCONFIRMED_TEXT);
     const settings = answer.status === 200 ? hostedSettingsFrom(answer.body) : undefined;
     if (settings === undefined) return failed(unreadable);
     noteHostedOffer(options.storage, held.account.origin, settings);
@@ -365,9 +370,9 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
       const held = await open();
       if (held.kind === 'failed') return held;
       // The masking list first: no agreement is recorded that the instance could not mask for.
-      if (!(await sendMaskingGuard(held.sealed, held.token, options.guard))) {
-        return failed(HOSTED_MASKING_NOT_SENT);
-      }
+      const guarded = await sendMaskingGuard(held.sealed, held.token, options.guard);
+      if (guarded === 'account-unconfirmed') return failed(ACCOUNT_UNCONFIRMED_TEXT);
+      if (!guarded) return failed(HOSTED_MASKING_NOT_SENT);
       return settingsCall(held, 'POST', HOSTED_CONSENT_PATH, { body: { endpoint } });
     },
 
@@ -390,6 +395,7 @@ export function createHostedSettingsPort(options: HostedSettingsPortOptions): Ho
         if (!(error instanceof InstanceUnreachableError)) throw error;
         return failed(HOSTED_TEST_UNREADABLE);
       }
+      if (isAccountUnconfirmed(answer)) return failed(ACCOUNT_UNCONFIRMED_TEXT);
       const body = answer.body as { result?: unknown; reasoned?: unknown } | null;
       const result = TEST_RESULTS.find((each) => each === body?.result);
       if (answer.status !== 200 || result === undefined) return failed(HOSTED_TEST_UNREADABLE);

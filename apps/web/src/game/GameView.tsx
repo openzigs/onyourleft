@@ -146,6 +146,7 @@ import {
   turnedPose,
   type GroundHeading,
 } from './camera';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type { PacerPort, PacerStatus } from '../instance/pacer-port';
 import type { RoomConnection, RoomPort } from '../net/room-port';
 import type { RoomRace, RoomReportReason } from '../net/room-session';
@@ -1821,8 +1822,13 @@ function GameScreen({
   const [tacticsStatus, setTacticsStatus] = useState<TacticsStatus | undefined>(undefined);
   const tacticsStatusRef = useRef(tacticsStatus);
   tacticsStatusRef.current = tacticsStatus;
-  /** A consent call that could not be made, said beside the option. */
-  const [tacticsProblem, setTacticsProblem] = useState(false);
+  /**
+   * A consent call that could not be made, said beside the option — or that
+   * the hosted sign-up held (#3983).
+   */
+  const [tacticsProblem, setTacticsProblem] = useState<'unreachable' | 'unconfirmed' | undefined>(
+    undefined,
+  );
   const tacticsRef = useRef(props.tactics);
   tacticsRef.current = props.tactics;
   /** The trace of the last race with AI bots whose record was kept, so a second teardown keeps none. */
@@ -2065,8 +2071,13 @@ function GameScreen({
   }, [endAsk]);
   /** How the last game ride was ended, said on the picker — #2349. */
   const [rideEnded, setRideEnded] = useState<RideEndedAs | undefined>(undefined);
-  /** Whether a press on *Start the race* is on its way, and what it was told (#785). */
-  const [starting, setStarting] = useState<'asking' | 'refused' | undefined>(undefined);
+  /**
+   * Whether a press on *Start the race* is on its way, and what it was told
+   * (#785): `unconfirmed`, held by the hosted sign-up (#3983).
+   */
+  const [starting, setStarting] = useState<'asking' | 'refused' | 'unconfirmed' | undefined>(
+    undefined,
+  );
   /**
    * What the race's notice says, as a key the tick sets — #785. A rider held
    * on the line has a simulation state that does not change, so the tick's
@@ -3295,8 +3306,11 @@ function GameScreen({
           ? tacticsPort.withdrawTacticsConsent()
           : tacticsPort.recordTacticsConsent(consent)
       ).then((status) => {
-        setTacticsProblem(status.kind === 'unreachable');
-        if (status.kind !== 'unreachable') setTacticsStatus(status);
+        // #3983: a held consent leaves the option as it was, with what to do beside it.
+        const problem =
+          status.kind === 'unreachable' || status.kind === 'unconfirmed' ? status.kind : undefined;
+        setTacticsProblem(problem);
+        if (problem === undefined) setTacticsStatus(status);
       });
     },
     [tacticsPort],
@@ -6630,7 +6644,13 @@ function GameScreen({
           }
           setStarting('asking');
           void rooms.start(roomId).then((answer) => {
-            setStarting(answer.kind === 'started' ? undefined : 'refused');
+            setStarting(
+              answer.kind === 'started'
+                ? undefined
+                : answer.kind === 'refused' && answer.reason === 'account-unconfirmed'
+                  ? 'unconfirmed'
+                  : 'refused',
+            );
           });
         }}
       >
@@ -7345,7 +7365,9 @@ function GameScreen({
                 {raceWords}
                 {starting === 'refused'
                   ? ' The race could not be started from here: it may have been started already.'
-                  : ''}
+                  : starting === 'unconfirmed'
+                    ? ` The race was not started. ${ACCOUNT_UNCONFIRMED_TEXT}`
+                    : ''}
               </StatusMessage>
               {/* #875: the room's voice link, while the race waits on its line, is a
                   button beside *Start the race*, the two on a row of their own

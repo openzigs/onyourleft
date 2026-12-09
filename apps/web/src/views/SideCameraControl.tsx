@@ -43,6 +43,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type JS
 import { Button } from '../design/Button';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { PairingCode } from '../camera/PairingCode';
 import type { CameraFacing } from '../camera/camera-port';
 import type { CameraController } from '../camera/session';
@@ -330,6 +331,8 @@ export const SIDE_INSTANCE_STOPPED_TEXT: Readonly<Record<SideUnavailableReason, 
     'Sending the side camera’s pictures to your instance was switched off, so none is being sent.',
   'not-answering':
     'Your instance gave no usable answer about several pictures in a row, so no more are being sent to it.',
+  // #3983: the hosted sign-up's hold.
+  'account-unconfirmed': `No more pictures are being sent to your instance. ${ACCOUNT_UNCONFIRMED_TEXT}`,
 };
 
 /**

@@ -40,6 +40,7 @@
 import type { ModelTacticsInput } from '@onyourleft/domain';
 
 import type { ModelTacticsReply } from './model-race';
+import { isAccountUnconfirmed } from '../../instance/account-unconfirmed';
 
 /** One call's answer, as a sealed channel hands it over. */
 export interface TacticsAnswer {
@@ -74,6 +75,11 @@ export type TacticsStatus =
     }
   /** The instance answered: no local model is offered to this rider. */
   | { readonly kind: 'not-offered' }
+  /**
+   * #3983: the hosted sign-up held the call (`account_unconfirmed`) until the
+   * rider's address is confirmed — a consent, in practice: reading the status is never held.
+   */
+  | { readonly kind: 'unconfirmed' }
   /** No sealed session, no answer, or one this build cannot read. */
   | { readonly kind: 'unreachable' };
 
@@ -106,6 +112,7 @@ const isName = (value: unknown): value is string =>
 
 /** A status body, read field by field. */
 export function readTacticsStatus(answer: TacticsAnswer): TacticsStatus {
+  if (isAccountUnconfirmed(answer)) return { kind: 'unconfirmed' };
   if (answer.status !== 200) return { kind: 'unreachable' };
   const body = answer.body;
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {

@@ -53,6 +53,7 @@ import {
   type HeldAccountSession,
   type InstanceStorage,
 } from '../instance/instance-port';
+import { isAccountUnconfirmed } from '../instance/account-unconfirmed';
 import type { LoadedFrom } from '../instance/instance-pin';
 import { LAP_RACE_MOST_LAPS } from '../game/lap-race/choice';
 import {
@@ -140,6 +141,11 @@ export type RoomsRefusal =
    * `instance_full`). Nothing is asked again until the rider asks.
    */
   | 'instance-full'
+  /**
+   * #3983: the hosted sign-up holds making, joining and starting a room
+   * (403 `account_unconfirmed`) until the rider's address is confirmed.
+   */
+  | 'account-unconfirmed'
   /**
    * #1210: the room routes are sealed-only (ADR 0047 D-7 phase 2) and this
    * device cannot seal to its instance now — no card, a copy a website
@@ -295,6 +301,7 @@ function refusalOf(answer: {
   readonly body: unknown;
 }): RoomsRefusal | undefined {
   if (isSealedRequired(answer)) return 'cannot-seal';
+  if (isAccountUnconfirmed(answer)) return 'account-unconfirmed';
   const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
   if (code === 'not_eligible') return 'not-eligible';
   if (code === 'instance_full') return 'instance-full';

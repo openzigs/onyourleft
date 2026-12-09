@@ -91,6 +91,7 @@ import {
   type InstanceStorage,
   type SealingDependencies,
 } from './instance-port';
+import { isAccountUnconfirmed } from './account-unconfirmed';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
 
@@ -135,6 +136,8 @@ export type FlagOutcome =
   | 'refused'
   /** Past the rider's limit for the day. */
   | 'rate-limited'
+  /** Held by the hosted sign-up until the rider's address is confirmed (#3983). */
+  | 'unconfirmed'
   | 'unavailable';
 
 /** A published segment as the instance lists it. */
@@ -167,6 +170,11 @@ export interface ShareOutcome {
   readonly notSynced: number;
   /** Rides the instance did not take, or could not be asked about. */
   readonly failed: number;
+  /**
+   * #3983: the instance held at least one of {@link failed} because the
+   * rider's address is not confirmed (`account_unconfirmed`).
+   */
+  readonly unconfirmed?: true;
 }
 
 /** What the segment screens may ask of the instance. */
@@ -184,7 +192,8 @@ export interface LeaderboardPort {
    * refuses to send is a fingerprint of it, and is not sent either.
    */
   standing(segment: SegmentRecord): Promise<SegmentStanding>;
-  publish(segment: SegmentRecord): Promise<'published' | 'refused' | 'unavailable'>;
+  /** `unconfirmed`: held by the hosted sign-up until the rider's address is confirmed (#3983). */
+  publish(segment: SegmentRecord): Promise<'published' | 'refused' | 'unconfirmed' | 'unavailable'>;
   /** Withdraw a segment the rider published, with every effort anybody shared on it. */
   withdrawSegment(segmentId: string): Promise<boolean>;
   board(
@@ -436,6 +445,7 @@ export function parseSegmentList(body: unknown): InstanceSegment[] | undefined {
 function flagOutcome(answer: { status: number; body: unknown } | undefined): FlagOutcome {
   if (answer === undefined) return 'unavailable';
   if (answer.status === 429) return 'rate-limited';
+  if (isAccountUnconfirmed(answer)) return 'unconfirmed';
   if (answer.status !== 200) return answer.status >= 500 ? 'unavailable' : 'refused';
   return isRecord(answer.body) && answer.body.flagged === true ? 'flagged' : 'already';
 }
@@ -549,9 +559,15 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     });
   }
 
-  /** One instance call, as whether it was taken. */
-  const took = async (path: string, body: Readonly<Record<string, unknown>>): Promise<boolean> =>
-    (await call('POST', path, body))?.status === 200;
+  /** One instance call, as whether it was taken — or held (#3983). */
+  const took = async (
+    path: string,
+    body: Readonly<Record<string, unknown>>,
+  ): Promise<boolean | 'unconfirmed'> => {
+    const answer = await call('POST', path, body);
+    if (isAccountUnconfirmed(answer)) return 'unconfirmed';
+    return answer?.status === 200;
+  };
 
   /**
    * Share one ride's efforts: the ride is made `public` here first, so no
@@ -567,7 +583,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     segmentId: string,
     efforts: readonly SegmentEffortRecord[],
     zoned: boolean,
-  ): Promise<boolean> {
+  ): Promise<boolean | 'unconfirmed'> {
     const store = dependencies.store();
     const before = (await store.getActivity(athleteId, activity))?.visibility;
     if (before === undefined) return false;
@@ -575,27 +591,27 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     const visibilityPath = `/v1/sync/records/${file}/visibility`;
     const made = await call('POST', visibilityPath, { visibility: 'public' });
     const madePublic = made?.status === 200;
+    let held = isAccountUnconfirmed(made);
     // What the instance had: its own answer. One it did not give is taken as
     // `private`, the default — putting back too little never ranks anything.
     const previous =
       isRecord(made?.body) && VISIBILITIES.includes(made.body.previous as Visibility)
         ? (made.body.previous as Visibility)
         : 'private';
-    if (
-      madePublic &&
-      (await took(`/v1/segments/${segmentId}/efforts/${file}`, {
+    if (madePublic) {
+      const sent = await took(`/v1/segments/${segmentId}/efforts/${file}`, {
         efforts: efforts.map((effort) => ({
           startedAt: Math.round(effort.startedAt),
           elapsedSeconds: effort.elapsed,
           visibility: zoned ? 'private-match' : effort.visibility,
         })),
-      }))
-    ) {
-      return true;
+      });
+      if (sent === true) return true;
+      held = sent === 'unconfirmed';
     }
     if (madePublic && previous !== 'public') await took(visibilityPath, { visibility: previous });
     if (before !== 'public') await store.setActivityVisibility(athleteId, activity, before);
-    return false;
+    return held ? 'unconfirmed' : false;
   }
 
   async function sendRides(
@@ -620,6 +636,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     let rides = 0;
     let notSynced = 0;
     let failed = 0;
+    let unconfirmed = false;
     for (const [activity, mine] of byRide(efforts, kind)) {
       const file = content.get(activity);
       if (file === undefined) {
@@ -633,8 +650,12 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         kind === 'share'
           ? await shareRide(activity, file, segmentId, mine, zoned)
           : await took(`/v1/segments/${segmentId}/efforts/${file}`, { efforts: [] });
-      if (sent) rides += 1;
-      else failed += 1;
+      if (sent === true) {
+        rides += 1;
+      } else {
+        failed += 1;
+        unconfirmed ||= sent === 'unconfirmed';
+      }
     }
     if (kind === 'share' && rides > 0) {
       hold(segment.id, (was) => ({ segmentId, yours: was?.yours ?? false, shared: true }));
@@ -642,7 +663,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
     if (kind === 'withdraw' && failed === 0) {
       hold(segment.id, (was) => (was === undefined ? undefined : { ...was, shared: false }));
     }
-    return { rides, notSynced, failed };
+    return unconfirmed ? { rides, notSynced, failed, unconfirmed } : { rides, notSynced, failed };
   }
 
   return {
@@ -711,6 +732,7 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         segment: publishedDefinitionOf(segment),
       });
       if (answer === undefined) return 'unavailable';
+      if (isAccountUnconfirmed(answer)) return 'unconfirmed';
       if (answer.status !== 200) return 'refused';
       // Recorded, so it can still be withdrawn once it is withheld. Yours only
       // when this call published it, or an earlier one of this device's did.

@@ -58,6 +58,7 @@ import type {
   RoomsPort,
   RoomsRefusal,
 } from '../net/rooms-port';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { hrefForSettingsGroup } from '../shell/routes';
 import { NoticePageLink } from '../views/InstancePages';
 import { PUBLIC_ROOMS_TEXT, PublicRooms, publicRoomStartText } from './PublicRooms';
@@ -133,6 +134,8 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
   // #3749.
   'instance-full': 'This instance is full. Try again in a few minutes.',
+  // #3983: the hosted sign-up's hold.
+  'account-unconfirmed': ACCOUNT_UNCONFIRMED_TEXT,
   // #1210 (ADR 0047 D-14 Q6).
   'cannot-seal':
     'Rooms on your instance are reached only encrypted, and this device cannot do that right ' +

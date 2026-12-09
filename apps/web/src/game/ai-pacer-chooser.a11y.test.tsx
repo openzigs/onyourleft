@@ -22,6 +22,7 @@ import {
 } from '@onyourleft/domain';
 
 import { auditAccessibility, formatViolations, keyboardReachableElements } from '../a11y/audit';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type { PacerPort, PacerStatus } from '../instance/pacer-port';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
@@ -172,5 +173,24 @@ describe('the model is warmed from the ride menu, not at “Go” — #2835, ADR
     await settle();
     await settle();
     expect(warmed.count).toBe(1);
+  });
+});
+
+describe('the AI pacer on a held account (#3983)', () => {
+  it('says to confirm the address when the hosted sign-up held the consent, and audits clean', async () => {
+    const held: PacerPort = {
+      ...offering(),
+      consentToPacer: () => Promise.resolve({ kind: 'unconfirmed' }),
+    };
+    mounted = await aiPacerOn(held);
+    const allow = buttonNamed(mounted.container, 'Allow the AI pacer');
+    expect(allow).toBeDefined();
+    await activateWithKeyboard(allow as HTMLElement);
+    await settle();
+    const text = mounted.container.textContent ?? '';
+    expect(text).toContain(`The pacer rides as usual. ${ACCOUNT_UNCONFIRMED_TEXT}`);
+    expect(text).not.toContain('Your instance could not be reached');
+    const violations = auditAccessibility(document);
+    expect(violations, formatViolations(violations)).toEqual([]);
   });
 });

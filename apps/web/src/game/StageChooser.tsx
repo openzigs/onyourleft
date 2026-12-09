@@ -88,6 +88,7 @@ import { NO_ROUTES_YET } from '../routes/two-importers';
 import { hrefFor, hrefForSettingsGroup, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type { PacerStatus } from '../instance/pacer-port';
 import type { PacerChoice } from './pacer-choice';
 import { REALISTIC_DOWNLOAD_SIZE_TEXT, realisticWorldChosenText } from './realistic-assets';
@@ -444,8 +445,11 @@ export interface AiBotsOffer {
   readonly onConsent: () => void;
   /** Withdraw the rider's consent (ADR 0071 D-5.4). */
   readonly onWithdraw: () => void;
-  /** The last consent call could not reach the instance. */
-  readonly problem: boolean;
+  /**
+   * The last consent call could not reach the instance, or the hosted
+   * sign-up held it until the rider's address is confirmed (#3983).
+   */
+  readonly problem: 'unreachable' | 'unconfirmed' | undefined;
 }
 
 /**
@@ -546,7 +550,11 @@ function AiBotsControl(props: {
         </>
       ) : null}
       <p role="status" className="tw:m-0">
-        {ai.problem ? AI_BOTS_TEXT.problem : ''}
+        {ai.problem === 'unreachable'
+          ? AI_BOTS_TEXT.problem
+          : ai.problem === 'unconfirmed'
+            ? ACCOUNT_UNCONFIRMED_TEXT
+            : ''}
       </p>
     </div>
   );
@@ -2792,6 +2800,9 @@ function AiPacerControls(props: { readonly control: AiPacerControl }): JSX.Eleme
       </label>
       {!control.on ? null : status === 'asking' || status === undefined ? (
         <p className="tw:m-0">{AI_PACER_TEXT.asking}</p>
+      ) : status.kind === 'unconfirmed' ? (
+        // #3983: the hosted sign-up held the consent; the pacer rides as usual.
+        <p className="tw:m-0">{`${AI_PACER_TEXT.unconfirmed} ${ACCOUNT_UNCONFIRMED_TEXT}`}</p>
       ) : status.kind === 'unavailable' ? (
         <p className="tw:m-0">{AI_PACER_TEXT.unavailable}</p>
       ) : status.kind === 'not-offered' ? (
@@ -2819,6 +2830,8 @@ const AI_PACER_TEXT = {
   asking: 'Asking your instance…',
   unavailable: 'Your instance could not be reached. The pacer rides as usual.',
   notOffered: 'Your instance offers you no AI model now. The pacer rides as usual.',
+  // #3983: draft, said before the hosted hold's sentence.
+  unconfirmed: 'The pacer rides as usual.',
   consented:
     'The AI will coach you on this ride. Write-ups on your server wait until the ride ends.',
   consent: 'Allow the AI pacer',
