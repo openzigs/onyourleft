@@ -114,7 +114,8 @@
  *   under 14.
  * - **18** (#3543): a rider is measured from the line's tail, and a bot that
  *   is last ahead of them in the order but up the road of the bot ahead of
- *   it (a sweep let go, riding back to its seat) is not that tail. Until now
+ *   it (a sweep let go, riding back to its seat) is not that tail while
+ *   the bot ahead of it is still up the road of the rider. Until now
  *   such a bot was the tail the window after its release, so a rider on the
  *   line's last wheel was off the back, the sweep was sent again, and the two
  *   flipped every window until it was back.

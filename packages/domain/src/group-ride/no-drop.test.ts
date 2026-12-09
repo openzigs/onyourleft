@@ -276,6 +276,11 @@ describe('the sweep', () => {
     const after = stepNoDrop(released, viewOf(members, { atMs: released.nextWindowAtMs })).state;
     expect(after).toMatchObject({ standing: 'with', sweep: null });
     expect(after.behindM).toBeCloseTo(0.65, 6);
+    // Past b2, the rider is measured from b3: the nearest of the line still ahead of them.
+    const through = membersAt({ b1: 500, b2: 499.35, b3: 503, you: 499.5 });
+    const past = stepNoDrop(START, viewOf(through)).state;
+    expect(past).toMatchObject({ standing: 'with', sweep: null });
+    expect(past.behindM).toBeCloseTo(3.5, 6);
     // A bot in its seat behind the one ahead of it is still the tail: 12 m back from b3 is gapped.
     const gapped = membersAt({ b1: 500, b2: 499.35, b3: 498.7, you: 486.7 });
     expect(stepNoDrop(START, viewOf(gapped)).state).toMatchObject({

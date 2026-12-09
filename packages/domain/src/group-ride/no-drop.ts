@@ -1063,11 +1063,17 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   const sweeper = ahead.length > 1 ? (last as string) : null;
   // #3543: a sweep let go while it is still up the road of the bot ahead of
   // it in the order is on its way back to its seat, and is not yet the line's
-  // tail. Measured from it the window after the release, a rider on the
-  // line's last wheel was off the back, so the sweep was sent again, and the
-  // two flipped every window until it was back.
+  // tail while that bot is still up the road of the rider. Measured from it
+  // the window after the release, a rider on the line's last wheel was off
+  // the back, so the sweep was sent again, and the two flipped every window
+  // until it was back. A rider past that bot is measured from the sweep, as
+  // before: it is the nearest of the line still ahead of them.
+  const beforeSweeper = ahead[ahead.length - 2];
   const sweepReturning =
-    sweeper !== null && at(sweeper).distanceM > at(ahead[ahead.length - 2] as string).distanceM;
+    sweeper !== null &&
+    beforeSweeper !== undefined &&
+    at(sweeper).distanceM > at(beforeSweeper).distanceM &&
+    at(beforeSweeper).distanceM >= rider.distanceM;
   let standing: RiderStanding = 'with';
   let behindM = 0;
   if (last !== undefined || broke || stillAway) {
