@@ -776,7 +776,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   by the owner's ruling of 2026-12-08** in the maintainer session that filed
   [#4004](https://github.com/openzigs/onyourleft/issues/4004) (*"offer the AI bots and the AI pacer
   on the hosted beta, on the project's key through OpenRouter, metered against the $20 ceiling"*).
-  Recorded here in the author's words. It is the *"new owner ruling, with the pages and the consent
+  Recorded here in the author's words; **the decision itself is
+  [ADR 0110](0110-the-ai-pacer-and-ai-bots-on-the-hosted-instances-key.md), Proposed**, which supersedes
+  ADR 0071 D-5.1 and ADR 0072 D-8.1 in part (both say their decisions are reversed only by a superseding
+  ADR), and this entry only points there. It is the *"new owner ruling, with the pages and the consent
   changed first"* that the first entry of 2026-12-08 asks for, for point 8 of the entry of 2026-12-04
   and not for point 9: fit checks stay off the project's key.
   1. **What is built** (#4004). On the hosted instance in Share mode, with

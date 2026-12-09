@@ -3020,6 +3020,10 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly allowance?: Config['allowance'];
     readonly share: boolean;
     readonly serviceConsent?: boolean;
+    /** The rider stores a key of their own: the project's key is then not the one in play. */
+    readonly ownKey?: boolean;
+    /** The operator turns the hosted model off for riders. */
+    readonly hostedOff?: boolean;
   }) {
     // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
     const pick = { kind: 'text' as const, text: ATTACK, usage: { prompt: 900, completion: 12 } };
@@ -3063,6 +3067,39 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         await agree.putHostedConsent({ athleteId: RIDER, origin: HOSTED.origin, recordedAt: 1 });
       } finally {
         await agree.close();
+      }
+    }
+    if (options.ownKey === true || options.hostedOff === true) {
+      const write2 = openServingStore(path);
+      try {
+        if (options.ownKey === true) {
+          const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
+          await write2.putAthleteHostedKey(RIDER, {
+            url: HOSTED.href,
+            model: 'own-model',
+            ...(await sealHostedKey(secret, {
+              athleteId: RIDER,
+              url: HOSTED.href,
+              model: 'own-model',
+              key: 'sk-own-0123456789abcdef',
+            })),
+            setAt: 1,
+          });
+        }
+        if (options.hostedOff === true) {
+          await write2.putAnalysisSetting({
+            localUrl: null,
+            localModel: null,
+            reasoningTokens: null,
+            offerLocal: null,
+            offerHosted: false,
+            othersLocal: null,
+            updatedAt: 1,
+            updatedBy: 'cli',
+          });
+        }
+      } finally {
+        await write2.close();
       }
     }
     const clock = { ms: Date.UTC(2026, 11, 9, 12, 0, 5) };
@@ -3212,6 +3249,31 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           code: 'local_unavailable',
         });
         expect(ride.bodies).toStrictEqual([]);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['a rider with a key of their own', { allowance: MINUTES, share: true, ownKey: true }],
+      ['the hosted model turned off', { allowance: MINUTES, share: true, hostedOff: true }],
+    ] as const)('offers nothing with %s, and counts no minute', async (_, options) => {
+      const ride = await hostedRide(options);
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: false,
+          hosted: false,
+          modelAddress: null,
+        });
+        expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'local_unavailable',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+        expect(await ride.metered()).toMatchObject({
+          month: { reserved: 0, spent: 0 },
+          usage: { rideMinutes: 0 },
+        });
       } finally {
         await ride.model.close();
       }
