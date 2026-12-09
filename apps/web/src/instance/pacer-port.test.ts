@@ -296,7 +296,15 @@ describe('what this device reads back from the instance (#2712)', () => {
 
   it('reads a refusal before a model, a model miss and anything else apart', () => {
     const coded = (code: string) => ({ error: { code } });
-    for (const code of ['tactics_consent_required', 'local_unavailable', 'tactics_busy']) {
+    for (const code of [
+      'tactics_consent_required',
+      'local_unavailable',
+      'tactics_busy',
+      // #4004: the project's key, refused for the rest of the ride.
+      'hosted_quota_used',
+      'hosted_ceiling_reached',
+      'hosted_unavailable',
+    ]) {
       expect(parsePacerReply(409, coded(code))).toEqual({ kind: 'refused' });
     }
     expect(parsePacerReply(502, coded('tactics_invalid'))).toEqual({ kind: 'invalid' });
@@ -319,6 +327,23 @@ describe('what this device reads back from the instance (#2712)', () => {
       instance: 'https://ride.example',
       modelAddress: 'http://127.0.0.1:11434/v1',
       consented: false,
+    });
+    // #4004: the project's hosted instance says its model is an AI service on its own key.
+    expect(
+      parsePacerStatus({
+        offered: true,
+        instance: 'https://ride.example',
+        modelAddress: 'https://models.example',
+        consent: null,
+        consented: true,
+        hosted: true,
+      }),
+    ).toEqual({
+      kind: 'offered',
+      instance: 'https://ride.example',
+      modelAddress: 'https://models.example',
+      consented: true,
+      hosted: true,
     });
     expect(parsePacerStatus({ offered: false, consented: false })).toEqual({ kind: 'not-offered' });
     expect(parsePacerStatus({ offered: true, consented: false })).toEqual({ kind: 'unavailable' });

@@ -157,6 +157,38 @@ describe('the AI pacer on the picker — #2712', () => {
   });
 });
 
+describe('the AI pacer on the project’s hosted instance, on its own key — #4004', () => {
+  /** {@link offering}, as the hosted instance says it: an AI service at its origin. */
+  function hostedOffering(): PacerPort {
+    const local = offering();
+    const hosted = (status: PacerStatus): PacerStatus =>
+      status.kind === 'offered'
+        ? { ...status, modelAddress: 'https://models.example', hosted: true }
+        : status;
+    return {
+      ...local,
+      pacerStatus: async () => hosted(await local.pacerStatus()),
+      consentToPacer: async (status) => hosted(await local.consentToPacer(status)),
+    };
+  }
+
+  it('words the consent for the AI service and its minutes, and once agreed says nothing of write-ups waiting', async () => {
+    mounted = await aiPacerOn(hostedOffering());
+    const asked = mounted.container.textContent ?? '';
+    expect(asked).toContain('asks the AI service at https://models.example on its own key');
+    expect(asked).toContain('monthly AI minutes');
+    expect(asked).toContain('heart rate');
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    await activateWithKeyboard(buttonNamed(mounted.container, 'Allow the AI pacer') as HTMLElement);
+    await settle();
+    await settle();
+    const agreed = mounted.container.textContent ?? '';
+    expect(agreed).toContain('The AI will coach you on this ride, within your monthly AI minutes.');
+    expect(agreed).not.toContain('Write-ups on your server wait');
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+});
+
 describe('the model is warmed from the ride menu, not at “Go” — #2835, ADR 0083 D-4', () => {
   it('warms it when the switch goes on and the rider had already agreed', async () => {
     const warmed = { count: 0 };

@@ -224,19 +224,24 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('puts only write-ups on the project’s key: no pacer, bot minutes or fit checks (Fable finding 4)', () => {
+  it('puts write-ups and, since #4004, the AI pacer’s and AI bots’ minutes on the project’s key, and no fit checks (Fable finding 4; the owner’s ruling of 2026-12-08 on #4004)', () => {
     const terms = asProse(read('docs/hosted/terms-of-service.md'));
     const record = asProse(read('docs/hosted/processing-agreements.md'));
     for (const text of [POLICY, asProse(PAGE), terms, record]) {
-      expect(text).not.toMatch(/bike-fit check|fit checks a month|allowance of minutes/);
+      expect(text).not.toMatch(/bike-fit check|fit checks a month/);
+      expect(text).not.toContain('never the AI pacer, the AI bots');
     }
     expect(POLICY).toContain(
-      'write-ups only; never the AI pacer, the AI bots, a picture or a re-plan',
+      'write-ups, and the AI pacer and the AI bots during a ride; never a picture or a re-plan',
     );
+    expect(POLICY).toContain('a monthly allowance of minutes of the AI pacer and the AI bots');
     expect(asProse(PAGE)).toContain(
-      'write-ups only: never the AI pacer, the AI bots, a picture or a re-plan',
+      'write-ups, and the AI pacer and the AI bots during a ride: never a picture or a re-plan',
     );
-    expect(record).toContain("write-ups on the project's key, and nothing else");
+    expect(terms).toContain('some minutes a month of the AI pacer and AI bots on our key');
+    expect(record).toContain(
+      "write-ups, and the AI pacer and AI bots during a ride ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), on the project's key, and nothing else",
+    );
   });
 
   it('says an app or admin change is kept only with its log entry, and a registration decision goes to both logs (delivery review findings 1 and 5)', () => {
@@ -255,13 +260,13 @@ describe('the privacy policy on the project’s hosted instance (#3515, ADR 0105
     }
   });
 
-  it('sends only a write-up, with the history it looks up, or a picture to a rider’s own-key service; the app never asks it for a re-plan; the pacer and the bots stay on the instance; and says what other riders see (Fable checks of the third and fourth pushes)', () => {
+  it('sends only a write-up, with the history it looks up, or a picture to a rider’s own-key service; the app never asks it for a re-plan, the pacer or the bots; and says what other riders see (Fable checks of the third and fourth pushes; #4004)', () => {
     const page = asProse(PAGE);
     expect(page).toContain(
       'on a key you hold yourself, the hosted instance passes a ride for a write-up, with the parts of your history the model looks up, or a picture, to the service you named',
     );
     expect(page).toContain(
-      "This app never asks it for a re-plan, and the AI pacer and the AI bots run only on a model on the instance's own machine.",
+      "This app never asks it for a re-plan, the AI pacer or the AI bots: on the hosted instance those two run only on the project's key, through the AI model service below.",
     );
     expect(page).not.toContain('never go to it, or to any other service');
     expect(page).not.toContain("a re-plan's blocks");

@@ -649,6 +649,18 @@ export function askLapRaceModel(
 
 const REASONS: ReadonlySet<string> = new Set(MODEL_TACTICS_LOG_REASONS);
 
+/**
+ * #4004: refusals on the project's hosted instance that hold for the rest of
+ * the month, or until the operator acts — the rider's minutes used, the
+ * month's ceiling reached, no service to send to. On one the race stops
+ * asking and rides its seeded tactics, as a refused start does, and says so.
+ */
+const FOR_THE_REST_OF_THE_RACE: ReadonlySet<ModelTacticsLogReason> = new Set([
+  'hosted_quota_used',
+  'hosted_ceiling_reached',
+  'hosted_unavailable',
+]);
+
 /** A refusal's code as the log keeps it: one of the closed list, else `refused`. */
 function refusalReason(code: string | undefined): ModelTacticsLogReason {
   return code !== undefined && REASONS.has(code) ? (code as ModelTacticsLogReason) : 'refused';
@@ -676,7 +688,7 @@ export function answerLapRaceModel(
       return settled(model, { ...times, outcome: 'failed', reason: 'unreachable' });
     case 'refused': {
       const reason = refusalReason(reply.code);
-      return settled(model, {
+      const next = settled(model, {
         ...times,
         outcome:
           reason === 'tactics_invalid'
@@ -686,6 +698,7 @@ export function answerLapRaceModel(
               : 'refused',
         reason,
       });
+      return FOR_THE_REST_OF_THE_RACE.has(reason) ? { ...next, unavailable: reason } : next;
     }
     case 'answer': {
       let text: string;

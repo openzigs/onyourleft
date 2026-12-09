@@ -772,3 +772,36 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - **Still open**: Q1's open-weight model (to be picked after #3516) and its EU routing, Q4(b),
     and the rest of Q5. Q3, Q8 and Q9 were answered earlier the same day, in the owner's comment
     on #3504, and are recorded with #3510's work.
+- **2026-12-09** — **The AI pacer and the AI bots are put back on the project's key, for the beta,
+  by the owner's ruling of 2026-12-08** in the maintainer session that filed
+  [#4004](https://github.com/openzigs/onyourleft/issues/4004) (*"offer the AI bots and the AI pacer
+  on the hosted beta, on the project's key through OpenRouter, metered against the $20 ceiling"*).
+  Recorded here in the author's words. It is the *"new owner ruling, with the pages and the consent
+  changed first"* that the first entry of 2026-12-08 asks for, for point 8 of the entry of 2026-12-04
+  and not for point 9: fit checks stay off the project's key.
+  1. **What is built** (#4004). On the hosted instance in Share mode, with
+     `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` set, a rider the instance's own model is not offered to
+     may have the AI pacer and the AI bots on the project's key, through the same admission and
+     reservation (`allowance.ts`, kind `ride-ai`), the same whose-key decision (`hosted-key.ts`
+     §`jobKeyHolder`) and the same consent and masking (`source.ts` §`modelForSource`) as a
+     write-up. Each call is admitted before any key is read and counted in the rider's monthly
+     minutes, a minute with any call counted once; a call is never run unmetered. When the minutes
+     or the ceiling are used, the ride carries on with the device's own pacer and seeded bots and
+     says so (point 8's fallback). **Self-hosted instances are unchanged** (D-6.7: Share mode is
+     refused there at start).
+  2. **What it widens.** ADR 0071 D-5.1 (*"No hosted model plays the bots, on any key"*) and ADR 0072
+     D-8.1's same rule for the pacer, on the hosted instance only, and on the project's key only: a
+     key a rider stores takes its place for write-ups, and the pacer and bots are then not offered on
+     the service. The ride's own consent (ADR 0071 D-5.2) still gates every call, naming the
+     service's origin where it named the local model's address. The slot and the warm-up (D-6) do
+     not apply on the service: there is no model on the box to share or to load.
+  3. **The consent and the pages.** The consent to the shared key gains a version of 2026-12-09
+     naming the pacer and the bots and what each sends; the privacy policy, the Consumer Health Data
+     page, the hosted terms and the processing record say the same. No rider had agreed to the
+     version of 2026-12-08 (no invite was sent), so none is asked again; a later change of these
+     words needs #3982's re-consent first.
+  4. **The figure is not set.** The minutes default to zero, so nothing runs on the project's key,
+     until #4004's measurement (with #3516) of the cost per riding hour, the round trip against the
+     bots' one-call-at-a-time cadence and the decision quality on the shortlisted models; the owner
+     then sets the figure. Point 8's *"starting at 30 minutes a month"* is the proposal it is
+     measured against.

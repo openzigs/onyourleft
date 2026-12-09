@@ -17,6 +17,7 @@
  * | `OYL_INSTANCE_AI_FREE_WRITE_UPS` | The write-ups a new account is given once (ADR 0106 D-2): `3` |
  * | `OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH` | A paying rider's write-ups a month: `30` |
  * | `OYL_INSTANCE_AI_REPLANS_PER_MONTH` | Re-plans a month, any rider; still ADR 0105 Q5 |
+ * | `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` | Minutes a month of riding with the AI pacer or AI bots on the project's key, any rider (#4004, ADR 0105's amendment of 2026-12-04, point 8). Unset or `0`: neither runs on it |
  *
  * ⚠️ **Once metering is on, an unset quota is ZERO, not unlimited** (the
  * review of #3506, on #3513): until Q5 sets a re-plan quota, re-plans on the
@@ -37,6 +38,7 @@ export interface RawAllowanceSettings {
   readonly aiFreeWriteUps?: string | undefined;
   readonly aiWriteUpsPerMonth?: string | undefined;
   readonly aiReplansPerMonth?: string | undefined;
+  readonly aiRideMinutesPerMonth?: string | undefined;
 }
 
 /** The allowance, on an instance that meters hosted AI. */
@@ -50,6 +52,12 @@ export interface AllowanceSettings {
   readonly freeWriteUps: number;
   readonly writeUpsPerMonth: number;
   readonly replansPerMonth: number;
+  /**
+   * Minutes a month a rider may ride with the AI pacer or AI bots on the
+   * project's key (#4004): a minute in which one of their calls was admitted
+   * counts once, however many calls it held.
+   */
+  readonly rideMinutesPerMonth: number;
 }
 
 /** The most a dollar amount here may be: a guard against a typo, not a policy. */
@@ -112,6 +120,7 @@ export function readAllowanceSettings(
   const free = count('OYL_INSTANCE_AI_FREE_WRITE_UPS', raw.aiFreeWriteUps);
   const writeUps = count('OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH', raw.aiWriteUpsPerMonth);
   const replans = count('OYL_INSTANCE_AI_REPLANS_PER_MONTH', raw.aiReplansPerMonth);
+  const rideMinutes = count('OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH', raw.aiRideMinutesPerMonth);
 
   if ((input === undefined) !== (output === undefined) && problems.length === before) {
     problems.push(
@@ -126,6 +135,7 @@ export function readAllowanceSettings(
       ['OYL_INSTANCE_AI_FREE_WRITE_UPS', raw.aiFreeWriteUps],
       ['OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH', raw.aiWriteUpsPerMonth],
       ['OYL_INSTANCE_AI_REPLANS_PER_MONTH', raw.aiReplansPerMonth],
+      ['OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH', raw.aiRideMinutesPerMonth],
     ].filter(([, value]) => set(value) !== undefined);
     if (stray.length > 0) {
       problems.push(
@@ -154,6 +164,7 @@ export function readAllowanceSettings(
     freeWriteUps: free ?? 0,
     writeUpsPerMonth: writeUps ?? 0,
     replansPerMonth: replans ?? 0,
+    rideMinutesPerMonth: rideMinutes ?? 0,
   };
 }
 

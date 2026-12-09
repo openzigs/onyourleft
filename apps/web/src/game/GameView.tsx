@@ -5490,7 +5490,17 @@ function GameScreen({
         if (send !== undefined) {
           void tacticsRef.current?.decideTactics(send.input).then((reply) => {
             const now = lapRaceRef.current;
-            if (now !== undefined) lapRaceRef.current = answerLapRaceRide(now, send.ask, reply);
+            if (now === undefined) return;
+            const answered = answerLapRaceRide(now, send.ask, reply);
+            lapRaceRef.current = answered;
+            // #4004: a refusal that holds for the rest of the race (the month's
+            // AI minutes used on the hosted instance) is said, as a refused start is.
+            if (now.model?.unavailable === undefined && answered.model?.unavailable !== undefined) {
+              const line = lapRaceModelNote(answered);
+              if (line !== undefined) {
+                setAiBotsNotice({ text: line, from: simulationRef.current?.state.elapsed ?? 0 });
+              }
+            }
           });
         }
         // #2461, ADR 0067 D-3.3: the rider's draft from the field, ridden from
@@ -6549,6 +6559,8 @@ function GameScreen({
                     instance: tacticsStatus.instance,
                     modelAddress: tacticsStatus.modelAddress,
                     consented: tacticsStatus.consented,
+                    // #4004: the project's hosted instance's AI service, worded as one.
+                    ...(tacticsStatus.hosted === true ? { hosted: true as const } : {}),
                     onConsent: () => {
                       consentToTactics(tacticsStatus);
                     },

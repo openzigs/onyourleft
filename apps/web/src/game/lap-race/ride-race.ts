@@ -903,11 +903,14 @@ export function lapRaceHud(
 export const AI_BOTS_RACE_TEXT = {
   racing: 'AI bots: your instance’s model picks their moves.',
   unavailable: 'AI bots are not available right now. The bots race on their own.',
+  /** #4004: the rider's monthly minutes on the project's hosted instance are used. */
+  minutesUsed: 'AI bots: your AI minutes for this month are used. The bots race on their own.',
 } as const;
 
 /** @see AI_BOTS_RACE_TEXT */
 export function lapRaceModelNote(ride: LapRaceRide): string | undefined {
   if (ride.model === undefined) return undefined;
+  if (ride.model.unavailable === 'hosted_quota_used') return AI_BOTS_RACE_TEXT.minutesUsed;
   return ride.model.unavailable === undefined
     ? AI_BOTS_RACE_TEXT.racing
     : AI_BOTS_RACE_TEXT.unavailable;

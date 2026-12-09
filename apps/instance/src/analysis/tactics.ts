@@ -69,6 +69,32 @@
  * gate and rate limit and **takes no slot**: a rider reading the ride menu
  * holds up no write-up and no other rider's race.
  *
+ * ## On the project's key, on the hosted instance only (#4004)
+ *
+ * The owner's ruling of 2026-12-08 on #4004 widens step 1 on the project's
+ * hosted instance, in Share mode, for a rider the local model is not offered
+ * to: the call may go to the hosted service on the PROJECT's key
+ * ({@link TacticsOptions.hosted}). A self-hosted instance never has that port
+ * (Share mode is refused there at start, ADR 0105 D-6.7), so on it nothing
+ * here changed. On that path:
+ *
+ * - **The address a consent names is the service's ORIGIN**, and the status
+ *   says `hosted`, so the device words its consent for a service and not the
+ *   instance's own model. Step 2 is otherwise the same: a consent naming
+ *   another address is none, so a moved service withdraws it.
+ * - **Every call is admitted first** (`allowance.ts`, kind `ride-ai`): the
+ *   rider's monthly minutes and the month's ceiling, a reservation of the
+ *   call's worst case written, before any key is read. A refusal is
+ *   `hosted_quota_used`, `hosted_ceiling_reached` or `hosted_unavailable`,
+ *   and the device rides its own rules for the rest of the ride.
+ * - **The model is the write-up's**: the same source, consent naming the
+ *   origin, key decision (`hosted-key.ts` §`jobKeyHolder`, the reservation
+ *   checked again) and masking (`source.ts` §`modelForSource`), so there is no
+ *   second key choice here. One turn, no tools, and the call's reservation
+ *   settled to the tokens the service reported as soon as it answers.
+ * - **No slot, no hold and no warm-up**: there is no model on the box to
+ *   share or load. `start` and `warmPacer` pass the gate and send nothing.
+ *
  * ## Warm-up (D-6.5)
  *
  * `start` claims the slot and sends one call of the same shape about a fixed
@@ -88,10 +114,12 @@ import {
 
 import type { Caller, Outcome } from '../auth/identity.ts';
 import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
-import type { FieldProblem } from '../errors.ts';
+import type { ErrorCode, FieldProblem } from '../errors.ts';
 import type { Resolver } from '../history/address.ts';
 import type { SqlStore } from '../store/sql-store.ts';
+import type { JobSpend } from './allowance.ts';
 import { askLocal } from './local-server.ts';
+import type { ModelConnection } from './model-turn.ts';
 import { PACER_WARM_UP_INPUT, pacerRequest } from './pacer-prompt.ts';
 import type { EffectiveAnalysisSettings } from './settings.ts';
 import { TACTICS_PROMPT_VERSION, tacticsRequest, WARM_UP_INPUT } from './tactics-prompt.ts';
@@ -248,6 +276,35 @@ export interface TacticsOptions {
   readonly warmUpWaitMs?: number;
   /** Where each bot decision's line goes (#2836); nowhere unless given. */
   readonly logCall?: (line: TacticsCallLine) => void;
+  /**
+   * The project's key, on the hosted instance in Share mode only (#4004).
+   * Absent — every self-hosted instance — nothing hosted is ever read.
+   */
+  readonly hosted?: TacticsHosted;
+  /** A fresh id for one hosted call's reservation; `crypto.randomUUID` unless a test's. */
+  readonly callId?: () => string;
+}
+
+/**
+ * **The AI pacer and AI bots on the project's key** (#4004): what
+ * `instance.ts` hands {@link createTactics} on the hosted instance in Share
+ * mode, built over the write-ups' own admission, key decision and source.
+ */
+export interface TacticsHosted {
+  /**
+   * The service `athleteId`'s calls would go to on the project's key now —
+   * its ORIGIN, what a consent names, and the model's name for the call's log
+   * line — or `undefined` when it is not offered to them. Reads no key.
+   */
+  offered(
+    athleteId: string,
+  ): Promise<{ readonly address: string; readonly model: string } | undefined>;
+  /** Admit one call (`allowance.ts`, kind `ride-ai`): the refusal's code, or `undefined` once reserved. */
+  admit(athleteId: string, callId: string): Promise<ErrorCode | undefined>;
+  /** The masked connection the admitted call runs on, or `undefined` when there is none: nothing sent. */
+  model(athleteId: string, callId: string): Promise<ModelConnection | undefined>;
+  /** Settle the call's reservation. Never throws. */
+  settle(athleteId: string, callId: string, spend: JobSpend): Promise<void>;
 }
 
 /** What `GET /v1/analysis/tactics` answers. */
@@ -262,6 +319,11 @@ export interface TacticsStatus {
   readonly consent: { readonly modelAddress: string; readonly recordedAt: number } | null;
   /** Whether a model race may run now: offered, and a consent naming the address it is at. */
   readonly consented: boolean;
+  /**
+   * Whether the model is a hosted service on the project's key (#4004), not
+   * the instance's own: `modelAddress` is then that service's origin.
+   */
+  readonly hosted: boolean;
 }
 
 export interface Tactics {
@@ -328,6 +390,37 @@ function originOf(text: string): string | undefined {
   }
 }
 
+/** Where one athlete's calls go now: the instance's own model, or (#4004) the project's key. */
+type Where =
+  | {
+      readonly kind: 'local';
+      readonly address: string;
+      readonly model: NonNullable<TacticsLocal['model']>;
+    }
+  | { readonly kind: 'hosted'; readonly address: string; readonly model: string };
+
+/**
+ * One turn's words, read back from an `/api/chat` body this file built
+ * (`tactics-prompt.ts` §`tacticsRequest`, `pacer-prompt.ts` §`pacerRequest`):
+ * the system prompt, the one user message, the temperature and the answer's
+ * bound. So the hosted path sends the very prompt the local one does.
+ */
+function turnOf(body: Readonly<Record<string, unknown>>): {
+  readonly system: string;
+  readonly user: string;
+  readonly temperature: number | undefined;
+  readonly mostTokens: number;
+} {
+  const messages = body.messages as readonly { readonly content: string }[];
+  const settings = body.options as { readonly temperature?: number; readonly num_predict: number };
+  return {
+    system: messages[0]?.content ?? '',
+    user: messages[1]?.content ?? '',
+    temperature: settings.temperature,
+    mostTokens: settings.num_predict,
+  };
+}
+
 export function createTactics(options: TacticsOptions): Tactics {
   const { store, hold, now } = options;
   const answerWaitMs = options.answerWaitMs ?? TACTICS_ANSWER_WAIT_MS;
@@ -345,25 +438,35 @@ export function createTactics(options: TacticsOptions): Tactics {
     resolve: options.resolve,
     ...(options.fetch === undefined ? {} : { fetch: options.fetch }),
   };
+  const callId = options.callId ?? (() => crypto.randomUUID());
 
-  /** The local model for `athleteId` when it is offered to them, else `undefined`. */
-  async function offeredModel(athleteId: string): Promise<TacticsLocal['model']> {
+  /**
+   * Where `athleteId`'s calls go now, else `undefined`: the local model when
+   * it is offered to them, as before; else (#4004) the project's key where the
+   * hosted port offers it.
+   */
+  async function whereFor(athleteId: string): Promise<Where | undefined> {
     const local = await options.local(athleteId);
-    return local.offered ? local.model : undefined;
+    if (local.offered && local.model !== undefined) {
+      return { kind: 'local', address: local.model.baseUrl.href, model: local.model };
+    }
+    const hosted = await options.hosted?.offered(athleteId);
+    return hosted === undefined ? undefined : { kind: 'hosted', ...hosted };
   }
 
   async function status(athleteId: string): Promise<TacticsStatus> {
-    const model = await offeredModel(athleteId);
+    const where = await whereFor(athleteId);
     const consent = await store.getTacticsConsent(athleteId);
     return {
-      offered: model !== undefined,
+      offered: where !== undefined,
       instance: options.origin,
-      modelAddress: model?.baseUrl.href ?? null,
+      modelAddress: where?.address ?? null,
       consent:
         consent === undefined
           ? null
           : { modelAddress: consent.modelAddress, recordedAt: consent.recordedAt },
-      consented: model !== undefined && consent?.modelAddress === model.baseUrl.href,
+      consented: where !== undefined && consent?.modelAddress === where.address,
+      hosted: where?.kind === 'hosted',
     };
   }
 
@@ -374,16 +477,82 @@ export function createTactics(options: TacticsOptions): Tactics {
   async function gate(
     athleteId: string,
   ): Promise<
-    | { readonly ok: true; readonly model: NonNullable<TacticsLocal['model']> }
+    | { readonly ok: true; readonly where: Where }
     | { readonly ok: false; readonly code: 'local_unavailable' | 'tactics_consent_required' }
   > {
-    const model = await offeredModel(athleteId);
-    if (model === undefined) return { ok: false, code: 'local_unavailable' };
+    const where = await whereFor(athleteId);
+    if (where === undefined) return { ok: false, code: 'local_unavailable' };
     const consent = await store.getTacticsConsent(athleteId);
-    if (consent?.modelAddress !== model.baseUrl.href) {
+    if (consent?.modelAddress !== where.address) {
       return { ok: false, code: 'tactics_consent_required' };
     }
-    return { ok: true, model };
+    return { ok: true, where };
+  }
+
+  /**
+   * One call on the project's key (#4004): admitted, then run on the
+   * write-up's own source, then settled. The answer's text and what the
+   * service said it read and wrote, or the code it was refused with. Never
+   * throws.
+   */
+  async function askHosted(
+    athleteId: string,
+    body: Readonly<Record<string, unknown>>,
+  ): Promise<
+    | {
+        readonly refused?: undefined;
+        readonly text: string | undefined;
+        readonly tokensIn?: number;
+        readonly tokensOut?: number;
+      }
+    | { readonly refused: ErrorCode }
+  > {
+    const hosted = options.hosted;
+    if (hosted === undefined || stopping.signal.aborted) return { refused: 'hosted_unavailable' };
+    const id = callId();
+    // Admitted, and so counted and reserved, before any key is read.
+    const refused = await hosted.admit(athleteId, id);
+    if (refused !== undefined) return { refused };
+    let model: ModelConnection | undefined;
+    try {
+      model = await hosted.model(athleteId, id);
+    } catch {
+      model = undefined;
+    }
+    if (model === undefined) {
+      await hosted.settle(athleteId, id, 'nothing-sent');
+      return { refused: 'hosted_unavailable' };
+    }
+    const turn = turnOf(body);
+    let answered: Awaited<ReturnType<ModelConnection['turn']>>;
+    try {
+      answered = await model.turn({
+        system: turn.system,
+        messages: [{ role: 'user', text: turn.user }],
+        tools: [],
+        maxOutputTokens: turn.mostTokens + (model.reasoningTokens ?? 0),
+        ...(turn.temperature === undefined ? {} : { temperature: turn.temperature }),
+        timeoutMilliseconds: answerWaitMs,
+        signal: stopping.signal,
+      });
+    } catch {
+      answered = { ok: false, failure: 'unreachable' };
+    }
+    const usage = answered.ok ? answered.usage : {};
+    const { inputTokens, outputTokens } = usage;
+    // What the service said the call read and wrote, or its whole worst case.
+    await hosted.settle(
+      athleteId,
+      id,
+      inputTokens === undefined || outputTokens === undefined
+        ? 'unknown'
+        : { tokensIn: inputTokens, tokensOut: outputTokens },
+    );
+    return {
+      text: answered.ok ? answered.text : undefined,
+      ...(inputTokens === undefined ? {} : { tokensIn: inputTokens }),
+      ...(outputTokens === undefined ? {} : { tokensOut: outputTokens }),
+    };
   }
 
   /** One `/api/chat` call: the body it answered, or `undefined` for none. Never throws. */
@@ -441,8 +610,8 @@ export function createTactics(options: TacticsOptions): Tactics {
     status: (caller) => status(caller.athleteId),
 
     async recordConsent(caller, body) {
-      const model = await offeredModel(caller.athleteId);
-      if (model === undefined) return { ok: false, code: 'local_unavailable' };
+      const where = await whereFor(caller.athleteId);
+      if (where === undefined) return { ok: false, code: 'local_unavailable' };
       const problems: FieldProblem[] = [];
       for (const field of Object.keys(body)) {
         if (field !== 'instance' && field !== 'modelAddress') {
@@ -453,16 +622,16 @@ export function createTactics(options: TacticsOptions): Tactics {
       if (typeof instance !== 'string' || originOf(instance) !== options.origin) {
         problems.push({ field: 'instance', problem: 'must be this instance' });
       }
-      if (modelAddress !== model.baseUrl.href) {
+      if (modelAddress !== where.address) {
         problems.push({
           field: 'modelAddress',
-          problem: 'must be the local model address this instance names now',
+          problem: 'must be the model address this instance names now',
         });
       }
       if (problems.length > 0) return refused(problems);
       const put = await store.putTacticsConsent({
         athleteId: caller.athleteId,
-        modelAddress: model.baseUrl.href,
+        modelAddress: where.address,
         recordedAt: Math.floor(now() / 1000),
       });
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
@@ -480,8 +649,10 @@ export function createTactics(options: TacticsOptions): Tactics {
       if (!gated.ok) return gated;
       // A start reaches the model too (its warm-up), so it counts as a decision does.
       if (!decisions.allow(caller.athleteId)) return { ok: false, code: 'rate_limited' };
+      // #4004: the project's key has no slot to claim and no model to load.
+      if (gated.where.kind === 'hosted') return { ok: true, value: { warming: false } };
       if (hold.claim(caller.athleteId) === 'busy') return { ok: false, code: 'tactics_busy' };
-      return { ok: true, value: { warming: warmUp(caller.athleteId, gated.model) } };
+      return { ok: true, value: { warming: warmUp(caller.athleteId, gated.where.model) } };
     },
 
     async decide(caller, body) {
@@ -496,32 +667,48 @@ export function createTactics(options: TacticsOptions): Tactics {
       if (deciding.has(caller.athleteId) || !decisions.allow(caller.athleteId)) {
         return { ok: false, code: 'rate_limited' };
       }
-      if (hold.claim(caller.athleteId) === 'busy') return { ok: false, code: 'tactics_busy' };
+      const { where } = gated;
+      if (where.kind === 'local' && hold.claim(caller.athleteId) === 'busy') {
+        return { ok: false, code: 'tactics_busy' };
+      }
       deciding.add(caller.athleteId);
       const askedAt = now();
-      let answered: unknown;
+      let text: string | undefined;
+      let figures: ReturnType<typeof tacticsCallFigures>;
       try {
-        answered = await call(
-          gated.model,
-          tacticsRequest(gated.model.model, input.value),
-          answerWaitMs,
-        );
+        if (where.kind === 'hosted') {
+          // #4004: one call on the project's key, admitted before any key is read.
+          const asked = await askHosted(caller.athleteId, tacticsRequest(where.model, input.value));
+          if (asked.refused !== undefined) return { ok: false, code: asked.refused };
+          text = asked.text;
+          figures = {
+            ...(asked.tokensIn === undefined ? {} : { tokensIn: asked.tokensIn }),
+            ...(asked.tokensOut === undefined ? {} : { tokensOut: asked.tokensOut }),
+          };
+        } else {
+          const answered = await call(
+            where.model,
+            tacticsRequest(where.model.model, input.value),
+            answerWaitMs,
+          );
+          text = contentOf(answered);
+          figures = tacticsCallFigures(answered);
+        }
       } finally {
         deciding.delete(caller.athleteId);
         // An answer is the race's activity too: one that waited behind a write-up keeps its hold.
-        hold.touch(caller.athleteId);
+        if (where.kind === 'local') hold.touch(caller.athleteId);
       }
-      const text = contentOf(answered);
       // Read against the menu this ask offered, and no other move.
       const read =
         text === undefined ? undefined : readModelTacticsAnswer(text, input.value.you.menu);
       // #2836: one line a call. Figures and closed words; never the text, never the pick.
       options.logCall?.({
         prompt: TACTICS_PROMPT_VERSION,
-        model: gated.model.model,
+        model: where.kind === 'local' ? where.model.model : where.model,
         state: read === undefined ? 'failed' : read.ok ? 'decision' : 'invalid',
         ms: Math.max(0, now() - askedAt),
-        ...tacticsCallFigures(answered),
+        ...figures,
       });
       if (read === undefined) return { ok: false, code: 'tactics_failed' };
       return read.ok ? { ok: true, value: read.pick } : { ok: false, code: 'tactics_invalid' };
@@ -539,14 +726,24 @@ export function createTactics(options: TacticsOptions): Tactics {
       if (deciding.has(caller.athleteId) || !decisions.allow(caller.athleteId)) {
         return { ok: false, code: 'rate_limited' };
       }
-      if (hold.claim(caller.athleteId) === 'busy') return { ok: false, code: 'tactics_busy' };
+      const { where } = gated;
+      if (where.kind === 'local' && hold.claim(caller.athleteId) === 'busy') {
+        return { ok: false, code: 'tactics_busy' };
+      }
       deciding.add(caller.athleteId);
       let text: string | undefined;
       try {
-        text = await ask(gated.model, pacerRequest(gated.model.model, input.value), answerWaitMs);
+        if (where.kind === 'hosted') {
+          // #4004: one call on the project's key, admitted before any key is read.
+          const asked = await askHosted(caller.athleteId, pacerRequest(where.model, input.value));
+          if (asked.refused !== undefined) return { ok: false, code: asked.refused };
+          text = asked.text;
+        } else {
+          text = await ask(where.model, pacerRequest(where.model.model, input.value), answerWaitMs);
+        }
       } finally {
         deciding.delete(caller.athleteId);
-        hold.touch(caller.athleteId);
+        if (where.kind === 'local') hold.touch(caller.athleteId);
       }
       if (text === undefined) return { ok: false, code: 'tactics_failed' };
       // Read field by field, and the line screened, before anything goes back (ADR 0072 D-3, D-4).
@@ -561,8 +758,11 @@ export function createTactics(options: TacticsOptions): Tactics {
       if (!gated.ok) return gated;
       // It reaches the model, so it counts as a decision does; it claims no slot.
       if (!decisions.allow(caller.athleteId)) return { ok: false, code: 'rate_limited' };
-      const body = pacerRequest(gated.model.model, PACER_WARM_UP_INPUT, WARM_UP_TOKENS);
-      return { ok: true, value: { warming: warmUp(caller.athleteId, gated.model, body) } };
+      // #4004: nothing to load on the project's key, and a call there costs money.
+      if (gated.where.kind === 'hosted') return { ok: true, value: { warming: false } };
+      const { model } = gated.where;
+      const body = pacerRequest(model.model, PACER_WARM_UP_INPUT, WARM_UP_TOKENS);
+      return { ok: true, value: { warming: warmUp(caller.athleteId, model, body) } };
     },
 
     end(caller) {

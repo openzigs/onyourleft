@@ -19,13 +19,14 @@ import {
   pictureHostedKeyState,
   jobHostedKeyState,
   jobKeyHolder,
+  hostedOriginOf,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
 import { createHostedSettings, type HostedSettings } from './analysis/hosted-settings.ts';
 import { createHostedAllowance, type HostedAllowance } from './analysis/allowance.ts';
 import { agentEngine, replanEngine } from './analysis/engine.ts';
-import type { SourceOptions, SourcesForJob } from './analysis/source.ts';
+import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
 import { hostedBehindMasking, readMaskingGuard } from './analysis/hosted.ts';
 import { forgetMaskingOnRefusal } from './analysis/masking-item.ts';
@@ -33,6 +34,7 @@ import {
   createTactics,
   tacticsLocalOf,
   type Tactics,
+  type TacticsHosted,
   type TacticsLocal,
 } from './analysis/tactics.ts';
 import { createRaceHold } from './analysis/tactics-hold.ts';
@@ -275,6 +277,13 @@ export interface StartedInstance {
    * until the store is open on an instance with accounts.
    */
   sidePose(): SidePose | undefined;
+  /**
+   * The AI pacer's and AI bots' calls (#2709, #2712), as the routes are handed
+   * them: what `instance.test.ts` reads to show a call on the project's key is
+   * admitted, keyed, sourced and masked as a write-up is (#4004). `undefined`
+   * until the store is open on an instance with accounts.
+   */
+  tactics(): Tactics | undefined;
   /**
    * The hosted model key (#1097), opened with `OYL_INSTANCE_SECRET_KEY` if it
    * can be — what `analysis/source.ts` §`modelForSource` is handed by the
@@ -1144,10 +1153,46 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           effectiveAnalysisSettings(await reading.getAnalysisSetting(), options.config),
           (await roles.roleOf(athleteId)) === 'owner',
         );
+      // #4004 (the owner's ruling of 2026-12-08): on the hosted instance in
+      // Share mode, with a monthly allowance of minutes set, a rider the local
+      // model is not offered to may have the AI pacer and AI bots on the
+      // project's key — admitted, keyed, sourced and masked as a write-up is,
+      // and only once their consent to the service names its origin. On every
+      // other instance `shared` is false (ADR 0105 D-6.7), and this is absent.
+      const rideMinutes = options.config.allowance?.rideMinutesPerMonth ?? 0;
+      const tacticsHosted: TacticsHosted | undefined =
+        shared && rideMinutes > 0
+          ? {
+              offered: async (athleteId) => {
+                const settings = effectiveAnalysisSettings(
+                  await reading.getAnalysisSetting(),
+                  options.config,
+                );
+                if (!settings.offerHosted) return undefined;
+                const holder = await jobKeyHolder(reading, athleteId, shared);
+                if (holder.on !== 'project') return undefined;
+                const address = hostedOriginOf(holder.row.url);
+                const consent = await reading.getHostedConsent(athleteId);
+                // Offered only under the rider's consent to the service, naming its origin.
+                if (address === undefined || hostedOriginOf(consent?.origin ?? '') !== address) {
+                  return undefined;
+                }
+                return { address, model: holder.row.model };
+              },
+              admit: (athleteId, id) =>
+                allowance.admit(athleteId, id, 'instance-hosted', 'ride-ai'),
+              model: async (athleteId, id) => {
+                const got = await modelForSource('instance-hosted', athleteId, sources, id);
+                return got.ok ? got.model : undefined;
+              },
+              settle: (athleteId, id, spend) => allowance.settle(athleteId, id, spend),
+            }
+          : undefined;
       tactics = createTactics({
         store,
         origin: identity.origin,
         local: tacticsLocal,
+        ...(tacticsHosted === undefined ? {} : { hosted: tacticsHosted }),
         hold,
         resolve,
         now,
@@ -1552,6 +1597,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
     analysisModel: () => analysisModel,
     analysisJobs: () => analysisJobs,
     hostedSettings: () => hostedSettings,
+    tactics: () => tactics,
     sidePose: () => sidePose,
     jobsRecovered: opened.then(() => jobsRecovered),
     hostedModelKey: async () =>

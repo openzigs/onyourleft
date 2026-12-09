@@ -201,6 +201,7 @@ services:
       OYL_INSTANCE_AI_FREE_WRITE_UPS: ${OYL_INSTANCE_AI_FREE_WRITE_UPS:-}
       OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH: ${OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH:-}
       OYL_INSTANCE_AI_REPLANS_PER_MONTH: ${OYL_INSTANCE_AI_REPLANS_PER_MONTH:-}
+      OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH: ${OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH:-}
       # #3512: Share mode is the project's hosted instance's only (ADR 0105
       # D-6.7). A home instance is never that one, so OYL_INSTANCE_HOSTED is
       # not passed here, and OYL_INSTANCE_SHARED_MODEL=on is a refusal to start.

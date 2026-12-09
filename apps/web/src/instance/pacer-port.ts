@@ -67,6 +67,12 @@ export type PacerStatus =
       readonly modelAddress: string;
       /** Whether this rider's recorded consent names that address. */
       readonly consented: boolean;
+      /**
+       * #4004: the model is the hosted service the project's hosted instance
+       * reaches on its own key, and `modelAddress` is that service's origin.
+       * Absent from an instance that does not say so.
+       */
+      readonly hosted?: true;
     }
   /** The instance offers this rider no local model now. */
   | { readonly kind: 'not-offered' }
@@ -118,14 +124,20 @@ export type PacerPortDependencies = SealingDependencies;
 /** The status body as a {@link PacerStatus}, or `unavailable` for anything else. */
 export function parsePacerStatus(body: unknown): PacerStatus {
   if (typeof body !== 'object' || body === null) return { kind: 'unavailable' };
-  const { offered, instance, modelAddress, consented } = body as Record<string, unknown>;
+  const { offered, instance, modelAddress, consented, hosted } = body as Record<string, unknown>;
   if (typeof offered !== 'boolean' || typeof consented !== 'boolean')
     return { kind: 'unavailable' };
   if (!offered) return { kind: 'not-offered' };
   if (typeof instance !== 'string' || typeof modelAddress !== 'string') {
     return { kind: 'unavailable' };
   }
-  return { kind: 'offered', instance, modelAddress, consented };
+  return {
+    kind: 'offered',
+    instance,
+    modelAddress,
+    consented,
+    ...(hosted === true ? { hosted } : {}),
+  };
 }
 
 /**
@@ -139,6 +151,12 @@ const REFUSALS: ReadonlySet<unknown> = new Set([
   'tactics_consent_required',
   'tactics_busy',
   'validation_failed',
+  // #4004: on the project's hosted instance, the rider's monthly minutes are
+  // used, the month's ceiling is reached, or there is no service to send to.
+  // The pacer rides the device's own rules for the rest of the ride.
+  'hosted_quota_used',
+  'hosted_ceiling_reached',
+  'hosted_unavailable',
 ]);
 
 /** A decision's answer as a {@link PacerReply}: read again here, whatever the instance checked. */

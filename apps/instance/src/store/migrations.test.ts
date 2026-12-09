@@ -162,7 +162,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
   hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
   hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
-  hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month VALUES ('a', '2026-12', 2, 0)`,
+  // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
+  hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month (athlete_id, month, write_ups, re_plans) VALUES ('a', '2026-12', 2, 0)`,
   hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
@@ -964,6 +965,52 @@ describe('the migrations (#769)', () => {
       admin_passkey_session: 0,
       admin_challenge: 0,
     });
+  });
+
+  it('admits a minute of the AI pacer and AI bots with 0062, and its down spends each open one’s worst case and keeps every other reservation (#4004)', async () => {
+    const path = await freshPath();
+    await withKysely(path, (db) => migrateToLatest(db));
+    seedEveryTable(path);
+    const database = openDatabase(path);
+    try {
+      // An open call of the AI bots, $0.003 reserved, beside the fixture's open write-up's $0.004.
+      database.exec(
+        `INSERT INTO hosted_ai_reservation VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
+      );
+      database.exec(
+        `UPDATE hosted_ai_month SET reserved = reserved + 3000 WHERE month = '2026-12'`,
+      );
+      expect(() =>
+        database.exec(
+          `INSERT INTO hosted_ai_reservation VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
+        ),
+      ).toThrow(/CHECK/);
+    } finally {
+      database.close();
+    }
+    await withKysely(path, async (db) => {
+      while ((await appliedMigrations(db)).at(-1) !== '0062-hosted-ride-minutes') {
+        await migrateDownOne(db);
+      }
+      await migrateDownOne(db);
+    });
+    const undone = openDatabase(path);
+    try {
+      expect(undone.prepare('SELECT job_id, counter FROM hosted_ai_reservation').all()).toEqual([
+        { job_id: 'd'.repeat(32), counter: 'free-write-ups' },
+      ]);
+      // The write-up's $0.004 still reserved; the bots' call's $0.003 spent, beside the $0.0012.
+      expect(
+        undone.prepare(`SELECT reserved, spent FROM hosted_ai_month WHERE month = '2026-12'`).all(),
+      ).toEqual([{ reserved: 4000, spent: 4200 }]);
+      expect(() =>
+        undone.exec(
+          `INSERT INTO hosted_ai_reservation VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
+        ),
+      ).toThrow(/CHECK/);
+    } finally {
+      undone.close();
+    }
   });
 
   it('refuses to undo 0039 while the leaderboard integrity log holds an entry, and changes nothing (#69)', async () => {

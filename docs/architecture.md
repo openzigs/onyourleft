@@ -2182,13 +2182,23 @@ counts it in the rider's counter in one transaction (`sql-store.ts` §`reserveHo
 0060), keyed by the job's id; the job settles when it ends — to its reported tokens, to nothing (and
 the counter back) when nothing was sent, or to its whole worst case when its spend is unknown. The
 month's figures reach `/metrics` with no rider in them, and the alert rules divide the committed
-spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits, the
-real-time AI minutes and the fit-check quota. Since #3512 the operator's key may serve other riders
+spend by the ceiling. What it does not do yet is in #3513: storage, ride and room limits and the
+fit-check quota. Since #4004 it also admits each call of the AI pacer or AI bots on the project's
+key (kind `ride-ai`, one call's worst case, `RIDE_AI_TOKEN_WALL`), counted in the rider's monthly
+minutes (`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH`, migration 0062: a minute with any call counts
+once), and refuses one that would run unmetered. Since #3512 the operator's key may serve other riders
 on the declared hosted instance (`OYL_INSTANCE_SHARED_MODEL`, read only beside
 `OYL_INSTANCE_HOSTED=true` and a ceiling): `hosted-key.ts` §`jobHostedKeyState` for the job sources
 alone, and `source.ts` accepting that one other key under the rider's own consent and guard.
 
 #### Bot-tactics decisions and the model slot — #2709
+
+Since #4004, on the declared hosted instance in Share mode with ride minutes set, a rider the local
+model is not offered to, whose consent to the shared key's service is recorded, is offered the
+AI pacer and AI bots on the project's key instead (`tactics.ts` §`TacticsHosted`): the status says
+`hosted` and names the service's origin, each call is admitted by the allowance before any key is
+read, and runs on the write-up's own `modelForSource` (key decision, consent, masking), one turn
+with no tools; it takes no slot and no warm-up. Every other instance is unchanged.
 
 [ADR 0071](adr/0071-model-chosen-lap-race-bot-tactics-during-a-ride.md) D-3 to D-7. A device racing "AI bots"
 asks its instance for one decision at a time: `POST /v1/analysis/tactics/decide` with `{ input }`,

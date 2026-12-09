@@ -66,14 +66,15 @@ const status: Schema = {
     allowance: {
       type: ['object', 'null'],
       description:
-        'What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.',
+        'What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.',
       properties: {
         freeWriteUps: count('object'),
         writeUps: count(['object', 'null']),
         rePlans: count('object'),
+        rideMinutes: count('object'),
         ceilingReached: { type: 'boolean' },
       },
-      required: ['freeWriteUps', 'writeUps', 'rePlans', 'ceilingReached'],
+      required: ['freeWriteUps', 'writeUps', 'rePlans', 'rideMinutes', 'ceilingReached'],
       additionalProperties: false,
     },
   },

@@ -39,17 +39,28 @@
  *   {@link HostedAllowanceOptions.entitled} is `false` for everyone unless a
  *   test says otherwise.
  * - **A re-plan**: the month's re-plan quota, which is zero while unset.
+ * - **A call of the AI pacer or AI bots** (#4004, `tactics.ts`): the month's
+ *   minutes, which are zero while unset. Each call is admitted on its own,
+ *   reserving its own worst case ({@link RIDE_AI_TOKEN_WALL}), and settled as
+ *   soon as it answers; it counts the minute it falls in, once (`sql-store.ts`
+ *   §`reserveHostedAi`). ⚠️ **Unlike a job, a ride call is never run
+ *   unmetered**: where nothing is metered, or the call would not run on the
+ *   project's key, it is refused `hosted_unavailable`, so the pacer and the
+ *   bots reach a hosted service only on the project's key and only counted.
  */
 
 import type { ErrorCode } from '../errors.ts';
 import type { HostedAiCounter, SqlStore } from '../store/sql-store.ts';
 import { AGENT_TOKEN_BUDGET } from './agent.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
+import { MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
+import { PACER_MOST_TOKENS } from './pacer-prompt.ts';
 import { REPLAN_TOKEN_BUDGET } from './replan-agent.ts';
+import { TACTICS_MOST_TOKENS } from './tactics-prompt.ts';
 import type { AnalysisSource } from './source.ts';
 
-/** The two kinds of job the project's key runs. */
-export type AllowanceKind = 'write-up' | 're-plan';
+/** The two kinds of job the project's key runs, and (#4004) one call of the AI pacer or AI bots. */
+export type AllowanceKind = 'write-up' | 're-plan' | 'ride-ai';
 
 /** What a job's run came to, for its settlement. */
 export type JobSpend =
@@ -92,6 +103,8 @@ export interface AllowanceStatus {
   readonly writeUps: AllowanceCount | null;
   /** This month's re-plans. */
   readonly rePlans: AllowanceCount;
+  /** This month's minutes of the AI pacer and AI bots (#4004). */
+  readonly rideMinutes: AllowanceCount;
   /** Whether the month's ceiling has no room for one more write-up now: everything is refused until next month. */
   readonly ceilingReached: boolean;
 }
@@ -132,10 +145,41 @@ export interface HostedAllowanceOptions {
   readonly now: () => number;
 }
 
+/**
+ * The most one call of the AI pacer or AI bots may READ, tokens (#4004):
+ * **16,384**.
+ *
+ * ## Provenance — a bound, not a measurement
+ *
+ * A token is at least one byte of text, so a call reads no more tokens than
+ * the UTF-8 bytes of its system prompt and its one user message, and a few for
+ * the chat template. The longer of the two system prompts, the pacer's, is
+ * 5,672 bytes, and the device's state is capped at 4,096 characters
+ * (`@onyourleft/domain` §`MODEL_TACTICS_INPUT_MOST_CHARACTERS`; the pacer's at
+ * 2,048) of numbers and closed words, one byte each, which the instance writes
+ * out again with a story line; masking may lengthen a word it replaces.
+ * 16,384 leaves room over a system prompt and half as much again as the
+ * largest state (`allowance.test.ts` holds it there). #4004's measurement
+ * records what a call reads in practice.
+ */
+export const RIDE_AI_INPUT_TOKENS = 16_384;
+
+/**
+ * One call's wall (#4004): what it may read, and what it may write — the
+ * longer of the two prompts' answers, and the most a hosted key may say a turn
+ * spends reasoning (`model-turn.ts` §`MAXIMUM_REASONING_TOKENS`), which the
+ * call adds to its answer's bound and no more.
+ */
+export const RIDE_AI_TOKEN_WALL =
+  RIDE_AI_INPUT_TOKENS +
+  Math.max(TACTICS_MOST_TOKENS, PACER_MOST_TOKENS) +
+  MAXIMUM_REASONING_TOKENS;
+
 /** The token wall each kind of job runs under (ADR 0046 D-7; ADR 0048's re-plan budget). */
 export const TOKEN_WALL: Readonly<Record<AllowanceKind, number>> = {
   'write-up': AGENT_TOKEN_BUDGET,
   're-plan': REPLAN_TOKEN_BUDGET,
+  'ride-ai': RIDE_AI_TOKEN_WALL,
 };
 
 /** The UTC month of `ms`, `2026-12`. */
@@ -175,6 +219,7 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
     s: AllowanceSettings,
   ): Promise<{ readonly counter: HostedAiCounter; readonly limit: number }> {
     if (kind === 're-plan') return { counter: 're-plans', limit: s.replansPerMonth };
+    if (kind === 'ride-ai') return { counter: 'ride-minutes', limit: s.rideMinutesPerMonth };
     return (await entitled(athleteId))
       ? { counter: 'write-ups', limit: s.writeUpsPerMonth }
       : { counter: 'free-write-ups', limit: s.freeWriteUps };
@@ -182,8 +227,10 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
 
   return {
     async admit(athleteId, jobId, source, kind) {
-      if (settings === undefined || source !== 'instance-hosted') return undefined;
-      if (!(await options.onProjectKey(athleteId))) return undefined;
+      // #4004: a ride call is metered on the project's key or not run at all.
+      const unmetered = kind === 'ride-ai' ? 'hosted_unavailable' : undefined;
+      if (settings === undefined || source !== 'instance-hosted') return unmetered;
+      if (!(await options.onProjectKey(athleteId))) return unmetered;
       // Metered, and no price to reserve a worst case at: refused, never run unpriced.
       if (settings.price === undefined) return 'hosted_unavailable';
       const { counter, limit } = await counterFor(athleteId, kind, settings);
@@ -251,6 +298,7 @@ export function createHostedAllowance(options: HostedAllowanceOptions): HostedAl
           ? { limit: settings.writeUpsPerMonth, used: used.writeUps }
           : null,
         rePlans: { limit: settings.replansPerMonth, used: used.rePlans },
+        rideMinutes: { limit: settings.rideMinutesPerMonth, used: used.rideMinutes },
         ceilingReached: full(spend),
       };
     },

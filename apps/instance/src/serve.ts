@@ -82,6 +82,7 @@ const http = readConfig({
   aiFreeWriteUps: process.env.OYL_INSTANCE_AI_FREE_WRITE_UPS,
   aiWriteUpsPerMonth: process.env.OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH,
   aiReplansPerMonth: process.env.OYL_INSTANCE_AI_REPLANS_PER_MONTH,
+  aiRideMinutesPerMonth: process.env.OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH,
   // #3512: the hosted instance, and the operator's key offered to other riders.
   hosted: process.env.OYL_INSTANCE_HOSTED,
   shareModelKey: process.env.OYL_INSTANCE_SHARED_MODEL,

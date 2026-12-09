@@ -75,6 +75,7 @@ import {
 } from './voice/discord-testing.ts';
 import { TEST_STATEMENT } from './moderation/moderation-testing.ts';
 import { base64Of, testPicture } from './camera/picture-testing.ts';
+import { ATTACK, PACER_ANSWER, PACER_INPUT, TACTICS_INPUT } from './analysis/tactics-testing.ts';
 
 const INSTANCE = fileURLToPath(new URL('..', import.meta.url));
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -724,6 +725,7 @@ describe('the SMTP mailer, wired — #3734', () => {
       freeWriteUps: 3,
       writeUpsPerMonth: 30,
       replansPerMonth: 0,
+      rideMinutesPerMonth: 0,
     };
     await start(path, { metrics: true, metricsToken: token }, { config: { allowance } });
     const lines = (await scrape(running!.url)).split('\n');
@@ -2651,6 +2653,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     freeWriteUps: 3,
     writeUpsPerMonth: 30,
     replansPerMonth: 0,
+    rideMinutesPerMonth: 0,
   };
 
   it('meters the operator’s job on the operator’s key: one free write-up, settled to what it spent (#3513)', async () => {
@@ -3007,6 +3010,238 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       await jobs.idle();
     },
   );
+  /**
+   * #4004: the AI pacer and AI bots on the project's key. An instance holding
+   * the operator's key, `RIDER` registered with their masking list and — unless
+   * `serviceConsent` is false — their consent to the key's service; started
+   * with `allowance` and Share mode as said, on a clock the test moves.
+   */
+  async function hostedRide(options: {
+    readonly allowance?: Config['allowance'];
+    readonly share: boolean;
+    readonly serviceConsent?: boolean;
+  }) {
+    // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
+    const pick = { kind: 'text' as const, text: ATTACK, usage: { prompt: 900, completion: 12 } };
+    const line = {
+      kind: 'text' as const,
+      text: PACER_ANSWER,
+      usage: { prompt: 700, completion: 10 },
+    };
+    const model = await startFakeModelServer([pick, line, pick, pick]);
+    const { bodies, fetch: hostedFetch } = internet(model.baseUrl);
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const write = openServingStore(path);
+    try {
+      await write.registerAthlete(registrationFixture(OPERATOR));
+      await write.registerAthlete(registrationFixture(RIDER));
+      await write.putSyncItem({
+        athleteId: RIDER,
+        kind: 'masking',
+        key: MASKING_ITEM_KEY,
+        body: new TextEncoder().encode(GUARD_BODY),
+        digest: '1'.padStart(64, '0'),
+        now: 1_790_000_000,
+      });
+    } finally {
+      await write.close();
+    }
+    await modelKeySet(
+      { database: path, blobs: join(path, '..', 'blobs') },
+      {
+        url: HOSTED.href,
+        model: 'hosted-model',
+        input: 'sk-hosted-0123456789abcdef\n',
+        secret: secretText(SECRET_FILL),
+        ownerKey: deviceKeyFixture(OPERATOR).publicKey,
+      },
+    );
+    if (options.serviceConsent !== false) {
+      const agree = openServingStore(path);
+      try {
+        await agree.putHostedConsent({ athleteId: RIDER, origin: HOSTED.origin, recordedAt: 1 });
+      } finally {
+        await agree.close();
+      }
+    }
+    const clock = { ms: Date.UTC(2026, 11, 9, 12, 0, 5) };
+    const { instance } = await start(
+      path,
+      { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
+      {
+        hosted: { hostedFetch },
+        timing: { now: () => clock.ms },
+        config: {
+          ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
+          ...(options.share ? { shareModelKey: true as const } : {}),
+        },
+      },
+    );
+    await instance.jobsRecovered;
+    const tactics = instance.tactics();
+    if (tactics === undefined) throw new Error('no tactics');
+    const caller = { athleteId: RIDER } as Caller;
+    /** What the store holds of December's spend and the rider's counters. */
+    const metered = async () => {
+      const read = openServingStore(path);
+      try {
+        return {
+          month: await read.hostedAiMonth('2026-12'),
+          usage: await read.hostedAiUsage(RIDER, '2026-12'),
+        };
+      } finally {
+        await read.close();
+      }
+    };
+    return { model, bodies, instance, tactics, caller, clock, metered };
+  }
+
+  describe('the AI pacer and AI bots on the project’s key (#4004)', () => {
+    const MINUTES = { ...ALLOWANCE, rideMinutesPerMonth: 2 };
+
+    it('runs a bot decision and a pacer line on the operator’s key, masked, counting one minute, and the rider reads it back', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true });
+      try {
+        const { tactics, caller } = ride;
+        const status = await tactics.status(caller);
+        expect(status).toMatchObject({
+          offered: true,
+          hosted: true,
+          modelAddress: HOSTED.origin,
+          consented: false,
+        });
+        // No consent to the AI bots and pacer yet: refused before anything is admitted or sent.
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'tactics_consent_required',
+        });
+        const agreed = await tactics.recordConsent(caller, {
+          instance: status.instance,
+          modelAddress: HOSTED.origin,
+        });
+        expect(agreed).toMatchObject({ ok: true, value: { consented: true } });
+        // A start takes no slot and loads nothing: no call goes out for it.
+        expect(await tactics.start(caller)).toEqual({ ok: true, value: { warming: false } });
+        expect(await tactics.warmPacer(caller)).toEqual({ ok: true, value: { warming: false } });
+        expect(ride.model.requests).toHaveLength(0);
+
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: true,
+          value: JSON.parse(ATTACK) as unknown,
+        });
+        ride.clock.ms += 20_000;
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toMatchObject({ ok: true });
+        // Both through the hosted fetch, one turn each, no tools.
+        expect(ride.bodies).toHaveLength(2);
+        expect(ride.model.requests).toHaveLength(2);
+        for (const request of ride.model.requests) {
+          expect(request).not.toHaveProperty('tools');
+          expect(personalDetailFaults(JSON.stringify(request))).toStrictEqual([]);
+        }
+        // Two calls in one minute are one minute; each settled to what it read and wrote.
+        const { month, usage } = await ride.metered();
+        expect(usage.rideMinutes).toBe(1);
+        expect(month.reserved).toBe(0);
+        expect(month.spent).toBe(900 + 12 * 4 + 700 + 10 * 4);
+        // Read back as the app reads it: the allowance on the hosted status.
+        const read = await ride.instance.hostedSettings()?.status(caller);
+        expect(read?.allowance?.rideMinutes).toEqual({ limit: 2, used: 1 });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('refuses the call once the month’s minutes are used, before any key is read, and sends nothing', async () => {
+      const ride = await hostedRide({
+        allowance: { ...MINUTES, rideMinutesPerMonth: 1 },
+        share: true,
+      });
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(true);
+        ride.clock.ms += 60_000;
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_quota_used',
+        });
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_quota_used',
+        });
+        expect(ride.model.requests).toHaveLength(1);
+        expect((await ride.metered()).usage.rideMinutes).toBe(1);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('refuses the call when the month’s ceiling has no room for it, and sends nothing', async () => {
+      // $0.02 for hosted AI: less than one call's worst case at $4 a million tokens.
+      const ride = await hostedRide({
+        allowance: { ...MINUTES, ceiling: 5_370_000 },
+        share: true,
+      });
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_ceiling_reached',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+        expect(await ride.metered()).toMatchObject({
+          month: { reserved: 0, spent: 0 },
+          usage: { rideMinutes: 0 },
+        });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('offers nothing to a rider who has not agreed to the service, though Share mode and the minutes are on', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true, serviceConsent: false });
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: false,
+          hosted: false,
+        });
+        expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'local_unavailable',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['Share mode off', { allowance: MINUTES, share: false }],
+      ['no minutes set', { allowance: ALLOWANCE, share: true }],
+    ] as const)(
+      'is unchanged with %s: no hosted model plays the bots, and nothing is sent',
+      async (_, options) => {
+        const ride = await hostedRide(options);
+        try {
+          expect(await ride.tactics.status(ride.caller)).toMatchObject({
+            offered: false,
+            hosted: false,
+            modelAddress: null,
+          });
+          expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+            ok: false,
+            code: 'local_unavailable',
+          });
+          expect(ride.bodies).toStrictEqual([]);
+          expect((await ride.metered()).month).toEqual({ reserved: 0, spent: 0 });
+        } finally {
+          await ride.model.close();
+        }
+      },
+    );
+  });
 });
 
 describe('voice on Discord, as the running instance starts it (#874)', () => {

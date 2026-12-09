@@ -503,3 +503,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   and nothing else, may take the pacer above 110 %, to 115 %, for at most 15 s at a time; the plan
   and the intent are held to 110 % before it. So the previous entry's *"never above 110 % at any
   time"* holds for everything but a surge. This ADR's body is unchanged.
+- **2026-12-09** — **D-8.1 is widened on the project's hosted instance only** by the owner's ruling
+  of 2026-12-08 on [#4004](https://github.com/openzigs/onyourleft/issues/4004), recorded in
+  [ADR 0105](0105-a-project-run-hosted-instance-as-an-optional-service.md)'s entry of 2026-12-09:
+  there, in Share mode, a rider the instance's own model is not offered to may have this model run on
+  the project's key, metered in monthly minutes, under the same consent naming the service's origin.
+  Every self-hosted instance is unchanged. Read ADR 0105's entry for the rule. This entry only points
+  there; nothing else in this ADR changes.
