@@ -11,13 +11,20 @@
  * for word.
  */
 
-import { expandWorkout, seconds, thresholdShare, type WorkoutBlock } from '@onyourleft/domain';
+import {
+  expandWorkout,
+  seconds,
+  thresholdShare,
+  watts,
+  type WorkoutBlock,
+} from '@onyourleft/domain';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { NO_READING } from '../game/hud/fields';
 import type { RideWorkoutSnapshot } from '../ride/controller';
 import { mount, settle, type Mounted } from '../testing/mount';
 
+import { protocolSentence } from './test-protocol-text';
 import { LEFT_IN_TEST_LABEL, LEFT_LABEL, TARGET_LABEL, WorkoutNow } from './WorkoutNow';
 
 let mounted: Mounted | undefined;
@@ -232,6 +239,53 @@ describe('what the card is not — #3658', () => {
       'Holding 263 W.',
     ]);
   });
+
+  it('finished, in a threshold test: the protocol sentence, with the watts, under the status — #3765', async () => {
+    const root = await render(
+      snapshot({
+        status: 'finished',
+        elapsedSeconds: 1800,
+        test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
+      }),
+    );
+    expect(root.querySelector('[data-oyl-workout-now]')).toBeNull();
+    const said = protocolSentence('ramp', 'effort', watts(250));
+    expect(said).toMatch(/^Ramp: (about )?\+\d+ W each minute\./);
+    expect([...root.querySelectorAll(':scope > p')].map((each) => each.textContent)).toEqual([
+      'Finished — 30 min of 30 min',
+      said,
+      'Now: 2 min at 105%',
+      'Holding 263 W.',
+    ]);
+    expect(root.querySelector('[data-oyl-test-protocol]')?.textContent).toBe(said);
+  });
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -250, 0])(
+    'a threshold of %s draws the rest of the card, and the protocol without watts — #3765',
+    async (thresholdWatts) => {
+      vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const root = await render(
+        snapshot({
+          thresholdWatts,
+          test: { kind: 'ramp', stage: 'effort', endedBy: undefined, over: undefined },
+        }),
+      );
+      expect(root.querySelector('[data-oyl-workout-now]')).not.toBeNull();
+      expect(root.querySelector('[data-oyl-test-protocol]')?.textContent).toBe(
+        protocolSentence('ramp', 'effort', undefined),
+      );
+      expect(reading(root, TARGET_LABEL).value).toBe('263');
+      expect(reading(root, LEFT_LABEL).value).toBe('1:10');
+      expect(lines(root)).toEqual([
+        protocolSentence('ramp', 'effort', undefined),
+        'Now: 2 min at 105% · block 6 of 12',
+        'Holding 263 W.',
+        // The next block in shares alone: no watts worked from a threshold that is not one.
+        'Next: 2 min at 55%',
+        'Riding — 14 min of 30 min',
+      ]);
+    },
+  );
 
   it('a card that throws draws nothing', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);

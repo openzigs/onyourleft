@@ -715,9 +715,10 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Help with Delivery': 'Help with Help in Delivery',
     'Lap race': 'Help in a lap race',
     'Help with Lap race': 'Help with Help in a lap race',
-    // #3663: the ride's sounds' ⓘ says each sound is switched on its own.
+    // #3663: the ride's sounds' ⓘ says each sound is switched on its own;
+    // #3765: and since the tone moved to Advanced, where each switch is.
     'Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.':
-      'Three sounds during a ride, as well as anything your screen reader says, each switched on its own under Play sounds during a ride.',
+      'Three sounds during a ride, as well as anything your screen reader says.',
     // #4013: the music plays on the Home screen only (owner ruling 2026-12-08).
     'A music loop in the menus, from your first press.':
       'A music loop on the Home screen, from your first press there.',
