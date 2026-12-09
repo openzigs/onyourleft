@@ -93,6 +93,12 @@ export interface BuiltDocument {
   readonly source: string;
   readonly title: string;
   readonly body: string;
+  /**
+   * The body with every link to the Consumer Health Data page left as its
+   * words (#4052): served while that page is off, so no page here links to a
+   * `not_found`. Only where the document has such a link.
+   */
+  readonly bodyWithoutConsumerHealthData?: string;
 }
 
 /** The whole of `built.json`. */
@@ -109,13 +115,16 @@ export function repositoryUrl(path: string, folder = false): string {
 /**
  * `relative` resolved against the folder `from` is in, or `null` outside the
  * repository. A backslash is a separator too, as a browser reads it in an
- * `https:` address, so `..` behind one cannot climb past the check (#4047).
+ * `https:` address, so `..` behind one cannot climb past the check (#4047);
+ * and `%2e` is a dot in a segment that is only dots, as a browser reads
+ * `%2e%2e`, `.%2E` or `%2e.` as `..` (#4052).
  */
 function resolvePath(from: string, relative: string): string | null {
   const parts = from.split('/').slice(0, -1);
   for (const part of relative.split(/[/\\]/)) {
-    if (part === '' || part === '.') continue;
-    if (part === '..') {
+    const dots = part.replaceAll(/%2e/gi, '.');
+    if (dots === '' || dots === '.') continue;
+    if (dots === '..') {
       if (parts.length === 0) return null;
       parts.pop();
     } else {
@@ -155,9 +164,19 @@ export function documentLink(source: string, target: string): string | null {
 export function buildDocuments(read: (source: string) => string): BuiltDocuments {
   const documents: Record<string, BuiltDocument> = {};
   for (const { path, source } of PROJECT_DOCUMENTS) {
-    const rendered = renderMarkdown(read(source), (target) => documentLink(source, target));
+    const markdown = read(source);
+    const rendered = renderMarkdown(markdown, (target) => documentLink(source, target));
     if (rendered.title === null) throw new Error(`${source} has no # heading to be its title.`);
-    documents[path] = { source, title: rendered.title, body: rendered.html };
+    const without = renderMarkdown(markdown, (target) => {
+      const url = documentLink(source, target);
+      return url !== null && url.split('#')[0] === CONSUMER_HEALTH_DATA_PATH ? null : url;
+    }).html;
+    documents[path] = {
+      source,
+      title: rendered.title,
+      body: rendered.html,
+      ...(without === rendered.html ? {} : { bodyWithoutConsumerHealthData: without }),
+    };
   }
   return { documents, hostedTerms: read(HOSTED_TERMS_SOURCE) };
 }
@@ -167,12 +186,18 @@ export function builtDocumentsText(built: BuiltDocuments): string {
   return `${JSON.stringify(built, null, 2)}\n`;
 }
 
-/** A document's page: its body, and where its source and history are. */
-export function documentPage(document: BuiltDocument): string {
+/**
+ * A document's page: its body, and where its source and history are. With
+ * the Consumer Health Data page off, the body that does not link to it.
+ */
+export function documentPage(document: BuiltDocument, consumerHealthDataPage = true): string {
+  const body = consumerHealthDataPage
+    ? document.body
+    : (document.bodyWithoutConsumerHealthData ?? document.body);
   return htmlPage(
     document.title,
     `<article class="doc">
-${document.body}
+${body}
 <p class="source">This page is published from <a href="${escapeHtml(repositoryUrl(document.source))}">${escapeHtml(document.source)}</a> in the project’s public repository, where every change to it is a public commit.</p>
 </article>`,
   );
