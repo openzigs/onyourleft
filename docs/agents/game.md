@@ -1272,7 +1272,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         the same frame. ⚠️ A refused target stays as it
                         was and the HUD says why (`targetLimit`, cleared at
                         the next press); a press toward the reach from past
-                        it snaps to its edge, once. NOT DRAWN ON A PHONE,
+                        it snaps to its edge, once, and quick presses past
+                        it to the last whole step inside it (`edgeOfReach`).
+                        ⚠️ A press still waiting at the finish is dropped.
+                        The route's cells are made once a route (domain
+                        `plan.ts` §`CELLS`), so the take costs no walk of
+                        the route. NOT DRAWN ON A PHONE,
                         as the pull length is not, NOR ON A TABLET UPRIGHT
                         (over the rider at 800×1280; `theme.css` §"#3424").
                         Three inputs, one press: the lane

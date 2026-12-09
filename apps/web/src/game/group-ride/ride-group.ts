@@ -434,6 +434,12 @@ export interface GroupRetarget {
   readonly units: UnitSystem;
   /** Whether this asks the edge of the road's reach after a refusal: never moved again. */
   readonly toEdge: boolean;
+  /**
+   * Why a step further on was refused, once this, the last whole step inside
+   * the reach, is taken (#3424, the review of PR #4050): said then, as it is
+   * true then. `undefined` for every press asked as pressed.
+   */
+  readonly refused?: GroupTargetLimit;
 }
 
 /** A group ride between frames: plain data, replaced whole by each step. */
@@ -988,30 +994,52 @@ export function groupRetargetWant(session: GroupRideSession): GroupPlanWant | un
 }
 
 /**
- * The edge of the road's reach a refused change goes to instead, or
- * `undefined` where it does not (#3424): only a press **toward** the reach
- * the plan named, *Slower* from a target the road left cannot make or
- * *Faster* from one under its least, so a rider is never shut out of every
- * step on a road whose range moved past their target. One decimal of the
- * rider's units inside the edge, and only once a press.
+ * What a refused change asks instead, or `undefined` where it asks nothing
+ * (#3424). Only once a press ({@link GroupRetarget.toEdge}), and only:
+ *
+ * - **A press toward the reach** the plan named, *Slower* from a target the
+ *   road left cannot make or *Faster* from one under its least: its edge,
+ *   one decimal of the rider's units inside it, so a rider is never shut out
+ *   of every step on a road whose range moved past their target.
+ * - **Quick presses past the reach**, the review of PR #4050: *Faster* twice
+ *   inside one solve, the first step reachable and the second not, asks the
+ *   last WHOLE step from the taken target that the road can make, so the
+ *   reachable step is not thrown away with the refused one, and a press is
+ *   still a step. Taken, the HUD then says why no further step was
+ *   ({@link GroupRetarget.refused}); with no whole step inside, nothing.
  */
 function edgeOfReach(
   session: GroupRideSession,
   asked: GroupRetarget,
   answer: Extract<GroupPlanAnswer, { readonly kind: 'refused' | 'invalid' }>,
-): number | undefined {
+): Pick<GroupRetarget, 'targetSpeed' | 'refused'> | undefined {
   if (asked.toEdge || answer.kind !== 'refused' || answer.reachable === undefined) {
     return undefined;
   }
   const shown = speedIn(metresPerSecond(answer.reachable), asked.units);
   const taken = session.road.plan.targetSpeed as number;
+  const takenShown = speedIn(metresPerSecond(taken), asked.units);
   if (asked.press === 'slower' && answer.code === 'target-unreachable') {
     const edge = speedFrom(Math.floor(shown * 10) / 10, asked.units) as number;
-    return edge > 0 && edge < taken ? edge : undefined;
+    return edge > 0 && edge < taken ? { targetSpeed: edge } : undefined;
   }
   if (asked.press === 'faster' && answer.code === 'target-too-slow') {
     const edge = speedFrom(Math.ceil(shown * 10) / 10, asked.units) as number;
-    return edge > taken ? edge : undefined;
+    return edge > taken ? { targetSpeed: edge } : undefined;
+  }
+  // Past the reach: the whole steps between the taken target and the edge
+  // (the asked target is past the edge, so each of them is short of it).
+  if (asked.press === 'faster' && answer.code === 'target-unreachable') {
+    const steps = Math.floor(shown - takenShown);
+    return steps >= 1
+      ? { targetSpeed: speedFrom(takenShown + steps, asked.units), refused: 'fastest' }
+      : undefined;
+  }
+  if (asked.press === 'slower' && answer.code === 'target-too-slow') {
+    const steps = Math.floor(takenShown - shown);
+    return steps >= 1
+      ? { targetSpeed: speedFrom(takenShown - steps, asked.units), refused: 'slowest' }
+      : undefined;
   }
   return undefined;
 }
@@ -1025,7 +1053,9 @@ function edgeOfReach(
  * target it set and the ride time it was taken at. Refused, the target and
  * the plan stay as they were and nothing is kept: {@link
  * GroupRideSession.targetLimit} says why, *at its fastest* or *at its
- * slowest*; but a press toward the road's reach asks its edge instead.
+ * slowest*; but a press toward the road's reach asks its edge instead, and
+ * quick presses past it the last whole step inside it ({@link edgeOfReach}).
+ * Past the finish, the waiting change is dropped, never taken.
  */
 export function takeGroupRetarget(
   session: GroupRideSession,
@@ -1034,6 +1064,10 @@ export function takeGroupRetarget(
   const asked = session.retarget;
   const want = groupRetargetWant(session);
   if (asked === undefined || want === undefined) return session;
+  // The review of PR #4050: a press still waiting at the finish is never
+  // ridden, so it is dropped and never kept, and the debrief lists no target
+  // the group did not ride.
+  if (groupRideFinished(session)) return { ...session, retarget: undefined };
   const answer = read(want);
   if (answer === undefined) return session;
   if (answer.kind === 'solved') {
@@ -1043,7 +1077,7 @@ export function takeGroupRetarget(
       road: { ...session.road, plan },
       state: retargetGroupRide(session.state, plan, asked.point),
       retarget: undefined,
-      targetLimit: undefined,
+      targetLimit: asked.refused,
       ...pressKept(session, {
         at: asked.at,
         press: asked.press,
@@ -1054,7 +1088,7 @@ export function takeGroupRetarget(
   }
   const edge = edgeOfReach(session, asked, answer);
   if (edge !== undefined) {
-    return { ...session, retarget: { ...asked, targetSpeed: edge, toEdge: true } };
+    return { ...session, retarget: { ...asked, ...edge, toEdge: true } };
   }
   return {
     ...session,

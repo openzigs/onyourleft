@@ -1391,8 +1391,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      2026-12-01). The new target is the group's average **over the road left**, not over the whole
      route: the time already ridden is not chased up or given back. The solve runs off the frame,
      on the plan's worker (#3614); the line rides the old plan until the answer comes. Measured on
-     a 40 km road, a solve of the road left at its middle took 860 ms and taking its answer on the
-     frame 11 ms, the cost the ride's start already pays once.
+     a 40 km road, a solve of the road left at its middle took 860 ms. Taking its answer on the
+     frame took 10 to 11 ms while the route's cells were made again for each plan; they are made
+     once a route since the review of PR #4050, and the take is now under 0.4 ms.
   3. **D-2.5's ledger restarts at the press**: the planned time at the front's odometer on the new
      plan, plus the group's own time since the press. So the band corrects drift from the press
      on, never toward the old target.
@@ -1400,8 +1401,11 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      (D-2.2's refusal), and the HUD says so: *The group is at its fastest: it cannot average more
      on the road ahead.* or *The group is at its slowest: it cannot average less on the road
      ahead.* A press toward what the group can make, from past it, is taken to the edge of what it
-     can make, once. The sentence is cleared at the next press (the owner's tablet ride on PR #3468
-     found it left standing after a later *Faster* was taken).
+     can make, once. Quick presses whose last step is past the edge (two *Faster* inside one solve,
+     the first reachable) take the last whole step inside it, and then say the sentence: the
+     reachable step is not lost with the refused one (the review of PR #4050). The sentence is
+     cleared at the next press (the owner's tablet ride on PR #3468 found it left standing after a
+     later *Faster* was taken). A press still waiting at the finish is dropped, never taken.
   5. **A press is kept with the ride** (`GroupRidePress` `slower`/`faster`): when it was pressed,
      the target it set and when its plan was taken, so a replay takes the same plan on the same
      frame. The debrief lists each target with the minute it was set from.

@@ -120,7 +120,6 @@
  *   change taken with the target it set and the ride time it was taken at
  *   (`GroupRideFact.presses`, `slower` and `faster`), so a replay hands the
  *   line the same plan on the same tick. A ride with no such press is ridden
- *   as under 17. ⚠️ Draft batch PR #4041 also takes 18: whichever merges
- *   second renumbers.
+ *   as under 17.
  */
 export const GROUP_RIDE_CODE_VERSION = 18;

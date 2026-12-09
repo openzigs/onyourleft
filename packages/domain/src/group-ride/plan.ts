@@ -362,8 +362,28 @@ function roadOf(input: Pick<GroupPlanInput, 'course' | 'fromOdometer'>): {
   return { cells, distance: total - from };
 }
 
-/** The cells of `course`, with the shaped factor of rules 2 to 4 on each. */
+/**
+ * Every route's cells, made once a route (#3424, the review of PR #4050): they
+ * read the route alone, and walking `pacerTerrainAt` over each cell was nearly
+ * the whole of the ~11 ms a re-plan's answer cost on the ride's frame on a
+ * 40 km route, the same walk the ride's start had already made. A route
+ * profile is never changed once made, so the profile object is the key, as
+ * the planner's is (`apps/web` §`GroupPlanner`); a route no longer held is let
+ * go with it. The cells are never written: a road left cuts copies.
+ */
+const CELLS = new WeakMap<RouteProfile, readonly Cell[]>();
+
+/** The cells of `course`, with the shaped factor of rules 2 to 4 on each: made once a route. */
 function cellsOf(course: RouteProfile): readonly Cell[] {
+  const known = CELLS.get(course);
+  if (known !== undefined) return known;
+  const cells = cellsMadeFor(course);
+  CELLS.set(course, cells);
+  return cells;
+}
+
+/** {@link cellsOf}'s making, for a route it has not seen. */
+function cellsMadeFor(course: RouteProfile): readonly Cell[] {
   const total = course.totalDistance as number;
   const step = course.resolution as number;
   const grades = course.grades as readonly number[];

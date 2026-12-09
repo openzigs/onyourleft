@@ -226,6 +226,7 @@ describe('a step the group cannot make on the road left — #3424', () => {
   function untilRefused(
     from: GroupRideSession,
     change: 'slower' | 'faster',
+    units: 'metric' | 'imperial' = 'metric',
   ): {
     readonly last: GroupRideSession;
     readonly refused: GroupRideSession;
@@ -233,7 +234,7 @@ describe('a step the group cannot make on the road left — #3424', () => {
   } {
     let session = from;
     for (let steps = 0; steps < 60; steps += 1) {
-      const next = takeGroupRetarget(pressGroupTarget(session, change, 'metric'), solved);
+      const next = takeGroupRetarget(pressGroupTarget(session, change, units), solved);
       if (next.targetLimit !== undefined) return { last: session, refused: next, steps };
       session = next;
     }
@@ -260,6 +261,52 @@ describe('a step the group cannot make on the road left — #3424', () => {
       expect(away.targetLimit).toBeUndefined();
     },
   );
+
+  it.each([
+    ['faster', 'fastest', 'metric', 2],
+    ['faster', 'fastest', 'metric', 3],
+    ['slower', 'slowest', 'metric', 2],
+    ['faster', 'fastest', 'imperial', 2],
+    ['slower', 'slowest', 'imperial', 3],
+  ] as const)(
+    'the review of PR #4050: %s pressed quickly a step short of the edge and past it takes the reachable step and says %s (%s, %i presses)',
+    (change, limit, units, presses) => {
+      const from = groupRideTimed(ride(started(), 20, 220).session, 0);
+      // The edge: the last whole step this road takes, and a step back from it.
+      const { last: edge } = untilRefused(from, change, units);
+      const back = change === 'faster' ? 'slower' : 'faster';
+      const short = takeGroupRetarget(pressGroupTarget(edge, back, units), solved);
+      expect(short.targetLimit).toBeUndefined();
+      expect(short.road.plan.targetSpeed).not.toBe(edge.road.plan.targetSpeed);
+      // Quick presses inside one solve: the newest overtakes the rest.
+      let pressed = short;
+      for (let press = 0; press < presses; press += 1) {
+        pressed = pressGroupTarget(pressed, change, units);
+      }
+      const refused = takeGroupRetarget(pressed, solved);
+      // Refused past the edge, it asks the last whole step inside it, once.
+      expect(refused.retarget?.targetSpeed).toBeCloseTo(edge.road.plan.targetSpeed, 9);
+      expect(refused.targetLimit).toBeUndefined();
+      const taken = takeGroupRetarget(refused, solved);
+      expect(taken.road.plan.targetSpeed).toBeCloseTo(edge.road.plan.targetSpeed, 9);
+      expect(taken.retarget).toBeUndefined();
+      // And says why no step further was taken: true now.
+      expect(taken.targetLimit).toBe(limit);
+      expect(taken.presses.at(-1)).toMatchObject({ press: change });
+      expect((taken.presses.at(-1) as { readonly targetSpeed: number }).targetSpeed).toBeCloseTo(
+        edge.road.plan.targetSpeed,
+        9,
+      );
+    },
+  );
+
+  it('the review of PR #4050: one press past the edge, from the edge, is refused and asks nothing', () => {
+    const from = groupRideTimed(ride(started(), 20, 220).session, 0);
+    const { last, refused } = untilRefused(from, 'faster');
+    expect(refused.retarget).toBeUndefined();
+    expect(refused.road.plan).toBe(last.road.plan);
+    expect(refused.targetLimit).toBe('fastest');
+  });
 
   it('holds a re-plan to what the line was sized for: its weakest bot leads the most a re-plan asks with the start’s margin', () => {
     for (const base of [120, 250, 330, 400]) {
@@ -314,6 +361,32 @@ describe('a step the group cannot make on the road left — #3424', () => {
     const edge = faster.retarget?.targetSpeed ?? Number.NaN;
     expect(edge).toBeGreaterThan(kmh(26));
     expect(takeGroupRetarget(faster, solved).road.plan.targetSpeed).toBe(edge);
+  });
+
+  it('the review of PR #4050: drops a change still waiting at the finish, never takes it, and keeps no press for it', () => {
+    const short = northRoute(600, () => 0);
+    let session = started({ profile: short });
+    let pressedAt = Number.NaN;
+    const done = ride(session, 120, 300, (now, second) => {
+      // Pressed in the last 40 m, and its answer held until past the finish.
+      if (Number.isNaN(pressedAt) && now.rider.distanceM > 560) {
+        pressedAt = second;
+        return pressGroupTarget(now, 'faster', 'metric');
+      }
+      return now;
+    }).session;
+    session = done;
+    expect(pressedAt).not.toBeNaN();
+    expect(session.rider.distanceM).toBeGreaterThanOrEqual(600);
+    expect(session.retarget).toBeDefined();
+    const plan = session.road.plan;
+    const taken = takeGroupRetarget(session, solved);
+    expect(taken.retarget).toBeUndefined();
+    expect(taken.road.plan).toBe(plan);
+    expect(taken.presses.some((each) => each.press === 'faster')).toBe(false);
+    const kept = groupRideFact(groupRideTimed(taken, 0));
+    expect(kept).toBeDefined();
+    expect(kept?.presses?.some((each) => each.press === 'faster') ?? false).toBe(false);
   });
 
   it('changes nothing past a finish', () => {
