@@ -183,7 +183,7 @@ describe('the group-ride harness', () => {
     expect(scoreRide(second)).toEqual(score);
   });
 
-  it('prints a table of numbers, the marks with their reasons, and exits 0 at every mark', async () => {
+  it('prints a table of numbers and the marks with their reasons, and exits 0 at every mark but the two a full pull holds', async () => {
     const { code, lines, files } = await run([
       '--rider',
       'steady',
@@ -192,7 +192,11 @@ describe('the group-ride harness', () => {
       '--results',
       'out',
     ]);
-    expect(code).toBe(0);
+    // 1.5 km with seven bots ahead is too short for the rider to reach the front for a whole
+    // pull, which `pulls-on-time` and `presses-pull-off` hold since #3410: those two are below,
+    // and so the exit code is 1. `marks.*.test.ts` hold them on the fixture courses.
+    const fullPull = ['pulls-on-time', 'presses-pull-off'];
+    expect(code).toBe(1);
     const [head, row] = lines;
     expect(head?.trim().split(/\s+/u).slice(0, 3)).toEqual(['rider', 'course', 'cohesion']);
     // Every cell after the rider and the course is a number, or '-' or 'yes'/'no'.
@@ -200,12 +204,17 @@ describe('the group-ride harness', () => {
     expect(cells.slice(0, 2)).toEqual(['steady', 'flat']);
     for (const each of cells.slice(2)) expect(each).toMatch(/^(-?\d+(\.\d+)?|-|yes|no)$/u);
     const asked = marksFor('steady', 'flat').map((each) => each.mark);
-    const markLines = lines.filter((line) => /^(pass |BELOW|AWAITS)/u.test(line));
-    // Held or written red (#3502), never below a gate: the exit code is 0.
+    const markLines = lines.filter((line) => /^(pass |BELOW steady|AWAITS)/u.test(line));
+    expect(lines).toContain(`BELOW THE PASS MARK: 2 of ${String(asked.length)} gated marks`);
+    // Held or written red (#3502), never below a gate but for those two.
     expect(
-      markLines.map((line) => line.split(':')[0]?.replace(/^(pass |AWAITS #\d+) /u, '')),
+      markLines.map((line) => line.split(':')[0]?.replace(/^(pass |AWAITS #\d+|BELOW) /u, '')),
     ).toEqual(asked.map((mark) => `steady flat ${mark}`));
-    for (const line of markLines) expect(line).toMatch(/^(pass |AWAITS #\d+) /u);
+    expect(
+      markLines.filter((line) => line.startsWith('BELOW')).map((line) => line.split(':')[0]),
+    ).toEqual(fullPull.map((mark) => `BELOW steady flat ${mark}`));
+    for (const line of markLines)
+      if (!line.startsWith('BELOW')) expect(line).toMatch(/^(pass |AWAITS #\d+) /u);
     // Each mark's reason is written beside it: the marks' own words, after the score.
     expect(markLines.map((line) => line.split(' -- ')[1])).toEqual(
       asked.map((mark) => PASS_MARKS.find((each) => each.mark === mark)?.reason),

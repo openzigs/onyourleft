@@ -121,5 +121,15 @@
  *   hand-over of 7, rather than holding *Pull off now* (the app's
  *   `walkthrough.ts`): the line decides nothing new for that, but a
  *   walkthrough ride with a hand-over in it replays a different run of cues.
+ * - **19** (#3410): a rider on the front who is under the group's speed but
+ *   closing on it is not brought round as fading. At the end of a fade's
+ *   dwell, a rider whose speed rose over it fast enough to be on the group's
+ *   speed within 10 s at that rate (`ROTATION_FADE_CLOSING_WITHIN_MS`) starts
+ *   a new dwell instead, as over a crest, where the group's speed steps up
+ *   faster than anyone can follow. Not once the pull's grace is over: then
+ *   the dwell running is the last, so the turn is never longer than the pull,
+ *   its grace and one dwell (#4053). One gaining more slowly, or not at all,
+ *   fades as under 17, so a ride on which nobody climbs to a crest on the
+ *   front is ridden as under 17.
  */
-export const GROUP_RIDE_CODE_VERSION = 18;
+export const GROUP_RIDE_CODE_VERSION = 19;

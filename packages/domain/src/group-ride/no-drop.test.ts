@@ -469,6 +469,7 @@ describe('the hand-over and the rider’s own surge (#3498, with #3499)', () => 
     endsAtMs: 30_000,
     asked: 0,
     fadingSinceMs: null,
+    fadingFromMps: null,
     surgingSinceMs: null,
     ...more,
   });

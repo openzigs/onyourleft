@@ -1419,6 +1419,7 @@ describe('smooth over a change of grade, a start and a pull — #3593, the sampl
             endsAtMs: 60_000,
             asked: 0,
             fadingSinceMs: null,
+            fadingFromMps: null,
             surgingSinceMs: null,
           },
         },
