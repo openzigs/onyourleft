@@ -57,11 +57,17 @@ const SEEDS = Array.from({ length: 300 }, (_, index) => index + 1);
  * under a 120 s per-case limit of its own. The same 300 seeds are swept in
  * cases of {@link SEEDS_A_CASE}, each with the level's footprints planned once
  * ({@link plannedOn}) and every round checked as before.
+ *
+ * #4064: #2969's denser rounds made a seed dearer, Evening Round's most of all
+ * (about 50 ms a seed under `--coverage` on this Mac), and its cases of 50
+ * seeds, near 2.5 s each here, passed 5 s on the nightly coverage runner. Ten
+ * a case is about 0.5 s here; still every one of the 300 seeds, still no
+ * longer timeout.
  */
-const SEEDS_A_CASE = 50;
+const SEEDS_A_CASE = 10;
 
-/** The seeds swept, cut into cases of {@link SEEDS_A_CASE}. */
-const SEED_CHUNKS = Array.from({ length: SEEDS.length / SEEDS_A_CASE }, (_, chunk) =>
+/** The seeds swept, cut into cases of {@link SEEDS_A_CASE}; the last is shorter where they do not divide. */
+const SEED_CHUNKS = Array.from({ length: Math.ceil(SEEDS.length / SEEDS_A_CASE) }, (_, chunk) =>
   SEEDS.slice(chunk * SEEDS_A_CASE, (chunk + 1) * SEEDS_A_CASE),
 );
 
