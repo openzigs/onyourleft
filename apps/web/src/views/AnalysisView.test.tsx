@@ -40,7 +40,7 @@ import {
 } from '../testing/mount';
 
 import { rideTitle } from '../library/ride-title';
-import { AnalysisView, THRESHOLDS_WHERE_THEY_GO } from './AnalysisView';
+import { AnalysisView, bestsCaption, THRESHOLDS_WHERE_THEY_GO } from './AnalysisView';
 
 const OWNER = toAthleteId('athlete-a');
 
@@ -418,7 +418,14 @@ describe('AnalysisView — duration personal bests', () => {
     mounted = await mount(<AnalysisView port={port} />);
     await settle();
 
-    expect(mounted.container.textContent).toContain('carries power data');
+    // #4010: one ride is said as one, never "None of the 1 rides".
+    expect(mounted.container.textContent).toContain(
+      'The one ride on this device carries no power data',
+    );
+    expect(mounted.container.textContent).not.toContain('1 rides');
+    expect(mounted.container.textContent).toContain(
+      'The one ride on this device has not been measured for load yet.',
+    );
     // The heart-rate zone table is still there — that ride has a strap. What
     // must not be there is a bests table with nothing in it.
     expect(
@@ -876,7 +883,78 @@ describe('AnalysisView — the ride picker names rides as History does (#4009)',
     mounted = await mount(<AnalysisView port={port} />);
     await settle();
     const option = document.querySelector<HTMLSelectElement>('#oyl-zone-ride')?.options[0];
-    expect(option?.textContent?.startsWith(`${rideTitle(saved)} — `)).toBe(true);
-    expect(option?.textContent).not.toContain(saved.name);
+    // #4010: the title alone — it already says the day.
+    expect(option?.textContent).toBe(rideTitle(saved));
+  });
+});
+
+describe('AnalysisView — #4010: counts said as counts', () => {
+  it('names two rides with no power as two, and one measured ride as one', async () => {
+    const port = stubAnalysis(OWNER, [
+      ride('a', { heartRate: steadyHeartRate(150, 600) }),
+      ride('b', { heartRate: steadyHeartRate(150, 600) }),
+    ]);
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+    expect(mounted.container.textContent).toContain(
+      'None of the 2 rides on this device carries power data',
+    );
+    expect(mounted.container.textContent).not.toMatch(/\b1 rides\b/);
+  });
+
+  it('captions the bests in words for one ride, all rides, and some of them', () => {
+    expect(bestsCaption(1, 1)).toBe(
+      'Best average power over each duration, from the one ride on this device.',
+    );
+    expect(bestsCaption(3, 3)).toBe(
+      'Best average power over each duration, across all 3 rides on this device.',
+    );
+    expect(bestsCaption(1, 3)).toBe(
+      'Best average power over each duration, across 1 ride of the 3 on this device.',
+    );
+    expect(bestsCaption(2, 5)).toBe(
+      'Best average power over each duration, across 2 rides of the 5 on this device.',
+    );
+  });
+});
+
+describe('AnalysisView — #4010: the ride picker fits a phone', () => {
+  it('labels each ride with its title, and adds the time only where two would match', async () => {
+    const year = new Date().getFullYear();
+    const port = stubAnalysis(OWNER, [
+      {
+        activity: stubActivity({
+          id: activityId('morning'),
+          name: `Ride ${String(year)}-12-08`,
+          startedAt: unixSeconds(Date.UTC(year, 11, 8, 9, 53) / 1000),
+          startedAtTimeZone: 'Europe/London',
+        }),
+      },
+      {
+        activity: stubActivity({
+          id: activityId('evening'),
+          name: `Ride ${String(year)}-12-08`,
+          startedAt: unixSeconds(Date.UTC(year, 11, 8, 18, 5) / 1000),
+          startedAtTimeZone: 'Europe/London',
+        }),
+      },
+      {
+        activity: stubActivity({
+          id: activityId('other-day'),
+          name: `Ride ${String(year)}-12-01`,
+          startedAt: unixSeconds(Date.UTC(year, 11, 1, 7, 0) / 1000),
+          startedAtTimeZone: 'Europe/London',
+        }),
+      },
+    ]);
+    mounted = await mount(<AnalysisView port={port} />);
+    await settle();
+    const labels = Array.from(
+      document.querySelector<HTMLSelectElement>('#oyl-zone-ride')?.options ?? [],
+      (option) => option.textContent,
+    );
+    expect([...labels].sort()).toEqual(
+      ['Indoor ride · 1 Dec', 'Indoor ride · 8 Dec, 09:53', 'Indoor ride · 8 Dec, 18:05'].sort(),
+    );
   });
 });

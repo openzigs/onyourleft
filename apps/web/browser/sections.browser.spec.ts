@@ -1299,3 +1299,154 @@ test.describe('#2067 — the single-column screens use a tablet’s width', () =
     }
   });
 });
+
+/**
+ * #4010 — Analysis on a phone, measured: its cards apart by the shared gap,
+ * its two threshold fields laid out alike, and a saved ride's picker label
+ * inside the picker at 320 px. jsdom lays nothing out, so these are here.
+ */
+const PHONE_NARROW: Viewport = {
+  name: 'phone 320×700',
+  width: 320,
+  height: 700,
+  insets: NO_INSETS,
+};
+
+/** What Analysis lays out on a phone, read back from the engine. */
+interface AnalysisPhone {
+  /** The space between each card and the next, in pixels. */
+  readonly gaps: readonly number[];
+  /** `--oyl-space-md`, in pixels. */
+  readonly spaceMd: number;
+  /** Each threshold field: its label's bottom and its box's top and left. */
+  readonly fields: readonly { labelBottom: number; boxTop: number; boxLeft: number }[];
+  /** The longest label a saved ride's choice can have, in the picker's font, in pixels. */
+  readonly longestLabel: number;
+  /** The picker's room for its label: its content box less the chevron's padding. */
+  readonly pickerRoom: number;
+}
+
+async function analysisOnAPhone(page: Page, longest: string): Promise<AnalysisPhone> {
+  await page.evaluate(async () => window.__oylReflow?.visit('#/analysis'));
+  return page.evaluate((label) => {
+    const px = (value: string): number => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return value.trim().endsWith('rem')
+        ? Number.parseFloat(value) * rem
+        : Number.parseFloat(value);
+    };
+    const cards = Array.from(
+      document.querySelectorAll<HTMLElement>('main .oyl-sections > .oyl-panel'),
+    );
+    const gaps = cards.slice(1).map((card, index) => {
+      const before = cards[index]?.getBoundingClientRect();
+      return Math.round(card.getBoundingClientRect().top - (before?.bottom ?? 0));
+    });
+    const fields = ['oyl-threshold-power', 'oyl-threshold-heart-rate'].map((id) => {
+      const box = document.getElementById(id)?.getBoundingClientRect();
+      const label = document.querySelector(`label[for="${id}"]`)?.getBoundingClientRect();
+      return {
+        labelBottom: Math.round(label?.bottom ?? Number.NaN),
+        boxTop: Math.round(box?.top ?? Number.NaN),
+        boxLeft: Math.round(box?.left ?? Number.NaN),
+      };
+    });
+    const picker = document.getElementById('oyl-zone-ride');
+    const style = picker === null ? undefined : getComputedStyle(picker);
+    const context = document.createElement('canvas').getContext('2d');
+    if (context !== null && style !== undefined) context.font = style.font;
+    return {
+      gaps,
+      spaceMd: px(getComputedStyle(document.documentElement).getPropertyValue('--oyl-space-md')),
+      fields,
+      longestLabel: context?.measureText(label).width ?? Number.POSITIVE_INFINITY,
+      pickerRoom:
+        picker === null || style === undefined
+          ? 0
+          : picker.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+    };
+  }, longest);
+}
+
+/** The gaps between each `.oyl-sections` child card and the next, on every grid the page holds. */
+async function layoutOnPhone(
+  page: Page,
+  hash: string,
+): Promise<{ gaps: number[]; spaceMd: number }> {
+  const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
+  expect(seen?.settledWithinPatience, `${hash} did not settle`).toBe(true);
+  return page.evaluate(() => {
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const md = getComputedStyle(document.documentElement).getPropertyValue('--oyl-space-md').trim();
+    const gaps: number[] = [];
+    for (const grid of document.querySelectorAll('main .oyl-sections')) {
+      const cards = Array.from(grid.children).filter((child) =>
+        child.classList.contains('oyl-panel'),
+      );
+      cards.slice(1).forEach((card, index) => {
+        const before = cards[index]?.getBoundingClientRect();
+        gaps.push(Math.round(card.getBoundingClientRect().top - (before?.bottom ?? 0)));
+      });
+    }
+    return {
+      gaps,
+      spaceMd: md.endsWith('rem') ? Number.parseFloat(md) * rem : Number.parseFloat(md),
+    };
+  });
+}
+
+test.describe('#4010 — Analysis on a phone', () => {
+  for (const viewport of [PHONE_NARROW, PHONE]) {
+    test(`cards spaced by the shared gap, and one layout for both thresholds — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      const seen = await analysisOnAPhone(page, '');
+      console.log(`#4010 ${viewport.name}: ${JSON.stringify(seen)}`);
+      expect(seen.gaps.length, 'Analysis drew fewer than two cards').toBeGreaterThanOrEqual(3);
+      for (const gap of seen.gaps) expect(gap).toBe(Math.round(seen.spaceMd));
+      for (const field of seen.fields) {
+        expect(field.boxTop, 'a threshold box beside its label').toBeGreaterThanOrEqual(
+          field.labelBottom,
+        );
+      }
+      expect(new Set(seen.fields.map((field) => field.boxLeft)).size).toBe(1);
+    });
+  }
+
+  test(`no screen of sections doubles the gap between its cards — ${PHONE_NARROW.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_NARROW);
+    for (const route of SECTIONS) {
+      const hash = await hashOf(page, route);
+      const seen = await layoutOnPhone(page, hash);
+      for (const gap of seen.gaps) {
+        expect(
+          gap,
+          `${route.id}: cards ${String(gap)} px apart, more than the shared gap`,
+        ).toBeLessThanOrEqual(Math.round(seen.spaceMd));
+      }
+    }
+  });
+
+  test(`a recorded ride's picker labels fit the picker — ${PHONE_NARROW.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_NARROW);
+    // The widest labels the recorder's rides get (`library/ride-title.ts`
+    // §`rideChoiceLabels`; a recorded ride has no track, so it is indoor):
+    // this year's, and another year's. Measured on CI's fonts, a same-day
+    // twin's time (`, 23:59`) and an outdoor ride from another year are the
+    // labels that can still lose their last characters in the closed picker,
+    // whose open list shows them whole — said in #4010's PR.
+    for (const longest of ['Indoor ride · 28 Sep', 'Indoor ride · 28 Sep 2025']) {
+      const seen = await analysisOnAPhone(page, longest);
+      console.log(
+        `#4010 picker "${longest}": ${String(seen.longestLabel)} px of ${String(seen.pickerRoom)} px`,
+      );
+      expect(seen.pickerRoom).toBeGreaterThan(0);
+      expect(seen.longestLabel, longest).toBeLessThanOrEqual(seen.pickerRoom);
+    }
+  });
+});
