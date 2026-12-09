@@ -42,6 +42,7 @@ export interface RawServerConfig {
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
   readonly sealedRefuseV1?: string | undefined;
+  readonly refuseHostedReplans?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
   readonly adminAddresses?: string | undefined;
   /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
@@ -147,6 +148,14 @@ export interface ServerConfig {
    * start if it cannot — for an instance whose riders have all updated.
    */
   readonly sealedRefuseV1: boolean;
+  /**
+   * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS` (#3992): OFF unless the operator says
+   * so. On, a re-plan or its warm-up naming `instance-hosted` is refused
+   * `hosted_unavailable` at its start, on any key and whichever client asks,
+   * so no re-plan leaves the instance for a hosted service. The hosted deploy
+   * sets it, because its privacy pages say so; a write-up is unchanged.
+   */
+  readonly refuseHostedReplans: boolean;
   /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
    * SECOND listener that serves `/admin` and nothing else, at
@@ -304,6 +313,11 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
   const sealedRefuseV1 = onOff(
     raw.sealedRefuseV1,
     'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
+    problems,
+  );
+  const refuseHostedReplans = onOff(
+    raw.refuseHostedReplans,
+    'OYL_INSTANCE_REFUSE_HOSTED_REPLANS',
     problems,
   );
 
@@ -469,6 +483,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       tunnelReadyUrl,
       adminPages,
       sealedRefuseV1,
+      refuseHostedReplans,
       adminLoopbackPort,
       adminAddresses,
       mail: mail.settings,

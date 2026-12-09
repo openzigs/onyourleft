@@ -563,6 +563,14 @@ the rider's, runs no tool and keeps nothing, at most six an hour a rider. A re-p
 were measured the same day (`apps/instance/tools/replan-measure.ts`): 4 turns, 3 tool calls,
 45 s, 16 000 tokens and 128 an answer.
 
+**Refusing hosted re-plans: `OYL_INSTANCE_REFUSE_HOSTED_REPLANS`** (`off` by default, #3992). The
+app asks only for a re-plan on this machine's model, but the API also takes `instance-hosted` on a
+rider's own key, so another client could send a re-plan's blocks to the service that rider named.
+On, every re-plan and warm-up that names `instance-hosted` is refused `hosted_unavailable` before
+any setting, consent or key is read, and nothing is queued. Write-ups are not touched. The hosted
+deploy (`deploy/vps/compose.yaml`) sets it on, because its privacy pages say a re-plan never goes
+to a hosted service; turning it off there needs those pages changed in the same step.
+
 **What is kept, and for how long.**
 
 | What | Kept until |

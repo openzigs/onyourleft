@@ -53,6 +53,7 @@ import { HOSTED_TEST_QUESTION, HOSTED_TEST_SYSTEM } from './analysis/hosted-test
 import { modelKeySet } from './operator/commands.ts';
 import { runCommand } from './operator/run.ts';
 import { jobBody, parseStream } from './analysis/jobs-testing.ts';
+import { replanBody } from './analysis/replan-testing.ts';
 import { ROOM_GPX, roomBody } from './rooms/rooms-testing.ts';
 import { ANALYSIS_SWEEP_PERIOD_MS } from './analysis/jobs.ts';
 import { ROOM_SWEEP_PERIOD_MS } from './rooms/rooms.ts';
@@ -2846,6 +2847,36 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       // #1251: and the test question is refused for the same reason, with nothing sent.
       expect(tested).toEqual({ result: 'not-ready', reasoned: false });
       expect(testRequests).toStrictEqual([]);
+    },
+  );
+
+  it.each([
+    [true, { ok: false, code: 'hosted_unavailable' }],
+    [false, { ok: true }],
+  ])(
+    'OYL_INSTANCE_REFUSE_HOSTED_REPLANS %s reaches the running instance’s re-plan start (#3992)',
+    async (refuseHostedReplans, expected) => {
+      const path = join(await freshDirectory(), 'instance.sqlite');
+      await migrateForDeploy(path);
+      const write = openServingStore(path);
+      try {
+        await write.registerAthlete(registrationFixture(RIDER));
+      } finally {
+        await write.close();
+      }
+      const { instance } = await start(path, {
+        secretKey: new Uint8Array(32).fill(SECRET_FILL),
+        refuseHostedReplans,
+      });
+      await instance.jobsRecovered;
+      const jobs = instance.analysisJobs();
+      if (jobs === undefined) throw new Error('no analysis jobs');
+      const started = await jobs.startReplan({ athleteId: RIDER } as Caller, {
+        ...replanBody(),
+        source: 'instance-hosted',
+      });
+      expect(started).toMatchObject(expected);
+      await jobs.idle();
     },
   );
 });
