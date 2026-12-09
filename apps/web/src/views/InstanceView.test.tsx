@@ -47,8 +47,11 @@ import {
 import { CHANGE_NAME_TEXT } from './InstanceName';
 import {
   DISCONNECT_KEEPS_RIDES,
+  INSTANCE_BELONGS_TO_ITS_OPERATOR,
   INSTANCE_CONNECTED_KEPT_VISIBLE,
   INSTANCE_KEPT_VISIBLE,
+  INSTANCE_RECEIVES_KEPT_VISIBLE,
+  INSTANCE_RECEIVES_SUMMARY,
   ONE_RIDER_PER_INSTALL,
   INSTANCE_NO_PORT,
   INSTANCE_RECEIVES,
@@ -62,6 +65,7 @@ import {
 import { ACCOUNT_NOTICES_TEXT } from './InstanceDevices';
 import { ERASE_ACCOUNT_TEXT } from './EraseAccount';
 import { CONNECT_FLOW_TEXT } from './ConnectFlow';
+import { CARD_MEANS } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-port';
 import type { BlocksPort } from '../instance/blocks-port';
@@ -102,20 +106,34 @@ async function connectAs(address: string, name: string): Promise<void> {
 }
 
 /**
- * What the instance receives is on the screen: in the document, and with no
- * CLOSED disclosure above it — #2828 put it in one drawn open (owner ruling
- * of 2026-11-18), which the rider may fold and nothing opens closed.
+ * What the instance receives, before sign-in — #2828, then #4015. Its one-line
+ * summary is on the screen, kept visible and under no disclosure; the whole
+ * list is in the document, in a disclosure whose summary is the lead and which
+ * is drawn CLOSED (#4015: the screen opened on a wall of text).
  */
 function expectReceivesShown(where: string): void {
   for (const sentence of INSTANCE_KEPT_VISIBLE) expect(text(), where).toContain(sentence);
-  const list = mounted?.container.querySelector('[data-oyl-kept-visible] ul');
+  const summary = [
+    ...(mounted?.container.querySelectorAll('[data-oyl-kept-visible] p') ?? []),
+  ].find((each) => each.textContent === INSTANCE_RECEIVES_SUMMARY);
+  expect(summary, where).toBeDefined();
+  expect(summary?.closest('details'), where).toBeNull();
+  const list = mounted?.container.querySelector('details ul');
   expect(list, where).not.toBeNull();
-  for (let at = list?.parentElement; at; at = at.parentElement) {
-    if (at instanceof HTMLDetailsElement) expect(at.open, where).toBe(true);
+  for (const sentence of INSTANCE_RECEIVES_KEPT_VISIBLE) {
+    expect(list?.closest('details')?.textContent?.replace(/\s+/g, ' '), where).toContain(sentence);
   }
-  expect(list?.closest('details')?.querySelector('summary')?.textContent, where).toBe(
-    INSTANCE_RECEIVES_LEAD,
-  );
+  const details = list?.closest('details');
+  expect(details?.open, `${where}: the list is folded until the rider opens it`).toBe(false);
+  expect(details?.querySelector('summary')?.textContent, where).toBe(INSTANCE_RECEIVES_LEAD);
+  // The one line comes before the folded list, so it is read first.
+  expect(
+    summary !== undefined &&
+      details !== null &&
+      details !== undefined &&
+      (summary.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    where,
+  ).toBe(true);
 }
 
 describe('the Connect screen — #777, #778', () => {
@@ -201,7 +219,7 @@ describe('the Connect screen — #777, #778', () => {
     expect(DISCONNECT_KEEPS_RIDES).not.toContain('this app cannot remove it');
   });
 
-  it('lists what a private room and a sync send, before Connect and kept visible — #778, #1195', async () => {
+  it('lists what a private room and a sync send, before Connect (folded since #4015) and kept visible once connected — #778, #1195', async () => {
     // Rooms shipped (#784, #785): a list that ended "nothing else" with no
     // room in it told a rider less than the app sends. Sync's line comes
     // before sync does (#1195 is blocked by #778).
@@ -227,13 +245,14 @@ describe('the Connect screen — #777, #778', () => {
     // #1104 (review): the two other things that go to the instance without a sync.
     expect(ask).toContain('a summary of each block you have ridden, for a re-plan during the ride');
     expect(ask).toContain('the side camera’s pictures');
-    expect(INSTANCE_KEPT_VISIBLE).toContain(ask);
-    expect(INSTANCE_KEPT_VISIBLE).toContain(room);
-    expect(INSTANCE_KEPT_VISIBLE).toContain(sync);
+    // #4015: folded before sign-in, kept visible once connected.
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(ask);
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(room);
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(sync);
     const scripted = scriptedInstance();
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
-    const list = mounted.container.querySelector('[data-oyl-kept-visible] ul');
+    const list = mounted.container.querySelector('details ul');
     expect(list?.textContent).toContain(room ?? 'no room line');
     expect(list?.textContent).toContain(sync ?? 'no sync line');
     expectReceivesShown('not connected');
@@ -242,7 +261,7 @@ describe('the Connect screen — #777, #778', () => {
   it('says one install holds one rider’s account and there is no account switching, before sign-in and after it (#3744)', async () => {
     expect(ONE_RIDER_PER_INSTALL).toContain('one install, one rider');
     expect(ONE_RIDER_PER_INSTALL).toContain('There is no account switching');
-    expect(INSTANCE_KEPT_VISIBLE).toContain(ONE_RIDER_PER_INSTALL);
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(ONE_RIDER_PER_INSTALL);
     const scripted = scriptedInstance();
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
@@ -253,6 +272,61 @@ describe('the Connect screen — #777, #778', () => {
     await settle();
     expect(text()).toContain('Your devices on this instance');
     expect(text()).toContain(ONE_RIDER_PER_INSTALL);
+  });
+
+  it('says in one line what connecting sends, and lists it whole once connected — #4015', async () => {
+    // Pinned as literals, as `AboutView.test.tsx` pins its claims: a test
+    // that rendered the constant could not tell a true line from a false one.
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('Connecting sends only this device’s public key');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('a name if you type one');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('your internet address and device type');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain(
+      'your rides and anything else go only when you choose to send them',
+    );
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    // Connected: a section of its own, open, the line and then the whole list.
+    const section = [...mounted.container.querySelectorAll('[data-oyl-kept-visible]')].find(
+      (each) => each.querySelector('h2')?.textContent === INSTANCE_RECEIVES_LEAD,
+    );
+    expect(section).toBeDefined();
+    expect(section?.closest('details')).toBeNull();
+    const said = (section?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(said).toContain(INSTANCE_RECEIVES_SUMMARY);
+    for (const sentence of INSTANCE_RECEIVES_KEPT_VISIBLE) expect(said).toContain(sentence);
+  });
+
+  it('names the project’s hosted server truthfully beside running your own — #4015', () => {
+    // It said only that the project's instance ran on its maintainer's
+    // computer at home, behind Cloudflare: false of the hosted beta (#3504).
+    // What the privacy policy's "Who you are sending it to" says (#3515).
+    const said = INSTANCE_BELONGS_TO_ITS_OPERATOR;
+    expect(said).toContain('You can run your own, on a computer of yours.');
+    expect(said).toContain('The project runs one too, on a rented server in the United States');
+    expect(said).toContain('by invitation only, for adults in the United States');
+    expect(said).toContain('the project can read what you sync to it');
+    expect(said).toContain('The project’s other server runs on its maintainer’s computer at home');
+    expect(said).not.toContain('The project’s own instance runs on its maintainer’s computer');
+  });
+
+  it('explains “card” where the word first appears, before sign-in and after — #4015', async () => {
+    expect(CARD_MEANS).toContain('A server’s card is a line of text');
+    expect(CARD_MEANS).toContain('tells this device which server it is');
+    const firstCard = (): number => text().search(/\bcards?\b/i);
+    const explained = (): number => text().indexOf(CARD_MEANS);
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(explained()).toBeGreaterThanOrEqual(0);
+    expect(firstCard(), 'before sign-in').toBe(explained() + 'A server’s '.length);
+    mounted.unmount();
+    scripted.held.connected = true;
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain('Your devices on this instance');
+    expect(explained()).toBeGreaterThanOrEqual(0);
+    expect(firstCard(), 'signed in').toBe(explained() + 'A server’s '.length);
   });
 
   it('shows the names the instance holds after connecting, not the ones typed', async () => {

@@ -48,13 +48,17 @@ export { RECOVERY_CODES_LEAD } from './RecoveryCodes';
  * too, as what the instance goes on receiving. {@link INSTANCE_KEPT_VISIBLE}
  * is the list, and `a11y/kept-visible.a11y.test.tsx` holds it to this route.
  *
- * ⚠️ **Since #2828 it is a disclosure before sign-in, drawn OPEN.** The
- * owner's ruling of 2026-11-18 moved it out from between *Scan* and *Connect*
- * into "a disclosure that is visible before anything is sent"
- * ({@link ReceivesBeforeConnect}): under the flow's controls, open on every
- * step, so it is on the screen before any press without the rider opening
- * anything — and the kept-visible gate, which fails a closed `<details>` above
- * it, still holds it there. A rider may fold it; nothing opens it closed.
+ * Since #2828 it is a disclosure before sign-in, under the flow's controls
+ * on every step (the owner's ruling of 2026-11-18). ⚠️ **Since #4015 that
+ * disclosure is drawn CLOSED, under a one-line summary that is kept visible**
+ * ({@link ReceivesBeforeConnect}): the pre-beta walkthrough found the screen
+ * opening on a wall of text, and the issue asks for the list folded with one
+ * line said. So before any press the rider reads {@link
+ * INSTANCE_RECEIVES_SUMMARY} — what connecting sends, and that nothing more
+ * goes until they choose — and the whole list is one press away. Once
+ * connected the list is a section of its own, open, as before. The
+ * kept-visible gate holds the summary before sign-in and the whole list after
+ * it ({@link INSTANCE_KEPT_VISIBLE}, {@link INSTANCE_CONNECTED_KEPT_VISIBLE}).
  *
  * ## What is shown is what the instance says
  *
@@ -89,11 +93,30 @@ export const INSTANCE_RECEIVES: readonly string[] = [
 
 export const INSTANCE_RECEIVES_LEAD = 'What the server receives from this app';
 
-/** Who holds it. Kept visible. */
+/**
+ * The list in one line — #4015. Kept visible before sign-in, above the folded
+ * list, and at the head of the list once connected. ⚠️ Draft wording for the
+ * owner.
+ */
+export const INSTANCE_RECEIVES_SUMMARY =
+  'Connecting sends only this device’s public key, a name if you type one, and your internet ' +
+  'address and device type; your rides and anything else go only when you choose to send them.';
+
+/**
+ * Who holds it. Kept visible once connected. ⚠️ Since #4015 it names the
+ * project's hosted server (#3504), as the privacy policy's "Who you are
+ * sending it to" does (#3515): it said only that the project's instance ran
+ * on its maintainer's computer at home behind Cloudflare, which a rider
+ * invited to the hosted beta would take to be the server they were joining.
+ * The home server is still named, and still through Cloudflare, because the
+ * policy says it still runs. Draft wording for the owner.
+ */
 export const INSTANCE_BELONGS_TO_ITS_OPERATOR =
-  'An instance belongs to whoever runs it, and they decide how long it keeps what it receives. ' +
-  'The project’s own instance runs on its maintainer’s computer at home, and its traffic passes ' +
-  'through Cloudflare, which decrypts it on the way.';
+  'A server belongs to whoever runs it, and they decide how long it keeps what it receives. You ' +
+  'can run your own, on a computer of yours. The project runs one too, on a rented server in the ' +
+  'United States: it is in a beta, by invitation only, for adults in the United States, and the ' +
+  'project can read what you sync to it. The project’s other server runs on its maintainer’s ' +
+  'computer at home, and its traffic passes through Cloudflare, which decrypts it on the way.';
 
 /** Public rooms — ruling Q5 of 2026-09-28. Kept visible. */
 export const PUBLIC_ROOMS_ADULTS_ONLY =
@@ -125,8 +148,19 @@ export const DISCONNECT_KEEPS_RIDES =
   'while you are signed in, or ask whoever runs the instance. For the project’s own instance, ' +
   'that is its maintainer, as the privacy policy’s Contact section says.';
 
-/** Every sentence this route must never tuck away, connected or not — #666. */
-export const INSTANCE_KEPT_VISIBLE: readonly string[] = [
+/**
+ * Every sentence this route must never tuck away, connected or not — #666.
+ * ⚠️ Since #4015, before sign-in, that is the one-line summary alone: the
+ * list under it is folded until the rider opens it, and its lead is the
+ * disclosure's summary, which is drawn but may not carry the mark.
+ */
+export const INSTANCE_KEPT_VISIBLE: readonly string[] = [INSTANCE_RECEIVES_SUMMARY];
+
+/**
+ * What the instance receives, whole: folded before sign-in, under its lead;
+ * kept visible after it, as a section the lead heads.
+ */
+export const INSTANCE_RECEIVES_KEPT_VISIBLE: readonly string[] = [
   INSTANCE_RECEIVES_LEAD,
   ...INSTANCE_RECEIVES,
   INSTANCE_BELONGS_TO_ITS_OPERATOR,
@@ -135,8 +169,9 @@ export const INSTANCE_KEPT_VISIBLE: readonly string[] = [
   ONE_RIDER_PER_INSTALL,
 ];
 
-/** And once connected — #666. */
+/** And once connected — #666; since #4015 the whole list of what it receives too. */
 export const INSTANCE_CONNECTED_KEPT_VISIBLE: readonly string[] = [
+  ...INSTANCE_RECEIVES_KEPT_VISIBLE,
   DISCONNECT_KEEPS_RIDES,
   // #906 item 2: what a rename keeps, said before the press.
   CHANGE_NAME_TEXT.earlierNames,
@@ -170,27 +205,31 @@ function Receives(): JSX.Element {
   return (
     <KeptVisible>
       <h2>{INSTANCE_RECEIVES_LEAD}</h2>
+      <p>{INSTANCE_RECEIVES_SUMMARY}</p>
       <ReceivesList />
     </KeptVisible>
   );
 }
 
 /**
- * Before sign-in (#2828): the same sentences in a disclosure drawn OPEN, under
- * the flow's controls on every step, so they are on the screen before any
- * press. Its summary is the lead, which a summary may hold and a heading may
- * not (`a11y/kept-visible.a11y.test.tsx`, N5).
+ * Before sign-in (#2828): the same sentences in a disclosure under the flow's
+ * controls on every step. Its summary is the lead, which a summary may hold and
+ * a heading may not (`a11y/kept-visible.a11y.test.tsx`, N5). Since #4015 it is
+ * drawn CLOSED, and the one line above it — kept visible, and the only marked
+ * text here, since a mark may not sit in a closed disclosure — says what
+ * connecting sends before any press.
  */
 function ReceivesBeforeConnect(): JSX.Element {
   return (
-    // The mark holds the whole disclosure, summary and all: a `div` may not
-    // sit in a `<summary>`, and the lead is one of the sentences it marks.
-    <KeptVisible>
-      <details className="oyl-details" open>
+    <div>
+      <KeptVisible>
+        <p>{INSTANCE_RECEIVES_SUMMARY}</p>
+      </KeptVisible>
+      <details className="oyl-details">
         <summary>{INSTANCE_RECEIVES_LEAD}</summary>
         <ReceivesList />
       </details>
-    </KeptVisible>
+    </div>
   );
 }
 
