@@ -3142,12 +3142,17 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 .oyl-main:focus {
+  /*
+   * #4011: `main` is never focused by a key — it is out of the tab order —
+   * only by the app, on a route change and on the skip link, and a ring round
+   * the whole page says nothing about where focus is. Chromium does treat that
+   * scripted focus as `:focus-visible` on a page nobody has pressed yet or
+   * after a key, and the page wore a ring then; this selector outranks the
+   * global `:focus-visible` rule and covers both. Every other ring is
+   * untouched. (The comment sits inside the rule: `theme.a11y.test.ts` reads
+   * the selector in front of each `outline: none`.)
+   */
   outline: none;
-}
-
-.oyl-main:focus-visible {
-  outline: 3px solid var(--oyl-color-focus);
-  outline-offset: -3px;
 }
 
 /*
