@@ -11,7 +11,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { InstanceState } from '../instance/instance-port';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
+import type { HeldSealedSession, InstanceState } from '../instance/instance-port';
 import { scriptedInstance } from '../instance/testing';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
@@ -50,6 +51,7 @@ import {
   hostedTestText,
   hostedWithdrawLabel,
 } from './hosted-consent';
+import { createHostedSettingsPort } from './hosted-settings';
 import {
   SCRIPTED_HOSTED_KEY,
   scriptedHostedSettings,
@@ -394,5 +396,38 @@ describe('the test question', () => {
     await activateWithKeyboard(button(HOSTED_TEST_BUTTON));
     await settle();
     expect(text()).toContain('Your instance did not say how it went.');
+  });
+});
+
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('says to confirm the address when storing the key was held, through the production port', async () => {
+    // The production port over a sealed session whose instance holds every write,
+    // as `apps/instance` §`handler.ts` answers a held route.
+    const held = {
+      kind: 'open',
+      token: 'session-token',
+      account: { origin: 'https://i.example' },
+      sealed: {
+        call: (method: string) =>
+          Promise.resolve(
+            method === 'GET'
+              ? { status: 200, body: { key: null, consent: null } }
+              : {
+                  status: 403,
+                  body: { error: { code: 'account_unconfirmed', message: 'Confirm.' } },
+                },
+          ),
+      },
+    } as unknown as HeldSealedSession;
+    const port = createHostedSettingsPort({
+      session: () => Promise.resolve(held),
+      storage: undefined,
+      guard: () => Promise.resolve({ words: [], zones: [] }),
+    });
+    await open({ port } as unknown as ScriptedHostedSettings);
+    await storeKey();
+    expect(text()).toContain(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(text()).toContain(HOSTED_NO_KEY);
+    expect(field('The model’s name').value).toBe('a-model');
   });
 });

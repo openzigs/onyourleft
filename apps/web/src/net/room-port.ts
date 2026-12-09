@@ -53,6 +53,7 @@ import {
   isSealedRequired,
   type InstanceStorage,
 } from '../instance/instance-port';
+import { isAccountUnconfirmed } from '../instance/account-unconfirmed';
 import type { LoadedFrom } from '../instance/instance-pin';
 import {
   instanceRoomSocket,
@@ -220,6 +221,7 @@ function instanceRoomLink(
           ? { kind: 'ticket', ticket, rejoinToken }
           : { kind: 'ticket', ticket };
       }
+      if (isAccountUnconfirmed(answer)) return { kind: 'refused', reason: 'account-unconfirmed' };
       return refusalFor(answer.status) ?? { kind: 'unreachable' };
     },
     report: async (roomId, riderId, reason): Promise<RoomReportAnswer> => {

@@ -119,6 +119,8 @@ export type SidePoseOutcome =
  * - `not-sealed` — there is no sealed session to send through, so none is sent.
  * - `switched-off` — the rider switched it off on the Camera page.
  * - `not-answering` — several pictures in a row got no usable answer.
+ * - `account-unconfirmed` — the hosted sign-up holds the route until the
+ *   rider's address is confirmed (#3983).
  */
 export type SideUnavailableReason =
   | 'instance-without-pictures'
@@ -127,7 +129,8 @@ export type SideUnavailableReason =
   | 'model-without-pictures'
   | 'not-sealed'
   | 'switched-off'
-  | 'not-answering';
+  | 'not-answering'
+  | 'account-unconfirmed';
 
 /**
  * Why a picture came to `no-rider` — [#761](https://github.com/openzigs/onyourleft/issues/761).

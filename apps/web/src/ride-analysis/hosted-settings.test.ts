@@ -63,6 +63,7 @@ import {
   sendMaskingGuard,
 } from './hosted-settings';
 import type { HostedKeyAnswers, HostedSettingsPort } from './hosted-settings-port';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 
 interface ScriptedReply {
   readonly kind: 'text' | 'status';
@@ -87,6 +88,10 @@ interface IdentityTesting {
   readonly TEST_ORIGIN: string;
   startIdentityInstance(options?: {
     hostedFetch?: typeof globalThis.fetch;
+    /** #3983: the hosted sign-up, which holds an unconfirmed account's writes. */
+    usernames?: 'required';
+    emailRecovery?: boolean;
+    config?: { usernames?: 'required' };
   }): Promise<IdentityInstance>;
 }
 
@@ -152,7 +157,11 @@ function deviceStorage(): InstanceStorage & { readonly map: Map<string, string> 
  */
 async function signedIn(
   script: ScriptedReply[] = [],
-  options: { readonly guard?: () => Promise<MaskingGuard> } = {},
+  options: {
+    readonly guard?: () => Promise<MaskingGuard>;
+    /** #3983: signed up to the hosted sign-up, the address not confirmed yet. */
+    readonly held?: true;
+  } = {},
 ) {
   const model = await startFakeModelServer(script);
   closing.push(model);
@@ -163,7 +172,12 @@ async function signedIn(
     if (!url.startsWith(`${SERVICE}/v1/`)) return Promise.reject(new Error('another host'));
     return globalThis.fetch(`${model.baseUrl.href}${url.slice(`${SERVICE}/v1`.length)}`, init);
   }) as typeof globalThis.fetch;
-  const world = await testing.startIdentityInstance({ hostedFetch });
+  const world = await testing.startIdentityInstance({
+    hostedFetch,
+    ...(options.held === true
+      ? { usernames: 'required', emailRecovery: true, config: { usernames: 'required' } }
+      : {}),
+  });
   closing.push(world);
   const send: InstanceSend & ReturnType<typeof vi.fn> = vi.fn((url: string, init: RequestInit) =>
     world.instance.handler(new Request(url, init)),
@@ -181,7 +195,19 @@ async function signedIn(
   };
   const card = (await world.instanceKeys.show()).card;
   expect(
-    await createInstancePort(dependencies).connect(testing.TEST_ORIGIN, 'Anna', card),
+    await createInstancePort(dependencies).connect(
+      testing.TEST_ORIGIN,
+      'Anna',
+      card,
+      options.held === true
+        ? {
+            username: 'anna_r',
+            recoveryEmail: 'anna@example.org',
+            confirmsAdult: true,
+            consentsToHealthData: true,
+          }
+        : undefined,
+    ),
   ).toMatchObject({ kind: 'connected' });
   const guard = options.guard ?? (async () => Promise.resolve(GUARD));
   const port = (from = dependencies): HostedSettingsPort =>
@@ -404,6 +430,48 @@ describe('with no sealed session nothing is sent (#1192, ADR 0047 D-11)', () => 
     }
     expect(new Set(outcomes.map((outcome) => (outcome as { text: string }).text)).size).toBe(1);
     expect(device.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('says to confirm the address for the key, the consent and the test question, and keeps none of them', async () => {
+    const device = await signedIn([], { held: true });
+    const held = { kind: 'failed', text: ACCOUNT_UNCONFIRMED_TEXT };
+    expect(await device.port().storeHostedKey(ANSWERS)).toStrictEqual(held);
+    expect(await device.port().agreeToHostedService(SERVICE)).toStrictEqual(held);
+    expect(await device.port().sendHostedTestQuestion()).toStrictEqual(held);
+    // Read back through the instance: no key, no consent.
+    expect(await device.port().readHostedSettings()).toMatchObject({
+      kind: 'held',
+      settings: { key: null, consent: null },
+    });
+    // The service was never asked anything.
+    expect(device.toService).toStrictEqual([]);
+  });
+
+  it('names the hold when the masking list was held, apart from a list that was not sent', async () => {
+    const { port } = scripted([
+      { status: 403, body: { error: { code: 'account_unconfirmed', message: 'Confirm.' } } },
+    ]);
+    expect(await port.agreeToHostedService(SERVICE)).toStrictEqual({
+      kind: 'failed',
+      text: ACCOUNT_UNCONFIRMED_TEXT,
+    });
+    const channel = (status: number, body: unknown) => ({
+      call: () => Promise.resolve({ status, body }),
+    });
+    const guard = async () => Promise.resolve(GUARD);
+    expect(
+      await sendMaskingGuard(
+        channel(403, { error: { code: 'account_unconfirmed' } }),
+        'session-token',
+        guard,
+      ),
+    ).toBe('account-unconfirmed');
+    // Another 403 is not the hold.
+    expect(
+      await sendMaskingGuard(channel(403, { error: { code: 'not_eligible' } }), 'token', guard),
+    ).toBe(false);
   });
 });
 

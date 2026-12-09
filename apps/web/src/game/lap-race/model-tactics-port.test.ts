@@ -329,6 +329,32 @@ describe('the tactics port’s own edges', () => {
     expect(readTacticsStatus({ status: 503, body: offered })).toEqual({ kind: 'unreachable' });
   });
 
+  it('reads a consent the hosted sign-up held as `unconfirmed`, and no other refusal (#3983)', async () => {
+    const answering = (status: number, body: unknown) =>
+      createModelTacticsPort({
+        session: () =>
+          Promise.resolve({
+            kind: 'open',
+            token: 't',
+            channel: { call: () => Promise.resolve({ status, body }) },
+          }),
+      });
+    const consent = { instance: 'https://i', modelAddress: 'http://127.0.0.1/v1' };
+    expect(
+      await answering(403, {
+        error: { code: 'account_unconfirmed', message: 'Confirm.' },
+      }).recordTacticsConsent(consent),
+    ).toEqual({ kind: 'unconfirmed' });
+    expect(
+      await answering(403, { error: { code: 'not_eligible' } }).recordTacticsConsent(consent),
+    ).toEqual({ kind: 'unreachable' });
+    expect(
+      await answering(400, { error: { code: 'account_unconfirmed' } }).recordTacticsConsent(
+        consent,
+      ),
+    ).toEqual({ kind: 'unreachable' });
+  });
+
   it('keeps a refusal’s code only when it is a code', async () => {
     const answering = (body: unknown) =>
       createModelTacticsPort({
