@@ -202,6 +202,7 @@ import {
 import { captureOpenWorldStart, captureStreetName } from './capture-free-ride';
 import { CaptureWorkout } from './capture-workout';
 import {
+  PREVIEW_REFUSED,
   simulatedClock,
   simulatedRideSentences,
   simulatedRiderFromHash,
@@ -1479,15 +1480,20 @@ export function GameView(props: GameViewProps): JSX.Element {
   const [preview, setPreview] = useState<PreviewAsked | undefined>(undefined);
   // The route a preview rode, chosen again on the picker it returns to.
   const [returnTo, setReturnTo] = useState<string | undefined>(undefined);
+  // #4008: why the last preview handed the picker back without starting, said
+  // beside its button there. `undefined` after a preview that rode.
+  const [previewRefused, setPreviewRefused] = useState<string | undefined>(undefined);
   const fromHash =
     simulatedRiderFromHash(globalThis.location.hash) ??
     capturedRiderFromHash(globalThis.location.hash);
   const simulated = preview?.rider ?? fromHash;
   const onPreview = useCallback((asked: PreviewAsked) => {
     setReturnTo(asked.routeId);
+    setPreviewRefused(undefined);
     setPreview(asked);
   }, []);
-  const onPreviewEnd = useCallback(() => {
+  const onPreviewEnd = useCallback((refused?: string) => {
+    setPreviewRefused(refused);
     setPreview(undefined);
   }, []);
   // #2896: the open-world start, taken ONCE for this screen — here rather than
@@ -1511,6 +1517,7 @@ export function GameView(props: GameViewProps): JSX.Element {
       asked={simulated}
       openWorldStart={openWorldStart}
       preview={preview}
+      previewRefused={previewRefused}
       returnTo={returnTo}
       // Offered only on an ordinary screen: the address switch already
       // rides every press of *Ride* simulated.
@@ -1614,6 +1621,7 @@ function GameScreen({
   asked,
   openWorldStart,
   preview,
+  previewRefused,
   returnTo,
   onPreview,
   onPreviewEnd,
@@ -1624,9 +1632,12 @@ function GameScreen({
   readonly openWorldStart: OpenWorldStart | undefined;
   /** A preview to ride on mount, then hand back with {@link onPreviewEnd}. */
   readonly preview: PreviewAsked | undefined;
+  /** #4008: why the last preview did not start, for the picker it handed back. */
+  readonly previewRefused: string | undefined;
   readonly returnTo: string | undefined;
   readonly onPreview: ((asked: PreviewAsked) => void) | undefined;
-  readonly onPreviewEnd: () => void;
+  /** Hands the picker back; with a reason when the preview never started (#4008). */
+  readonly onPreviewEnd: (refused?: string) => void;
 }): JSX.Element {
   // #1780: rooms are held on an instance, which the iOS app does not offer yet.
   const offered = useOffered();
@@ -4358,17 +4369,24 @@ function GameScreen({
   useEffect(() => {
     if (preview === undefined || routes === undefined || previewStartedRef.current) return;
     previewStartedRef.current = true;
-    const route = routes.find((each) => each.id === preview.routeId);
+    // #4008: a built-in Delivery level's card is not one of the rider's
+    // routes — this screen reads it beside them (`level`) — so a preview of
+    // *Morning Round* found nothing here and handed the picker back unasked.
+    const route = [...(level === undefined ? [] : [level.route]), ...routes].find(
+      (each) => each.id === preview.routeId,
+    );
+    // #4008: and either way the picker says why, beside the button that was
+    // pressed — the press handed it back in silence until then.
     if (route === undefined) {
-      onPreviewEnd();
+      onPreviewEnd(PREVIEW_REFUSED.routeGone);
       return;
     }
     // PR #2113's review: a start that throws hands back the picker, rather
     // than leaving *Starting the preview…* with no way off it.
     start(route, false, undefined, undefined, preview.position).catch(() => {
-      onPreviewEnd();
+      onPreviewEnd(PREVIEW_REFUSED.failed);
     });
-  }, [preview, routes, start, onPreviewEnd]);
+  }, [preview, routes, level, start, onPreviewEnd]);
 
   // #423. Whether the ride has the screen — @see GameViewProps.onImmersive.
   //
@@ -5454,7 +5472,12 @@ function GameScreen({
           // and is then lost keeps it too (#1806).
           keepDeliveryWeek(keptStorage(), ended, stepped.ride);
           // #2363, ADR 0065 D-9: a level's round, reached its end, opens the next level.
-          keepLevelFinished(keptStorage(), stepped.ride);
+          // #4008: but not a simulated rider's — a preview rides at a power
+          // typed into a box, up to 8× — and a capture writes only to its
+          // own store in memory (`keptStorage`), so it keeps its own.
+          if (simulated === undefined || captureScene !== undefined) {
+            keepLevelFinished(keptStorage(), stepped.ride);
+          }
         }
         deliveryOwedRef.current = owed;
       }
@@ -6564,6 +6587,7 @@ function GameScreen({
           // with the OpenStreetMap credit the chooser cannot import.
           circuits={{ circuits, credit: OSM_ATTRIBUTION }}
           onStart={start}
+          previewRefused={previewRefused}
           // PR #2113: *Preview without a trainer*, on an ordinary screen only.
           onPreview={
             onPreview === undefined

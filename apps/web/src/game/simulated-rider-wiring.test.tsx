@@ -34,7 +34,7 @@ import {
 } from '@onyourleft/domain';
 import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
-import { activityId, lapId, recordingSessionId } from '@onyourleft/store';
+import { activityId, lapId, levelRouteId, recordingSessionId } from '@onyourleft/store';
 import { ATHLETE_A, createStoreHarness, seedAthletes } from '@onyourleft/store/testing';
 
 import { riderMassFor } from '../athlete/mass';
@@ -56,7 +56,13 @@ import type { GameRenderer, SceneFrame } from './port';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { GameSimulation } from './simulation';
-import { simulatedRideText, type PreviewSpeedup } from './simulated-rider';
+import { PREVIEW_REFUSED, simulatedRideText, type PreviewSpeedup } from './simulated-rider';
+import { SHIPPED_LEVELS } from './shipped-levels';
+import {
+  LEVEL_PROGRESS_STORAGE_KEY,
+  NO_LEVEL_FINISHED,
+  readLevelProgress,
+} from './delivery/level-progress';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from './trainer-port';
 import { endRideAnswer } from './end-ride-testing';
 
@@ -100,6 +106,8 @@ function straightRoute(percent = 1): RidableRoute {
 }
 
 const ROUTE = straightRoute();
+/** #4008: the route a preview's screen finds where {@link ROUTE} was. */
+const OTHER_ROUTE: RidableRoute = { ...ROUTE, id: 'route-other', name: 'My other route' };
 const POWER = 250;
 
 /** The rider's saved routes, and the given sensors — none at all, by default. */
@@ -663,6 +671,121 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
     expect(screen()?.textContent).not.toContain('Starting the preview…');
     expect(buttonStarting('Ride ')?.textContent).toBe(`Ride ${ROUTE.name}`);
     expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${ROUTE.name}`);
+    // #4008: and says why, beside the button that was pressed.
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')?.textContent).toBe(
+      PREVIEW_REFUSED.failed,
+    );
+  });
+
+  // #4008: the owner's walkthrough pressed *Preview Morning Round* and the
+  // page went back to the top of setup with nothing said. A built-in level's
+  // card is read beside the rider's routes, not among them, and the preview's
+  // new screen looked for it among them only.
+  it('rides a built-in Delivery level’s card to the HUD, rather than handing the picker back — #4008', async () => {
+    const first = SHIPPED_LEVELS.list()[0];
+    if (first === undefined) throw new Error('the app ships no level');
+    globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
+          loadDeliveryLevel: (id) => SHIPPED_LEVELS.load(id),
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    // The level is read with the routes, from the app's own shipped files,
+    // which are imported on demand: settled until its card is drawn.
+    for (let index = 0; index < 50 && buttonStarting('Preview ') === undefined; index += 1) {
+      await settle();
+    }
+    expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${first.name}`);
+
+    await preview(String(POWER), 8);
+    await pump(10);
+    await settle();
+
+    expect(screen()?.querySelector('.oyl-chooser__preview')).toBeNull();
+    expect(screen()?.querySelector('.oyl-hud')).not.toBeNull();
+    expect(screen()?.querySelector('.oyl-hud__simulated')).not.toBeNull();
+  });
+
+  // #4008's review of its own fix: a level's round reached to its end opens
+  // the next level (ADR 0065 D-9). A preview rides it at a power typed into a
+  // box, up to 8× — so it reaches the end and finishes nothing.
+  it('finishes no level, though it rides the level’s round to its end — #4008', async () => {
+    const first = SHIPPED_LEVELS.list()[0];
+    if (first === undefined) throw new Error('the app ships no level');
+    globalThis.localStorage.removeItem(LEVEL_PROGRESS_STORAGE_KEY);
+    globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
+          loadDeliveryLevel: (id) => SHIPPED_LEVELS.load(id),
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    for (let index = 0; index < 50 && buttonStarting('Preview ') === undefined; index += 1) {
+      await settle();
+    }
+    await preview('1000', 8);
+    await pump(600);
+    await settle();
+
+    // Every house settled — the round's own end, which is what opens a level.
+    expect(hudField('Houses')).toMatch(/^0 left/u);
+    expect(readLevelProgress(globalThis.localStorage)).toStrictEqual(NO_LEVEL_FINISHED);
+    expect(globalThis.localStorage.getItem(LEVEL_PROGRESS_STORAGE_KEY)).toBeNull();
+  });
+
+  it('says why beside the button when the route the press named is gone from the device — #4008', async () => {
+    let listed = 0;
+    globalThis.location.hash = '#/game';
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          // The picker's read finds the route; the preview's screen, reading
+          // again, finds it gone and another in its place.
+          listRoutes: () => {
+            listed += 1;
+            return Promise.resolve(listed === 1 ? [ROUTE] : [OTHER_ROUTE]);
+          },
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await settle();
+    await preview(String(POWER), 8);
+    for (let index = 0; index < 5; index += 1) await settle();
+
+    expect(listed).toBeGreaterThan(1);
+    expect(screen()?.textContent).not.toContain('Starting the preview…');
+    expect(screen()?.querySelector('.oyl-hud__simulated')).toBeNull();
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')?.textContent).toBe(
+      PREVIEW_REFUSED.routeGone,
+    );
+  });
+
+  it('says nothing beside the button on a picker no preview was refused on — the control', async () => {
+    globalThis.location.hash = '#/game';
+    mounted = await mount(
+      <GameView
+        port={gamePort()}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await settle();
+    expect(buttonStarting('Preview ')).toBeDefined();
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')).toBeNull();
   });
 });
 

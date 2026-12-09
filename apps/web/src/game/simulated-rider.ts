@@ -296,6 +296,19 @@ export const PREVIEW_MAXIMUM_WATTS = 1000;
 export const PREVIEW_SPEEDUPS = [1, 2, 4, 8] as const;
 export type PreviewSpeedup = (typeof PREVIEW_SPEEDUPS)[number];
 
+/**
+ * Why a press of *Preview* handed the picker back without riding — #4008,
+ * said beside the button (`StageChooser.tsx` §`PreviewControl`). Until #4008
+ * both were silent: the page went back to the top of setup and nothing said
+ * why. Neither names a place or a coordinate.
+ */
+export const PREVIEW_REFUSED = {
+  /** The route the press named is not one this screen read. */
+  routeGone: 'The preview did not start: this route could not be found on this device.',
+  /** The ride's start threw. */
+  failed: 'The preview did not start. Try again, or ride this route with your trainer.',
+} as const;
+
 /** What the preview's power box holds: a power, or why it is not one. */
 export type PreviewPower =
   | { readonly watts: number; readonly problem?: undefined }

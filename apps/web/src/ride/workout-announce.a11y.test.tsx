@@ -226,6 +226,12 @@ describe('no production path pre-empts with an alert — #394', () => {
    * you start* refusing a typed starting point out of bounds, associated with
    * its number box and with the primary it holds back, on a screen that is
    * never shown during a ride.
+   *
+   * The eighth is #4008's, #331's shape: a press of *Preview without a
+   * trainer* that handed the picker back without riding — the route gone, or
+   * its start refused — said beside that button, which it describes, on the
+   * picker before any ride. The ride did not start, so there is no ride-state
+   * message for it to interrupt.
    */
   const SOURCE_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
   const sources = (directory: string): string[] =>
@@ -235,7 +241,7 @@ describe('no production path pre-empts with an alert — #394', () => {
       return /\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) ? [path] : [];
     });
 
-  it('has exactly the two form refusals #255 placed, #959’s failed confirmation, #331’s refusal, the preview’s refusal, the group ride’s refusal, the starting point’s refusal, and nothing assertive', () => {
+  it('has exactly the two form refusals #255 placed, #959’s failed confirmation, #331’s refusal, the preview’s two refusals, the group ride’s refusal, the starting point’s refusal, and nothing assertive', () => {
     const found: string[] = [];
     for (const file of sources(SOURCE_ROOT)) {
       const text = readFileSync(file, 'utf8');
@@ -250,6 +256,7 @@ describe('no production path pre-empts with an alert — #394', () => {
     // #940 moved both, with the picker, into the chooser's own module.
     expect(found.sort()).toEqual([
       'design/ConfirmDialog.tsx',
+      'game/StageChooser.tsx',
       'game/StageChooser.tsx',
       'game/StageChooser.tsx',
       'game/StageChooser.tsx',
