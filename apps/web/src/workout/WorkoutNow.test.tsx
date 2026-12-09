@@ -381,7 +381,8 @@ describe('the 20-minute effort says its time left once — #3766', () => {
       'The 20 minutes are over. Spin easy.',
       'The 20 minutes are done.',
       'Now: 2 min at 105%',
-      'Holding 263 W.',
+      // #3832: no "Holding 263 W." in a test's cool-down: the trainer card's
+      // sentence is the one said about the trainer there.
     ]);
     expect(paragraphs[2]?.hasAttribute('data-oyl-test-cue')).toBe(true);
   });

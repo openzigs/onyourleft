@@ -18,7 +18,13 @@ import { describe, expect, it } from 'vitest';
 
 import { formatDuration } from '../format';
 
-import { nowNext, stepSentence, type NowNextInput, type StepView } from './now-next';
+import {
+  nowNext,
+  plannedElapsed,
+  stepSentence,
+  type NowNextInput,
+  type StepView,
+} from './now-next';
 import { targetBand } from './target-band';
 import { leftInBlock } from './workout-graph';
 
@@ -268,5 +274,66 @@ describe('the callers agree with it to the second', () => {
     }
     // Not vacuous: most running draws fall inside the workout, where there is a band.
     expect(banded).toBeGreaterThan(100);
+  });
+});
+
+/**
+ * A test in miniature — #3832: a 300 s warm-up, a "ramp" of five 60 s
+ * steps (blocks 1 to 5) and a 120 s free-ride cool-down written at 600 s.
+ */
+const MINI_TEST: WorkoutTimeline = expandWorkout({
+  name: 'mini test',
+  blocks: [
+    steady(300, 0.5, 'Warm-up'),
+    ...[0.6, 0.7, 0.8, 0.9, 1].map((share, step) => steady(60, share, `Step ${String(step + 1)}`)),
+    { kind: 'free-ride', seconds: seconds(120), label: 'Cool-down' },
+  ],
+});
+
+const coolDown = (endsAt: number) =>
+  ({ stage: 'cool-down', effort: { endsAt }, coolDownStartsAt: 600 }) as const;
+
+describe('after a test’s effort ends, the step follows the real stage — #3832', () => {
+  it('ended on step 2: the cool-down is the step, and nothing comes after it', () => {
+    // The effort ended at 390 s; 20 s later the written timeline is in step 2.
+    const now = at(410, { timeline: MINI_TEST, test: coolDown(390) });
+    expect(now.current).toMatchObject({ kind: 'free-ride', label: 'Cool-down', number: 7, of: 7 });
+    expect(now.next).toBeUndefined();
+    expect(now.leftInStepSeconds).toBe(100);
+    expect(now.leftInWorkoutSeconds).toBe(100);
+  });
+
+  it('the control: the same second without the stage names step 2, then step 3', () => {
+    const now = at(410, { timeline: MINI_TEST });
+    expect(now.current).toMatchObject({ label: 'Step 2' });
+    expect(now.next).toMatchObject({ label: 'Step 3', fromShare: 0.8 });
+  });
+
+  it('a test that ran its course is unchanged: its effort ended where it is written', () => {
+    expect(at(610, { timeline: MINI_TEST, test: coolDown(600) })).toEqual(
+      at(610, { timeline: MINI_TEST }),
+    );
+  });
+
+  it('in the warm-up and the effort the clock is the ride’s', () => {
+    for (const stage of ['warm-up', 'effort'] as const) {
+      expect(plannedElapsed(410, { ...coolDown(390), stage })).toBe(410);
+    }
+  });
+
+  it('a cool-down with no place to put it reads the clock as before', () => {
+    expect(plannedElapsed(410, { stage: 'cool-down' })).toBe(410);
+    expect(plannedElapsed(410, { stage: 'cool-down', effort: { endsAt: 390 } })).toBe(410);
+    expect(plannedElapsed(410, { ...coolDown(Number.NaN) })).toBe(410);
+    expect(plannedElapsed(410, undefined)).toBe(410);
+  });
+
+  it('never before the written cool-down, whatever the clock says', () => {
+    expect(plannedElapsed(380, coolDown(390))).toBe(600);
+  });
+
+  it('leftInBlock and the band say the cool-down’s time left too', () => {
+    const graph = { ...input({ elapsedSeconds: 410, timeline: MINI_TEST, test: coolDown(390) }) };
+    expect(leftInBlock(graph)).toBe(formatDuration(100));
   });
 });
