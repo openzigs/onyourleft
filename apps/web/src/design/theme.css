@@ -1762,34 +1762,18 @@ ul.oyl-sections.oyl-game-courses__list {
    * list of works in one column cost more height per work than the measure
    * did. In tracks of at least 18rem, which a landscape tablet's `main` holds
    * three of and an upright one two, a work costs a fraction of its height.
+   * Since #4016 the packages are listed inside a disclosure of their own, one
+   * level down.
    */
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > .oyl-sections__long > ul {
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > .oyl-sections__long > ul,
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
+    > .oyl-sections__long
+    > details
+    > ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
     gap: var(--oyl-space-sm) var(--oyl-space-xl);
     align-items: start;
-  }
-
-  /*
-   * A work that took many files (a kit of models, a font's weights) would be
-   * the tallest item of its row by its file list alone — 2102 px in an 18rem
-   * track for a kit of 25 — so it takes the whole row and its files flow
-   * into the same tracks as the works.
-   */
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
-    > .oyl-sections__long
-    > ul
-    > li:has(> ul > li:nth-child(6)) {
-    grid-column: 1 / -1;
-  }
-
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
-    > .oyl-sections__long
-    > ul
-    > li:has(> ul > li:nth-child(6))
-    > ul {
-    columns: 18rem;
-    column-gap: var(--oyl-space-xl);
   }
 
   /* Its prose keeps the measure, as the paragraphs straight under `main` do. */
