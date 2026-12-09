@@ -42,6 +42,8 @@ import { HEADER_MUTE_NAME } from './HeaderMute';
 import {
   AUTOPLAY_WAIT_MS,
   createMenuMusic,
+  heardHere,
+  MUSIC_ROUTE,
   OWN_STREAM_CLOSE_MS,
   OWN_STREAM_QUIET_MS,
   shellMenuMusicAutoplay,
@@ -50,7 +52,8 @@ import {
   type ShellAutoplayModule,
 } from './menu-music';
 import { readMenuSoundPreference, writeMenuSoundPreference } from './menu-sound-preference';
-import { createMenuSounds, type MenuSounds } from './menu-sounds';
+import { createMenuSounds, type MenuSounds, type PressContext } from './menu-sounds';
+import { ALL_ROUTES, type RouteId } from './routes';
 import { OtherPlayer } from './other-player';
 import { OTHER_PLAYER_GROUP_NAME, PAUSE_MUSIC_NAME } from './OtherPlayerControls';
 
@@ -447,6 +450,111 @@ describe(
   },
 );
 
+/**
+ * #4013 — the owner's ruling of 2026-12-08: the loop is heard on the Home
+ * screen only. Every route in the table is walked from a loop playing on
+ * Home, and the music bus is read from the graph on each, then on Home again.
+ */
+describe('the menus’ music is heard on Home and on no other route — #4013', () => {
+  /** What `AppShell` tells the music on `routeId`, with no ride anywhere. */
+  function on(routeId: RouteId): PressContext {
+    return { immersive: false, routeId, ridePhase: undefined, workoutRunning: false };
+  }
+
+  it('every route but Home puts the bus at 0 and pauses the loop; Home brings it back', async () => {
+    const music = rig(disk());
+    music.music.update(on(MUSIC_ROUTE));
+    music.music.press(document.createElement('button'), on(MUSIC_ROUTE));
+    const [element] = music.made;
+    expect(element?.paused, 'non-vacuity: a press on Home starts the loop').toBe(false);
+    const others = ALL_ROUTES.filter((route) => route.id !== MUSIC_ROUTE);
+    expect(others.length, 'the route table is empty').toBeGreaterThan(10);
+    for (const route of others) {
+      music.music.update(on(route.id));
+      expect(musicBus(music), `heard on ${route.id}`).toBe(0);
+      await music.endFades();
+      expect(element?.paused, `playing on ${route.id}`).toBe(true);
+
+      music.music.update(on(MUSIC_ROUTE));
+      expect(element?.paused, `not back on Home from ${route.id}`).toBe(false);
+      expect(musicBus(music), `back on Home from ${route.id}`).toBe(0.5);
+    }
+    expect(music.made, 'one element for the whole walk').toHaveLength(1);
+  });
+
+  it('a press on any route but Home starts nothing', () => {
+    for (const route of ALL_ROUTES.filter(({ id }) => id !== MUSIC_ROUTE)) {
+      const music = rig(disk());
+      music.music.update(on(route.id));
+      music.music.press(document.createElement('button'), on(route.id));
+      expect(music.made, `a press on ${route.id} made a loop`).toEqual([]);
+    }
+  });
+
+  it('heardHere is Home with no ride, and nothing else', () => {
+    expect(heardHere(on('home'))).toBe(true);
+    expect(heardHere({ ...on('home'), immersive: true })).toBe(false);
+    expect(heardHere({ ...on('home'), ridePhase: ridingSnapshot().phase })).toBe(false);
+    expect(heardHere(on('settings'))).toBe(false);
+  });
+
+  it('through the shell: Settings fades it out, Home brings it back, and the mix still rules', async () => {
+    // This device's own storage: the header's mute writes there, as in the app.
+    const music = rig(localStorage);
+    await shell(music);
+    await pressWithoutLeaving(homeControl());
+    const [element] = music.made;
+    expect(element?.paused).toBe(false);
+
+    await go('#/settings');
+    expect(musicBus(music), 'heard on Settings').toBe(0);
+    await music.endFades();
+    expect(element?.paused).toBe(true);
+    // A press on Settings brings nothing back.
+    await pressWithoutLeaving(document.querySelector('main button, main a[href]'));
+    expect(element?.paused).toBe(true);
+
+    await go('#/');
+    expect(element?.paused, 'back on Home, the loop did not come back').toBe(false);
+    expect(musicBus(music)).toBe(0.5);
+
+    // *Mute all sound* still stops it on Home, and a second press brings it back.
+    await pressWithoutLeaving(headerMute() ?? null);
+    expect(element?.paused).toBe(true);
+    await pressWithoutLeaving(headerMute() ?? null);
+    expect(element?.paused).toBe(false);
+    // Music switched off in Settings: back on Home it stays silent.
+    writeAudioBus(localStorage, 'music', { muted: true, volume: 0.5 });
+    await go('#/settings');
+    await music.endFades();
+    await go('#/');
+    expect(element?.paused, 'music switched off, and Home played it').toBe(true);
+    expect(music.made).toHaveLength(1);
+  });
+
+  it('a first press away from Home starts nothing, and the next press on Home does', async () => {
+    const music = rig(disk());
+    window.location.hash = '#/settings';
+    await shell(music);
+    await pressWithoutLeaving(document.querySelector('main button, main a[href]'));
+    expect(music.made, 'a press on Settings made a loop').toEqual([]);
+    await go('#/');
+    await pressWithoutLeaving(homeControl());
+    expect(music.made[0]?.paused).toBe(false);
+  });
+
+  it('in the Android app, a launch away from Home waits for Home', async () => {
+    const music = rig(disk(), { track: TRACK, autoplay: Promise.resolve(true) });
+    window.location.hash = '#/settings';
+    await shell(music);
+    await music.elapse(LONG_MS);
+    expect(music.made, 'it started on Settings with no press').toEqual([]);
+    await go('#/');
+    expect(music.made[0]?.paused, 'it did not start on Home').toBe(false);
+    expect(musicBus(music)).toBe(0.5);
+  });
+});
+
 describe('the menus’ music and the page’s visibility — #2058', () => {
   it('pauses when the page is hidden, and resumes when it is shown on a menu route', async () => {
     const music = rig(disk());
@@ -796,7 +904,7 @@ describe(
   'the menus’ own sound never counts as the rider’s player — #2253',
   { timeout: RIDE_VIEWS_TIMEOUT_MS },
   () => {
-    it('a reading while our loop plays is ours: the loop carries on across presses and menu routes', async () => {
+    it('a reading while our loop plays is ours: the loop carries on across presses on Home', async () => {
       const device = phone();
       const music = rigWith(device);
       await shell(music);
@@ -808,8 +916,9 @@ describe(
       expect(device.header.riderPlayerInUse(), 'our own loop was believed').toBe(false);
 
       await pressWithoutLeaving(homeControl());
-      await go('#/settings');
-      await pressWithoutLeaving(document.querySelector('main button, main a[href]'));
+      // #4013: Home is the one route it is heard on, so the presses stay there.
+      await device.read();
+      await pressWithoutLeaving(homeControl());
       await music.elapse(LONG_MS);
       expect(music.made).toHaveLength(1);
       expect(music.made[0]?.paused, 'our loop stopped for itself').toBe(false);
@@ -1060,16 +1169,28 @@ describe('our context is shut on a quiet menu route, and only there — #2253', 
     expect(music.streamOpen(), 'a suspension set before the workout landed on it').toBe(true);
   });
 
-  it('the loop playing keeps it, across menu routes', async () => {
+  it('the loop playing on Home keeps it', async () => {
     const device = phone();
     const music = rigWith(device);
     await shell(music);
     await device.read();
     await pressWithoutLeaving(homeControl());
+    await music.elapse(LONG_MS);
+    expect(music.streamOpen(), 'Home shut the context under the loop').toBe(true);
+    expect(music.made[0]?.paused).toBe(false);
+  });
+
+  it('#4013: the loop left behind on Home, another menu route is a quiet one and shuts it', async () => {
+    const device = phone();
+    const music = rigWith(device);
+    await shell(music);
+    await device.read();
+    await pressWithoutLeaving(homeControl());
+    expect(music.streamOpen(), 'non-vacuity: the loop opened it').toBe(true);
     await go('#/settings');
     await music.elapse(LONG_MS);
-    expect(music.streamOpen(), 'a visible menu route shut the context under the loop').toBe(true);
-    expect(music.made[0]?.paused).toBe(false);
+    expect(music.made[0]?.paused, 'the loop played on past Home').toBe(true);
+    expect(music.streamOpen(), 'a quiet menu route kept the context open').toBe(false);
   });
 });
 
@@ -1794,7 +1915,7 @@ describe('in the Android app the loop starts 3 s after the launch, and 3 s after
     expect(music.made, 'the wait’s end started the loop over a running workout').toEqual([]);
   });
 
-  it('the loop playing on a menu route keeps its context across menu routes', async () => {
+  it('#4013: the loop started on Home fades on another menu route, and comes back on Home once a reading says so', async () => {
     const device = phone();
     const music = androidRig(device);
     await shell(music);
@@ -1803,9 +1924,14 @@ describe('in the Android app the loop starts 3 s after the launch, and 3 s after
     const [element] = music.made;
     expect(element?.paused).toBe(false);
     await go('#/settings');
-    expect(music.streamOpen(), 'a visible menu route suspended the context').toBe(true);
-    expect(element?.paused).toBe(false);
+    expect(musicBus(music), 'the loop is heard on Settings').toBe(0);
+    await music.elapse(LONG_MS);
+    expect(element?.paused).toBe(true);
+    await go('#/');
+    await music.elapse(LONG_MS);
+    expect(element?.paused, 'back on Home, the loop did not come back').toBe(false);
     expect(musicBus(music)).toBe(0.5);
+    expect(music.made).toHaveLength(1);
   });
 
   it('a browser keeps its context behind a hidden page: it could not be woken without a press', async () => {

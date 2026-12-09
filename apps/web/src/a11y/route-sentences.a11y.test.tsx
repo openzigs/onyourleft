@@ -357,6 +357,13 @@
  * threshold". The card adds the threshold rule's "100%", read from inside the
  * drawing's `aria-hidden` wrapper, and the zone key's lines follow the card
  * now, which reorders them. Nothing else moves.
+ *
+ * ⚠️ **Re-recorded by #4013, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only, when the menus' music came
+ * to play on the Home screen alone. Three lines are REWORDED, named in
+ * {@link REWORDED_SINCE_3642}: the Music ⓘ's two sentences and the switch
+ * "Play music in the menus", now "Play music on the Home screen". Nothing is
+ * added or dropped.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -696,6 +703,12 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     // #3663: the ride's sounds' ⓘ says each sound is switched on its own.
     'Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.':
       'Three sounds during a ride, as well as anything your screen reader says, each switched on its own under Play sounds during a ride.',
+    // #4013: the music plays on the Home screen only (owner ruling 2026-12-08).
+    'A music loop in the menus, from your first press.':
+      'A music loop on the Home screen, from your first press there.',
+    'It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.':
+      'It fades out when you leave Home and never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.',
+    'Play music in the menus': 'Play music on the Home screen',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

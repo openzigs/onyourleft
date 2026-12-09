@@ -583,14 +583,16 @@ function MenuSoundsPanel({
 }
 
 /**
- * Music in the menus — #2056. On by default (owner ruling 2 of 2026-11-03),
+ * Music on the Home screen — #2056, and Home only since #4013 (the owner's
+ * ruling of 2026-12-08). On by default (owner ruling 2 of 2026-11-03),
  * kept on this device in the mix itself (`game/audio-mix.ts`), because music
  * has no older key of its own. Its switch is the music bus's mute and its
  * slider the bus's volume: a rider who switches it off keeps the volume for
  * when they switch it back, as the two panels of sounds do.
  *
  * The header's *Mute all sound* silences it with everything else; this is the
- * way to silence music alone. It never plays during a ride (#2058).
+ * way to silence music alone. It never plays during a ride (#2058), nor on
+ * any screen but Home (#4013, `shell/menu-music.ts` §`heardHere`).
  */
 function MusicPanel({
   storage,
@@ -620,8 +622,9 @@ function MusicPanel({
         id="oyl-music-heading"
         help={
           <p className="oyl-muted">
-            A music loop in the menus, from your first press. It never plays during a ride, and Mute
-            all sound at the top of every menu screen silences it with every other sound.
+            A music loop on the Home screen, from your first press there. It fades out when you
+            leave Home and never plays during a ride, and Mute all sound at the top of every menu
+            screen silences it with every other sound.
           </p>
         }
       >
@@ -637,7 +640,7 @@ function MusicPanel({
               save({ ...music, muted: !event.currentTarget.checked });
             }}
           />{' '}
-          Play music in the menus
+          Play music on the Home screen
         </label>
       </p>
       <p className="oyl-volume-row">
@@ -806,7 +809,7 @@ export function LookAndSoundGroup({
 
       {/*
           #2056: the music's own switch and volume, beside the menus' sounds —
-          music plays in the menus and nowhere else (#2058).
+          music plays on Home and nowhere else (#2058, #4013).
         */}
       <MusicPanel storage={storage} output={soundOutput} />
 
