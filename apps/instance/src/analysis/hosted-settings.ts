@@ -70,18 +70,20 @@ export const HOSTED_KEY_NEEDS_SECRET =
 /** What a rider may read back of their own hosted settings. Never the key. */
 export interface HostedStatus {
   readonly key: {
+    /** The key's URL; for `instance-shared`, its ORIGIN only: what the consent names. */
     readonly url: string;
     readonly model: string;
-    /** Unix seconds. */
+    /** Unix seconds; `0` for `instance-shared`, whose history is the operator's. */
     readonly setAt: number;
     /** What you said a turn may spend reasoning (#1268), or null: the agent finds out. */
     readonly reasoningTokens: number | null;
     /**
      * `app` for a key the rider stored themselves; `operator-command` for the
-     * operator's one key (`operator model-key set`), which serves only the
-     * operator's own jobs and is cleared only by that command.
+     * operator's one key (`operator model-key set`) on the operator's own
+     * account, cleared only by that command; `instance-shared` for that key
+     * as another rider reads it in Share mode (#3512).
      */
-    readonly setBy: 'app' | 'operator-command';
+    readonly setBy: 'app' | 'operator-command' | 'instance-shared';
   } | null;
   readonly consent: {
     readonly origin: string;
@@ -192,6 +194,12 @@ export interface HostedSettingsOptions {
    * Absent, every test question is `not-ready` and nothing is sent.
    */
   readonly sources?: SourceOptions;
+  /**
+   * The operator's one key is offered to other riders (#3512, ADR 0105
+   * D-6.1, the hosted instance only): a rider with no key of their own reads
+   * its URL and model as `instance-shared`, to agree to the service by name.
+   */
+  readonly sharedKey?: boolean;
   /** The hosted allowance (#3513); absent, {@link HostedStatus.allowance} is `null`. */
   readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
@@ -261,14 +269,27 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
             reasoningTokens: own.reasoningTokens ?? null,
             setBy: 'app' as const,
           }
-        : operators?.athleteId === athleteId
-          ? {
-              url: operators.url,
-              model: operators.model,
-              setAt: operators.setAt,
-              reasoningTokens: null,
-              setBy: 'operator-command' as const,
-            }
+        : operators !== undefined &&
+            (operators.athleteId === athleteId || options.sharedKey === true)
+          ? operators.athleteId === athleteId
+            ? {
+                url: operators.url,
+                model: operators.model,
+                setAt: operators.setAt,
+                reasoningTokens: null,
+                setBy: 'operator-command' as const,
+              }
+            : {
+                // #3512 (the Fable review of #3979): another rider reads the
+                // service, which is the origin their consent names, never the
+                // operator's full URL (a path may carry an account) or when
+                // it was set.
+                url: hostedOriginOf(operators.url) ?? '',
+                model: operators.model,
+                setAt: 0,
+                reasoningTokens: null,
+                setBy: 'instance-shared' as const,
+              }
           : null;
     return {
       key,
@@ -334,9 +355,19 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async clearKey(caller) {
-      await store.clearAthleteHostedKey(caller.athleteId);
+      // #3512 (the reviews of #3979): in Share mode, a rider whose removed key
+      // leaves them on the operator's key has their consent, given to their
+      // OWN key's service under the own-key consent's words, withdrawn with
+      // their list, in the key delete's own transaction: never carried over
+      // to the shared key, whose consent says whose key it is and what the
+      // allowance is. Only when a key was removed (the store's answer).
+      await store.clearAthleteHostedKey(
+        caller.athleteId,
+        options.sharedKey === true ? { at: Math.floor(options.now() / 1000) } : undefined,
+      );
       const now = await status(caller.athleteId);
-      // Only the operator's own key can still be held here, and its command removes it.
+      // Nothing left to use: the list goes (#1251). The operator's own key,
+      // still held, is removed only by its command.
       if (now.key === null) await forgetMasking(caller.athleteId);
       return now;
     },
@@ -373,6 +404,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       }
       // #2609: hosted not offered — refused before the limit, a consent or a key is read.
       if (!(await offered(caller.athleteId)).hosted) return 'not-offered';
+      // #3512: the test question runs on a key of the rider's own; never on
+      // the project's shared key, whose every request is metered as a job.
+      if ((await status(caller.athleteId)).key?.setBy === 'instance-shared') {
+        return { result: 'not-ready', reasoned: false };
+      }
       if (testing.has(caller.athleteId)) return undefined;
       testLimit.sweep();
       if (!testLimit.allow(caller.athleteId)) return undefined;

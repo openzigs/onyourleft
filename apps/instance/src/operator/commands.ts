@@ -1450,14 +1450,16 @@ export async function modelKeyStatus(paths: DataPaths, secretText: string | unde
 }
 
 /** `model-key clear`: the key gone, scrubbed (`SqlStore.clearHostedModelKey`). */
-export async function modelKeyClear(paths: DataPaths) {
+export async function modelKeyClear(paths: DataPaths, now?: () => Date) {
   const store = openServingStore(paths.database);
   try {
     const cleared = await asOperatorAction(
       store,
       'model_key_clear',
-      (inside) => inside.clearHostedModelKey(),
+      // #3512: and every consent to its origin of a rider with no key of their own.
+      (inside) => inside.clearHostedModelKey(secondsOf(now)),
       (held) => (held ? 'cleared' : 'none_held'),
+      now,
     );
     return { command: 'model-key clear', cleared };
   } finally {

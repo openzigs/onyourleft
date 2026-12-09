@@ -64,8 +64,10 @@
 
 import {
   readAllowanceSettings,
+  readShareSettings,
   type AllowanceSettings,
   type RawAllowanceSettings,
+  type RawShareSettings,
 } from './analysis/allowance-settings.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
@@ -129,7 +131,12 @@ export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
 /** The raw values, as the environment gives them. */
 export interface RawConfig
-  extends RawLegalSettings, RawTermsSettings, RawSecurityTxtSettings, RawAllowanceSettings {
+  extends
+    RawLegalSettings,
+    RawTermsSettings,
+    RawSecurityTxtSettings,
+    RawAllowanceSettings,
+    RawShareSettings {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
@@ -353,6 +360,12 @@ export interface Config {
    * which meters nothing.
    */
   readonly allowance?: AllowanceSettings;
+  /**
+   * The operator's key is offered to other riders (#3512, ADR 0105 D-6.1):
+   * only on an instance declared the hosted one, and only under the
+   * allowance. Absent: a hosted job runs on the rider's own key alone.
+   */
+  readonly shareModelKey?: true;
 }
 
 /**
@@ -564,6 +577,8 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
   const securityTxt = readSecurityTxtSettings(raw, problems, now);
   // #3513: the hosted instance's AI allowance; unset, nothing is metered.
   const allowance = readAllowanceSettings(raw, problems);
+  // #3512: Share mode, honoured only on the declared hosted instance.
+  const share = readShareSettings(raw, allowance, problems);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -603,6 +618,7 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       terms,
       securityTxt,
       ...(allowance === undefined ? {} : { allowance }),
+      ...(share.shareModelKey ? { shareModelKey: true as const } : {}),
     },
   };
 }
