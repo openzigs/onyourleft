@@ -43,6 +43,7 @@ import {
 } from '../testing/mount';
 
 import { webCryptoDigest } from './browser';
+import { FAILURE_SENTENCE } from './import-batch';
 import type {
   AccountStore,
   CourseStore,
@@ -384,6 +385,93 @@ describe('TransferView — importing', () => {
     expect(stored.length).toBeLessThan(3);
     // And the control is gone again, because nothing is running.
     expect(() => buttonNamed('Cancel import')).toThrow();
+  });
+});
+
+describe('TransferView — a file that was not imported, said plainly (#4017)', () => {
+  /** Each failed file's message: its label, its sentence and its folded detail. */
+  function failures(): { label: string; sentence: string; detail: string | undefined }[] {
+    return queryAll<HTMLElement>(document.body, '.oyl-status--danger').map((message) => ({
+      label: message.querySelector('.oyl-status__label')?.textContent ?? '',
+      sentence: message.querySelector('.oyl-status__sentence')?.textContent ?? '',
+      detail: message.querySelector('details:not([open]) > p')?.textContent ?? undefined,
+    }));
+  }
+
+  /** The report table's Detail cell for one file. */
+  function detailCell(fileName: string): string | undefined {
+    const row = queryAll<HTMLTableRowElement>(document.body, 'tbody tr').find(
+      (each) => each.cells[0]?.textContent === fileName,
+    );
+    return row?.cells[2]?.textContent ?? undefined;
+  }
+
+  async function importOnly(files: readonly File[]): Promise<void> {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await choose(files);
+    await activateWithKeyboard(
+      buttonNamed(`Import ${String(files.length)} file${files.length === 1 ? '' : 's'}`),
+    );
+    await runToCompletion(finished, 'the batch to finish');
+  }
+
+  it('says a FIT file too short to be one in a sentence, in error styling, the decoder’s words folded', async () => {
+    await importOnly([fileOf('bad.fit', 'not a fit')]);
+    const said = failures();
+    expect(said.map(({ label, sentence }) => ({ label, sentence }))).toEqual([
+      { label: 'bad.fit: ', sentence: `bad.fit: ${FAILURE_SENTENCE.undecodable}` },
+    ]);
+    expect(said[0]?.detail).toContain('12 bytes');
+    // The table says the same plain sentence, and nothing of the decoder's.
+    expect(detailCell('bad.fit')).toBe(FAILURE_SENTENCE.undecodable);
+    expect(statusText()).not.toContain('12 bytes');
+    // Not in the blue progress line any more than in a warning.
+    expect(document.querySelectorAll('.oyl-status--warning')).toHaveLength(0);
+  });
+
+  it('says a GPX file that is not XML in a sentence, the parser’s position folded', async () => {
+    await importOnly([fileOf('bad.gpx', 'this is not xml')]);
+    const [failure] = failures();
+    expect(failure?.sentence).toBe(`bad.gpx: ${FAILURE_SENTENCE.undecodable}`);
+    expect(failure?.detail).toMatch(/character/);
+    expect(detailCell('bad.gpx')).toBe(FAILURE_SENTENCE.undecodable);
+  });
+
+  it('gives each failed file its own sentence, by what went wrong', async () => {
+    await importOnly([fileOf('notes.txt', 'a readme'), fileOf('bad.fit', 'not a fit')]);
+    expect(failures().map((each) => each.sentence)).toEqual([
+      `notes.txt: ${FAILURE_SENTENCE['unsupported-format']}`,
+      `bad.fit: ${FAILURE_SENTENCE.undecodable}`,
+    ]);
+  });
+
+  it('counts one file as one file, not “1 of 1 files”', async () => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await choose([fileOf('one.gpx', syntheticGpx(5))]);
+    expect(statusText()).toBe('1 file ready to import.');
+    await activateWithKeyboard(buttonNamed('Import 1 file'));
+    await runToCompletion(finished, 'the batch to finish');
+    expect(statusText()).toBe('Finished 1 of 1 file. Last: one.gpx: imported.');
+    expect(failures()).toEqual([]);
+  });
+
+  it('names no coordinate’s value in anything it says about a file', async () => {
+    // CLAUDE.md §6: a message about a coordinate names the field and the
+    // constraint, never the value — the folded detail included.
+    const outOfRange =
+      '<?xml version="1.0"?><gpx version="1.1" creator="x"><trk><trkseg>' +
+      '<trkpt lat="95.123456" lon="-75.654321"><time>2026-01-01T00:00:00Z</time></trkpt>' +
+      '<trkpt lat="95.223456" lon="-75.754321"><time>2026-01-01T00:00:10Z</time></trkpt>' +
+      '</trkseg></trk></gpx>';
+    await importOnly([fileOf('far.gpx', outOfRange)]);
+    // The apparatus: what the decoder said about the coordinates is on the page.
+    expect(detailCell('far.gpx')).toMatch(/outside the range a latitude and longitude pair/);
+    const said = document.body.textContent ?? '';
+    for (const value of ['95.123456', '95.223456', '75.654321', '75.754321']) {
+      expect(said).not.toContain(value);
+    }
   });
 });
 

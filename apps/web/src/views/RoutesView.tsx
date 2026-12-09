@@ -107,6 +107,17 @@ import { formatDistance, formatSmallDistance, measurementText } from '../units/f
  * old file.
  */
 
+/**
+ * The refusals of a file the rider imported, which are said in error styling
+ * rather than as a warning — #4017: the file was not imported, and that is an
+ * error the rider has to act on. An edit's refusal stays a warning.
+ */
+const IMPORT_REFUSALS: ReadonlySet<SaveRefusal['code']> = new Set([
+  'unreadable-file',
+  'not-a-route',
+  'not-a-loop',
+]);
+
 /** One text field of a submitted form. See `SegmentsView.tsx` for why this narrows. */
 function fieldOf(form: FormData, name: string): string {
   const value = form.get(name);
@@ -667,7 +678,14 @@ export function RoutesView({
             found this block rendered twice, in two live regions.
           */}
             {refusal !== undefined && (
-              <StatusMessage tone="warning" live>
+              <StatusMessage
+                tone={IMPORT_REFUSALS.has(refusal.code) ? 'danger' : 'warning'}
+                {...(IMPORT_REFUSALS.has(refusal.code) ? { label: 'Not imported' } : {})}
+                {...(refusal.detail === undefined
+                  ? {}
+                  : { more: { summary: 'Details', detail: refusal.detail } })}
+                live
+              >
                 {refusal.message}
               </StatusMessage>
             )}

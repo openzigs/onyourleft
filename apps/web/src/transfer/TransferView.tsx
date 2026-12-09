@@ -62,6 +62,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
 import {
+  FAILURE_SENTENCE,
   importActivityFiles,
   type ImportOutcome,
   type ImportProgress,
@@ -704,6 +705,27 @@ function ImportPanel({
       <p className={statusSurfaceClass('info')} role="status">
         {progressSentence(progress, running, total)}
       </p>
+      {/*
+        #4017: each file that was not imported says so in one plain sentence,
+        in error styling, and the codec's own reason — the byte or character
+        it stopped at — is behind its Details toggle. Not live: the status
+        line above announces the batch, and a region per file would speak
+        over it.
+      */}
+      {outcomes
+        .filter((outcome) => outcome.kind === 'failed')
+        .map((outcome, index) => (
+          <StatusMessage
+            key={`${String(index)}:${outcome.fileName}`}
+            tone="danger"
+            label={outcome.fileName}
+            {...(outcome.reason === undefined
+              ? {}
+              : { more: { summary: 'Details', detail: outcome.reason } })}
+          >
+            {failureSentence(outcome)}
+          </StatusMessage>
+        ))}
 
       <ChartSlot
         caption="What happened to each file"
@@ -830,10 +852,26 @@ function CoursePanel({
   );
 }
 
+/**
+ * The plain sentence for a file that was not imported — #4017. A failure with
+ * no code has none of the codec's words to hide, so it keeps its reason.
+ */
+function failureSentence(outcome: ImportOutcome): string {
+  return outcome.code === undefined ? (outcome.reason ?? '') : FAILURE_SENTENCE[outcome.code];
+}
+
 /** One row of the report: the filename first, because that is what is looked up. */
 function rowOf(outcome: ImportOutcome): readonly string[] {
-  const detail = outcome.reason ?? (outcome.faults.length === 0 ? '' : outcome.faults.join(' '));
+  const detail =
+    outcome.kind === 'failed'
+      ? failureSentence(outcome)
+      : (outcome.reason ?? (outcome.faults.length === 0 ? '' : outcome.faults.join(' ')));
   return [outcome.fileName, OUTCOME_WORD[outcome.kind], detail];
+}
+
+/** "1 file", "2 files" — #4017's "1 of 1 files". */
+function files(count: number): string {
+  return `${String(count)} file${count === 1 ? '' : 's'}`;
 }
 
 function progressSentence(
@@ -843,12 +881,12 @@ function progressSentence(
 ): string {
   if (progress === undefined) {
     return running
-      ? `Reading ${String(total)} file${total === 1 ? '' : 's'}.`
+      ? `Reading ${files(total)}.`
       : total === 0
         ? 'No files chosen yet.'
-        : `${String(total)} file${total === 1 ? '' : 's'} ready to import.`;
+        : `${files(total)} ready to import.`;
   }
-  const done = `${String(progress.completed)} of ${String(progress.total)} files`;
+  const done = `${String(progress.completed)} of ${files(progress.total)}`;
   const last = `${progress.outcome.fileName}: ${OUTCOME_WORD[progress.outcome.kind].toLowerCase()}`;
   return running ? `Importing — ${done}. Last: ${last}.` : `Finished ${done}. Last: ${last}.`;
 }
