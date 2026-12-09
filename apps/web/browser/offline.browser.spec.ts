@@ -664,7 +664,10 @@ test.describe('a cold start with the network off', () => {
     try {
       await second.page.goto(`${PRODUCT_ORIGIN}/#/about/credits`);
       await expect(second.page.locator('h1')).toHaveText('Credits');
-      await expect(second.page.locator('[data-terms="software"] li').first()).toBeVisible();
+      // The package lists are folded under their own toggles since #4016.
+      await expect(
+        second.page.locator('[data-terms="software"] details[data-package-list] > summary').first(),
+      ).toBeVisible();
       const disclosure = second.page.locator('[data-terms="software"] details', {
         has: second.page.locator('summary', { hasText: 'Read the full notices' }),
       });

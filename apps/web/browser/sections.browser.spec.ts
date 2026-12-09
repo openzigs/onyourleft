@@ -974,6 +974,14 @@ function widened(id: RouteId): RouteDefinition {
 /** Credits' lists of works, by their section's `data-terms` — #3360. */
 const WORK_LISTS = ['attribution', 'licence-copy', 'nothing'] as const;
 
+/**
+ * The tallest Credits may be on a phone, in px — #4016. It measured 8,856 px
+ * locally with every disclosure closed, and about 27,000 px before #4016; the
+ * rest is room for another engine's text metrics and for a few more credits,
+ * since a credit closed costs about 230 px at this width.
+ */
+const CREDITS_PHONE_HEIGHT = 11_000;
+
 /** How many works {@link addedWorksCost} adds to a list. */
 const ADDED_WORKS = 12;
 
@@ -989,50 +997,40 @@ const ADDED_WORKS = 12;
  */
 const WORK_COST_SHARE = 0.75;
 
-/** A work of this many files or more takes a whole row of its list (`theme.css`, #3360). */
-const MANY_FILES = 6;
-
-/** One list straight inside a section of Credits that spans — #3360. */
+/**
+ * One list straight inside a section of Credits that spans — #3360.
+ *
+ * Since #4016 a credit's files are folded under its own Details toggle, so a
+ * kit of many files is one credit's height like any other until it is opened,
+ * and #3360's whole-row rule for one is gone with the file list it measured.
+ * The packages are folded too, each list in a disclosure of its own, which
+ * this opens so that it has something to measure.
+ */
 interface LongList {
   readonly list: string;
-  /** Where each item is drawn, in DOM order: its works, or its packages. */
+  /** Where each item is drawn, in DOM order: its credits, or its packages. */
   readonly places: { top: number; left: number }[];
-  /** The works of {@link MANY_FILES} files or more. */
-  readonly kits: number;
-  /** The works of {@link MANY_FILES} files or more that are narrower than the list. */
-  readonly narrowKits: number;
 }
 
 async function longLists(page: Page): Promise<LongList[]> {
-  return page.evaluate(
-    (many) =>
-      [...document.querySelectorAll('main .oyl-sections > .oyl-sections__long')].flatMap(
-        (section) =>
-          [...section.querySelectorAll(':scope > ul')].map((list, index) => {
-            const items = [...list.children];
-            // The width its items are given: the list's, less its padding.
-            const style = getComputedStyle(list);
-            const width =
-              list.getBoundingClientRect().width -
-              Number.parseFloat(style.paddingLeft) -
-              Number.parseFloat(style.paddingRight);
-            return {
-              list: `${section.getAttribute('data-terms') ?? '?'} list ${String(index + 1)}`,
-              places: items
-                .map((item) => item.getBoundingClientRect())
-                .map((box) => ({ top: box.top, left: box.left })),
-              kits: items.filter((item) => item.querySelectorAll(':scope > ul > li').length >= many)
-                .length,
-              narrowKits: items.filter(
-                (item) =>
-                  item.querySelectorAll(':scope > ul > li').length >= many &&
-                  item.getBoundingClientRect().width < width - 1,
-              ).length,
-            };
+  return page.evaluate(() => {
+    for (const packages of document.querySelectorAll<HTMLDetailsElement>(
+      'main .oyl-sections__long > details[data-package-list]',
+    )) {
+      packages.open = true;
+    }
+    return [...document.querySelectorAll('main .oyl-sections > .oyl-sections__long')].flatMap(
+      (section) =>
+        [...section.querySelectorAll(':scope > ul, :scope > details[data-package-list] > ul')].map(
+          (list, index) => ({
+            list: `${section.getAttribute('data-terms') ?? '?'} list ${String(index + 1)}`,
+            places: [...list.children]
+              .map((item) => item.getBoundingClientRect())
+              .map((box) => ({ top: box.top, left: box.left })),
           }),
-      ),
-    MANY_FILES,
-  );
+        ),
+    );
+  });
 }
 
 /** The paragraphs of Credits' spanning sections wider than the line under the title. */
@@ -1066,7 +1064,7 @@ async function addedWorksCost(page: Page, terms: string): Promise<number> {
       const works = document.querySelector(`main [data-terms="${list}"] > ul`);
       const work = [...(works?.children ?? [])]
         .reverse()
-        .find((each) => each.querySelectorAll(':scope > ul > li').length === 1);
+        .find((each) => each.getAttribute('data-files') === '1');
       if (works === null || work === undefined) {
         throw new Error(`${list}: no work of one file to copy`);
       }
@@ -1223,26 +1221,55 @@ test.describe('#2067 — the single-column screens use a tablet’s width', () =
         'software list 1',
         'software list 2',
       ]);
-      for (const { list, places, narrowKits } of lists) {
+      for (const { list, places } of lists) {
         const lefts = new Set(places.map((place) => Math.round(place.left))).size;
         if (tracked) {
           expect(lefts, `${list}: its items are not side by side`).toBeGreaterThanOrEqual(2);
           expect(outOfOrder(places), list).toEqual([]);
-          expect(narrowKits, `${list}: a work of many files in one track`).toBe(0);
         } else {
           expect(lefts, `${list}: side by side on the measure`).toBe(1);
         }
       }
-      // The apparatus: the kits this holds are there to hold.
-      expect(
-        lists.reduce((sum, each) => sum + each.kits, 0),
-        `${extra}: no work of many files`,
-      ).toBeGreaterThan(0);
       expect(
         await wideLongProse(page),
         `${extra}: prose in a spanning section left the measure`,
       ).toEqual([]);
     }
+  });
+
+  // #4016: at 390 wide Credits ran to about 27,000 px, most of it repository
+  // file paths and the paragraph each changed file carried. A credit is one
+  // short entry now, with its files and changes folded under Details.
+  test(`Credits is short at ${PHONE.name}, and shows no file path until a credit is opened`, async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const layout = await layoutAt(page, await hashOf(page, widened('credits')), 'main');
+    console.log(`[#4016] Credits at ${PHONE.name}: ${layout.pageHeight.toFixed(0)} px`);
+    expect(layout.pageHeight).toBeLessThanOrEqual(CREDITS_PHONE_HEIGHT);
+    const shown = await page.evaluate(() => {
+      const credits = document.querySelectorAll(
+        'main [data-terms]:not([data-terms="software"]) > ul > li',
+      );
+      return [...credits].flatMap((credit) =>
+        [...credit.querySelectorAll('code')]
+          .filter((code) => code.checkVisibility())
+          .map((code) => code.textContent),
+      );
+    });
+    expect(shown, 'a file path is shown before its credit is opened').toEqual([]);
+    // The apparatus: the paths are there, behind a toggle a reader can open.
+    const opened = await page.evaluate(() => {
+      const details = document.querySelector<HTMLDetailsElement>(
+        'main [data-terms="attribution"] > ul > li details',
+      );
+      if (details === null) return [];
+      details.open = true;
+      return [...details.querySelectorAll('code')]
+        .filter((code) => code.checkVisibility())
+        .map((code) => code.textContent);
+    });
+    expect(opened.length, 'an opened credit shows no file').toBeGreaterThan(0);
   });
 
   test(`a pair stays one column upright, at ${TABLET_UPRIGHT.name}`, async ({ page }) => {

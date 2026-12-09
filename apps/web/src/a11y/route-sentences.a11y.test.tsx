@@ -357,6 +357,21 @@
  * threshold". The card adds the threshold rule's "100%", read from inside the
  * drawing's `aria-hidden` wrapper, and the zone key's lines follow the card
  * now, which reorders them. Nothing else moves.
+ *
+ * ⚠️ **Re-recorded by #4016, awaiting the owner's approval of its wording**,
+ * on the Credits screen's two walks only, when each source became one credit
+ * with its files and changes under *Details*, and the package lists folded.
+ * ONE line is REWORDED, the brand art's credit: "Matthew Cronin — the
+ * original, under CC-BY-4.0." is "Brand illustrations by Matthew Cronin — the
+ * original, under CC-BY-4.0.", the owner's ruling of 2026-12-08 on #4016.
+ * Added: the intro's "Each credit’s details list the files taken from the
+ * work and what was changed in them.", "Made with an AI image tool and edited
+ * by the project.", the credits' "Modified by this app.", "Partly modified by
+ * this app." and "What changed is in the details.", the toggles' "Details",
+ * "List the 80 packages" and "List the 50 native libraries". The colour map's
+ * modification note and file move after the line they now follow. Nothing is
+ * dropped: every file path and modification note still renders, behind its
+ * credit's toggle.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
