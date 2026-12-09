@@ -1087,6 +1087,21 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       if (atM < rider.distanceM) continue;
       if (nearestAhead === undefined || atM < at(nearestAhead).distanceM) nearestAhead = id;
     }
+    // #4061: past every bot ahead but the one out of order, and off its wheel,
+    // the rider has passed the line, and that bot is up the road of it, not
+    // its tail. Measured from it they were behind, the sweep was sent, and
+    // with it sweeping they were measured from the bot before it, behind
+    // them, and with the line again: a flip every window. So they are
+    // measured from that bot now too, as the sweep would have it. Inside the
+    // wheel band of it they are with the line either way, and keep the gap
+    // they have to it, which a regroup's speed is asked from.
+    if (
+      sweeper !== null &&
+      at(sweeper).distanceM - rider.distanceM > NO_DROP_GAPPED_METRES &&
+      ahead.every((id) => id === sweeper || at(id).distanceM < rider.distanceM)
+    ) {
+      nearestAhead = beforeSweeper;
+    }
   }
   let standing: RiderStanding = 'with';
   let behindM = 0;
