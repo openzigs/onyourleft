@@ -1715,6 +1715,17 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * #4010: cards stacked in one column — a phone, or a pane under 40rem — are
+ * spaced by the gap the grid below and Home's and Games' grids use
+ * (`--oyl-space-md`). Analysis' four cards sat edge to edge on a phone, unlike
+ * every other screen. Zero specificity (`:where`), so inside the grid its own
+ * gap spaces them and `margin-block: 0` there still wins.
+ */
+:where(.oyl-sections > .oyl-panel + .oyl-panel) {
+  margin-block-start: var(--oyl-space-md);
+}
+
+/*
  * Across every column: a title that heads the sections (Camera's), and a
  * section holding a table, which a column would make scroll sideways inside
  * its region for no reason but the column (`design/ScrollTable.tsx`). Outside
@@ -4906,6 +4917,30 @@ a.oyl-button {
  */
 .oyl-trainer__form > .oyl-field-hint {
   flex-basis: 100%;
+  margin: 0;
+}
+
+/*
+ * #4010: Analysis' ride picker reads at the body size, not `.oyl-input`'s
+ * large one, so a saved ride's label fits a 320 px phone with its chevron:
+ * `sections.browser.spec.ts` §"#4010" measures the longest such label in this
+ * font against the picker's room. 1rem is also the size under which iOS
+ * zooms the page on focus, so it is the floor.
+ */
+select.oyl-ride-picker {
+  font-size: var(--oyl-font-size-md);
+}
+
+/*
+ * #4010: Analysis' two threshold fields, each its label over its box, so the
+ * two read the same whatever the width. Inline, the shorter label kept its box
+ * beside it and the longer wrapped its box under it, two layouts in one form.
+ */
+.oyl-threshold-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--oyl-space-xs);
   margin: 0;
 }
 

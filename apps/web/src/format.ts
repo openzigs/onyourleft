@@ -200,3 +200,12 @@ export function formatRideDay(startedAt: UnixSeconds, timeZone: string): string 
     }).format(at);
   }
 }
+
+/**
+ * A count and its noun, singular for exactly one — #4010: Analysis said
+ * "None of the 1 rides". `countText(1, 'ride')` is `1 ride`, `countText(0,
+ * 'ride')` is `0 rides`; a noun whose plural is not an added `s` names it.
+ */
+export function countText(count: number, one: string, many = `${one}s`): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}

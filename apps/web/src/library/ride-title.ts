@@ -74,3 +74,71 @@ export function rideTitle(ride: TitledRide, thisYear = new Date().getFullYear())
   const date = `${String(day)} ${monthName}`;
   return year === thisYear ? `${kind} · ${date}` : `${kind} · ${date} ${String(year)}`;
 }
+
+/** What {@link rideChoiceLabels} reads of a ride: its title's inputs, and when it started. */
+export interface ChoosableRide extends TitledRide {
+  readonly startedAt: number;
+  readonly startedAtTimeZone: string;
+}
+
+/** The ride's start in its own zone, as numbers and `HH:MM` — UTC where the zone is not one. */
+function startParts(ride: ChoosableRide): {
+  readonly year: number;
+  readonly month: number;
+  readonly day: number;
+  readonly time: string;
+} {
+  const at = new Date(ride.startedAt * 1000);
+  const read = (timeZone: string): Intl.DateTimeFormatPart[] =>
+    new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(at);
+  let parts: Intl.DateTimeFormatPart[];
+  try {
+    parts = read(ride.startedAtTimeZone);
+  } catch {
+    parts = read('UTC');
+  }
+  const part = (type: Intl.DateTimeFormatPartTypes): string =>
+    parts.find((each) => each.type === type)?.value ?? '';
+  return {
+    year: Number(part('year')),
+    month: Number(part('month')),
+    day: Number(part('day')),
+    time: `${part('hour')}:${part('minute')}`,
+  };
+}
+
+/**
+ * A ride picker's labels, one per ride in the order given — #4010.
+ *
+ * Analysis' picker said `Ride 2026-12-08 — 8 Dec 2026, 09:53`, which a 320 px
+ * phone clipped after the first date. Each label is now the ride's title,
+ * which for a saved ride already says the day (`Indoor ride · 8 Dec`); a ride
+ * with a name of its own gets the day after it (`Sweet spot · 8 Dec`). Only
+ * where two labels would be the same — two indoor rides on one day — is the
+ * time of day added to each of them (`Indoor ride · 8 Dec, 09:53`), so every
+ * choice can still be told apart and none is longer than it has to be.
+ */
+export function rideChoiceLabels(
+  rides: readonly ChoosableRide[],
+  thisYear = new Date().getFullYear(),
+): readonly string[] {
+  const bases = rides.map((ride) => {
+    if (titleSaysKind(ride)) return rideTitle(ride, thisYear);
+    const { year, month, day } = startParts(ride);
+    const date = `${String(day)} ${MONTHS[month - 1] ?? ''}`;
+    return `${ride.name} · ${year === thisYear ? date : `${date} ${String(year)}`}`;
+  });
+  return rides.map((ride, index) => {
+    const base = bases[index] ?? ride.name;
+    const shared = bases.filter((other) => other === base).length > 1;
+    return shared ? `${base}, ${startParts(ride).time}` : base;
+  });
+}
