@@ -343,7 +343,7 @@ describe('never on an empty map, and somewhere else to look — #4014', () => {
     const planner = await open({ basemap: PUBLISHED });
     const lakeside = { name: 'Lakeside', position: at(39.78, -105.06) };
     const lakewood = { name: 'Lakewood', position: at(39.7, -105.08) };
-    planner.map().places = [lakeside, { name: 'Golden', position: at(39.75, -105.22) }, lakewood];
+    planner.map().loadedPlaces = [lakeside, { name: 'Golden', position: at(39.75, -105.22) }, lakewood];
 
     await search(planner.view, 'lake');
     expect(said(planner.view)).toBe(placesFoundText(2));
@@ -365,7 +365,7 @@ describe('never on an empty map, and somewhere else to look — #4014', () => {
 
   it('says how to find a place the map has not loaded, and moves nothing', async () => {
     const planner = await open({ basemap: PUBLISHED });
-    planner.map().places = [{ name: 'Golden', position: at(39.75, -105.22) }];
+    planner.map().loadedPlaces = [{ name: 'Golden', position: at(39.75, -105.22) }];
     await search(planner.view, 'Boulder');
     expect(said(planner.view)).toBe(NO_PLACES_FOUND_TEXT);
     expect(queryAll(planner.view.container, '.oyl-planner__places button')).toHaveLength(0);

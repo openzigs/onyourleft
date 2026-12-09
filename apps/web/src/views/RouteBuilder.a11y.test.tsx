@@ -159,7 +159,7 @@ describe('the drawing canvas is inside the accessibility gate', () => {
     await settle();
     const made = engine.created[0];
     if (made === undefined) throw new Error('the planner drew no map');
-    made.places = [
+    made.loadedPlaces = [
       { name: 'Lakeside', position: made.centre },
       { name: 'Lakewood', position: made.centre },
     ];

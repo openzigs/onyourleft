@@ -64,7 +64,7 @@ export interface RecordedMap {
   /** The listener the map's owner gave `onMoved` (#4014), which a test fires as a move's end would. */
   moved: (() => void) | undefined;
   /** What `places()` answers (#4014): the places a test says the map has loaded. */
-  places: MapPlace[];
+  loadedPlaces: MapPlace[];
   /** The handlers the map's owner gave `listen`, which a test fires as the pointer would (#2006). */
   handlers: MapPointerHandlers | undefined;
   destroyed: boolean;
@@ -130,7 +130,7 @@ export function stubMapPort(): StubMapPort {
         shown: [],
         view: STUB_MAP_VIEW,
         moved: undefined,
-        places: [],
+        loadedPlaces: [],
         handlers: undefined,
         destroyed: false,
       };
@@ -175,7 +175,7 @@ export function stubMapPort(): StubMapPort {
           record.moved = moved;
         },
         places(): readonly MapPlace[] {
-          return record.places;
+          return record.loadedPlaces;
         },
         listen(handlers: MapPointerHandlers): void {
           record.handlers = handlers;
