@@ -351,10 +351,11 @@ describe('the group-ride controls on the HUD — #3307', () => {
     },
   );
 
-  it('#3424: the target’s row is not drawn on a phone, where the pull length is not', () => {
+  it('#3424: the target’s row is not drawn on a phone, where the pull length is not, nor on a tablet upright', () => {
+    // The browser gate measures which viewports each rule takes (`ride-hud-group.browser.spec.ts` §"#3496").
     expect(
       declared('.oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target', 'display'),
-    ).toEqual(['none']);
+    ).toEqual(['none', 'none']);
   });
 
   it('gives both a ride-time target of 48 px at the least: pull off the HUD’s 72 px floor, sit in the declared 3rem', async () => {

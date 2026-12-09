@@ -1405,8 +1405,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   5. **A press is kept with the ride** (`GroupRidePress` `slower`/`faster`): when it was pressed,
      the target it set and when its plan was taken, so a replay takes the same plan on the same
      frame. The debrief lists each target with the minute it was set from.
-  6. **Not on a phone's ride screen**, as the pull length is not (#3631): the row is not drawn
-     there. *Proposed* for the owner's ruling.
+  6. **Not on a phone's ride screen**, as the pull length is not (#3631), **nor on a tablet
+     upright**, where the fourth row stood the actions panel over the leaning rider (measured at
+     800×1280 by the browser gate): the row is not drawn there. On a tablet on its side it is.
+     *Proposed* for the owner's ruling.
   The ride's code version is raised to 18. Nothing here sets, moves or reads a trainer target
   (D-6.1, D-2.8): `group-ride-cannot-reach-trainer.test.tsx` presses *Slower* and *Faster* through
   a ride and compares it write for write with the same power at the same draft factors with no

@@ -83,6 +83,14 @@ const GROUP_CONTROLS_DRAWN = ['control: Pull off left', 'control: Sit in'];
  */
 const PULL_LENGTH_DRAWN = ['control: −', 'control: +'];
 
+/**
+ * #3424: the group's target, *Slower* and *Faster*, a fourth row. Drawn whole
+ * on a tablet on its side; **not drawn on a phone**, as the pull length is
+ * not, **nor on a tablet upright**, where it stood the actions panel over the
+ * leaning rider (`theme.css` §"#3424").
+ */
+const GROUP_TARGET_DRAWN = ['control: Slower', 'control: Faster'];
+
 /** A group ride's layout faults, its two controls' whole and unclipped, as failure lines. */
 function groupFaults(seen: Parameters<typeof sizeFaults>[0], viewport: Viewport): string[] {
   const { faults, clipped } = sizeFaults(seen, viewport);
@@ -208,11 +216,21 @@ for (const viewport of OVERLAY_VIEWPORTS) {
         expect(names.includes(name), `${how}: ${name}`).toBe(tablet);
         expect(clipped, `${how}: ${name}`).not.toContain(name);
       }
+      for (const name of GROUP_TARGET_DRAWN) {
+        expect(names.includes(name) && !clipped.includes(name), `${how}: ${name}`).toBe(
+          tablet && viewport.width > viewport.height,
+        );
+      }
     }
     // Not rendered on a phone, so nothing there takes focus that cannot be seen (SC 2.4.7).
     const steps = page.locator('.oyl-hud__pull-length button');
     await expect(steps).toHaveCount(2);
     for (const step of await steps.all()) expect(await step.isVisible()).toBe(tablet);
+    // #3424: the target's two buttons, on a tablet on its side only, and whole there.
+    const sideways = tablet && viewport.width > viewport.height;
+    const targets = page.locator('.oyl-hud__group-target button');
+    await expect(targets).toHaveCount(2);
+    for (const step of await targets.all()) expect(await step.isVisible()).toBe(sideways);
   });
 }
 

@@ -11871,6 +11871,19 @@ html:has(.oyl-open-world__go) {
 }
 
 /*
+ * #3424: NOR ON A TABLET UPRIGHT. ⚠️ For the owner's ruling, with the phone's
+ * above. Measured in the pinned Chromium on CI (`ride-hud-group.browser.spec.ts`
+ * §"#3496"): at 800×1280 the fourth row took the actions panel's top to
+ * y = 894, over the leaning rider, at normal and at large text. On a tablet
+ * on its side (1280×800, 1024×768) it is drawn and nothing moves.
+ */
+@media (min-width: 46rem) and (min-height: 47rem) and (orientation: portrait) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
+    display: none;
+  }
+}
+
+/*
  * #1912 on a TABLET, where the room's row stays (the owner's ruling on PR
  * #2098). *Use item* (#1901) under *Pause* and the room's row under that ran
  * the actions panel up into the race's standings: 14 px at 1024×768 with

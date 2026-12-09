@@ -1273,7 +1273,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         was and the HUD says why (`targetLimit`, cleared at
                         the next press); a press toward the reach from past
                         it snaps to its edge, once. NOT DRAWN ON A PHONE,
-                        as the pull length is not. Three inputs, one press: the lane
+                        as the pull length is not, NOR ON A TABLET UPRIGHT
+                        (over the rider at 800×1280; `theme.css` §"#3424").
+                        Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
