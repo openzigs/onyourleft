@@ -1341,6 +1341,33 @@ async function analysisOnAPhone(page: Page, longest: string): Promise<AnalysisPh
   }, longest);
 }
 
+/** The gaps between each `.oyl-sections` child card and the next, on every grid the page holds. */
+async function layoutOnPhone(
+  page: Page,
+  hash: string,
+): Promise<{ gaps: number[]; spaceMd: number }> {
+  const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
+  expect(seen?.settledWithinPatience, `${hash} did not settle`).toBe(true);
+  return page.evaluate(() => {
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const md = getComputedStyle(document.documentElement).getPropertyValue('--oyl-space-md').trim();
+    const gaps: number[] = [];
+    for (const grid of document.querySelectorAll('main .oyl-sections')) {
+      const cards = Array.from(grid.children).filter((child) =>
+        child.classList.contains('oyl-panel'),
+      );
+      cards.slice(1).forEach((card, index) => {
+        const before = cards[index]?.getBoundingClientRect();
+        gaps.push(Math.round(card.getBoundingClientRect().top - (before?.bottom ?? 0)));
+      });
+    }
+    return {
+      gaps,
+      spaceMd: md.endsWith('rem') ? Number.parseFloat(md) * rem : Number.parseFloat(md),
+    };
+  });
+}
+
 test.describe('#4010 — Analysis on a phone', () => {
   for (const viewport of [PHONE_NARROW, PHONE]) {
     test(`cards spaced by the shared gap, and one layout for both thresholds — ${viewport.name}`, async ({
@@ -1359,6 +1386,22 @@ test.describe('#4010 — Analysis on a phone', () => {
       expect(new Set(seen.fields.map((field) => field.boxLeft)).size).toBe(1);
     });
   }
+
+  test(`no screen of sections doubles the gap between its cards — ${PHONE_NARROW.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_NARROW);
+    for (const route of SECTIONS) {
+      const hash = await hashOf(page, route);
+      const seen = await layoutOnPhone(page, hash);
+      for (const gap of seen.gaps) {
+        expect(
+          gap,
+          `${route.id}: cards ${String(gap)} px apart, more than the shared gap`,
+        ).toBeLessThanOrEqual(Math.round(seen.spaceMd));
+      }
+    }
+  });
 
   test(`a recorded ride's picker labels fit the picker — ${PHONE_NARROW.name}`, async ({
     page,

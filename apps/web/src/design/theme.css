@@ -1719,9 +1719,11 @@ ul.oyl-sections.oyl-game-courses__list {
  * spaced by the gap the grid below and Home's and Games' grids use
  * (`--oyl-space-md`). Analysis' four cards sat edge to edge on a phone, unlike
  * every other screen. Zero specificity (`:where`), so inside the grid its own
- * gap spaces them and `margin-block: 0` there still wins.
+ * gap spaces them and `margin-block: 0` there still wins. Not the Games page:
+ * `.oyl-games` and the course lists are grids at every width, their own gap spacing the cards,
+ * and the margin would add to it (16 px became 32).
  */
-:where(.oyl-sections > .oyl-panel + .oyl-panel) {
+:where(.oyl-sections:not(.oyl-games, .oyl-game-courses__list) > .oyl-panel + .oyl-panel) {
   margin-block-start: var(--oyl-space-md);
 }
 
