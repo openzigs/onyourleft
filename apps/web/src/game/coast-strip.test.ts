@@ -27,13 +27,19 @@ import {
   ringBeside,
 } from './footprint-fixtures-testing';
 import { footprintPlans } from './footprint-buildings';
+import { CAMERA_ABOVE_METRES } from './camera';
 import { BARE_SURFACES, landClassMask, type LandClassMask } from './land-class';
 import { TERRAIN_COLUMN_OFFSETS } from './landform';
 import { northRoute } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
-import { MAPPED_LAKE_NEAR_METRES } from './waterways';
+import {
+  LAKE_BELOW_ROAD_METRES,
+  LAKE_DEPTH_METRES,
+  MAPPED_LAKE_FAR_METRES,
+  MAPPED_LAKE_NEAR_METRES,
+} from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** A level road 3 km north, 10 m up: no valley, so no invented water at all. */
@@ -208,6 +214,103 @@ describe('#2754 the drawn sea starts where the map’s shore is', () => {
     );
     expect(waterSeenFrom(land, 1_000)).toBeLessThan(20);
     expect(Math.abs(waterSeenFrom(land, 1_300) - 50)).toBeLessThan(5);
+  });
+});
+
+describe('#4065 the sea beyond a strip of land beside the road', () => {
+  /**
+   * The shape measured where #4065 was seen, as arithmetic: the map's sea
+   * from 100 m out on the road's right, running on past the ground's last
+   * column; and a road 10 m up that falls 5.5 m to 4.5 m 500 m on, beside
+   * the same sea. Until #4065 the sea was drawn from 100 to 240 m out only,
+   * a bank and the ground's own relief past it; and at one level, 0.8 m under
+   * its whole run's lowest road, so 6.3 m under the road at 1 000 m, behind
+   * land at the road's height to 14 m from the shore. The camera looked over
+   * that land at the far bank and the hills past it: grass to the horizon.
+   */
+  const FALLING = northRoute(3_000, (along) =>
+    along <= 1_500 ? 10 : along >= 2_000 ? 4.5 : 10 - (along - 1_500) * 0.011,
+  );
+  const FALLING_ORIGIN = corridorOrigin(FALLING);
+  const land = landClassMask({
+    ...corridorOf([landBeside(FALLING, FALLING_ORIGIN, 'water', 'ocean', 400, 2_600, 100, 600)]),
+    origin: FALLING_ORIGIN,
+  });
+  const ALONG = 1_000;
+  /**
+   * The drawn ground's and water's heights out from the road at {@link ALONG}.
+   * Built in each case, never once for the block: a frame lends buffers the
+   * next frame built reuses (`waterways.ts` §`WaterSurface.lease`).
+   */
+  function drawnBeside(): {
+    groundAt: (lateral: number) => number;
+    waterAt: (lateral: number) => number;
+  } {
+    const frame = frameAt(FALLING, ALONG, land);
+    const water = frame.water.surface;
+    const ground = frame.terrain.mesh;
+    const at = (lateral: number) => besideRoad(FALLING, FALLING_ORIGIN, ALONG, lateral);
+    return {
+      groundAt: (lateral) => drawnTop(ground.vertices, ground.indices, ...at(lateral)),
+      waterAt: (lateral) => drawnTop(water.vertices, water.indices, ...at(lateral)),
+    };
+  }
+
+  it('draws the sea out to the ground’s last column where the map has it running on', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    for (const lateral of [130, 200, 260, 300, 380, 415]) {
+      const top = groundAt(lateral);
+      expect(waterAt(lateral), `${String(lateral)} m out`).toBeGreaterThan(
+        Number.isNaN(top) ? Number.NEGATIVE_INFINITY : top,
+      );
+    }
+  });
+
+  it('holds the furthest a mapped shore is drawn at the ground’s last column', () => {
+    expect(MAPPED_LAKE_FAR_METRES).toBe(TERRAIN_COLUMN_OFFSETS[TERRAIN_COLUMN_OFFSETS.length - 1]);
+  });
+
+  it('holds the sea under the road beside it, not under a lower road 500 m on', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    const road = groundAt(3.6);
+    for (const lateral of [130, 300]) {
+      expect(road - waterAt(lateral), `${String(lateral)} m out`).toBeCloseTo(
+        LAKE_BELOW_ROAD_METRES,
+        1,
+      );
+    }
+  });
+
+  it('lays the sea’s bed its own depth under its water there, not under the lower road’s', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    // The ground's own columns, 200 and 300 m out, where the drawn bed is the shaped bed.
+    for (const lateral of [200, 300]) {
+      expect(waterAt(lateral) - groundAt(lateral), `${String(lateral)} m out`).toBeCloseTo(
+        LAKE_DEPTH_METRES,
+        1,
+      );
+    }
+  });
+
+  it('lets the chase camera see the sea over the land between, from 150 m out', () => {
+    // The camera's height over the road's edge, looking out at the water 150,
+    // 250 and 400 m out: no drawn ground stands across a line of sight.
+    const { groundAt, waterAt } = drawnBeside();
+    const eye = groundAt(3.6) + CAMERA_ABOVE_METRES;
+    for (const target of [150, 250, 400]) {
+      const surface = waterAt(target);
+      for (let lateral = 4; lateral < target; lateral += 0.5) {
+        const sight = eye + ((surface - eye) * lateral) / target;
+        expect(
+          groundAt(lateral),
+          `${String(lateral)} m out, looking ${String(target)} m out`,
+        ).toBeLessThan(sight);
+      }
+    }
+  });
+
+  it('keeps the road’s edge at the road’s height', () => {
+    expect(drawnBeside().groundAt(3.6)).toBeGreaterThan(-0.1);
   });
 });
 
