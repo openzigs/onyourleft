@@ -72,6 +72,13 @@ export type TacticsStatus =
       readonly modelAddress: string;
       /** Whether the rider's recorded consent names that address now. */
       readonly consented: boolean;
+      /**
+       * #4004: the model is the hosted service the project's hosted instance
+       * reaches on its own key, and `modelAddress` is that service's origin,
+       * not a model on the instance's own machine. Absent from an instance
+       * that does not say so.
+       */
+      readonly hosted?: true;
     }
   /** The instance answered: no local model is offered to this rider. */
   | { readonly kind: 'not-offered' }
@@ -118,13 +125,21 @@ export function readTacticsStatus(answer: TacticsAnswer): TacticsStatus {
   if (typeof body !== 'object' || body === null || Array.isArray(body)) {
     return { kind: 'unreachable' };
   }
-  const { offered, instance, modelAddress, consented } = body as Readonly<Record<string, unknown>>;
+  const { offered, instance, modelAddress, consented, hosted } = body as Readonly<
+    Record<string, unknown>
+  >;
   if (typeof offered !== 'boolean' || typeof consented !== 'boolean') {
     return { kind: 'unreachable' };
   }
   if (!offered) return { kind: 'not-offered' };
   if (!isName(instance) || !isName(modelAddress)) return { kind: 'unreachable' };
-  return { kind: 'offered', instance, modelAddress, consented };
+  return {
+    kind: 'offered',
+    instance,
+    modelAddress,
+    consented,
+    ...(hosted === true ? { hosted } : {}),
+  };
 }
 
 function replyOf(answer: TacticsAnswer, ok: number): ModelTacticsReply {

@@ -4,7 +4,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2026-12-08.**
+**Last updated: 2026-12-09.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
@@ -67,7 +67,8 @@ Only to give you what you ask for:
 - to keep a copy of your rides and notes, so that your other devices can have them;
 - to run rooms and races you join;
 - to run the AI features you ask for — write-ups (on the project's key, 3 free write-ups, given
-  once), and the AI features you use on your own key;
+  once), the AI pacer and the AI bots (on the project's key, some minutes a month), and the AI
+  features you use on your own key;
 - to answer your own requests, such as an export or a deletion;
 - where the law requires it of us.
 
@@ -88,8 +89,9 @@ can also read its database and backup files directly, which leaves no entry anyw
 **We share it with no third party and no affiliate.** We have no affiliates. **At your direction**,
 on a key you hold yourself, the hosted instance passes a ride for a write-up, with the parts of your
 history the model looks up, or a picture, to the service you named: that service is yours, not our
-processor, and works under its own terms. This app never asks it for a re-plan, and the AI pacer
-and the AI bots run only on a model on the instance's own machine. **What you choose to show other
+processor, and works under its own terms. This app never asks it for a re-plan, the AI pacer or
+the AI bots: on the hosted instance those two run only on the project's key, through the AI model
+service below. **What you choose to show other
 riders is seen by them**, and
 the privacy policy's tables list each thing and who sees it. Among them: in a room, where you are on
 the room's road, and in a race also your name and, every second while it runs, your
@@ -105,7 +107,7 @@ only to run the service:
 | --- | --- | --- |
 | **OVHcloud** (US) | the server the hosted instance runs on, in the United States, and the daily backup of that server it keeps | everything the hosted instance holds, on its disks |
 | **Backblaze** (B2 storage) | the off-server copy of our backups | an **encrypted** copy of everything the hosted instance holds, which it cannot read |
-| **The AI model service** the hosted instance names when you agree to it | write-ups only: never the AI pacer, the AI bots, a picture or a re-plan | only what a write-up you asked for sends, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, masked. It is called with **zero data retention** |
+| **The AI model service** the hosted instance names when you agree to it | write-ups, and the AI pacer and the AI bots during a ride: never a picture or a re-plan | only what a write-up you asked for sends, or a ride with the AI pacer or AI bots you switched on and agreed to, after you agreed to that service: a ride's numbers and the parts of your history the model looks up, or your power per kilogram, cadence and heart rate against the pacer, at the start of the ride and then about once every 30 to 60 seconds, or the race as it stands and your place in it, about once a second during the race, masked. It is called with **zero data retention** |
 
 Two more companies serve the hosted instance and receive **none** of your consumer health data:
 **Resend**, which sends its mail (your email address, the codes it mails you, and notices that

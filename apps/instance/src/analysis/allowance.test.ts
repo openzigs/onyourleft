@@ -20,13 +20,23 @@ import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { syncWorld } from '../sync/sync-testing.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
 import {
+  MODEL_PACER_INPUT_MOST_CHARACTERS,
+  MODEL_TACTICS_INPUT_MOST_CHARACTERS,
+} from '@onyourleft/domain';
+
+import {
   costOf,
   createHostedAllowance,
   monthOf,
+  RIDE_AI_INPUT_TOKENS,
+  RIDE_AI_TOKEN_WALL,
   worstCaseOf,
   type HostedAllowanceOptions,
   type JobAllowance,
 } from './allowance.ts';
+import { pacerRequest } from './pacer-prompt.ts';
+import { tacticsRequest } from './tactics-prompt.ts';
+import { PACER_INPUT, TACTICS_INPUT } from './tactics-testing.ts';
 import {
   ATHLETE_A,
   createStoreHarness,
@@ -49,6 +59,7 @@ const SETTINGS: AllowanceSettings = {
   freeWriteUps: 3,
   writeUpsPerMonth: 30,
   replansPerMonth: 0,
+  rideMinutesPerMonth: 0,
 };
 
 let world: IdentityInstance | undefined;
@@ -133,6 +144,7 @@ describe('free write-ups on the project’s key (#3513, ADR 0106 D-2)', () => {
       freeWriteUps: { limit: 3, used: 0 },
       writeUps: null,
       rePlans: { limit: 0, used: 0 },
+      rideMinutes: { limit: 0, used: 0 },
       ceilingReached: false,
     });
     for (let n = 0; n < 3; n += 1) {
@@ -541,6 +553,79 @@ describe('a restart (#3513: limits and counters survive one)', () => {
         }),
       ),
     ).toBe('ceiling');
+  });
+});
+
+describe('a call of the AI pacer or AI bots on the project’s key (#4004)', () => {
+  /** A store that admits everything and records what it was asked to reserve. */
+  function recordingStore() {
+    const reserved: { counter: string; limit: number; amount: number }[] = [];
+    const store: HostedAllowanceOptions['store'] = {
+      reserveHostedAi: (r) => {
+        reserved.push({ counter: r.counter, limit: r.limit, amount: r.amount });
+        return Promise.resolve('reserved');
+      },
+      settleHostedAi: () => Promise.resolve(true),
+      settleOpenHostedAi: () => Promise.resolve(0),
+      hostedAiMonth: () => Promise.resolve({ reserved: 0, spent: 0 }),
+      hostedAiUsage: (athleteId) =>
+        Promise.resolve({ athleteId, freeWriteUps: 0, writeUps: 0, rePlans: 0, rideMinutes: 1 }),
+    };
+    return { reserved, store };
+  }
+  const RIDING = { ...SETTINGS, rideMinutesPerMonth: 30 };
+
+  it('reserves one call’s worst case in the rider’s minutes, and the rider reads the minutes back', async () => {
+    const { reserved, store } = recordingStore();
+    const allowance = createHostedAllowance({
+      settings: RIDING,
+      store,
+      onProjectKey: () => Promise.resolve(true),
+      now: () => Date.UTC(2026, 11, 9),
+    });
+    expect(await allowance.admit('rider', 'call-1', 'instance-hosted', 'ride-ai')).toBeUndefined();
+    expect(reserved).toEqual([
+      { counter: 'ride-minutes', limit: 30, amount: worstCaseOf('ride-ai', PRICE) },
+    ]);
+    expect(worstCaseOf('ride-ai', PRICE)).toBe(RIDE_AI_TOKEN_WALL * 4);
+    expect((await allowance.status('rider'))?.rideMinutes).toEqual({ limit: 30, used: 1 });
+  });
+
+  it.each([
+    ['an instance that meters nothing', undefined, true],
+    ['a rider whose calls would not run on the project’s key', RIDING, false],
+  ] as const)(
+    'is never run unmetered: refused hosted_unavailable on %s, and nothing reserved',
+    async (_, settings, onProjectKey) => {
+      const { reserved, store } = recordingStore();
+      const allowance = createHostedAllowance({
+        settings,
+        store,
+        onProjectKey: () => Promise.resolve(onProjectKey),
+        now: () => Date.UTC(2026, 11, 9),
+      });
+      expect(await allowance.admit('rider', 'call-1', 'instance-hosted', 'ride-ai')).toBe(
+        'hosted_unavailable',
+      );
+      // A write-up on the same instance is, as before, simply not metered.
+      expect(
+        await allowance.admit('rider', 'job-1', 'instance-hosted', 'write-up'),
+      ).toBeUndefined();
+      expect(reserved).toEqual([]);
+    },
+  );
+
+  it('holds a call’s input wall above a system prompt and half as much again as the largest state', () => {
+    const bytes = (text: string) => new TextEncoder().encode(text).length;
+    for (const [body, most] of [
+      [tacticsRequest('m', TACTICS_INPUT), MODEL_TACTICS_INPUT_MOST_CHARACTERS],
+      [pacerRequest('m', PACER_INPUT), MODEL_PACER_INPUT_MOST_CHARACTERS],
+    ] as const) {
+      const [system, user] = body.messages as readonly { readonly content: string }[];
+      // The state is written as numbers and closed words: one byte a character.
+      expect(user!.content).toMatch(/^[\x20-\x7e\n]*$/);
+      expect(bytes(system!.content) + most * 1.5).toBeLessThan(RIDE_AI_INPUT_TOKENS);
+    }
   });
 });
 

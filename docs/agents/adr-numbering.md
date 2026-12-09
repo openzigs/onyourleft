@@ -41,7 +41,10 @@ It has the same authority as the root file. Where the text below says "this file
   same day on the owner's rulings on #3903, with its measurements in spike 0048. It supersedes ADR
   0047 D-1, D-3, D-4, D-6, D-8 and D-9 in part, and ADR 0014 D-2's no-dependency rule for the
   client's X-Wing only; ADR 0047 and ADR 0014 each gained a dated `## Amendments` pointer. 0104 is still
-  claimed by an open pull request (0098 later merged, see its entry). The next free number is **0110**.
+  claimed by an open pull request (0098 later merged, see its entry). ⚠️ **0110 is claimed by the open
+  pull request #4044** ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), Accepted
+  2026-12-09: the AI pacer and the AI bots on the hosted instance's key, superseding ADR 0071 D-5.1 and
+  ADR 0072 D-8.1 in part. The next free number is **0111**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.

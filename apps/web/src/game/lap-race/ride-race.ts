@@ -901,6 +901,7 @@ export function lapRaceHud(
  */
 export function lapRaceModelNote(ride: LapRaceRide): string | undefined {
   if (ride.model === undefined) return undefined;
+  if (ride.model.unavailable === 'hosted_quota_used') return AI_BOTS_RACE_TEXT.minutesUsed;
   return ride.model.unavailable === undefined
     ? AI_BOTS_RACE_TEXT.racing
     : AI_BOTS_RACE_TEXT.unavailable;
@@ -914,5 +915,9 @@ export function lapRaceModelNote(ride: LapRaceRide): string | undefined {
  * the standings' summary are the list's while the controls are drawn.
  */
 export function lapRaceStandingsNote(ride: LapRaceRide): string | undefined {
-  return ride.model?.unavailable === undefined ? undefined : AI_BOTS_RACE_TEXT.unavailable;
+  if (ride.model?.unavailable === undefined) return undefined;
+  // #4004: the rider's monthly minutes on the project's hosted instance, said as such.
+  return ride.model.unavailable === 'hosted_quota_used'
+    ? AI_BOTS_RACE_TEXT.minutesUsed
+    : AI_BOTS_RACE_TEXT.unavailable;
 }

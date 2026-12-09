@@ -68,6 +68,7 @@ describe('hosted AI reservations (#3513)', () => {
       freeWriteUps: 1,
       writeUps: 0,
       rePlans: 0,
+      rideMinutes: 0,
     });
   });
 
@@ -173,6 +174,7 @@ describe('hosted AI reservations (#3513)', () => {
       freeWriteUps: 0,
       writeUps: 1,
       rePlans: 1,
+      rideMinutes: 0,
     });
     expect((await h.read((store) => store.hostedAiUsage(ATHLETE_A, '2027-01'))).writeUps).toBe(1);
   });
@@ -210,6 +212,7 @@ describe('hosted AI reservations (#3513)', () => {
       freeWriteUps: 0,
       writeUps: 0,
       rePlans: 0,
+      rideMinutes: 0,
     });
   });
 
@@ -236,12 +239,14 @@ describe('hosted AI reservations (#3513)', () => {
       freeWriteUps: 0,
       writeUps: 0,
       rePlans: 0,
+      rideMinutes: 0,
     });
     expect(await h.read((store) => store.hostedAiUsage(ATHLETE_B, MONTH))).toEqual({
       athleteId: ATHLETE_B,
       freeWriteUps: 1,
       writeUps: 1,
       rePlans: 1,
+      rideMinutes: 0,
     });
   });
 
@@ -318,5 +323,96 @@ describe('hosted AI reservations (#3513)', () => {
       reserved: 0,
       spent: 300,
     });
+  });
+});
+
+describe('minutes of the AI pacer and AI bots (#4004, migration 0062)', () => {
+  /** A call of A's at `at`, under a quota of `limit` minutes. */
+  const call = (jobId: string, at: number, limit = 2, athleteId = ATHLETE_A) =>
+    reservation(jobId, { athleteId, counter: 'ride-minutes', limit, at });
+  /** 12:00:00 UTC on 9 December 2026. */
+  const NOON = Date.UTC(2026, 11, 9, 12);
+
+  it('counts a minute once however many calls it holds, and refuses a new minute past the quota', async () => {
+    harness = await registered();
+    const h = harness;
+    const admitted = [];
+    for (const [jobId, at] of [
+      ['c-1', NOON],
+      ['c-2', NOON + 30_000],
+      ['c-3', NOON + 59_999],
+      ['c-4', NOON + 60_000],
+      ['c-5', NOON + 90_000],
+    ] as const) {
+      admitted.push(await h.write((store) => store.reserveHostedAi(call(jobId, at))));
+    }
+    expect(admitted).toEqual(['reserved', 'reserved', 'reserved', 'reserved', 'reserved']);
+    // A third minute is past the quota of two: refused, and nothing is written.
+    expect(await h.write((store) => store.reserveHostedAi(call('c-6', NOON + 120_000)))).toBe(
+      'quota',
+    );
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toEqual({
+      athleteId: ATHLETE_A,
+      freeWriteUps: 0,
+      writeUps: 0,
+      rePlans: 0,
+      rideMinutes: 2,
+    });
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({
+      reserved: 5_000,
+      spent: 0,
+    });
+    // Another athlete's minutes are their own.
+    expect(
+      await h.write((store) => store.reserveHostedAi(call('b-1', NOON + 120_000, 2, ATHLETE_B))),
+    ).toBe('reserved');
+    expect((await h.read((store) => store.hostedAiUsage(ATHLETE_B, MONTH))).rideMinutes).toBe(1);
+    expect((await h.read((store) => store.hostedAiUsage(ATHLETE_C, MONTH))).rideMinutes).toBe(0);
+  });
+
+  it('settles a call to what it spent, and a release keeps the minute it counted and touches no other counter', async () => {
+    harness = await registered();
+    const h = harness;
+    // A re-plan counted this month, which a ride call's release must leave alone.
+    await h.write((store) =>
+      store.reserveHostedAi(reservation('r-1', { counter: 're-plans', limit: 5, at: NOON })),
+    );
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'r-1', { spent: 0 }));
+    await h.write((store) => store.reserveHostedAi(call('c-1', NOON)));
+    await h.write((store) => store.reserveHostedAi(call('c-2', NOON + 1_000)));
+    expect(await h.write((store) => store.settleHostedAi(ATHLETE_A, 'c-1', { spent: 40 }))).toBe(
+      true,
+    );
+    expect(await h.write((store) => store.settleHostedAi(ATHLETE_A, 'c-2', 'released'))).toBe(true);
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({ reserved: 0, spent: 40 });
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toEqual({
+      athleteId: ATHLETE_A,
+      freeWriteUps: 0,
+      writeUps: 0,
+      rePlans: 1,
+      rideMinutes: 1,
+    });
+  });
+
+  it('admits a call in a minute already counted though the quota is used, and counts nothing more', async () => {
+    harness = await registered();
+    const h = harness;
+    await h.write((store) => store.reserveHostedAi(call('c-1', NOON, 1)));
+    expect(await h.write((store) => store.reserveHostedAi(call('c-2', NOON + 5_000, 1)))).toBe(
+      'reserved',
+    );
+    expect((await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).rideMinutes).toBe(1);
+  });
+
+  it('refuses a call the month’s budget has no room for, and counts no minute for it', async () => {
+    harness = await registered();
+    const h = harness;
+    expect(
+      await h.write((store) =>
+        store.reserveHostedAi({ ...call('c-1', NOON), amount: 20_000, budget: 10_000 }),
+      ),
+    ).toBe('ceiling');
+    expect((await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).rideMinutes).toBe(0);
+    expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'c-1'))).toBe(false);
   });
 });

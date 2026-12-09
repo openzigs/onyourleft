@@ -177,6 +177,11 @@ services:
       OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
       OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
       OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
+      # #4004: minutes a month of the AI pacer and AI bots on the operator's
+      # key. From .env and empty, so neither runs on it, until the owner sets
+      # the figure from #4004's measurement; the consent to the shared key
+      # names them (docs/self-hosting/vps.md, 5.6).
+      OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH: ${OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH:-}
       # #3512 (ADR 0105 D-0, D-6.7): only the project's own .env, on its
       # hosted instance, sets OYL_INSTANCE_HOSTED=true. Empty, as every other
       # instance built from this template leaves it, Share mode (the

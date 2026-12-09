@@ -125,6 +125,8 @@ export interface HostedAiUsage {
   /** This month's write-ups and re-plans counted against the monthly quotas. */
   readonly writeUps: number;
   readonly rePlans: number;
+  /** This month's minutes of the AI pacer and AI bots (#4004). */
+  readonly rideMinutes: number;
 }
 
 export interface Athlete {
@@ -3086,6 +3088,11 @@ export interface SqlStore {
    * month's spent and reserved and `amount` stay within `budget`. Either
    * refusal writes nothing. The reservation is keyed by the job's id, so
    * {@link SqlStore.settleHostedAi} finds it again after a restart.
+   *
+   * `ride-minutes` (#4004) counts MINUTES, not calls: a call in a minute of
+   * `at` already counted for the athlete is admitted without the quota being
+   * asked again, and counts nothing more; a call in a new minute counts one,
+   * and only while the count is under `limit`.
    */
   reserveHostedAi(reservation: HostedAiReservation): Promise<HostedAiAdmission>;
   /**
@@ -3552,7 +3559,9 @@ async function settleReservation(
     })
     .where('month', '=', row.month)
     .execute();
-  if (settlement === 'released') {
+  // A minute of the AI pacer or AI bots is not given back (#4004): another
+  // call in the same minute may have been sent, and the minute counts once.
+  if (settlement === 'released' && row.counter !== 'ride-minutes') {
     if (row.counter === 'free-write-ups') {
       await trx
         .updateTable('hosted_ai_free_write_ups')
@@ -9436,7 +9445,19 @@ function storeOver(
           if (athlete === undefined) return 'no-athlete';
           // The rider's counter first: a refusal for their own quota says more than the month's.
           let used: number;
-          if (r.counter === 'free-write-ups') {
+          /** #4004: the minute of `at`, and whether it is one not yet counted. */
+          const minute = Math.floor(r.at / 60_000);
+          let newMinute = true;
+          if (r.counter === 'ride-minutes') {
+            const row = await trx
+              .selectFrom('hosted_ai_rider_month')
+              .select(['ride_minutes', 'ride_last_minute'])
+              .where('athlete_id', '=', r.athleteId)
+              .where('month', '=', r.month)
+              .executeTakeFirst();
+            newMinute = row?.ride_last_minute !== minute;
+            used = row?.ride_minutes ?? 0;
+          } else if (r.counter === 'free-write-ups') {
             const row = await trx
               .selectFrom('hosted_ai_free_write_ups')
               .select('used')
@@ -9452,7 +9473,7 @@ function storeOver(
               .executeTakeFirst();
             used = r.counter === 'write-ups' ? (row?.write_ups ?? 0) : (row?.re_plans ?? 0);
           }
-          if (used >= r.limit) return 'quota';
+          if (newMinute && used >= r.limit) return 'quota';
           const month = await trx
             .selectFrom('hosted_ai_month')
             .select(['reserved', 'spent'])
@@ -9460,7 +9481,26 @@ function storeOver(
             .executeTakeFirst();
           const committed = (month?.reserved ?? 0) + (month?.spent ?? 0);
           if (committed + r.amount > r.budget) return 'ceiling';
-          if (r.counter === 'free-write-ups') {
+          if (r.counter === 'ride-minutes') {
+            const counted = newMinute ? 1 : 0;
+            await trx
+              .insertInto('hosted_ai_rider_month')
+              .values({
+                athlete_id: r.athleteId,
+                month: r.month,
+                write_ups: 0,
+                re_plans: 0,
+                ride_minutes: 1,
+                ride_last_minute: minute,
+              })
+              .onConflict((oc) =>
+                oc.columns(['athlete_id', 'month']).doUpdateSet({
+                  ride_minutes: sql`ride_minutes + ${counted}`,
+                  ride_last_minute: minute,
+                }),
+              )
+              .execute();
+          } else if (r.counter === 'free-write-ups') {
             await trx
               .insertInto('hosted_ai_free_write_ups')
               .values({ athlete_id: r.athleteId, used: 1 })
@@ -9475,6 +9515,8 @@ function storeOver(
                 month: r.month,
                 write_ups: writeUps,
                 re_plans: 1 - writeUps,
+                ride_minutes: 0,
+                ride_last_minute: null,
               })
               .onConflict((oc) =>
                 oc.columns(['athlete_id', 'month']).doUpdateSet({
@@ -9560,7 +9602,7 @@ function storeOver(
           .executeTakeFirst();
         const counted = await db
           .selectFrom('hosted_ai_rider_month')
-          .select(['write_ups', 're_plans'])
+          .select(['write_ups', 're_plans', 'ride_minutes'])
           .where('athlete_id', '=', athleteId)
           .where('month', '=', month)
           .executeTakeFirst();
@@ -9569,6 +9611,7 @@ function storeOver(
           freeWriteUps: free?.used ?? 0,
           writeUps: counted?.write_ups ?? 0,
           rePlans: counted?.re_plans ?? 0,
+          rideMinutes: counted?.ride_minutes ?? 0,
         };
       }),
 

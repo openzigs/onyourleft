@@ -405,6 +405,8 @@ export async function startIdentityInstance(
         | 'answerWaitMs'
         | 'warmUpWaitMs'
         | 'logCall'
+        | 'hosted'
+        | 'callId'
       >
     >;
     /**

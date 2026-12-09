@@ -151,6 +151,21 @@ export function hostedInstanceConsent(endpoint: string): HostedInstanceConsent {
  * word for word, and replaces what it says about the rider's own key and the
  * test question, neither of which applies here. It names no vendor: the
  * service is named by its address (ADR 0046's 2026-11-14 entry, point 8).
+ *
+ * ## Version 2026-12-09 (#4004)
+ *
+ * The version of 2026-12-08 (#3515) said *"The AI pacer, the AI bots and the
+ * bike-fit check do not use this service; if they ever do, you are asked
+ * again first."* The owner's ruling of 2026-12-08 on #4004 puts the pacer and
+ * the bots on the instance's own key on the hosted instance, so this version
+ * names them, what each sends, and the monthly minutes, and keeps that
+ * promise for the bike-fit check alone. The instance offers them only to a
+ * rider whose consent to the service is recorded, and asks again for each at
+ * the ride's own switch. ⚠️ **No rider has agreed to the earlier version**:
+ * the hosted beta's first invite is not sent, so no rider is asked again for
+ * this one. A later change to these words needs #3982's re-consent first: the
+ * instance does not yet record which version a rider agreed to.
+ * Approved by the owner on 2026-12-09, with the rulings of that day applied.
  */
 export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
   const own = hostedInstanceConsent(endpoint);
@@ -167,11 +182,24 @@ export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
       ),
       `This service is reached on your instance's own key, which whoever runs your instance ` +
         'pays for, not on a key of yours. It is used for you only while your agreement names ' +
-        `${endpoint}, and only for the write-ups your instance gives you: a new account's free ` +
-        'write-ups, given once. Your instance tells you how many you have left. A key of your ' +
-        'own, if you store one, takes its place, and is never counted.',
-      'This agreement covers ride analyses. The AI pacer, the AI bots and the bike-fit check do ' +
-        'not use this service; if they ever do, you are asked again first.',
+        `${endpoint}, and only for what your instance gives you on it: a new account's free ` +
+        'write-ups, given once, and, where your instance offers them, some minutes a month of ' +
+        'the AI pacer and AI bots. Your instance tells you how much you have left. A key of ' +
+        'your own, if you store one, takes its place for write-ups and is never counted; the AI ' +
+        'pacer and AI bots are then not offered on this service.',
+      'This agreement also covers the AI pacer and the AI bots, each only once you turn it on ' +
+        'for a ride and agree to it there. Your instance then sends this service the ride as it ' +
+        'stands: for the AI pacer at the start of the ride and then about once every 30 to 60 ' +
+        'seconds, for the AI bots about once a second during the race. For the AI pacer: your ' +
+        "gap to it, whether you are in its draft, the grade ahead, the pacer's last few lines " +
+        'and, from the sensors you have paired, your power per kilogram, cadence and heart ' +
+        'rate, with how they are trending and their zones if you set thresholds. For the AI bots: each bot’s place, ' +
+        'gaps, energy and move, and your place in the race, who is just ahead of you, your gaps, ' +
+        'whether you are drafting, and your watts per kilogram. No place, no name, no date and ' +
+        'nothing of your trainer. Each minute of a ride with one of their questions counts ' +
+        'against your monthly minutes; when they are used, or your instance’s AI budget for the ' +
+        'month is, the ride carries on with the app’s own pacer and bots. The bike-fit check ' +
+        'does not use this service; if it ever does, you are asked again first.',
       moved ?? '',
     ],
   };
