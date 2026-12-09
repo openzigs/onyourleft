@@ -100,6 +100,25 @@ export type ImportFailureCode =
   /** It decoded, and the store refused or failed to hold it. */
   | 'not-stored';
 
+/**
+ * What a rider is told about a file that was not imported, in one plain
+ * sentence per kind of failure — #4017, draft wording for the owner.
+ *
+ * The codec's own message ({@link ImportOutcome.reason}) names the byte or the
+ * character it stopped at, which helps whoever reports a bug and nobody else,
+ * so the screen says this and puts the reason behind a Details toggle. Neither
+ * ever carries a coordinate's value: the codecs name the field and the
+ * constraint (ADR 0004 decision D), and these sentences name no number at all.
+ */
+export const FAILURE_SENTENCE: Readonly<Record<ImportFailureCode, string>> = {
+  'unsupported-format': 'This isn’t a FIT, GPX or TCX file, so it isn’t a ride this app can read.',
+  undecodable: 'This file isn’t a ride this app can read. It may be damaged or incomplete.',
+  'no-timestamped-samples': 'This file has no times in it, so it isn’t a ride this app can read.',
+  'too-many-samples': 'This ride is longer than this app can import.',
+  unreadable: 'This file could not be read from your device. Choose it again and retry.',
+  'not-stored': 'This ride could not be saved on this device, so nothing was imported.',
+};
+
 /** One row of the import report. Always carries the filename. */
 export interface ImportOutcome {
   readonly fileName: string;

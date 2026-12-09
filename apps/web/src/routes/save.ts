@@ -32,7 +32,13 @@
  */
 
 import { ActivityXmlError, decodeGpxRoute, type DecodedRoute } from '@onyourleft/fit';
-import { altitudeMetres, routeProfile, RouteError, type RouteProfile } from '@onyourleft/domain';
+import {
+  altitudeMetres,
+  routeProfile,
+  RouteError,
+  type RouteErrorCode,
+  type RouteProfile,
+} from '@onyourleft/domain';
 import { unixSeconds, type UnixSeconds } from '@onyourleft/domain';
 import type {
   PrivacyZoneRecord,
@@ -63,14 +69,24 @@ export interface SaveRefusal {
     | 'legs-without-a-line'
     | 'could-not-store';
   readonly message: string;
+  /**
+   * What the importer itself said, for a refusal whose {@link message} is a
+   * plain sentence in its place — #4017. The screen puts it behind a Details
+   * toggle: the character or element a parser stopped at helps whoever
+   * reports a bug, and nobody else.
+   */
+  readonly detail?: string;
 }
 
 export type SaveOutcome =
   | { readonly status: 'saved'; readonly record: RouteRecord }
   | { readonly status: 'refused'; readonly refusal: SaveRefusal };
 
-function refuse(code: SaveRefusal['code'], message: string): SaveOutcome {
-  return { status: 'refused', refusal: { code, message } };
+function refuse(code: SaveRefusal['code'], message: string, detail?: string): SaveOutcome {
+  return {
+    status: 'refused',
+    refusal: { code, message, ...(detail === undefined ? {} : { detail }) },
+  };
 }
 
 /**
@@ -150,6 +166,20 @@ export function loopRefusalText(fileName: string, because: string): string {
 }
 
 /**
+ * The plain sentence for an imported file the importer found no usable route
+ * in — #4017, draft wording for the owner. The importer's own message is the
+ * refusal's detail; this names the file and what is missing, and no number.
+ */
+function notARouteText(fileName: string, code: RouteErrorCode): string {
+  if (code === 'no-elevation') {
+    return `${fileName} has no heights in it, so this app cannot make a route from it.`;
+  }
+  return code === 'too-few-points' || code === 'no-distance'
+    ? `${fileName} has no route in it that this app can follow.`
+    : `${fileName} isn’t a route this app can use.`;
+}
+
+/**
  * Turn a GPX file's text into a route ready to save.
  *
  * ⚠️ **Private, always.** ADR 0004 decision A, and #73's fourth criterion:
@@ -172,15 +202,16 @@ export function routeFromGpx(text: string, options: ImportOptions): SaveOutcome 
         // on it, and acting on it means knowing which of the two was wrong.
         return refuse('not-a-loop', loopRefusalText(options.fileName, error.message));
       }
-      // The importer's own messages already name the problem — "no route points",
-      // "no elevation anywhere" — so they are passed through rather than
-      // replaced with something vaguer.
-      return refuse('not-a-route', error.message);
+      // #4017: the importer's own message names the problem in its terms —
+      // "nothing was found inside a <rte> or a <trk>" — so the rider reads a
+      // plain sentence and the message is kept, word for word, as the detail.
+      return refuse('not-a-route', notARouteText(options.fileName, error.code), error.message);
     }
     if (error instanceof ActivityXmlError) {
       return refuse(
         'unreadable-file',
-        `${options.fileName} is not a GPX file this app can read: ${error.message}`,
+        `${options.fileName} isn’t a route this app can read.`,
+        error.message,
       );
     }
     throw error;
