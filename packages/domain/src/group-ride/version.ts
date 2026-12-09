@@ -112,5 +112,14 @@
  *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
  *   on. Nothing a bot rides is changed: the line decides what it decided
  *   under 14.
+ * - **18** (#3406 and #3542, merged together; 9 to 17 are the entries above,
+ *   whatever number each branch first took): down a descent, the bots of a
+ *   line that holds for a rider who stopped brake, for what sitting up cannot
+ *   take, and stand at rest there (`step.ts`), where they coasted on down
+ *   it; a line that holds for a rider who is riding does not. And the
+ *   first-ride walkthrough ends when the rider is brought round by the
+ *   hand-over of 7, rather than holding *Pull off now* (the app's
+ *   `walkthrough.ts`): the line decides nothing new for that, but a
+ *   walkthrough ride with a hand-over in it replays a different run of cues.
  */
-export const GROUP_RIDE_CODE_VERSION = 17;
+export const GROUP_RIDE_CODE_VERSION = 18;
