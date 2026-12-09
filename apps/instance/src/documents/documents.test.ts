@@ -54,9 +54,11 @@ describe('built.json (#4006)', () => {
   });
 
   it('leaves no Markdown unread in any document: no **, no ](, no <https:, no table row, no quotation mark', () => {
-    for (const { body, source } of Object.values(BUILT_DOCUMENTS.documents)) {
-      const text = body.replace(/<[^>]*>/g, '');
-      expect(text, source).not.toMatch(/\*|\]\(|&lt;https?:|^\||^&gt;/m);
+    // Read on the markup itself: the renderer writes no `*`, `](`, `|` or `&gt;`
+    // of its own at the start of a line, so any there is Markdown it left.
+    // Rendered afresh, so a renderer change is caught here and not only as drift.
+    for (const { body, source } of Object.values(buildDocuments(read).documents)) {
+      expect(body, source).not.toMatch(/\*|\]\(|&lt;https?:|^\||^&gt;/m);
     }
   });
 
