@@ -2020,7 +2020,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `HudReading.detailSaid`, and never live; the
                         countdown follows a pull length the rider changes,
                         #3631) and *Group* (the group's
-                        speed now; under it the average chosen). With no
+                        speed now; with the rider on the front, the speed
+                        the line is asked to ride, never their own, #3543;
+                        under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
                         `CUE_KINDS` (`GROUP_RIDE_CUE_TEXT`, a record, so a

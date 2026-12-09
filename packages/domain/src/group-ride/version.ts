@@ -131,5 +131,13 @@
  *   its grace and one dwell (#4053). One gaining more slowly, or not at all,
  *   fades as under 17, so a ride on which nobody climbs to a crest on the
  *   front is ridden as under 17.
+ * - **20** (#3543): a rider is measured from the line's tail, and a bot that
+ *   is last ahead of them in the order but up the road of the bot ahead of
+ *   it (a sweep let go, riding back to its seat, or any tail out of road
+ *   order) is not that tail: the rider is measured from the nearest bot
+ *   ahead of them in the order that is still up the road of them. Until now
+ *   such a bot was the tail the window after its release, so a rider on the
+ *   line's last wheel was off the back, the sweep was sent again, and the two
+ *   flipped every window until it was back.
  */
-export const GROUP_RIDE_CODE_VERSION = 19;
+export const GROUP_RIDE_CODE_VERSION = 20;
