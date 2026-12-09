@@ -382,6 +382,45 @@ describe('steady → changing', () => {
       expect(speedAt(change.atMs)).toBe(speedAt(change.atMs - ROTATION_FADE_DWELL_MS));
     });
 
+    it('a rider who keeps closing and never presses is brought round by the pull, its grace and one dwell (#4053)', () => {
+      // The group’s speed steps up 0.8 m/s at 1 s and then climbs at 0.095 m/s²; the rider gains
+      // 0.1 m/s² on it. They are under it by more than the margin for the whole ride, and at
+      // the end of every dwell under 9 s from it at that rate: closing, every time.
+      const base = SCRIPT_GROUP_SPEED_MPS;
+      const climbing = (atMs: number): number =>
+        atMs < 1_000 ? base : base + 0.8 + (0.095 * atMs) / 1_000;
+      const { windows } = rideLine({
+        line,
+        seed: 1,
+        seconds: 90,
+        groupSpeed: climbing,
+        rider: { gainMpsPerWindow: perWindow(0.1) },
+      });
+      // The first window the rider is off the front: how long their turn was.
+      const off = windows.find(
+        (window) => window.atMs > 0 && window.roles['you'] !== 'on-front',
+      ) as LineWindow;
+      const turn = windows.filter(
+        (window) => window.atMs >= ROTATION_WINDOW_MS && window.atMs < off.atMs,
+      );
+      expect(
+        turn.every(
+          (window) => speedOf(window) < window.view.groupSpeedMps - ROTATION_FADE_MARGIN_MPS,
+        ),
+      ).toBe(true);
+      // Closing was read through the grace: kept on past the pull and its grace.
+      expect(closingAt(windows, windowAt(windows, ROTATION_RIDER_PULL_MS))).toBe(true);
+      expect(off.atMs).toBeGreaterThan(ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS);
+      // And never past the pull, its grace and one dwell: the harness's 45 s. Brought round as
+      // fading, not passed by the next rider coming through at 55 s.
+      expect(off.atMs).toBeLessThanOrEqual(
+        ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_FADE_DWELL_MS,
+      );
+      expect(off.view.riderSignal).toBe(false);
+      expect(off.requests.some((request) => request.kind === 'coming-through')).toBe(false);
+      expect(off.roles['you']).toBe('drifting-back');
+    });
+
     it('a speed that wavers is read over the dwell, not taken for closing window by window', () => {
       const front = [RIDER, bot('b1'), bot('b2')];
       let state = startRotation({ line: front, seed: 1, atMs: 0 });

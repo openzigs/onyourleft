@@ -363,9 +363,14 @@ describe('the marks', () => {
 
   it("the bounds on a turn on the front are the rotation's pull, grace and fade dwell as they stand", () => {
     // A change to any of these is a change to the marks: move them in the same change, on purpose.
+    // A rider under the group's speed who never presses is off by the end of the dwell running
+    // when the grace is over: closing starts no new dwell after it (#4053, `rotation.ts`). So
+    // the bound is the pull, the grace and one dwell, and not the next rider coming through,
+    // which is later.
     expect(STUCK_ON_FRONT_SECONDS * 1_000).toBe(
       ROTATION_RIDER_PULL_MS + ROTATION_RIDER_GRACE_MS + ROTATION_FADE_DWELL_MS,
     );
+    expect(ROTATION_FADE_DWELL_MS).toBeLessThan(ROTATION_RIDER_THROUGH_MS);
     expect(ON_TIME_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS + ROTATION_WINDOW_MS);
     expect(FULL_PULL_SECONDS * 1_000).toBe(ROTATION_RIDER_PULL_MS);
   });

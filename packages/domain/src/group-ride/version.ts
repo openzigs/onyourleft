@@ -117,7 +117,9 @@
  *   dwell, a rider whose speed rose over it fast enough to be on the group's
  *   speed within 10 s at that rate (`ROTATION_FADE_CLOSING_WITHIN_MS`) starts
  *   a new dwell instead, as over a crest, where the group's speed steps up
- *   faster than anyone can follow. One gaining more slowly, or not at all,
+ *   faster than anyone can follow. Not once the pull's grace is over: then
+ *   the dwell running is the last, so the turn is never longer than the pull,
+ *   its grace and one dwell (#4053). One gaining more slowly, or not at all,
  *   fades as under 17, so a ride on which nobody climbs to a crest on the
  *   front is ridden as under 17.
  */

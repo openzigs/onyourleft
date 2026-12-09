@@ -224,10 +224,12 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
  * The longest a rider who never presses may be on the front, seconds: **45**,
  * the rider's pull (`ROTATION_RIDER_PULL_MS`, 30 s), its grace
  * (`ROTATION_RIDER_GRACE_MS`, 10 s) and the fade's dwell
- * (`ROTATION_FADE_DWELL_MS`, 5 s) as they stand. Written as a number and not
- * summed from them, so that a change to the rotation that keeps a rider on
- * the front longer goes red here rather than moving the mark with it;
- * `score.test.ts` says when the three no longer add up to it.
+ * (`ROTATION_FADE_DWELL_MS`, 5 s) as they stand. A rider closing on the
+ * group's speed is held to it too: closing starts no new dwell once the grace
+ * is over (#4053). Written as a number and not summed from them, so that a
+ * change to the rotation that keeps a rider on the front longer goes red here
+ * rather than moving the mark with it; `score.test.ts` says when the three no
+ * longer add up to it.
  */
 export const STUCK_ON_FRONT_SECONDS = 45;
 

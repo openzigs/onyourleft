@@ -79,15 +79,18 @@
  * up at once, from about 20 to about 48 km/h on the harness's rolling course,
  * and nobody on the front can follow a step like that. So the dwell is judged
  * on what the rider did over it: one whose speed rose over the dwell fast
- * enough to be on the group's speed within {@link ROTATION_FADE_CLOSING_WITHIN_MS}
- * at that rate was closing, and starts a new dwell from there instead of
- * being brought round. A
- * rider who stops gaining while still under is brought round at the end of the
- * dwell that shows it. The gain is read over the dwell and not window by
- * window, so a speed that wavers is not taken for closing. The comparison is
- * with the rider's own speed and not with the line behind them, because the
- * member behind rides the rider's wheel: it slows when they do, and could
- * never show them fading.
+ * enough to be on the group's speed within
+ * {@link ROTATION_FADE_CLOSING_WITHIN_MS} at that rate was closing, and starts
+ * a new dwell from there instead of being brought round. A rider who stops
+ * gaining while still under is brought round at the end of the dwell that
+ * shows it. The gain is read over the dwell and not window by window, so a
+ * speed that wavers is not taken for closing. The comparison is with the
+ * rider's own speed and not with the line behind them, because the member
+ * behind rides the rider's wheel: it slows when they do, and could never show
+ * them fading. **Once the pull's grace is over, closing starts no new dwell**
+ * (the owner's ruling of 2026-12-09, #4053): the dwell running is the last,
+ * so a rider who keeps closing is brought round no later than the pull, its
+ * grace and one dwell, as a rider who fades is.
  *
  * A rider who sits in is never put on the front: the bot behind them pulls
  * through in their place. **A rider never has to signal anything to stay in
@@ -789,10 +792,12 @@ function decideSteady(
     // Over a crest the group's speed steps up at once: a rider who, at the
     // rate they gained over the dwell, would be on it within the closing time
     // was closing, and a new dwell starts here (#3410). Gaining less, or not
-    // at all, they were fading.
+    // at all, they were fading. Past the grace no new dwell starts (#4053), so
+    // the turn is never longer than the pull, its grace and one dwell.
     const closing =
       dwelt &&
       fromMps !== null &&
+      view.atMs < pull.endsAtMs + ROTATION_RIDER_GRACE_MS &&
       (speed - fromMps) * ROTATION_FADE_CLOSING_WITHIN_MS >=
         (view.groupSpeedMps - speed) * (view.atMs - sinceMs);
     const surge = surgeRead(pull, view, state.riderPowerMeanWatts);
