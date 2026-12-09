@@ -67,7 +67,10 @@ function documentRoute(path: string, operationId: string, summary: string): Rout
   const known = PROJECT_DOCUMENTS.some((each) => each.path === path);
   const document = BUILT_DOCUMENTS.documents[path];
   if (!known || document === undefined) throw new Error(`${path} is not a built document.`);
+  // Built once each: with the Consumer Health Data page off, the page that
+  // does not link to it (#4052).
   const page = documentPage(document);
+  const pageWithoutConsumerHealthData = documentPage(document, false);
   return {
     method: 'GET',
     path,
@@ -78,7 +81,9 @@ function documentRoute(path: string, operationId: string, summary: string): Rout
     response: { contentType: 'text/html' },
     handle: ({ config }) =>
       servedDocuments(config).some((each) => each.path === path)
-        ? pageResponse(page)
+        ? pageResponse(
+            config.consumerHealthDataPage === true ? page : pageWithoutConsumerHealthData,
+          )
         : errorResponse('not_found'),
   };
 }

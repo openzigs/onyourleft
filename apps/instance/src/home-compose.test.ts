@@ -451,6 +451,11 @@ describe('deploy/home/compose.yaml — every setting the server reads reaches it
     expect(instance).not.toMatch(/^ {6}OYL_INSTANCE_HOSTED: /m);
     expect(instance).toMatch(/^ {6}OYL_INSTANCE_SHARED_MODEL: \$\{OYL_INSTANCE_SHARED_MODEL:-\}$/m);
   });
+
+  it('serves neither the project’s documents nor its Consumer Health Data page: both off, not from .env (#4006, #4052)', () => {
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'\r?$/m);
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: 'off'\r?$/m);
+  });
 });
 
 describe('deploy/home/compose.yaml — the tunnel’s readiness (#2604)', () => {

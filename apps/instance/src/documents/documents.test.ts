@@ -219,6 +219,25 @@ describe('a link in a document (#4006)', () => {
       '/consumer-health-data',
     );
   });
+
+  it('reads %2e as a dot in a segment, as a browser does, so an encoded .. cannot climb out of the repository (#4052)', () => {
+    const climb = Array.from({ length: 6 }, () => '%2e%2e').join('/');
+    expect(documentLink('docs/privacy-policy.md', `${climb}/x`)).toBeNull();
+    for (const dots of ['%2e%2e', '.%2E', '%2e.', '%2E%2e']) {
+      expect(documentLink('docs/privacy-policy.md', `${dots}/${dots}/x.md`), dots).toBeNull();
+      // One level up is still inside the repository, and lands where `..` does.
+      expect(documentLink('docs/hosted/consumer-health-data.md', `${dots}/privacy-policy.md`)).toBe(
+        '/privacy',
+      );
+    }
+    expect(documentLink('docs/privacy-policy.md', 'hosted/%2E/consumer-health-data.md')).toBe(
+      '/consumer-health-data',
+    );
+    // Any other escape is part of the name, as before.
+    expect(documentLink('docs/privacy-policy.md', '%2e%2ex.md')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/%2e%2ex.md`,
+    );
+  });
 });
 
 describe('the pages, through the real listener (#4006)', () => {
@@ -269,6 +288,34 @@ describe('the pages, through the real listener (#4006)', () => {
     expect(await (await fetch(`${instance.url}/legal`)).text()).toContain(
       `<a href="${CONSUMER_HEALTH_DATA_PATH}">Consumer health data privacy policy</a>`,
     );
+  });
+
+  it('links /privacy to no page that answers not_found while the Consumer Health Data page is off, and to it once on (#4052)', async () => {
+    const pageLinks = (html: string): string[] =>
+      [...html.matchAll(/href="(\/[^"#]*)(?:#[^"]*)?"/g)].map((match) => match[1] ?? '');
+    instance = await startTestInstance({ config: { projectDocuments: true } });
+    const off = await (await fetch(`${instance.url}/privacy`)).text();
+    expect(off).not.toContain(`href="${CONSUMER_HEALTH_DATA_PATH}`);
+    // The links' words are still there, as text.
+    expect(off).toContain('Consumer Health Data');
+    for (const path of new Set(pageLinks(off))) {
+      expect((await fetch(`${instance.url}${path}`)).status, path).toBe(200);
+    }
+    await instance.listening.close();
+
+    instance = await startTestInstance({
+      config: { projectDocuments: true, consumerHealthDataPage: true },
+    });
+    const on = await (await fetch(`${instance.url}/privacy`)).text();
+    // The policy's four links to it (#4052), and every other link as it was.
+    const toPage = pageLinks(on).filter((path) => path === CONSUMER_HEALTH_DATA_PATH);
+    expect(toPage).toHaveLength(4);
+    expect(pageLinks(off)).toEqual(
+      pageLinks(on).filter((path) => path !== CONSUMER_HEALTH_DATA_PATH),
+    );
+    for (const path of new Set(pageLinks(on))) {
+      expect((await fetch(`${instance.url}${path}`)).status, path).toBe(200);
+    }
   });
 
   it('serves the hosted terms it carries at /terms, from the operator’s date', async () => {
