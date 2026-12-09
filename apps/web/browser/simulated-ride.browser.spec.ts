@@ -92,3 +92,27 @@ test.describe('a simulated ride on the production build — #2379', () => {
     }
   });
 });
+
+/**
+ * #4008: the picker's *Preview without a trainer*, pressed on a built-in
+ * Delivery level, on the PRODUCTION build with nothing imported and nothing
+ * paired — the owner's walkthrough. The press went back to the top of setup
+ * and nothing started, with no message: the level's card is read beside the
+ * rider's routes, and the preview's new screen looked for it among the routes
+ * only. What is read back is the HUD the ride draws, with its simulated mark.
+ */
+test.describe('Preview without a trainer on a built-in level, on the production build — #4008', () => {
+  test('presses Preview Morning Round and reaches the HUD', async ({ page }) => {
+    await page.goto(`${PRODUCT_ORIGIN}/#/game?route=${encodeURIComponent('level:morning-round')}`);
+    const advanced = page.locator('details[data-oyl-advanced="pre-ride"]');
+    await expect(advanced).toBeAttached();
+    if ((await advanced.getAttribute('open')) === null) {
+      await advanced.locator('> summary').click();
+    }
+    await page.getByRole('button', { name: 'Preview Morning Round' }).click();
+
+    await expect(page.locator('.oyl-hud__simulated')).toBeVisible();
+    await expect(page.locator('canvas.oyl-game__world')).toBeVisible();
+    await expect(page.locator('.oyl-chooser__preview')).toHaveCount(0);
+  });
+});

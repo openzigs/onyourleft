@@ -730,6 +730,13 @@ interface RoutePickerProps {
    */
   readonly onPreview?:
     ((route: RidableRoute, rider: SimulatedRider, position: RidingPosition) => void) | undefined;
+  /**
+   * #4008: why the last press of *Preview* handed the picker back without
+   * riding — one of `simulated-rider.ts` §`PREVIEW_REFUSED` — said beside the
+   * button.
+   * `undefined` says nothing.
+   */
+  readonly previewRefused?: string | undefined;
   readonly onStart: (
     route: RidableRoute,
     ghost: boolean,
@@ -1048,6 +1055,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       <PreviewControl
         route={chosen}
         asking={props.asking}
+        refused={props.previewRefused}
         onPreview={(rider) => {
           props.onPreview?.(chosen, rider, props.position);
         }}
@@ -1295,7 +1303,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
               : 'riding position, wind and a preview with no trainer'
           }
           changed={advancedChanged}
-          forceOpen={windRefused}
+          forceOpen={windRefused || props.previewRefused !== undefined}
         >
           <PositionControl position={props.position} onPosition={props.onPosition} />
           <WindControls
@@ -1345,6 +1353,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
 function PreviewControl(props: {
   readonly route: RidableRoute;
   readonly asking: boolean;
+  readonly refused: string | undefined;
   readonly onPreview: (rider: SimulatedRider) => void;
   readonly idPrefix: string;
 }): JSX.Element {
@@ -1354,6 +1363,7 @@ function PreviewControl(props: {
   const headingId = `${props.idPrefix}-preview`;
   const powerId = `${props.idPrefix}-preview-power`;
   const problemId = `${props.idPrefix}-preview-problem`;
+  const refusedId = `${props.idPrefix}-preview-refused`;
   return (
     <section className="oyl-chooser__preview" aria-labelledby={headingId}>
       <h4 id={headingId} className="tw:mt-0">
@@ -1414,7 +1424,13 @@ function PreviewControl(props: {
         variant="secondary"
         size="ride"
         unavailable={read.problem !== undefined || props.asking}
-        describedBy={read.problem === undefined ? undefined : problemId}
+        describedBy={
+          read.problem !== undefined
+            ? problemId
+            : props.refused === undefined
+              ? undefined
+              : refusedId
+        }
         onClick={() => {
           if (read.watts === undefined) return;
           props.onPreview(previewRider(read.watts, speedup));
@@ -1422,6 +1438,11 @@ function PreviewControl(props: {
       >
         <span className="oyl-chooser__ride-label">Preview {props.route.name}</span>
       </Button>
+      {props.refused === undefined ? null : (
+        <p className="oyl-game__problem tw:m-0" id={refusedId} role="alert">
+          {props.refused}
+        </p>
+      )}
     </section>
   );
 }
