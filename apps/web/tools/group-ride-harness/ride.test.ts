@@ -17,6 +17,7 @@ import {
   groupOf,
   HARNESS_BOTS,
   HARNESS_TICK_SECONDS,
+  holdsTheirPlace,
   recordOf,
   rideOn,
   startRide,
@@ -56,5 +57,20 @@ describe('a harness ride', () => {
     rideOn(parts, 90);
     expect(recordOf(parts)).toEqual(recordOf(whole));
     expect(recordOf(parts).windows).toHaveLength(90);
+  });
+
+  it('has the line come past a rider aside, whose role is `off-the-front` up the road of it (#3442)', () => {
+    const { session } = startRide({ rider: 'steady', course: FLAT });
+    const { rotation } = session.state;
+    const away = { ...session, role: 'off-the-front' as const };
+    // Off the front on a break, out of the place aside: no bot is to go through them.
+    expect(holdsTheirPlace(away)).toBe(true);
+    // Aside after a pull and up the road of the line: the line is meant to come past.
+    const order = rotation.order.filter((id) => id !== GROUP_RIDE_RIDER_ID);
+    const aside = {
+      ...away,
+      state: { ...session.state, rotation: { ...rotation, order, aside: GROUP_RIDE_RIDER_ID } },
+    };
+    expect(holdsTheirPlace(aside)).toBe(false);
   });
 });

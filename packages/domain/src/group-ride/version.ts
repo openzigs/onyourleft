@@ -112,5 +112,13 @@
  *   moves a correction kept beside it (`GroupRideFact.corrections`) a window
  *   on. Nothing a bot rides is changed: the line decides what it decided
  *   under 14.
+ * - **18** (#3442): a rider aside after a pull who is more than the wheel
+ *   band up the road of every bot of the line, the change's 10 s grace past,
+ *   stands `off-the-front` until a bot is level with them or they are aside
+ *   no more: their role, the strip's *Ahead* and the `past-front`
+ *   correction say so, where they were `drifting-back`. Raised as 14 and 17
+ *   were, so a replay says the cues it was ridden with. Nothing a bot rides
+ *   is changed: the line decides for them as for a rider with it, as under
+ *   17.
  */
-export const GROUP_RIDE_CODE_VERSION = 17;
+export const GROUP_RIDE_CODE_VERSION = 18;

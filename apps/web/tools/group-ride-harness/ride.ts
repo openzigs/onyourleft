@@ -370,9 +370,13 @@ const PASSED_ROLES: readonly RiderRole[] = ['drifting-back', 'latching', 'gapped
  * them (#3498, ADR 0101 Q11). Aside, off the line behind, or once their
  * pull's time is up, the line is meant to come past, and so is the front
  * that comes through a rider who overstayed (#3499): `rideOn` leaves it out.
+ * Aside is by the rules and not the role: one aside and up the road of the
+ * whole line is `off-the-front` (#3442), and the line is still meant to come
+ * past them.
  */
-function holdsTheirPlace(session: GroupRideSession): boolean {
+export function holdsTheirPlace(session: GroupRideSession): boolean {
   if (PASSED_ROLES.includes(session.role)) return false;
+  if (session.state.rotation.aside === GROUP_RIDE_RIDER_ID) return false;
   const { pull } = session.state.rotation;
   return !(
     session.role === 'on-front' &&

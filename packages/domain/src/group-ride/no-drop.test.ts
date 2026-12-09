@@ -57,6 +57,8 @@ import {
 } from './no-drop';
 import { RIDER_ROLES, type LinePhase } from './roles';
 import {
+  ROTATION_RIDER_GRACE_MS,
+  ROTATION_WHEEL_BAND_METRES,
   startRotation,
   type LineMember,
   type MemberView,
@@ -174,6 +176,7 @@ describe('where the rider stands', () => {
       caughtSinceMs: null,
       towing: false,
       towRestUntilMs: null,
+      aheadAside: false,
     });
     expect(step.state.behindM).toBeCloseTo(0.65, 9);
     expect(step.rotation).toBe(view.rotation);
@@ -458,6 +461,105 @@ describe('a rider off the front: a real break, once (#3498)', () => {
       hold: null,
       easedSpeedMps: null,
     });
+  });
+});
+
+describe('a rider aside after a pull, up the road of the whole line (#3442)', () => {
+  /** b1's pull, begun as the rider pulled off at 0. */
+  const changing: RotationState = {
+    ...lineOf(['b1', 'b2', 'b3'], 'changing', 'you'),
+    pull: {
+      by: 'b1',
+      fromMs: 0,
+      endsAtMs: 60_000,
+      asked: 0,
+      fadingSinceMs: null,
+      surgingSinceMs: null,
+    },
+  };
+  /** The rider aside `leadM` up the road of b1, the line a wheel gap apart, at the bots' speed. */
+  const asideBy = (leadM: number, riderSpeedMps = PLAN_MPS) =>
+    membersAt({ you: 500 + leadM, b1: 500, b2: 499.35, b3: 498.7 }, riderSpeedMps);
+  const ahead: NoDropState = { ...START, standing: 'off-the-front', aheadAside: true };
+
+  it('is with the line inside the change’s grace, in which the line is yet to come by them', () => {
+    expect(ROTATION_RIDER_GRACE_MS).toBe(10_000);
+    const step = decide(asideBy(1.5), { atMs: ROTATION_RIDER_GRACE_MS - 1, rotation: changing });
+    expect(step.state).toMatchObject({ standing: 'with', aheadAside: false });
+  });
+
+  it('is off the front past the grace, more than the wheel band ahead of every bot, and the role says so', () => {
+    expect(ROTATION_WHEEL_BAND_METRES).toBe(1);
+    const step = decide(asideBy(1.5), { atMs: ROTATION_RIDER_GRACE_MS, rotation: changing });
+    expect(step.state).toMatchObject({ standing: 'off-the-front', aheadAside: true });
+    expect(noDropRole(step.state.standing, 'drifting-back')).toBe('off-the-front');
+    // The line is left as it was: the rider is still aside, and the change runs on.
+    expect(step.rotation).toBe(changing);
+    // Inside the wheel band of the front, they are not.
+    const level = decide(asideBy(0.9), { atMs: ROTATION_RIDER_GRACE_MS, rotation: changing });
+    expect(level.state).toMatchObject({ standing: 'with', aheadAside: false });
+  });
+
+  it('decides the line for them as for a rider with it: its pace, and a wait if they stop', () => {
+    const paced: NoDropState = { ...START, paceShare: 0.9 };
+    const step = stepNoDrop(
+      paced,
+      viewOf(asideBy(1.5), { atMs: ROTATION_RIDER_GRACE_MS, rotation: changing }),
+    );
+    expect(step.state).toMatchObject({ standing: 'off-the-front', easedSpeedMps: PLAN_MPS * 0.9 });
+    const stopped = stepNoDrop(
+      { ...ahead, nextWindowAtMs: 11_000 },
+      viewOf(asideBy(1.5, 0), { atMs: 11_000, rotation: changing, riderStopped: true }),
+    );
+    expect(stopped.state.hold).toBe('waiting');
+  });
+
+  it('stays off the front until a bot is level with them, then is with the line again', () => {
+    const at = { atMs: 11_000, rotation: changing };
+    const still = stepNoDrop({ ...ahead, nextWindowAtMs: 11_000 }, viewOf(asideBy(0.5), at));
+    expect(still.state).toMatchObject({ standing: 'off-the-front', aheadAside: true });
+    const caught = stepNoDrop({ ...ahead, nextWindowAtMs: 11_000 }, viewOf(asideBy(-0.1), at));
+    expect(caught.state).toMatchObject({ standing: 'with', aheadAside: false });
+  });
+
+  it('is only a rider aside: one on the front of their own pull up the road of the line is on it', () => {
+    const onFront = {
+      ...changing,
+      phase: 'steady' as const,
+      order: ['you', 'b1', 'b2', 'b3'],
+      aside: null,
+    };
+    const step = decide(asideBy(1.5), { atMs: ROTATION_RIDER_GRACE_MS, rotation: onFront });
+    expect(step.state).toMatchObject({ standing: 'with', aheadAside: false });
+  });
+
+  it('once seated up the road of the line, has the front by the road and is no longer off it', () => {
+    // The rotation seated them last at the change's bound, still up the road of every bot.
+    const seated = {
+      ...changing,
+      phase: 'steady' as const,
+      order: ['b1', 'b2', 'b3', 'you'],
+      aside: null,
+    };
+    const step = stepNoDrop(
+      { ...ahead, nextWindowAtMs: 30_000 },
+      viewOf(asideBy(1.5), { atMs: 30_000, rotation: seated }),
+    );
+    expect(step.state).toMatchObject({ standing: 'with', aheadAside: false });
+    expect(step.rotation.order).toEqual(['you', 'b1', 'b2', 'b3']);
+  });
+
+  it('can still break away out of the place aside: a real break is timed for them as for anyone', () => {
+    // Clear for the dwell, further clear since, riding away at 11 m/s to the bots' 8.
+    const timed: NoDropState = {
+      ...ahead,
+      nextWindowAtMs: 15_000,
+      clearSinceMs: 15_000 - NO_DROP_BREAK_DWELL_MS,
+      clearFromM: 3,
+    };
+    const step = stepNoDrop(timed, viewOf(asideBy(6, 11), { atMs: 15_000, rotation: changing }));
+    expect(step.state).toMatchObject({ standing: 'off-the-front', aheadAside: false });
+    expect(step.rotation).toMatchObject({ order: ['b1', 'b2', 'b3', 'you'], aside: null });
   });
 });
 
