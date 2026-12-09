@@ -1684,6 +1684,10 @@ async function openEveningRound(
   }
   await page.setViewportSize({ width: viewport.width, height: viewport.height });
   await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3Aevening-round&play=delivery`);
+  // #2579: the link opens Delivery's own setup, one wide column where the four
+  // chips fit on any font. The narrowing measured here is the whole setup's
+  // loadout column (`theme.css` §"CHIPS"), so this opens that, as a rider does.
+  await page.getByRole('button', { name: 'All ride options' }).click();
   if (font !== undefined) {
     await page.addStyleTag({ content: `:root { --oyl-font-family-body: ${font}; }` });
   }
