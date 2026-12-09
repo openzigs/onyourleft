@@ -5748,6 +5748,39 @@ select.oyl-input {
   min-inline-size: 6em;
 }
 
+/*
+ * #4014: the place search and *Go to where you ride*, one row above the
+ * strip that wraps on a phone, and the search's answers as a row of buttons
+ * spaced as the map's own. The status line takes no room while it is empty.
+ */
+.oyl-planner__find,
+.oyl-planner__find > form,
+.oyl-planner__places {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-planner__find {
+  margin-block: var(--oyl-space-sm);
+}
+
+.oyl-planner__place {
+  inline-size: 14rem;
+  max-inline-size: 100%;
+}
+
+.oyl-planner__found > p {
+  margin-block: var(--oyl-space-xs);
+}
+
+.oyl-planner__places {
+  list-style: none;
+  margin-block: var(--oyl-space-sm);
+  padding: 0;
+}
+
 /* The strip sits on the map, so the map's own gap above it is the strip's. */
 .oyl-planner__summary + .oyl-map,
 .oyl-planner__summary + .oyl-map-frame {
@@ -7681,6 +7714,32 @@ select.oyl-input {
 
 .oyl-map-frame > .oyl-map {
   margin-top: 0;
+}
+
+/*
+ * #4014: where the map has no streets, a sentence on its top left corner
+ * instead of an empty square (`map/MapPanel.tsx`). The slot is the live
+ * region, on the page from the start and empty while the view has streets.
+ * It takes no pointer, so a tap on the planner's map under it still places a
+ * waypoint. Ink on surface, a declared pair in both palettes.
+ */
+.oyl-map__notice-slot {
+  left: var(--oyl-space-sm);
+  pointer-events: none;
+  position: absolute;
+  right: var(--oyl-space-sm);
+  top: var(--oyl-space-sm);
+  z-index: 1;
+}
+
+.oyl-map__notice {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  margin: 0;
+  max-width: 32rem;
+  padding: var(--oyl-space-xs) var(--oyl-space-sm);
 }
 
 .oyl-map--direct {

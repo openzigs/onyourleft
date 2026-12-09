@@ -19,6 +19,7 @@ import { Button } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { FileDrop } from '../design/FileDrop';
 import { deviceStorage, type PreferenceStorage } from '../game/hud/announce-preference';
+import { startCoverage } from '../game/open-world/start';
 import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 // The part's own module, not the kit's index: this list reaches only what it draws (#941).
@@ -733,6 +734,12 @@ function RouteMap({
   offline,
 }: RouteMapProps): JSX.Element | null {
   const track = useMemo(() => routeGeometry(route.profile.positions), [route.profile]);
+  // #4014: where the published archive has streets, so a route outside them
+  // is said in words on the map rather than drawn on an empty square.
+  const coverage = useMemo(() => {
+    const known = startCoverage(basemap);
+    return known === 'unknown' ? undefined : known;
+  }, [basemap]);
   if (loading) {
     return <p className="oyl-muted">Loading the map…</p>;
   }
@@ -745,6 +752,7 @@ function RouteMap({
       subject="route"
       explorable
       offline={offline}
+      coverage={coverage}
     />
   );
 }
