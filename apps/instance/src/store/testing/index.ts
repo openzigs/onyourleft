@@ -662,6 +662,7 @@ export function registrationFixture(athleteId: string): Registration {
     // tests see both.
     ...(/^[a-z0-9][a-z0-9_-]{2,29}$/.test(athleteId) ? { username: athleteId } : {}),
     healthDataConsentedAt: 1_790_000_001,
+    healthDataConsentVersion: '2026-12-08',
   };
 }
 

@@ -3504,6 +3504,12 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "healthDataConsentVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3514,7 +3520,8 @@
                     "moderatorRole",
                     "publicRooms",
                     "username",
-                    "healthDataConsentedAt"
+                    "healthDataConsentedAt",
+                    "healthDataConsentVersion"
                   ],
                   "additionalProperties": false
                 }
@@ -3904,6 +3911,12 @@
                         "integer",
                         "null"
                       ]
+                    },
+                    "healthDataConsentVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3914,7 +3927,8 @@
                     "moderatorRole",
                     "publicRooms",
                     "username",
-                    "healthDataConsentedAt"
+                    "healthDataConsentedAt",
+                    "healthDataConsentVersion"
                   ],
                   "additionalProperties": false
                 }
@@ -5212,6 +5226,9 @@
                   },
                   "consentsToHealthData": {
                     "type": "boolean"
+                  },
+                  "healthDataConsentVersion": {
+                    "type": "string"
                   }
                 },
                 "required": [

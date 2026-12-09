@@ -51,6 +51,18 @@ export const ACCOUNT_DELETION_PATH = 'docs/delete-your-account.md';
 export const ACCOUNT_DELETION_URL = `${REPOSITORY}/blob/main/${ACCOUNT_DELETION_PATH}`;
 
 /**
+ * The Consumer Health Data privacy page of the project's hosted instance
+ * (#3515): the page Washington's My Health My Data Act asks for, apart from
+ * the privacy policy, linked beside the consent to health data at the hosted
+ * sign-up (`views/SignUpFields.tsx`). Derived from the path, as the policy's
+ * is, so `policy.test.ts` fails if the page is renamed.
+ */
+export const CONSUMER_HEALTH_DATA_PATH = 'docs/hosted/consumer-health-data.md';
+
+/** The published Consumer Health Data page. `blob/main`, as the policy's. */
+export const CONSUMER_HEALTH_DATA_URL = `${REPOSITORY}/blob/main/${CONSUMER_HEALTH_DATA_PATH}`;
+
+/**
  * Where the Corresponding Source of the running app is.
  *
  * ⚠️ **This is an obligation, not a courtesy, and ADR 0025 makes it a

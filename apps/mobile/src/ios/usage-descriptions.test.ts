@@ -26,6 +26,7 @@ import {
   usageDescriptionFaults,
   typeScriptCode,
   usedResources,
+  WEB_WORDS,
   type SourceKind,
 } from './usage-descriptions';
 
@@ -143,6 +144,14 @@ function unknownUsageKeys(plist: Readonly<Record<string, unknown>>): string[] {
 
 const info = parsePlist(readFileSync(INFO_PLIST, 'utf8')) as Record<string, unknown>;
 
+/**
+ * The whole-tree scans, run once as the file loads and read by every case
+ * below: two cases each scanning ~2,600 files ran past Vitest's 5 s per-case
+ * limit on a loaded CI runner (#3995).
+ */
+const NATIVE_USED = scan(NATIVE_FILES, 'native');
+const WEB_USED = scan(WEB_FILES, 'web');
+
 describe('Info.plist usage descriptions — what the app reaches', () => {
   it('scans the sources it is meant to', () => {
     // A walk that found nothing would pass every case below.
@@ -179,15 +188,12 @@ describe('Info.plist usage descriptions — what the app reaches', () => {
   it('finds what the app uses on 2026-12-08: Bluetooth natively, the camera through WebKit', () => {
     // A change that reaches a new resource turns this red, and the entry it
     // needs here is the reviewed record of it, with its key in Info.plist.
-    expect([...scan(NATIVE_FILES, 'native').keys()].sort()).toEqual(['bluetooth']);
-    expect([...scan(WEB_FILES, 'web').keys()].sort()).toEqual(['camera']);
+    expect([...NATIVE_USED.keys()].sort()).toEqual(['bluetooth']);
+    expect([...WEB_USED.keys()].sort()).toEqual(['camera']);
   });
 
   it('declares a usage description for each, and for nothing else', () => {
-    const used = new Set([
-      ...scan(NATIVE_FILES, 'native').keys(),
-      ...scan(WEB_FILES, 'web').keys(),
-    ]);
+    const used = new Set([...NATIVE_USED.keys(), ...WEB_USED.keys()]);
     expect(usageDescriptionFaults(info, used)).toEqual([]);
     // A key this table does not know would escape the "nothing else" half.
     expect(unknownUsageKeys(info)).toEqual([]);
@@ -248,6 +254,19 @@ describe('usedResources', () => {
   ])('finds a use after %s', (before) => {
     const source = `${before}\nexport function where(): void {\n  navigator.geolocation.watchPosition(() => undefined);\n}\n/** A later comment. */\n`;
     expect(usedResources(source, 'web')).toEqual([{ resource: 'location', line: 3 }]);
+  });
+
+  it('names a skip word in every alternative of every web pattern', () => {
+    // A web source naming no word is not parsed: an alternative without one
+    // would let the scan skip a file that reaches it.
+    for (const { web } of Object.values(PROTECTED_RESOURCES)) {
+      for (const alternative of web?.source.split('|') ?? []) {
+        expect(
+          WEB_WORDS.some((word) => alternative.includes(word)),
+          alternative,
+        ).toBe(true);
+      }
+    }
   });
 
   it('keeps each line where it was, and reads no use in a comment', () => {

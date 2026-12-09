@@ -1058,5 +1058,65 @@ else
   bad "src/: a line naming secret beside a path that nothing read gives unparsed"
 fi
 
+# Section 4 gates the first invite on what the hosted pages promise (#3515,
+# the Fable 5.2 review's finding 6): the processing agreements dated, the
+# model service named with zero retention read back, and /legal and /terms
+# served; and, from the re-review's finding A and the delivery review's 5,
+# that the 30-day backup bound waits on #3980 and no local picture model is
+# configured; and, from the Fable check of the third push (finding 3), that
+# section 5's monthly notice has a reminder. Read as one line of words, so a
+# re-wrap does not turn it red.
+go_no_go="$(awk '/^## 4\. Go\/no-go before the first invite/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
+# shellcheck disable=SC2016 # the backticks are the document's own, not a command
+for line in 'has its agreement **dated**' '**zero data retention** setting was read back' \
+  '`/legal` on the hosted instance shows a contact address' 'Every promise the hosted pages make is true of the build on the box' \
+  'no local picture model configured on the box' \
+  "the 30-day backup bound, which holds only once [#3980](https://github.com/openzigs/onyourleft/issues/3980)'s pruning of pre-deploy snapshots is merged and on the box" \
+  "A monthly reminder is set up for [section 5](#5-a-deletion-request)'s notice on the first day of each month"; do
+  if grep -qF -- "${line}" <<< "${go_no_go}"; then
+    ok "go/no-go: ${line}"
+  else
+    bad "go/no-go: ${line}" "section 4 of vps-runbooks.md has no such line"
+  fi
+done
+
+# Section 5 is the step behind the Consumer Health Data page's promise to
+# tell each processor of a deletion request (#3515, the owner's ruling of
+# 2026-12-08 on the Fable 5.2 check's finding 1): a notice naming no rider,
+# to each processor the data was shared with, also every month for deletions
+# made in the app, with the fact and the date recorded and the rider kept out
+# of both (the Fable check of the third push, findings 3 and 7). Read as one
+# line of words, like section 4.
+deletion="$(awk '/^## 5\. A deletion request/{on=1} on' "${DOC}" | tr -s ' \n' '  ')"
+# shellcheck disable=SC2016 # the backticks are the page's Markdown, not a command
+for line in 'send each processor we shared the data with a notice that names no rider' \
+  'OVHcloud (the server and its own daily backup), Backblaze (the encrypted backup copy) and the AI model service' \
+  'Never put a name, an email address, an account id or a recovery code in it.' \
+  "A rider's own deletion in the app tells you neither who nor, reliably, whether" \
+  'record it only as `POST /v1/sealed`, the same as every other sealed request.' \
+  'A `/v1/account` line or count is an unsealed attempt that was refused, not a deletion.' \
+  'every month, whether or not you know of a deletion, send a notice on the first day of the month' \
+  '**Record the fact and the date** of each notice' 'Nothing that names the rider.' \
+  'Resend, the mail provider, gets no notice'; do
+  if grep -qF -- "${line}" <<< "${deletion}"; then
+    ok "deletion request: ${line}"
+  else
+    bad "deletion request: ${line}" "section 5 of vps-runbooks.md has no such line"
+  fi
+done
+
+# Step 2 once said the request counter could show whether and when a rider
+# deleted an account. On an instance that holds keys the erase arrives inside
+# POST /v1/sealed, which the handler logs and counts by the outer route only
+# (handler.ts dispatchInner), so neither the log nor the metric can (the Fable
+# 5.2 check of b9f29fd51, findings 2 and 3). Refuse the claim's return.
+for line in 'can show you whether' 'counts erase requests' 'tells you who' 'with the rider'; do
+  if grep -qF -- "${line}" <<< "${deletion}"; then
+    bad "deletion request refuses: ${line}" "section 5 of vps-runbooks.md says it"
+  else
+    ok "deletion request refuses: ${line}"
+  fi
+done
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

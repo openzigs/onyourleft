@@ -579,6 +579,11 @@ export interface Registration {
   /** The rider gave the explicit consent to health data as they registered (#3509, ADR 0105 D-4.5): when. */
   readonly healthDataConsentedAt?: number;
   /**
+   * Which wording of that consent (#3515): a version the identity has
+   * already checked against `auth/health-data-consent.ts`.
+   */
+  readonly healthDataConsentVersion?: string;
+  /**
    * Only from the operator's `load-accounts add` (#1383): when it made this
    * throwaway account, so `load-accounts erase` can find it and nothing else.
    * Registration over HTTP never sets it.
@@ -604,6 +609,8 @@ export interface AccountDetails {
   readonly username: string | null;
   /** When the rider consented to health data at sign-up, or `null`. */
   readonly healthDataConsentedAt: number | null;
+  /** Which wording of that consent they agreed to, or `null` (#3515). */
+  readonly healthDataConsentVersion: string | null;
 }
 
 /** A mailed billing token, as its SHA-256 (#3509, ADR 0106 D-5.1). */
@@ -4719,6 +4726,7 @@ function storeOver(
               activated_at: athlete.registrationState === 'active' ? athlete.createdAt : null,
               load_run_at: registration.loadRunAt ?? null,
               health_data_consented_at: registration.healthDataConsentedAt ?? null,
+              health_data_consent_version: registration.healthDataConsentVersion ?? null,
             })
             .execute();
           if (registration.username !== undefined) {
@@ -4785,12 +4793,13 @@ function storeOver(
         .executeTakeFirst();
       const athlete = await db
         .selectFrom('athlete')
-        .select('health_data_consented_at')
+        .select(['health_data_consented_at', 'health_data_consent_version'])
         .where('id', '=', athleteId)
         .executeTakeFirst();
       return {
         username: username?.username ?? null,
         healthDataConsentedAt: athlete?.health_data_consented_at ?? null,
+        healthDataConsentVersion: athlete?.health_data_consent_version ?? null,
       };
     },
 

@@ -735,16 +735,27 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
     (ADR 0106 D-4) does not exist while checkout is closed, so D-6.3's *"a rider whose account
     carries the paid entitlement"* names nobody until then.
   - **Still open**: Q1's model provider, Q3, Q4(b), the rest of Q5, Q8 and Q9.
+- **2026-12-08** — **Points 8 and 9 of the 2026-12-04 amendment are narrowed, for the beta, to
+  write-ups only on the project's key.** The owner ruled on 2026-12-08, on the security review of
+  [#3977](https://github.com/openzigs/onyourleft/pull/3977) (which resolves #3515), that the hosted
+  pages list only what #3976 and #3979 build. Recorded here in the author's words. During the beta
+  the project's key pays for **a new account's free write-ups, given once**, and nothing else: no
+  allowance of AI-pacer or AI-bot minutes (point 8) and no fit checks (point 9) run on it. A picture
+  of the rider is looked at only by a hosted service the rider holds their own key for, under the
+  rider's standing switch on the Camera page; the project's key is never used for a picture, and
+  the hosted instance runs no picture model of its own. Point 9's *"explicit consent each time …
+  never a standing setting"* therefore describes no path the beta has. The privacy policy, the
+  Consumer Health Data page and the hosted terms say this. Putting minutes or fit checks on the
+  project's key later is a new owner ruling, with the pages and the consent changed first.
 - **2026-12-08** — **The owner decided Q1's model host on 2026-12-08: OpenRouter**, in a comment on
   the epic [#3504](https://github.com/openzigs/onyourleft/issues/3504), as the research on that
   epic recommended and as [#3039](https://github.com/openzigs/onyourleft/issues/3039) used it.
   Recorded here in the author's words. This answers Q1's *model provider* half for the hosted
   instance; it changes no earlier decision of this ADR, and no earlier entry is edited.
   1. **Conditions the host is accepted on.** **Zero data retention and `data_collection: "deny"`
-     are enforced for the whole account**, not per request, so that no job can reach a route that
-     keeps or trains on what it is sent. The route is **a US one**. **Prepaid credit of $5 to $10
-     is the hard cap**, under the beta's $20 a month ceiling (entry of 2026-12-04, point 1), as
-     that entry's *"prepaid provider credit is the hard cap"* says.
+     are enforced for the whole account**, not per request. The route is **a US one**.
+     **Prepaid credit of $5 to $10 is the hard cap**, under the beta's $20 a month ceiling (entry
+     of 2026-12-04, point 1), as that entry's *"prepaid provider credit is the hard cap"* says.
   2. **The model is not decided.** Which open-weight model the hosted instance runs stays open
      until [#3516](https://github.com/openzigs/onyourleft/issues/3516) measures two or three on
      the box, and is then a separate answer.
@@ -752,10 +763,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      question of an EU route comes back with the EU, as that entry says.
   4. **No vendor is named in source**, by the owner's ruling, which keeps ADR 0031 D-4's rule
      that the client names no vendor. The privacy pages and the consent name the service
-     ([#3515](https://github.com/openzigs/onyourleft/issues/3515)); this entry does not edit them.
-     The name is entered there when those pages go live, and a line that still reads *"the
-     provider is not chosen yet (ADR 0105 Q1)"* is out of date from today and is corrected by that
-     work.
+     ([#3515](https://github.com/openzigs/onyourleft/issues/3515)); this entry does not edit them,
+     and the name is entered there when those pages go live. The model-service row of
+     [`docs/hosted/processing-agreements.md`](../hosted/processing-agreements.md), which read
+     *"the provider is not chosen yet (ADR 0105 Q1)"*, is changed with this entry to say the
+     service is the hosted instance's operator setting, chosen under this entry, and named on the
+     privacy pages at go-live; it names no vendor.
   - **Still open**: Q1's open-weight model (to be picked after #3516) and its EU routing, Q4(b),
     and the rest of Q5. Q3, Q8 and Q9 were answered earlier the same day, in the owner's comment
     on #3504, and are recorded with #3510's work.

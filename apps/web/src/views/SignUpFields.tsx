@@ -3,6 +3,8 @@
 import { useId, type JSX } from 'react';
 
 import type { SignUpAsks, SignUpDetails } from '../instance/instance-port';
+import { HEALTH_DATA_CONSENT } from '../privacy/health-data-consent';
+import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
 
 /**
  * **What a new rider gives an instance that takes usernames** — #3509, ADR
@@ -14,14 +16,17 @@ import type { SignUpAsks, SignUpDetails } from '../instance/instance-port';
  *   declaration and the explicit consent to health data, each its own field
  *   and its own sentence. The consent is a separate, unticked box, never
  *   folded into the terms (the Washington My Health My Data Act opt-in the
- *   owner ruled to comply with, #3515).
+ *   owner ruled to comply with, #3515), in the words of
+ *   `privacy/health-data-consent.ts`, with a link to the Consumer Health
+ *   Data page.
  * - `on` — a username alone, which may be left blank.
  *
  * The sentence beside the address is ADR 0105 D-2.6: whoever reads that
  * mailbox can sign in to the account.
  *
- * ⚠️ **Every sentence here is DRAFT wording for the owner to approve**, and
- * #3515 holds the final consent wording and the Consumer Health Data page.
+ * ⚠️ **Every sentence here is DRAFT wording for the owner to approve**. The
+ * consent's own words live in `privacy/health-data-consent.ts`, because the
+ * instance stores which version of them the rider agreed to (#3515).
  */
 export const SIGN_UP_TEXT = {
   heading: 'New to this server',
@@ -41,9 +46,9 @@ export const SIGN_UP_TEXT = {
     'Whoever can read the mail at this address can sign in to your account, so use an address only you read.',
   adultLabel: 'I am 18 or over',
   adultHint: 'This server is for riders aged 18 or over. It keeps only that you said so, and when.',
-  consentLabel: 'I consent to this server keeping my health data',
-  consentHint:
-    'Your rides — heart rate, power, cadence, where and when you rode — are health data. This server keeps what you sync to it, and its operator can read it. You can take it out or delete your account at any time.',
+  consentLabel: HEALTH_DATA_CONSENT.label,
+  consentHint: HEALTH_DATA_CONSENT.hint,
+  consentPageLink: HEALTH_DATA_CONSENT.pageLink,
 } as const;
 
 /** The fields as the screen holds them while the rider types. */
@@ -150,6 +155,16 @@ export function SignUpFields({
             <span className="oyl-muted" id={consentHintId}>
               {SIGN_UP_TEXT.consentHint}
             </span>
+          </p>
+          <p className="oyl-connect__field">
+            <a
+              className="oyl-button oyl-button--secondary"
+              href={CONSUMER_HEALTH_DATA_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {SIGN_UP_TEXT.consentPageLink}
+            </a>
           </p>
         </>
       ) : null}

@@ -75,6 +75,7 @@ const accountSchema = object({
   }),
   username: { type: ['string', 'null'] },
   healthDataConsentedAt: nullableInteger,
+  healthDataConsentVersion: { type: ['string', 'null'] },
 });
 
 const nullableString: Schema = { type: ['string', 'null'] };
@@ -158,6 +159,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         confirmsAdult: { type: 'boolean' },
         username: string,
         consentsToHealthData: { type: 'boolean' },
+        healthDataConsentVersion: string,
       },
       Object.keys(STATEMENT_PROPERTIES),
     ),
@@ -206,6 +208,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
             confirmsAdult: context.json.confirmsAdult,
             username: context.json.username,
             consentsToHealthData: context.json.consentsToHealthData,
+            healthDataConsentVersion: context.json.healthDataConsentVersion,
           },
           context.client.address,
         ),

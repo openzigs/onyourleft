@@ -220,6 +220,8 @@ export interface AccountExport {
     readonly username: string | null;
     /** When the rider consented to health data at sign-up, or `null` (#3509, ADR 0105 D-4.5). */
     readonly healthDataConsentedAt: number | null;
+    /** Which wording of that consent the rider agreed to, or `null` (#3515). */
+    readonly healthDataConsentVersion: string | null;
   };
   readonly displayNameChanges: readonly {
     readonly previousName: string;

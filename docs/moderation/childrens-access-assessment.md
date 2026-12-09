@@ -278,3 +278,31 @@ owner concludes here.
 
 **The open points above, after this reading.** Open point 2 is done. Open point 3 (what ss.11–12
 require under option A) now has a reading list: the two Ofcom documents named under option A.
+
+### 2026-12-08: the project's hosted instance, in its beta ([#3515](https://github.com/openzigs/onyourleft/issues/3515))
+
+The owner's rulings of 2026-12-04 on the hosted-service epic
+([#3504](https://github.com/openzigs/onyourleft/issues/3504); ADR 0105 and ADR 0106, amendments of
+2026-12-04) bring in a second instance: the project's **hosted instance**, on a rented server in the
+United States. This assessment was written for the project's own instance with public rooms enabled, and **is not extended
+to the hosted instance**. Instead:
+
+- The hosted beta is **by invitation only**, for **adults (18+)**, **in the United States only**,
+  **not offered in the European Union or the United Kingdom**, and with **no public user content**:
+  no public rooms, only private rooms joined by a code. Its
+  [terms of service](../hosted/terms-of-service.md) say so, and invitations go only to riders in the
+  United States.
+- There is no counsel (#1750 is closed). The Act's duties are kept out of scope by design rather than met: on
+  the reading in [spike 0019](../spikes/0019-online-safety-act-and-dsa-read-for-the-projects-instance.md),
+  a service has "links with the United Kingdom" (s.4(5)) if it has a significant number of UK users
+  or UK users are one of its target markets, and the beta has neither; s.4(6)'s route (capable of
+  use in the UK, and a material risk of significant harm there from user-generated content) is the
+  one the absence of public content answers. That reading is the author's, not a lawyer's.
+- **This assessment stays a draft for the hosted instance, and is required again — updated for it, and
+  adopted by the owner — before** the hosted instance's registration moves to `open` (ADR 0105
+  D-4.2) **or before any rider outside the United States is invited** (ADR 0105 D-8.2, as amended on
+  2026-12-04).
+- **The hosted sign-up's 18+ declaration is still not age assurance** (spike 0019; s.35(2),
+  s.230(4)). It is what the beta has; the beta's answer to Stage 1 is that it is invitation-only and
+  US-only, not that the declaration keeps children out. When this assessment comes back for the
+  hosted instance, option C (highly effective age assurance) is weighed again for it.
