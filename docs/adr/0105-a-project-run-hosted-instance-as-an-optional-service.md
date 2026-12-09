@@ -747,3 +747,28 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   never a standing setting"* therefore describes no path the beta has. The privacy policy, the
   Consumer Health Data page and the hosted terms say this. Putting minutes or fit checks on the
   project's key later is a new owner ruling, with the pages and the consent changed first.
+- **2026-12-08** — **The owner decided Q1's model host on 2026-12-08: OpenRouter**, in a comment on
+  the epic [#3504](https://github.com/openzigs/onyourleft/issues/3504), as the research on that
+  epic recommended and as [#3039](https://github.com/openzigs/onyourleft/issues/3039) used it.
+  Recorded here in the author's words. This answers Q1's *model provider* half for the hosted
+  instance; it changes no earlier decision of this ADR, and no earlier entry is edited.
+  1. **Conditions the host is accepted on.** **Zero data retention and `data_collection: "deny"`
+     are enforced for the whole account**, not per request. The route is **a US one**.
+     **Prepaid credit of $5 to $10 is the hard cap**, under the beta's $20 a month ceiling (entry
+     of 2026-12-04, point 1), as that entry's *"prepaid provider credit is the hard cap"* says.
+  2. **The model is not decided.** Which open-weight model the hosted instance runs stays open
+     until [#3516](https://github.com/openzigs/onyourleft/issues/3516) measures two or three on
+     the box, and is then a separate answer.
+  3. **EU routing stays moot** while the beta is US-only (entry of 2026-12-04, point 2). Q1's
+     question of an EU route comes back with the EU, as that entry says.
+  4. **No vendor is named in source**, by the owner's ruling, which keeps ADR 0031 D-4's rule
+     that the client names no vendor. The privacy pages and the consent name the service
+     ([#3515](https://github.com/openzigs/onyourleft/issues/3515)); this entry does not edit them,
+     and the name is entered there when those pages go live. The model-service row of
+     [`docs/hosted/processing-agreements.md`](../hosted/processing-agreements.md), which read
+     *"the provider is not chosen yet (ADR 0105 Q1)"*, is changed with this entry to say the
+     service is the hosted instance's operator setting, chosen under this entry, and named on the
+     privacy pages at go-live; it names no vendor.
+  - **Still open**: Q1's open-weight model (to be picked after #3516) and its EU routing, Q4(b),
+    and the rest of Q5. Q3, Q8 and Q9 were answered earlier the same day, in the owner's comment
+    on #3504, and are recorded with #3510's work.
