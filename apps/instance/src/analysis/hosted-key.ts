@@ -331,7 +331,10 @@ export interface JobReservations {
   release(athleteId: string, jobId: string): Promise<void>;
 }
 
-/** A job that would run on the project's key, and was not admitted on it: no reservation (#3513). */
+/**
+ * A job that would run on the project's key, and was not admitted on it: no
+ * reservation (#3513), or, on the shared key, no consent given to it (#3991).
+ */
 export interface UnadmittedKey {
   readonly kind: 'unadmitted';
 }
@@ -355,7 +358,7 @@ export interface UnadmittedKey {
  * and Share mode does not change that.
  */
 export async function jobHostedKeyState(
-  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey'>,
+  store: Pick<SqlStore, 'getAthleteHostedKey' | 'getHostedModelKey' | 'getHostedConsent'>,
   secret: SecretKey | undefined,
   athleteId: string,
   jobId: string | undefined,
@@ -381,6 +384,20 @@ export async function jobHostedKeyState(
       !(await reservations.hasHostedAiReservation(athleteId, jobId)))
   ) {
     return { kind: 'unadmitted' };
+  }
+  // #3991 (the Fable review of #3999): checked at use, not only swept. The
+  // shared key opens for another rider only on a consent they gave TO it, at
+  // its origin. A consent recorded under the own-key words (Share mode off,
+  // or a key of their own then) is refused here whatever the start's sweep
+  // did, and so is one written after a withdrawal it raced.
+  if (holder.on === 'project' && holder.row.athleteId !== athleteId) {
+    const consent = await store.getHostedConsent(athleteId);
+    if (
+      consent?.shared !== true ||
+      hostedOriginOf(consent.origin) !== hostedOriginOf(holder.row.url)
+    ) {
+      return { kind: 'unadmitted' };
+    }
   }
   return opened(holder.row, secret);
 }

@@ -318,8 +318,12 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
 });
 
 describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
-  /** The operator's one key, held for `op`; no rider has a key of their own. With no secret, a key that WOULD be opened reads `no-secret`. */
-  const store = {
+  /**
+   * The operator's one key, held for `op`; no rider has a key of their own,
+   * and `b` agreed to the shared key at its origin (#3991), unless `consent`
+   * says otherwise. With no secret, a key that WOULD be opened reads `no-secret`.
+   */
+  const storeWith = (consent?: { readonly origin: string; readonly shared?: boolean }) => ({
     getAthleteHostedKey: () => Promise.resolve(undefined),
     getHostedModelKey: () =>
       Promise.resolve({
@@ -330,7 +334,10 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
         ciphertext: new Uint8Array([1]),
         setAt: 1,
       }),
-  };
+    getHostedConsent: (athleteId: string) =>
+      Promise.resolve(consent === undefined ? undefined : { athleteId, recordedAt: 1, ...consent }),
+  });
+  const store = storeWith({ origin: 'https://models.example', shared: true });
 
   const reservations = {
     hasHostedAiReservation: (athleteId: string, jobId: string) =>
@@ -361,6 +368,28 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
       kind: 'unadmitted',
     });
   });
+
+  it('opens it for another rider only on a consent they gave to the shared key, at its origin, whatever the start’s sweep did (#3991, the Fable review of #3999)', async () => {
+    for (const consent of [
+      // Recorded under a key of their own's words, or while Share mode was off:
+      // left behind by a start whose sweep failed, or written after a
+      // withdrawal it raced.
+      { origin: 'https://models.example' },
+      { origin: 'https://models.example', shared: false },
+      // Given to the shared key, at another origin.
+      { origin: 'https://other-models.example', shared: true },
+      undefined,
+    ]) {
+      expect(
+        await jobHostedKeyState(storeWith(consent), undefined, 'b', 'job-1', reservations, true),
+      ).toEqual({ kind: 'unadmitted' });
+    }
+    // The key's holder needs no consent to the shared key: it is their own.
+    expect(
+      (await jobHostedKeyState(storeWith(undefined), undefined, 'op', 'job-1', undefined, true))
+        .kind,
+    ).toBe('no-secret');
+  });
 });
 
 describe('the key a job runs on, where the project’s key is metered (#3513)', () => {
@@ -376,6 +405,7 @@ describe('the key a job runs on, where the project’s key is metered (#3513)', 
   const store = (own: boolean) => ({
     getAthleteHostedKey: () => Promise.resolve(own ? row('op') : undefined),
     getHostedModelKey: () => Promise.resolve(row('op')),
+    getHostedConsent: () => Promise.resolve(undefined),
   });
   const reserved = (jobIds: readonly string[]) => ({
     hasHostedAiReservation: vi.fn((athleteId: string, jobId: string) =>
@@ -417,6 +447,7 @@ describe('the key a job runs on, where the project’s key is metered (#3513)', 
     const held = {
       getAthleteHostedKey: () => Promise.resolve(undefined),
       getHostedModelKey: () => Promise.resolve(sealed),
+      getHostedConsent: () => Promise.resolve(undefined),
     };
     const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
     try {
@@ -579,5 +610,68 @@ describe('a job admitted on the project’s key that runs on the rider’s own (
     });
     expect(JSON.stringify(state)).not.toContain(PROJECT_KEY);
     expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'job-1'))).toBe(false);
+  });
+
+  it('never opens the shared key on a consent written after the key was set under the own-key words, as a consent racing `operator model-key set` is (#3991, the Fable review of #3999)', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    const opener = await secret(7);
+    const PROJECT_URL = 'https://project-models.example/v1';
+    await h.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_A));
+      await store.registerAthlete(registrationFixture(ATHLETE_B));
+      await store.putHostedModelKey(ATHLETE_B, {
+        url: PROJECT_URL,
+        model: 'project-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_B,
+          url: PROJECT_URL,
+          model: 'project-model',
+          key: KEY,
+        })),
+        setAt: 1,
+      });
+      await store.reserveHostedAi({
+        jobId: 'job-1',
+        athleteId: ATHLETE_A,
+        month: MONTH,
+        counter: 'free-write-ups',
+        limit: 3,
+        amount: 160_000,
+        budget: 14_650_000,
+        at: Date.UTC(2026, 11, 8),
+      });
+      // Read as not the shared key's, and written after the key's own withdrawal ran.
+      await store.putHostedConsent({
+        athleteId: ATHLETE_A,
+        origin: 'https://project-models.example',
+        recordedAt: 2,
+      });
+    });
+    const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+    try {
+      expect(
+        await h.write((store) =>
+          jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store), true),
+        ),
+      ).toEqual({ kind: 'unadmitted' });
+      expect(decrypt).not.toHaveBeenCalled();
+      // Agreed again under the shared key's words: it opens.
+      await h.write((store) =>
+        store.putHostedConsent({
+          athleteId: ATHLETE_A,
+          origin: 'https://project-models.example',
+          recordedAt: 3,
+          shared: true,
+        }),
+      );
+      expect(
+        await h.write((store) =>
+          jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store), true),
+        ),
+      ).toMatchObject({ kind: 'held', athleteId: ATHLETE_B, key: KEY });
+    } finally {
+      decrypt.mockRestore();
+    }
   });
 });

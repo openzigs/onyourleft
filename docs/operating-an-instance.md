@@ -690,9 +690,12 @@ was given while your key was on offer there. Setting it again at the same origin
 athlete** (the owner key changed) withdraws the former holder's consent, unless they hold a key of
 their own (#3991). Each start with Share mode on withdraws every consent to your key's origin of a
 rider with no key of their own, but yours, that was not given to the shared key, with their masking
-list, so turning Share mode on over a key already set carries none of them over (#3991). A
+list, so turning Share mode on over a key already set carries none of them over (#3991). That
+withdrawal is tidying: a job runs on your key for anybody but you only on a consent given to the
+shared key at its origin, so a start whose withdrawal fails lets no other consent through. A
 rider who removes a key of their own and falls back to the shared key loses the consent they gave to
-their own key's service, and is asked for the shared consent. Riders read only the shared key's
+their own key's service, and is asked for the shared consent; one who stores a key of their own
+at the shared key's origin is asked for it again if they later fall back to it. Riders read only the shared key's
 origin and model, never its full URL. The test question never runs on the shared key, and a
 side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 

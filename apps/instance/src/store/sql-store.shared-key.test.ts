@@ -200,6 +200,17 @@ describe('the operator’s key and riders’ consents (#3512)', () => {
     expect(await listHeld(h, ATHLETE_C)).toBe(true);
   });
 
+  it('withdraws the former holder’s consent though it was given to the shared key (#3991, the Fable review of #3999)', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_A, origin: OLD, recordedAt: 9, shared: true }),
+    );
+    await h.write((store) => store.putHostedModelKey(ATHLETE_B, sealed(`${OLD}/v1`, 4)));
+    expect(await consentOf(h, ATHLETE_A)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_A)).toBe(false);
+  });
+
   it('keeps the former holder’s consent when they hold a key of their own', async () => {
     harness = await world();
     const h = harness;
@@ -256,6 +267,27 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     );
     expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+  });
+
+  it('a key of the rider’s own stored at the same origin makes the consent theirs: removed later, the rider agrees to the shared key anew (#3991, the Fable review of #3999)', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+    );
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v2`, 8)));
+    expect(await h.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
+      athleteId: ATHLETE_B,
+      origin: OLD,
+      recordedAt: 9,
+    });
+    // Removed while Share mode is off: nothing withdrawn then, by design.
+    expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B))).toBe(true);
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    // The next start in Share mode withdraws it.
+    expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
   });
 
   it('keeps a consent to another origin, and withdraws nothing while no key is held', async () => {

@@ -1233,6 +1233,9 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         // operator's key's origin of a keyless rider, but its holder's, that
         // was not given to the shared key is withdrawn, list and all. Share
         // mode switched on over a key already set then carries none over.
+        // Tidying only (the Fable review of #3999): the shared key opens for
+        // another rider on a consent given to it alone (`jobHostedKeyState`),
+        // so a sweep that fails lets no stale consent through.
         allowance: shared
           ? {
               ...allowance,

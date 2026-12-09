@@ -2193,7 +2193,8 @@ export interface SqlStore {
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
    * consent names withdraws that consent**, in the same transaction (Q10: a
    * changed endpoint is not consented to); a key rotated at the same origin
-   * keeps it.
+   * keeps it, as a consent to the rider's own key: no longer the shared
+   * key's (#3991).
    */
   putAthleteHostedKey(athleteId: string, key: SealedHostedModelKey): Promise<HostedKeyPut>;
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
@@ -9665,6 +9666,14 @@ function storeOver(
               .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
+              .execute();
+            // #3991 (the Fable review of #3999): the consent kept now stands
+            // for the rider's own key, and is never again the shared key's:
+            // a rider who later removes this key agrees to the shared key anew.
+            await trx
+              .updateTable('athlete_hosted_consent')
+              .set({ shared: 0 })
+              .where('athlete_id', '=', athleteId)
               .execute();
             return { outcome: 'stored' } as const;
           }),
