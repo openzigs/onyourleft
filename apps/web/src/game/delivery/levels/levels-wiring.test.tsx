@@ -691,7 +691,13 @@ describe('a level’s houses agree from the picker to the HUD, and its round is 
     expect(text()).toContain(levelHousesText({ houses, noDelivery: skip }));
     expect(text()).toContain(`${String(houses - skip)} to deliver to, ${String(skip)} to skip`);
     expect(text()).not.toMatch(/Day \d of 7/u);
-    // The card's own course line is the level's own counts, agreeing with the setup's (#2970).
+    // #2579: Delivery's own setup says the level's own counts too, never "up to".
+    const own = document.querySelector('[data-setup="delivery"]')?.textContent ?? '';
+    expect(own).toContain(`Delivery: ${levelHousesText({ houses, noDelivery: skip })}`);
+    expect(own).not.toContain('up to');
+    // The card's own course line, on the whole setup, is the level's own counts,
+    // agreeing with the setup's (#2970).
+    await click(allRideOptions());
     const card = document.querySelector('.oyl-chooser__card')?.textContent ?? '';
     expect(card).toContain(`Delivery: ${levelHousesText({ houses, noDelivery: skip })}`);
     expect(card).not.toContain('up to');
@@ -839,9 +845,10 @@ describe('a level rides in the realistic world whatever Settings chose — the o
       );
       await until(() => !text().includes('Loading your routes'));
       const houses = fixtureAs(FIRST.id).round.houses;
-      // #2579: Delivery's own setup says it first, then the level's card on the whole setup.
+      // #2579: Delivery's own setup says it first, then the level's card on the
+      // whole setup, both in the level's own count (#2970: never "up to").
       expect(document.querySelector('[data-setup="delivery"]')?.textContent).toContain(
-        `Delivery: up to ${String(houses)} houses on the round`,
+        `Delivery: ${String(houses)} houses on the round`,
       );
       await click(allRideOptions());
       const card = (id: string): Element | undefined =>

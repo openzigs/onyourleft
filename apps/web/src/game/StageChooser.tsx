@@ -1162,6 +1162,8 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         onLevel={onLevel}
         // ADR 0065 D-6.5: a level's credit beside it, here as on its card.
         levelCredit={onLevel ? props.level?.credit : undefined}
+        // #2578: a level's weather is chosen here too, not only on the whole setup.
+        levelWeather={onLevel ? props.level?.weather : undefined}
         asking={props.asking}
         recording={props.recording}
         onRide={() => {
@@ -1486,6 +1488,8 @@ function DeliverySetup(props: {
   readonly onLevel: boolean;
   /** A built-in level's OpenStreetMap credit (ADR 0065 D-6.5); absent on a saved route. */
   readonly levelCredit: string | undefined;
+  /** #2578: a built-in level's weather and light to choose; absent on a saved route. */
+  readonly levelWeather: LevelWeatherOffer | undefined;
   readonly asking: boolean;
   readonly recording: RecordingOffer | undefined;
   readonly onRide: () => void;
@@ -1530,6 +1534,9 @@ function DeliverySetup(props: {
         )}
         {/* A level's round is its own, never the week's (ADR 0065 D-9.3): its line above says it. */}
         {props.onLevel ? null : <p className="tw:m-0">{deliveryWeekText(props.week)}</p>}
+        {props.levelWeather === undefined ? null : (
+          <LevelWeatherControl offer={props.levelWeather} />
+        )}
         <p>{props.onLevel ? DELIVERY_CHOICE_TEXT.levelHint : DELIVERY_CHOICE_TEXT.hint}</p>
         <p className="tw:flex tw:flex-wrap tw:gap-sm tw:mb-0">
           <ButtonLink variant="secondary" href={hrefFor(coursesRouteFor('delivery'))}>
