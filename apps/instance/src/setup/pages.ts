@@ -172,8 +172,8 @@ import {
   type SetupSummary,
 } from '@onyourleft/operate-text';
 
-import { adminPage, card, cardCodePart, WORDMARK } from '../admin/pages.ts';
-import { escapeHtml } from '../html.ts';
+import { adminPage, card, cardCodePart } from '../admin/pages.ts';
+import { escapeHtml, WORDMARK } from '../html.ts';
 import { SETUP_STEPS, SETUP_STYLESHEET, stepPath, type SetupStep } from './setup-routes.ts';
 import { SETUP_STYLE } from './style.ts';
 

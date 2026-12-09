@@ -493,8 +493,9 @@ describe('the page a link opens (#3509, ADR 0105 D-2.3)', () => {
       expect(policy).toContain(`script-src 'sha256-${PAGE_SCRIPT_SHA256}'`);
       expect(policy).toContain("form-action 'none'");
       const html = await response.text();
-      // No resource of any kind from anywhere: no src, no href, no URL, no form.
-      expect(html).not.toMatch(/\ssrc=|\shref=|https?:|\/\/|<form|<link|<img|<iframe/i);
+      // No resource of any kind from anywhere: no src, no URL, no form, and
+      // no href but the skip link's to this page's own `#main` (#4006).
+      expect(html).not.toMatch(/\ssrc=|\shref="(?!#main")|https?:|\/\/|<form|<link|<img|<iframe/i);
       expect(html).toContain(`<script>${PAGE_SCRIPT}</script>`);
     }
   });

@@ -12,6 +12,7 @@
     "test:workerd": "vitest run --config vitest.workerd.config.ts",
     "start": "node src/main.ts",
     "openapi:generate": "node tools/write-openapi.ts",
+    "documents:generate": "node tools/write-documents.ts",
     "migrate": "node tools/migrate.ts",
     "operator": "node src/operator/cli.ts",
     "tunnel-soak": "node tools/tunnel-soak.ts",

@@ -360,6 +360,12 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_REFUSE_HOSTED_REPLANS')).toBe('on');
     // And `serve.ts` reads it into the setting `readServerConfig` parses.
     expect(SERVE).toContain('refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,');
+    // #4006: the project's instance serves the project's documents, which the
+    // app links to, and the hosted terms from the date the owner gives.
+    expect(instance.get('OYL_INSTANCE_PROJECT_DOCUMENTS')).toBe('on');
+    expect(SERVE).toContain('projectDocuments: process.env.OYL_INSTANCE_PROJECT_DOCUMENTS,');
+    expect(instance.get('OYL_INSTANCE_TERMS_VERSION')).toBe('${OYL_INSTANCE_TERMS_VERSION:-}');
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_TERMS_VERSION=$/m);
     expect(instance.get('OYL_INSTANCE_ORIGIN')).toMatch(
       /^https:\/\/\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,
     );

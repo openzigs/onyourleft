@@ -1115,6 +1115,8 @@ describe('every route answers with the shape its entry declares', () => {
       // #3733: a security.txt set, so it answers its success. #3882: the
       // route compares Expires with the clock, so a date no run reaches.
       config: {
+        // #4006: the project's documents are served, so each answers its page.
+        projectDocuments: true,
         securityTxt: {
           contact: 'https://code.example.org/security/advisories/new',
           expires: '9999-12-31T00:00:00.000Z',

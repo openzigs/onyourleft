@@ -1,0 +1,300 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The project's documents on its hosted instance (#4006): what `built.json`
+ * holds is what `docs/` says today, the renderer escapes and links as
+ * `markdown.ts` says, and the pages are served — read back through the real
+ * listener — only where the operator turned them on.
+ */
+
+import { readFileSync } from 'node:fs';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { readConfig } from '../config.ts';
+import { PAGE_HEADERS } from '../html.ts';
+import { startTestInstance, TEST_COMMIT, type TestInstance } from '../instance-testing.ts';
+import { BUILT_DOCUMENTS } from './built.ts';
+import {
+  buildDocuments,
+  builtDocumentsText,
+  documentLink,
+  HOSTED_TERMS_SOURCE,
+  PROJECT_DOCUMENTS,
+  REPOSITORY_URL,
+} from './documents.ts';
+import { renderMarkdown, slugOf } from './markdown.ts';
+
+const ROOT = new URL('../../../../', import.meta.url);
+const read = (source: string): string => readFileSync(new URL(source, ROOT), 'utf8');
+const render = (markdown: string): string =>
+  renderMarkdown(markdown, (target) => documentLink('docs/privacy-policy.md', target)).html;
+
+let instance: TestInstance | undefined;
+afterEach(async () => {
+  await instance?.listening.close();
+  instance = undefined;
+});
+
+describe('built.json (#4006)', () => {
+  it('is exactly what the tool writes from docs/ today: run documents:generate after changing a document', () => {
+    expect(readFileSync(new URL('./built.json', import.meta.url), 'utf8')).toBe(
+      builtDocumentsText(buildDocuments(read)),
+    );
+  });
+
+  it('holds every document the table names, titled by its own first heading, and the hosted terms', () => {
+    for (const { path, source } of PROJECT_DOCUMENTS) {
+      const built = BUILT_DOCUMENTS.documents[path];
+      expect(built?.source).toBe(source);
+      expect(built?.body.startsWith(`<h1 id="${slugOf(built.title)}">`)).toBe(true);
+    }
+    expect(Object.keys(BUILT_DOCUMENTS.documents)).toHaveLength(PROJECT_DOCUMENTS.length);
+    expect(BUILT_DOCUMENTS.hostedTerms).toBe(read(HOSTED_TERMS_SOURCE));
+  });
+
+  it('leaves no Markdown unread in any document: no **, no ](, no <https:, no table row, no quotation mark', () => {
+    for (const { body, source } of Object.values(BUILT_DOCUMENTS.documents)) {
+      const text = body.replace(/<[^>]*>/g, '');
+      expect(text, source).not.toMatch(/\*|\]\(|&lt;https?:|^\||^&gt;/m);
+    }
+  });
+
+  it('lands every link between the documents on an anchor the target page has', () => {
+    const ids = (path: string): Set<string> =>
+      new Set(
+        [...(BUILT_DOCUMENTS.documents[path]?.body ?? '').matchAll(/ id="([^"]+)"/g)].map(
+          (match) => match[1] ?? '',
+        ),
+      );
+    let checked = 0;
+    for (const [path, { body }] of Object.entries(BUILT_DOCUMENTS.documents)) {
+      for (const [, target = '', anchor] of body.matchAll(/href="(\/[a-z-]*)?#([^"]+)"/g)) {
+        expect(
+          ids(target === '' ? path : target).has(anchor ?? ''),
+          `${path} → ${target}#${anchor ?? ''}`,
+        ).toBe(true);
+        checked += 1;
+      }
+    }
+    // The deletion page's link to the policy's section on deleting, at least.
+    expect(checked).toBeGreaterThan(0);
+  });
+});
+
+describe('the renderer (#4006)', () => {
+  it('escapes every character of the source: markup in a document is text on the page', () => {
+    const html = render('A <script>alert("x")</script> & <b>bold</b>\n\n# Title <img src=x>');
+    expect(html).not.toContain('<script>');
+    expect(html).not.toContain('<b>');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt; &amp;');
+  });
+
+  it('links https:, mailto: and anchors, and leaves only the words for any other scheme', () => {
+    const html = render(
+      '[a](https://example.org/x?y=1&z=2) [b](mailto:a@example.org) [c](#here) [d](javascript:alert%281%29) [e](data:text/html,x) <https://example.org/auto>',
+    );
+    expect(html).toContain(' d e ');
+    expect(html).toContain('<a href="https://example.org/x?y=1&amp;z=2">a</a>');
+    expect(html).toContain('<a href="mailto:a@example.org">b</a>');
+    expect(html).toContain('<a href="#here">c</a>');
+    expect(html).toContain('<a href="https://example.org/auto">https://example.org/auto</a>');
+    expect(html).not.toMatch(/javascript:|data:/);
+  });
+
+  it('shows an address written out as the page here it now goes to', () => {
+    expect(
+      render(`The page at <${REPOSITORY_URL}/blob/main/docs/delete-your-account.md> says.`),
+    ).toBe('<p>The page at <a href="/delete-account">/delete-account</a> says.</p>');
+  });
+
+  it('gives each heading GitHub’s anchor, unique on the page', () => {
+    const html = render(
+      '# On Your Left — privacy policy\n\n## The project’s instance\n\n## The project’s instance',
+    );
+    expect(html).toContain('<h1 id="on-your-left--privacy-policy">');
+    expect(html).toContain('<h2 id="the-projects-instance">');
+    expect(html).toContain('<h2 id="the-projects-instance-1">');
+  });
+
+  it('reads bold with emphasis and code inside it, and a link inside bold', () => {
+    const html = render(
+      '**only if you switch on *Race a ghost*** before, **`tiles` here** and **see [it](#x)**.',
+    );
+    expect(html).toBe(
+      '<p><strong>only if you switch on <em>Race a ghost</em></strong> before, <strong><code>tiles</code> here</strong> and <strong>see <a href="#x">it</a></strong>.</p>',
+    );
+  });
+
+  it('reads tight and loose lists, a list inside an item, and a numbered list that starts later', () => {
+    expect(render('- one\n  carried on\n- two\n  - inner\n  - more')).toBe(
+      '<ul>\n<li>one carried on</li>\n<li>two\n<ul>\n<li>inner</li>\n<li>more</li>\n</ul></li>\n</ul>',
+    );
+    expect(render('- one\n\n  second paragraph\n- two')).toBe(
+      '<ul>\n<li><p>one</p>\n<p>second paragraph</p></li>\n<li>two</li>\n</ul>',
+    );
+    expect(render('3. three\n4. four')).toBe(
+      '<ol start="3">\n<li>three</li>\n<li>four</li>\n</ol>',
+    );
+  });
+
+  it('draws a table in a named region that scrolls, a quotation, a rule, and drops a comment line', () => {
+    const html = render(
+      '## What it keeps\n\n| What | Where |\n| --- | --- |\n| **Rides** | here |\n\n> Quoted\n>\n> again\n\n---\n\n<!-- terms -->\nAfter',
+    );
+    expect(html).toContain(
+      '<div class="scroll" role="region" aria-labelledby="what-it-keeps" tabindex="0">',
+    );
+    expect(html).toContain('<th scope="col">What</th><th scope="col">Where</th>');
+    expect(html).toContain('<tr><td><strong>Rides</strong></td><td>here</td></tr>');
+    expect(html).toContain('<blockquote>\n<p>Quoted</p>\n<p>again</p>\n</blockquote>');
+    expect(html).toContain('<hr>');
+    expect(html).not.toContain('terms');
+    expect(html.endsWith('<p>After</p>')).toBe(true);
+  });
+});
+
+describe('a link in a document (#4006)', () => {
+  it('goes to a document served here by its path, keeping the anchor', () => {
+    expect(
+      documentLink('docs/delete-your-account.md', 'privacy-policy.md#deleting-your-data'),
+    ).toBe('/privacy#deleting-your-data');
+    expect(documentLink('docs/hosted/consumer-health-data.md', '../privacy-policy.md')).toBe(
+      '/privacy',
+    );
+    expect(documentLink('docs/privacy-policy.md', 'hosted/consumer-health-data.md')).toBe(
+      '/consumer-health-data',
+    );
+    // The policy names the deletion page by its GitHub address: here, it is this page.
+    expect(
+      documentLink(
+        'docs/privacy-policy.md',
+        `${REPOSITORY_URL}/blob/main/docs/delete-your-account.md`,
+      ),
+    ).toBe('/delete-account');
+    expect(
+      documentLink(
+        'docs/x.md',
+        `${REPOSITORY_URL}/blob/main/docs/privacy-policy.md#the-short-version`,
+      ),
+    ).toBe('/privacy#the-short-version');
+  });
+
+  it('goes to any other file or folder on GitHub, and nowhere outside the repository', () => {
+    expect(documentLink('docs/privacy-policy.md', 'leaderboard-integrity.md')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/leaderboard-integrity.md`,
+    );
+    expect(documentLink('docs/hosted/terms-of-service.md', '../moderation/')).toBe(
+      `${REPOSITORY_URL}/tree/main/docs/moderation`,
+    );
+    expect(documentLink('docs/privacy-policy.md', '../../../etc/passwd')).toBeNull();
+    expect(documentLink('docs/privacy-policy.md', '/etc/passwd')).toBeNull();
+    expect(documentLink('docs/privacy-policy.md', 'vbscript:x')).toBeNull();
+  });
+});
+
+describe('the pages, through the real listener (#4006)', () => {
+  it('serves each document in the instance’s look, with the page policy, when the operator turned them on', async () => {
+    instance = await startTestInstance({ config: { projectDocuments: true } });
+    for (const { path, source } of PROJECT_DOCUMENTS) {
+      const response = await fetch(`${instance.url}${path}`);
+      expect(response.status, path).toBe(200);
+      for (const [name, value] of Object.entries(PAGE_HEADERS)) {
+        expect(response.headers.get(name)).toBe(value);
+      }
+      const html = await response.text();
+      expect(html).toContain(BUILT_DOCUMENTS.documents[path]?.body);
+      expect(html).toContain('<span class="wordmark">');
+      expect(html).toContain(`<a href="${REPOSITORY_URL}/blob/main/${source}">${source}</a>`);
+      // Nothing fetched: no script, stylesheet, image, frame or font.
+      expect(html).not.toMatch(/<script|<link|<img|<iframe|@import|@font-face|url\(/i);
+    }
+  });
+
+  it('answers not_found for each on an instance whose operator did not', async () => {
+    instance = await startTestInstance();
+    for (const { path } of PROJECT_DOCUMENTS) {
+      const response = await fetch(`${instance.url}${path}`);
+      expect(response.status, path).toBe(404);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe('not_found');
+    }
+  });
+
+  it('lists them on /legal when on, with the operator’s own privacy policy in place of the project’s', async () => {
+    instance = await startTestInstance({ config: { projectDocuments: true } });
+    const listed = await (await fetch(`${instance.url}/legal`)).text();
+    expect(listed).toContain('<li><a href="/privacy">Privacy policy</a></li>');
+    expect(listed).toContain(
+      '<a href="/consumer-health-data">Consumer health data privacy policy</a>',
+    );
+    expect(listed).toContain('<a href="/delete-account">Deleting your account</a>');
+    expect(listed).not.toContain('published no privacy policy');
+    await instance.listening.close();
+
+    const own = readConfig({ commit: TEST_COMMIT, privacyPolicyUrl: 'https://club.example/p' });
+    if (!own.ok) throw new Error(own.problems.join(' '));
+    instance = await startTestInstance({
+      config: { projectDocuments: true, legal: own.config.legal },
+    });
+    const theirs = await (await fetch(`${instance.url}/legal`)).text();
+    expect(theirs).toContain('<a href="https://club.example/p">Privacy policy</a>');
+    expect(theirs).not.toContain('href="/privacy"');
+    expect(theirs).toContain('href="/delete-account"');
+    await instance.listening.close();
+
+    instance = await startTestInstance();
+    const none = await (await fetch(`${instance.url}/legal`)).text();
+    expect(none).not.toMatch(/href="\/(privacy|consumer-health-data|delete-account)"/);
+    expect(none).toContain('published no privacy policy');
+  });
+});
+
+describe('OYL_INSTANCE_PROJECT_DOCUMENTS (#4006)', () => {
+  it('is on or off, off when unset, and anything else is a refusal to start naming it', () => {
+    const on = readConfig({ commit: TEST_COMMIT, projectDocuments: ' On ' });
+    expect(on.ok && on.config.projectDocuments).toBe(true);
+    const unset = readConfig({ commit: TEST_COMMIT });
+    expect(unset.ok && unset.config.projectDocuments).toBe(false);
+    const wrong = readConfig({ commit: TEST_COMMIT, projectDocuments: 'yes' });
+    expect(wrong.ok).toBe(false);
+    expect(wrong.ok ? [] : wrong.problems).toContain(
+      'OYL_INSTANCE_PROJECT_DOCUMENTS must be on or off.',
+    );
+  });
+
+  it('publishes the hosted terms it carries from the date the operator gives, and none with no date', () => {
+    const dated = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      termsVersion: '2026-12-09',
+    });
+    if (!dated.ok) throw new Error(dated.problems.join(' '));
+    expect(dated.config.terms?.version).toBe('2026-12-09');
+    expect(dated.config.terms?.text).toMatch(/^# Terms of service\n/);
+    expect(dated.config.terms?.text).not.toContain('A draft, pending');
+
+    const undated = readConfig({ commit: TEST_COMMIT, projectDocuments: 'on' });
+    expect(undated.ok && undated.config.terms).toBeNull();
+
+    const off = readConfig({ commit: TEST_COMMIT, termsVersion: '2026-12-09' });
+    expect(off.ok).toBe(false);
+  });
+
+  it('leaves a named terms file in charge, and an unreadable one still a refusal', () => {
+    const named = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      termsText: '# Our own terms\n\nBe kind.',
+      termsVersion: '2026-12-09',
+    });
+    expect(named.ok && named.config.terms?.text).toBe('# Our own terms\n\nBe kind.');
+    const unreadable = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      termsFileUnreadable: true,
+      termsVersion: '2026-12-09',
+    });
+    expect(unreadable.ok).toBe(false);
+  });
+});

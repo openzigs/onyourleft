@@ -108,6 +108,72 @@
         }
       }
     },
+    "/consumer-health-data": {
+      "get": {
+        "operationId": "getConsumerHealthDataPage",
+        "summary": "The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/delete-account": {
+      "get": {
+        "operationId": "getDeleteAccountPage",
+        "summary": "How to delete an account (#4006, #906), rendered at build time from `docs/delete-your-account.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -336,6 +402,39 @@
                 "schema": {
                   "type": "object",
                   "description": "An OpenAPI 3.1 document."
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/privacy": {
+      "get": {
+        "operationId": "getPrivacyPolicyPage",
+        "summary": "The project’s privacy policy (#4006), rendered at build time from `docs/privacy-policy.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
