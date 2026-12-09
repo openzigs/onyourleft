@@ -3704,6 +3704,12 @@ a.oyl-button {
 .oyl-chips__options > label:has(> input:focus-visible) {
   outline: 3px solid var(--oyl-color-focus);
   outline-offset: 2px;
+  /*
+   * Every label is `position: relative` and overlaps the next by the border
+   * width, so the next one would paint over the ring's shared edge. Lift the
+   * focused one above its neighbours so the ring is whole.
+   */
+  z-index: 1;
 }
 
 /*

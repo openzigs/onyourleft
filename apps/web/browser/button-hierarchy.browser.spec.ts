@@ -722,6 +722,19 @@ for (const theme of THEMES) {
         expectToken(ring.colour, 'focus', 'the focused segment, its ring');
         expect(declared('focus', 'selected', 3)).toBe(true);
         expect(declared('focus', 'canvas', 3)).toBe(true);
+        // Every segment is positioned and overlaps the next by its border, so
+        // the focused one must stack above its neighbours or the next segment
+        // paints over the shared edge of the ring (a three-sided ring).
+        const stacking = await segment(page, 'Miles').evaluate((element) => {
+          const next = element.nextElementSibling;
+          if (next === null) throw new Error('no segment after Miles');
+          return {
+            focused: getComputedStyle(element).zIndex,
+            next: getComputedStyle(next).zIndex,
+          };
+        });
+        expect(stacking.focused, 'the focused segment is lifted above its neighbour').toBe('1');
+        expect(stacking.next, 'an unfocused neighbour is not lifted').not.toBe('1');
         await page.keyboard.press('ArrowRight');
         expect(await segment(page, 'Nautical miles').locator('input').isChecked()).toBe(true);
         expect(await miles.isChecked()).toBe(false);
