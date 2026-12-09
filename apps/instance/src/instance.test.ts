@@ -3136,7 +3136,15 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     if (options.serviceConsent !== false) {
       const agree = openServingStore(path);
       try {
-        await agree.putHostedConsent({ athleteId: RIDER, origin: HOSTED.origin, recordedAt: 1 });
+        // #3991 (with #3999): in Share mode the rider's consent is given to
+        // the shared key, as the app records it there; a start in Share mode
+        // withdraws any that was not.
+        await agree.putHostedConsent({
+          athleteId: RIDER,
+          origin: HOSTED.origin,
+          recordedAt: 1,
+          ...(options.share ? { shared: true } : {}),
+        });
       } finally {
         await agree.close();
       }
