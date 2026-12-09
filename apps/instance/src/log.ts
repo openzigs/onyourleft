@@ -331,6 +331,8 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  * - a room worker that died, a room's result or flag the instance could not
  *   write, a rooms sweep or a history catch-up that failed, a voice request
  *   that failed;
+ * - a hosted-AI reservation of a job on the rider's own key that could not be
+ *   released (#3991);
  * - an analysis job that failed; the analysis model, the picture model, the
  *   routing engine (#2008) or
  *   the history index off for a reason other than not being set (#2859: each
@@ -354,6 +356,7 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'history-index-failed':
     case 'voice-failed':
     case 'refusing':
+    case 'hosted-ai-release-failed':
       return true;
     case 'analysis-job':
       return state === 'failed';

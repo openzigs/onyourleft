@@ -76,6 +76,7 @@ import * as signInFollowUps from './0057-sign-in-follow-ups.ts';
 import * as tripwireFirstAtIndex from './0058-tripwire-first-at-index.ts';
 import * as healthDataConsentVersion from './0059-health-data-consent-version.ts';
 import * as hostedAiAllowance from './0060-hosted-ai-allowance.ts';
+import * as hostedConsentShared from './0061-hosted-consent-shared.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -144,4 +145,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0058-tripwire-first-at-index': tripwireFirstAtIndex,
   '0059-health-data-consent-version': healthDataConsentVersion,
   '0060-hosted-ai-allowance': hostedAiAllowance,
+  '0061-hosted-consent-shared': hostedConsentShared,
 };

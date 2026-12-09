@@ -301,6 +301,8 @@ describe('which written lines are problems (#2614)', () => {
     ['history index failed', { event: 'history-index-failed' }, true],
     ['voice request failed', { event: 'voice-failed' }, true],
     ['refusing to serve', { event: 'refusing' }, true],
+    // #3991: a job on the rider's own key whose reservation could not be released.
+    ['hosted-AI release failed', { event: 'hosted-ai-release-failed' }, true],
     ['analysis job failed', { event: 'analysis-job', state: 'failed' }, true],
     ['analysis job done', { event: 'analysis-job', state: 'done' }, false],
     // #2859: each is optional — not set is not a problem; set and not working is.
