@@ -153,3 +153,12 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   merged, so that entry's *"Status: proposed"* no longer holds. Recorded for
   [#3344](https://github.com/openzigs/onyourleft/issues/3344). The open world's labels keep D-2's
   painting: #3344 lays only a saved route ride's name across the lane (ADR 0100's amendments).
+- **2026-11-25** — **D-1.4's *"never stored"* and D-1.2's *"the store … never carry a name"* are
+  superseded in part by
+  [ADR 0098](0098-the-ridden-block-cache-keeps-street-names-on-the-device.md)**
+  ([#2891](https://github.com/openzigs/onyourleft/issues/2891), on the owner's ruling of 2026-11-25
+  on pull request [#2966](https://github.com/openzigs/onyourleft/pull/2966), option (a)): the
+  on-device ridden-block cache (ADR 0090 D-6) keeps each street's name, read back under D-1.3's
+  rules, so a block ridden before still names its streets on the road and in the junction prompt.
+  It is the only store that does. A name is still never logged or sent (D-1.4, D-4.2), never
+  exported, and is erased with the athlete.
