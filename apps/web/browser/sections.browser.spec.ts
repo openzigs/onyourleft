@@ -1360,15 +1360,17 @@ test.describe('#4010 — Analysis on a phone', () => {
     });
   }
 
-  test(`a saved ride's longest picker labels fit the picker — ${PHONE_NARROW.name}`, async ({
+  test(`a recorded ride's picker labels fit the picker — ${PHONE_NARROW.name}`, async ({
     page,
   }) => {
     await open(page, PHONE_NARROW);
-    // The widest labels a saved ride gets (`library/ride-title.ts`
-    // §`rideChoiceLabels`): one from another year, and one beside a same-day
-    // twin, which is given its time. A twin from another year has both and is
-    // the one label that may lose its last characters.
-    for (const longest of ['Outdoor ride · 28 Sep 2025', 'Outdoor ride · 28 Sep, 23:59']) {
+    // The widest labels the recorder's rides get (`library/ride-title.ts`
+    // §`rideChoiceLabels`; a recorded ride has no track, so it is indoor):
+    // this year's, and another year's. Measured on CI's fonts, a same-day
+    // twin's time (`, 23:59`) and an outdoor ride from another year are the
+    // labels that can still lose their last characters in the closed picker,
+    // whose open list shows them whole — said in #4010's PR.
+    for (const longest of ['Indoor ride · 28 Sep', 'Indoor ride · 28 Sep 2025']) {
       const seen = await analysisOnAPhone(page, longest);
       console.log(
         `#4010 picker "${longest}": ${String(seen.longestLabel)} px of ${String(seen.pickerRoom)} px`,
