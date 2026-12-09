@@ -241,6 +241,7 @@ function levelPort(weather = false): GamePort {
           name: 'Fixture level',
           lengthMetres: LEVEL.lengthMetres,
           houses: LEVEL.round.houses,
+          noDelivery: 0,
           routeId: levelRouteId(LEVEL.id),
         },
       ]),
