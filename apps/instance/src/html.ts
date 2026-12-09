@@ -118,6 +118,15 @@ export const PAGE_CONTRAST_PAIRS: readonly AdminContrastPair[] = (
 );
 
 /**
+ * The id of a page's `main`, which its skip link goes to. ⚠️ It holds an
+ * underscore on purpose (#4047): the mail-link pages (`auth/mail-link-page.ts`)
+ * show the address's fragment as the rider's code when it looks like one
+ * (`[a-z0-9-]`, 4 to 64), and `#main` did, so a rider who used the skip link
+ * was shown `main` as their code.
+ */
+export const PAGE_MAIN_ID = 'page_main';
+
+/**
  * A whole page: `title` is text and is escaped here; `body` is markup the
  * caller escaped. The header carries the mark, and a skip link leads past it.
  */
@@ -132,13 +141,13 @@ export function htmlPage(title: string, body: string): string {
 <style>${STYLE}</style>
 </head>
 <body>
-<a class="skip" href="#main">Skip to the page</a>
+<a class="skip" href="#${PAGE_MAIN_ID}">Skip to the page</a>
 <header class="shell">
 <div class="shell-inner">
 <p class="brand">${WORDMARK}</p>
 </div>
 </header>
-<main id="main">
+<main id="${PAGE_MAIN_ID}">
 ${body}
 </main>
 </body>

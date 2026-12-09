@@ -36,6 +36,7 @@ interface Html {
   readonly STYLE: string;
   readonly PAGE_RULES: string;
   readonly PAGE_CONTRAST_PAIRS: readonly ContrastPair[];
+  readonly PAGE_MAIN_ID: string;
 }
 
 interface BuiltDocument {
@@ -212,8 +213,8 @@ describe.each(PAGES)('the public page: %s (#4006)', (_name, render) => {
     const doc = parse(markup);
     expect(doc.documentElement.lang).toBe('en');
     expect(doc.querySelectorAll('h1')).toHaveLength(1);
-    expect(doc.querySelectorAll('main#main')).toHaveLength(1);
-    expect(doc.querySelector('a.skip')?.getAttribute('href')).toBe('#main');
+    expect(doc.querySelectorAll(`main#${html.PAGE_MAIN_ID}`)).toHaveLength(1);
+    expect(doc.querySelector('a.skip')?.getAttribute('href')).toBe(`#${html.PAGE_MAIN_ID}`);
     expect(doc.querySelector('header .wordmark')?.textContent).toBe('On Your Left');
     expect(doc.querySelectorAll('style')).toHaveLength(1);
     expect(doc.querySelector('style')?.textContent).toBe(html.STYLE);

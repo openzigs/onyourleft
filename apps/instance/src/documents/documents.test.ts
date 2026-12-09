@@ -12,12 +12,13 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readConfig } from '../config.ts';
-import { PAGE_HEADERS } from '../html.ts';
+import { escapeHtml, PAGE_HEADERS } from '../html.ts';
 import { startTestInstance, TEST_COMMIT, type TestInstance } from '../instance-testing.ts';
 import { BUILT_DOCUMENTS } from './built.ts';
 import {
   buildDocuments,
   builtDocumentsText,
+  CONSUMER_HEALTH_DATA_PATH,
   documentLink,
   HOSTED_TERMS_SOURCE,
   PROJECT_DOCUMENTS,
@@ -103,6 +104,22 @@ describe('the renderer (#4006)', () => {
     expect(html).toContain('<a href="#here">c</a>');
     expect(html).toContain('<a href="https://example.org/auto">https://example.org/auto</a>');
     expect(html).not.toMatch(/javascript:|data:/);
+  });
+
+  it('never puts a held autolink or code span back inside a link’s href: the words stay unlinked (#4047)', () => {
+    // CommonMark's angle-bracket form of a link's target, holding a `"`: had
+    // the held autolink gone back inside the outer href, its quote would end
+    // the attribute and `style` would be an attribute of the outer link.
+    const html = render(
+      '[outer](<https://example.org/a"style="color:red>) and [code](`https://example.org/b`) and <https://example.org/`c`>',
+    );
+    for (const [anchor] of html.matchAll(/<a\b[^>]*>/g)) {
+      expect(anchor).toMatch(/^<a href="[^"<>]*">$/);
+    }
+    expect(html).not.toMatch(/"style=/);
+    expect(html).toContain('[outer](<a href="https://example.org/a&quot;style=&quot;color:red">');
+    expect(html).toContain('[code](<code>https://example.org/b</code>)');
+    expect(html).not.toMatch(/href="[^"]*<code>/);
   });
 
   it('shows an address written out as the page here it now goes to', () => {
@@ -194,11 +211,21 @@ describe('a link in a document (#4006)', () => {
     expect(documentLink('docs/privacy-policy.md', '/etc/passwd')).toBeNull();
     expect(documentLink('docs/privacy-policy.md', 'vbscript:x')).toBeNull();
   });
+
+  it('reads a backslash as a separator, as a browser does, so it cannot climb out of the repository (#4047)', () => {
+    expect(documentLink('docs/privacy-policy.md', '..\\..\\..\\etc\\passwd')).toBeNull();
+    expect(documentLink('docs/privacy-policy.md', '..\\..\\x.md')).toBeNull();
+    expect(documentLink('docs/privacy-policy.md', 'hosted\\consumer-health-data.md')).toBe(
+      '/consumer-health-data',
+    );
+  });
 });
 
 describe('the pages, through the real listener (#4006)', () => {
   it('serves each document in the instance’s look, with the page policy, when the operator turned them on', async () => {
-    instance = await startTestInstance({ config: { projectDocuments: true } });
+    instance = await startTestInstance({
+      config: { projectDocuments: true, consumerHealthDataPage: true },
+    });
     for (const { path, source } of PROJECT_DOCUMENTS) {
       const response = await fetch(`${instance.url}${path}`);
       expect(response.status, path).toBe(200);
@@ -223,8 +250,54 @@ describe('the pages, through the real listener (#4006)', () => {
     }
   });
 
-  it('lists them on /legal when on, with the operator’s own privacy policy in place of the project’s', async () => {
+  it('does not serve or list the Consumer Health Data page until its operator turns it on (#3515, owner ruling 2026-12-09)', async () => {
     instance = await startTestInstance({ config: { projectDocuments: true } });
+    const off = await fetch(`${instance.url}${CONSUMER_HEALTH_DATA_PATH}`);
+    expect(off.status).toBe(404);
+    expect(((await off.json()) as { error: { code: string } }).error.code).toBe('not_found');
+    const listed = await (await fetch(`${instance.url}/legal`)).text();
+    expect(listed).not.toContain(`href="${CONSUMER_HEALTH_DATA_PATH}"`);
+    // The other two are still served and listed.
+    expect((await fetch(`${instance.url}/privacy`)).status).toBe(200);
+    expect(listed).toContain('<a href="/delete-account">Deleting your account</a>');
+    await instance.listening.close();
+
+    instance = await startTestInstance({
+      config: { projectDocuments: true, consumerHealthDataPage: true },
+    });
+    expect((await fetch(`${instance.url}${CONSUMER_HEALTH_DATA_PATH}`)).status).toBe(200);
+    expect(await (await fetch(`${instance.url}/legal`)).text()).toContain(
+      `<a href="${CONSUMER_HEALTH_DATA_PATH}">Consumer health data privacy policy</a>`,
+    );
+  });
+
+  it('serves the hosted terms it carries at /terms, from the operator’s date', async () => {
+    const dated = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      termsVersion: '2026-12-09',
+    });
+    if (!dated.ok) throw new Error(dated.problems.join(' '));
+    instance = await startTestInstance({
+      config: { projectDocuments: true, terms: dated.config.terms },
+    });
+    const response = await fetch(`${instance.url}/terms`);
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('<strong>In force since 2026-12-09.</strong>');
+    // The terms it carries, as published: each `##` section below the
+    // `<!-- terms -->` line is a heading on the page.
+    const published = BUILT_DOCUMENTS.hostedTerms.split(/^<!-- terms -->$/m)[1] ?? '';
+    const sections = [...published.matchAll(/^## (.+)$/gm)].map((match) => match[1] ?? '');
+    expect(sections.length).toBeGreaterThan(0);
+    for (const section of sections) expect(html).toContain(`<h2>${escapeHtml(section)}</h2>`);
+    expect(html).not.toContain('This instance has published no terms of service.');
+  });
+
+  it('lists them on /legal when on, with the operator’s own privacy policy in place of the project’s', async () => {
+    instance = await startTestInstance({
+      config: { projectDocuments: true, consumerHealthDataPage: true },
+    });
     const listed = await (await fetch(`${instance.url}/legal`)).text();
     expect(listed).toContain('<li><a href="/privacy">Privacy policy</a></li>');
     expect(listed).toContain(
@@ -237,7 +310,7 @@ describe('the pages, through the real listener (#4006)', () => {
     const own = readConfig({ commit: TEST_COMMIT, privacyPolicyUrl: 'https://club.example/p' });
     if (!own.ok) throw new Error(own.problems.join(' '));
     instance = await startTestInstance({
-      config: { projectDocuments: true, legal: own.config.legal },
+      config: { projectDocuments: true, consumerHealthDataPage: true, legal: own.config.legal },
     });
     const theirs = await (await fetch(`${instance.url}/legal`)).text();
     expect(theirs).toContain('<a href="https://club.example/p">Privacy policy</a>');
@@ -262,6 +335,29 @@ describe('OYL_INSTANCE_PROJECT_DOCUMENTS (#4006)', () => {
     expect(wrong.ok).toBe(false);
     expect(wrong.ok ? [] : wrong.problems).toContain(
       'OYL_INSTANCE_PROJECT_DOCUMENTS must be on or off.',
+    );
+  });
+
+  it('reads OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE as on or off, off when unset, and on only with the documents on (#3515)', () => {
+    const unset = readConfig({ commit: TEST_COMMIT, projectDocuments: 'on' });
+    expect(unset.ok && unset.config.consumerHealthDataPage).toBe(false);
+    const on = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      consumerHealthDataPage: ' ON ',
+    });
+    expect(on.ok && on.config.consumerHealthDataPage).toBe(true);
+    const alone = readConfig({ commit: TEST_COMMIT, consumerHealthDataPage: 'on' });
+    expect(alone.ok ? [] : alone.problems).toContain(
+      'OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on needs OYL_INSTANCE_PROJECT_DOCUMENTS=on.',
+    );
+    const wrong = readConfig({
+      commit: TEST_COMMIT,
+      projectDocuments: 'on',
+      consumerHealthDataPage: 'yes',
+    });
+    expect(wrong.ok ? [] : wrong.problems).toContain(
+      'OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE must be on or off.',
     );
   });
 

@@ -15,7 +15,7 @@ import { pageResponse } from './html.ts';
 import { LEGAL_PAGE_PATH, legalPage } from './legal.ts';
 import { TERMS_PAGE_PATH, termsPage } from './terms.ts';
 import { BUILT_DOCUMENTS } from './documents/built.ts';
-import { documentPage, PROJECT_DOCUMENTS } from './documents/documents.ts';
+import { documentPage, PROJECT_DOCUMENTS, servedDocuments } from './documents/documents.ts';
 import { SECURITY_TXT_PATH, securityTxt, securityTxtExpired } from './security-txt.ts';
 import { assessReadiness } from './readiness.ts';
 import { json, type Route, type Schema } from './route-kit.ts';
@@ -77,7 +77,9 @@ function documentRoute(path: string, operationId: string, summary: string): Rout
     errors: ['not_found'],
     response: { contentType: 'text/html' },
     handle: ({ config }) =>
-      config.projectDocuments === true ? pageResponse(page) : errorResponse('not_found'),
+      servedDocuments(config).some((each) => each.path === path)
+        ? pageResponse(page)
+        : errorResponse('not_found'),
   };
 }
 
@@ -169,7 +171,7 @@ export const ROUTES: readonly Route[] = [
           sourceUrl: config.sourceUrl,
           noticePath: NOTICE_PAGE_PATH,
           termsPath: config.terms === null ? null : TERMS_PAGE_PATH,
-          projectDocuments: config.projectDocuments === true ? PROJECT_DOCUMENTS : [],
+          projectDocuments: servedDocuments(config),
         }),
       ),
   },
@@ -191,7 +193,7 @@ export const ROUTES: readonly Route[] = [
   documentRoute(
     '/consumer-health-data',
     'getConsumerHealthDataPage',
-    'The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.',
+    'The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), and only once its operator also sets `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` after the owner approves the text; `not_found` otherwise. HTML, with no script.',
   ),
   documentRoute(
     '/delete-account',

@@ -73,6 +73,8 @@ const http = readConfig({
   termsFileUnreadable,
   // #4006: the project's hosted instance serves the project's documents.
   projectDocuments: process.env.OYL_INSTANCE_PROJECT_DOCUMENTS,
+  // #3515: and its Consumer Health Data page, once the owner approved the text.
+  consumerHealthDataPage: process.env.OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE,
   // #3733: security.txt, its Canonical on the origin `readServerConfig` owns.
   securityContact: process.env.OYL_INSTANCE_SECURITY_CONTACT,
   securityExpires: process.env.OYL_INSTANCE_SECURITY_EXPIRES,

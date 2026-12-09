@@ -56,6 +56,29 @@ export const PROJECT_DOCUMENTS: readonly ProjectDocument[] = [
   { path: '/delete-account', source: 'docs/delete-your-account.md', name: 'Deleting your account' },
 ];
 
+/** The Consumer Health Data page's path: served only once its text is approved (#3515). */
+export const CONSUMER_HEALTH_DATA_PATH = '/consumer-health-data';
+
+/** The two settings that decide which of the documents an instance serves. */
+export interface DocumentSettings {
+  readonly projectDocuments?: boolean;
+  readonly consumerHealthDataPage?: boolean;
+}
+
+/**
+ * The documents this instance serves, and `/legal` lists: none unless its
+ * operator set `OYL_INSTANCE_PROJECT_DOCUMENTS=on`, and the Consumer Health
+ * Data page only once `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` too, which
+ * the operator sets when the owner has approved its text (#3515; owner
+ * ruling of 2026-12-09 on #4037). Off, its path answers as an off route does.
+ */
+export function servedDocuments(settings: DocumentSettings): readonly ProjectDocument[] {
+  if (settings.projectDocuments !== true) return [];
+  return PROJECT_DOCUMENTS.filter(
+    (each) => each.path !== CONSUMER_HEALTH_DATA_PATH || settings.consumerHealthDataPage === true,
+  );
+}
+
 /**
  * The hosted instance's terms: served at `/terms` by `terms.ts`, with the
  * date the operator gives them (`OYL_INSTANCE_TERMS_VERSION`), when no terms
@@ -83,10 +106,14 @@ export function repositoryUrl(path: string, folder = false): string {
   return `${REPOSITORY_URL}/${folder ? 'tree' : 'blob'}/main/${path}`;
 }
 
-/** `relative` resolved against the folder `from` is in, or `null` outside the repository. */
+/**
+ * `relative` resolved against the folder `from` is in, or `null` outside the
+ * repository. A backslash is a separator too, as a browser reads it in an
+ * `https:` address, so `..` behind one cannot climb past the check (#4047).
+ */
 function resolvePath(from: string, relative: string): string | null {
   const parts = from.split('/').slice(0, -1);
-  for (const part of relative.split('/')) {
+  for (const part of relative.split(/[/\\]/)) {
     if (part === '' || part === '.') continue;
     if (part === '..') {
       if (parts.length === 0) return null;

@@ -63,6 +63,7 @@ describe('readConfig', () => {
         legal: NO_LEGAL_SETTINGS,
         terms: null,
         projectDocuments: false,
+        consumerHealthDataPage: false,
         securityTxt: null,
       },
     });

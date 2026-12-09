@@ -94,6 +94,9 @@ services:
       # from the date in `.env` (empty: no terms published).
       OYL_INSTANCE_PROJECT_DOCUMENTS: 'on'
       OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
+      # #3515: the Consumer Health Data page is not served until the owner
+      # approves its text; then `on` in `.env`. Empty: off.
+      OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: ${OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE:-off}
       # ADR 0105 D-9: rooms on the hosted instance are private.
       OYL_INSTANCE_PUBLIC_ROOMS: 'off'
       # #3992: no re-plan goes to a hosted AI service, on any key, whichever

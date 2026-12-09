@@ -93,11 +93,16 @@ class Renderer {
       hold(`<code>${escapeHtml(code)}</code>`),
     );
     // An address written out shows where it goes: a page here, by its path.
-    text = text.replace(/<((?:https?:\/\/|mailto:)[^\s<>]+)>/g, (_, url: string) => {
+    // ⚠️ Neither an address nor a link's target may hold a held piece (#4047):
+    // it would be put back inside `href="…"`, where an autolink's own `"`
+    // ends the attribute. Such a target is no link, and its words stay text.
+    // eslint-disable-next-line no-control-regex -- HOLD is a NUL, refused here on purpose
+    text = text.replace(/<((?:https?:\/\/|mailto:)[^\s<>\u0000]+)>/g, (_, url: string) => {
       const here = this.resolve(url);
       return hold(link(url, escapeHtml(here?.startsWith('/') === true ? here : url)));
     });
-    text = text.replace(/\[([^\]]+)\]\(([^()\s]+)\)/g, (_, words: string, target: string) =>
+    // eslint-disable-next-line no-control-regex -- as above
+    text = text.replace(/\[([^\]]+)\]\(([^()\s\u0000]+)\)/g, (_, words: string, target: string) =>
       hold(link(target, emphasis(escapeHtml(words)))),
     );
     let html = emphasis(escapeHtml(text));

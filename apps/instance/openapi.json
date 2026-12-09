@@ -111,7 +111,7 @@
     "/consumer-health-data": {
       "get": {
         "operationId": "getConsumerHealthDataPage",
-        "summary": "The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "summary": "The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), and only once its operator also sets `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` after the owner approves the text; `not_found` otherwise. HTML, with no script.",
         "responses": {
           "200": {
             "description": "OK",

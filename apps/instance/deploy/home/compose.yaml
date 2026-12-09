@@ -128,6 +128,7 @@ services:
       # #4006: only the project's hosted instance (deploy/vps) serves the
       # project's own documents; a home instance names its own on /legal.
       OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'
+      OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: 'off'
       # #2805 (ADR 0079): which remote path this is — tailnet, funnel or
       # cloudflare — and the ONE setting that decides it. `funnel` answers
       # every /admin path not_found on the public listener (D-3), and picks
