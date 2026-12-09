@@ -1,10 +1,9 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-08.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-09.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
-Google Play and App Store listings, and those links point at this file
-([#95](https://github.com/openzigs/onyourleft/issues/95)).
+Google Play and App Store listings.
 
 ## The short version
 
@@ -448,7 +447,7 @@ your devices is hidden on the instance and kept on this one.
 
 **Deleting what an instance holds.** You can erase your account on an instance from the app, as the
 next paragraph says, or ask the instance's operator to erase it. For the project's own instance,
-that is this project's maintainer: ask privately by email, to **matt@openzigs.com**, as described
+that is this project's maintainer: ask privately by email, to **privacy@openzigs.com**, as described
 under **Contact** below and not in a public issue. For anybody else's instance, ask whoever runs it.
 The page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says both ways, for anybody who no longer has the app.
 
@@ -1076,7 +1075,7 @@ project's own instance or on its hosted instance, if you connected to either: it
 names, your account id and any Discord id you linked, which private rooms you made or joined, and
 your results in any race you rode there — and, while a room you made is open, its route — and
 everything you synced to it. Erasing your account there ends every room you made and deletes its route. Delete it yourself with
-*Delete my account on this instance* on the Instance screen, or email **matt@openzigs.com** to have it
+*Delete my account on this instance* on the Instance screen, or email **privacy@openzigs.com** to have it
 deleted, as the page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says.
 For the hosted instance, the address on its legal page (`/legal`) is the one to write to, and its
 [Consumer Health Data page](hosted/consumer-health-data.md) says how a request is answered and how
@@ -1098,7 +1097,7 @@ commit in the repository above. The date at the top is the date of the last subs
 ## Contact
 
 For a request to delete what the project's own instance holds, a notice of illegal content, or a
-complaint, write to [matt@openzigs.com](mailto:matt@openzigs.com). Do not put a request about your own
+complaint, write to [privacy@openzigs.com](mailto:privacy@openzigs.com). Do not put a request about your own
 data in a public issue.
 
 For anything that is not personal, open an issue at <https://github.com/openzigs/onyourleft/issues>.

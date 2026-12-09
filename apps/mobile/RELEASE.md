@@ -139,7 +139,7 @@ both on 2026-09-30 and enters them in Play Console:
 - **Do you provide a way for users to request that their data is deleted? Yes**:
   in the app, with *Delete my account on this instance* on the Instance screen
   ([#906](https://github.com/openzigs/onyourleft/issues/906)), or by email to
-  `DELETION_REQUEST_EMAIL` (matt@openzigs.com), named in the privacy policy.
+  `DELETION_REQUEST_EMAIL` (privacy@openzigs.com), named in the privacy policy.
   ⚠️ **This used to say "by email, until in-app deletion ships"; a reader who
   remembers that is reading the old file** (#906, 2026-10-27).
 
@@ -676,7 +676,7 @@ and the policy must carry _"developer information and a privacy point of contact
 or a mechanism to submit inquiries."_ [`docs/privacy-policy.md`](../../docs/privacy-policy.md)
 opens by naming the app (_"the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`)"_) and has a **Contact** section giving
-matt@openzigs.com. That meets both, so **no wording change is made**. The owner
+privacy@openzigs.com. That meets both, so **no wording change is made**. The owner
 ruled on 2026-09-30 that the policy does **not** name Zylos Labs LLC; any change
 to its wording is held for the owner's approval. On 2026-12-08 the owner ruled
 that the policy's hosted-instance section names Zylos Labs LLC as that service's
@@ -700,7 +700,7 @@ operator (#3515), and moved the contact address to the one above.
 - [ ] Data Safety: the answers in `src/android/data-safety.ts`, with the two
       section answers of 2026-09-30 (§4): **encrypted in transit: Yes**, except a
       picture or a ride's numbers sent to the rider's own computer; **deletion:
-      Yes, in the app or by email to matt@openzigs.com** (#906).
+      Yes, in the app or by email to privacy@openzigs.com** (#906).
 - [ ] Data Safety, with the **next release** after #2013 (the owner's ruling of
       2026-11-24): the answers are unchanged, but the approximate-location
       row's explanation changed (a drawn route's heights are read from the
