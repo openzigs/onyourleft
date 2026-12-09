@@ -340,6 +340,8 @@ const KEPT: Record<RouteId, Kept> = {
   'lap-race-courses': { sentences: [], reason: `${NOTHING_TUCKED}: it is a list of courses` },
   // #778: what an instance receives, before sign-in and after; and, once
   // connected (the populated walk), what disconnecting does and does not do.
+  // #4015: before sign-in only its one-line summary is kept; the whole list
+  // is folded under it, and kept once connected (`INSTANCE_CONNECTED_KEPT_VISIBLE`).
   // #1251: and, signed in with a key held, the hosted service's section —
   // who could read the key, and the whole consent beside its switch.
   instance: {

@@ -38,6 +38,15 @@ import { HYBRID_TEXT } from '../instance/hybrid-sealing';
 /** The heading of the section. */
 export const INSTANCE_KEY_HEADING = 'The instance’s key';
 
+/**
+ * What a card is, said where the word first appears on a signed-in screen —
+ * #4015: the walkthrough found "card" used and never explained. The Connect
+ * flow says it too, beside the address a rider may enter without one. One
+ * short line, as a section keeps (`a11y/section-lines.a11y.test.tsx`). Draft.
+ */
+export const CARD_MEANS =
+  'A server’s card is a line of text, or a code to scan, that tells this device which server it is.';
+
 /** What a pinned, trusted device is told. Draft. */
 export const INSTANCE_KEY_PINNED =
   'This device checks every key the instance offers against the card it was given. The card’s ' +
@@ -287,6 +296,7 @@ export function InstanceKeys({
   return (
     <section className="oyl-panel" aria-labelledby={headingId}>
       <h2 id={headingId}>{INSTANCE_KEY_HEADING}</h2>
+      <p>{CARD_MEANS}</p>
       {keys.kind === 'trusted' ? (
         <>
           <p>
