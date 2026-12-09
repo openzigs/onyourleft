@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 import { unixSeconds, watts } from '@onyourleft/domain';
 
 import {
-  countText,
+  pluralCount,
   formatDuration,
   formatRideDay,
   formatTimeOfDay,
@@ -85,17 +85,17 @@ describe('the time of day — #2072', () => {
   });
 });
 
-describe('countText — #4010', () => {
+describe('pluralCount — #4010', () => {
   it('is singular for exactly one, and plural for every other count', () => {
-    expect(countText(1, 'ride')).toBe('1 ride');
-    expect(countText(0, 'ride')).toBe('0 rides');
-    expect(countText(2, 'ride')).toBe('2 rides');
-    expect(countText(1, 'day')).toBe('1 day');
-    expect(countText(14, 'day')).toBe('14 days');
+    expect(pluralCount(1, 'ride')).toBe('1 ride');
+    expect(pluralCount(0, 'ride')).toBe('0 rides');
+    expect(pluralCount(2, 'ride')).toBe('2 rides');
+    expect(pluralCount(1, 'day')).toBe('1 day');
+    expect(pluralCount(14, 'day')).toBe('14 days');
   });
 
   it('takes a plural that is not an added s', () => {
-    expect(countText(1, 'activity', 'activities')).toBe('1 activity');
-    expect(countText(3, 'activity', 'activities')).toBe('3 activities');
+    expect(pluralCount(1, 'activity', 'activities')).toBe('1 activity');
+    expect(pluralCount(3, 'activity', 'activities')).toBe('3 activities');
   });
 });

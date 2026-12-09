@@ -87,7 +87,7 @@ import { ChartSlot } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
 import { StatusMessage } from '../design/StatusMessage';
 import {
-  countText,
+  pluralCount,
   ELAPSED_TIME_LABEL,
   formatDuration,
   formatPowerValue,
@@ -1354,7 +1354,7 @@ function RideCurve({
       {allTime.kind === 'ready' && allTime.truncated ? (
         <p className="oyl-muted">
           The all-time line is your best across the{' '}
-          {countText(allTime.ridesRead, 'most recent ride')} on this device.
+          {pluralCount(allTime.ridesRead, 'most recent ride')} on this device.
         </p>
       ) : null}
     </>

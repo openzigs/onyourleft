@@ -29,7 +29,7 @@ import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
-import { countText, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
+import { pluralCount, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
 import { rideChoiceLabels } from '../library/ride-title';
 import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
 import { ScrollTable } from '../design/ScrollTable';
@@ -219,7 +219,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
     try {
       const outcome = await backfillLoadSummaries(port);
       setBackfillNote(
-        `Measured ${countText(outcome.computed, 'more ride')}` +
+        `Measured ${pluralCount(outcome.computed, 'more ride')}` +
           // #1084: these are marked as they are found, so no later pass counts them again.
           (outcome.nothingToWorkOut === 0
             ? ''
@@ -531,9 +531,9 @@ export function bestsCaption(withPower: number, read: number): string {
   if (withPower === read) {
     return read === 1
       ? `${lead} from the one ride on this device.`
-      : `${lead} across all ${countText(read, 'ride')} on this device.`;
+      : `${lead} across all ${pluralCount(read, 'ride')} on this device.`;
   }
-  return `${lead} across ${countText(withPower, 'ride')} of the ${String(read)} on this device.`;
+  return `${lead} across ${pluralCount(withPower, 'ride')} of the ${String(read)} on this device.`;
 }
 
 function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
@@ -545,7 +545,7 @@ function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
           : // #4010: never "None of the 1 rides".
             bests.activitiesRead === 1
             ? 'The one ride on this device carries no power data, so there are no duration bests to show yet.'
-            : `None of the ${countText(bests.activitiesRead, 'ride')} on this device carries power data, so there are no duration bests to show yet.`}
+            : `None of the ${pluralCount(bests.activitiesRead, 'ride')} on this device carries power data, so there are no duration bests to show yet.`}
       </p>
     );
   }
@@ -575,7 +575,7 @@ function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
       </ScrollTable>
       {bests.truncated ? (
         <StatusMessage tone="info">
-          These are your bests across the {countText(bests.activitiesRead, 'most recent ride')} on
+          These are your bests across the {pluralCount(bests.activitiesRead, 'most recent ride')} on
           this device, not across every ride you have ever stored here.
         </StatusMessage>
       ) : undefined}
@@ -643,7 +643,7 @@ function FitnessPanel({ history, backfilling, note, onBackfill }: FitnessPanelPr
             : // #4010: never "None of the 1 rides".
               history.ridesWithoutSummary === 1
               ? 'The one ride on this device has not been measured for load yet.'
-              : `None of the ${countText(history.ridesWithoutSummary, 'ride')} on this device has been measured for load yet.`}
+              : `None of the ${pluralCount(history.ridesWithoutSummary, 'ride')} on this device has been measured for load yet.`}
         </p>
         {history.ridesWithoutSummary === 0 ? undefined : (
           <BackfillControl
@@ -670,7 +670,7 @@ function FitnessPanel({ history, backfilling, note, onBackfill }: FitnessPanelPr
       </ul>
 
       <ChartSlot
-        caption={`Fitness and fatigue across ${countText(history.points.length, 'day')}, from ${countText(history.ridesCounted, 'measured ride')}`}
+        caption={`Fitness and fatigue across ${pluralCount(history.points.length, 'day')}, from ${pluralCount(history.ridesCounted, 'measured ride')}`}
         columns={['Day', 'Load', 'Fitness', 'Fatigue', 'Freshness']}
         rows={sampled.map((point) => [
           point.day,
@@ -769,7 +769,7 @@ function noStreamsSentence(count: number): string {
 }
 
 function basisOf(history: FitnessHistory): string {
-  const from = `Built from ${countText(history.ridesCounted, 'measured ride')}`;
+  const from = `Built from ${pluralCount(history.ridesCounted, 'measured ride')}`;
   if (history.bases.length === 0) {
     return `${from}.`;
   }
