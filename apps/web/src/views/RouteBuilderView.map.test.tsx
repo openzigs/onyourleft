@@ -343,7 +343,11 @@ describe('never on an empty map, and somewhere else to look — #4014', () => {
     const planner = await open({ basemap: PUBLISHED });
     const lakeside = { name: 'Lakeside', position: at(39.78, -105.06) };
     const lakewood = { name: 'Lakewood', position: at(39.7, -105.08) };
-    planner.map().loadedPlaces = [lakeside, { name: 'Golden', position: at(39.75, -105.22) }, lakewood];
+    planner.map().loadedPlaces = [
+      lakeside,
+      { name: 'Golden', position: at(39.75, -105.22) },
+      lakewood,
+    ];
 
     await search(planner.view, 'lake');
     expect(said(planner.view)).toBe(placesFoundText(2));
