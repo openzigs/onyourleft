@@ -503,7 +503,7 @@ export const AI_BOTS_TEXT = {
   problem: 'Your instance could not be reached. Try again when it is.',
   /**
    * #4004: on the project's hosted instance, where the model is an AI service
-   * on the instance's own key. ⚠️ Draft wording for the owner's approval.
+   * on the instance's own key. Approved by the owner on 2026-12-09.
    */
   hostedHint:
     'An AI service your instance reaches on its own key picks the bots’ moves as the race ' +
@@ -3153,7 +3153,7 @@ const AI_PACER_TEXT = {
   unconfirmed: 'The pacer rides as usual.',
   consented:
     'The AI will coach you on this ride. Write-ups on your server wait until the ride ends.',
-  /** #4004: on the project's hosted instance. ⚠️ Draft wording for the owner's approval. */
+  /** #4004: on the project's hosted instance. Approved by the owner on 2026-12-09. */
   hostedConsented:
     'The AI will coach you on this ride, within your monthly AI minutes. When they are used, ' +
     'the pacer rides as usual.',
@@ -3183,7 +3183,7 @@ function aiPacerConsentText(instance: string, modelAddress: string): string {
 /**
  * {@link aiPacerConsentText} on the project's hosted instance (#4004): the
  * same list of what is sent, to the AI service it reaches on its own key, and
- * what the monthly minutes mean. ⚠️ Draft wording for the owner's approval.
+ * what the monthly minutes mean. Approved by the owner on 2026-12-09.
  */
 function aiPacerHostedConsentText(instance: string, service: string): string {
   return (

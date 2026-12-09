@@ -165,7 +165,7 @@ export function hostedInstanceConsent(endpoint: string): HostedInstanceConsent {
  * the hosted beta's first invite is not sent, so no rider is asked again for
  * this one. A later change to these words needs #3982's re-consent first: the
  * instance does not yet record which version a rider agreed to.
- * ⚠️ DRAFT until the owner approves it, as every sentence here is.
+ * Approved by the owner on 2026-12-09, with the rulings of that day applied.
  */
 export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
   const own = hostedInstanceConsent(endpoint);
