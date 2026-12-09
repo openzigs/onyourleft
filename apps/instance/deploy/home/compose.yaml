@@ -125,6 +125,9 @@ services:
       OYL_INSTANCE_TERMS_FILE: ${OYL_INSTANCE_TERMS_FILE:-}
       OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
       OYL_INSTANCE_PUBLIC_ROOMS: ${OYL_INSTANCE_PUBLIC_ROOMS:-off}
+      # #4006: only the project's hosted instance (deploy/vps) serves the
+      # project's own documents; a home instance names its own on /legal.
+      OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'
       # #2805 (ADR 0079): which remote path this is — tailnet, funnel or
       # cloudflare — and the ONE setting that decides it. `funnel` answers
       # every /admin path not_found on the public listener (D-3), and picks
