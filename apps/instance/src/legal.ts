@@ -182,7 +182,16 @@ export interface LegalPageContext {
   readonly noticePath: string;
   /** The terms page's path when the instance publishes terms (#909), or `null`. */
   readonly termsPath?: string | null;
+  /**
+   * The project's documents this instance serves (#4006,
+   * `documents/documents.ts`), by path and name, or none: listed among the
+   * documents, the privacy policy only where the operator names no other.
+   */
+  readonly projectDocuments?: readonly { readonly path: string; readonly name: string }[];
 }
+
+/** The privacy policy's path among the project's documents (#4006). */
+const PROJECT_PRIVACY_PATH = '/privacy';
 
 /** The legal and contact page. */
 export function legalPage(context: LegalPageContext): string {
@@ -205,10 +214,16 @@ export function legalPage(context: LegalPageContext): string {
       ? ''
       : `<h2>Legal representative in the European Union</h2>
 <p>${escapeHtml(legal.legalRepresentative)}</p>`;
+  const served = (context.projectDocuments ?? []).filter(
+    (each) => legal.privacyPolicyUrl === null || each.path !== PROJECT_PRIVACY_PATH,
+  );
   const privacy =
     legal.privacyPolicyUrl === null
-      ? '<li>This instance has published no privacy policy.</li>'
+      ? served.some((each) => each.path === PROJECT_PRIVACY_PATH)
+        ? ''
+        : '<li>This instance has published no privacy policy.</li>'
       : `<li>${link(legal.privacyPolicyUrl, 'Privacy policy')}</li>`;
+  const documents = served.map((each) => `<li>${link(each.path, each.name)}</li>`).join('\n');
   return htmlPage(
     `${LEGAL_PAGE_HEADING} — ${context.instanceName ?? 'On Your Left instance'}`,
     `<h1>${escapeHtml(LEGAL_PAGE_HEADING)}</h1>
@@ -227,7 +242,7 @@ ${
     ? '<li>This instance has published no terms of service.</li>'
     : `<li>${link(context.termsPath, 'Terms of service')}</li>`
 }
-${privacy}
+${privacy}${documents}
 <li>${link(context.sourceUrl, 'The source code of this instance')}, under the GNU Affero General Public License, version 3 or later.</li>
 </ul>`,
   );
