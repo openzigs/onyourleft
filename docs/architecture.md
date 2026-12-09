@@ -1486,6 +1486,8 @@ failure is never followed at once**: the next request is the next block boundary
 minutes on, whatever became of the last. A refusal on the list of PERMANENT ones
 (`replan-session.ts` §`PERMANENT_REFUSALS`: `unauthenticated`, `validation_failed`, `rate_limited`,
 `analysis_off`) ends the asking for that workout, and so does a sign-in this device no longer holds.
+One of them names its cause (#4019, ADR 0048's amendment of 2026-12-09): the hosted sign-up's hold,
+`account_unconfirmed`, shows `REPLAN_ACCOUNT_UNCONFIRMED` in `REPLAN_UNAVAILABLE`'s place.
 Anything else — `job_running`, `unavailable`, a 5xx the tunnel relayed, a session that threw as it
 was opened — is asked again at the next boundary. That is at most 20 requests an hour, under the
 instance's 24.

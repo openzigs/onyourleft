@@ -419,6 +419,11 @@ before riding.
 - **Any failure** (no sign-in, the instance down, a refusal, a failed job) leaves the plan as it
   is and shows one line with no label, never spoken: *"No re-plan could be asked for just now.
   The workout carries on as planned."* (`REPLAN_UNAVAILABLE`). It stays until an answer arrives.
+  **One refusal names its cause** ([#4019](https://github.com/openzigs/onyourleft/issues/4019)):
+  on the hosted instance, an account with no confirmed email address is held (`account_unconfirmed`),
+  and the same unlabelled, unspoken line reads *"No re-plan until you confirm your email address on
+  the Instance screen. The workout carries on as planned."* (`REPLAN_ACCOUNT_UNCONFIRMED`). It is
+  shown once: nothing more is asked for that workout.
   A refusal that will not change during the workout (`unauthenticated`, `validation_failed`,
   `rate_limited`, `analysis_off`) ends the asking for that workout. A start that fails after a good
   key read, or a failed job, is asked again at the next allowed boundary (`replan-session.ts`

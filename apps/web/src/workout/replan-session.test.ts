@@ -35,7 +35,7 @@ import {
   createReplanSession,
 } from './replan-session';
 import { scriptedReplans, type ScriptedReplans } from './replan-testing';
-import { REPLAN_UNAVAILABLE } from './replan-text';
+import { REPLAN_ACCOUNT_UNCONFIRMED, REPLAN_UNAVAILABLE } from './replan-text';
 
 const steady = (length: number, share: number, label?: string): WorkoutBlock => ({
   kind: 'steady',
@@ -930,8 +930,40 @@ describe('every failure is the plan already on the device', () => {
     expect(r.scripted.starts()).toHaveLength(1);
   });
 
+  // #4019, ADR 0048's amendment of 2026-12-09: a held hosted account is the one
+  // failure that names its cause. Said once: the hold does not lift while the
+  // rider is on the trainer, so nothing more is asked for this workout.
+  it('names the hold, once, when the hosted sign-up holds the start (account_unconfirmed)', async () => {
+    const r = rig();
+    r.scripted.startAnswer = {
+      status: 403,
+      body: { error: { code: 'account_unconfirmed', message: 'Confirm your address.' } },
+    };
+    await r.ride(300);
+    expect(r.scripted.starts()).toHaveLength(1);
+    expect(r.session.state().notice).toBe(REPLAN_ACCOUNT_UNCONFIRMED);
+    expect(r.session.records()).toEqual([]);
+    // Every later block boundary: nothing is sent, and the line is the same one.
+    r.scripted.startAnswer = undefined;
+    await r.ride(1300);
+    expect(r.scripted.starts()).toHaveLength(1);
+    expect(r.session.state().notice).toBe(REPLAN_ACCOUNT_UNCONFIRMED);
+  });
+
+  it.each([
+    ['another 403', { status: 403, body: { error: { code: 'not_eligible' } } }],
+    ['a 403 with no code', { status: 403, body: null }],
+    ['the code as a bare string', { status: 403, body: { error: 'account_unconfirmed' } }],
+  ])('keeps the one unnamed line for %s', async (_, startAnswer) => {
+    const r = rig();
+    r.scripted.startAnswer = startAnswer;
+    await r.ride(300);
+    expect(r.session.state().notice).toBe(REPLAN_UNAVAILABLE);
+  });
+
   it('ends the asking for exactly the refusals the instance’s start names as permanent', () => {
     expect([...PERMANENT_REFUSALS].sort()).toEqual([
+      'account_unconfirmed',
       'analysis_off',
       'hosted_ceiling_reached',
       'hosted_quota_used',
