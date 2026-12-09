@@ -56,6 +56,7 @@ import { FileDrop, FilePicker } from '../design/FileDrop';
 import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage, statusSurfaceClass, type StatusTone } from '../design/StatusMessage';
+import { rideTitle } from '../library/ride-title';
 import { useUnits } from '../units/context';
 import { formatDistance, measurementText, shownDistance } from '../units/format';
 
@@ -192,6 +193,12 @@ export interface TransferViewProps {
    */
   readonly selection?: string | undefined;
   /**
+   * The address's query (`shell/routes.ts` §`RouteMatch.query`) — #4009:
+   * `ride=<id>` opens *Export a ride* on that ride, which is how the ride's
+   * own page's *Export* arrives here (§`hrefForRideExport`).
+   */
+  readonly query?: string | undefined;
+  /**
    * Told what the unit preference has become after an erase (#238).
    *
    * ⚠️ **An erase resets it.** The preference is athlete data — ADR 0020 D-2
@@ -235,6 +242,7 @@ export interface TransferViewProps {
 export function TransferView({
   port,
   selection,
+  query,
   onUnitsReset,
   onMassReset,
   onKitColourReset,
@@ -315,6 +323,7 @@ export function TransferView({
           port={port}
           storeRevision={storeRevision}
           onStoreChanged={storeChanged}
+          query={query}
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
@@ -383,6 +392,7 @@ function FileJobBody({
   port,
   storeRevision,
   onStoreChanged,
+  query,
   onUnitsReset,
   onMassReset,
   onKitColourReset,
@@ -433,7 +443,11 @@ function FileJobBody({
               Exporting needs the same local store the import does, so it is unavailable here too.
             </p>
           ) : (
-            <ExportPanel port={port} storeRevision={storeRevision} />
+            <ExportPanel
+              port={port}
+              storeRevision={storeRevision}
+              asked={new URLSearchParams(query ?? '').get('ride') ?? undefined}
+            />
           )}
         </>
       );
@@ -857,13 +871,17 @@ function progressSentence(
 function ExportPanel({
   port,
   storeRevision,
+  asked,
 }: {
   readonly port: TransferPort;
   /** Changes when something else on this page has written a ride. @see TransferView */
   readonly storeRevision: number;
+  /** #4009: the ride the address asked for, chosen first where it is on the device. */
+  readonly asked?: string | undefined;
 }): JSX.Element {
   const [rides, setRides] = useState<readonly ActivitySummary[]>([]);
   const [selected, setSelected] = useState<string>('');
+  const applied = useRef<string | undefined>(undefined);
   const [format, setFormat] = useState<ActivityFileFormat>('fit');
   const [message, setMessage] = useState<{ tone: StatusTone; text: string } | undefined>(undefined);
   const units = useUnits();
@@ -875,8 +893,15 @@ function ExportPanel({
   const load = useCallback(async (): Promise<void> => {
     const found = await port.store.listActivitySummaries(port.athleteId);
     setRides(found);
-    setSelected((current) => (current === '' ? (found[0]?.id ?? '') : current));
-  }, [port, storeRevision]);
+    // #4009: the ride the address asked for is chosen once per asking, so a
+    // later reload of the list (an import beside it) keeps the rider's choice.
+    const wanted =
+      asked !== undefined && asked !== applied.current && found.some((ride) => ride.id === asked)
+        ? asked
+        : undefined;
+    applied.current = asked;
+    setSelected((current) => wanted ?? (current === '' ? (found[0]?.id ?? '') : current));
+  }, [port, storeRevision, asked]);
 
   useEffect(() => {
     void load();
@@ -1479,9 +1504,11 @@ function rideLabel(ride: ActivitySummary, units: UnitSystem): string {
   // #1070: a stored 0 m says no distance is known, so the label leaves the
   // distance out rather than inventing "0.0 km" (`units/format.ts` §`shownDistance`).
   const known = shownDistance(ride.distance);
+  // #4009: named as History names it (`library/ride-title.ts`).
+  const name = rideTitle(ride);
   return known === undefined
-    ? `${ride.name} — ${minutes}`
-    : `${ride.name} — ${measurementText(formatDistance(known, units))}, ${minutes}`;
+    ? `${name} — ${minutes}`
+    : `${name} — ${measurementText(formatDistance(known, units))}, ${minutes}`;
 }
 
 /**

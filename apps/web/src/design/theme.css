@@ -5492,9 +5492,12 @@ p > label + input[type='file'] {
  * game's *Race your own best*, *Ride against a pacer* and *Ride in a wind*;
  * Routes' *It is a loop*; Settings' announcements, sounds, game world and map
  * tiles; Camera's *Keep the pictures* and *Pause my ride when nobody is on the
- * bike*. **Which stay checkboxes, and why.** Every box that AGREES to
- * something — the camera's acknowledgements, being raced by another rider
- * (#793), the side camera's pictures and the hosted model's — because "I
+ * bike*; and since #4009 a ride's *Allow other riders to race a ghost of this
+ * ride* (#793), which the pre-beta walkthrough found drawn as the browser's own
+ * box on a page of the app's controls — a per-ride permission, revocable at
+ * any time, off by default. **Which stay checkboxes, and why.** Every box that
+ * AGREES to something — the camera's acknowledgements, the side camera's
+ * pictures and the hosted model's — because "I
  * agree" ticked is a statement the rider made, where a switch reads as a
  * preference flipped, and ADR 0029's consents must not read lighter than they
  * are; and Segments' choice of efforts to compare, which is a SELECTION of
@@ -7427,7 +7430,44 @@ select.oyl-input {
   font-family: inherit;
   font-size: var(--oyl-font-size-md);
   line-height: 1.55;
-  resize: vertical;
+  /* #4009: no native resize grip — the box grows with what is written, where
+     the engine sizes a field to its content, between its rows' height and a
+     screenful; elsewhere it keeps its rows and scrolls inside. */
+  resize: none;
+  field-sizing: content;
+  min-block-size: 8rem;
+  max-block-size: 24rem;
+}
+
+/*
+ * #4009: under a ride's note, the lead of what happens to it, and *How notes
+ * are used* — the rest of the disclosure — as a link-like press. A 44 px row,
+ * #667's floor for a control.
+ */
+.oyl-rider-text__how > summary {
+  display: block;
+  align-content: center;
+  min-block-size: 2.75rem;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--oyl-color-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.oyl-rider-text__how > summary::-webkit-details-marker {
+  display: none;
+}
+
+/*
+ * #4009: a ride's own *Export* and *Delete*, at the head of its page. Side by
+ * side, wrapping on the narrowest phone; each keeps `.oyl-button`'s target.
+ */
+.oyl-ride-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+  margin-block: 0 var(--oyl-space-md);
 }
 
 /*

@@ -791,6 +791,10 @@ function viewFor(
         <ActivityDetailView
           port={props.detail}
           activityId={match.parameter}
+          // #4009: the page's own *Delete*, through the library's port, and
+          // what its dialog says about an instance.
+          library={props.library}
+          instance={props.instance}
           map={props.map}
           basemap={props.basemap}
           instanceWriteUp={props.instanceAnalysis}
@@ -957,6 +961,8 @@ function viewFor(
         <TransferView
           // #3648: the chosen job, from `#/transfer/selected/<job>`.
           selection={match.parameter}
+          // #4009: `?ride=<id>`, the ride a ride's own *Export* opens on.
+          query={match.query}
           port={props.transfer}
           // ⚠️ An erase takes the unit preference with everything else — it is
           // athlete data (ADR 0020 D-2). Without this the shell goes on

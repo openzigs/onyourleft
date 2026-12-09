@@ -19,6 +19,7 @@ import {
   shownAveragePower,
 } from '../format';
 import { formatDistance, shownDistance } from '../units/format';
+import { rideTitle, titleSaysKind } from './ride-title';
 
 /**
  * How many summaries one read asks for.
@@ -38,6 +39,12 @@ export const PAGE_SIZE = 50;
 /** One row of the library table, already formatted. */
 export interface LibraryRow {
   readonly id: string;
+  /**
+   * The ride's title as every screen shows it — #4009: `Indoor ride · 8 Dec`
+   * for the name a ride is saved with, any other name as it is
+   * (`ride-title.ts`). The card's link, the pane's heading and the delete
+   * dialog all say this.
+   */
   readonly name: string;
   /** In the ride's own time zone. @see formatStartedAt */
   readonly startedAt: string;
@@ -86,6 +93,11 @@ export interface LibraryRow {
    */
   readonly hasPosition: boolean;
   /**
+   * #4009: whether {@link name} already says indoor or outdoor
+   * (`ride-title.ts` §`titleSaysKind`), so the card does not say it twice.
+   */
+  readonly titleSaysKind: boolean;
+  /**
    * Whether the ride was drafted — #2451, ADR 0066 D-5.3: kept with the ride
    * on this device (`RideFacts.drafted`), and said in words on its card.
    */
@@ -97,13 +109,14 @@ export function rowFor(summary: ActivitySummary, units: UnitSystem): LibraryRow 
   const distance = shownDistance(summary.distance);
   return {
     id: summary.id,
-    name: summary.name,
+    name: rideTitle(summary),
     startedAt: formatStartedAt(summary.startedAt, summary.startedAtTimeZone),
     movingTime: formatDuration(summary.movingTime),
     elapsedBeside: elapsedBeside(summary.movingTime, summary.elapsedTime),
     distance: distance === undefined ? undefined : formatDistance(distance, units).value,
     averagePower: averagePower === undefined ? undefined : formatPowerValue(averagePower),
     hasPosition: summary.hasPosition,
+    titleSaysKind: titleSaysKind(summary),
     drafted: summary.rideFacts?.drafted === true,
   };
 }

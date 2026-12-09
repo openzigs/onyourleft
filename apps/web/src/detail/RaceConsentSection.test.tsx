@@ -122,9 +122,10 @@ describe('the consent is off by default, and says what it allows', () => {
     expect(described?.textContent).toBe(RACE_CONSENT_SENTENCE);
   });
 
-  it('stays a checkbox, not a switch: it is an agreement the rider makes (#994)', async () => {
+  it('is drawn as the app’s own switch, still a checkbox underneath (#4009, was #994)', async () => {
     const box = await open(stub(), 'ride-1');
-    expect(box.getAttribute('role')).toBeNull();
+    expect(box.getAttribute('role')).toBe('switch');
+    expect(box.type).toBe('checkbox');
   });
 
   it('does not say ghost racing is not built: it is, since #331 — #1439', async () => {

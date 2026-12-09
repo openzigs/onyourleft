@@ -30,6 +30,7 @@ import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { formatDuration, formatPowerValue, formatStartedAt, POWER_UNIT } from '../format';
+import { rideTitle } from '../library/ride-title';
 import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
 import { ScrollTable } from '../design/ScrollTable';
 
@@ -316,7 +317,8 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
               {state.kind === 'ready' && state.rides.length > 0 ? (
                 state.rides.map((ride) => (
                   <option key={ride.id} value={ride.id}>
-                    {ride.name} — {formatStartedAt(ride.startedAt, ride.startedAtTimeZone)}
+                    {/* #4009: named as History names it. */}
+                    {rideTitle(ride)} — {formatStartedAt(ride.startedAt, ride.startedAtTimeZone)}
                   </option>
                 ))
               ) : (
