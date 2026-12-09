@@ -177,13 +177,17 @@ function drawnTop(
   return top;
 }
 
-/** The rider on the way out, 60 m before the turn, as `GameView` draws them. */
-function comingUpToTheEnd(land: LandClassMask) {
+/**
+ * The rider as `GameView` draws them: by default on the way out, 60 m before
+ * the turn; `at` puts them elsewhere along the route (past {@link LEG_METRES}
+ * they are on the way home).
+ */
+function comingUpToTheEnd(land: LandClassMask, at: number = LEG_METRES - 60) {
   const start = atStartLine(SPIT);
   const frame = sceneFrame({
     profile: SPIT,
     origin: ORIGIN,
-    state: { ...start, ride: { ...start.ride, distance: metres(LEG_METRES - 60) } },
+    state: { ...start, ride: { ...start.ride, distance: metres(at) } },
     landClass: land,
   });
   const { terrain, water } = frame;
@@ -229,6 +233,23 @@ describe('#4065 the sea past the end of a road ridden out and back', () => {
         waterOnTop(drawn, x, z),
         `${String(ahead)} m past the end, ${String(lateral)} m over`,
       ).toBe(true);
+    }
+  });
+
+  it('draws the same sea straight on from the way home, where the rows run the other way', () => {
+    // Riding home the turned rows' angles fall along the corridor, so the
+    // water is walked from the far end of each run: the straight-on sea at
+    // 150 to 350 m is the quarter turn's station and is lost without it.
+    for (const at of [LEG_METRES, LEG_METRES + 10, LEG_METRES + 30]) {
+      const drawn = comingUpToTheEnd(sea(), at);
+      expect(drawn.turned, `rider at ${String(at)} m`).toBe(true);
+      for (const [ahead, lateral] of AHEAD) {
+        const [x, z] = pastTheEnd(ahead, lateral);
+        expect(
+          waterOnTop(drawn, x, z),
+          `rider at ${String(at)} m, ${String(ahead)} m past the end, ${String(lateral)} m over`,
+        ).toBe(true);
+      }
     }
   });
 
