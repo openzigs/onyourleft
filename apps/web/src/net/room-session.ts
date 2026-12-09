@@ -189,6 +189,8 @@ function refusalOfCloseCode(code: number): RefuseReason | 'replaced' {
  * - `cannot-seal` — the ticket route is sealed-only (#1210, ADR 0047 D-7
  *   phase 2) and this device cannot seal to its instance now: no card, a copy
  *   a website served, or keys refused. Nothing was asked of the room.
+ * - `account-unconfirmed` — 403 `account_unconfirmed` (#3983): the hosted
+ *   sign-up holds the ticket until the rider's address is confirmed.
  */
 export type TicketRefusal =
   | 'not-signed-in'
@@ -196,7 +198,8 @@ export type TicketRefusal =
   | 'no-such-room'
   | 'no-declared-mass'
   | 'instance-refused'
-  | 'cannot-seal';
+  | 'cannot-seal'
+  | 'account-unconfirmed';
 
 /** A ticket, or why there is none. */
 export type TicketAnswer =
