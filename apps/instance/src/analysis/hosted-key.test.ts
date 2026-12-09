@@ -315,6 +315,52 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
   });
 });
 
+describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
+  /** The operator's one key, held for `op`; no rider has a key of their own. With no secret, a key that WOULD be opened reads `no-secret`. */
+  const store = {
+    getAthleteHostedKey: () => Promise.resolve(undefined),
+    getHostedModelKey: () =>
+      Promise.resolve({
+        athleteId: 'op',
+        url: 'https://models.example/v1',
+        model: 'a-model',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 1,
+      }),
+  };
+
+  const reservations = {
+    hasHostedAiReservation: (athleteId: string, jobId: string) =>
+      Promise.resolve(athleteId === 'b' && jobId === 'job-1'),
+    settleHostedAi: () => Promise.resolve(false),
+  };
+
+  it('never reaches for the operator’s key on another rider’s behalf while Share mode is off', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', reservations, false)).toEqual({
+      kind: 'none',
+    });
+    expect((await jobHostedKeyState(store, undefined, 'op', 'job-1', undefined, false)).kind).toBe(
+      'no-secret',
+    );
+  });
+
+  it('reaches for it for any rider with no key of their own while Share mode is on, for an admitted job only', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', reservations, true)).toEqual({
+      kind: 'no-secret',
+      url: 'https://models.example/v1',
+      model: 'a-model',
+    });
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-2', reservations, true)).toEqual({
+      kind: 'unadmitted',
+    });
+    // Fails closed: a shared key with nothing to check a reservation in is not opened.
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', undefined, true)).toEqual({
+      kind: 'unadmitted',
+    });
+  });
+});
+
 describe('the key a job runs on, where the project’s key is metered (#3513)', () => {
   const row = (athleteId: string) => ({
     athleteId,

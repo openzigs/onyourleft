@@ -82,6 +82,9 @@ const http = readConfig({
   aiFreeWriteUps: process.env.OYL_INSTANCE_AI_FREE_WRITE_UPS,
   aiWriteUpsPerMonth: process.env.OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH,
   aiReplansPerMonth: process.env.OYL_INSTANCE_AI_REPLANS_PER_MONTH,
+  // #3512: the hosted instance, and the operator's key offered to other riders.
+  hosted: process.env.OYL_INSTANCE_HOSTED,
+  shareModelKey: process.env.OYL_INSTANCE_SHARED_MODEL,
   origin: process.env.OYL_INSTANCE_ORIGIN,
 });
 // #2781 (ADR 0080 D-4): the secrets from the environment, else from their

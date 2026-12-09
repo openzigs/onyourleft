@@ -609,6 +609,14 @@ describe('an instance is untrusted input', () => {
     expect(storage.map.size).toBe(0);
   });
 
+  // #3512: the instance's own key, offered to a rider on the project's hosted instance.
+  it('reads the instance’s own key, offered to this rider, as a key the consent can name', () => {
+    expect(
+      hostedSettingsFrom({ ...HELD_BODY, key: { ...HELD_BODY.key, setBy: 'instance-shared' } })
+        ?.key,
+    ).toMatchObject({ origin: 'https://models.example', setBy: 'instance-shared' });
+  });
+
   it.each([
     ['nothing', null],
     ['no consent field', { key: null }],

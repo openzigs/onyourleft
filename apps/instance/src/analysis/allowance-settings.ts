@@ -156,3 +156,62 @@ export function readAllowanceSettings(
     replansPerMonth: replans ?? 0,
   };
 }
+
+/** What `serve.ts` hands {@link readShareSettings} (#3512). */
+export interface RawShareSettings {
+  /** `OYL_INSTANCE_HOSTED`: `true` declares this the project's hosted instance (ADR 0105 D-0). */
+  readonly hosted?: string | undefined;
+  /** `OYL_INSTANCE_SHARED_MODEL`: `on` offers the operator's key to other riders (D-6.1). */
+  readonly shareModelKey?: string | undefined;
+}
+
+/**
+ * **Whether the operator's key is offered to other riders** — #3512, ADR
+ * 0105 D-6.1 and D-6.7: ADR 0046 D-9's Share mode, on the project's hosted
+ * instance only.
+ *
+ * `OYL_INSTANCE_SHARED_MODEL=on` is honoured only where
+ * `OYL_INSTANCE_HOSTED=true` declares this the hosted instance (D-6.7: *"the
+ * setting that offers the operator's key to other riders is read only where
+ * the instance's configuration declares itself the hosted instance"*).
+ * Anywhere else it is a refusal to start (ADR 0105 Q3 is still open), and is
+ * never told it is on when it is not. No template declares it: the VPS
+ * compose reads `OYL_INSTANCE_HOSTED` from `.env`, empty unless the project's
+ * own box sets it, and the home compose does not pass it at all. A
+ * self-hoster who sets it by hand makes a deliberate false declaration, which
+ * no variable here can prevent. It also needs the allowance: a shared key with no
+ * ceiling and no quota would let any rider spend the project's money.
+ */
+export function readShareSettings(
+  raw: RawShareSettings,
+  allowance: AllowanceSettings | undefined,
+  problems: string[],
+): { readonly hosted: boolean; readonly shareModelKey: boolean } {
+  const hostedText = set(raw.hosted);
+  const shareText = set(raw.shareModelKey);
+  let hosted = false;
+  if (hostedText !== undefined) {
+    if (hostedText !== 'true' && hostedText !== 'false') {
+      problems.push('OYL_INSTANCE_HOSTED must be true or false.');
+    }
+    hosted = hostedText === 'true';
+  }
+  if (shareText === undefined || shareText === 'off') return { hosted, shareModelKey: false };
+  if (shareText !== 'on') {
+    problems.push('OYL_INSTANCE_SHARED_MODEL must be on or off.');
+    return { hosted, shareModelKey: false };
+  }
+  if (!hosted) {
+    problems.push(
+      'OYL_INSTANCE_SHARED_MODEL is read only on the project’s hosted instance (OYL_INSTANCE_HOSTED=true, ADR 0105 D-6.7): empty it.',
+    );
+    return { hosted, shareModelKey: false };
+  }
+  if (allowance === undefined) {
+    problems.push(
+      'OYL_INSTANCE_SHARED_MODEL=on needs OYL_INSTANCE_AI_SPEND_CEILING: the operator’s key is shared only under a spend ceiling and per-rider quotas.',
+    );
+    return { hosted, shareModelKey: false };
+  }
+  return { hosted, shareModelKey: true };
+}

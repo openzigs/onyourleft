@@ -60,7 +60,11 @@ export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
  * OWN key, under their recorded consent naming the endpoint, with everything
  * it is sent masked (`source.ts`) — the owner's ruling on #1233 Q5. A rider
  * with neither a local model nor a key of their own gets no proposal, and
- * the operator's key is never used for them.
+ * the operator's key is never used for them. Two exceptions, each admitted
+ * on the project's key first (`jobs.ts`, `allowance.ts`): the operator's own
+ * re-plan on their key (#3513), and, in Share mode on the hosted instance,
+ * another rider's re-plan on the shared key under their own consent (#3512,
+ * 2026-12-08). Both are off while the re-plan quota is unset.
  */
 export function replanEngine(
   options: Pick<AgentEngineOptions, 'reads' | 'sources' | 'clock'>,

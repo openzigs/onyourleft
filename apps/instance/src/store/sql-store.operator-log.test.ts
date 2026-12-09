@@ -508,7 +508,7 @@ describe('a scrub inside an operator action (#2602, #1097)', () => {
       expect(await onDisk()).toContain(marker);
       const cleared = await store.recordOperatorAction(
         { actor: { source: 'cli' }, action: 'model_key_clear', at: 1_790_003_002 },
-        async (inside) => ({ outcome: 'done', value: await inside.clearHostedModelKey() }),
+        async (inside) => ({ outcome: 'done', value: await inside.clearHostedModelKey(1) }),
       );
       expect(cleared.value).toBe(true);
       // Read while this connection is open: closing it would checkpoint anyway.
@@ -546,7 +546,7 @@ describe('a scrub inside an operator action (#2602, #1097)', () => {
       breakCheckpoint = true;
       const cleared = await store.recordOperatorAction(
         { actor: { source: 'cli' }, action: 'model_key_clear', at: 1_790_003_003 },
-        async (inside) => ({ outcome: 'done', value: await inside.clearHostedModelKey() }),
+        async (inside) => ({ outcome: 'done', value: await inside.clearHostedModelKey(1) }),
       );
       expect(cleared.value).toBe(true);
       // A failed one keeps its own error.
@@ -557,7 +557,7 @@ describe('a scrub inside an operator action (#2602, #1097)', () => {
         store.recordOperatorAction(
           { actor: { source: 'cli' }, action: 'model_key_clear', at: 1_790_003_004 },
           async (inside) => {
-            await inside.clearHostedModelKey();
+            await inside.clearHostedModelKey(1);
             throw boom;
           },
         ),

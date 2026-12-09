@@ -435,12 +435,22 @@ describe('deploy/home/compose.yaml — every setting the server reads reaches it
     expect(instance).toContain('environment:');
   });
 
-  it.each([...serverReads].filter((name) => name !== undefined && !imageSets.has(name)))(
-    'passes %s from .env to the instance',
-    (name) => {
-      expect(instance).toMatch(new RegExp(`^ {6}${name}: `, 'm'));
-    },
-  );
+  /** Read by the server, and deliberately not passed here: the project's hosted instance's only. */
+  const hostedOnly = new Set(['OYL_INSTANCE_HOSTED']);
+
+  it.each(
+    [...serverReads].filter(
+      (name) => name !== undefined && !imageSets.has(name) && !hostedOnly.has(name),
+    ),
+  )('passes %s from .env to the instance', (name) => {
+    expect(instance).toMatch(new RegExp(`^ {6}${name}: `, 'm'));
+  });
+
+  it('never passes the hosted declaration, so Share mode here is a refusal to start (ADR 0105 D-6.7, the Fable review of #3979)', () => {
+    expect(serverReads).toContain('OYL_INSTANCE_HOSTED');
+    expect(instance).not.toMatch(/^ {6}OYL_INSTANCE_HOSTED: /m);
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_SHARED_MODEL: \$\{OYL_INSTANCE_SHARED_MODEL:-\}$/m);
+  });
 });
 
 describe('deploy/home/compose.yaml — the tunnel’s readiness (#2604)', () => {
