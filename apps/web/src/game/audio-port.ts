@@ -52,8 +52,10 @@ export type GroupRideCueName =
 /**
  * The ride's short sounds: the interval and distance sounds (#400) and the
  * group ride's (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
+ * Since #2577 a Delivery parcel's landing has two: a hit's rising pair and a
+ * miss's falling one.
  */
-export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
+export type RideCueName = 'interval' | 'distance' | 'delivered' | 'missed' | GroupRideCueName;
 
 /**
  * The menus' three short sounds — #946: a soft *select*, a *confirm* and a
