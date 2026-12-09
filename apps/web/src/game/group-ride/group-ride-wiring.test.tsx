@@ -863,19 +863,24 @@ describe('the line waits for a rider who has stopped — ADR 0101 D-4.4, D-6.11'
     expect(simulation?.state.elapsed).toBeCloseTo(clockBefore + 30 + FRAME_MS / 1000, 9);
   });
 
-  it('leaves the same press without the group as it was: its Resume still rides ten seconds of the pause in one frame', async () => {
-    // Not this issue's to change: `simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE`, on every ride with no group.
+  it('rides none of the same press without the group either: its Resume rides one frame, not ten seconds of the pause (#3693)', async () => {
+    // #3693, the owner's ruling of 2026-12-03, "pause means pause everywhere":
+    // this case pinned the catch-up a solo ride kept until then. The whole of
+    // the solo ride's pause is `../solo-pause-wiring.test.tsx`.
     await ride({}, 40);
     const simulation = seen.simulations.at(-1);
     const riderBefore = simulation?.state.ride.distance as number;
     const riddenBefore = simulation?.state.ridden as number;
+    const speedBefore = simulation?.state.ride.speed as number;
     await clickThrough(button('Pause'));
     pending = [];
     nowMs += 30_000;
     await clickThrough(button('Resume'));
     await frames(1);
-    expect(simulation?.state.ridden).toBeCloseTo(riddenBefore + 10, 9);
-    expect(simulation?.state.ride.distance).toBeGreaterThan(riderBefore + 30);
+    expect(simulation?.state.ridden).toBeCloseTo(riddenBefore + FRAME_MS / 1000, 9);
+    const covered = (simulation?.state.ride.distance as number) - riderBefore;
+    expect(covered).toBeGreaterThan(0);
+    expect(covered).toBeLessThan(speedBefore * (FRAME_MS / 1000) * 1.1);
   });
 
   it('waits for a rider who stops pedalling with the ride not paused, and tells them', async () => {

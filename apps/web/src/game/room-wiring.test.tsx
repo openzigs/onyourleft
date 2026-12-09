@@ -457,6 +457,37 @@ describe('a ride in a room — #782, #783', () => {
     await pump(2);
     expect(hudText()).toContain('riding on your own');
   });
+
+  it('leaves the HUD’s Pause in a room as it was: the room’s clock, not a solo ride’s hold (#3693)', async () => {
+    // #3693 holds a solo ride through a pause; a room's ride is the room's
+    // (ADR 0038 D-4), so its first frame after Resume still rides the catch-up.
+    const room = new ScriptedRoom();
+    const { drawn } = await rideInRoom(room);
+    room.accept();
+    room.welcome(0);
+    // On a straight road north, the rider's marker's northing IS its odometer.
+    const odometer = (): number => drawn.at(-1)?.markers[0]?.z ?? Number.NaN;
+    await pump(16);
+    const before = odometer();
+    const press = (text: string) =>
+      queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
+        (button) => button.textContent === text,
+      );
+    await act(async () => {
+      press('Pause')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    pending = [];
+    nowMs += 30_000;
+    await act(async () => {
+      press('Resume')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    await pump(1);
+    expect(odometer() - before).toBeGreaterThan(30);
+  });
 });
 
 describe('the draft indicator on a ride in a room — #787, #327', () => {
