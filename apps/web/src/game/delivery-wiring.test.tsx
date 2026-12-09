@@ -598,6 +598,18 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
 
 let script: Script;
 
+/**
+ * Every name a parcel's landing has been heard by: #3012's two on the game bus
+ * and #2577's former pair on the cue bus, which the owner's ruling of
+ * 2026-12-09 dropped (#4038). Strings, so a cue named either way is caught.
+ */
+const LANDING_SOUNDS: readonly string[] = [
+  'delivery-delivered',
+  'delivery-missed',
+  'delivered',
+  'missed',
+];
+
 beforeAll(() => {
   const shadow = shadowRide(FRAMES);
   for (let seed = 1; seed < 400; seed += 1) {
@@ -687,6 +699,10 @@ interface RideResult {
   readonly nextHouses: readonly (string | undefined)[];
   /** Every short sound the ride played, in order (#2577), with the rider's sounds on. */
   readonly cues: readonly string[];
+  /** The short sounds played since the frame before, after each frame, in order (#4038). */
+  readonly cuesByFrame: readonly (readonly string[])[];
+  /** The Houses field's phrase after each frame, in order (#4038). */
+  readonly housesDetails: readonly (string | undefined)[];
 }
 
 /** The scripted ride, start to *End ride*, read and unmounted. */
@@ -703,9 +719,12 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
   const scoreDetails: (string | undefined)[] = [];
   const drawnAlong = new Map<number, number | undefined>();
   const nextHouses: (string | undefined)[] = [];
+  const cuesByFrame: string[][] = [];
+  const housesDetails: (string | undefined)[] = [];
   // #2577: the rider's sounds on, into a recording double.
   localStorage.setItem(CUES_STORAGE_KEY, JSON.stringify({ ...DEFAULT_CUES, enabled: true }));
   const sounds = recordingOutput();
+  let heard = 0;
   await rideTheTrace({
     delivery,
     sounds,
@@ -716,6 +735,11 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     onFrame: () => {
       scoreDetails.push(field('Score')?.detail);
       nextHouses.push(field('Next house')?.value);
+      housesDetails.push(field('Houses')?.detail);
+      cuesByFrame.push(
+        sounds.calls.slice(heard).flatMap((call) => (call.kind === 'playCue' ? [call.cue] : [])),
+      );
+      heard = sounds.calls.length;
       return Promise.resolve();
     },
   });
@@ -725,6 +749,8 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     scoreDetails,
     drawnAlong,
     nextHouses,
+    cuesByFrame,
+    housesDetails,
     started: [...startedRounds],
     houses: field('Houses'),
     score: field('Score'),
@@ -925,8 +951,8 @@ describe('a Delivery round inside a game ride — #1816', () => {
     expect(ride.said.some((text) => /^Delivered to the 1st house: 1 point\./.test(text))).toBe(
       true,
     );
-    // Heard: one hit's sound a delivered parcel, at least one landed on each house delivered.
-    const hits = ride.cues.filter((cue) => cue === 'delivered').length;
+    // Heard: #3012's game sound, one a delivered parcel, at least one landed on each house delivered.
+    const hits = ride.cues.filter((cue) => cue === 'delivery-delivered').length;
     expect(hits).toBeGreaterThanOrEqual(1);
     expect(hits).toBeLessThanOrEqual(tally.delivered);
     // The frames marked it at the house, the mark gone again by the ride's end.
@@ -935,7 +961,29 @@ describe('a Delivery round inside a game ride — #1816', () => {
     ).toBe(true);
     expect(ride.drawn.at(-1)?.delivery?.markers).toEqual([]);
     // An ordinary ride throws nothing, so it plays no landing sound and draws no mark.
-    expect(plain.cues.filter((cue) => cue === 'delivered' || cue === 'missed')).toEqual([]);
+    expect(plain.cues.filter((cue) => LANDING_SOUNDS.includes(cue))).toEqual([]);
+  });
+
+  it('plays exactly one landing sound for a parcel that lands on a house, with the ride’s sounds on — the owner’s ruling of 2026-12-09', async () => {
+    const ride = await withRound();
+    // The frames on which the Houses field's delivered count went up: a parcel landed on a house.
+    const deliveredOf = (detail: string | undefined): number =>
+      Number(/^(\d+)\u00a0delivered/.exec(detail ?? '')?.[1] ?? 0);
+    const landings = ride.housesDetails.flatMap((detail, index) =>
+      deliveredOf(detail) > deliveredOf(ride.housesDetails[index - 1]) ? [index] : [],
+    );
+    // Non-vacuity: the ride delivered.
+    expect(landings.length).toBeGreaterThan(0);
+    for (const index of landings) {
+      const heard = (ride.cuesByFrame[index] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
+      // #3012's game sound, once, and #2577's cue-bus pair never beside it.
+      expect(heard, `frame ${String(index)}`).toEqual(['delivery-delivered']);
+    }
+    // And no frame plays a landing sound twice, whichever it is.
+    for (const [index, cues] of ride.cuesByFrame.entries()) {
+      const heard = cues.filter((cue) => LANDING_SOUNDS.includes(cue));
+      expect(new Set(heard).size, `frame ${String(index)}`).toBe(heard.length);
+    }
   });
 
   it('sends the trainer the same writes, each grade at the same time, with the round as without it (DL5)', async () => {

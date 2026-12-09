@@ -352,7 +352,6 @@ import {
   endDeliveryRide,
   keepDeliveryWeek,
   keepLevelFinished,
-  landingCue,
   nextHouse,
   startDeliveryRide,
   stepDeliveryRide,
@@ -5501,13 +5500,12 @@ function GameScreen({
         }
         let owed = oweRoundChange(deliveryOwedRef.current, delivery.round, stepped.ride.round);
         for (let crash = 0; crash < stepped.crashes; crash += 1) owed = oweCrash(owed);
-        // #2577: each parcel that came down, said with what it earned, and
-        // heard: one sound a frame, a hit's over a miss's. Its sentence is owed
-        // on the same step and the Score field shows it, so the sound is never
-        // the only carrier (`audio-cues.ts`).
+        // #2577: each parcel that came down, said with what it earned. It is
+        // heard once, by #3012's `delivery-delivered` or `delivery-missed` on
+        // the game bus above, and by nothing on the cue bus (the owner's ruling
+        // of 2026-12-09). Its sentence is owed on the same step and the Score
+        // field shows it, so the sound is never the only carrier (`audio-cues.ts`).
         for (const landed of stepped.landed) owed = oweLanded(owed, landed);
-        const landingSound = landingCue(stepped.landed);
-        if (landingSound !== undefined) cuesRef.current?.cue(landingSound);
         // #2454: and drawn — the rider goes down where they are and gets back
         // up. A drawing only: nothing here is read by the simulation above.
         if (stepped.crashes > 0) {

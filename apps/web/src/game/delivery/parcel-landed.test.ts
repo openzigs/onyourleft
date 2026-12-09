@@ -20,7 +20,6 @@ import { LANDED_MARK_AHEAD_METRES, deliveryInView } from './in-view';
 import {
   LANDING_SHOWN_SECONDS,
   LANDING_SHOWN_TICKS,
-  landingCue,
   startDeliveryRide,
   stepDeliveryRide,
   type DeliveryRide,
@@ -384,24 +383,5 @@ describe('a landing’s mark, always where the chase camera sees it — the owne
     }).markers;
     expect(marks).toEqual(without);
     expect(marks).toHaveLength(1);
-  });
-});
-
-describe('a landing’s sound — #2577', () => {
-  const at = (kind: ParcelLanded['kind']): ParcelLanded => ({
-    kind,
-    tick: 0,
-    points: 0,
-    along: 0,
-    across: 0,
-    side: 'right',
-  });
-
-  it('is the hit’s for a delivery, the miss’s for a miss or a no-delivery, and none for no landing', () => {
-    expect(landingCue([at('delivered')])).toBe('delivered');
-    expect(landingCue([at('missed')])).toBe('missed');
-    expect(landingCue([at('no-delivery')])).toBe('missed');
-    expect(landingCue([at('missed'), at('delivered')])).toBe('delivered');
-    expect(landingCue([])).toBeUndefined();
   });
 });

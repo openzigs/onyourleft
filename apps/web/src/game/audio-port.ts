@@ -52,10 +52,11 @@ export type GroupRideCueName =
 /**
  * The ride's short sounds: the interval and distance sounds (#400) and the
  * group ride's (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
- * Since #2577 a Delivery parcel's landing has two: a hit's rising pair and a
- * miss's falling one.
+ * A Delivery parcel's landing has none here: it is heard once, as the game
+ * bus's `delivery-delivered` or `delivery-missed` (#3012), the owner's ruling
+ * of 2026-12-09 on #4038.
  */
-export type RideCueName = 'interval' | 'distance' | 'delivered' | 'missed' | GroupRideCueName;
+export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
 
 /**
  * The menus' three short sounds — #946: a soft *select*, a *confirm* and a

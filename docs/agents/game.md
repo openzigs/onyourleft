@@ -1679,8 +1679,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         points it moved the score by): a `delivered` ring on
                         the house, a `missed` cross where it fell (two marker
                         kinds, 28 triangles an instance, no draw call), the
-                        Score field's word under the score, its sentence,
-                        and a `delivered` or `missed` sound
+                        Score field's word under the score and its
+                        sentence. It is heard once, by #3012's game-bus
+                        `delivery-delivered`; #2577's own cue-bus pair was
+                        dropped as a duplicate (owner, 2026-12-09)
     src/game/delivery/steer.ts, src/game/lanes.ts, src/game/steer-port.ts
                         lane steering in a Delivery round (#1820): three
                         lanes, a steady 0.4 s move between them, keys A and
