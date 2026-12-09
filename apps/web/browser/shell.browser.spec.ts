@@ -4436,7 +4436,7 @@ async function readMusic(page: Page): Promise<MusicReading> {
 }
 
 test.describe('#2058 — the menus’ music, in a real engine', () => {
-  test('nothing before a press; then the loop plays through the music bus, and stops on each ride route', async ({
+  test('nothing before a press; then the loop plays through the music bus, and stops on each ride route and Settings', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -4462,7 +4462,8 @@ test.describe('#2058 — the menus’ music, in a real engine', () => {
     const started = (await readMusic(page)).time;
     await expect.poll(async () => (await readMusic(page)).time).not.toBe(started);
 
-    for (const ride of ['#/ride', '#/game']) {
+    // #4013: Home only, so Settings, a menu route, is silent as a ride route is.
+    for (const ride of ['#/ride', '#/game', '#/settings']) {
       await page.evaluate((hash) => {
         window.location.hash = hash;
       }, ride);

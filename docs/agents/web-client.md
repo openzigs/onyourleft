@@ -788,6 +788,8 @@ apps/                 AGPL-3.0-or-later, without exception
                         `tools/audio/encode-menu-music.sh`;
                         `tools/audio/menu-music.test.ts` holds its seam, its
                         3 MB budget and its `ASSETS.toml` row.
+                        Since #4013 the loop is heard on Home only
+                        (`heardHere`): any other route fades it out.
                         ⚠️ Since #2292 the navigation is SIX destinations, the
                         owner's ruling that added Games: `theme.css` §"SIX IN A
                         ROW" keeps them one row at 320 px (no gap, a 2.75rem
