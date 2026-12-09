@@ -147,5 +147,14 @@
  *   Raised as 14 and 17 were, so a replay says the cues it was ridden with.
  *   Nothing a bot rides is changed: the line decides what it decided under
  *   17.
+ * - **22** (#3424, ADR 0101's amendment of 2026-12-09): the rider may change
+ *   the group's target while they ride, a step *Slower* or *Faster*. The plan
+ *   is solved again for the road left from the rider's odometer at the press
+ *   (on a loop, the lap) and taken once it is solved, and the ledger restarts
+ *   at the press (`step.ts` §`retargetGroupRide`). The kept ride lists each
+ *   change taken with the target it set and the ride time it was taken at
+ *   (`GroupRideFact.presses`, `slower` and `faster`), so a replay hands the
+ *   line the same plan on the same tick. A ride with no such press is ridden
+ *   as under 17.
  */
-export const GROUP_RIDE_CODE_VERSION = 21;
+export const GROUP_RIDE_CODE_VERSION = 22;

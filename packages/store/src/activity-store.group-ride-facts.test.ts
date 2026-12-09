@@ -131,6 +131,20 @@ const BAD: readonly unknown[] = [
   { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 3_601 }] },
   // And no other press carries any.
   { ...FACT, presses: [{ at: 20, press: 'pull-off', seconds: 40 }] },
+  // #3424: a change of the target, which the line replays from: the target it
+  // set, above nought, and when it was taken, never before it was pressed.
+  { ...FACT, presses: [{ at: 20, press: 'faster', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: '9', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'slower', targetSpeed: 0, takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'slower', targetSpeed: Number.NaN, takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 19.5 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: '21' }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 21, seconds: 30 }] },
+  // And no other press carries either.
+  { ...FACT, presses: [{ at: 20, press: 'pull-off', targetSpeed: 9 }] },
+  { ...FACT, presses: [{ at: 20, press: 'sit-in', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 40, targetSpeed: 9 }] },
   // #3420: a kind of ride from outside the list, or not a word.
   { ...FACT, kind: 'race' },
   { ...FACT, kind: 'Drop' },
@@ -322,6 +336,48 @@ describe('the group ride kept with its ride — #3303', () => {
     );
     expect(read.pressed?.rideFacts?.groupRide).toStrictEqual(pressed);
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
+  });
+
+  it('keeps each Slower and Faster press with the target it set and when it was taken, in order among the others, on a fresh connection; a ride with none reads none (#3424)', async () => {
+    const open = await opened();
+    const changed: GroupRideFact = {
+      ...FACT,
+      version: 18,
+      presses: [
+        { at: 12, press: 'faster', targetSpeed: 8.611, takenAt: 12.25 },
+        { at: 12.1, press: 'sit-in' },
+        { at: 40, press: 'faster', targetSpeed: 8.889, takenAt: 41.5 },
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'slower', targetSpeed: 8.611, takenAt: 90 },
+      ],
+    };
+    const plain: GroupRideFact = {
+      ...FACT,
+      version: 18,
+      presses: [
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'pull-length', seconds: 40 },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: changed } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: plain } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        changed: await store.getActivity(ATHLETE_A, ride.id),
+        plain: await store.getActivity(ATHLETE_A, other.id),
+      }),
+    );
+    expect(read.changed?.rideFacts?.groupRide).toStrictEqual(changed);
+    expect(read.plain?.rideFacts?.groupRide).toStrictEqual(plain);
+    expect(
+      read.plain?.rideFacts?.groupRide?.presses?.some(
+        (each) => each.press === 'slower' || each.press === 'faster',
+      ),
+    ).toBe(false);
   });
 
   it('keeps each pull length the rider chose with its seconds, among the other presses (#3631)', async () => {

@@ -170,6 +170,7 @@ describe('a group ride keeps the rider’s chosen arrangement — #3495', () => 
       sitIn: () => undefined,
       pullSeconds: 30,
       pullLength: () => undefined,
+      changeTarget: () => undefined,
     };
     const marked = async (props: Partial<Parameters<typeof HudPanel>[0]>): Promise<boolean> => {
       mounted?.unmount();

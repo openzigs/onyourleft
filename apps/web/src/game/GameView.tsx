@@ -409,7 +409,7 @@ import {
   type GroupRideChoice,
   type GroupRideUnavailable,
 } from './group-ride/choice';
-import { groupPlanner } from './group-ride/plan-solve';
+import { GroupPlanner, groupPlanner } from './group-ride/plan-solve';
 import type { GroupRideSuggestPort } from './group-ride/suggest-port';
 import {
   groupRideDrawing,
@@ -419,8 +419,11 @@ import {
   groupRideTimed,
   groupRideStrip,
   changeGroupPullLength,
+  groupRetargetWant,
   pressGroupPullOff,
+  pressGroupTarget,
   setGroupSitIn,
+  takeGroupRetarget,
   startGroupRideSession,
   stepGroupRideSession,
   type GroupRideSession,
@@ -2822,6 +2825,22 @@ function GameScreen({
    * `undefined` on every other ride. @see GroupRideSession
    */
   const groupRideRef = useRef<GroupRideSession | undefined>(undefined);
+  /**
+   * #3424: the planner a ride's change of the group's target is solved in,
+   * off this thread, made at the first press. Its own and not the chooser's
+   * (`groupPlanner()`), whose newer wants would stop this one's solve.
+   */
+  const groupRetargetPlannerRef = useRef<GroupPlanner | undefined>(undefined);
+  const groupRetargetPlanner = (): GroupPlanner => {
+    groupRetargetPlannerRef.current ??= new GroupPlanner();
+    return groupRetargetPlannerRef.current;
+  };
+  useEffect(
+    () => () => {
+      groupRetargetPlannerRef.current?.stop();
+    },
+    [],
+  );
   /**
    * Whether a group ride is standing still under a pause the rider made
    * themselves, on the Ride screen before the game, which only a resume ends
@@ -5586,6 +5605,20 @@ function GameScreen({
       // bots and its cues, until the ride resumes. The simulation ran no step
       // on such a frame (`groupPaused`, above), and the session is still told
       // of it, once a frame, so that it is drawn held.
+      // #3424: a change of the group's target the rider pressed, taken on the
+      // first frame its plan is known, before this frame's steps ride it. It
+      // is solved in the planner's worker, never here; a press toward the
+      // road's reach that was refused asks its edge, which is asked for here.
+      const retargeting = groupRideRef.current;
+      if (retargeting?.retarget !== undefined) {
+        const planner = groupRetargetPlanner();
+        const taken = takeGroupRetarget(retargeting, (want) =>
+          planner.peek(want.course, want.targetSpeed, want),
+        );
+        groupRideRef.current = taken;
+        const still = groupRetargetWant(taken);
+        if (still !== undefined && taken.retarget !== retargeting.retarget) planner.want([still]);
+      }
       const grouped = groupRideRef.current;
       if (grouped !== undefined && (stepsRun > 0 || groupPaused)) {
         const ridden = stepGroupRideSession(grouped, {
@@ -6979,6 +7012,22 @@ function GameScreen({
                   const now = groupRideRef.current;
                   if (now === undefined) return;
                   groupRideRef.current = changeGroupPullLength(now, change);
+                  setGroupChoices((choices) => choices + 1);
+                },
+                // #3424: the group's target a step slower or faster. The press
+                // asks the plan of the road left of the ride's own planner,
+                // which solves it off this thread; the frame loop takes it.
+                // A newer press overtakes one not yet solved.
+                targetLimit: grouped.targetLimit,
+                changeTarget: (change) => {
+                  const now = groupRideRef.current;
+                  if (now === undefined) return;
+                  const pressed = pressGroupTarget(now, change, unitsRef.current);
+                  groupRideRef.current = pressed;
+                  const want = groupRetargetWant(pressed);
+                  if (want !== undefined && pressed.retarget !== now.retarget) {
+                    groupRetargetPlanner().want([want]);
+                  }
                   setGroupChoices((choices) => choices + 1);
                 },
               };

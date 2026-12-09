@@ -570,6 +570,46 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
 }
 
 /**
+ * The front of the line's odometer, metres, with the rider at `rider`: what
+ * the ledger is read at (a bot's, or the rider's own while they are on the front).
+ */
+export function groupFrontOdometer(state: GroupRideState, rider: MemberView): number {
+  const front = state.rotation.order[0];
+  const bot = front === undefined ? undefined : state.bots[front];
+  return bot === undefined ? rider.distanceM : bot.distanceM;
+}
+
+/** The ledger as it stood at a press that changed the target (#3424). */
+export interface GroupRetargetPoint {
+  /** The front's odometer at the press, metres ({@link groupFrontOdometer}). */
+  readonly frontM: number;
+  /** The ledger's riding seconds at the press. */
+  readonly ridingSeconds: number;
+}
+
+/**
+ * The group on `plan`, a new target's, from a press made at `pressed`
+ * (#3424, ADR 0101's amendment of 2026-12-09): **the ledger restarts at the
+ * press**, on time at the front's odometer there on the new plan, and keeps
+ * the riding booked since (the plan may be taken some ticks after the press,
+ * once it is solved). So what the group was late or early before the press is
+ * not chased after it, and the new number is the average from the press on.
+ * Nothing else of the state changes: the speed asked is carried into the new
+ * plan's as it is into a change of grade.
+ */
+export function retargetGroupRide(
+  state: GroupRideState,
+  plan: GroupPlan,
+  pressed: GroupRetargetPoint,
+): GroupRideState {
+  const since = Math.max(0, state.ledger.ridingSeconds - pressed.ridingSeconds);
+  return {
+    ...state,
+    ledger: { ridingSeconds: plan.plannedSecondsAt(pressed.frontM) + since },
+  };
+}
+
+/**
  * The group one tick on. See the file comment for what each bot rides.
  *
  * @throws {GroupRideError} `view-out-of-range` for a tick that does not cover

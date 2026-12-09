@@ -685,6 +685,7 @@ function GroupControls(): JSX.Element {
               // #3631: the pull's length at its widest, *120 s*, where *Longer pull* is at its end.
               pullSeconds: 120,
               pullLength: () => undefined,
+              changeTarget: () => undefined,
             }}
           />
         </section>
