@@ -259,7 +259,7 @@ function workKey(entry: AssetEntry): string {
  * package declares, so no closure does either.
  *
  * The one today is Binomial's **Basis Universal** transcoder, v1.50, which
- * `three@0.185.1` (MIT) vendors under `examples/jsm/libs/basis/` and
+ * `three@0.187.0` (MIT) vendors under `examples/jsm/libs/basis/` and
  * `tools/basis/transcoder-plugin.ts` copies into `realistic/basis/` for the
  * realistic world's KTX2 textures. It is **Apache-2.0** — its README and
  * upstream's `LICENSE` at the v1.50 tag, read by hand on 2026-09-27 because
@@ -287,7 +287,7 @@ export const COPIED_WORKS: readonly AssetEntry[] = [
   'basis_transcoder.wasm',
 ].map((file) => ({
   path: `realistic/basis/${file}`,
-  source: 'Basis Universal v1.50, as three 0.185.1 vendors it, copied into the build',
+  source: 'Basis Universal v1.50, as three 0.187.0 vendors it, copied into the build',
   licence: 'Apache-2.0',
   read: '2026-09-27',
   sha256: '',
