@@ -610,3 +610,16 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   [#3523](https://github.com/openzigs/onyourleft/issues/3523). It supersedes D-3's last bullet (the
   stylised default, the measurement it waited for, and the floor device never defaulted to realism)
   and no other part of D-3 or of this ADR.
+- **2026-12-09** — **three.js is pinned at 0.187.0, no longer 0.185.1.** D-2 names the engine as
+  *"three.js, pinned at 0.185.1"*, and D-8 and "What was read" measure the installed `three@0.185.1`.
+  On the owner's ruling of 2026-12-09 on Dependabot's
+  [#3559](https://github.com/openzigs/onyourleft/pull/3559), the app pins `three` and `@types/three`
+  at 0.187.0. The engine, the renderer file and everything else D-2 lists are unchanged. What the
+  move owed, taken from the installed tree on 2026-12-09: `PMREMGenerator`, `HDRLoader.js`,
+  `GLTFLoader.js` and `KTX2Loader.js` still resolve where they did, and
+  `examples/jsm/libs/basis/` is byte-identical to 0.185.1's, so D-8's 527 333-byte
+  `basis_transcoder.wasm` is unchanged. One change reaches this ADR's world: 0.187's `GLTFLoader`
+  hands an embedded KTX2 image to `KTX2Loader` as bytes instead of fetching it back through a
+  `blob:` URL (mrdoob/three.js#35193), so the demo page's `connect-src` no longer allows `blob:`.
+  The generated trees stay recorded as made on three 0.185.1; their digests are unchanged under
+  0.187.0, and `generated-trees.test.ts` holds that.

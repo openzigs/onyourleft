@@ -8380,8 +8380,9 @@ export interface RealisticLoaders {
 
 /**
  * What a realistic model file may fetch besides itself: nothing. Every
- * committed realistic GLB embeds its images, which three reads through `blob:`
- * URLs of its own making, so any other URL a file declared would be the
+ * committed realistic GLB embeds its images — KTX2, which three 0.187 reads
+ * from the bytes; any other kind it would read through a `blob:` URL of its
+ * own making (#3559) — so any other URL a file declared would be the
  * network — the posture `scenery-models.ts` §`sceneryResourceUrl` takes for the
  * stylised pack.
  *

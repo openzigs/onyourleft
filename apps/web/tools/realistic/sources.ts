@@ -2127,10 +2127,15 @@ export const PINNED_BLENDER = 'Blender 4.4.3';
  *
  * ⚠️ **three.js is part of the pin.** EZ-Tree places every limb with three's
  * own vectors, Euler angles and quaternions (its `peerDependency`), so the
- * numbers it makes are those of the `three` this app pins too —
- * {@link EZ_TREE_THREE}. A bump of either moves `generated-trees.ts`
- * §`GENERATED_TREES`' digests or does not, and `generated-trees.test.ts` says
- * which before anything is committed.
+ * numbers it makes are those of the `three` this app pins too. The committed
+ * trees were made on {@link EZ_TREE_THREE}. A bump of either moves
+ * `generated-trees.ts` §`GENERATED_TREES`' digests or does not, and
+ * `generated-trees.test.ts` says which before anything is committed: the app
+ * may run a later three only while every digest still matches, and then
+ * {@link EZ_TREE_THREE} and the rows that name it stay as they are (the
+ * owner's ruling on #3559, 2026-12-09; `ez-tree.ts` §`ezTreeThreeFault`). A
+ * NEW tree is made on {@link EZ_TREE_THREE}, or this constant moves and every
+ * row that names it is rewritten in the same change.
  */
 export const EZ_TREE_VERSION = '1.1.0';
 

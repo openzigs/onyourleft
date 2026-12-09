@@ -194,16 +194,50 @@ test.describe('the demo’s built page and the realistic world — #1683', () =>
     expect(served.elsewhere).toEqual([]);
   });
 
-  test('control: without blob: in connect-src the page is refused its own textures', async ({
+  /**
+   * #3559: `connect-src` is `'self'` alone. #1683 allowed `blob:` because
+   * three 0.185's GLTFLoader fetched each embedded texture back through a
+   * `blob:` URL; three 0.187 hands an embedded KTX2 image to KTX2Loader as
+   * bytes, and every committed GLB embeds KTX2 only. The first test above is
+   * the claim that nothing needs `blob:` any more — it draws the realistic
+   * world with no violation. These two are its controls: a `blob:` fetch on
+   * the page as built IS refused and IS recorded, so an empty list there is a
+   * measurement; and under #1683's policy the same fetch goes through, so the
+   * refusal is the narrowed policy's.
+   */
+  const fetchBlob = (page: Page): Promise<string> =>
+    page.evaluate(async () => {
+      const url = URL.createObjectURL(new Blob(['texture'], { type: 'image/ktx2' }));
+      try {
+        return await (await fetch(url)).text();
+      } catch {
+        return 'refused';
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    });
+
+  test('control: the page as built refuses a blob: fetch, and the refusal is recorded', async ({
     page,
   }) => {
-    test.setTimeout(REALISTIC_LOAD_BUDGET_MS + 30_000);
-    const refused = built.replace("connect-src 'self' blob:;", "connect-src 'self';");
-    expect(refused).not.toBe(built);
-    await serve(page, refused);
+    expect(built).toContain("connect-src 'self';");
+    await serve(page, built);
+    expect(await fetchBlob(page)).toBe('refused');
     await expect
-      .poll(async () => (await seen(page)).violations, { timeout: REALISTIC_LOAD_BUDGET_MS })
+      .poll(async () => (await seen(page)).violations)
       // A browser reports a `blob:` URL by its scheme alone.
       .toContain('connect-src blob');
+  });
+
+  test('control: with #1683’s blob: in connect-src, the same fetch goes through', async ({
+    page,
+  }) => {
+    const widened = built.replace("connect-src 'self';", "connect-src 'self' blob:;");
+    expect(widened).not.toBe(built);
+    await serve(page, widened);
+    expect(await fetchBlob(page)).toBe('texture');
+    expect((await seen(page)).violations.filter((each) => each.startsWith('connect-src'))).toEqual(
+      [],
+    );
   });
 });

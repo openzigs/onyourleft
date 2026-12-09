@@ -40,8 +40,9 @@ describe('the demo page refuses the network — #1645', () => {
   it('carries the policy the issues name, and nothing wider', () => {
     const policy = policyOf(DEMO_PAGE);
     expect(policy.get('default-src')).toEqual(["'self'"]);
-    // #1683: `blob:` is the page's own memory — GLTFLoader's embedded textures.
-    expect(policy.get('connect-src')).toEqual(["'self'", 'blob:']);
+    // #3559: not `blob:` either. #1683 allowed it for GLTFLoader's embedded
+    // textures, which three 0.187 no longer fetches back through a `blob:` URL.
+    expect(policy.get('connect-src')).toEqual(["'self'"]);
     expect(policy.get('worker-src')).toEqual(["'self'", 'blob:']);
     expect(policy.get('img-src')).toEqual(["'self'", 'blob:', 'data:']);
     // #1683: the owner's ruling lets the KTX2 transcoder run here.
@@ -76,7 +77,7 @@ describe('the demo page refuses the network — #1645', () => {
       scriptHash(text ?? ''),
     ]);
     // Nothing else about the policy moved.
-    expect(policyOf(built).get('connect-src')).toEqual(["'self'", 'blob:']);
+    expect(policyOf(built).get('connect-src')).toEqual(["'self'"]);
   });
 });
 
