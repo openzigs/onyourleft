@@ -944,7 +944,7 @@ describe('the pull-off press — #3307, ADR 0101 D-3.7', () => {
     expect(groupRideDrawing(last(frames), 123.4, 0).riderDistance).toBe(123.4);
   });
 
-  it('#3442: a rider who pulls off and rides up the road beside the line is off the front, and told so', () => {
+  it('#3442: a rider who pulls off and rides up the road beside the line is told so, and is not off the front', () => {
     const front = toTheFront(started({ bots: 3 }));
     /** After the press, aside at `overMps` over the group's speed now, with a live 250 W. */
     const pullOffAt = (overMps: number): GroupRideSession[] => {
@@ -971,22 +971,24 @@ describe('the pull-off press — #3307, ADR 0101 D-3.7', () => {
     const changeFrom = (pullOffAt(0).find(aside) as GroupRideSession).state.rotation.pull
       ?.fromMs as number;
 
-    // 0.5 m/s over the line, beside it, too slow to be riding away on a break (2 km/h): the
-    // standing and the role say so while still aside ...
+    // 0.5 m/s over the line, beside it, too slow to be riding away on a break (2 km/h). The
+    // cue says so while still aside: past the front, ease back into the line ...
     const away = pullOffAt(0.5);
-    const ahead = away.filter((frame) => aside(frame) && frame.role === 'off-the-front');
-    expect(ahead.length).toBeGreaterThan(0);
-    expect(ahead.every((frame) => frame.state.noDrop.standing === 'off-the-front')).toBe(true);
+    const told = away.filter((frame) => aside(frame) && frame.cue?.kind === 'past-front');
+    expect(told.length).toBeGreaterThan(0);
     // ... never inside the change's grace, in which the line is yet to come by ...
-    const firstAhead = (ahead[0] as GroupRideSession).state.atMs;
-    expect(firstAhead - changeFrom).toBeGreaterThanOrEqual(ROTATION_RIDER_GRACE_MS);
-    // ... the strip reads *Ahead*, and the cue says so: past the front, ease back into the line.
-    expect(groupRideStrip(ahead[0] as GroupRideSession, true).ahead).toBe(true);
-    expect(away.some((frame) => aside(frame) && frame.cue?.kind === 'past-front')).toBe(true);
+    const firstTold = (told[0] as GroupRideSession).state.atMs;
+    expect(firstTold - changeFrom).toBeGreaterThanOrEqual(ROTATION_RIDER_GRACE_MS);
+    // ... and they are not off the front, which is a real break (ADR 0101, 2026-12-01): aside,
+    // their standing is with the line, their role drifting back, and the strip is not *Ahead*.
+    const beside = away.filter(aside);
+    expect(beside.every((frame) => frame.state.noDrop.standing === 'with')).toBe(true);
+    expect(beside.every((frame) => frame.role === 'drifting-back')).toBe(true);
+    expect(beside.some((frame) => groupRideStrip(frame, true).ahead === true)).toBe(false);
 
-    // A rider who eases as asked, or who only holds the line's speed, is drifting back: never off the front.
+    // A rider who eases as asked, or who only holds the line's speed, is not told past-front.
     for (const overMps of [-1, 0]) {
-      expect(pullOffAt(overMps).some((frame) => frame.role === 'off-the-front')).toBe(false);
+      expect(pullOffAt(overMps).some((frame) => frame.cue?.kind === 'past-front')).toBe(false);
     }
   });
 

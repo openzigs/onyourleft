@@ -44,6 +44,7 @@ import {
   REJOIN_WATCH_SECONDS,
   rejoinsOf,
   scoreRide,
+  type RideScore,
 } from './score';
 
 const NO_MARKS = {
@@ -347,8 +348,29 @@ describe('the marks', () => {
     expect(markRide('surger', 'flat', none).map((each) => [each.mark, each.passed])).toEqual([
       ['surging-said', false],
       ['holds-the-plan', true],
+      ['aside-not-ahead', true],
+      ['aside-told', false],
     ]);
     expect(markRide('surger', 'rolling', none)).toEqual([]);
+  });
+
+  it('#3442: a rider aside and up the road is told past-front, and never counted off the front', () => {
+    const passed = (rider: 'surger' | 'effort-180', course: 'flat' | 'hilly', score: RideScore) =>
+      Object.fromEntries(
+        markRide(rider, course, score)
+          .filter((each) => each.mark.startsWith('aside-'))
+          .map((each) => [each.mark, each.passed]),
+      );
+    const told = scoreRide(record(seconds(60), { marks: { ...NO_MARKS, 'past-front': 1 } }));
+    expect(passed('surger', 'hilly', told)).toEqual({
+      'aside-not-ahead': true,
+      'aside-told': true,
+    });
+    const ahead = scoreRide(
+      record(seconds(60, (at) => ({ role: at < 5 ? 'off-the-front' : 'last-wheel' }))),
+    );
+    expect(passed('effort-180', 'hilly', ahead)).toEqual({ 'aside-not-ahead': false });
+    expect(passed('effort-180', 'flat', ahead)).toEqual({});
   });
 
   it('#3499: the line dragged by a rider on the front is the most of one turn, on the mean; and an overstay is held to its bound', () => {

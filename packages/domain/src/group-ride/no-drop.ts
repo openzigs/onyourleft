@@ -24,25 +24,7 @@
  * | `gapped` | more than {@link NO_DROP_GAPPED_METRES} behind it, inside the draft's reach |
  * | `off-the-back` | more than {@link NO_DROP_REACH_METRES} behind it |
  * | `off-the-front` | on a real break (below), and from then until they are behind the line's last bot again, or have been behind its front bot for {@link NO_DROP_CAUGHT_DWELL_MS} |
- * | `off-the-front`, aside | aside after a pull, past the change's grace, and more than the wheel band ahead of every bot (below, #3442) |
  * | `with` | anything else, a rider on the front included |
- *
- * **A rider aside after a pull and up the road of the whole line** (#3442)
- * is `off-the-front` ({@link NoDropState.aheadAside}) once the change has run
- * `ROTATION_RIDER_GRACE_MS` (10 s, in which the line is not yet meant to have
- * come by them) and they are more than `ROTATION_WHEEL_BAND_METRES` (1 m)
- * ahead of every bot of the line; held until a bot is level with them, or
- * they are aside no more. So their role reads `off-the-front`, the strip
- * *Ahead* and the cue selector's `past-front` correction applies, which asks
- * them to ease, never for more (ADR 0101 D-5.4). Until #3442 a rider who
- * pulled off and held or raised their power was `with`, `drifting-back`, up
- * to tens of metres up the road of the line. **It is a reading and no more**:
- * the line decides for them as for a rider `with` it (its pace, a wait if they
- * stop, the seat the road gives them once seated, a real break timed as for
- * anyone), so nothing a bot rides changes. The bound is the change's own: the
- * rotation seats an aside rider it is not passing
- * `ROTATION_RIDER_UNPASSED_MS` after the grace, and any at
- * `ROTATION_RIDER_CHANGE_MOST_MS`.
  *
  * A rider at the back of the line, the usual place to lose a wheel, is
  * measured from the line's last bot. Bots behind a rider in the middle of the
@@ -351,7 +333,6 @@ import { gradeAt, type RouteProfile } from '../route/profile';
 import { GroupRideError } from './errors';
 import { unknownValue, type LinePhase, type RiderRole } from './roles';
 import {
-  ROTATION_RIDER_GRACE_MS,
   ROTATION_RIDER_WHEEL_BAND_METRES,
   ROTATION_WHEEL_BAND_METRES,
   ROTATION_WINDOW_MS,
@@ -731,13 +712,6 @@ export interface NoDropState {
   readonly liftedAtMs: number | null;
   /** Since when a rider off the front has been behind the line's front bot, or `null` (#3593). */
   readonly caughtSinceMs: number | null;
-  /**
-   * Whether {@link standing} is `off-the-front` only because the rider is
-   * aside after a pull and up the road of the whole line (#3442, §1): the
-   * line decides for them as for a rider `with` it, and the next window
-   * reads them so.
-   */
-  readonly aheadAside: boolean;
 }
 
 /** What the rule reads. */
@@ -876,7 +850,6 @@ export function startNoDrop(atMs: number, fromRest = false): NoDropState {
     liftingSinceMs: null,
     liftedAtMs: null,
     caughtSinceMs: null,
-    aheadAside: false,
   };
 }
 
@@ -884,8 +857,7 @@ export function startNoDrop(atMs: number, fromRest = false): NoDropState {
  * The rider's role with their standing: `off-the-back` and `off-the-front`
  * in place of any role, and `gapped` in place of a wheel's. A rider who is
  * aside after a pull keeps `drifting-back` or `latching` while they are
- * inside the reach, which is what the cues for a drift back read, unless
- * they are up the road of the whole line (§1, #3442). A
+ * inside the reach, which is what the cues for a drift back read. A
  * `dropped` rider (#3420) has no role in the line, and `role` is not read.
  */
 export function noDropRole(standing: RiderStanding, role: RiderRole | undefined): RiderRole {
@@ -932,10 +904,6 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   }
   const frontId = rotation.order[0] as string;
   const frontM = at(frontId).distanceM;
-  // Where the rider stood at the last window, as the line decides for them:
-  // one up the road of the line only while aside after a pull (#3442) stood
-  // with it.
-  const was: RiderStanding = state.aheadAside ? 'with' : state.standing;
 
   // Every bot of the line, the one aside after a pull included: a rider is
   // clear of the line only once they are clear of all of them, and on a break
@@ -1008,17 +976,22 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   // Clear for the dwell and not riding away from the line, or carried clear of it: they are its front.
   const settled = (dwelt && pullingAway <= 0) || clearCarried;
   const broke =
-    was !== 'off-the-front' && dwelt && opening && leadM - clearFromM >= NO_DROP_BREAK_AWAY_METRES;
+    state.standing !== 'off-the-front' &&
+    dwelt &&
+    opening &&
+    leadM - clearFromM >= NO_DROP_BREAK_AWAY_METRES;
   // Off the front from the break until they are behind the line's last bot
   // again, or have been behind its front bot for the caught dwell (#3593):
   // the line has them back, and they take the seat the road gives them.
   const lastBot = [...rotation.order].reverse().find((id) => id !== riderId);
   const firstBot = rotation.order.find((id) => id !== riderId);
   const caught =
-    was === 'off-the-front' && firstBot !== undefined && rider.distanceM < at(firstBot).distanceM;
+    state.standing === 'off-the-front' &&
+    firstBot !== undefined &&
+    rider.distanceM < at(firstBot).distanceM;
   const caughtSinceMs = caught ? (state.caughtSinceMs ?? view.atMs) : null;
   const stillAway =
-    was === 'off-the-front' &&
+    state.standing === 'off-the-front' &&
     lastBot !== undefined &&
     rider.distanceM > at(lastBot).distanceM &&
     !(caughtSinceMs !== null && view.atMs - caughtSinceMs >= NO_DROP_CAUGHT_DWELL_MS);
@@ -1050,7 +1023,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   } else if (
     seat > 0 &&
     (!clear || settled) &&
-    was === 'with' &&
+    state.standing === 'with' &&
     state.hold === null &&
     state.behindM <= ROTATION_WHEEL_BAND_METRES &&
     (rotation.phase === 'steady' || rotation.phase === 'changing' || rotation.phase === 'latching')
@@ -1095,7 +1068,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     } else if (last !== undefined) {
       const upTheRoad = ahead.filter((id) => at(id).distanceM >= rider.distanceM);
       const tail =
-        was === 'dropped'
+        state.standing === 'dropped'
           ? lineTail(ahead.filter((id) => id !== state.sweep))
           : drop
             ? (upTheRoad[upTheRoad.length - 1] ?? last)
@@ -1124,7 +1097,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     order = [...order.filter((id) => id !== riderId), riderId];
   }
   let warningEndsAtMs: number | null = null;
-  if (was === 'dropped') {
+  if (state.standing === 'dropped') {
     // A bot aside and up the road from them latches on first: the rider joins behind it.
     const latchingAhead = aside !== null && at(aside).distanceM > rider.distanceM;
     // Inside the reach while the line regroups for them (#3421), they are back on too.
@@ -1140,17 +1113,6 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       if (aside === riderId) aside = null;
     }
   }
-  // Aside after a pull and up the road of the whole line (#3442, §1): past
-  // the change's grace, more than the wheel band ahead of every bot; held
-  // until a bot is level with them, or they are aside no more. Their
-  // standing says so, and the line decides for them as for one with it.
-  const aheadAside =
-    aside === riderId &&
-    (state.aheadAside
-      ? leadM > 0
-      : pull !== null &&
-        view.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
-        leadM > ROTATION_WHEEL_BAND_METRES);
 
   const behind = standing === 'gapped' || standing === 'off-the-back' || standing === 'dropped';
   const sweep = behind && !drop ? sweeper : null;
@@ -1461,7 +1423,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     state: {
       nextWindowAtMs,
       hold,
-      standing: aheadAside ? 'off-the-front' : standing,
+      standing,
       sweep,
       towing,
       towRestUntilMs,
@@ -1495,7 +1457,6 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
       liftingSinceMs,
       liftedAtMs,
       caughtSinceMs,
-      aheadAside,
     },
     rotation: line,
   };
