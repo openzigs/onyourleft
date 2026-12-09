@@ -137,13 +137,14 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-three scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-four scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
 efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told`,
-#3446's `sits-in` and #3760's `brief-stop`, whose stop and start again a case rides twice)
+#3446's `sits-in`, #3760's `brief-stop`, whose stop and start again a case rides twice, and
+#3406's `crest-stop`, three minutes just short of a crest)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
 for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
@@ -173,8 +174,8 @@ it, never `off-the-front`, and one re-seat for a real break.
 `sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
 3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
 under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
-does, an attack is still counted, and a drop ride leaves with the rider. A stop just
-before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
+does, an attack is still counted, and a drop ride leaves with the rider. A stop on a
+climb and one just short of a crest are ridden by `climb-stop` (#3405) and `crest-stop` (#3406).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
