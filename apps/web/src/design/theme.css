@@ -5032,6 +5032,78 @@ a.oyl-button {
   gap: var(--oyl-space-sm);
 }
 
+/*
+ * A WORKOUT'S PRIMARY CONTROL, KEPT ON THE SCREEN — #3739
+ * (`ride/FoldDock.tsx`): the offered workout's *Ride*, and *End workout* /
+ * *Stop the test* with the controls on their row. At 390 × 844 and at 200 %
+ * text their place is under the fold; while it is, they are drawn here,
+ * pinned to the bottom of the screen at their place's left and width, and
+ * the place keeps its height so nothing under it moves.
+ *
+ * - **`bottom` is read by the script as well as drawn**: it is where the
+ *   fixed chrome begins, so it is also where the fold is for the docking
+ *   test. The inset, and on a compact window the bar's 4.5 rem too (§BAR),
+ *   as `.oyl-open-world__go` does.
+ * - **`fixed`, not `sticky`**: the controls' own blocks start under the fold
+ *   at these sizes, and a sticky box cannot rise above its block.
+ * - **`z-index` 2**, under the inset strip's 3 and the navigation's 4: the
+ *   page passes beneath it, the chrome over it.
+ * - **The page's canvas, opaque, with a rule above**, so text passing beneath
+ *   is hidden rather than drawn through a control.
+ * - **Focus is not drawn under it** (WCAG 2.2 SC 2.4.11): while one is
+ *   docked, the root's `scroll-padding-bottom` grows by the dock's height,
+ *   which the script writes to `--oyl-dock-height`.
+ *
+ * `ride-chooser.browser.spec.ts` §"#3739" measures each control above the
+ * fold and uncovered with no scrolling, and its place back in the page once
+ * scrolled to.
+ */
+.oyl-dock-place--inline {
+  display: inline-block;
+}
+
+.oyl-dock {
+  bottom: var(--oyl-safe-bottom);
+}
+
+.oyl-dock--docked {
+  background: var(--oyl-color-canvas);
+  border-top: 1px solid var(--oyl-color-border);
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+  padding-block: var(--oyl-space-sm);
+  position: fixed;
+  z-index: 2;
+}
+
+html:has(.oyl-dock--docked) {
+  scroll-padding-bottom: calc(var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
+}
+
+@media (max-width: 37.49rem) and (min-height: 30rem) {
+  .oyl-dock {
+    bottom: calc(4.5rem + var(--oyl-safe-bottom));
+  }
+
+  /* The bar is shorter than the 4.5 rem kept for it: the canvas runs on
+     under the dock, behind the bar, so no text shows in the gap between. */
+  .oyl-dock--docked::after {
+    background: var(--oyl-color-canvas);
+    content: '';
+    height: 4.5rem;
+    left: 0;
+    position: absolute;
+    right: 0;
+    top: 100%;
+  }
+
+  html:has(.oyl-dock--docked) {
+    scroll-padding-bottom: calc(4.5rem + var(--oyl-dock-height, 4rem) + var(--oyl-safe-bottom));
+  }
+}
+
 .oyl-workout-replans > [data-oyl-replan-disclosure] > p:first-child {
   /* The headline is the one sentence above the list (#1329). At the BODY size,
      as the eight sentences under the list are, and bold; it was small for one
