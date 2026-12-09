@@ -77,6 +77,11 @@ export function createThemedMap(
     show: (position) => {
       view.show(position);
     },
+    bounds: () => view.bounds(),
+    onMoved: (moved) => {
+      view.onMoved(moved);
+    },
+    places: () => view.places(),
     listen: (handlers) => {
       view.listen(handlers);
     },
