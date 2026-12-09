@@ -1199,6 +1199,17 @@ rate-limited per client address, which slows a list of names and does not stop i
 `required` needs mail: an instance with `required` and no `OYL_INSTANCE_SMTP_*` settings refuses to
 start and says so (#3918), since every sign-up would otherwise be refused.
 
+> ⚠️ **Set `required` before the first rider registers.** Under `required` the instance keeps nothing
+> new from an account until it has a confirmed email address and a consent to health data (#3910):
+> syncing, segments, rooms, AI write-ups and coaching, and the side camera all answer
+> `account_unconfirmed`. A moderator needs the consent and not the address. Switching an instance that
+> already has riders to `required` holds each of them that lacks either. A missing address a rider can
+> add and confirm under Recovery addresses. A missing consent there is not yet a way to give after
+> sign-up ([#3974](https://github.com/openzigs/onyourleft/issues/3974)), and an account made under
+> `off` or `on` usually has none, so for most of them the only way forward is to export their data,
+> delete the account and sign up again. Their rides stay on their own devices, and they can still
+> read, export, make private and delete what this instance already holds.
+
 Who can learn that a name is taken depends on the registration mode (#3918). The count of tries is
 kept in memory, so **a restart resets it** ([#3514](https://github.com/openzigs/onyourleft/issues/3514)).
 
@@ -1626,7 +1637,8 @@ never becomes ready. `deploy.sh --rollback` does the same by hand. Every migrati
 `down` that drops a table drops its rows. ⚠️ **Migration 0055's `down` destroys consent evidence**
 (#3918): it drops every rider's username and the date each gave the explicit consent to health data,
 which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
-below 0055.
+below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
+agreed to (#3515): back up and keep the backup before anything migrates below 0059.
 
 ## Shutting down, sleeping and rebooting
 

@@ -36,7 +36,7 @@ import {
   type RouteRecord,
 } from '@onyourleft/store';
 import { act } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FILE_FIELD, LOOP_FIELD, loopChosen, routeFromImportForm } from '../routes/import-form';
 import { LOOP_CHECKBOX_LABEL } from '../routes/save';
@@ -60,6 +60,7 @@ import { MAP_OFFLINE_TEXT } from '../map/MapPanel';
 import type { MapPort } from '../map/port';
 import { coordinatesNowOn, stubMapPort, type RecordedMap, type StubMapPort } from '../map/testing';
 import { MAP_TILES_STORAGE_KEY } from '../map/tiles-preference';
+import { IOS_FILE_ACCEPT } from '../support/file-accept';
 import { ROUTE_MAP_FAILED_TEXT, RoutesView } from './RoutesView';
 
 const ATHLETE = toAthleteId('athlete-a');
@@ -414,6 +415,21 @@ describe('the file input a rider chooses a GPX with', () => {
     if (field === null) throw new Error('no route-file field on this screen');
 
     expect(field.hasAttribute('accept')).toBe(false);
+  });
+
+  it('in the iOS app, accepts every file and offers no camera — App Review 2.1(a), 2026-12-08', async () => {
+    // With no `accept`, iOS's WebKit offers *Take Photo or Video* beside
+    // *Choose Files*, and filming asks for the microphone the app declares no
+    // use of: iOS ends the app. `support/file-accept.ts` says why this value.
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'ios' });
+    try {
+      const view = await render(routeStub(ATHLETE));
+      const field = view.container.querySelector<HTMLInputElement>('#route-file');
+      if (field === null) throw new Error('no route-file field on this screen');
+      expect(field.getAttribute('accept')).toBe(IOS_FILE_ACCEPT);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

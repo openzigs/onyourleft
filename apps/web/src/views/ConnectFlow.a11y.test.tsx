@@ -101,8 +101,9 @@ function expectClean(where: string): void {
   expect(controls.length, where).toBeGreaterThan(0);
   for (const control of controls) {
     const declared =
-      control.tagName === 'BUTTON'
-        ? control.classList.contains('oyl-button')
+      control.tagName === 'BUTTON' || control.tagName === 'A'
+        ? // #3515: the Consumer Health Data page's link is a secondary button-sized link.
+          control.classList.contains('oyl-button')
         : control.tagName === 'SUMMARY'
           ? control.parentElement?.classList.contains('oyl-details') === true
           : control.tagName === 'TEXTAREA'

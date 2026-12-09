@@ -24,7 +24,7 @@ account**, on the same screen.
 
 If you no longer have the app, or it can no longer sign in to the instance:
 
-- **For the project's own instance**, email **[matt@openzigs.ai](mailto:matt@openzigs.ai)**, the
+- **For the project's own instance**, email **[matt@openzigs.com](mailto:matt@openzigs.com)**, the
   maintainer who runs it. Include one of the recovery codes you were shown when you connected: the
   maintainer deletes an account only when the code matches it, so nobody can have your account
   deleted by knowing your name. If you no longer have a code either, say so, and the maintainer will

@@ -78,6 +78,8 @@ import {
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import { ListDetail, SELECTED_HEADING_ID, useTwoPanes } from '../shell/ListDetail';
 import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
+import { platformCapacitor, shellKind } from '../support/capacitor';
+import { fileOnlyAccept } from '../support/file-accept';
 import {
   ALL_FILE_JOBS_TEXT,
   FILE_JOBS,
@@ -621,6 +623,11 @@ function ImportPanel({
           a rider who selects the whole archive and is told per file what
           happened to each is the behaviour asked for. A filter that quietly
           drops them before the batch sees them reports on nothing.
+
+          In the iOS app it carries one (`support/file-accept.ts`): with none,
+          iOS offers *Take Photo or Video* here, and filming with sound ends an
+          app that declares no microphone use (App Review, 2026-12-08). That
+          value is `public.data`, every file, so nothing is hidden there either.
         */}
         <FileDrop hint="Or drop activity files here" labelId="oyl-import-files-label">
           <input
@@ -628,6 +635,7 @@ function ImportPanel({
             id="oyl-import-files"
             className="oyl-input oyl-input--file"
             type="file"
+            accept={fileOnlyAccept(shellKind(platformCapacitor()))}
             multiple
             onChange={choose}
           />
@@ -658,6 +666,7 @@ function ImportPanel({
             id="oyl-import-folder"
             className="oyl-input oyl-input--file"
             type="file"
+            accept={fileOnlyAccept(shellKind(platformCapacitor()))}
             multiple
             onChange={choose}
           />

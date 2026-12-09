@@ -126,6 +126,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/key',
     operationId: 'setHostedModelKey',
+    whileUnconfirmed: 'held',
     summary:
       'Store your own hosted model key, encrypted under the instance’s secret, replacing any you stored. `url` is the service’s `https:` base URL. A key at another origin than your consent names withdraws that consent, and deletes the masking list (your words to mask and privacy zones) this instance held for it; one at the same origin keeps both. `reasoningTokens` (DRAFT wording) is optional: say your model reasons before it answers, and the tokens one turn may spend on that, 1 to 16384, beside the answer’s own 1 024; absent or null, the instance finds out from the model’s replies. It replaces the figure of any earlier key. The operator of this instance could technically read a key you store here. `unavailable` on an instance with no secret to encrypt it under, before the key is read.',
     request: {
@@ -139,7 +140,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
       required: ['url', 'model', 'key'],
       additionalProperties: false,
     },
-    errors: ['unauthenticated', 'validation_failed', 'unavailable'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'unavailable'],
     handle: async (context) => {
       const got = ready(context);
       if (got === undefined) return errorResponse('unavailable');
@@ -151,6 +152,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'DELETE',
     path: '/v1/analysis/hosted/key',
     operationId: 'clearHostedModelKey',
+    whileUnconfirmed: 'open',
     summary:
       'Clear the hosted model key you stored, scrubbed from the database, and delete the masking list (your words to mask and privacy zones) this instance held for it (#1251). The operator’s own key is cleared only by `operator model-key clear`.',
     errors: ['unauthenticated', 'unavailable'],
@@ -165,6 +167,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/consent',
     operationId: 'recordHostedConsent',
+    whileUnconfirmed: 'held',
     summary:
       'Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had.',
     request: {
@@ -173,7 +176,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
       required: ['endpoint'],
       additionalProperties: false,
     },
-    errors: ['unauthenticated', 'validation_failed', 'unavailable'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'unavailable'],
     handle: async (context) => {
       const got = ready(context);
       if (got === undefined) return errorResponse('unavailable');
@@ -185,6 +188,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'DELETE',
     path: '/v1/analysis/hosted/consent',
     operationId: 'withdrawHostedConsent',
+    whileUnconfirmed: 'open',
     summary:
       'Withdraw your hosted consent, and delete the masking list (your words to mask and privacy zones) this instance held for it (#1251). No hosted job of yours runs until you record one again, and the app sends the list again when you do.',
     errors: ['unauthenticated', 'unavailable'],
@@ -199,9 +203,16 @@ export const HOSTED_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/analysis/hosted/test',
     operationId: 'sendHostedTestQuestion',
+    whileUnconfirmed: 'held',
     summary:
       'Send your hosted service one test question that carries none of your data (#1251): two fixed sentences, on your own key, to the origin your consent names. It passes the same checks as a hosted job, and is limited to a few every ten minutes, one at a time (`rate_limited`, with nothing sent), so `not-ready` — with nothing sent — means a job would be refused `hosted_unavailable`: no key of your own, no consent naming its origin, or no masking list on this instance. The answer is `result` and whether the model reasoned first; nothing the service said is returned.',
-    errors: ['unauthenticated', 'unavailable', 'rate_limited', 'hosted_unavailable'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'unavailable',
+      'rate_limited',
+      'hosted_unavailable',
+    ],
     response: {
       contentType: 'application/json',
       schema: {

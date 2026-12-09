@@ -67,6 +67,7 @@ import {
 } from '@onyourleft/store';
 
 import type { AccountChangeEntry } from './account-change-notices';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { addressRefusalText, instanceAddress } from './address';
 import { APP_VERSION } from './app-version';
 import {
@@ -644,6 +645,9 @@ export const SIGN_UP_REFUSAL_TEXT = {
   confirmsAdult: 'This server is for riders aged 18 or over.',
   consentsToHealthData:
     'This server keeps your rides, which are health data, only with your consent. Without it, you cannot sign up here.',
+  /** #3515: the instance does not know the consent wording this app showed. */
+  healthDataConsentVersion:
+    'This server does not accept the consent wording this app shows. Update the app, then try again.',
   rate_limited: 'Too many tries from this device. Wait an hour, then try again.',
 } as const;
 
@@ -788,14 +792,19 @@ function httpsUrl(value: unknown): string | null {
  * The sign-up fields to send (#3509): each one given, trimmed, and nothing
  * for a blank one, so an instance that does not ask for a field is not sent it.
  */
-function signUpFields(signUp: Partial<SignUpDetails>): Partial<SignUpDetails> {
+function signUpFields(
+  signUp: Partial<SignUpDetails>,
+): Partial<SignUpDetails> & { readonly healthDataConsentVersion?: string } {
   const username = signUp.username?.trim() ?? '';
   const recoveryEmail = signUp.recoveryEmail?.trim() ?? '';
   return {
     ...(username === '' ? {} : { username }),
     ...(recoveryEmail === '' ? {} : { recoveryEmail }),
     ...(signUp.confirmsAdult === true ? { confirmsAdult: true } : {}),
-    ...(signUp.consentsToHealthData === true ? { consentsToHealthData: true } : {}),
+    // #3515: the consent names the wording this app showed, which the instance stores beside it.
+    ...(signUp.consentsToHealthData === true
+      ? { consentsToHealthData: true, healthDataConsentVersion: HEALTH_DATA_CONSENT_VERSION }
+      : {}),
   };
 }
 
@@ -822,7 +831,8 @@ function refusalFor(error: unknown, sealedRequired?: string): string {
           error.field === 'username' ||
           error.field === 'recoveryEmail' ||
           error.field === 'confirmsAdult' ||
-          error.field === 'consentsToHealthData'
+          error.field === 'consentsToHealthData' ||
+          error.field === 'healthDataConsentVersion'
         ) {
           return SIGN_UP_REFUSAL_TEXT[error.field];
         }

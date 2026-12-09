@@ -34,8 +34,10 @@
  * athlete's resource; `sealed_required` (#1192) is a 403 about the request's
  * FORM — this route is reached only sealed (ADR 0047 D-7) — and is sent
  * before anything about an athlete is read; `account_suspended` (#83) is a 403 sent only to the
- * suspended athlete's own devices, about their own account. A block is never
- * a 403: a request about somebody who blocked you is `not_found` (#83).
+ * suspended athlete's own devices, about their own account. `account_unconfirmed`
+ * (#3910) is a 403 sent only to the athlete themselves, about their own account:
+ * on the hosted sign-up, a held write before their address is confirmed. A block
+ * is never a 403: a request about somebody who blocked you is `not_found` (#83).
  */
 
 /** Every code this instance can send, and the HTTP status each one is sent with. */
@@ -67,6 +69,9 @@ export const ERROR_STATUS = {
   // already sealed `v: 2` here. SEALED, and its reply carries the mark.
   sealed_downgrade_refused: 403,
   account_suspended: 403,
+  // #3910 (ADR 0105 D-7): on the hosted sign-up, a held write from an account
+  // with no confirmed recovery address, or no consent to health data.
+  account_unconfirmed: 403,
   step_up_required: 403,
   registration_pending: 403,
   registration_refused: 403,
@@ -175,6 +180,9 @@ const MESSAGES: Record<ErrorCode, string> = {
     'That claim code was not accepted. Make a new one on the setup page on the server machine and scan it again.',
   registration_closed: 'This instance is not registering new riders.',
   account_suspended: 'This account has been suspended by the instance’s moderators.',
+  // #3910: one code and one sentence for both holds, as #3918's review asked.
+  account_unconfirmed:
+    'This instance keeps nothing new from this account, and runs nothing for it, until your email address is confirmed and your consent to health data is given. Confirm your address under Recovery addresses. Nothing was kept.',
   step_up_required:
     'This needs one of your recovery codes, or a fresh signature from one of your devices.',
   registration_pending: 'This account is waiting for the instance’s moderators to approve it.',

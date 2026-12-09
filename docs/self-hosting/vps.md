@@ -755,7 +755,8 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    whenever `.deployed` records an image, even when nothing is running (an instance you stopped by
    hand still has data the migration moves on). If `docker compose ps` fails and no image is
    recorded, there is nothing to take the snapshot with, and the deploy is refused even with
-   `--interrupt-rides`.
+   `--interrupt-rides`. The pre-deploy folder keeps the last three, and each lives **21 days** at most
+   (section 8, "How long a pre-deploy snapshot lives").
 5. It starts the backup service and Caddy, and **reloads** Caddy's config. A reload keeps every open
    socket, so a Caddyfile change never needs a restart. Then it starts Alloy (section 7.1), which
    brings up a new Alloy image or one that was stopped. When `alloy/` differs between the tag that was
@@ -818,7 +819,11 @@ image with no tag cannot have come from a deploy, so both a rollback and a deplo
 The rollback restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
-long it took.
+long it took. **A rollback is possible for 21 days after the deploy**: then the snapshot is removed
+(section 8), a rollback that finds it gone, or whose snapshot's name says it is 21 days old or more and
+so may be removed mid-restore, is refused before anything stops, with a `FAIL` naming that, and going
+back after that is a restore by hand
+([Restore](../operating-an-instance.md#restore)).
 
 Once the previous image is up, the rollback is recorded in `.deployed` before Caddy and Alloy are
 started. If either of those then fails, do not run `--rollback` again (it would find no previous image
@@ -1103,7 +1108,10 @@ There are three places the data is, and they are kept apart:
 1. **The local snapshots**, in the backup directory on the box (`OYL_BACKUP_DIR`).
 2. **The restic set** on B2, encrypted with the restic password.
 3. **The provider's daily disk backup** of the whole box. Keep it on: it is the fastest way back from a
-   broken box, and it is not a replacement for the other two.
+   broken box, and it is not a replacement for the other two. **Set it to keep images by age, 7 days
+   or fewer** (not 7 images by count: one that skips a day then holds the oldest for longer): it copies the local snapshots and `pre-deploy/` with the rest of the disk, and the 30-day
+   bound below counts on it. Nothing on the box can read that setting back, so check it in the
+   provider's console when you set the box up and whenever you change the plan.
 
 "Held outside both backup sets" means outside the local snapshots **and** outside the restic/B2 set.
 The restic password and the instance's secret key (`secrets/`) are held that way: in the password
@@ -1120,10 +1128,37 @@ hold a route. A restored instance does not resume a room, and the creator's app 
 of its route in the snapshot.
 
 **What restic copies: the newest local snapshot, and nothing else.** The older local snapshots (a day
-of them), `pre-deploy/` (the snapshots `deploy.sh` takes for a rollback, which it keeps by count, three
-of them, and not by age), a snapshot still being written, and anything else put in the backup folder are
+of them), `pre-deploy/` (the snapshots `deploy.sh` takes for a rollback), a snapshot still being
+written, and anything else put in the backup folder are
 all left out: restic leaves out the whole folder and lets only the newest snapshot back in. So once a newer local
 snapshot no longer holds something a rider erased, no new restic snapshot holds it either.
+
+**How long a pre-deploy snapshot lives: 21 days**
+([#3980](https://github.com/openzigs/onyourleft/issues/3980)). `deploy.sh` keeps the last three by
+count, however old, and with rare deploys they would hold an erased rider for months. So
+`restic.sh backup`, every 6 hours from its timer, first removes each one in `pre-deploy/` taken 21 days
+ago or more (the time is in its name; a partial one too), before it checks restic's credentials or the
+local snapshots. The setting is `VPS_PRE_DEPLOY_KEEP_DAYS` in `lib.sh`. It prints a `PASS pre-deploy`
+line saying how many it removed. One it cannot remove, a `pre-deploy` that is a symlink, a
+`pre-deploy` it cannot list, and anything in it that it cannot date
+([#3986](https://github.com/openzigs/onyourleft/issues/3986)) are each a `FAIL pre-deploy` line: the
+backup still runs, and its check is not pinged, so it reaches you as a missed ping. "Cannot date" means
+a name `deploy.sh` does not write (a hand copy such as `snapshot-…Z.bak`), a time that cannot be (30
+February) or is still ahead of the clock, or anything that is not a folder. It is left there, because
+nothing is removed that cannot be identified: move it off the box or delete it by hand. Data erased
+from the instance after a deploy is then on the box, or in a disk image of it, for at most **29 days 6
+hours 10 minutes**, inside the privacy policy's 30 days:
+
+| From the erasure | At most |
+| --- | --- |
+| in a pre-deploy snapshot taken before it: 21 days after the deploy, then until the next `restic.sh backup` (its timer adds up to 10 minutes at random) | 21 days 6 hours 10 minutes |
+| in the provider's newest disk image taken before that run, kept 7 days | 7 days |
+| until the provider deletes that image | 1 day |
+
+That holds while the backup timer runs (a stopped one is a missed ping), while the prune succeeds on
+its first due run (a `FAIL pre-deploy` is a missed ping, and the time it takes to fix comes out of the
+17 hours 50 minutes left), and while the provider keeps images by age, 7 days or fewer. The local
+snapshots are held for a day and are well inside it.
 
 ### 8.1 Once: the bucket and its key
 
@@ -1303,9 +1338,9 @@ standard input. Each signs in and syncs one synthetic ride, placed at 0 °N 0 °
 
 ```bash
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-athlete.pem --email <your address> < <file holding the first invite code>
+  --key ~/drill-keys/drill-athlete.pem --email <an address of yours> < <file holding the first invite code>
 node apps/instance/src/operator/drill.ts enroll --url https://<host> --origin https://<host> \
-  --key ~/drill-keys/drill-second-athlete.pem --email <your address> < <file holding the second invite code>
+  --key ~/drill-keys/drill-second-athlete.pem --email <another address of yours> < <file holding the second invite code>
 ```
 
 With `OYL_INSTANCE_USERNAMES=required` (5.5 step 7) the hosted sign-up asks every new rider for a
@@ -1313,11 +1348,23 @@ username, an address, 18+ and the health-data consent, and `enroll` gives them f
 ([#3951](https://github.com/openzigs/onyourleft/issues/3951)): a username of its own (`drill-` and ten
 random characters), the address you give with `--email`, and both confirmations, which are yours to
 give for a synthetic athlete of your own. So a drill athlete enrolls on the hosted box with `required`
-on, and a lost one is replaced without turning it off. The instance mails that address a confirmation
-code: do not confirm it, and it recovers nothing. Without `required`, `--email` is not sent and may be
-left out; with it and no `--email`, `enroll` stops before it signs anything up.
+on, and a lost one is replaced without turning it off. Without `required`, `--email` is not sent and may
+be left out; with it and no `--email`, `enroll` stops before it signs anything up.
 
-`enroll` is the only command you run against the box. `room` refuses any origin but the restored
+With `required` the instance also keeps nothing an athlete syncs until its address is confirmed
+([#3910](https://github.com/openzigs/onyourleft/issues/3910)), so the first `enroll` signs the athlete
+up and stops with `FAIL`, saying so. The instance mails that address a confirmation code: give it to
+`confirm`, then run the same `enroll` again, which signs in as the athlete it already is and syncs the
+ride. An address is one account's recovery address, so give each drill athlete an address of its own
+that no other account here holds (a `+` alias of yours, where your mail takes one). A confirmed
+address recovers its drill athlete after a week, so give only addresses you alone read.
+
+```bash
+node apps/instance/src/operator/drill.ts confirm --url https://<host> --origin https://<host> \
+  --key ~/drill-keys/drill-athlete.pem < <file holding the code mailed to the first address>
+```
+
+`enroll` and `confirm` are the only commands you run against the box. `room` refuses any origin but the restored
 instance's own, so it cannot open a room on the live instance (#3885).
 
 **Each month:**
