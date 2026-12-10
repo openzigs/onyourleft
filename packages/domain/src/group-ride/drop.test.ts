@@ -37,6 +37,7 @@ import {
   type MemberView,
   type RotationState,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES, GROUP_LINE_SPACING_METRES } from './spacing';
 import { startGroupRide, stepGroupRide, type GroupPhysics, type GroupRoad } from './step';
 
 const PLAN_MPS = 8;
@@ -66,11 +67,13 @@ function lineOf(
 function membersAt(atMs: number, behindM: number): Readonly<Record<string, MemberView>> {
   const frontM = 500 + (PLAN_MPS * atMs) / 1_000;
   const at = (distanceM: number): MemberView => ({ distanceM, speedMps: PLAN_MPS });
+  // The line at its real length (#3633): each a bike and a wheel gap behind
+  // the one ahead, and the rider `behindM` of open road behind b3's back wheel.
   return {
     b1: at(frontM),
-    b2: at(frontM - 0.65),
-    b3: at(frontM - 1.3),
-    you: at(frontM - 1.3 - behindM),
+    b2: at(frontM - GROUP_LINE_SPACING_METRES),
+    b3: at(frontM - 2 * GROUP_LINE_SPACING_METRES),
+    you: at(frontM - 2 * GROUP_LINE_SPACING_METRES - GROUP_BIKE_LENGTH_METRES - behindM),
   };
 }
 
@@ -260,7 +263,11 @@ describe('dropped, and back on — #3420 requirement 4', () => {
       drop: true,
     });
     expect(step.state.standing).toBe('gapped');
-    expect(step.state.behindM).toBeCloseTo(NO_DROP_GAPPED_METRES + 2 + 0.65, 9);
+    // From b2: b3's bike and its wheel gap more.
+    expect(step.state.behindM).toBeCloseTo(
+      NO_DROP_GAPPED_METRES + 2 + GROUP_LINE_SPACING_METRES,
+      9,
+    );
   });
 
   it('joins behind a bot that has pulled off and is up the road from them, once it has latched', () => {
@@ -540,7 +547,7 @@ describe('a soft drop — #3421', () => {
     const swept = { ...state, sweep: 'b3' };
     const members = membersAt(NEXT, 0);
     // The rider 27 m behind b2, off its wheel; the sweep b3 come back to 2 m ahead of them.
-    const riderM = (members.b2 as MemberView).distanceM - 27;
+    const riderM = (members.b2 as MemberView).distanceM - GROUP_BIKE_LENGTH_METRES - 27;
     const you = { ...(members.you as MemberView), distanceM: riderM };
     const step = stepNoDrop(swept, {
       atMs: NEXT,

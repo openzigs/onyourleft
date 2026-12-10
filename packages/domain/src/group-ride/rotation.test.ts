@@ -46,6 +46,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES } from './spacing';
 import { GROUP_RIDE_CODE_VERSION } from './version';
 
 /** A bot of critical power `cp` watts, with 18 kJ of W′. */
@@ -771,22 +772,25 @@ describe('a member who pulls off latches onto the last bot of the line, never th
 
   it('is the rider on the last wheel, as it always was', () => {
     const order = ['b2', 'b3', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 98.7 }), 'you')).toBe('you');
-    // 5 m off the last bot is still their wheel: the rider's own band.
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 94.35 }), 'you')).toBe('you');
+    // The line at its real length (#3633): 2.4 m front wheel to front wheel.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 95.2 }), 'you')).toBe('you');
+    // 5 m of open road off the last bot is still their wheel: the rider's own band.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 90.85 }), 'you')).toBe('you');
   });
 
   it('is the bot ahead of a rider up the road of it by more than the wheel band, not the rider', () => {
     const order = ['b2', 'b3', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.35 }), 'you')).toBe('you');
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.36 }), 'you')).toBe('b3');
+    // Up the road is front wheel to front wheel.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 98.6 }), 'you')).toBe('you');
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 98.61 }), 'you')).toBe('b3');
   });
 
   it('is the last bot of the line that holds together: not a rider off its back, nor the sweep with them', () => {
-    // b4 has gone back to sweep for a rider 9 m behind the line.
+    // b4 has gone back to sweep for a rider 9 m of open road behind the line, a wheel gap ahead of them.
     const order = ['b2', 'b3', 'b4', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, b4: 92, you: 90.7 }), 'you')).toBe('b3');
-    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 99.35, you: 94 }), 'you')).toBe(
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, b4: 89.25, you: 86.85 }), 'you')).toBe('b3');
+    // 5.35 m of open road off b3: past the rider's band.
+    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 97.6, you: 90.5 }), 'you')).toBe(
       'b3',
     );
   });
@@ -858,7 +862,10 @@ describe('a latching member is asked to close up, and the line does not freeze',
     const lastM = view.members['b3']?.distanceM as number;
     const back = (metres: number): RotationView => ({
       ...view,
-      members: { ...view.members, you: { distanceM: lastM - metres, speedMps: 8 } },
+      members: {
+        ...view.members,
+        you: { distanceM: lastM - GROUP_BIKE_LENGTH_METRES - metres, speedMps: 8 },
+      },
     });
     expect(stepRotation(latching, back(ROTATION_RIDER_WHEEL_BAND_METRES + 0.5)).state.phase).toBe(
       'latching',

@@ -364,11 +364,14 @@ function levelSays(level: CueLevel, kind: CueEventKind): boolean {
 
 /**
  * How often `ease` is said again while the rider is still drifting back, ms:
- * **6 s** (#3500, "at most every few seconds"). A rider who eases is behind
- * a line of six in about 3 s and hears it once; one who keeps the front's
- * power hears it until the line has come past them.
+ * **15 s** (#3500, "at most every few seconds"; 6 s until #3633). A rider who
+ * eases by the line's 12 % at 30 km/h comes back 1 m a second, and the line
+ * of six at its real length, 2.4 m a rider, is 12 m long: they are behind it
+ * in about 12 s and hear it once, as they did in the 3 s the line took when
+ * it was drawn 0.65 m a rider. One who keeps the front's power hears it until
+ * the line has come past them.
  */
-export const CUE_EASE_REPEAT_MS = 6_000;
+export const CUE_EASE_REPEAT_MS = 15_000;
 
 /**
  * `next-up` is said this long before the pull ahead of the rider ends, ms:

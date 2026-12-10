@@ -70,6 +70,15 @@ export function groupWheelGapM(aheadM: number, behindM: number): number {
 export const GROUP_DRAFT_TOUCHING_METRES = 0.05;
 
 /**
+ * How much further back than {@link GROUP_DRAFT_TOUCHING_METRES} a rider at
+ * or inside the touch is handed to the draft, metres: **a micrometre**. The
+ * model takes the difference of two places, and in floating point that can
+ * come out a hair under the table's first gap, which it reads as level and no
+ * shelter at all: a step at the very touch the fade is there to smooth.
+ */
+const TOUCHING_MARGIN_METRES = 1e-6;
+
+/**
  * Every rider's draft multiplier in a group ride's line, in the order given,
  * from their odometers, through **one call** of `draftFactors`: the shared
  * draft model, which reads a gap between two riders as the open road between
@@ -125,7 +134,10 @@ export function groupDraftFactors(
   byRoad.forEach((rider, at) => {
     if (at > 0) {
       const ahead = byRoad[at - 1] as { readonly distanceM: number };
-      place -= Math.max(GROUP_DRAFT_TOUCHING_METRES, groupWheelGapM(ahead.distanceM, rider.distanceM));
+      place -= Math.max(
+        GROUP_DRAFT_TOUCHING_METRES + TOUCHING_MARGIN_METRES,
+        groupWheelGapM(ahead.distanceM, rider.distanceM),
+      );
     } else {
       place = rider.distanceM;
     }
