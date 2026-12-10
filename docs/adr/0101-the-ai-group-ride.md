@@ -1453,3 +1453,24 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   lasts.* **on a phone**, where it does not: `theme.css` hides *You can change it while you ride*
   under the same media query that hides that control (§"#3631"), so it is neither shown nor read
   there. (#3700)
+- **2026-12-10** — **D-5.6's *"nothing is said during a hard effort beyond the cue that started
+  it"* is no longer the whole rule: `regroup` is said on a climb.** The owner ruled on
+  [#3445](https://github.com/openzigs/onyourleft/issues/3445) on 2026-11-30: **yes**, `regroup`
+  is said on a climb, as a time-critical event beside `pull-off` and `last-wheel` (the
+  recommended answer). Until now a climb, from its `climb` cue to its crest, dropped every event
+  but those two and a drop ride's `drop-warning` and `dropped`. So a wait that began on a climb,
+  where a rider is most likely to be dropped, was never said, and when the line went on from
+  `waiting` to `regrouping` over the top the hold was the same one, so it was not said there
+  either. The rider heard no sentence and no sound for the whole wait.
+  **What is changed:**
+  1. `regroup` is one of the time-critical events (`cues.ts` §`CUE_TIME_CRITICAL`): said in
+     the window a wait the rider is told of begins, on a climb as on the level, at every
+     coaching level, with its sentence and its sound. It is still said once a hold, and never
+     for a soft wait or a set-off (the entries of 2026-12-01).
+  2. **Every other event a climb holds back is dropped, not deferred**, and the module now
+     states it as a rule: it is not queued for the crest, where it would be said late, about a
+     moment already past (#3501's rule). This applies to `ease`, `back-in-line`, `next-up`,
+     `your-pull` and the rest. No correction is said on a climb, as before.
+  Nothing a bot rides is changed, and nothing here sets, moves or reads a trainer target
+  (D-6.1). Built in `packages/domain/src/group-ride/cues.ts`, `GROUP_RIDE_CODE_VERSION` 26
+  (25 is #3633's). (#3445)

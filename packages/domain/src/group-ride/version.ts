@@ -170,5 +170,11 @@
  *   (`GroupRideFact.riderPullSeconds`, absent for the rotation's own 30 s),
  *   so a replay hands the line the length its first turn was asked. A ride
  *   set up at 30 s is ridden as under 23.
+ * - **26** (#3445, the owner's ruling of 2026-11-30; 25 is #3633's, PR
+ *   #4116): the cue selector says `regroup` on a climb, as a time-critical
+ *   event beside `pull-off` and `last-wheel` (`cues.ts` §`CUE_TIME_CRITICAL`),
+ *   so a rider dropped on a climb is told the group is waiting. Raised as 14,
+ *   17 and 21 were, so a replay says the cues it was ridden with. Nothing a
+ *   bot rides is changed: the line decides what it decided under 24.
  */
-export const GROUP_RIDE_CODE_VERSION = 24;
+export const GROUP_RIDE_CODE_VERSION = 26;

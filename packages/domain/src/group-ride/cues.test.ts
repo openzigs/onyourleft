@@ -35,6 +35,7 @@ import {
   CUE_RUN_QUIET_MS,
   CUE_REMIND_BAND_SCALE,
   CUE_REMIND_EVENT_KINDS,
+  CUE_TIME_CRITICAL,
   startCues,
   stepCues,
   type Cue,
@@ -60,6 +61,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_RIDE_CODE_VERSION } from './version';
 
 function bot(id: string, cp = 250): LineMember {
   const capacity: BotCapacity = {
@@ -1102,6 +1104,82 @@ describe('nothing during a hard effort beyond the cue that started it', () => {
     }).windows;
     const { said } = cuesOver(windows);
     expect(kinds(said)).toEqual(['your-pull', 'climb', 'last-wheel']);
+  });
+
+  /**
+   * #3445, the owner's ruling of 2026-11-30: a rider dropped on a climb is
+   * told the group is waiting. The line goes to `waiting` on the climb with
+   * the rider off the back, then on to `regrouping`, still on it.
+   */
+  const holdOnTheClimb = (window: LineWindow): RotationStep => {
+    const phase: LinePhase | null =
+      window.atMs >= 130_000 && window.atMs < 150_000
+        ? 'waiting'
+        : window.atMs >= 150_000 && window.atMs < 170_000
+          ? 'regrouping'
+          : null;
+    return phase === null
+      ? window.step
+      : {
+          ...window.step,
+          roles:
+            phase === 'waiting' ? { ...window.step.roles, you: 'off-the-back' } : window.step.roles,
+          state: { ...window.step.state, phase },
+        };
+  };
+
+  it('a wait that begins on the climb: regroup is said, in its first window, and once', () => {
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    const { said, states } = cuesOver(windows, { step: holdOnTheClimb });
+    // The wait begins on the climb, a hard effort, and the climb's cue was said before it.
+    const begins = windows.findIndex((window) => window.atMs === 130_000);
+    expect(states[begins - 1]?.climbing).toBe(true);
+    expect(kinds(said.slice(0, begins))).toContain('climb');
+    const regroups = said.filter((each) => each.cue?.kind === 'regroup');
+    expect(regroups.map((each) => each.atMs)).toEqual([130_000]);
+    // Raised, so a replay says the cues it was ridden with.
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(26);
+  });
+
+  it('a regroup is said on the climb at every level: it is time-critical', () => {
+    expect(CUE_TIME_CRITICAL).toEqual(['pull-off', 'last-wheel', 'regroup']);
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    for (const level of CUE_LEVELS) {
+      const { said } = cuesOver(windows, {
+        step: holdOnTheClimb,
+        coaching: { level, fade: false },
+      });
+      expect(kinds(said).filter((kind) => kind === 'regroup')).toEqual(['regroup']);
+    }
+  });
+
+  it('every other event a climb holds back is dropped in that window, not kept for the crest', () => {
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    const onTheClimb = windows.findIndex(
+      (window, index) => index > 5 && window.view.climbAheadM === 0,
+    );
+    // `ease` queued while the climb is a hard effort, and still so: the rider is still
+    // drifting back (so #3501 would say it late), and nothing is detected afresh.
+    const before = cuesOver(windows.slice(0, onTheClimb + 1)).state;
+    const window = windows[onTheClimb + 1] as LineWindow;
+    const step = stepCues(
+      {
+        ...before,
+        role: 'drifting-back',
+        lastWheelSaid: true,
+        easeAtMs: window.atMs - ROTATION_WINDOW_MS,
+        pending: [{ kind: 'ease', atMs: window.atMs - ROTATION_WINDOW_MS }],
+      },
+      {
+        rotation: { ...window.step, roles: { ...window.step.roles, you: 'drifting-back' } },
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+      },
+    );
+    expect(step.state.climbing).toBe(true);
+    expect(step.cue).toBeNull();
+    expect(step.state.pending).toEqual([]);
   });
 });
 
