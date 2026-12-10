@@ -16,8 +16,9 @@
  * ## What a record holds
  *
  * The system prompt, every message — the ride's figures, each tool result the
- * model was shown, the model's own earlier tool calls as they were sent back to
- * it (the words of its replies are not kept: {@link MODEL_TEXT_NOT_KEPT}), each rewrite instruction — and the names of the tools it
+ * model was shown, the model's own earlier tool calls by the tool's name
+ * alone (the words of its replies and the arguments of its calls are not kept:
+ * {@link MODEL_TEXT_NOT_KEPT}), each rewrite instruction — and the names of the tools it
  * was offered (their descriptions are this app's own constants). Never the
  * key, the address or anything the service answered: what came back is not
  * what was sent, and an unscreened model reply is never kept (D-11).
@@ -38,12 +39,32 @@
 
 import { maskForHosted, SIDE_CAMERA_FIGURES_LEAD, type MaskingGuard } from '@onyourleft/analysis';
 
-import type { AgentMessage, ModelTurnRequest } from './model-turn.ts';
+import type { ModelTurnRequest } from './model-turn.ts';
+
+/**
+ * One message as it is recorded. A tool call keeps its tool's name and no
+ * arguments: they are the model's own words, which the screen has not seen.
+ */
+export type SentMessage =
+  | { readonly role: 'user'; readonly text: string }
+  | {
+      readonly role: 'assistant';
+      readonly text: string;
+      readonly calls: readonly { readonly callId: string; readonly toolName: string }[];
+    }
+  | {
+      readonly role: 'tool';
+      readonly results: readonly {
+        readonly callId: string;
+        readonly toolName: string;
+        readonly text: string;
+      }[];
+    };
 
 /** One request as it is recorded: what the hosted service was handed. */
 export interface SentRequest {
   readonly system: string;
-  readonly messages: readonly AgentMessage[];
+  readonly messages: readonly SentMessage[];
   /** The tools it was offered, by name. */
   readonly tools: readonly string[];
 }
@@ -54,6 +75,12 @@ export interface SentRequest {
  * its text is never kept, so any assistant text is recorded as this.
  */
 export const MODEL_TEXT_NOT_KEPT = '(sent back to the model; not kept in this record)';
+
+/**
+ * What stands in a record for the name of a tool the model called that was not
+ * one of those offered, and so is the model's own text (ADR 0046 D-11).
+ */
+export const TOOL_NAME_NOT_KEPT = '(not a tool offered; not kept in this record)';
 
 /** What stands in a record for the side camera's figures (ADR 0046 Q2). */
 export const SIDE_CAMERA_FIGURES_NOT_KEPT = '(sent; not kept in this record)';
@@ -76,17 +103,51 @@ function withoutPoseFigures(text: string, guard?: MaskingGuard): string {
     .join('\n');
 }
 
-/** The record of `request`, which is the request the service is handed. */
+/**
+ * The record of `request`, which is the request the service is handed. What
+ * the model wrote is not kept (ADR 0046 D-11: no unscreened text is shown): its
+ * words, its call ids and its calls' arguments go, and a call keeps the name of
+ * a tool only when that is one of the tools offered.
+ */
 export function sentRequestOf(request: ModelTurnRequest, guard?: MaskingGuard): SentRequest {
+  const offered = new Set(request.tools.map((tool) => tool.name));
+  const nameOf = (toolName: string): string =>
+    offered.has(toolName) ? toolName : TOOL_NAME_NOT_KEPT;
+  const ids = new Map<string, string>();
+  const idOf = (callId: string): string => {
+    let kept = ids.get(callId);
+    if (kept === undefined) {
+      kept = `call-${String(ids.size + 1)}`;
+      ids.set(callId, kept);
+    }
+    return kept;
+  };
   return {
     system: request.system,
-    messages: request.messages.map((message) =>
-      message.role === 'user'
-        ? { role: 'user', text: withoutPoseFigures(message.text, guard) }
-        : message.role === 'assistant' && message.text !== ''
-          ? { ...message, text: MODEL_TEXT_NOT_KEPT }
-          : message,
-    ),
+    messages: request.messages.map((message): SentMessage => {
+      switch (message.role) {
+        case 'user':
+          return { role: 'user', text: withoutPoseFigures(message.text, guard) };
+        case 'assistant':
+          return {
+            role: 'assistant',
+            text: message.text === '' ? '' : MODEL_TEXT_NOT_KEPT,
+            calls: message.calls.map((call) => ({
+              callId: idOf(call.callId),
+              toolName: nameOf(call.toolName),
+            })),
+          };
+        case 'tool':
+          return {
+            role: 'tool',
+            results: message.results.map((result) => ({
+              callId: idOf(result.callId),
+              toolName: nameOf(result.toolName),
+              text: result.text,
+            })),
+          };
+      }
+    }),
     tools: request.tools.map((tool) => tool.name),
   };
 }

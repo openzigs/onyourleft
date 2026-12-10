@@ -1332,7 +1332,9 @@ Until 2026-10-07 this section was §"Owner questions left open".
      the side camera's figures is kept as its lead and a marker that they were sent, and no figure.
      The model's own words are not kept either (D-11, D-12): a draft the screen withheld goes back
      to the model to be rewritten, and the record of that request holds a marker where its text
-     was. A model's tool calls are kept, as sent.
+     was. A model's tool calls are kept by the tool's name alone, and only when it is one of the
+     tools offered: the arguments and ids are the model's own text, which the screen has not seen,
+     and are not kept.
   3. **Retention.** As D-12 chose, the record is kept with the result: with the job row of a job
      that holds a write-up until the athlete is erased, and deleted with the row of a job that
      ended without one after 7 days (the 2026-10-26 entry, point 1). It is erased with the athlete,

@@ -920,8 +920,8 @@ This is what you are shown, beside the box you tick, with the service's address 
   whether the service answered, never what it said.
 - **The record of what was sent:** for each ride analysis by the service, your instance keeps
   every request it sent — the instructions, the ride's numbers and everything the model looked
-  up, each after masking, and the model's own earlier replies as they were sent back to it — and
-  when, so that you can read exactly what left your instance. If the side camera's measurements
+  up, each after masking, and which tools the model called, by name only and not its own words —
+  and when, so that you can read exactly what left your instance. If the side camera's measurements
   were sent, the record says that they were and does not keep them. It is kept with the analysis:
   with your account until your account there is erased when the analysis finished with a
   write-up, and for 7 days when it did not. It is in your account's export there. Press *Show

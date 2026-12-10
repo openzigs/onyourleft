@@ -1234,6 +1234,23 @@ describe('what a write-up job sent a hosted service (#1741)', () => {
     ]);
     const bensExport = await w.call('GET', '/v1/account/export', { token: ben!.token });
     expect((bensExport.body as { analysisSent: unknown[] }).analysisSent).toEqual([]);
+    // The same athlete's other job: its requests are its own, not this write-up's.
+    const otherJobId = await started(w, anna!.token);
+    const other = await engine.next();
+    await w.freshRead((store) =>
+      store.appendAnalysisSent(
+        anna!.athleteId,
+        otherJobId,
+        JSON.stringify(request('Another ride.')),
+        13,
+      ),
+    );
+    other.finish({ kind: 'written', writeUp: WRITE_UP });
+    await w.analysis?.idle();
+    const again = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token: anna!.token });
+    expect((again.body as { requests: { at: number }[] }).requests.map((each) => each.at)).toEqual([
+      11, 12,
+    ]);
   });
 
   it('says a job that sent nothing sent nothing, and a job that held no write-up takes its record with it', async () => {
