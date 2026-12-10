@@ -43,7 +43,7 @@ import {
 } from '../testing/mount';
 
 import { webCryptoDigest } from './browser';
-import { FAILURE_SENTENCE } from './import-batch';
+import { FAILURE_SENTENCE, FAULT_SENTENCE } from './import-batch';
 import type {
   AccountStore,
   CourseStore,
@@ -52,7 +52,7 @@ import type {
   TransferStore,
 } from './store-port';
 import { rideTitle } from '../library/ride-title';
-import { syntheticCourseGpx, syntheticGpx } from './testing';
+import { FAULTED_GPX_COORDINATES, faultedGpx, syntheticCourseGpx, syntheticGpx } from './testing';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
 import {
@@ -473,6 +473,90 @@ describe('TransferView — a file that was not imported, said plainly (#4017)', 
     for (const value of ['95.123456', '95.223456', '75.654321', '75.754321']) {
       expect(said).not.toContain(value);
     }
+  });
+});
+
+describe('TransferView — a file imported with faults, said plainly (#4082)', () => {
+  /** One file's Detail cell, as the report table renders it. */
+  function detailCell(fileName: string): HTMLTableCellElement {
+    const row = queryAll<HTMLTableRowElement>(document.body, 'tbody tr').find(
+      (each) => each.cells[0]?.textContent === fileName,
+    );
+    const cell = row?.cells[2];
+    if (cell === undefined) throw new Error(`no report row for ${fileName}`);
+    return cell;
+  }
+
+  /** What the cell says with its Details toggle left closed. */
+  function plainText(cell: HTMLTableCellElement): string {
+    const shown = cell.cloneNode(true) as HTMLTableCellElement;
+    for (const folded of shown.querySelectorAll('details')) folded.remove();
+    return shown.textContent ?? '';
+  }
+
+  /** The codec's own sentences, one per item, under the cell's toggle. */
+  function folded(cell: HTMLTableCellElement): string[] {
+    return queryAll<HTMLLIElement>(cell, 'details > ul > li').map((item) => item.textContent ?? '');
+  }
+
+  async function importOnly(files: readonly File[]): Promise<void> {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await choose(files);
+    await activateWithKeyboard(
+      buttonNamed(`Import ${String(files.length)} file${files.length === 1 ? '' : 's'}`),
+    );
+    await runToCompletion(finished, 'the batch to finish');
+  }
+
+  it('says a GPX’s dropped position and dropped time plainly, the parser’s words folded', async () => {
+    await importOnly([fileOf('faulted.gpx', faultedGpx())]);
+    const cell = detailCell('faulted.gpx');
+    expect(cell.parentElement?.children[1]?.textContent).toBe('Imported');
+    expect(plainText(cell)).toBe(
+      `${FAULT_SENTENCE['readings-left-out']} ${FAULT_SENTENCE['times-left-out']}`,
+    );
+    const toggle = cell.querySelector('details');
+    expect(toggle?.open).toBe(false);
+    expect(toggle?.querySelector('summary')?.textContent).toBe('Details');
+    const words = folded(cell);
+    expect(words).toHaveLength(2);
+    expect(words[0]).toMatch(/outside the range a latitude and longitude pair can take/);
+    expect(words[1]).toMatch(/ISO 8601/);
+    // The parser's wording is under the toggle and nowhere else in the cell.
+    expect(plainText(cell)).not.toMatch(/character|ISO 8601|trkpt/);
+  });
+
+  it('says a FIT file cut short plainly, the decoder’s byte offset folded', async () => {
+    const truncated = readFileSync(
+      join(
+        import.meta.dirname,
+        '../../../../packages/fit/fixtures/corpus/truncated-mid-record.fit',
+      ),
+    );
+    await importOnly([new File([truncated], 'short.fit')]);
+    const cell = detailCell('short.fit');
+    expect(cell.parentElement?.children[1]?.textContent).toBe('Imported');
+    expect(plainText(cell)).toContain(FAULT_SENTENCE['cut-short']);
+    expect(plainText(cell)).not.toMatch(/byte/);
+    expect(folded(cell).join(' ')).toMatch(/at byte \d+/);
+  });
+
+  it('names no coordinate’s value in the sentence or under the toggle', async () => {
+    await importOnly([fileOf('faulted.gpx', faultedGpx())]);
+    // The apparatus: the fault about the position is on the page.
+    expect(folded(detailCell('faulted.gpx')).join(' ')).toMatch(/position/);
+    const said = document.body.textContent ?? '';
+    for (const value of FAULTED_GPX_COORDINATES) {
+      expect(said).not.toContain(value);
+    }
+  });
+
+  it('leaves a clean file’s Detail cell empty, with no toggle', async () => {
+    await importOnly([fileOf('clean.gpx', syntheticGpx(3))]);
+    const cell = detailCell('clean.gpx');
+    expect(cell.textContent).toBe('');
+    expect(cell.querySelector('details')).toBeNull();
   });
 });
 
