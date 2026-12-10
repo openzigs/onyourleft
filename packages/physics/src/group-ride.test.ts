@@ -17,6 +17,9 @@ import {
   BOT_TACTIC_WHEEL_FURTHEST_METRES,
   BOT_TACTIC_WHEEL_NEAREST_METRES,
   gradeAt,
+  GROUP_BIKE_LENGTH_METRES,
+  GROUP_DRAFT_TOUCHING_METRES,
+  GROUP_LINE_SPACING_METRES,
   groupDraftFactors,
   groupWheelGapM,
   metres,
@@ -217,6 +220,27 @@ describe('every rider drafts by the one model, from one call (criterion 3)', () 
       ids.map((id) => (frame.at[id] as MemberView).distanceM),
     );
     expect(ids.map((id) => frame.draft[id])).toEqual(expected);
+  });
+
+  it('hands the model the line at its real length as the open road between the wheels (#3633)', () => {
+    // The domain cannot import this package: the nearest gap it hands the model is the model's level.
+    expect(GROUP_DRAFT_TOUCHING_METRES).toBe(LEVEL_METRES);
+    // A line 2.4 m a rider has the shelter of 0.65 m between the wheels.
+    const line = [10, 10 - GROUP_LINE_SPACING_METRES, 10 - 2 * GROUP_LINE_SPACING_METRES];
+    const factors = groupDraftFactors(fieldDraftFactors, line);
+    const wheels = fieldDraftFactors([10, 9.35, 8.7]);
+    factors.forEach((factor, index) => expect(factor).toBeCloseTo(wheels[index] as number, 12));
+    // Touching, where 2.4 m less 0.05 m rounds to under the level gap: the touch's shelter, not none.
+    expect(
+      groupDraftFactors(fieldDraftFactors, [2.4, 2.4 - GROUP_BIKE_LENGTH_METRES])[1],
+    ).toBeCloseTo(fieldDraftFactors([10, 9.95])[1] as number, 6);
+    expect(fieldDraftFactors([10, 9.95])[1]).toBeLessThan(1);
+    // And a bot aside, beside the line from its front to its last wheel, shelters nobody in it.
+    for (const asideM of [10.4, 10, 9, 7.6, 6.1, 5.2]) {
+      expect(groupDraftFactors(fieldDraftFactors, [...line, asideM], 3).slice(0, 3)).toEqual(
+        factors,
+      );
+    }
   });
 
   it('shelters every following bot and gives the front the leading-rider factor', () => {
