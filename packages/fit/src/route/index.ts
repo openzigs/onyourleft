@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
-/** Route import — #89, `gpx-route.ts` — and route export — #74. */
+/** Route import — #89 (GPX), #2740 (TCX and FIT) — and route export — #74. */
 
 export type { DecodedRoute } from './gpx-route';
 export { decodeGpxRoute } from './gpx-route';
+export { decodeTcxRoute } from './tcx-route';
+export { decodeFitRoute } from './fit-route';
+
+export type { CoursePointKind, RouteCoursePoint } from './course-point';
+export { COURSE_POINT_KINDS, TCX_COURSE_POINT_TYPES } from './course-point';
 
 export type {
   ExportableRoute,
