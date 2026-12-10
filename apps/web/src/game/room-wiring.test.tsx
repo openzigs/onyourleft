@@ -34,6 +34,7 @@ import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer, SceneFrame } from './port';
 import { DRAFT_READING_STORAGE_KEY } from './draft-preference';
 import { ANNOUNCEMENTS_STORAGE_KEY } from './hud/announce-preference';
+import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
 import { DRAFT_SPOKEN, ROOM_LOST_SPOKEN, ROOM_LOST_TEXT, ROOM_REFUSED_TEXT } from './room-ride';
 
 /** Five level kilometres. */
@@ -51,12 +52,12 @@ function levelRoute(): RidableRoute {
   return { id: 'route-level', name: 'Level', profile: routeProfile(points), attempts: 0 };
 }
 
-function pedallingPort(route: RidableRoute): GamePort {
+function pedallingPort(route: RidableRoute, power: () => number = () => 250): GamePort {
   return {
     listRoutes: () => Promise.resolve([route]),
     loadGhost: () => Promise.resolve(undefined),
     readSensors: () => ({
-      rider: { power: watts(250), live: true, paired: true },
+      rider: { power: watts(power()), live: true, paired: true },
       cadence: { value: 90, live: true, paired: true },
       heartRate: { value: 140, live: true, paired: true },
     }),
@@ -128,12 +129,14 @@ async function rideInRoom(
   room: ScriptedRoom,
   inRoom = true,
   declared = true,
+  under?: { readonly trainer: GameTrainerPort; readonly power: () => number },
 ): Promise<{ readonly drawn: SceneFrame[] }> {
   const roomId = inRoom ? 'room-1' : undefined;
   const drawn: SceneFrame[] = [];
   mounted = await mount(
     <GameView
-      port={pedallingPort(levelRoute())}
+      port={pedallingPort(levelRoute(), under?.power)}
+      {...(under === undefined ? {} : { trainer: under.trainer })}
       renderer={() => Promise.resolve(capturingRenderer(drawn))}
       now={() => nowMs}
       {...(declared ? { riderMass: kilograms(DECLARED_MASS) } : {})}
@@ -456,6 +459,70 @@ describe('a ride in a room — #782, #783', () => {
     await clock.advance(REJOIN_GIVE_UP_MS + 10_000);
     await pump(2);
     expect(hudText()).toContain('riding on your own');
+  });
+
+  it('leaves the HUD’s Pause in a room as it was: the room’s clock, not a solo ride’s hold (#3693)', async () => {
+    // #3693 holds a solo ride through a pause; a room's ride is the room's
+    // (ADR 0038 D-4), so its first frame after Resume still rides the catch-up.
+    const room = new ScriptedRoom();
+    const { drawn } = await rideInRoom(room);
+    room.accept();
+    room.welcome(0);
+    // On a straight road north, the rider's marker's northing IS its odometer.
+    const odometer = (): number => drawn.at(-1)?.markers[0]?.z ?? Number.NaN;
+    await pump(16);
+    const before = odometer();
+    const press = (text: string) =>
+      queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
+        (button) => button.textContent === text,
+      );
+    await act(async () => {
+      press('Pause')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    pending = [];
+    nowMs += 30_000;
+    await act(async () => {
+      press('Resume')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    await pump(1);
+    expect(odometer() - before).toBeGreaterThan(30);
+  });
+
+  it('rides a room’s rider on under the recorder’s auto-pause: a solo ride’s hold is not a room’s (#4084’s review)', async () => {
+    // The rider stops pedalling and the recording auto-pauses, which holds a
+    // solo ride's rider still (#3693); a room's rider rides the room's clock
+    // (ADR 0038 D-4), coasting on.
+    let autoPaused = false;
+    const trainer: GameTrainerPort = {
+      readTrainer: () => NO_GAME_TRAINER,
+      askForControlOnRide: () => Promise.resolve(),
+      workoutRescue: () => undefined,
+      recordingMayStop: () => false,
+      gameRideEnded: () => undefined,
+      recordingPaused: () => autoPaused,
+      recordingPausedByRider: () => false,
+      rideMovingSeconds: () => undefined,
+      watchRide: () => () => undefined,
+    };
+    const room = new ScriptedRoom();
+    const { drawn } = await rideInRoom(room, true, true, {
+      trainer,
+      power: () => (autoPaused ? 0 : 250),
+    });
+    room.accept();
+    room.welcome(0);
+    // On a straight road north, the rider's marker's northing IS its odometer.
+    const odometer = (): number => drawn.at(-1)?.markers[0]?.z ?? Number.NaN;
+    await pump(16);
+    autoPaused = true;
+    await pump(2);
+    const before = odometer();
+    await pump(8);
+    expect(odometer() - before).toBeGreaterThan(5);
   });
 });
 
