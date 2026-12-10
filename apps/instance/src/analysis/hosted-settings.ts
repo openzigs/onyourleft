@@ -309,10 +309,18 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
                 setBy: 'instance-shared' as const,
               }
           : null;
+    // #4071 (the reviews of #3999): on the shared key, a consent is given only
+    // as its use reads it (`hosted-key.ts` §`jobHostedKeyState`): to the shared
+    // key, at its origin. One its use refuses reads as none, so the rider is
+    // asked again rather than shown as agreed with every job refused.
+    const given =
+      consent !== undefined &&
+      (key?.setBy !== 'instance-shared' ||
+        (consent.shared === true &&
+          hostedOriginOf(consent.origin) === hostedOriginOf(operators?.url ?? '')));
     return {
       key,
-      consent:
-        consent === undefined ? null : { origin: consent.origin, recordedAt: consent.recordedAt },
+      consent: given ? { origin: consent.origin, recordedAt: consent.recordedAt } : null,
       offered: await offered(athleteId),
       allowance: (await options.allowance?.status(athleteId)) ?? null,
     };
