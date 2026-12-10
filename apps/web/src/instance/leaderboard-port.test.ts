@@ -40,7 +40,7 @@ import {
   type PersistentStore,
   type StoreHarness,
 } from '@onyourleft/store/testing';
-import { afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import { rideSummaryOf } from '../ride-analysis/ride-summary';
@@ -197,16 +197,16 @@ async function connected(send: InstanceSend, w: IdentityInstance, name: string):
 }
 
 /** A ride from the corpus, imported on the device only. */
-async function importedRide(on: Device): Promise<ActivityId> {
+async function importedRide(
+  on: Device,
+  fileName = 'nominal-outdoor-ride.fit',
+): Promise<ActivityId> {
   const report = await on.harness.write((store) =>
     importActivityFiles({
       sources: [
         {
-          fileName: 'nominal-outdoor-ride.fit',
-          bytes: () =>
-            Promise.resolve(
-              new Uint8Array(readFileSync(new URL('nominal-outdoor-ride.fit', CORPUS))),
-            ),
+          fileName,
+          bytes: () => Promise.resolve(new Uint8Array(readFileSync(new URL(fileName, CORPUS)))),
         },
       ],
       store,
@@ -1028,5 +1028,61 @@ describe('an account the hosted sign-up still holds (#3983)', () => {
     ).toEqual({ rides: 0, notSynced: 0, failed: 1, unconfirmed: true });
     // Put back as it was on the device.
     expect((await bea.store().getActivity(LOCAL_ATHLETE, id))?.visibility).toBe(ride!.visibility);
+  });
+
+  it('stops sharing at the first hold: no other ride is made public and put back (#4020)', async () => {
+    const { w, send } = await world(true);
+    const bea = await device(send);
+    const card = (await w.instanceKeys.show()).card;
+    expect(
+      await bea.instance.connect(testing.TEST_ORIGIN, 'Bea', card, {
+        username: 'bea_r',
+        recoveryEmail: 'bea@example.org',
+        confirmsAdult: true,
+        consentsToHealthData: true,
+      }),
+    ).toMatchObject({ kind: 'connected' });
+    const segment = await withSegment(bea, ownSegment());
+    // Three rides this device synced before the hold, each under its own file.
+    const rides: { id: ActivityId; startedAt: number; visibility: string }[] = [];
+    for (const [digest, file] of [
+      ['d', 'nominal-outdoor-ride.fit'],
+      ['e', 'paused-laps.fit'],
+      ['f', 'sensor-dropout-30s.fit'],
+    ] as const) {
+      const id = await importedRide(bea, file);
+      await bea.harness.write((store) =>
+        store.putSyncBase({
+          athleteId: LOCAL_ATHLETE,
+          kind: 'activity',
+          key: digest.repeat(64),
+          activityId: id,
+          localDigest: digest.repeat(64),
+          remoteDigest: digest.repeat(64),
+        }),
+      );
+      await bea.reopen();
+      const ride = await bea.store().getActivity(LOCAL_ATHLETE, id);
+      rides.push({ id, startedAt: ride!.startedAt, visibility: ride!.visibility });
+    }
+    expect(rides.every((ride) => ride.visibility !== 'public')).toBe(true);
+    const flips = vi.spyOn(bea.store(), 'setActivityVisibility');
+
+    expect(
+      await bea.boards.share(
+        segment,
+        rides.map((ride) => effortOn(segment, ride, 95)),
+      ),
+    ).toEqual({ rides: 0, notSynced: 0, failed: 3, unconfirmed: true });
+    // The first ride only: made public on the device, then put back.
+    expect(flips.mock.calls.map(([, activity, visibility]) => [activity, visibility])).toEqual([
+      [rides[0]!.id, 'public'],
+      [rides[0]!.id, rides[0]!.visibility],
+    ]);
+    for (const ride of rides) {
+      expect((await bea.store().getActivity(LOCAL_ATHLETE, ride.id))?.visibility).toBe(
+        ride.visibility,
+      );
+    }
   });
 });
