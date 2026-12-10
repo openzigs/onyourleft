@@ -220,7 +220,7 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // #3633 took the presses-holds rolling ride off: it holds, 0. It puts three on, all one defect: the steady and screen riders roll up level with the line on the hilly course's
   // 8 % descent, and the screen rider sits level with the bot ahead of them on a rolling climb,
   // front wheels together, and a bot a centimetre behind is a centimetre ahead a tick later
-  // (#4113). The screen rider's rolling ride was 2 on `main` (#3536), and 1 here.
+  // (#4113). The screen rider's rolling ride was 42 on `main` at 9260eb0ed (#3536), and 1 here.
   'no-pass-through': {
     steady: on(REAL_LENGTH_ISSUE, 'hilly'),
     screen: on(REAL_LENGTH_ISSUE, 'hilly', 'rolling'),

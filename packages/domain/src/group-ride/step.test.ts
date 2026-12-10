@@ -33,6 +33,7 @@ import {
   ROTATION_RIDER_CHANGE_MOST_MS,
   ROTATION_RIDER_COME_PAST_LATEST_MS,
   ROTATION_CATCH_UP_SHARE,
+  ROTATION_EASE_SHARE,
   type LineMember,
   type MemberView,
 } from './rotation';
@@ -754,6 +755,7 @@ describe('the bots behind the rider never ride through them, nor stop in the roa
       },
     };
     const slowest: number[] = [];
+    const gaps: number[] = [];
     for (let each = 0; each < 120; each += 1) {
       const wheel = state.bots.b2 as NonNullable<typeof state.bots.b2>;
       const rider: MemberView = {
@@ -765,9 +767,76 @@ describe('the bots behind the rider never ride through them, nor stop in the roa
         state.rotation.order.indexOf('you'),
       );
       slowest.push(state.bots.b3?.speedMps as number);
+      gaps.push((state.bots.b3?.distanceM as number) - rider.distanceM);
     }
     // Still up the road of the rider after a minute, and moving the whole time.
     expect(Math.min(...slowest)).toBeGreaterThan(1);
+    // And easing back to its wheel, not riding on up the road: the gap shrinks.
+    expect(gaps.at(-1) as number).toBeLessThan((gaps[0] as number) - 10);
+  });
+
+  it('far up the road of its wheel on the level, sits up and lets the line come to it, and is not held at the drift speed', () => {
+    // The sweep-wheel riders' hilly ride (#4116's cycle 3 review): b3, seated behind the
+    // rider, rolled 1.3 km up the road of them down a descent while they stood. On the level
+    // after it, held at the speed a bot aside drifts back at, the line closed on it at the ease
+    // share of its speed, 1 m/s, and the rider finished 700 m behind it. Off a climb, a bot that
+    // sits up rolls on and does not stop in the road: the line comes up to it.
+    const LEVEL = courseOf([[10_000, 0]]);
+    const physics = rolling();
+    const road: GroupRoad = { course: LEVEL, plan: PLAN, physics };
+    const formed = start();
+    let state: GroupRideState = {
+      ...formed,
+      bots: {
+        ...formed.bots,
+        b3: { ...(formed.bots.b3 as NonNullable<typeof formed.bots.b3>), distanceM: 1_100 },
+      },
+    };
+    const gaps: number[] = [];
+    for (let each = 0; each < 120; each += 1) {
+      const wheel = state.bots.b2 as NonNullable<typeof state.bots.b2>;
+      const rider: MemberView = {
+        distanceM: wheel.distanceM - GROUP_LINE_SPACING_METRES,
+        speedMps: wheel.speedMps,
+      };
+      state = stepGroupRide(state, { elapsedSeconds: 0.5, rider }, road).state;
+      expect(state.rotation.order.indexOf('b3')).toBeGreaterThan(
+        state.rotation.order.indexOf('you'),
+      );
+      gaps.push((state.bots.b3?.distanceM as number) - rider.distanceM);
+    }
+    // Over the minute the line closed on it faster than on a bot drifting back at the ease
+    // share of the line's speed, and it was still rolling at the end of it.
+    expect((gaps[0] as number) - (gaps.at(-1) as number)).toBeGreaterThan(
+      2 * ROTATION_EASE_SHARE * GROUP_MPS * 60,
+    );
+    expect(state.bots.b3?.speedMps as number).toBeGreaterThan(0);
+  });
+
+  it('does not brake behind a rider on the front, who sets the line’s pace', () => {
+    // The rider is on the front and brakes to 4 m/s; b1, on their wheel and 10 cm inside its
+    // wheel gap, is closing at 4 m/s. Braking there held the line behind a rider pulling away
+    // from rest (`group-no-drop.test.ts`, the five-minute stop): it sits up and no more.
+    const physics = standIn();
+    const formed = start();
+    const state: GroupRideState = {
+      ...formed,
+      rotation: {
+        ...formed.rotation,
+        order: ['you', ...formed.rotation.order.filter((id) => id !== 'you')],
+      },
+    };
+    const b1 = state.bots.b1 as NonNullable<typeof state.bots.b1>;
+    const rider: MemberView = {
+      distanceM: b1.distanceM + GROUP_BIKE_LENGTH_METRES + BOT_TACTIC_WHEEL_GAP_METRES - 0.1,
+      speedMps: GROUP_MPS / 2,
+    };
+    const tick = stepGroupRide(state, { elapsedSeconds: 0.5, rider }, roadOn(physics));
+    expect(tick.state.rotation.order[0]).toBe('you');
+    expect(tick.state.rotation.order[1]).toBe('b1');
+    const call = physics.advanced[0] as Advanced;
+    expect(call.powerWatts).toBe(0);
+    expect(tick.state.bots.b1).toMatchObject(unbraked(call));
   });
 });
 

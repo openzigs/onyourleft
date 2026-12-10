@@ -32,7 +32,7 @@
  * | on the front, with anybody ahead of it inside the draft's reach | that, and never more than what holds the speed the rotation asks of it (it eases to nothing for that, and does not sit up) |
  * | on the front of a line that holds for the rider (#3301) | that, and never more than what holds the eased speed; over it, it sits up |
  * | the sweep (#3301) | the wheel rule on a place one place ahead of the rider, at the rider's speed |
- * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider**; more than the reach up the road of that wheel, never under what holds the drift speed of a bot aside (#4114) |
+ * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider**; more than the reach up the road of that wheel on a climb, never under what holds the drift speed of a bot aside (#4114) |
  * | aside, drifting back | what holds the speed the rotation asks of it, or that share under the front's own speed where the line is slower |
  * | aside, latching | the wheel rule on the last wheel |
  *
@@ -1014,13 +1014,21 @@ export function stepGroupRide(
     } else if (seat > 0) {
       const wheelId = order[seat - 1] as string;
       wanted = onWheel(wheelId);
-      // #4114: more than the reach up the road of the wheel it is seated
-      // behind, it eases back to it as a bot aside drifts back, and never
-      // stops in the road for it. On the wheel rule alone, a bot 100 m up the
-      // road of its wheel on a climb asked what holds the wheel's crawl less
-      // half its CP: nothing, and it stood in the road until the wheel came,
-      // which never did. Inside the reach the wheel rule has it, as before.
-      if (groupWheelGapM(own.distanceM, at(wheelId).distanceM) > NO_DROP_REACH_METRES) {
+      // #4114: on a climb, more than the reach up the road of the wheel it is
+      // seated behind, it eases back to it as a bot aside drifts back, and
+      // never stops in the road for it. On the wheel rule alone, a bot 100 m
+      // up the road of its wheel on a climb asked what holds the wheel's crawl
+      // less half its CP: nothing, and it stood in the road until the wheel
+      // came, which never did. Inside the reach the wheel rule has it, as
+      // before. Off a climb it does not: sitting up there it rolls on, and the
+      // line comes up to it. Held at the drift speed on the level, the line
+      // closed on it at the ease share of its speed, and a bot that had rolled
+      // 1.3 km up the road down a descent was still 700 m up it at the finish
+      // (the sweep-wheel riders' hilly rides, #4116).
+      if (
+        grade > 0 &&
+        groupWheelGapM(own.distanceM, at(wheelId).distanceM) > NO_DROP_REACH_METRES
+      ) {
         wanted = Math.max(
           wanted,
           held(Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE))),

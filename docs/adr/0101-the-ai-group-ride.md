@@ -1502,12 +1502,15 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   - #4113: `follows-12m`'s three courses; a re-seat level with the line on a descent, steady and
     screen, hilly; and the 200 W rider's hilly `pulls-from-the-front`.
   - #4114: a waiting line that splits on a descent and stops on the next climb, where the screen
-    rider's rolling ride never reaches the front.
+    rider's rolling ride never reached the front. The entry of 2026-12-10 repairs it on this
+    branch and takes that mark off.
   - #3610: the 150 W rider's rolling `brought-round`.
   - #3481: `sweep-wheel-6m` on the flat.
   - #3536: the 150 W rider's hilly `no-flicker`.
-  The two marks that went green on the screen rider's rolling ride, `never-ahead` and
-  `no-pass-through`, are not repairs: that rider is stopped behind the split line of #4114 and has nobody to pass.
+  On the screen rider's rolling ride, `never-ahead` and `no-pass-through` read green at first only
+  because that rider was stopped behind the split line of #4114, with nobody to pass. With the
+  entry of 2026-12-10 the ride reaches the front: `never-ahead` holds (0), and `no-pass-through`
+  is 1, written red against #4113.
   `holds-target.flat.test.ts`'s bounds are re-read, each with what it measured, because a
   150 W rider's turn on the front is longer.
   Nothing here sets, moves or reads a trainer target (D-6.1):
@@ -1521,13 +1524,16 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (#3633)
 - **2026-12-10** — **The entry of 2026-11-27 on D-3.2 (a bot sits up and does not brake) and the
   #3406 brake: a bot seated behind the rider brakes too, on any road, inside its wheel gap; and a
-  bot more than the reach up the road of its wheel eases back to it and does not stop.** Found on the entry of 2026-12-09's branch
+  bot more than the reach up the road of its wheel on a climb eases back to it and does not
+  stop.** *Proposed, for the owner's ruling.* This is a maintainer decision of an unattended run,
+  not the owner's: it extends owner Decision 1 (#3347, *"sit up, don't brake"*) and #3406, and
+  the owner keeps or overrules it. Found on the entry of 2026-12-09's branch
   (#4114): the screen rider, gapped on a descent, braked; the bots seated behind them pedalled
   nothing, could not brake, and rolled on past them. Seated on the rider's wheel and 100 m up the
   road of it, they then held back for it on the next climb by the wheel rule alone, which asked
   for nothing there, and stopped in the road. The rider braked behind a stopped bot to the end of
   the ride.
-  **What is changed:**
+  **What it changes, as built:**
   1. **Behind the rider, a bot brakes.** A bot seated behind a rider who is in the line and not
      on its front, behind its wheel and inside the wheel gap (`BOT_TACTIC_WHEEL_GAP_METRES`, 0.65 m of open road), that its wheel
      rule asks for less than nothing takes what sitting up cannot off its speed, as a held line
@@ -1541,16 +1547,26 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      of 2026-11-27 has it; the brake is only the rest. The line ahead of the rider is unchanged:
      it never brakes for a rider who is riding, so a wait does not fall under the plan (#3593).
      Q11 is why: a bot may not ride through a rider who holds their place.
-  2. **Up the road of its wheel, a bot eases back to it.** A bot more than the reach
-     (`NO_DROP_REACH_METRES`, 30 m of open road) up the road of its wheel rides at least what
-     holds the speed a bot aside drifts back at (the speed asked or the front's speed less the
-     ease share, the lower), and does not stand in the road for a wheel that is behind it.
-     Inside the reach the wheel rule has it, as before: a floor for any bot past its wheel's
-     front wheel slowed the same 150 W ride under that bound.
+  2. **Up the road of its wheel on a climb, a bot eases back to it.** A bot more than the reach
+     (`NO_DROP_REACH_METRES`, 30 m of open road) up the road of its wheel, on a climb, rides at
+     least what holds the speed a bot aside drifts back at (the speed asked or the front's speed
+     less the ease share, the lower), and does not stand in the road for a wheel that is behind
+     it. Inside the reach the wheel rule has it, as before: a floor for any bot past its wheel's
+     front wheel slowed the same 150 W ride under that bound. Off a climb the wheel rule has it
+     too: sitting up there a bot rolls on, and the line comes up to it. Held at the drift speed
+     on the level, the line closed on it at only the ease share of its speed: in both
+     sweep-wheel riders' hilly rides a bot seated behind the rider rolled 1.3 km up the road
+     down a descent while the rider stood, and was still about 700 m up it at the finish, the
+     nearest member ahead of the rider (694.7 and 713.2 m, against 57.4 and 9.7 m on a climb
+     only).
   **What was measured.** The screen rider's rolling ride reaches the front (1 against at least
   1) and finishes with the group; its `WRITTEN_RED` entry against #4114 is taken off, and its
   `never-ahead` holds (0). Its `no-pass-through` is 1, a bot level with the rider on a climb a
   centimetre ahead a tick later, and is written red against #4113 with the other two rides of
-  that defect. No gated mark of the harness is below its pass mark. Nothing here sets, moves or
+  that defect. No gated mark of the harness is below its pass mark. Bounding the floor to a
+  climb moved, ungated, only the four sweep-wheel rides (#3481, already crawling) and the
+  screen rider's hilly ride: the sweep-wheel riders' hilly crawl is 2342 and 3208 s against
+  2277 and 3208 s before this entry, and the screen rider's hilly `no-pass-through`, written
+  red against #4113, is 2 against 1. Nothing here sets, moves or
   reads a trainer target (D-6.1). Built in `packages/domain/src/group-ride/step.ts`;
   `GROUP_RIDE_CODE_VERSION` stays 25, the entry of 2026-12-09's. (#4114)

@@ -190,8 +190,9 @@
  *   overlap the rider's. A bot seated behind a rider in the line and not on
  *   its front, inside the wheel gap of its wheel, brakes off what sitting up cannot rather than ride
  *   through it, on any road, and one more than the reach up the road of its
- *   wheel eases back to it as a bot aside drifts back, never stopping in the
- *   road for it (#4114). Every ride is ridden
+ *   wheel on a climb eases back to it as a bot aside drifts back, never
+ *   stopping in the road for it (#4114); off a climb it sits up and the line
+ *   comes to it. Every ride is ridden
  *   differently from 23.
  */
 export const GROUP_RIDE_CODE_VERSION = 25;
