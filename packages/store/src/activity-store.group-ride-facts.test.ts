@@ -154,6 +154,12 @@ const BAD: readonly unknown[] = [
   { ...FACT, walkthrough: false },
   { ...FACT, walkthrough: 'yes' },
   { ...FACT, walkthrough: 1 },
+  // #3700: the pull the line was set up with, which the line replays from too.
+  { ...FACT, riderPullSeconds: 0 },
+  { ...FACT, riderPullSeconds: 3_601 },
+  { ...FACT, riderPullSeconds: '60' },
+  { ...FACT, riderPullSeconds: null },
+  { ...FACT, riderPullSeconds: Number.NaN },
 ];
 
 /**
@@ -471,6 +477,29 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.walked?.rideFacts?.groupRide).toStrictEqual(walked);
     expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
     expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('walkthrough');
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('keeps the pull the line was set up with, on a fresh connection, and reads none as no field (#3700)', async () => {
+    const open = await opened();
+    const set: GroupRideFact = { ...FACT, version: 24, riderPullSeconds: 60 };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: set } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: FACT } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        set: await store.getActivity(ATHLETE_A, ride.id),
+        other: await store.getActivity(ATHLETE_A, other.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.set?.rideFacts?.groupRide).toStrictEqual(set);
+    expect(read.set?.rideFacts?.groupRide?.riderPullSeconds).toBe(60);
+    expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('riderPullSeconds');
     expect(read.theirs).toBeUndefined();
   });
 

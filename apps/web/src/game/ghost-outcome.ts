@@ -62,6 +62,11 @@
  * not an unusual one, which makes the ten-second bound the thing that keeps it
  * small rather than its rarity.
  *
+ * ⚠️ **Since #3693 the Pause button no longer does.** `GameView` passes a
+ * paused ride's time with nobody riding it (`simulation.ts` §`skipTo`) on
+ * every ride but a room's, so the rider and the ghost, whose clock is the
+ * seconds ridden, both stand through it. A backgrounded phone still stalls.
+ *
  * ## What it is not
  *
  * It is not a result, a record or a ranking. It compares this rider to one

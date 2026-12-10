@@ -470,7 +470,7 @@ It has the same authority as the root file. Where the text below says "this file
 | Why a rider can type a speed at all, and where the conversion inwards lives | `apps/web/src/units/format.ts` §`speedFrom`, `packages/domain/src/speed.ts` §`milesPerHourToMetresPerSecond` |
 | Why a ghost's distance is integrated from speed, and what a long dropout does to it | `apps/web/src/game/ghost-source.ts` §`GHOST_GAP_TOLERANCE_SECONDS` |
 | Why the result of racing your own best is latched, and what re-deriving it would tell a slower rider | `apps/web/src/game/ghost-outcome.ts` |
-| Which stall this gets wrong, and why a paused ride is one as readily as a backgrounded phone | `apps/web/src/game/ghost-outcome.ts` §"What it still cannot get right", `apps/web/src/game/simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE` |
+| Which stall this gets wrong, why a backgrounded phone is one, and why since #3693 the Pause button is not (but in a room) | `apps/web/src/game/ghost-outcome.ts` §"What it still cannot get right", `apps/web/src/game/simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE` |
 | What stops one ride's result being announced on the first frame of the next | `apps/web/src/game/GameView.tsx` §`start`, and the mutation note in §`teardown` |
 | Why a HUD value that is a word is set smaller than one that is a number | `apps/web/src/game/hud/fields.ts` §`HudReading.word`, `apps/web/src/design/theme.css` §`.oyl-hud__value--word`, `apps/web/src/game/hud/hud-value-size.test.ts` |
 | How the road the game draws reaches a trainer, and what proves a ride sends one | `apps/web/src/game/gradient.ts`, `apps/web/src/game/trainer-wiring.test.tsx`, [#362](https://github.com/openzigs/onyourleft/issues/362) |

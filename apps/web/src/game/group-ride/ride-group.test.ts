@@ -75,6 +75,9 @@ function started(
     readonly profile?: RouteProfile;
     readonly kind?: GroupRideKind;
     readonly coaching?: { readonly level: CueLevel; readonly fade: boolean };
+    /** The rider's pull chosen in the setup (#3700); the choice names none unless said. */
+    readonly riderPullSeconds?: number;
+    readonly walkthrough?: true;
   } = {},
 ): GroupRideSession {
   const session = startGroupRideSession({
@@ -83,6 +86,10 @@ function started(
       bots: options.bots ?? 5,
       ...(options.kind === undefined ? {} : { kind: options.kind }),
       ...options.coaching,
+      ...(options.riderPullSeconds === undefined
+        ? {}
+        : { riderPullSeconds: options.riderPullSeconds }),
+      ...(options.walkthrough === undefined ? {} : { walkthrough: options.walkthrough }),
     },
     profile: options.profile ?? FLAT,
     riderDistance: 0,
@@ -579,8 +586,13 @@ describe("the rider's cue and the role strip — #3305", () => {
     power: number | null,
     coaching?: { readonly level: CueLevel; readonly fade: boolean },
     further = 0,
+    riderPullSeconds?: number,
   ): readonly Held[] {
-    let session = started({ bots: 3, ...(coaching === undefined ? {} : { coaching }) });
+    let session = started({
+      bots: 3,
+      ...(coaching === undefined ? {} : { coaching }),
+      ...(riderPullSeconds === undefined ? {} : { riderPullSeconds }),
+    });
     const gap =
       (session.state.bots[last(session.botIds)]?.distanceM ?? 0) -
       session.rider.distanceM +
@@ -732,6 +744,73 @@ describe("the rider's cue and the role strip — #3305", () => {
     expect(front.every(({ strip }) => strip.gapMetres === undefined)).toBe(true);
     expect(front.every(({ session, strip }) => strip.place === screenPlace(session))).toBe(true);
     expect(front.some(({ strip }) => strip.place === 1)).toBe(true);
+  });
+
+  /** The rider's first turn on the front: each frame's seconds left, and when the pull-off ask came, from its start. */
+  function firstTurn(held: readonly Held[]): {
+    readonly left: readonly number[];
+    readonly askedAfterSeconds: number | undefined;
+  } {
+    const start = held.findIndex(({ session }) => session.role === 'on-front');
+    const end = held.findIndex(
+      ({ session }, index) => index > start && session.role !== 'on-front',
+    );
+    const turn = held.slice(start, end < 0 ? undefined : end);
+    const asked = newCues(held).find(({ session }) => session.cue?.kind === 'pull-off');
+    const from = (held[start]?.session.state.atMs ?? 0) / 1_000;
+    return {
+      left: turn.map(({ strip }) => strip.pullLeftSeconds as number),
+      askedAfterSeconds:
+        asked?.session.cue?.atSeconds === undefined
+          ? undefined
+          : asked.session.cue.atSeconds - from,
+    };
+  }
+
+  it('starts the rider’s first pull at the length the setup chose: the strip counts it down and the ask comes at its end (#3700)', () => {
+    const chosen = holdTheWheel(220, 180, undefined, 0, 60);
+    const ridden = firstTurn(chosen);
+    expect(ridden.left[0]).toBe(60);
+    expect(ridden.left).toContain(0);
+    // The ask at the end of the minute, to a window, where 30 s asked it half a minute in.
+    expect(ridden.askedAfterSeconds).toBeGreaterThan(59);
+    expect(ridden.askedAfterSeconds).toBeLessThan(61.5);
+    const start = chosen[0]?.session;
+    expect(start?.riderPullSeconds).toBe(60);
+    expect(start?.state.rotation.riderPullMs).toBe(60_000);
+    // And the ride keeps the length it was set up with, for a replay to hand the line.
+    const end = last(chosen).session;
+    expect(groupRideFact(groupRideTimed(end, 0))?.riderPullSeconds).toBe(60);
+
+    // The control: a choice naming none rides the rotation's own 30 s, and keeps no length.
+    const plain = holdTheWheel(120, 180);
+    const own = firstTurn(plain);
+    expect(own.left[0]).toBe(30);
+    expect(own.askedAfterSeconds).toBeGreaterThan(29);
+    expect(own.askedAfterSeconds).toBeLessThan(31.5);
+    expect(groupRideFact(groupRideTimed(last(plain).session, 0))).not.toHaveProperty(
+      'riderPullSeconds',
+    );
+  });
+
+  it('starts at 30 s for a length the setup does not offer, and keeps the walkthrough’s own 15 s whatever is named (#3700)', () => {
+    for (const other of [35, 5, 130, Number.NaN]) {
+      const session = started({ riderPullSeconds: other });
+      expect(session.riderPullSeconds, String(other)).toBe(30);
+      expect(session.state.rotation.riderPullMs).toBeUndefined();
+      expect(groupRideFact(groupRideTimed(session, 0))).not.toHaveProperty('riderPullSeconds');
+    }
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(24);
+    // A length chosen is set on the line at the start, before any step, as the walkthrough's is.
+    expect(started({ riderPullSeconds: 60 }).state.rotation.riderPullMs).toBe(60_000);
+    // Named 30 s is the rotation's own, set as a line named none.
+    expect(started({ riderPullSeconds: 30 }).state).toStrictEqual(started().state);
+    const walking = started({ bots: 3, walkthrough: true, riderPullSeconds: 60 });
+    expect(walking.riderPullSeconds).toBe(15);
+    expect(walking.state.rotation.riderPullMs).toBe(15_000);
+    const kept = groupRideFact(groupRideTimed(walking, 0));
+    expect(kept?.walkthrough).toBe(true);
+    expect(kept).not.toHaveProperty('riderPullSeconds');
   });
 
   it('keeps a quiet mark in place of a third close-gap in a row, on the strip for its shown time, and never as a cue (#3446)', () => {

@@ -242,6 +242,8 @@ export interface PersistedRideFacts {
     presses?: unknown[];
     /** #3425. */
     walkthrough?: true;
+    /** #3700. */
+    riderPullSeconds?: unknown;
     /** #3422. */
     level?: unknown;
     fadedAt?: unknown;
@@ -791,6 +793,7 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
             ),
           }),
       ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
+      ...(group.riderPullSeconds === undefined ? {} : { riderPullSeconds: group.riderPullSeconds }),
       ...(group.level === undefined ? {} : { level: group.level }),
       ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
       ...(group.corrections === undefined
@@ -957,9 +960,11 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     fadedAt,
     corrections,
     walkthrough,
+    riderPullSeconds,
   } = value as {
     kind?: unknown;
     walkthrough?: unknown;
+    riderPullSeconds?: unknown;
     level?: unknown;
     fadedAt?: unknown;
     presses?: unknown;
@@ -981,6 +986,15 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   // #3425: the walkthrough is ridden on a line of its own, so a mark that does
   // not read is a ride that would not replay: dropped whole, as a bad press is.
   if (walkthrough !== undefined && walkthrough !== true) return undefined;
+  // #3700: the pull the line was set up with, in a press's range; the line replays from it.
+  if (
+    riderPullSeconds !== undefined &&
+    (typeof riderPullSeconds !== 'number' ||
+      !Number.isFinite(riderPullSeconds) ||
+      riderPullSeconds < GROUP_RIDE_PULL_SECONDS_LEAST ||
+      riderPullSeconds > GROUP_RIDE_PULL_SECONDS_MOST)
+  )
+    return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -1113,6 +1127,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
     ...(walkthrough === true ? { walkthrough: true as const } : {}),
+    ...(typeof riderPullSeconds === 'number' ? { riderPullSeconds } : {}),
     ...(coached === undefined ? {} : { level: coached }),
     ...(faded === undefined ? {} : { fadedAt: faded }),
     ...(corrected === undefined ? {} : { corrections: corrected }),

@@ -21,10 +21,14 @@
 # alone: a base image that carries any other version of it is scanned, and
 # judged, again.
 #
-# It prints one summary line, COUNTS ONLY -- `<image>: N critical, M high
-# with a fix` -- because it runs in a public CI log and on a pull request, and
-# the CVE list is a map of what to attack (SECURITY.md). Trivy's JSON report
-# is written where --report says, for a person to read.
+# It prints one summary line -- `<image>: N critical, M high with a fix` --
+# and, when that fails the gate, one CVE002 line for each finding it counted:
+# the CVE, the package, the version installed and the version that fixes it
+# (#4039). Until then it printed counts only, and the red scan of 2026-12-09
+# named nothing a person could act on. Only the findings that fail the gate are
+# named, never the full list, and each is a published CVE with a fix in an
+# image built from this public tree on a public base, which anyone can scan
+# for themselves. Trivy's JSON report is written where --report says.
 #
 # Run by .github/workflows/scan-instance-image.yml on the instance image.
 #
@@ -142,5 +146,13 @@ fi
 printf 'scan-image-cves: %s: %s critical, %s high with a fix\n' "${image}" "${critical}" "${high}"
 if [ "$((critical + high))" -gt 0 ]; then
   printf 'scan-image-cves: CVE002 %s holds a critical or high CVE with a fix; update the base image or the dependency, or mark it not_affected in a VEX document.\n' "${image}" >&2
+  # #4039: and names each one. The report is untrusted input (a package name
+  # comes from the image), so every control character is replaced: no field
+  # can end the line and start a `::` workflow command in the CI log.
+  jq -r --arg image "${image}" '
+    def clean: tostring | gsub("[[:cntrl:]]"; "?");
+    .Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")
+    | "scan-image-cves: CVE002 \($image): \(.VulnerabilityID | clean) in \(.PkgName | clean) \(.InstalledVersion | clean), fixed in \(.FixedVersion | clean) (\(.Severity))"
+  ' "${report}" >&2
   exit 1
 fi

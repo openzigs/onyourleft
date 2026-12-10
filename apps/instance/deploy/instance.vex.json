@@ -4,7 +4,8 @@
   "author": "On Your Left maintainers",
   "role": "Project maintainer",
   "timestamp": "2026-12-07T00:00:00Z",
-  "version": 1,
+  "last_updated": "2026-12-10T00:00:00Z",
+  "version": 2,
   "statements": [
     {
       "vulnerability": { "name": "CVE-2026-107494" },
@@ -25,6 +26,13 @@
       "status": "not_affected",
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "#3934. The instance image's only executable is node 26.14.0, which is built with its own bundled OpenSSL (process.config.variables.node_shared_openssl is false) and neither links nor loads the system libssl.so.3 or libcrypto.so.3: no ELF file in the image references libssl.so.3. Nothing else in the image executes them: it has no shell and no package manager, and the instance loads no native addon. The advisory is in OpenSSL's QUIC server stream handling, and the instance neither serves nor makes a QUIC or HTTP/3 connection; node:quic is not compiled into this node build at all, so requiring it throws even with --experimental-quic. Pinned to this package version, so a base image that carries any other version is judged again."
+    },
+    {
+      "vulnerability": { "name": "CVE-2026-136270" },
+      "products": [{ "@id": "pkg:deb/debian/libc6@2.41-12%2Bdeb13u5%2Bdhi1" }],
+      "status": "not_affected",
+      "justification": "vulnerable_code_not_in_execute_path",
+      "impact_statement": "#4039. The advisory is glibc's dynamic loader passing an unsanitised OUTPUT_CHARSET environment variable to an AT_SECURE program: one the kernel starts with raised privileges because it is setuid or setgid or carries file capabilities, which is also what the advisory says an attacker must be able to run. The instance image holds no such program: no file in it has a setuid or setgid bit or a security.capability attribute, and the only ELF executables in it are node 26.14.0 (mode 0755, owned by root), run as uid 1000, and the loader and libc themselves, so the only program the server or an operator command can start is node. The image has no shell and no package manager to bring another in, and deploy/vps/compose.yaml also runs it with no-new-privileges and every capability dropped. So no process in the image is ever AT_SECURE, and the loader's secure-mode environment handling never runs. Pinned to this package version, so a base image that carries any other version is judged again."
     }
   ]
 }

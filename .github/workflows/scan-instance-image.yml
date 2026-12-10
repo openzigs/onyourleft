@@ -4,7 +4,8 @@
 #
 # Builds apps/instance/Dockerfile and runs scripts/scan-image-cves.sh on it:
 # red on a CRITICAL or HIGH vulnerability that has a fix and that no VEX
-# document marks not_affected. It prints counts only.
+# document marks not_affected. It prints the counts, and on a red scan names
+# each finding: CVE, package, installed and fixed version (#4039).
 #
 # ⚠️ NOT part of the required check (`Repository rules`), on purpose: its
 # verdict changes when a CVE is PUBLISHED, not when this repository changes,

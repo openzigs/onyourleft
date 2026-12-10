@@ -164,6 +164,12 @@
  *   behind it, so the sweep was sent, and with it sweeping they were with the
  *   line again, a flip every window. A ride on which no rider passes the
  *   whole line that way is ridden as under 22.
+ * - **24** (#3700): a line may be set up with the rider's pull chosen in the
+ *   setup (*Your pull*, 10 s to 2 min by 10 s), as the walkthrough's 15 s is
+ *   under 3 (`RotationSetup.riderPullMs`), and the kept ride names it
+ *   (`GroupRideFact.riderPullSeconds`, absent for the rotation's own 30 s),
+ *   so a replay hands the line the length its first turn was asked. A ride
+ *   set up at 30 s is ridden as under 23.
  * - **25** (#3633, the owner's rulings of 2026-12-09; 24 is #3700's, PR
  *   #4086): the line at its real length. An odometer is the front wheel and
  *   a place is a bike and a wheel gap, 1.75 + 0.65 = 2.4 m

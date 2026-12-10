@@ -1419,6 +1419,40 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   group. Built in `packages/domain/src/group-ride/plan.ts` and `step.ts`,
   `apps/web/src/game/group-ride/ride-group.ts` and `plan-solve.ts`,
   `apps/web/src/game/hud/GroupRideControls.tsx`, `GROUP_RIDE_CODE_VERSION` 18. (#3424)
+- **2026-12-09** — **D-3.5's rider's pull can be chosen before the ride, in the setup.**
+  *Proposed, for the owner's ruling on the wording below.* This is question 2 of the entry of
+  2026-12-03 on the pull's length (#3631), the follow-up recommended there. On a phone the ride
+  draws no pull-length control, so until now a rider with no pad rode every pull at 30 s. Every
+  other rider had to press for their length at the start of each ride.
+  **What is added:**
+  1. **The setup offers *Your pull on the front*** beside the group's size: a native select of
+     the ride control's range and step, 10 s to 2 min by 10 s, each length written as that
+     control writes it (*30 s*). It is 30 s unless chosen. It is a 48 px target, reached by the
+     tab order and by touch at every viewport the chooser is measured at (the browser gate's
+     #3700 cases). It is described by one sentence: *How long each of your turns on the front
+     lasts. You can change it while you ride.*
+  2. **It is kept on the device** with the rest of the group ride's setup. A kept value that is
+     not a length the setup offers reads as 30 s.
+  3. **The ride starts at it.** The line is set up with it (`RotationSetup.riderPullMs`), as the
+     first ride's 15 s already was, so the strip's countdown and the pull-off ask on the rider's
+     first pull are at it. The ride's own control changes it from there, as before. **The
+     first-ride walkthrough keeps its own 15 s** whatever the setup holds.
+  4. **The ride keeps it** (`GroupRideFact.riderPullSeconds`, left out at 30 s and on a
+     walkthrough), so a replay sets the line up as it was. `GROUP_RIDE_CODE_VERSION` is 24. A
+     ride set up at 30 s is ridden as under 23.
+  Like the ride's control, it reaches no trainer (D-6.5): it is an input to the rotation and to
+  nothing else.
+  **For the owner to rule on:**
+  1. **The wording:** *Your pull on the front*, its description above, and the lengths as
+     *10 s* to *120 s*. **Recommended:** as built.
+  Built in `apps/web/src/game/group-ride/choice.ts`, `ride-group.ts`, `StageChooser.tsx` and
+  `GameView.tsx`, and `packages/store` (`GroupRideFact.riderPullSeconds`). (#3700)
+  **2026-12-09, the owner's ruling:** *Your pull on the front* and the lengths *10 s* to *120 s*
+  are **approved as built**. The description is **two sentences on a tablet or desktop**, where
+  the ride draws its pull-length control, and **only** *How long each of your turns on the front
+  lasts.* **on a phone**, where it does not: `theme.css` hides *You can change it while you ride*
+  under the same media query that hides that control (§"#3631"), so it is neither shown nor read
+  there. (#3700)
 - **2026-12-09** — **D-3.2's *"a wheel gap"* is now the open road between the wheels, on a line
   at its real length; and the entry of 2026-12-02's move lane is retired.** That entry's
   **cause** still holds: the rules placed the line 0.65 m of odometer a rider, the screen 2.4 m,
