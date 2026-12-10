@@ -50,7 +50,13 @@ import {
   type LineWindow,
 } from '@onyourleft/domain/group-ride-line-testing';
 
-import { GROUP_RIDE_CUE_SOUND, RIDE_CUE_LEVEL, RideCues, groupRideLineSound } from '../audio-cues';
+import {
+  GROUP_RIDE_CUE_SOUND,
+  GROUP_RIDE_WALKTHROUGH_SOUND,
+  RIDE_CUE_LEVEL,
+  RideCues,
+  groupRideLineSound,
+} from '../audio-cues';
 import type { CueName, GroupRideCueName } from '../audio-port';
 import {
   EVERY_BUS_ON,
@@ -71,6 +77,8 @@ import {
   type GroupRideLineShown,
 } from '../hud/group-ride-hud';
 import { webAudioOutput } from '../web-audio';
+
+import { WALKTHROUGH_STEPS } from './walkthrough';
 
 const ON: CuePreference = { ...DEFAULT_CUES, enabled: true };
 
@@ -189,13 +197,32 @@ describe('the drop ride’s two sounds and the coaching fade’s — #3306, #342
   });
 });
 
-describe('a walkthrough line sounds nothing — #3306, #3425', () => {
-  it('a cue on the line plays its kind’s sound; a walkthrough line, none', () => {
+describe('a walkthrough line sounds its step — #3486', () => {
+  it('a cue on the line plays its kind’s sound; a walkthrough line, its step’s', () => {
     for (const kind of CUE_KINDS) {
       expect(groupRideLineSound({ kind, atSeconds: 0 })).toBe(GROUP_RIDE_CUE_SOUND[kind]);
     }
-    const line: GroupRideLineShown = { walkthrough: 'hold-wheel', atSeconds: 0, held: true };
-    expect(groupRideLineSound(line)).toBeUndefined();
+    for (const step of [...WALKTHROUGH_STEPS, 'sat-in'] as const) {
+      for (const held of [true, false]) {
+        const line: GroupRideLineShown = { walkthrough: step, atSeconds: 0, held };
+        expect(groupRideLineSound(line), step).toBe(GROUP_RIDE_WALKTHROUGH_SOUND[step]);
+      }
+    }
+  });
+
+  it('each step plays the sound of the cue that names the same change after the walkthrough', () => {
+    expect(GROUP_RIDE_WALKTHROUGH_SOUND).toStrictEqual({
+      'hold-wheel': GROUP_RIDE_CUE_SOUND['hold-place'],
+      'turn-coming': GROUP_RIDE_CUE_SOUND['next-up'],
+      'on-front': GROUP_RIDE_CUE_SOUND['your-pull'],
+      'pull-off': GROUP_RIDE_CUE_SOUND['pull-off'],
+      ease: GROUP_RIDE_CUE_SOUND.ease,
+      'last-wheel': GROUP_RIDE_CUE_SOUND['last-wheel'],
+      done: GROUP_RIDE_CUE_SOUND['back-in-line'],
+      'sat-in': GROUP_RIDE_CUE_SOUND['coaching-fades'],
+    });
+    // Seven steps and the sit-in end: eight lines, eight different sounds.
+    expect(new Set(Object.values(GROUP_RIDE_WALKTHROUGH_SOUND)).size).toBe(8);
   });
 });
 

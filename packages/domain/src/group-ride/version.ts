@@ -170,5 +170,13 @@
  *   (`GroupRideFact.riderPullSeconds`, absent for the rotation's own 30 s),
  *   so a replay hands the line the length its first turn was asked. A ride
  *   set up at 30 s is ridden as under 23.
+ * - **27** (#3486; 25 is #3633's, PR #4116, and 26 is #3445's, PR #4167):
+ *   a first-ride walkthrough ridden to its end hands the ride to the speed
+ *   the rider chose in the setup, re-planned for the road left from the
+ *   rider's odometer at its end as a *Faster* press is (22), and the kept
+ *   ride lists it (`GroupRideFact.presses`, `chosen-speed`, with the target
+ *   it set and when it was taken), so a replay hands the line the same plan
+ *   on the same tick. A ride that is not a walkthrough, or one the rider sat
+ *   in on, is ridden as under 24.
  */
-export const GROUP_RIDE_CODE_VERSION = 24;
+export const GROUP_RIDE_CODE_VERSION = 27;

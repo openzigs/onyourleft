@@ -30,8 +30,10 @@ import {
   GROUP_WALKTHROUGH_RIDER_PULL_MS,
   groupWalkthroughChoice,
 } from './choice';
+import { solveGroupPlanAnswer, type GroupPlanWant } from './plan-solve';
 import {
   GROUP_RIDE_RIDER_ID,
+  groupRetargetWant,
   groupRideFact,
   groupRideLineOf,
   groupRideTimed,
@@ -39,6 +41,7 @@ import {
   setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
+  takeGroupRetarget,
   type GroupRideSession,
 } from './ride-group';
 import { WALKTHROUGH_STEPS, type WalkthroughStep } from './walkthrough';
@@ -403,5 +406,115 @@ describe('a rider who comes off the line during the walkthrough — #3425', () =
     }
     expect(offTheBack).toBe(true);
     expect(said).toContain(GROUP_RIDE_CUE_TEXT.regroup);
+  });
+});
+
+describe('what the walkthrough hands the ride to — #3486', () => {
+  const CHOSEN = 30 / 3.6;
+  /** The walkthrough as the setup makes it: the rider chose 30 km/h, with the fade on. */
+  function handedOnStart(): GroupRideSession {
+    const choice = groupWalkthroughChoice(FLAT, undefined, undefined, {
+      chosenSpeed: CHOSEN,
+      fade: true,
+    });
+    if (choice === undefined) throw new Error('no walkthrough on the flat');
+    const session = startGroupRideSession({
+      choice,
+      profile: FLAT,
+      riderDistance: 0,
+      riderSpeed: choice.targetSpeed,
+      seed: 7,
+    });
+    if (session === undefined) throw new Error('the walkthrough did not start');
+    return session;
+  }
+  /** The planner, solving here and now, as it does where there is no worker. */
+  const solved = (want: GroupPlanWant) => solveGroupPlanAnswer(want.course, want.targetSpeed, want);
+
+  it('is coached at Learn, with the rider’s fade, from the start', () => {
+    const session = handedOnStart();
+    expect(session.cues.level).toBe('learn');
+    expect(session.cues.fade).toBe(true);
+  });
+
+  for (const ending of ['press-at-target', 'never-press'] as const) {
+    it(`ridden to its end (${ending}), asks the chosen speed for the road left, on the frame it ends`, () => {
+      const frames = holdTheWheel(handedOnStart(), 200, ending);
+      const end = frames.findIndex(({ session }) => session.walkthrough?.ended === 'completed');
+      expect(end).toBeGreaterThan(0);
+      // Nothing asked while it runs: the walkthrough's speed is the plan's.
+      for (const { session } of frames.slice(0, end)) {
+        expect(session.retarget).toBeUndefined();
+        expect(session.road.plan.targetSpeed).toBe(GROUP_WALKTHROUGH_FALLBACK_SPEED);
+      }
+      const ended = frames[end]?.session as GroupRideSession;
+      expect(ended.retarget).toMatchObject({
+        press: 'chosen-speed',
+        targetSpeed: CHOSEN,
+        at: ended.state.atMs / 1_000,
+        fromM: ended.rider.distanceM,
+      });
+      expect(groupRetargetWant(ended)).toMatchObject({ course: FLAT, targetSpeed: CHOSEN });
+      // Once the planner answers, the line rides it, and the ride keeps it.
+      const taken = takeGroupRetarget(ended, solved);
+      expect(taken.retarget).toBeUndefined();
+      expect(taken.targetLimit).toBeUndefined();
+      expect(taken.road.plan.targetSpeed).toBe(CHOSEN);
+      const kept = groupRideFact(groupRideTimed(taken, 0))?.presses?.at(-1);
+      expect(kept).toStrictEqual({
+        at: ended.state.atMs / 1_000,
+        press: 'chosen-speed',
+        targetSpeed: CHOSEN,
+        takenAt: ended.state.atMs / 1_000,
+      });
+      // Asked once: the frames after it do not ask it again.
+      const after = stepGroupRideSession(taken, {
+        ticks: Math.round(FRAME_MS / 1_000 / SIMULATION_STEP_SECONDS),
+        rider: taken.rider,
+        riderStopped: false,
+        powerWatts: 150,
+        thresholdWatts: null,
+      });
+      expect(after.retarget).toBeUndefined();
+    });
+  }
+
+  it('refused on the road left: keeps the walkthrough’s speed, says nothing, and is not asked again', () => {
+    const frames = holdTheWheel(handedOnStart(), 200, 'press-at-target');
+    const end = frames.findIndex(({ session }) => session.walkthrough?.ended === 'completed');
+    const ended = frames[end]?.session as GroupRideSession;
+    expect(ended.retarget?.press).toBe('chosen-speed');
+    const refused = takeGroupRetarget(ended, () => ({
+      kind: 'refused',
+      code: 'target-unreachable',
+      message: 'the group cannot average that here',
+      reachable: GROUP_WALKTHROUGH_FALLBACK_SPEED + 1,
+    }));
+    expect(refused.retarget).toBeUndefined();
+    // No *at its fastest*: the rider pressed nothing.
+    expect(refused.targetLimit).toBeUndefined();
+    expect(refused.road.plan.targetSpeed).toBe(GROUP_WALKTHROUGH_FALLBACK_SPEED);
+    expect(refused.presses.map(({ press }) => press)).not.toContain('chosen-speed');
+    const after = stepGroupRideSession(refused, {
+      ticks: Math.round(FRAME_MS / 1_000 / SIMULATION_STEP_SECONDS),
+      rider: refused.rider,
+      riderStopped: false,
+      powerWatts: 150,
+      thresholdWatts: null,
+    });
+    expect(after.retarget).toBeUndefined();
+  });
+
+  it('a rider who sat in keeps the walkthrough’s speed: nothing is asked', () => {
+    const frames = holdTheWheel(handedOnStart(), 200, 'press-at-target', { from: 10, to: 40 });
+    expect(frames.at(-1)?.session.walkthrough?.ended).toBe('sat-in');
+    for (const { session } of frames) expect(session.retarget).toBeUndefined();
+    expect(frames.at(-1)?.session.road.plan.targetSpeed).toBe(GROUP_WALKTHROUGH_FALLBACK_SPEED);
+  });
+
+  it('a walkthrough that names no chosen speed keeps its own', () => {
+    const frames = holdTheWheel(walkthroughStart(), 200, 'press-at-target');
+    expect(frames.at(-1)?.session.walkthrough?.ended).toBe('completed');
+    for (const { session } of frames) expect(session.retarget).toBeUndefined();
   });
 });

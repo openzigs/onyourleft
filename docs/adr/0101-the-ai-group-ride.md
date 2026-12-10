@@ -1453,3 +1453,38 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   lasts.* **on a phone**, where it does not: `theme.css` hides *You can change it while you ride*
   under the same media query that hides that control (§"#3631"), so it is neither shown nor read
   there. (#3700)
+- **2026-12-10** — **The walkthrough's entry of 2026-11-28, Q6 and the hand-off to Learn, are
+  built; and each walkthrough line has a sound.** That entry left three things for later, because
+  each needed work that was not on `main` yet ([#3486](https://github.com/openzigs/onyourleft/issues/3486)):
+  #3424's re-plan for the road left, #3422's levels and #3306's sounds. All three are on `main`
+  now, and the owner accepted the Phase 2 recommendations (#3296), Q6's among them.
+  **What is changed:**
+  1. **The speed after it (Q6).** A walkthrough ridden to its end hands the ride to the speed the
+     rider chose in the setup. It is asked in the window the walkthrough ends, for the road left
+     from the rider's odometer, and solved and taken exactly as a *Faster* press is (the entry of
+     2026-12-09). The ride keeps it as a press of its own, `chosen-speed`, with the target it set
+     and when it was taken. The debrief lists it among the targets set. If the setup holds no
+     speed the group can ride, or the group cannot make that speed on the road left, the ride
+     keeps the walkthrough's speed and says nothing, and *Faster* is still offered. **A rider who
+     sat in keeps the walkthrough's speed.** #3425's requirement 5 is about "one complete
+     rotation", and a rider who sat in has not ridden one.
+  2. **The hand-off to Learn.** The walkthrough's ride is coached at `learn` and its choice names
+     it, with the rider's own *Fade the coaching*. This replaces leaving `learn` to a default with
+     the fade off, so after it the ride carries on at Learn whatever level the setup holds. That
+     is #3425's "used for one rotation and then handed to Learn" and its third acceptance
+     criterion. Q5's 15 s pull stays for the ride, as recommended.
+  3. **A sound per walkthrough line.** Each step plays the sound of the cue that names the same
+     change once the walkthrough is over: *your turn is coming* is `next-up`'s, *on the front*
+     `your-pull`'s, *pull off now* `pull-off`'s, *ease* `ease`'s, *the last wheel is coming*
+     `last-wheel`'s and *you did it* `back-in-line`'s. *Hold the wheel* is `hold-place`'s, and
+     the sentence that ends it when the rider sits in is the coaching fade's. So the walkthrough
+     teaches the sounds the ride goes on to use, and adds no new note sequence (D-5.2 gives sounds
+     to cue kinds). Each sound plays once, on the frame its line is offered to the announcer, as a
+     cue's does.
+  **For the owner to rule on:**
+  1. **The pairing of the eight lines with those sounds.** *Recommended:* as built. It is a
+     draft for the owner's ear, like every sound in the table.
+  Nothing here sets, moves or reads a trainer target (D-6.1): the speed is the group's, re-planned
+  as a press's is. `GROUP_RIDE_CODE_VERSION` is 27 (25 is #3633's and 26 is #3445's). Built in
+  `apps/web/src/game/group-ride/choice.ts` and `ride-group.ts`, `apps/web/src/game/audio-cues.ts`
+  and `GameView.tsx`, and `packages/store` (`GroupRidePress` `chosen-speed`). (#3486)

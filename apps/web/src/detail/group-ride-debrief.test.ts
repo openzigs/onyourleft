@@ -213,4 +213,20 @@ describe('the group ride debrief — #3310', () => {
     ]);
     expect(groupRideDebrief(fact, WAITED_RIDE).targetSpeed).toBe(WAITED.targetSpeed);
   });
+
+  it('lists the speed a walkthrough handed the ride to as a target set, from when it ended — #3486', () => {
+    const fact: GroupRideFact = {
+      ...WAITED,
+      walkthrough: true,
+      presses: [
+        { at: 41, press: 'pull-off' },
+        { at: 52.5, press: 'chosen-speed', targetSpeed: 30 / 3.6, takenAt: 52.75 },
+        { at: 200, press: 'slower', targetSpeed: 29 / 3.6, takenAt: 203 },
+      ],
+    };
+    expect(groupRideDebrief(fact, WAITED_RIDE).targets).toStrictEqual([
+      { at: 52.5, speed: 30 / 3.6 },
+      { at: 200, speed: 29 / 3.6 },
+    ]);
+  });
 });

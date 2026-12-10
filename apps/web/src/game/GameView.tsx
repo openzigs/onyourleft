@@ -5457,7 +5457,7 @@ function GameScreen({
       // held or dropped by the announcer's window, which only the sentence
       // waits for (the rule the interval sound follows). `RideCues` is silent
       // for a rider with sounds off or muted; no power reading selects no cue.
-      // #3425: a walkthrough line has no cue kind, and so no sound.
+      // #3486: a walkthrough line plays its step's (`GROUP_RIDE_WALKTHROUGH_SOUND`).
       const groupCueSound =
         groupCueOffer.event === undefined || groupCueOffer.offered === undefined
           ? undefined
@@ -5774,6 +5774,12 @@ function GameScreen({
         // #3425: the first-ride walkthrough ridden to its end is seen on this device.
         if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
           seeGroupWalkthroughRef.current();
+        }
+        // #3486: and it hands the ride to the speed chosen in the setup, a
+        // change of the target the planner solves off this thread, as a press's.
+        const handedOn = finished ? undefined : groupRetargetWant(timed);
+        if (handedOn !== undefined && timed.retarget !== grouped.retarget) {
+          groupRetargetPlanner().want([handedOn]);
         }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the

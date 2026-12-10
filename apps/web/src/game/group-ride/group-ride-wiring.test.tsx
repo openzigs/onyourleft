@@ -34,7 +34,7 @@ import type { GroupRideFact } from '@onyourleft/store';
 
 import { chooseOption, mount, queryAll, settle, typeInto, type Mounted } from '../../testing/mount';
 import { RIDE_MAY_STOP_SPOKEN } from '../../ride/controller';
-import { GROUP_RIDE_CUE_SOUND, RIDE_CUE_LEVEL } from '../audio-cues';
+import { GROUP_RIDE_CUE_SOUND, GROUP_RIDE_WALKTHROUGH_SOUND, RIDE_CUE_LEVEL } from '../audio-cues';
 import type { CueOutput } from '../audio-port';
 import { recordingOutput, type RecordedCall } from '../audio-testing';
 import { CUES_STORAGE_KEY } from '../cue-preference';
@@ -1991,7 +1991,7 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     expect(groupSounds(output.calls)).toEqual(owed());
   });
 
-  it('plays no sound for a walkthrough line (#3425): only the cues selected in it sound', async () => {
+  it('plays its step’s sound for each walkthrough line (#3486), on the frame it is offered', async () => {
     soundsOn();
     const output = recordingOutput();
     await open({ group: true, port: ridePort(), sounds: output });
@@ -2004,7 +2004,21 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     // Show me is the press: the sounds began, and the walkthrough's line was offered.
     expect(output.calls[0]).toEqual({ kind: 'resume' });
     expect(seen.offered).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
-    expect(groupSounds(output.calls)).toEqual(owed());
+    // Every line offered sounded once, in order: a step's sound, or a cue's.
+    const soundOf = new Map<string, string>([
+      ...Object.entries(GROUP_RIDE_CUE_TEXT).map(
+        ([kind, text]) => [text, GROUP_RIDE_CUE_SOUND[kind as CueKind]] as const,
+      ),
+      ...Object.entries(GROUP_RIDE_WALKTHROUGH_TEXT).map(
+        ([step, text]) =>
+          [
+            text,
+            GROUP_RIDE_WALKTHROUGH_SOUND[step as keyof typeof GROUP_RIDE_WALKTHROUGH_SOUND],
+          ] as const,
+      ),
+    ]);
+    expect(groupSounds(output.calls)[0]).toBe('group-hold-place');
+    expect(groupSounds(output.calls)).toEqual(seen.offered.map((text) => soundOf.get(text)));
   });
 
   it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
@@ -2195,10 +2209,14 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
     await open({ group: true, port: ridePort() });
     await clickThrough(showMe());
     await frames(8);
+    // #3486: handed on at Learn with the setup's fade, to the setup's 30 km/h.
     expect(seen.session?.choice).toStrictEqual({
       targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED,
       bots: 3,
       walkthrough: true,
+      level: 'learn',
+      fade: true,
+      chosenSpeed: 30 / 3.6,
     });
     expect(seen.session?.botIds).toHaveLength(3);
     expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT['hold-wheel']);
@@ -2216,6 +2234,9 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
       targetSpeed: 0.85 * (27 / 3.6),
       bots: 3,
       walkthrough: true,
+      level: 'learn',
+      fade: true,
+      chosenSpeed: 30 / 3.6,
     });
   });
 
@@ -2229,6 +2250,20 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
     expect(seen.session?.walkthrough?.ended).toBe('completed');
     expect(root().textContent).toContain(GROUP_RIDE_WALKTHROUGH_TEXT.done);
     expect(kept().walkthroughSeen).toBe(true);
+    // #3486: and the ride carries on at the speed chosen in the setup, solved
+    // by the ride's own planner and kept with the ride.
+    for (
+      let frame = 0;
+      frame < 40 && seen.session?.road.plan.targetSpeed !== 30 / 3.6;
+      frame += 1
+    ) {
+      await frames(1);
+    }
+    expect(seen.session?.road.plan.targetSpeed).toBe(30 / 3.6);
+    expect(facts.at(-1)?.presses?.at(-1)).toMatchObject({
+      press: 'chosen-speed',
+      targetSpeed: 30 / 3.6,
+    });
     seen.completeWalkthrough = false;
     await reload();
     expect(skip()).toBeUndefined();
