@@ -178,6 +178,19 @@ if [ -n "${FAKE_SSH_CONTROL:-}" ]; then
   printf 'FAIL last\033[0m'
   exit 1
 fi
+# FAKE_SSH_PREFIX (#3875): lines that are a PASS or a FAIL only once a
+# leading control byte (a tab, a carriage return) is dropped, then a real one.
+if [ -n "${FAKE_SSH_PREFIX:-}" ]; then
+  printf '\tPASS spoof -- tab\n\rFAIL spoof -- carriage return\n'
+  printf 'PASS deploy -- done, in 3 s\n'
+  exit 0
+fi
+# FAKE_SSH_CHATTER (#3875): the box answered with lines, none of them a PASS
+# or a FAIL (deploy.sh's progress), then ssh's exit FAKE_SSH_CODE.
+if [ -n "${FAKE_SSH_CHATTER:-}" ]; then
+  printf 'oyl-deploy: fetching the tag\n'
+  exit "${FAKE_SSH_CODE:-0}"
+fi
 # FAKE_SSH_SILENT: nothing came from the box (it was never reached).
 if [ -z "${FAKE_SSH_SILENT:-}" ]; then
   printf 'PASS trust anchor -- one release key fingerprint pinned\n'
@@ -537,7 +550,8 @@ for check in '1 sudo -- the box refused the sudo password (or has no sudo rule f
   '255 ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias); nothing was signed or pushed'; do
   new_clone
   FAKE_CHECK_CODE="${check%% *}" FAKE_CHECK_SAY='Sorry, \033[2Jtry again.\r\n' run_release 0.2.8
-  if [ "${code}" -eq 1 ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "FAIL ${check#* }" ] &&
+  # Exit 255 for a box not reached, as everywhere else in the tool (#3875).
+  if [ "${code}" -eq "${check%% *}" ] && clean_output && [ "$(tail -n 1 <<< "${out}")" = "FAIL ${check#* }" ] &&
     origin_unchanged && no_local_tag hosted-v0.2.8 && [ "$(ssh_calls)" -eq 0 ] && [ "$(check_calls)" -eq 1 ] &&
     ! grep -q '^PASS sign' <<< "${out}" && grep -qxF 'Sorry, [2Jtry again.' "${ERR}" && ! LC_ALL=C grep -q '[^ -~]' "${ERR}"; then
     ok "a password the box does not take (exit ${check%% *}) costs no signed or pushed tag"
@@ -706,6 +720,19 @@ else
   bad 'an ssh that cannot reach the box is exit 255, with a FAIL line'
 fi
 
+# Exit 255 after lines from the box that are none of them a PASS or a FAIL
+# (#3875): the box was reached, so never "not reached", and deploy.sh may have
+# started there.
+new_clone
+FAKE_SSH_CHATTER=1 FAKE_SSH_CODE=255 run_release 0.4.2
+if [ "${code}" -eq 255 ] && clean_output && ! grep -qF 'not reached' <<< "${out}" &&
+  [ "$(tail -n 1 <<< "${out}")" = 'FAIL ssh -- the connection dropped after the box answered, before deploy.sh printed a PASS or FAIL line; it may have started there -- check .deployed there before you run anything again' ] &&
+  grep -qxF 'oyl-deploy: fetching the tag' "${ERR}"; then
+  ok 'exit 255 after only progress lines from the box says the box answered, never that it was not reached'
+else
+  bad 'exit 255 after only progress lines from the box says the box answered, never that it was not reached'
+fi
+
 # Exit 255 after lines from the box: the connection dropped, and deploy.sh may
 # have finished there. Never "not reached".
 new_clone
@@ -746,6 +773,21 @@ if [ "$(cat "${ERR}")" = "${expected}" ] && ! LC_ALL=C grep -q '[^ -~]' "${ERR}"
 else
   out="$(od -c "${ERR}" | head -n 8)"
   bad "control bytes on the box's stderr are dropped before they reach the terminal"
+fi
+
+# A line is classified as it arrived, and only then stripped (#3875): a tab
+# or a carriage return before PASS or FAIL makes it a line for stderr, never a
+# status line on stdout.
+new_clone
+FAKE_SSH_PREFIX=1 run_release --rollback
+if [ "${code}" -eq 0 ] && [ "${out}" = 'PASS deploy -- done, in 3 s' ] &&
+  grep -qxF 'PASS spoof -- tab' "${ERR}" && grep -qxF 'FAIL spoof -- carriage return' "${ERR}" &&
+  ! LC_ALL=C grep -q '[^ -~]' "${ERR}"; then
+  ok 'a box line with a control byte before PASS or FAIL goes to stderr, stripped, and is no status line'
+else
+  out="${out}
+$(od -c "${ERR}" | head -n 6)"
+  bad 'a box line with a control byte before PASS or FAIL goes to stderr, stripped, and is no status line'
 fi
 
 new_clone

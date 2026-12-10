@@ -991,7 +991,10 @@ Before it signs the tag, `oyl-release` asks for **your sudo password on the box*
 it; an empty one is refused there and never sent. For a new release it then tries the password on the
 box with a sudo that runs nothing (`sudo -k -S -p '' -g docker true`), so a password the box refuses
 costs no signed and pushed tag. That is a second SSH login and sudo, and so a second pair of pushes
-(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. You type the
+(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. Your sudo rule
+must therefore let you run `true` with the `docker` group, not only `deploy.sh`: a rule narrowed to
+`deploy.sh` refuses that trial, and so every release (the stock `%sudo ALL=(ALL:ALL) ALL` allows
+both). A box the trial cannot reach is exit 255, as for every other SSH failure. You type the
 password on every release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
 session has no terminal for sudo to ask on, so `oyl-release` sends the password on the session's
 standard input to `sudo -S`, which reads it from there. It is never in an argument, never
@@ -999,7 +1002,9 @@ printed and never stored, and `deploy.sh` itself never reads it. If sudo refuses
 the box and `oyl-release` prints `FAIL sudo -- deploy.sh did not start on the box`. sudo's own message
 is printed above that line. Everything the box writes, on either output, reaches your terminal with
 its control characters removed, in the order the box wrote it: its PASS and FAIL lines on standard
-output, everything else (progress, sudo's messages) on standard error.
+output, everything else (progress, sudo's messages) on standard error. A line counts as a PASS or
+`FAIL` line only as it arrived: one that starts with a tab or a carriage return goes to standard
+error.
 
 `--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
 `--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to
@@ -1008,7 +1013,9 @@ output, everything else (progress, sudo's messages) on standard error.
 If the connection drops during a deploy or a rollback, `deploy.sh` carries on to the end on the box:
 the command `oyl-release` sends ignores the hang-up and the broken pipe. You lose its output. Exit 255
 then comes with a line that says the connection dropped and the deploy or rollback may have finished on
-the box. `oyl-release` says the box "was not reached" only when nothing at all came from it. SSH in and
+the box. If the box sent lines but no `PASS` or `FAIL` line yet, it says the connection dropped
+after the box answered and `deploy.sh` may have started there. `oyl-release` says the box "was not
+reached" only when nothing at all came from it. SSH in and
 read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. After a deploy
 you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it builds nothing
 and finishes the deploy's last steps (section 6.2).
