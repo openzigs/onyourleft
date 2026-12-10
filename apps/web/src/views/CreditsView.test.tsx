@@ -59,7 +59,7 @@ import {
   OSM_ATTRIBUTION as FIT_OSM_ATTRIBUTION,
 } from '@onyourleft/fit';
 
-import { CreditsView } from './CreditsView';
+import { CreditsView, loadCircuitsNotice, loadLevelsNotice } from './CreditsView';
 
 let mounted: Mounted | undefined;
 
@@ -996,7 +996,9 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
       join(dirname(fileURLToPath(import.meta.url)), '../game/circuits/data/LICENCE-ODbL.txt'),
       'utf8',
     );
-    await render();
+    // The screen's own loader, watched (#3120): its read is awaited, not counted.
+    const reads = vi.fn(loadCircuitsNotice);
+    mounted = await mount(<CreditsView circuitsNotice={reads} />);
     const credit = mapData()?.querySelector('[data-credit="circuits"]');
     const words = (credit?.textContent ?? '').replace(/\s+/g, ' ');
     expect(words).toContain('built-in lap-race circuits');
@@ -1008,11 +1010,10 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
     expect(summary).toBeDefined();
     if (summary === undefined) return;
     await activateWithKeyboard(summary);
-    for (let i = 0; i < 50 && mapData()?.querySelector('[data-circuits-notice]') === null; i++) {
-      await settle();
-    }
-    // Read back through the screen's own default loader: the shipped copy,
-    // which is the notice beside the files, byte for byte.
+    expect(reads).toHaveBeenCalledTimes(1);
+    await readsSettled(reads);
+    // Read back through the screen's own loader: the shipped copy, which is
+    // the notice beside the files, byte for byte.
     expect(mapData()?.querySelector('[data-circuits-notice]')?.textContent).toBe(committed);
   });
 
@@ -1024,7 +1025,13 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
       ),
       'utf8',
     );
-    await render();
+    // #3120: the screen's own loader, watched. Fifty turns of `settle()` were
+    // what this waited for before, and on a loaded runner the loader's
+    // dynamic `import()` -- a round trip to Vitest's main process -- took
+    // longer than fifty turns (merge-queue run 45328402385: the notice
+    // `undefined` 129 ms into the case). Its read is awaited, not counted.
+    const reads = vi.fn(loadLevelsNotice);
+    mounted = await mount(<CreditsView levelsNotice={reads} />);
     const words = (mapData()?.querySelector('[data-credit="levels"]')?.textContent ?? '').replace(
       /\s+/g,
       ' ',
@@ -1037,10 +1044,9 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
     );
     if (summary === undefined) throw new Error('no levels notice disclosure');
     await activateWithKeyboard(summary);
-    for (let i = 0; i < 50 && mapData()?.querySelector('[data-levels-notice]') === null; i++) {
-      await settle();
-    }
-    // Through the screen's own default loader: the notice beside the level files, byte for byte.
+    expect(reads).toHaveBeenCalledTimes(1);
+    await readsSettled(reads);
+    // Through the screen's own loader: the notice beside the level files, byte for byte.
     expect(mapData()?.querySelector('[data-levels-notice]')?.textContent).toBe(committed);
     expect(committed).toContain('apps/web/src/game/delivery/levels/data/');
   });
