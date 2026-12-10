@@ -6098,5 +6098,16 @@ else
   printf 'FAIL %s\n%s\n' "scripts/sync-roadmap.test.py passes" "${out}"
 fi
 
+# The same, for scripts/pr-moves-issue-to-now.py (#4175): its workflow is not a
+# required check, so its tests, and the guarantees of the workflow file itself,
+# run here.
+if out="$(python3 -I "${SCRIPT_DIR}/pr-moves-issue-to-now.test.py" 2>&1)"; then
+  pass=$((pass + 1))
+  printf 'ok   %s\n' "scripts/pr-moves-issue-to-now.test.py passes"
+else
+  fail=$((fail + 1))
+  printf 'FAIL %s\n%s\n' "scripts/pr-moves-issue-to-now.test.py passes" "${out}"
+fi
+
 printf '\n%s passed, %s failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
