@@ -186,6 +186,17 @@ describe('deploy/home/compose.yaml — the remote path is a profile (#2805, ADR 
     ]);
     expect(fixedAddresses('tunnel')).toEqual(['172.30.87.10', '172.30.88.10']);
   });
+
+  it('runs cloudflared 2026.5.0 or later, which offers X25519MLKEM768 to the edge by default (#3915)', () => {
+    const [year = 0, month = 0] = (
+      /image: cloudflare\/cloudflared:(\d+)\.(\d+)\.\d+@/.exec(code('tunnel')) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(year > 2026 || (year === 2026 && month >= 5), `${String(year)}.${String(month)}`).toBe(
+      true,
+    );
+  });
 });
 
 describe('deploy/home/compose.yaml — the tailscale service (#2805, ADR 0079 D-2, D-3)', () => {
