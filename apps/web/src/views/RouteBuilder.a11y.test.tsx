@@ -21,16 +21,25 @@
  */
 
 import { RoutingError } from '@onyourleft/domain';
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
 import type { DraftStorage } from '../routing/draft-storage';
 import { scriptedProvider, type ScriptedProvider } from '../routing/testing';
-import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  submitForm,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
 import { RouteBuilderView } from './RouteBuilderView';
 import type { RouteDraft } from '../routing/draft';
 import { athleteId as toAthleteId } from '@onyourleft/store';
-import { OSM_ATTRIBUTION } from '../map/basemap';
+import { OSM_ATTRIBUTION, readBasemapConfig } from '../map/basemap';
 import { stubMapPort } from '../map/testing';
 import { routeStub } from '../routes/testing';
 
@@ -131,6 +140,49 @@ describe('the drawing canvas is inside the accessibility gate', () => {
     );
     await settle();
     expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('audits clean with the place search answered and the map saying it has no streets — #4014', async () => {
+    const engine = stubMapPort();
+    mounted = await mount(
+      <main>
+        <h1>Draw a route</h1>
+        <RouteBuilderView
+          storage={isolatedStorage()}
+          map={() => Promise.resolve(engine)}
+          basemap={readBasemapConfig({})}
+          ridingPlace={() => Promise.resolve(undefined)}
+        />
+      </main>,
+    );
+    await settle();
+    await settle();
+    const made = engine.created[0];
+    if (made === undefined) throw new Error('the planner drew no map');
+    made.loadedPlaces = [
+      { name: 'Lakeside', position: made.centre },
+      { name: 'Lakewood', position: made.centre },
+    ];
+    const input = document.querySelector<HTMLInputElement>('input[type="search"]');
+    if (input === null) throw new Error('the planner has no place search');
+    await typeInto(input, 'lake');
+    const form = input.closest('form');
+    if (form === null) throw new Error('the search box is in no form');
+    await submitForm(form);
+    made.view = { west: -0.2, south: 51.45, east: 0, north: 51.55 };
+    await act(async () => {
+      made.moved?.();
+      await Promise.resolve();
+    });
+    expect(queryAll(document, '.oyl-planner__places button')).toHaveLength(2);
+    expect(document.querySelector('.oyl-map__notice')).not.toBeNull();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    // Every one of them a stop on the keyboard's way through the screen.
+    const tabbable = tabbableElements(document);
+    expect(tabbable).toContain(input);
+    expect(tabbable).toContain(buttonNamed('Search'));
+    expect(tabbable).toContain(buttonNamed('Go to where you ride'));
+    expect(tabbable).toContain(buttonNamed('Lakewood'));
   });
 });
 

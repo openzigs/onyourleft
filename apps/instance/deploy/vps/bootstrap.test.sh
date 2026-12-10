@@ -174,11 +174,21 @@ case "$(basename "$0")" in
         shift 3
         log "$(basename "$0")" -I "${n}" "$@"
         [ -e "${S}/$(basename "$0")-loses-inserts" ] && exit 0
+        # ${S}/<family>-fails-insert: the first -I fails, the rest work (#3873).
+        if [ -e "${S}/$(basename "$0")-fails-insert" ]; then
+          rm "${S}/$(basename "$0")-fails-insert"
+          exit 1
+        fi
         { head -n "${n}" "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
         ;;
       -D)
         shift 2
         log "$(basename "$0")" -D "$@"
+        # ${S}/<family>-fails-delete: the first -D fails, the rest work (#3873).
+        if [ -e "${S}/$(basename "$0")-fails-delete" ]; then
+          rm "${S}/$(basename "$0")-fails-delete"
+          exit 1
+        fi
         grep -vxF -- "-A DOCKER-USER $*" "${f}" > "${f}.new"; mv "${f}.new" "${f}"
         ;;
     esac
@@ -561,6 +571,34 @@ new_box
 run_bootstrap
 check "the unit succeeds and the cap is not there: FAIL and stop, before the window or ufw is touched" \
   '[ "${code}" -ne 0 ] && grep -qx "FAIL per-source connection cap -- the cap is not in DOCKER-USER for both families" <<< "${out}" && ! grep -q "^ufw" "${S}/actions" && [ -z "$(sshd_dropin)" ] && pass_or_fail_only && no_values'
+
+# The unit's script stops at the first -I or -D that fails (#3873), and says
+# so by its exit: a failure further on is never hidden by a later success.
+# Run as the unit runs it, after a bootstrap that wrote it. The IPv6 chain
+# has two rules to insert, and two of an older cap to delete.
+# run_cap_unit: the script bootstrap.sh wrote, with the fakes.
+run_cap_unit() {
+  PATH="${tmp}/bin:${PATH}" OYL_FAKE_STATE="${S}" OYL_VPS_TEST_ROOT="${ROOT}" \
+    sh "${ROOT}/usr/local/sbin/onyourleft-connection-cap" > /dev/null 2>&1
+  code=$?
+}
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
+: > "${S}/ip6tables-fails-insert"
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: the first -I failing is its non-zero exit, though the next one works" \
+  '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -I " "${S}/actions")" -eq 1 ]'
+
+new_box
+run_bootstrap
+{ printf -- '-N DOCKER-USER\n'; cap_rule 64 64; cap_rule 512 48; } > "${S}/ip6tables"
+: > "${S}/ip6tables-fails-delete"
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: the first -D failing is its non-zero exit, and nothing is inserted after it" \
+  '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -D " "${S}/actions")" -eq 1 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
 
 out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
 check "static: the cap logs nothing" '[ -z "${out}" ]'

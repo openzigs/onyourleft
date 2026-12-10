@@ -81,6 +81,12 @@ export interface DetailStore {
    * (ADR 0021 D-5.2). One point lookup.
    */
   getRoute(owner: AthleteId, id: RouteId): Promise<RouteRecord | undefined>;
+  /**
+   * Save a new route made from this ride (#2741), the one write behind
+   * `RouteFromRideSection`. The record's `createdBy` is the port's athlete,
+   * set by `route-from-ride.ts`, and the ride itself is never written.
+   */
+  putRoute(record: RouteRecord): Promise<RouteId>;
 }
 
 export interface DetailPort {

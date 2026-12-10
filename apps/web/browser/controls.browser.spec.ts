@@ -574,7 +574,7 @@ test.describe('#1030 — a file input drawn as a button, with what was chosen as
       fetchRelatives: false,
     });
     const name: unknown = nodes.find((node) => node.ignored !== true)?.name?.value;
-    expect(name).toBe('GPX file Choose file');
+    expect(name).toBe('Route file Choose file');
     // The control: without the name's second half, the words on the button
     // are not in it.
     await page.evaluate(() => {
@@ -587,7 +587,7 @@ test.describe('#1030 — a file input drawn as a button, with what was chosen as
       fetchRelatives: false,
     });
     const nameWithout: unknown = without.find((node) => node.ignored !== true)?.name?.value;
-    expect(nameWithout).toBe('GPX file');
+    expect(nameWithout).toBe('Route file');
   });
 
   test('is a 44 px target that the floor holds up, the #316 three ways', async ({ page }) => {

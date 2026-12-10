@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { encodeMessage, type RefuseReason } from '@onyourleft/protocol';
 import { WebSocketServer } from 'ws';
 
+import { requestUrl } from '../../node-listener.ts';
 import { REFUSAL_CLOSE, ROOM_LOST, type CloseFrame } from '../close-codes.ts';
 import type { Admission, RoomPhase } from '../core/room.ts';
 import type { RoomPlan } from '../room-plan.ts';
@@ -711,15 +712,17 @@ export class RoomRouter {
    *   with nobody listening is thrown. The listener does nothing: the socket
    *   is destroyed by the failure itself, and whoever counted it hears `close`.
    * - **It does not throw.** The request-target is whatever a client typed,
-   *   and Node's HTTP parser passes on targets the URL parser refuses (`//`,
-   *   `/\`), so one that is no URL is answered 400 here — handled — and
+   *   and Node's HTTP parser passes on targets the listener's `requestUrl`
+   *   refuses (`*`, `http://[`), so one that is no URL is answered 400 here — handled — and
    *   nothing of it is logged.
    */
   upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): boolean {
     socket.on('error', () => undefined);
     let pathname: string;
     try {
-      pathname = new URL(request.url ?? '/', 'http://x').pathname;
+      // The listener's own parser (#3841), so a target means the same path
+      // here as in every other request: `//host/v1/rooms/…` is a path.
+      pathname = requestUrl(request.url).pathname;
     } catch {
       refuseHttp(socket, 400, 'Bad Request');
       return true;
@@ -799,7 +802,8 @@ export class RoomRouter {
   #rejoins(roomId: string, request: IncomingMessage): string | undefined {
     const rejoiner = this.#options.rejoiner;
     if (rejoiner === undefined) return undefined;
-    const token = new URL(request.url ?? '/', 'http://x').searchParams.get(REJOIN_TOKEN_PARAMETER);
+    // `upgrade` parsed this target already, so it does not throw here.
+    const token = requestUrl(request.url).searchParams.get(REJOIN_TOKEN_PARAMETER);
     if (token === null || !REJOIN_TOKEN.test(token)) return undefined;
     const athleteId = rejoiner(roomId, token);
     if (athleteId === undefined) return undefined;

@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * TCX and FIT routes through the Routes screen's form and the Files screen's
+ * "make a route" — #2741's first criterion, against the **real** local store.
+ *
+ * The fixtures are #2740's, committed under `packages/fit/src/route/fixtures/`
+ * and synthetic (NULL-ISLAND). Each is imported the way a rider imports it —
+ * a `File` in a `FormData`, or the Files screen's source — saved the way the
+ * screen saves it, and read back through a fresh connection. The distance it
+ * must match is the package decoder's own reading of the same bytes, which
+ * neither the form nor the store is involved in.
+ */
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { unixSeconds } from '@onyourleft/domain';
+import { decodeFitRoute, decodeTcxRoute } from '@onyourleft/fit';
+import { routeId, type RouteRecord } from '@onyourleft/store';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  seedAthletes,
+  type StoreHarness,
+} from '@onyourleft/store/testing';
+
+import { routeFromImportedFile } from '../transfer/route-from-import';
+import { bytesSource } from '../transfer/testing';
+
+import { LOOP_FIELD, routeFromImportForm } from './import-form';
+import { notARouteFileText, routeFromFileBytes, type SaveOutcome } from './save';
+
+const FIXTURES = fileURLToPath(
+  new URL('../../../../packages/fit/src/route/fixtures/', import.meta.url),
+);
+
+function fixture(name: string): Uint8Array<ArrayBuffer> {
+  return new Uint8Array(readFileSync(`${FIXTURES}${name}`));
+}
+
+const NEW_ROUTE = routeId('route-from-a-course');
+const NOW = unixSeconds(1_765_000_000);
+
+let harness: StoreHarness | undefined;
+
+afterEach(async () => {
+  await harness?.destroy();
+  harness = undefined;
+});
+
+async function openSeeded(): Promise<StoreHarness> {
+  const opened = createStoreHarness();
+  await seedAthletes(opened);
+  harness = opened;
+  return opened;
+}
+
+/** The form as a submit hands it over: one chosen file. */
+async function throughTheForm(name: string, bytes: Uint8Array<ArrayBuffer>): Promise<SaveOutcome> {
+  const form = new FormData();
+  form.set('file', new File([bytes], name));
+  return routeFromImportForm(form, { id: NEW_ROUTE, owner: ATHLETE_A, now: NOW });
+}
+
+async function readBack(open: StoreHarness): Promise<RouteRecord | undefined> {
+  return open.read(async (store) => store.getRoute(ATHLETE_A, NEW_ROUTE));
+}
+
+/** The package decoder's own distance for a fixture — the reference. */
+const REFERENCE: Readonly<Record<string, () => number>> = {
+  'course.tcx': () =>
+    decodeTcxRoute(new TextDecoder().decode(fixture('course.tcx'))).profile.totalDistance,
+  'course.fit': () => decodeFitRoute(fixture('course.fit')).profile.totalDistance,
+};
+
+describe('the Routes screen’s form takes TCX and FIT', () => {
+  for (const name of ['course.tcx', 'course.fit']) {
+    it(`saves ${name} as a route a fresh connection reads with the same distance within 1 m`, async () => {
+      const open = await openSeeded();
+
+      const outcome = await throughTheForm(name, fixture(name));
+      expect(outcome.status).toBe('saved');
+      if (outcome.status !== 'saved') return;
+      // What `RoutesView`'s submit handler does with a saved outcome.
+      await open.write(async (store) => store.putRoute(outcome.record));
+
+      const stored = await readBack(open);
+      const reference = REFERENCE[name]?.() ?? Number.NaN;
+      expect(reference).toBeGreaterThan(100);
+      expect(Math.abs((stored?.profile.totalDistance ?? 0) - reference)).toBeLessThanOrEqual(1);
+      expect(stored?.name).toBe('Synthetic course');
+      expect(stored?.visibility).toBe('private');
+      expect(stored?.createdBy).toBe(ATHLETE_A);
+    });
+  }
+
+  it('decides the format from the bytes, not the name: a TCX saved as .xml imports', async () => {
+    const outcome = await throughTheForm('course.xml', fixture('course.tcx'));
+    expect(outcome.status).toBe('saved');
+  });
+
+  it('refuses a file that is none of the three, naming it', async () => {
+    const outcome = await throughTheForm('notes.txt', new TextEncoder().encode('a shopping list'));
+    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
+      notARouteFileText('notes.txt'),
+    );
+  });
+
+  it('refuses a damaged FIT course, naming FIT and no coordinate', async () => {
+    const outcome = await throughTheForm(
+      'truncated-record-course.fit',
+      fixture('truncated-record-course.fit'),
+    );
+
+    expect(outcome.status).toBe('refused');
+    const message = outcome.status === 'refused' ? outcome.refusal.message : '';
+    // #4017's plain sentence for the rider; the format is named in the detail.
+    expect(message).toBe('truncated-record-course.fit isn’t a route this app can read.');
+    const detail = outcome.status === 'refused' ? (outcome.refusal.detail ?? '') : '';
+    expect(detail).toContain('is not a FIT file this app can read');
+    // ADR 0004 decision D: the fixtures sit within one degree of 0, 0, so a
+    // coordinate would be spelled "0." or "-0." followed by its decimals.
+    expect(message).not.toMatch(/-?0\.\d{3,}/);
+    expect(detail).not.toMatch(/-?0\.\d{3,}/);
+  });
+
+  it('refuses a TCX with an external entity, naming TCX', async () => {
+    const outcome = await throughTheForm(
+      'xxe-external-entity-course.tcx',
+      fixture('xxe-external-entity-course.tcx'),
+    );
+    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
+      'xxe-external-entity-course.tcx isn’t a route this app can read.',
+    );
+    expect(outcome.status === 'refused' ? outcome.refusal.detail : '').toContain(
+      'is not a TCX file this app can read',
+    );
+  });
+
+  it('refuses a TCX whose bytes are not UTF-8', () => {
+    const text = new TextEncoder().encode('<?xml version="1.0"?><TrainingCenterDatabase>');
+    const broken = new Uint8Array([...text, 0xff, 0xfe, 0xfd]);
+    const outcome = routeFromFileBytes(broken, {
+      id: NEW_ROUTE,
+      owner: ATHLETE_A,
+      fileName: 'broken.tcx',
+      now: NOW,
+    });
+    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
+      'broken.tcx is not a TCX file this app can read: it is not UTF-8 text.',
+    );
+  });
+
+  it('applies the loop box to a TCX as to a GPX', async () => {
+    const form = new FormData();
+    form.set('file', new File([fixture('course.tcx')], 'course.tcx'));
+    form.set(LOOP_FIELD, 'on');
+    const outcome = await routeFromImportForm(form, { id: NEW_ROUTE, owner: ATHLETE_A, now: NOW });
+    // The fixture is an open line, so asking for a loop is refused by name
+    // rather than silently ignored.
+    expect(outcome.status).toBe('refused');
+    expect(outcome.status === 'refused' ? outcome.refusal.code : '').toBe('not-a-loop');
+  });
+});
+
+describe('the Files screen’s "make a route" takes TCX and FIT', () => {
+  for (const name of ['course.tcx', 'course.fit']) {
+    it(`saves ${name} as a route a fresh connection can read`, async () => {
+      const open = await openSeeded();
+
+      const outcome = await open.write(async (store) =>
+        routeFromImportedFile({
+          source: bytesSource(name, fixture(name)),
+          store,
+          owner: ATHLETE_A,
+          id: NEW_ROUTE,
+          now: NOW,
+        }),
+      );
+
+      expect(outcome.status).toBe('saved');
+      const stored = await readBack(open);
+      const reference = REFERENCE[name]?.() ?? Number.NaN;
+      expect(Math.abs((stored?.profile.totalDistance ?? 0) - reference)).toBeLessThanOrEqual(1);
+    });
+  }
+});

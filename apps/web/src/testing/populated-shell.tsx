@@ -313,7 +313,7 @@ export const EMPTY_STATES: Record<RouteId, EmptyStateExpectation> = {
   workouts: { kind: 'empty-state', sentence: 'No workouts saved on this device yet.' },
   routes: {
     kind: 'empty-state',
-    sentence: 'You have no saved routes yet. Import a GPX file to add one.',
+    sentence: 'You have no saved routes yet. Import a GPX, TCX or FIT file to add one.',
   },
   game: { kind: 'empty-state', sentence: 'You have no saved routes yet.' },
   devices: {

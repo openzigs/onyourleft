@@ -1,9 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The menus' music — #2058: a loop on by default in the menus, never during a
- * ride (owner ruling 2 of 2026-11-03, epic #2033), decided here and nowhere
- * else, as `menu-sounds.ts` decides the menus' short sounds.
+ * The menus' music — #2058: a loop on by default, never during a ride (owner
+ * ruling 2 of 2026-11-03, epic #2033), decided here and nowhere else, as
+ * `menu-sounds.ts` decides the menus' short sounds.
+ *
+ * ## On the Home screen only — #4013
+ *
+ * The owner's ruling of 2026-12-08: *"the background music is annoying after
+ * a while. Maybe that only plays on the home screen."* So the loop is heard on
+ * Home ({@link MUSIC_ROUTE}) and on no other route ({@link heardHere}):
+ * leaving Home fades it out as leaving for a ride does, and coming back to
+ * Home brings it back, by the same rules as coming back from a ride. A press
+ * on any other route never starts it, and the Android app's start with no
+ * press waits for Home too. Everything below still holds on Home.
  *
  * ## Only from the rider's first press — except in the Android app
  *
@@ -131,6 +141,7 @@ import type { RideWorkoutSnapshot } from '../ride/controller';
 
 import { isAndroidShell, type CapacitorGlobal } from '../support/capacitor';
 import { quiet, type PressContext } from './menu-sounds';
+import type { RouteId } from './routes';
 
 /**
  * The menus' loop, under `public/` — #2057: *Upbeat Game Loop - Aurora Ride*
@@ -141,6 +152,18 @@ import { quiet, type PressContext } from './menu-sounds';
  * the file, which {@link MenuMusic.press} already treats as silence.
  */
 export const MENU_MUSIC_FILE = 'audio/upbeat-game-loop-aurora-ride.ogg';
+
+/** The one route the loop is heard on — #4013, the owner's ruling of 2026-12-08. */
+export const MUSIC_ROUTE: RouteId = 'home';
+
+/**
+ * Whether the loop may be heard where `context` is — #4013: on Home, and
+ * there only when the menus may make a sound at all (`menu-sounds.ts`
+ * §`quiet`: never while a ride has the screen or is in progress).
+ */
+export function heardHere(context: PressContext): boolean {
+  return context.routeId === MUSIC_ROUTE && !quiet(context);
+}
 
 /**
  * The loop's URL, from the app's own origin and under its base, as the
@@ -478,7 +501,8 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
 
   /** What a press does to the loop, before the quiet route's suspension is set again. */
   const pressed = (target: EventTarget | null, context: PressContext): void => {
-    if (deps.track === undefined || quiet(context)) return;
+    // #4013: Home only, so a press anywhere else starts nothing.
+    if (deps.track === undefined || !heardHere(context)) return;
     if (target instanceof Element && target.closest(THE_RIDERS_PLAYER) !== null) return;
     if (
       element === undefined &&
@@ -541,6 +565,7 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
         if (
           autoplay &&
           nowOnMenu &&
+          heardHere(context) &&
           !workout &&
           launchWaitOver &&
           !held &&
@@ -552,7 +577,8 @@ export function createMenuMusic(deps: MenuMusicDeps): MenuMusic {
         }
       } else if (hidden) {
         stop(element, false);
-      } else if (quiet(context)) {
+      } else if (!heardHere(context)) {
+        // A ride route, a ride in progress, or (#4013) any route but Home.
         stop(element, true);
       } else if (!playing) {
         // Back before the fade ended: the loop never fell silent, so there is

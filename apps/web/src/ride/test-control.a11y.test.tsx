@@ -27,6 +27,7 @@ import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { workoutStub } from '../workouts/testing';
 
 import type { RideTestSnapshot, RideWorkoutSnapshot, TrainerSnapshot } from './controller';
+import { TrainerPanel } from './TrainerPanel';
 import { WorkoutPanel } from './WorkoutPanel';
 
 const workout = tailorWorkout(RAMP_TEST.template, {});
@@ -177,15 +178,30 @@ describe('Stop the test, for a screen-reader user — #3677', () => {
   });
 
   it('how the test ended is on the screen, and not a live region of its own', async () => {
+    // #3832: the trainer card says it, in its target sentence's place, and
+    // the test panel no longer says it beside that card.
     mounted = await mount(
-      panel(at({ kind: 'ramp', stage: 'cool-down', endedBy: 'stalled', over: TEST_OVER_REASON })),
+      <>
+        <TrainerPanel
+          trainer={trainer}
+          onRequestControl={() => undefined}
+          onSetTargetPower={() => undefined}
+          onClearTarget={() => undefined}
+          workoutOwnsTarget
+          announcementsOn={false}
+          testOver={TEST_OVER_REASON}
+        />
+        {panel(
+          at({ kind: 'ramp', stage: 'cool-down', endedBy: 'stalled', over: TEST_OVER_REASON }),
+        )}
+      </>,
     );
     await settle();
-    const holder = queryAll(document, 'p').find((each) =>
-      (each.textContent ?? '').endsWith(TEST_OVER_REASON),
+    const holders = queryAll(document, 'p').filter((each) =>
+      (each.textContent ?? '').includes(TEST_OVER_REASON),
     );
-    expect(holder).toBeDefined();
-    expect(holder?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
+    expect(holders).toHaveLength(1);
+    expect(holders[0]?.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
   });
 });
 

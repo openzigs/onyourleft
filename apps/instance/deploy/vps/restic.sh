@@ -250,13 +250,16 @@ backup() {
   # an old pre-deploy snapshot on the box.
   prune_pre_deploy "${R}${dir}" || pruned=''
   credentials_present
-  while IFS= read -r name; do
-    [ -n "${name}" ] || continue
-    # The names the backup service writes; anything else is not one, and a
-    # name goes into an --exclude pattern below.
+  # NUL-separated (#3877): read a line at a time, a name holding a newline
+  # posed as its first line, a folder that is not there, so restic copied
+  # nothing of /backups and the run was still tagged and pinged.
+  while IFS= read -r -d '' name; do
+    name="${name#./}"
+    # The names the backup service writes; anything else, a newline in it
+    # included, is not one, and a name goes into an --exclude pattern below.
     [[ "${name}" =~ ^snapshot-[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9-]+Z$ ]] || continue
     names+=("${name}")
-  done < <(cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' | sed 's#^\./##' | LC_ALL=C sort)
+  done < <(cd "${R}${dir}" 2> /dev/null && find . -mindepth 1 -maxdepth 1 -type d -name 'snapshot-*' -print0 | LC_ALL=C sort -z)
   [ "${#names[@]}" -gt 0 ] || stop 'backup -- the snapshot folder holds no complete local snapshot yet'
   newest="${names[${#names[@]} - 1]}"
   # A stalled backup service leaves the same old snapshot newest: copying it
@@ -264,6 +267,11 @@ backup() {
   taken="$(vps_snapshot_epoch "${newest}")" || stop 'backup -- the newest local snapshot has a name the backup service does not write'
   [ $(($(date +%s) - taken)) -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is over 7 hours old: the backup service has stopped (docker compose ps backup)'
+  # And not one named in the future (#3877), which would sort newest for
+  # good: the lower bound check.sh's local-snapshot line has, 5 minutes of
+  # clock skew and no more.
+  [ $(($(date +%s) - taken)) -gt -300 ] ||
+    stop 'backup -- the newest local snapshot is dated ahead of the clock, so it is not one the backup service took: docs/self-hosting/vps.md section 8'
   WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
   clear_leftovers
   started="$(date +%s)"

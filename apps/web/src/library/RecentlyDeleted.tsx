@@ -10,6 +10,7 @@ import { ConfirmDialog } from '../design/ConfirmDialog';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { formatStartedAt } from '../format';
+import { rideTitle } from './ride-title';
 import type { LibraryPort } from './store-port';
 
 /**
@@ -115,14 +116,16 @@ export function RecentlyDeleted({
       const outcome = await library.store.restoreRecentlyDeleted(library.athleteId, ride.id, now());
       setSaid(
         outcome === 'restored'
-          ? `“${ride.summary.name}” is back in your activities.`
+          ? `“${rideTitle(ride.summary)}” is back in your activities.`
           : outcome === 'already-there'
-            ? `“${ride.summary.name}” is already in your activities, so it was not brought back a second time.`
-            : `“${ride.summary.name}” is no longer in Recently deleted.`,
+            ? `“${rideTitle(ride.summary)}” is already in your activities, so it was not brought back a second time.`
+            : `“${rideTitle(ride.summary)}” is no longer in Recently deleted.`,
       );
       if (outcome === 'restored') onRestored();
     } catch {
-      setSaid(`“${ride.summary.name}” could not be brought back. It is still in Recently deleted.`);
+      setSaid(
+        `“${rideTitle(ride.summary)}” could not be brought back. It is still in Recently deleted.`,
+      );
     }
     setRereads((count) => count + 1);
     focusHeading();
@@ -149,7 +152,7 @@ export function RecentlyDeleted({
           {rides.map((ride) => (
             <li key={ride.id}>
               <p>
-                <strong>{ride.summary.name}</strong>
+                <strong>{rideTitle(ride.summary)}</strong>
                 {' · '}
                 {formatStartedAt(ride.summary.startedAt, ride.summary.startedAtTimeZone)}
                 <br />
@@ -163,7 +166,7 @@ export function RecentlyDeleted({
                   }}
                 >
                   Restore
-                  <VisuallyHidden> {ride.summary.name}</VisuallyHidden>
+                  <VisuallyHidden> {rideTitle(ride.summary)}</VisuallyHidden>
                 </Button>{' '}
                 <Button
                   variant="tertiary"
@@ -172,7 +175,7 @@ export function RecentlyDeleted({
                   }}
                 >
                   Delete for good
-                  <VisuallyHidden> {ride.summary.name}</VisuallyHidden>
+                  <VisuallyHidden> {rideTitle(ride.summary)}</VisuallyHidden>
                 </Button>
               </p>
             </li>
@@ -197,13 +200,13 @@ export function RecentlyDeleted({
         onOpenChange={(open) => {
           if (!open) setForGood(undefined);
         }}
-        title={`Delete “${forGood?.summary.name ?? ''}” for good?`}
+        title={`Delete “${forGood === undefined ? '' : rideTitle(forGood.summary)}” for good?`}
         confirmLabel="Delete for good"
         cancelLabel="Keep it in Recently deleted"
         failureText="The ride could not be deleted, and it is still in Recently deleted. Try again, or keep it."
         onConfirm={async () => {
           if (forGood === undefined) return;
-          const name = forGood.summary.name;
+          const name = rideTitle(forGood.summary);
           await library.store.deleteRecentlyDeletedForGood(library.athleteId, forGood.id);
           setSaid(`“${name}” was deleted for good.`);
           setRereads((count) => count + 1);

@@ -589,6 +589,9 @@ function LiveRide({
           // #655: which voice answers a held *Set* — the form's, or the
           // ride's one region. Read where `RideAnnouncer` reads it.
           announcementsOn={announcements.enabled}
+          // #3832: a test's release, said in the target sentence's place —
+          // the screen's one sentence about the trainer after the effort.
+          testOver={snapshot.workout?.test?.over}
         />
         <WorkoutPanel
           trainer={snapshot.trainer}

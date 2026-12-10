@@ -327,10 +327,10 @@ describe('readActivityFile', () => {
     expect(refusal.code).toBe('no-timestamped-samples');
   });
 
-  it('judges whether a GPX looks like a course, and judges nothing else', () => {
-    // #232. The verdict is GPX-only because `routes/save.ts` reads GPX and
-    // nothing else, so a verdict on a FIT or TCX file would describe an offer
-    // this app cannot make.
+  it('judges whether a file looks like a course, in all three formats', () => {
+    // #232, widened by #2741: `routes/save.ts` makes a route from GPX, TCX and
+    // FIT alike, so every format carries a verdict and the Files screen offers
+    // "make a route" on each.
     const gpx = readActivityFile('nominal-ride.gpx', corpusBytes('nominal-ride.gpx'));
     const tcx = readActivityFile('nominal-ride.tcx', corpusBytes('nominal-ride.tcx'));
     const fit = readActivityFile(
@@ -345,8 +345,12 @@ describe('readActivityFile', () => {
     // would make this assertion pass for the wrong reason.
     expect(gpx.course?.signals).toStrictEqual(['steady-pace']);
     expect(gpx.course?.courseShaped).toBe(false);
-    expect(tcx.course).toBeUndefined();
-    expect(fit.course).toBeUndefined();
+    // The same corpus ride in the other two formats: judged, and not flagged
+    // for the same reason (it carries a heart rate).
+    expect(tcx.course?.courseShaped).toBe(false);
+    expect(fit.course?.courseShaped).toBe(false);
+    expect(tcx.course?.signals).toContain('steady-pace');
+    expect(fit.course?.signals).toContain('steady-pace');
   });
 
   it('says a refused GPX looked like a course, which is the file a planner exports', () => {

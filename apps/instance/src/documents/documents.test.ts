@@ -9,6 +9,7 @@
 
 import { readFileSync } from 'node:fs';
 
+import { defaultTreeAdapter, type DefaultTreeAdapterTypes, parse, parseFragment } from 'parse5';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readConfig } from '../config.ts';
@@ -20,9 +21,11 @@ import {
   builtDocumentsText,
   CONSUMER_HEALTH_DATA_PATH,
   documentLink,
+  documentPage,
   HOSTED_TERMS_SOURCE,
   PROJECT_DOCUMENTS,
   REPOSITORY_URL,
+  unsafeAttribute,
 } from './documents.ts';
 import { renderMarkdown, slugOf } from './markdown.ts';
 
@@ -31,6 +34,53 @@ const read = (source: string): string => readFileSync(new URL(source, ROOT), 'ut
 const render = (markdown: string): string =>
   renderMarkdown(markdown, (target) => documentLink('docs/privacy-policy.md', target)).html;
 
+/**
+ * Each `<a>` under `root` as an HTML parser builds it (parse5, the parser
+ * jsdom uses): its attributes' names, in order.
+ */
+function anchorsIn(root: DefaultTreeAdapterTypes.ParentNode): string[][] {
+  const found: string[][] = [];
+  for (const child of defaultTreeAdapter.getChildNodes(root)) {
+    if (!defaultTreeAdapter.isElementNode(child)) continue;
+    if (child.tagName === 'a') found.push(child.attrs.map((each) => each.name));
+    found.push(...anchorsIn(child));
+  }
+  return found;
+}
+
+/** The page's `<article>`: the document, and the line naming its source. */
+function articleOf(
+  root: DefaultTreeAdapterTypes.ParentNode,
+): DefaultTreeAdapterTypes.Element | null {
+  for (const child of defaultTreeAdapter.getChildNodes(root)) {
+    if (!defaultTreeAdapter.isElementNode(child)) continue;
+    if (child.tagName === 'article') return child;
+    const inner = articleOf(child);
+    if (inner !== null) return inner;
+  }
+  return null;
+}
+
+/**
+ * Markdown written to put markup into a link's `href` (#4047): an autolink or
+ * a code span as a link's target, a code span inside an autolink, a quote in
+ * a target, links inside a link's words, and a backslash in a relative target.
+ */
+const HOSTILE = [
+  '[outer](<https://example.org/a"style="color:red>)',
+  '[outer](<https://example.org/?/style=color:red>)',
+  '[outer](<https://example.org/a" onmouseover="alert(1)>)',
+  '[code](`https://example.org/b`)',
+  '[code](`a" style="x`)',
+  '<https://example.org/`c`>',
+  '<https://example.org/`a" style="x`>',
+  '[words <https://example.org/in-words>](https://example.org/target)',
+  '[`code` words](https://example.org/target)',
+  '[a](https://example.org/x"y) [b](#x"y) [c](mailto:a"b@example.org)',
+  '[nested [inner](https://example.org/i)](https://example.org/o)',
+  '[up](..\\..\\x.md) [down](hosted\\consumer-health-data.md)',
+];
+
 let instance: TestInstance | undefined;
 afterEach(async () => {
   await instance?.listening.close();
@@ -38,6 +88,22 @@ afterEach(async () => {
 });
 
 describe('built.json (#4006)', () => {
+  it('gives every link in every page an href and nothing else, read by an HTML parser (#4047)', () => {
+    let anchors = 0;
+    for (const document of Object.values(buildDocuments(read).documents)) {
+      for (const page of [documentPage(document, true), documentPage(document, false)]) {
+        const article = articleOf(parse(page));
+        expect(article, document.source).not.toBeNull();
+        for (const names of anchorsIn(article ?? parse(''))) {
+          expect(names, document.source).toEqual(['href']);
+          anchors += 1;
+        }
+      }
+    }
+    // The policy alone links to dozens of places.
+    expect(anchors).toBeGreaterThan(50);
+  });
+
   it('is exactly what the tool writes from docs/ today: run documents:generate after changing a document', () => {
     expect(readFileSync(new URL('./built.json', import.meta.url), 'utf8')).toBe(
       builtDocumentsText(buildDocuments(read)),
@@ -120,6 +186,17 @@ describe('the renderer (#4006)', () => {
     expect(html).toContain('[outer](<a href="https://example.org/a&quot;style=&quot;color:red">');
     expect(html).toContain('[code](<code>https://example.org/b</code>)');
     expect(html).not.toMatch(/href="[^"]*<code>/);
+  });
+
+  it('writes every hostile link as an <a> with an href and nothing else, read by an HTML parser (#4047)', () => {
+    for (const markdown of HOSTILE) {
+      const html = render(markdown);
+      expect(unsafeAttribute(html), markdown).toBeNull();
+      const anchors = anchorsIn(parseFragment(html));
+      // Every `<a` written is an element the parser sees: none is text.
+      expect(anchors, markdown).toHaveLength(html.split('<a ').length - 1);
+      for (const names of anchors) expect(names, markdown).toEqual(['href']);
+    }
   });
 
   it('shows an address written out as the page here it now goes to', () => {
@@ -212,12 +289,22 @@ describe('a link in a document (#4006)', () => {
     expect(documentLink('docs/privacy-policy.md', 'vbscript:x')).toBeNull();
   });
 
-  it('reads a backslash as a separator, as a browser does, so it cannot climb out of the repository (#4047)', () => {
-    expect(documentLink('docs/privacy-policy.md', '..\\..\\..\\etc\\passwd')).toBeNull();
-    expect(documentLink('docs/privacy-policy.md', '..\\..\\x.md')).toBeNull();
-    expect(documentLink('docs/privacy-policy.md', 'hosted\\consumer-health-data.md')).toBe(
+  it('gives no link for a relative target holding a backslash, which a browser reads as / (#4047)', () => {
+    for (const target of [
+      '..\\..\\..\\etc\\passwd',
+      '..\\..\\x.md',
+      'hosted\\consumer-health-data.md',
+      'leaderboard-integrity.md\\',
+      'x.md#a\\b',
+    ]) {
+      expect(documentLink('docs/privacy-policy.md', target), target).toBeNull();
+    }
+    // The same files, by `/`, are links as before.
+    expect(documentLink('docs/privacy-policy.md', 'hosted/consumer-health-data.md')).toBe(
       '/consumer-health-data',
     );
+    // On the page, the words are text and no link.
+    expect(render('[up](..\\..\\x.md)')).toBe('<p>up</p>');
   });
 
   it('reads %2e as a dot in a segment, as a browser does, so an encoded .. cannot climb out of the repository (#4052)', () => {
@@ -237,6 +324,36 @@ describe('a link in a document (#4006)', () => {
     expect(documentLink('docs/privacy-policy.md', '%2e%2ex.md')).toBe(
       `${REPOSITORY_URL}/blob/main/docs/%2e%2ex.md`,
     );
+  });
+});
+
+describe('an attribute that holds markup (#4047)', () => {
+  it('is found wherever a tag has it, read as a parser reads a tag', () => {
+    // What the renderer wrote before #4047: a held autolink back inside an href.
+    expect(
+      unsafeAttribute(
+        '<p><a href="https://example.org/<a href="https://example.org/a">x</a>">words</a></p>',
+      ),
+    ).toBe('https://example.org/<a href=');
+    expect(unsafeAttribute('<a href="/x<code>y</code>">w</a>')).toBe('/x<code>y</code>');
+    expect(unsafeAttribute("<td title='a>b'>")).toBe('a>b');
+    expect(unsafeAttribute('<h2 id="x" class=a<b>')).toBe('a<b');
+    expect(
+      unsafeAttribute('<div class="scroll" role="region" aria-labelledby="x>" tabindex="0">'),
+    ).toBe('x>');
+    expect(unsafeAttribute('<p>text</p><a href="/ok">a\u0000</a>')).toBe('a NUL');
+  });
+
+  it('finds nothing in markup whose attributes hold none, nor in escaped text', () => {
+    expect(
+      unsafeAttribute(
+        '<h1 id="t">T &lt;b&gt; &quot;</h1>\n<ol start="3">\n<li><a href="/privacy#x">a &gt; b</a></li>\n</ol><hr>',
+      ),
+    ).toBeNull();
+    expect(unsafeAttribute('')).toBeNull();
+    for (const document of Object.values(BUILT_DOCUMENTS.documents)) {
+      expect(unsafeAttribute(document.body), document.source).toBeNull();
+    }
   });
 });
 

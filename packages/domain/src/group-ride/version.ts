@@ -164,5 +164,11 @@
  *   behind it, so the sweep was sent, and with it sweeping they were with the
  *   line again, a flip every window. A ride on which no rider passes the
  *   whole line that way is ridden as under 22.
+ * - **24** (#3700): a line may be set up with the rider's pull chosen in the
+ *   setup (*Your pull*, 10 s to 2 min by 10 s), as the walkthrough's 15 s is
+ *   under 3 (`RotationSetup.riderPullMs`), and the kept ride names it
+ *   (`GroupRideFact.riderPullSeconds`, absent for the rotation's own 30 s),
+ *   so a replay hands the line the length its first turn was asked. A ride
+ *   set up at 30 s is ridden as under 23.
  */
-export const GROUP_RIDE_CODE_VERSION = 23;
+export const GROUP_RIDE_CODE_VERSION = 24;

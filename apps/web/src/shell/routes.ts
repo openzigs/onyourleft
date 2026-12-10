@@ -401,7 +401,7 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/routes',
     navLabel: 'Routes',
     title: 'Routes',
-    summary: 'Rides you plan to do, drawn on a map or imported from a GPX file.',
+    summary: 'Rides you plan to do, drawn on a map or imported from a file.',
     notes: [
       'A route is private until you say otherwise, and one that starts inside a privacy zone ' +
         'cannot be shared at all.',
@@ -917,13 +917,14 @@ export interface RouteMatch {
    */
   readonly play?: GameMode;
   /**
-   * The hash's query on the Workouts, Ride, Moderation and Find your
-   * threshold routes, and on no other. On Workouts (#2304) the built-in list's filter
+   * The hash's query on the Workouts, Ride, Moderation, Find your
+   * threshold and Files routes, and on no other. On Workouts (#2304) the built-in list's filter
    * (`workouts/built-in.ts` §`builtInFilterFromQuery`); on Ride (#2306) a
    * tailored built-in to ride (`workouts/built-in-ride.ts`
    * §`builtInRideFromQuery`); on Moderation (#2605) the section Operate's
    * Accounts opened it at ({@link moderationSectionFromQuery}); on Find your
-   * threshold (#3683) the rider's answers (`workouts/find-threshold/answers.ts`). Kept in the
+   * threshold (#3683) the rider's answers (`workouts/find-threshold/answers.ts`); on Files
+   * (#4009) the ride *Export a ride* opens on ({@link hrefForRideExport}). Kept in the
    * address so a reload, a shared link and Back all show the same. Absent
    * where there is no query.
    */
@@ -963,7 +964,8 @@ export function matchHash(hash: string): RouteMatch {
     match.route.id === 'workouts' ||
     match.route.id === 'ride' ||
     match.route.id === 'moderation' ||
-    match.route.id === 'find-threshold'
+    match.route.id === 'find-threshold' ||
+    match.route.id === 'transfer'
   ) {
     const query = hashQuery(hash);
     return query === undefined || query === '' ? match : { ...match, query };
@@ -1141,6 +1143,15 @@ export function hrefForSettingsGroup(group: SettingsGroupId): string {
  */
 export function hrefForFileJob(job: FileJobId): string {
   return hrefForSelection(routeById('transfer'), job);
+}
+
+/**
+ * Files' *Export a ride*, opened on one ride — #4009: the ride's own page's
+ * *Export*. A query on the job's link, read by `transfer/TransferView.tsx`
+ * §`ExportPanel`; a ride that is not on the device leaves the first one chosen.
+ */
+export function hrefForRideExport(id: string): string {
+  return `${hrefForFileJob('export')}?${new URLSearchParams({ ride: id }).toString()}`;
 }
 
 /** The link to one ride's detail view. */

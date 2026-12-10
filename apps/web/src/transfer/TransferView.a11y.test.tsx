@@ -157,6 +157,9 @@ describe('the transfer screen, mid-work', () => {
     expect(document.querySelector('table')).not.toBeNull();
     // #4082: the faulted file's Details toggle, in its Detail cell, is audited too.
     expect(document.querySelector('td > details > summary')).not.toBeNull();
+    // #4017: the failed file's plain sentence, in error styling, with its
+    // Details toggle, is part of what is audited.
+    expect(document.querySelector('.oyl-status--danger details > summary')).not.toBeNull();
     const onImport = auditAccessibility(document);
     expect(onImport, formatViolations(onImport)).toEqual([]);
 

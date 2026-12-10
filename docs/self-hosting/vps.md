@@ -125,8 +125,11 @@ What it does, in short (the script's header says why for each):
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
   answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. Caddy also closes a connection that sends no request header
-  within 10 seconds;
+  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
+  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
+  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
+  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
+  Caddy also closes a connection that sends no request header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -247,8 +250,8 @@ listening on the tailnet only), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
-`DOCKER-USER`, `FORWARD` still jumping to that chain, its unit enabled, and no rule in the chain
-logging),
+`DOCKER-USER`, `FORWARD` still jumping to that chain with nothing before the jump but Tailscale's
+`ts-forward`, its unit enabled, no rule in the chain logging, and both commands on the nft backend),
 and that **no public address** is in `/var/log` (the binary login records included), the journal or
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
@@ -991,7 +994,10 @@ Before it signs the tag, `oyl-release` asks for **your sudo password on the box*
 it; an empty one is refused there and never sent. For a new release it then tries the password on the
 box with a sudo that runs nothing (`sudo -k -S -p '' -g docker true`), so a password the box refuses
 costs no signed and pushed tag. That is a second SSH login and sudo, and so a second pair of pushes
-(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. You type the
+(section 7), for each release; `--deploy` and `--rollback` push no tag and skip it. Your sudo rule
+must therefore let you run `true` with the `docker` group, not only `deploy.sh`: a rule narrowed to
+`deploy.sh` refuses that trial, and so every release (the stock `%sudo ALL=(ALL:ALL) ALL` allows
+both). A box the trial cannot reach is exit 255, as for every other SSH failure. You type the
 password on every release and rollback: there is no passwordless sudo rule (owner decision, 2026-12-06). The SSH
 session has no terminal for sudo to ask on, so `oyl-release` sends the password on the session's
 standard input to `sudo -S`, which reads it from there. It is never in an argument, never
@@ -999,7 +1005,9 @@ printed and never stored, and `deploy.sh` itself never reads it. If sudo refuses
 the box and `oyl-release` prints `FAIL sudo -- deploy.sh did not start on the box`. sudo's own message
 is printed above that line. Everything the box writes, on either output, reaches your terminal with
 its control characters removed, in the order the box wrote it: its PASS and FAIL lines on standard
-output, everything else (progress, sudo's messages) on standard error.
+output, everything else (progress, sudo's messages) on standard error. A line counts as a PASS or
+`FAIL` line only as it arrived: one that starts with a tab or a carriage return goes to standard
+error.
 
 `--rollback` runs `deploy.sh --rollback` the same way and checks nothing on your computer. Add
 `--interrupt-rides` to any of the three only when it cannot wait (sections 6.2 and 6.3): it is passed to
@@ -1008,7 +1016,9 @@ output, everything else (progress, sudo's messages) on standard error.
 If the connection drops during a deploy or a rollback, `deploy.sh` carries on to the end on the box:
 the command `oyl-release` sends ignores the hang-up and the broken pipe. You lose its output. Exit 255
 then comes with a line that says the connection dropped and the deploy or rollback may have finished on
-the box. `oyl-release` says the box "was not reached" only when nothing at all came from it. SSH in and
+the box. If the box sent lines but no `PASS` or `FAIL` line yet, it says the connection dropped
+after the box answered and `deploy.sh` may have started there. `oyl-release` says the box "was not
+reached" only when nothing at all came from it. SSH in and
 read `.deployed` beside `deploy.sh`, or run `docker compose ps`, to see how it ended. After a deploy
 you can also run `oyl-release --deploy <version>`: if that tag is already deployed, it builds nothing
 and finishes the deploy's last steps (section 6.2).
@@ -1276,7 +1286,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   install time, and no one else can write to them.
 - **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
   sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
-  checks the local snapshot as well as restic's.
+  checks the local snapshot as well as restic's. A local snapshot named 5 minutes or more ahead of the
+  clock is a `FAIL` too (a name the backup service did not write, which would otherwise stay the newest);
+  remove that folder. A name holding a newline is not a snapshot's name and is never copied.
 - **A backup that restic could not finish** (exit 3: a file it could not read) is a `FAIL` with no ping,
   and the snapshot it left is never tagged complete. `check.sh --inside`, the restore drill and the
   retention read only the snapshots `restic.sh` tagged complete, so none of them takes that one for a

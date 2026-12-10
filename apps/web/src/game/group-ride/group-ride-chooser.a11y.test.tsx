@@ -221,6 +221,42 @@ describe('the group ride on the picker — #3303', () => {
     expectClean();
   });
 
+  it('offers a labelled pull length described by what it is, every length named, reached by keyboard, and audits clean (#3700)', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const pull = labelled<HTMLSelectElement>(mounted.container, 'Your pull on the front');
+    expect(pull?.tagName).toBe('SELECT');
+    expect(pull?.value).toBe('30');
+    // The ride's own control's range and step, each named as that control names a length.
+    const options = [...(pull?.options ?? [])];
+    expect(options.map((option) => option.value)).toStrictEqual([
+      '10',
+      '20',
+      '30',
+      '40',
+      '50',
+      '60',
+      '70',
+      '80',
+      '90',
+      '100',
+      '110',
+      '120',
+    ]);
+    expect(options.map((option) => option.textContent)).toContain('120 s');
+    expect(description(pull)).toBe(
+      'How long each of your turns on the front lasts. You can change it while you ride.',
+    );
+    expect(keyboardReachableElements(document)).toContain(pull);
+    await chooseOption(pull as HTMLSelectElement, '90');
+    await settle();
+    expect(labelled<HTMLSelectElement>(mounted.container, 'Your pull on the front')?.value).toBe(
+      '90',
+    );
+    expectClean();
+  });
+
   it('refused, says why in an alert that travels with the speed box and with Ride, and audits clean', async () => {
     mounted = await picker();
     await activateWithKeyboard(groupSwitch(mounted.container));

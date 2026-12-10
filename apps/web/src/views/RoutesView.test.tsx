@@ -542,7 +542,7 @@ describe('pressing Import with no file chosen', () => {
 
     await submitForm(form);
 
-    expect(view.container.textContent ?? '').toContain('Choose a GPX file to import.');
+    expect(view.container.textContent ?? '').toContain('Choose a GPX, TCX or FIT file to import.');
     expect(stub.rows()).toHaveLength(0);
   });
 });
@@ -663,7 +663,7 @@ describe('each message is said once, in one live region', () => {
     const view = await render(routeStub(ATHLETE));
     const field = view.container.querySelector<HTMLInputElement>('#route-file');
     await submitForm(field?.closest('form') as HTMLFormElement);
-    saidOnce(view.container, 'Choose a GPX file to import.');
+    saidOnce(view.container, 'Choose a GPX, TCX or FIT file to import.');
   });
 
   it('after a save', async () => {

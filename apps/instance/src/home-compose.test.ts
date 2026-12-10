@@ -818,3 +818,31 @@ describe('deploy/home — the contact address is the operator’s own (#2857)', 
     expect(file(path)).not.toMatch(/[a-z0-9._%+-]+@([a-z0-9-]+\.)*openzigs\.[a-z]/i);
   });
 });
+
+describe('deploy/home/compose.yaml — hardening of the instance image’s services (#4112)', () => {
+  /** Every service in the file, by name. */
+  const block = /^services:\n([\s\S]*?)(?=^[a-z])/m.exec(COMPOSE)?.[1] ?? '';
+  const names = [...block.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)].map(
+    (match) => match[1] ?? '',
+  );
+  /** The services that run the instance image, read from the file rather than listed here. */
+  const onImage = names.filter((name) => /^ {4}<<: \*instance-image$/m.test(service(name)));
+
+  it('finds the instance image’s services: migrate, the instance and backup', () => {
+    expect(onImage).toEqual(['migrate', 'instance', 'backup']);
+  });
+
+  it('drops every capability and forbids gaining a privilege on each, as the VPS compose does', () => {
+    for (const name of onImage) {
+      expect(setting('cap_drop', service(name)), name).toBe('[ALL]');
+      expect(service(name), name).toMatch(/^ {4}security_opt:\n {6}- no-new-privileges:true$/m);
+    }
+  });
+
+  it('adds no capability back and runs nothing privileged, anywhere in the file', () => {
+    const code = COMPOSE.split('\n')
+      .filter((line) => !/^\s*#/.test(line))
+      .join('\n');
+    expect(code).not.toMatch(/^\s*(cap_add|privileged):/m);
+  });
+});

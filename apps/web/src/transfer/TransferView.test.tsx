@@ -43,6 +43,7 @@ import {
 } from '../testing/mount';
 
 import { webCryptoDigest } from './browser';
+import { FAILURE_SENTENCE, FAULT_SENTENCE } from './import-batch';
 import type {
   AccountStore,
   CourseStore,
@@ -50,8 +51,8 @@ import type {
   TransferPort,
   TransferStore,
 } from './store-port';
+import { rideTitle } from '../library/ride-title';
 import { FAULTED_GPX_COORDINATES, faultedGpx, syntheticCourseGpx, syntheticGpx } from './testing';
-import { FAULT_SENTENCE } from './import-batch';
 import { FILES_IMPORT_MEANS } from '../routes/two-importers';
 import type { AccountExportReport } from './export-everything';
 import {
@@ -388,6 +389,93 @@ describe('TransferView — importing', () => {
   });
 });
 
+describe('TransferView — a file that was not imported, said plainly (#4017)', () => {
+  /** Each failed file's message: its label, its sentence and its folded detail. */
+  function failures(): { label: string; sentence: string; detail: string | undefined }[] {
+    return queryAll<HTMLElement>(document.body, '.oyl-status--danger').map((message) => ({
+      label: message.querySelector('.oyl-status__label')?.textContent ?? '',
+      sentence: message.querySelector('.oyl-status__sentence')?.textContent ?? '',
+      detail: message.querySelector('details:not([open]) > p')?.textContent ?? undefined,
+    }));
+  }
+
+  /** The report table's Detail cell for one file. */
+  function detailCell(fileName: string): string | undefined {
+    const row = queryAll<HTMLTableRowElement>(document.body, 'tbody tr').find(
+      (each) => each.cells[0]?.textContent === fileName,
+    );
+    return row?.cells[2]?.textContent ?? undefined;
+  }
+
+  async function importOnly(files: readonly File[]): Promise<void> {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await choose(files);
+    await activateWithKeyboard(
+      buttonNamed(`Import ${String(files.length)} file${files.length === 1 ? '' : 's'}`),
+    );
+    await runToCompletion(finished, 'the batch to finish');
+  }
+
+  it('says a FIT file too short to be one in a sentence, in error styling, the decoder’s words folded', async () => {
+    await importOnly([fileOf('bad.fit', 'not a fit')]);
+    const said = failures();
+    expect(said.map(({ label, sentence }) => ({ label, sentence }))).toEqual([
+      { label: 'bad.fit: ', sentence: `bad.fit: ${FAILURE_SENTENCE.undecodable}` },
+    ]);
+    expect(said[0]?.detail).toContain('12 bytes');
+    // The table says the same plain sentence, and nothing of the decoder's.
+    expect(detailCell('bad.fit')).toBe(FAILURE_SENTENCE.undecodable);
+    expect(statusText()).not.toContain('12 bytes');
+    // Not in the blue progress line any more than in a warning.
+    expect(document.querySelectorAll('.oyl-status--warning')).toHaveLength(0);
+  });
+
+  it('says a GPX file that is not XML in a sentence, the parser’s position folded', async () => {
+    await importOnly([fileOf('bad.gpx', 'this is not xml')]);
+    const [failure] = failures();
+    expect(failure?.sentence).toBe(`bad.gpx: ${FAILURE_SENTENCE.undecodable}`);
+    expect(failure?.detail).toMatch(/character/);
+    expect(detailCell('bad.gpx')).toBe(FAILURE_SENTENCE.undecodable);
+  });
+
+  it('gives each failed file its own sentence, by what went wrong', async () => {
+    await importOnly([fileOf('notes.txt', 'a readme'), fileOf('bad.fit', 'not a fit')]);
+    expect(failures().map((each) => each.sentence)).toEqual([
+      `notes.txt: ${FAILURE_SENTENCE['unsupported-format']}`,
+      `bad.fit: ${FAILURE_SENTENCE.undecodable}`,
+    ]);
+  });
+
+  it('counts one file as one file, not “1 of 1 files”', async () => {
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+    await choose([fileOf('one.gpx', syntheticGpx(5))]);
+    expect(statusText()).toBe('1 file ready to import.');
+    await activateWithKeyboard(buttonNamed('Import 1 file'));
+    await runToCompletion(finished, 'the batch to finish');
+    expect(statusText()).toBe('Finished 1 of 1 file. Last: one.gpx: imported.');
+    expect(failures()).toEqual([]);
+  });
+
+  it('names no coordinate’s value in anything it says about a file', async () => {
+    // CLAUDE.md §6: a message about a coordinate names the field and the
+    // constraint, never the value — the folded detail included.
+    const outOfRange =
+      '<?xml version="1.0"?><gpx version="1.1" creator="x"><trk><trkseg>' +
+      '<trkpt lat="95.123456" lon="-75.654321"><time>2026-01-01T00:00:00Z</time></trkpt>' +
+      '<trkpt lat="95.223456" lon="-75.754321"><time>2026-01-01T00:00:10Z</time></trkpt>' +
+      '</trkseg></trk></gpx>';
+    await importOnly([fileOf('far.gpx', outOfRange)]);
+    // The apparatus: what the decoder said about the coordinates is on the page.
+    expect(detailCell('far.gpx')).toMatch(/outside the range a latitude and longitude pair/);
+    const said = document.body.textContent ?? '';
+    for (const value of ['95.123456', '95.223456', '75.654321', '75.754321']) {
+      expect(said).not.toContain(value);
+    }
+  });
+});
+
 describe('TransferView — a file imported with faults, said plainly (#4082)', () => {
   /** One file's Detail cell, as the report table renders it. */
   function detailCell(fileName: string): HTMLTableCellElement {
@@ -676,6 +764,49 @@ describe('TransferView — the two panels over one store', () => {
 });
 
 describe('TransferView — exporting', () => {
+  it('opens on the ride the address asks for, named as History names it — #4009', async () => {
+    const port = await openPort();
+    const newer = rideFor(ATHLETE_A, { name: 'Newest', startedAt: unixSeconds(1_760_000_500) });
+    const asked = rideFor(ATHLETE_A, {
+      name: 'Ride 2025-10-09',
+      startedAt: unixSeconds(1_760_000_100),
+      hasPosition: false,
+    });
+    await (harness ?? never()).write(async (store) => {
+      await store.putActivity(newer);
+      await store.putActivity(asked);
+    });
+
+    mounted = await mount(
+      <TransferView
+        selection="export"
+        port={port}
+        query={new URLSearchParams({ ride: asked.id }).toString()}
+      />,
+    );
+    await runToCompletion(
+      () => document.querySelector('#oyl-export-ride') !== null,
+      'the ride list to load',
+    );
+    const chooser = document.querySelector<HTMLSelectElement>('#oyl-export-ride');
+    expect(chooser?.value).toBe(asked.id);
+    expect(chooser?.selectedOptions[0]?.textContent).toMatch(new RegExp(`^${rideTitle(asked)} — `));
+  });
+
+  it('opens on the first ride when the asked one is not on the device — #4009', async () => {
+    const port = await openPort();
+    const only = rideFor(ATHLETE_A, { name: 'Only ride' });
+    await (harness ?? never()).write(async (store) => store.putActivity(only));
+    mounted = await mount(
+      <TransferView selection="export" port={port} query="ride=somebody-elses" />,
+    );
+    await runToCompletion(
+      () => document.querySelector('#oyl-export-ride') !== null,
+      'the ride list to load',
+    );
+    expect(document.querySelector<HTMLSelectElement>('#oyl-export-ride')?.value).toBe(only.id);
+  });
+
   it('leaves the distance out of a ride stored at 0 m in the chooser, rather than "0.0 km" — #1070', async () => {
     const port = await openPort();
     const measured = rideFor(ATHLETE_A, { name: 'Measured', distance: metres(42_200) });

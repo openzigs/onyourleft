@@ -15,6 +15,7 @@ import { VisuallyHidden } from '../design/VisuallyHidden';
 import { MOVING_TIME_LABEL, POWER_UNIT } from '../format';
 import { useUnits } from '../units/context';
 import { distanceUnit } from '../units/format';
+import { DELETE_FAILED_TEXT, deleteRideText } from '../library/delete-text';
 import { RecentlyDeleted } from '../library/RecentlyDeleted';
 import { orderedRows, PAGE_SIZE, rowFor, type LibraryRow } from '../library/rows';
 import type { LibraryPort } from '../library/store-port';
@@ -22,7 +23,7 @@ import { ListDetail, SELECTED_HEADING_ID } from '../shell/ListDetail';
 import { hrefFor, hrefForFileJob, hrefForSelection, routeById } from '../shell/routes';
 import type { InstancePort } from '../instance/instance-port';
 import { ActivityDetailView, type ActivityDetailViewProps } from './ActivityDetailView';
-import { useInstanceKnown, whereRidesAreText, type InstanceKnown } from './where-rides-are';
+import { useInstanceKnown, whereRidesAreText } from './where-rides-are';
 
 /**
  * The ride history: every activity stored on this device (#62).
@@ -203,42 +204,14 @@ export const ACTIVITIES_KEPT_VISIBLE: readonly string[] = [
   'deletes them from this device',
 ];
 
-/**
- * What a delete does — #1431: said inside the confirmation. Until #1431 it
- * said "Deleting a ride cannot be undone", which is no longer true.
- */
-export const DELETE_EXPLAINED_TEXT =
-  'It moves to Recently deleted, at the foot of this list, where you can bring it back for 30 days. After that it is removed from this device for good.';
-
-/**
- * Said after {@link DELETE_EXPLAINED_TEXT} when this device has an instance —
- * #1450. A synced ride deleted here is deleted on the instance at the next sync
- * (`instance/sync.ts` rule 2), and restoring it from Recently deleted brings it
- * back on this device only.
- */
-export const DELETE_ON_INSTANCE_TEXT =
-  'A ride you synced is deleted from your instance at the next sync, and bringing it back restores it on this device only.';
-
-/**
- * What the delete confirmation says — #1431, #1450.
- *
- * Until #1450 it said "There is no server and no backup" everywhere, which an
- * instance (ADR 0036) made false. The instance sentence is said only when one
- * is known to be connected: without one, or before the port has answered, the
- * dialog says nothing about a server either way — a rider who synced and then
- * disconnected still has a copy there, so it never says "no server", "no
- * backup" or "nowhere else". The platform changes nothing here since #1451
- * turned Android's own backup off, so it is not a parameter.
- */
-export function deleteRideText(instance: InstanceKnown): string {
-  return instance === 'connected'
-    ? `${DELETE_EXPLAINED_TEXT} ${DELETE_ON_INSTANCE_TEXT}`
-    : DELETE_EXPLAINED_TEXT;
-}
-
-/** Said inside the confirmation when the store refused the delete — #959. */
-export const DELETE_FAILED_TEXT =
-  'The ride could not be deleted, and it is still on this device. Try again, or keep the ride.';
+// #4009: the delete's words moved to `library/delete-text.ts`, which the
+// ride's own page says too; they are still read from here.
+export {
+  DELETE_EXPLAINED_TEXT,
+  DELETE_FAILED_TEXT,
+  DELETE_ON_INSTANCE_TEXT,
+  deleteRideText,
+} from '../library/delete-text';
 
 export function ActivitiesView({
   library,
@@ -424,10 +397,11 @@ export function ActivitiesView({
   // meaning-bearing has a non-visual equivalent, and an indoor ride is the
   // common case here rather than the odd one.
   // #2451, ADR 0066 D-5.3: and a drafted ride says so, by the same rule.
+  // #4009: and "indoor" is not said again after a title that says it.
   const marks = (row: LibraryRow): JSX.Element | undefined =>
-    row.hasPosition && !row.drafted ? undefined : (
+    (row.hasPosition || row.titleSaysKind) && !row.drafted ? undefined : (
       <span className="oyl-muted">
-        {row.hasPosition ? '' : ' · indoor'}
+        {row.hasPosition || row.titleSaysKind ? '' : ' · indoor'}
         {row.drafted ? ' · drafted' : ''}
       </span>
     );
@@ -633,6 +607,15 @@ export function ActivitiesView({
               analysis={analysis}
               {...(snapshots === undefined ? {} : { snapshots })}
               embedded
+              // #4009: the page's own Delete. Once it is done the pane goes
+              // back to the list, read again, with the ride under Recently
+              // deleted at its foot.
+              library={library}
+              instance={instance}
+              onDeleted={() => {
+                setReloads((count) => count + 1);
+                window.location.hash = hrefFor(routeById('activities'));
+              }}
             />
           </>
         ) : shown.kind === 'missing' ? (

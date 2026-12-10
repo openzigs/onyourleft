@@ -92,10 +92,11 @@ import {
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { Protocol } from 'pmtiles';
 
-import { TRACK_LAYER_ID, TRACK_SOURCE_ID } from './basemap';
+import { BASEMAP_SOURCE_ID, TRACK_LAYER_ID, TRACK_SOURCE_ID } from './basemap';
 import type {
   MapCreateOptions,
   MapPanDirection,
+  MapPlace,
   MapPointerHandlers,
   MapPort,
   MapRenderer,
@@ -306,6 +307,47 @@ const WAYPOINT_CLASS = 'oyl-map__waypoint';
 
 function positionOf(lngLat: LngLat): GeographicPosition {
   return geographicPosition(degreesLatitude(lngLat.lat), degreesLongitude(lngLat.lng));
+}
+
+/**
+ * The Protomaps schema's layer of named places (#4014), which `basemap.ts`
+ * labels and the planner's place search reads.
+ */
+const PLACES_SOURCE_LAYER = 'places';
+
+/**
+ * One feature of the `places` layer as a {@link MapPlace}, or none: a feature
+ * with no name, a name that is not text, or a geometry that is not one point
+ * on the globe is not a place a rider can be shown. Untrusted bytes from the
+ * archive, so every property is checked rather than cast.
+ */
+function placeOf(feature: {
+  readonly geometry: { readonly type: string; readonly coordinates?: unknown };
+  readonly properties: Readonly<Record<string, unknown>> | null;
+}): readonly MapPlace[] {
+  const name = feature.properties?.['name'];
+  if (typeof name !== 'string' || name.trim() === '' || feature.geometry.type !== 'Point') {
+    return [];
+  }
+  const coordinates = feature.geometry.coordinates;
+  if (!Array.isArray(coordinates)) return [];
+  const [longitude, latitude] = coordinates as unknown[];
+  if (
+    typeof longitude !== 'number' ||
+    typeof latitude !== 'number' ||
+    !Number.isFinite(longitude) ||
+    !Number.isFinite(latitude) ||
+    Math.abs(latitude) > 90 ||
+    Math.abs(longitude) > 180
+  ) {
+    return [];
+  }
+  return [
+    {
+      name: name.trim(),
+      position: geographicPosition(degreesLatitude(latitude), degreesLongitude(longitude)),
+    },
+  ];
 }
 
 /** Whether a pointer event began on a planner marker rather than on the map under it. */
@@ -549,6 +591,11 @@ const renderer: MapRenderer = {
     }
     /** The box the line was last fitted to, for `fitTrack`. */
     let fitted: TrackBounds | undefined;
+    /** Who hears the end of each move (#4014), if anybody. */
+    let moved: (() => void) | undefined;
+    map.on('moveend', () => {
+      moved?.();
+    });
     /** The planner's pointer, on an editable map only (#2006). */
     const edit = editable ? editing(map, direct !== undefined) : undefined;
 
@@ -642,6 +689,26 @@ const renderer: MapRenderer = {
           center: [position.longitude, position.latitude],
           zoom: Math.max(map.getZoom(), SHOW_ZOOM),
         });
+      },
+      bounds(): TrackBounds {
+        const shown = map.getBounds();
+        return {
+          west: shown.getWest(),
+          south: shown.getSouth(),
+          east: shown.getEast(),
+          north: shown.getNorth(),
+        };
+      },
+      onMoved(listener: () => void): void {
+        moved = listener;
+      },
+      places(): readonly MapPlace[] {
+        // With map tiles off the style has no source, and asking for one
+        // MapLibre does not hold is an error rather than an empty answer.
+        if (map.getSource(BASEMAP_SOURCE_ID) === undefined) return [];
+        return map
+          .querySourceFeatures(BASEMAP_SOURCE_ID, { sourceLayer: PLACES_SOURCE_LAYER })
+          .flatMap(placeOf);
       },
       listen(handlers: MapPointerHandlers): void {
         edit?.listen(handlers);

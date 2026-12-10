@@ -18,8 +18,8 @@
  * block of this repository or its lockfile** (R1, R4).
  *
  * ⚠️ That sentence **used to name `fit-file-parser` as well**. Since #31 it is
- * a devDependency of this package — MIT, pinned at 6.1.2, imported from one
- * test file and never from `src/` — adopted under #31's revision block, which
+ * a devDependency of this package — MIT, pinned at 6.1.2, imported from test
+ * files only and never from `src/` — adopted under #31's revision block, which
  * struck "validate with the SDK's own checker" under R1. Not a number in this
  * file came from it: it exists to read this package's output and *disagree*.
  * `packages/fit/README.md` §1 records the reconciliation.
@@ -51,6 +51,10 @@ export const GLOBAL_MESSAGE = {
   record: 20,
   event: 21,
   deviceInfo: 23,
+  /** A course file's own message: its name and sport (#2740). */
+  course: 31,
+  /** A named place along a course (#2740). */
+  coursePoint: 32,
   activity: 34,
   hr: 132,
   fieldDescription: 206,
@@ -145,6 +149,20 @@ export const FIELD = {
   hr: {
     eventTimestamp: 9,
   },
+
+  course: {
+    sport: 4,
+    name: 5,
+  },
+
+  coursePoint: {
+    timestamp: 1,
+    positionLatitude: 2,
+    positionLongitude: 3,
+    distance: 4,
+    type: 5,
+    name: 6,
+  },
 } as const;
 
 /**
@@ -163,6 +181,9 @@ export const SCALE = {
   /** `lap`, `session` and `activity` durations are milliseconds. */
   time: 1000,
 } as const;
+
+/** `file_id.type`: a course file — a route to follow, as opposed to a ride that happened (#2740). */
+export const FILE_TYPE_COURSE = 6;
 
 /** `session.sport`: cycling. The only sport this product records. */
 export const SPORT_CYCLING = 2;

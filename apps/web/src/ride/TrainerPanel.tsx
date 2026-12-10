@@ -17,6 +17,7 @@
  * | `target.kind === 'unknown'` | "The trainer may still be holding 250 W — this app can no longer tell" |
  * | `unknown`, after a workout's confirmed step-down and Stop (#2348) | "The trainer was eased off to its lowest setting, 0 W, and released." |
  * | `target.kind === 'none'` | "No target set" |
+ * | a threshold test's release confirmed (#3832) | the controller's `RideTestSnapshot.over`, said here only |
  *
  * `RideView.test.tsx` asserts the word **Holding** never appears while a
  * procedure is outstanding. That is a string assertion and it is deliberately
@@ -169,6 +170,17 @@ export interface TrainerPanelProps {
    * Required, for {@link workoutOwnsTarget}'s reason.
    */
   readonly announcementsOn: boolean;
+  /**
+   * The one sentence about the trainer once a threshold test's effort has
+   * ended and the trainer confirmed its release — #3832: the controller's
+   * (`RideTestSnapshot.over`), said here in the target sentence's place and
+   * nowhere else on the screen. `undefined` the rest of the time, when the
+   * target sentence is this panel's own. Before #3832 the test panel said it
+   * while this panel said "Holding 50 W.", and the two disagreed.
+   *
+   * Required, for {@link workoutOwnsTarget}'s reason.
+   */
+  readonly testOver: string | undefined;
 }
 
 /** The word a held *Set* is answered with — #655. Shown and spoken. */
@@ -181,6 +193,7 @@ export function TrainerPanel({
   onClearTarget,
   workoutOwnsTarget,
   announcementsOn,
+  testOver,
 }: TrainerPanelProps): JSX.Element {
   const [draft, setDraft] = useState('150');
   /**
@@ -382,7 +395,7 @@ export function TrainerPanel({
             §`MANUAL_ERG_DURING_WORKOUT`, held by `rideview.browser.spec.ts`.
           */}
           <p className="oyl-trainer__erg" data-oyl-kept-visible="">
-            <strong>ERG, optional:</strong> {targetSentence(trainer)}
+            <strong>ERG, optional:</strong> {testOver ?? targetSentence(trainer)}
             {refuseByHand ? ` ${MANUAL_ERG_DURING_WORKOUT}` : null}
           </p>
           {!trainer.hasControl || refuseByHand ? null : (

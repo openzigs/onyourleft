@@ -26,6 +26,13 @@
  * - **The coaching** (#3422, ADR 0101 D-5.7): a level from
  *   `@onyourleft/domain` §`CUE_LEVELS`, `learn` unless chosen, and whether
  *   `learn` fades, on unless switched off (*Fade the coaching*).
+ * - **The rider's pull** (#3700): how long the rider's turn on the front is
+ *   when the ride starts, in the ride's own range and step
+ *   (`rider-input.ts`, 10 s to 2 min by 10 s),
+ *   {@link GROUP_RIDE_DEFAULT_PULL_SECONDS} unless chosen. The ride's own
+ *   control changes it from there (#3631). On a phone, where that control is
+ *   not drawn, this is the rider's way to choose one. The first-ride
+ *   walkthrough keeps its own {@link GROUP_WALKTHROUGH_RIDER_PULL_MS}.
  *
  * ## Remembered on the device
  *
@@ -64,6 +71,7 @@
 import {
   GROUP_RIDE_DEFAULT_KIND,
   CUE_LEVELS,
+  ROTATION_RIDER_PULL_MS,
   isGroupRideKind,
   metresPerSecond,
   type CueLevel,
@@ -76,6 +84,11 @@ import type { UnitSystem } from '@onyourleft/store';
 
 import { speedFrom, speedIn, speedUnit } from '../../units/format';
 import type { PreferenceStorage } from '../hud/announce-preference';
+import {
+  GROUP_PULL_SECONDS_LEAST,
+  GROUP_PULL_SECONDS_MOST,
+  GROUP_PULL_SECONDS_STEP,
+} from './rider-input';
 
 import {
   groupPlanFromAnswer,
@@ -103,6 +116,27 @@ export const GROUP_RIDE_DEFAULT_BOTS = 5;
  */
 export const GROUP_RIDE_DEFAULT_SPEED: number = speedFrom(30, 'metric');
 
+/**
+ * The rider's pull unless they chose another, seconds: **30**, the rotation's
+ * own (`@onyourleft/domain` §`ROTATION_RIDER_PULL_MS`) — #3700.
+ */
+export const GROUP_RIDE_DEFAULT_PULL_SECONDS = ROTATION_RIDER_PULL_MS / 1_000;
+
+/**
+ * Every pull length the setup offers, shortest first — #3700: the ride's own
+ * control's range and step (`rider-input.ts`), so the setup offers no length
+ * the ride could not step to.
+ */
+export const GROUP_PULL_SECONDS_CHOICES: readonly number[] = Array.from(
+  { length: (GROUP_PULL_SECONDS_MOST - GROUP_PULL_SECONDS_LEAST) / GROUP_PULL_SECONDS_STEP + 1 },
+  (_, index) => GROUP_PULL_SECONDS_LEAST + index * GROUP_PULL_SECONDS_STEP,
+);
+
+/** Whether `seconds` is a pull length the setup offers (#3700). */
+export function groupPullSecondsOffered(seconds: unknown): seconds is number {
+  return typeof seconds === 'number' && GROUP_PULL_SECONDS_CHOICES.includes(seconds);
+}
+
 /** A group ride as it is ridden: what the rider chose, and nothing else. */
 export interface GroupRideChoice {
   /** The average speed for the whole ride, metres a second. */
@@ -124,6 +158,12 @@ export interface GroupRideChoice {
    * existed; the chooser always names it, on unless the rider turned it off.
    */
   readonly fade?: boolean | undefined;
+  /**
+   * The rider's pull at the start, seconds (#3700). Absent is
+   * {@link GROUP_RIDE_DEFAULT_PULL_SECONDS}; the chooser always names one.
+   * A walkthrough names none: it rides {@link GROUP_WALKTHROUGH_RIDER_PULL_MS}.
+   */
+  readonly riderPullSeconds?: number | undefined;
 }
 
 /** What the device remembers of the setup. */
@@ -141,6 +181,8 @@ export interface GroupRideKept extends GroupRideChoice {
   readonly level: CueLevel;
   /** Whether *Fade the coaching* was on: on by default (#3422). */
   readonly fade: boolean;
+  /** The pull length last chosen (#3700): {@link GROUP_RIDE_DEFAULT_PULL_SECONDS} on a device that kept none. */
+  readonly riderPullSeconds: number;
 }
 
 /** The setup on a device that has kept none. */
@@ -152,6 +194,7 @@ export const DEFAULT_GROUP_RIDE: GroupRideKept = {
   walkthroughSeen: false,
   level: 'learn',
   fade: true,
+  riderPullSeconds: GROUP_RIDE_DEFAULT_PULL_SECONDS,
 };
 
 /** Whether `bots` is a size a group may have. */
@@ -178,8 +221,9 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     return DEFAULT_GROUP_RIDE;
   }
   if (typeof raw !== 'object' || raw === null) return DEFAULT_GROUP_RIDE;
-  const { on, targetSpeed, bots, kind, walkthroughSeen, level, fade } = raw as {
+  const { on, targetSpeed, bots, kind, walkthroughSeen, level, fade, riderPullSeconds } = raw as {
     on?: unknown;
+    riderPullSeconds?: unknown;
     targetSpeed?: unknown;
     bots?: unknown;
     kind?: unknown;
@@ -200,6 +244,10 @@ export function readGroupRideKept(storage: PreferenceStorage | undefined): Group
     // #3422: an unknown level, or none, is learn; a fade that is not a yes or a no is on.
     level: CUE_LEVELS.find((known) => known === level) ?? DEFAULT_GROUP_RIDE.level,
     fade: typeof fade === 'boolean' ? fade : DEFAULT_GROUP_RIDE.fade,
+    // #3700: a length the setup does not offer, or none, is 30 s.
+    riderPullSeconds: groupPullSecondsOffered(riderPullSeconds)
+      ? riderPullSeconds
+      : DEFAULT_GROUP_RIDE.riderPullSeconds,
   };
 }
 
@@ -223,6 +271,7 @@ export function writeGroupRideKept(
         walkthroughSeen: kept.walkthroughSeen,
         level: kept.level,
         fade: kept.fade,
+        riderPullSeconds: kept.riderPullSeconds,
       }),
     );
     return true;
@@ -559,6 +608,8 @@ export interface GroupRideSetupInput {
   readonly level: CueLevel;
   readonly fade: boolean;
   readonly kind: GroupRideKind;
+  /** The rider's pull at the start, seconds (#3700): named in the ride asked for. */
+  readonly riderPullSeconds: number;
   /** The rider's own solo pace, metres a second (`suggest-port.ts`), or `undefined`. */
   readonly pace: number | undefined;
 }
@@ -595,7 +646,7 @@ export function groupRideSetup(input: GroupRideSetupInput, read: GroupPlanRead):
     if (answer === undefined) wants.push({ course: asked, targetSpeed });
     return answer;
   };
-  const asked = groupRideAsked(
+  const answered = groupRideAsked(
     input.on,
     input.speed,
     input.bots,
@@ -605,6 +656,11 @@ export function groupRideSetup(input: GroupRideSetupInput, read: GroupPlanRead):
     input.kind,
     noted,
   );
+  // #3700: the ride asked for starts at the pull chosen; the walkthrough keeps its own.
+  const asked =
+    answered.ride === undefined
+      ? answered
+      : { ...answered, ride: { ...answered.ride, riderPullSeconds: input.riderPullSeconds } };
   if (!input.on || course === undefined) {
     return { asked, suggested: undefined, walkthrough: undefined, wants };
   }
