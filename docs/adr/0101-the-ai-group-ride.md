@@ -1482,8 +1482,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      band (`NO_DROP_BREAK_CLEAR_METRES`; it was 2.75 m).
   5. **The front waits for an easing rider to come back past the line's length**
      (`rotation.ts` §`riderComePastFromMs`): the grace, or the time a rider who eases as asked
-     takes to come back past the line at half the ease share, whichever is longer. A change
-     takes about 20 s with seven bots, not 3 s. So the rider's turn on the front runs on through
+     takes to come back past the line at half the ease share, whichever is longer, and
+     no later than 25 s into the change (`ROTATION_RIDER_COME_PAST_LATEST_MS`; the rider is
+     counted off at 30 s). A change takes about 25 s with seven bots, not 3 s. A rider beside the
+     last wheel is seated behind it once the change has had its most, not held aside. So the rider's turn on the front runs on through
      it, and the pull-off is asked in `steady` later than it was. The ease cue repeats every 15 s
      (`CUE_EASE_REPEAT_MS`; 6 s), so a rider who eases as asked hears it once.
   6. **`hold-place` on the front is said only for a bot whose wheels overlap the rider's**, a

@@ -181,8 +181,11 @@
  *   fading with the overlap and a rider aside in the line's draft; the
  *   model and the physics version are unchanged. A seat is gained front
  *   wheel to front wheel; off the front is clear of every bot by 3.4 m; the
- *   front waits for an easing rider to come back past the line's length
- *   (`rotation.ts` §`riderComePastFromMs`); the ease cue repeats every 15 s;
+ *   front waits for an easing rider to come back past the line's length,
+ *   and no later than 25 s into the change (`rotation.ts`
+ *   §`riderComePastFromMs`), a rider beside the last wheel is seated behind
+ *   it once the change has had its most, rather than held aside for ever;
+ *   the ease cue repeats every 15 s;
  *   and `hold-place` on the front is said only for a bot whose wheels
  *   overlap the rider's. Every ride is ridden differently from 23.
  */

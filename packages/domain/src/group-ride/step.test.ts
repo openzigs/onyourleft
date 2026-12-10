@@ -30,6 +30,8 @@ import { NO_DROP_SWEEP_TOW_SHARE, startNoDrop, type NoDropState } from './no-dro
 import type { GroupLedger, GroupPlan } from './plan';
 import {
   riderComePastFromMs,
+  ROTATION_RIDER_CHANGE_MOST_MS,
+  ROTATION_RIDER_COME_PAST_LATEST_MS,
   ROTATION_CATCH_UP_SHARE,
   type LineMember,
   type MemberView,
@@ -1470,6 +1472,20 @@ describe('smooth over a change of grade, a start and a pull — #3593, the sampl
       });
     const ridden = (state: GroupRideState, plan: GroupPlan = PLAN, rider = RIDER_AT) =>
       stepGroupRide(state, { elapsedSeconds: 0.5, rider }, { ...roadOn(standIn()), plan });
+
+    it('starts to come past well before the rider is counted off, for a full line and on a climb (#3633)', () => {
+      // 7 bots at 30 km/h would be 33.6 s, and 3 at 2 m/s 90 s: past the 30 s the rider is counted off at.
+      for (const [members, mps] of [
+        [7, 30 / 3.6],
+        [3, 2],
+        [7, 2],
+      ] as const) {
+        const from = riderComePastFromMs(members, mps);
+        expect(from).toBeLessThanOrEqual(ROTATION_RIDER_COME_PAST_LATEST_MS);
+        expect(ROTATION_RIDER_CHANGE_MOST_MS - from).toBeGreaterThanOrEqual(5_000);
+      }
+      expect(ROTATION_RIDER_COME_PAST_LATEST_MS).toBe(25_000);
+    });
 
     it('comes past a rider who has not eased at 2 % over the speed asked, where it rode 12 %', () => {
       expect(GROUP_COME_PAST_SHARE).toBe(0.02);

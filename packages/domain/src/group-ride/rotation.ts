@@ -229,6 +229,18 @@ export const ROTATION_RIDER_CHANGE_MOST_MS = 30_000;
 export const ROTATION_RIDER_UNPASSED_MS = 5_000;
 
 /**
+ * The latest into a change the front starts to come past the rider aside, ms:
+ * **25 s**, {@link ROTATION_RIDER_CHANGE_MOST_MS} less
+ * {@link ROTATION_RIDER_UNPASSED_MS}, so that it has 5 s to pass them before
+ * they are counted off. (Twenty seconds, which gave it ten, took two gated
+ * marks of the harness under their pass marks.) Without it a full line at under about 34 km/h, or any
+ * line of three or more on a climb, waited out the whole change for a rider who
+ * eased too little, and the come-past never began (#3633, review).
+ */
+export const ROTATION_RIDER_COME_PAST_LATEST_MS =
+  ROTATION_RIDER_CHANGE_MOST_MS - ROTATION_RIDER_UNPASSED_MS;
+
+/**
  * How long into a change the rider aside has to come back past the line
  * before the front comes past them, ms (#3500, #3633): the grace,
  * {@link ROTATION_RIDER_GRACE_MS}, or the time a rider who eases as asked
@@ -239,13 +251,17 @@ export const ROTATION_RIDER_UNPASSED_MS = 5_000;
  * 30 km/h, 12 m, 24 s, where 12 % would be 12 s; past three, 14 s; past one or
  * two, the grace. A rider who holds the front's speed aside is not easing,
  * and is seated {@link ROTATION_RIDER_UNPASSED_MS} after the grace as before:
- * the front comes past only one who eases, but too little.
+ * the front comes past only one who eases, but too little. Never later than
+ * {@link ROTATION_RIDER_COME_PAST_LATEST_MS}.
  */
 export function riderComePastFromMs(members: number, speedMps: number): number {
   const easedMps = (ROTATION_EASE_SHARE / 2) * speedMps;
-  return Math.max(
-    ROTATION_RIDER_GRACE_MS,
-    easedMps > 0 ? (1_000 * members * GROUP_LINE_SPACING_METRES) / easedMps : 0,
+  return Math.min(
+    ROTATION_RIDER_COME_PAST_LATEST_MS,
+    Math.max(
+      ROTATION_RIDER_GRACE_MS,
+      easedMps > 0 ? (1_000 * members * GROUP_LINE_SPACING_METRES) / easedMps : 0,
+    ),
   );
 }
 
@@ -984,7 +1000,13 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
       // On the wheel, and behind it (#3633): a front wheel still overlapping
       // the last wheel's is beside it, where the change left it, not on it.
       const gap = groupWheelGapM(distanceOf(view, last), distanceOf(view, aside));
-      if (gap > band || gap < 0) {
+      // Never for ever, for the rider: one who rides on beside the last wheel
+      // is seated behind it when the change's bound is up, as in `changing`.
+      const besideTooLong =
+        aside === riderIdOf(state.line) &&
+        state.pull !== null &&
+        view.atMs - state.pull.fromMs >= ROTATION_RIDER_CHANGE_MOST_MS;
+      if (gap > band || (gap < 0 && !besideTooLong)) {
         return same('latching', riderFront(pull));
       }
       // Behind the wheel it latched onto: in front of a rider up the road, else at the back.

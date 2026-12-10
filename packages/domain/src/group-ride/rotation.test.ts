@@ -774,6 +774,29 @@ describe('changing → latching → steady', () => {
   });
 });
 
+describe('a rider who rides on beside the last wheel is not held aside for ever (#3633)', () => {
+  it('latching holds them beside it, and seats them behind it once the change has had its most', () => {
+    const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
+    const changing = rideLine({ line, seed: 1, seconds: 6, rider: { signalAfterMs: 5_000 } }).state;
+    expect(changing.phase).toBe('changing');
+    const latching: RotationState = { ...changing, phase: 'latching' };
+    const fromMs = (latching.pull as { fromMs: number }).fromMs;
+    const beside = (atMs: number): RotationView => {
+      const view = viewOf(latching, atMs);
+      const lastM = view.members['b3']?.distanceM as number;
+      return {
+        ...view,
+        members: { ...view.members, you: { distanceM: lastM - 0.9, speedMps: 8 } },
+      };
+    };
+    const early = fromMs + ROTATION_RIDER_CHANGE_MOST_MS - ROTATION_WINDOW_MS;
+    expect(stepRotation(latching, beside(early)).state.phase).toBe('latching');
+    const late = stepRotation(latching, beside(fromMs + ROTATION_RIDER_CHANGE_MOST_MS)).state;
+    expect(late.phase).toBe('steady');
+    expect(late.order[late.order.length - 1]).toBe('you');
+  });
+});
+
 describe('a member who pulls off latches onto the last bot of the line, never through a rider (#3498)', () => {
   const at = (
     positions: Readonly<Record<string, number>>,
