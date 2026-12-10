@@ -11,7 +11,8 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,6 +29,7 @@ import {
   loadRun,
   parseMix,
   planRooms,
+  sampleTimesMs,
   raceLengthMetres,
   ridersIn,
   roomOpenCommands,
@@ -43,11 +45,14 @@ const TOKEN = 'load-run-test-token-0123456789abcdef';
 let running: StartedInstance | undefined;
 let held: HeldLoopbackPort | undefined;
 let directory: string | undefined;
+let side: Server | undefined;
 afterEach(async () => {
   await running?.stop();
   running = undefined;
   await held?.close();
   held = undefined;
+  await new Promise((resolve) => (side ? side.close(resolve) : resolve(undefined)));
+  side = undefined;
   if (directory !== undefined) await rm(directory, { recursive: true, force: true });
 });
 
@@ -321,5 +326,92 @@ describe('the run, ridden locally — #792', () => {
     ).rejects.toThrow(/\/metrics answered/);
     // Refused before the riders: none of them took a ticket.
     expect(await requestsTo(url, '/v1/rooms/{roomId}/ticket')).toBe(0);
+  });
+
+  it('reads /metrics from --metrics-url, not the riders’ origin', async () => {
+    const plan = planRooms(parseMix('1x1:ride', 'race'));
+    const url = await instanceWithRooms([
+      { id: 'load-ride-1-1', kind: 'ride', lengthMetres: 1_000 },
+    ]);
+    let reads = 0;
+    side = createServer((_request, response) => {
+      reads += 1;
+      void fetch(new URL('/metrics', url), { headers: { authorization: `Bearer ${TOKEN}` } })
+        .then((answer) => answer.text())
+        .then((text) => response.end(text));
+    });
+    await new Promise<void>((resolve) => side?.listen(0, '127.0.0.1', resolve));
+    const address = side.address();
+    const metricsUrl = `http://127.0.0.1:${String(typeof address === 'object' ? address?.port : 0)}`;
+    const report = await loadRun({
+      url,
+      plan,
+      keys: await newRiderKeys(1),
+      namePrefix: 'Load',
+      maximumMs: RUN_LIMIT_MS,
+      metricsToken: TOKEN,
+      metricsUrl,
+      backoffMs: BACKOFF_MS,
+    });
+    expect(reads).toBeGreaterThanOrEqual(2);
+    expect(report.server?.samples.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('names the 404 a public address gives /metrics, before any rider signs in', async () => {
+    const plan = planRooms(parseMix('1x1:ride', 'race'));
+    side = createServer((_request, response) => {
+      response.statusCode = 404;
+      response.end();
+    });
+    await new Promise<void>((resolve) => side?.listen(0, '127.0.0.1', resolve));
+    const address = side.address();
+    await expect(
+      loadRun({
+        url: `http://127.0.0.1:${String(typeof address === 'object' ? address?.port : 0)}`,
+        plan,
+        keys: await newRiderKeys(1),
+        namePrefix: 'Load',
+        maximumMs: RUN_LIMIT_MS,
+        metricsToken: TOKEN,
+      }),
+    ).rejects.toThrow(/404.*--metrics-url/);
+  });
+
+  it('samples at 60 minutes in a 60 minute run', () => {
+    expect(sampleTimesMs(60 * 60_000)).toEqual([300_000, 1_200_000, 3_600_000]);
+    expect(sampleTimesMs(10 * 60_000)).toEqual([300_000]);
+  });
+
+  it('refuses an --out that exists before riding, and leaves the file as it was', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'oyl-instance-load-'));
+    const out = join(directory, 'report.json');
+    const keys = join(directory, 'keys.json');
+    await writeFile(out, 'earlier');
+    await writeFile(keys, JSON.stringify(await newRiderKeys(1)));
+    const tool = fileURLToPath(new URL('./load.ts', import.meta.url));
+    const done = spawnSync(
+      process.execPath,
+      [
+        tool,
+        '--rooms',
+        '1',
+        '--riders',
+        '1',
+        '--kind',
+        'ride',
+        '--minutes',
+        '1',
+        '--url',
+        'http://127.0.0.1:9',
+        '--keys',
+        keys,
+        '--out',
+        out,
+      ],
+      { encoding: 'utf8', timeout: 10_000 },
+    );
+    expect(done.status).not.toBe(0);
+    expect(done.stderr).toMatch(/EEXIST/);
+    expect(await readFile(out, 'utf8')).toBe('earlier');
   });
 });

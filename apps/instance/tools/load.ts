@@ -11,7 +11,8 @@
  *     pnpm --filter @onyourleft/instance run load -- plan --mix 20x5:ride,2x50:race [--minutes 60]
  *     pnpm --filter @onyourleft/instance run load -- keys --riders <total> --out <file>
  *     pnpm --filter @onyourleft/instance run load -- --rooms 20 --riders 5 --minutes 60 \
- *       --url https://… --keys <file> [--kind ride] [--metrics-token-file <file>] [--out <file>]
+ *       --url https://… --keys <file> [--kind ride] [--metrics-token-file <file>] \
+ *       [--metrics-url http://127.0.0.1:<port>] [--out <file>]
  *
  * **`plan`** prints, for the same `--rooms/--riders/--mix/--kind/--minutes`,
  * the total riders and the operator's `room-open` lines to run ON the box.
@@ -20,13 +21,15 @@
  * prints `remaining: 0`. **The run** (no sub-command, or `ride`) rides every
  * room for `--minutes` (a race room ends sooner only if a rider reaches the
  * line, which `plan`'s length prevents) and reads `/metrics` at 5, 20 and 60
- * minutes and at the end when given the operator's token in a file.
+ * minutes and at the end when given the operator's token in a file. A hosted
+ * instance answers `/metrics` 404 on its public address: forward its port over
+ * SSH and give `--metrics-url`, which only `/metrics` is read from.
  *
  * Prints ONE JSON object, and writes it to `--out` too. It carries no token,
  * no athlete id, no display name, no coordinate and no address.
  */
 
-import { readFile, writeFile } from 'node:fs/promises';
+import { open, readFile, writeFile } from 'node:fs/promises';
 import { registerHooks } from 'node:module';
 
 import { resolveExtensionless } from '../src/node-imports.ts';
@@ -34,8 +37,15 @@ import { resolveExtensionless } from '../src/node-imports.ts';
 registerHooks({ resolve: resolveExtensionless });
 
 const { newRiderKeys } = await import('./race-load-run.ts');
-const { loadRun, parseMix, planRooms, raceLengthMetres, ridersIn, roomOpenCommands } =
-  await import('./load-run.ts');
+const {
+  loadRun,
+  parseMix,
+  planRooms,
+  raceLengthMetres,
+  ridersIn,
+  roomOpenCommands,
+  sampleTimesMs,
+} = await import('./load-run.ts');
 
 function arg(name: string): string | undefined {
   const index = process.argv.indexOf(name);
@@ -46,7 +56,8 @@ const USAGE =
   'usage: node tools/load.ts plan (--rooms <n> --riders <m> | --mix 20x5:ride,2x50:race) [--kind race|ride] [--minutes 60]\n' +
   '       node tools/load.ts keys --riders <total> --out <file>\n' +
   '       node tools/load.ts [ride] (--rooms <n> --riders <m> | --mix …) --minutes <t> --url https://… --keys <file>\n' +
-  '                          [--kind race|ride] [--metrics-token-file <file>] [--name Load] [--out <file>]\n';
+  '                          [--kind race|ride] [--metrics-token-file <file> [--metrics-url http://127.0.0.1:<port>]]\n' +
+  '                          [--name Load] [--out <file>]\n';
 
 function fail(message: string): never {
   process.stderr.write(`${message}\n${USAGE}`);
@@ -119,6 +130,10 @@ if (command === 'plan') {
   const metricsToken =
     tokenFile === undefined ? undefined : (await readFile(tokenFile, 'utf8')).trim();
   const maximumMs = length * 60_000;
+  // Claimed before the run: an existing file must not cost an hour's result.
+  const out = arg('--out');
+  const outFile = out === undefined ? undefined : await open(out, 'wx');
+  const metricsUrl = arg('--metrics-url');
   const report = await loadRun({
     url,
     plan: rooms,
@@ -126,12 +141,13 @@ if (command === 'plan') {
     namePrefix: arg('--name') ?? 'Load',
     maximumMs,
     ...(metricsToken === undefined ? {} : { metricsToken }),
-    sampleAtMs: [5, 20, 60].map((m) => m * 60_000).filter((at) => at < maximumMs),
+    ...(metricsUrl === undefined ? {} : { metricsUrl }),
+    sampleAtMs: sampleTimesMs(maximumMs),
   });
   const text = `${JSON.stringify(report, null, 2)}\n`;
-  const out = arg('--out');
-  if (out !== undefined) await writeFile(out, text, { flag: 'wx' });
   process.stdout.write(text);
+  await outFile?.writeFile(text);
+  await outFile?.close();
 } else {
   fail(command === '' ? 'name a sub-command, or start with --rooms' : `no sub-command ${command}`);
 }

@@ -808,7 +808,8 @@ docker exec <container> node src/operator/cli.ts load-accounts erase
 pnpm --filter @onyourleft/instance run load -- plan --mix 20x5:ride,2x50:race --minutes 60
 pnpm --filter @onyourleft/instance run load -- keys --riders <total> --out <file>
 pnpm --filter @onyourleft/instance run load -- --mix 20x5:ride,2x50:race --minutes 60 \
-  --url https://… --keys <file> --metrics-token-file <file> --out <file>
+  --url https://… --keys <file> --metrics-token-file <file> --metrics-url http://127.0.0.1:<port> --out <file>
+# `--metrics-url`: a hosted instance answers /metrics 404 publicly, so forward its port over SSH.
 
 # #3751's report-age model (spike 0047): races of identical riders through the
 # shipped room core on a VIRTUAL clock, with a network delay added per rider

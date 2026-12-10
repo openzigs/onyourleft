@@ -212,6 +212,11 @@ export interface LoadRunOptions {
   readonly maximumMs: number;
   /** The operator's `/metrics` token; without it the run reads no server numbers. */
   readonly metricsToken?: string;
+  /**
+   * Where `/metrics` is reached, when it is not the riders' origin. A hosted instance answers
+   * `/metrics` 404 on its public address by design, so the run reads it over a port-forward.
+   */
+  readonly metricsUrl?: string;
   /** When to read `/metrics`, in ms from the start; it is read once more at the end. */
   readonly sampleAtMs?: readonly number[];
   readonly rateLimitedWaitMs?: number;
@@ -248,10 +253,20 @@ export interface LoadRunReport {
   } | null;
 }
 
+/** The sample times of a run of `maximumMs`: 5, 20 and 60 minutes, the last one included when the run is that long. */
+export function sampleTimesMs(maximumMs: number): number[] {
+  return [5, 20, 60].map((m) => m * 60_000).filter((at) => at <= maximumMs);
+}
+
 async function readMetrics(origin: string, token: string): Promise<WorkerSample[]> {
   const answer = await fetch(new URL('/metrics', origin), {
     headers: { authorization: `Bearer ${token}` },
   });
+  if (answer.status === 404) {
+    throw new Error(
+      '/metrics answered 404: a public address does not serve it. Reach it over an SSH port-forward and pass --metrics-url http://127.0.0.1:<port>',
+    );
+  }
   if (answer.status !== 200) {
     throw new Error(`/metrics answered ${String(answer.status)}: is the token the operator's?`);
   }
@@ -266,7 +281,7 @@ export async function loadRun(options: LoadRunOptions): Promise<LoadRunReport> {
       `the plan has ${String(riders)} riders and the keys file ${String(options.keys.length)} keys`,
     );
   }
-  const origin = new URL(options.url).origin;
+  const origin = new URL(options.metricsUrl ?? options.url).origin;
   const started = Date.now();
   // The token is checked before any rider signs in: a wrong one is a wasted hour.
   const token = options.metricsToken;
