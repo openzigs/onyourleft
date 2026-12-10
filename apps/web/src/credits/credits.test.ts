@@ -24,8 +24,10 @@ import { describe, expect, it } from 'vitest';
 
 import {
   ATTRIBUTION_LICENCES,
+  BRAND_ART_URL,
   creditsFrom,
   externalLink,
+  groupWorks,
   LICENCE_COPY_LICENCES,
   licenceLink,
   licenceTerms,
@@ -34,6 +36,7 @@ import {
 } from './credits';
 import { LICENCE_BODY_STARTS } from '../../tools/fonts/font-recipe';
 import { parseAssetManifest } from './manifest';
+import { ASSET_MANIFEST_SOURCE } from './source';
 
 function credits(lines: readonly string[]): ReturnType<typeof creditsFrom> {
   return creditsFrom(parseAssetManifest(lines.join('\n')));
@@ -187,6 +190,90 @@ describe('which assets are credited', () => {
     });
     const { courtesy } = credits([...A_CC0, ...city]);
     expect(courtesy).toHaveLength(2);
+  });
+});
+
+describe('one credit per source — #4016', () => {
+  /** The CC0 fixture's pack again, another file changed in another way. */
+  const changed = entry({
+    path: 'apps/web/src/game/models/plant_bush.glb',
+    source: 'Kenney Nature Kit',
+    licence: 'CC0-1.0',
+    read: '2026-09-17',
+    sha256: 'dd',
+    creator: 'Kenney',
+    url: 'https://kenney.nl/assets/nature-kit',
+    modified: 'rescaled',
+  });
+
+  it('puts two works of one creator, link and licence under one credit, in manifest order', () => {
+    const { courtesy } = credits([...A_CC0, ...changed]);
+    // Two works, because their modifications differ — and one source.
+    expect(courtesy).toHaveLength(2);
+    const groups = groupWorks(courtesy);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]?.creator).toBe('Kenney');
+    expect(groups[0]?.url).toBe('https://kenney.nl/assets/nature-kit');
+    expect(groups[0]?.licence).toBe('CC0-1.0');
+    expect(groups[0]?.works.flatMap((work) => work.files)).toEqual([
+      'apps/web/src/game/models/tree_default.glb',
+      'apps/web/src/game/models/plant_bush.glb',
+    ]);
+  });
+
+  it('keeps one creator’s two pages apart, so each credit keeps its own link', () => {
+    const city = entry({
+      path: 'apps/web/src/game/models/building-type-h.glb',
+      source: 'Kenney City Kit',
+      licence: 'CC0-1.0',
+      read: '2026-09-17',
+      sha256: 'ee',
+      creator: 'Kenney',
+      url: 'https://kenney.nl/assets/city-kit-suburban',
+      modified: 'no',
+    });
+    const groups = groupWorks(credits([...A_CC0, ...city, ...changed]).courtesy);
+    expect(groups.map((group) => group.url)).toEqual([
+      'https://kenney.nl/assets/nature-kit',
+      'https://kenney.nl/assets/city-kit-suburban',
+    ]);
+    expect(groups[0]?.works).toHaveLength(2);
+  });
+
+  it('keeps one source under two licences apart', () => {
+    const relicensed = entry({
+      path: 'apps/web/src/game/models/other.glb',
+      source: 'Kenney Nature Kit',
+      licence: 'CC-BY-4.0',
+      read: '2026-09-17',
+      sha256: 'ff',
+      creator: 'Kenney',
+      url: 'https://kenney.nl/assets/nature-kit',
+      modified: 'no',
+    });
+    const all = credits([...A_CC0, ...relicensed]);
+    expect(groupWorks([...all.required, ...all.courtesy])).toHaveLength(2);
+  });
+
+  it('gathers the real manifest’s works into fewer credits, and loses no file', () => {
+    // One pack changed in different ways was an entry per change.
+    const real = creditsFrom(parseAssetManifest(ASSET_MANIFEST_SOURCE));
+    const lists = [real.required, real.licenceCopy, real.courtesy];
+    const works = lists.flat();
+    const groups = lists.flatMap((list) => groupWorks(list));
+    expect(groups.length).toBeLessThan(works.length);
+    expect(groups.flatMap((group) => group.works.flatMap((work) => work.files)).sort()).toEqual(
+      works.flatMap((work) => work.files).sort(),
+    );
+  });
+
+  it('knows the brand art by the link every brand-art row records', () => {
+    const { required } = creditsFrom(parseAssetManifest(ASSET_MANIFEST_SOURCE));
+    const brand = groupWorks(required).filter((group) => group.url === BRAND_ART_URL);
+    expect(brand).toHaveLength(1);
+    expect(brand[0]?.works.flatMap((work) => work.files)).toContain(
+      'apps/web/tools/brand/sources/gemini-assets-v3.jpeg',
+    );
   });
 });
 

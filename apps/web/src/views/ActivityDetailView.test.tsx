@@ -714,10 +714,10 @@ describe('criterion 4 — the view does not load a full 1 Hz stream', () => {
     expect(port.channelReads).not.toContain('latitude');
   });
 
-  it('states the reduction on the page, so the budget is visible rather than assumed', async () => {
+  it('says no reading count or point budget on the page — #4009: a developer’s note, not the rider’s', async () => {
     mounted = await open(indoorRide());
-    expect(document.body.textContent).toContain('1200 readings a second apart');
-    expect(document.body.textContent).toContain(`up to ${String(CHART_POINTS)} points a trace`);
+    expect(document.body.textContent).not.toContain('readings a second apart');
+    expect(document.body.textContent).not.toContain(`${String(CHART_POINTS)} points`);
   });
 });
 
@@ -1103,6 +1103,7 @@ describe('a ride’s snapshots do not carry over to the next ride — #1063’s 
         setActivityMayBeRaced: (owner, id, wanted) =>
           pick(id).setActivityMayBeRaced(owner, id, wanted),
         getRoute: (owner, id) => first.store.getRoute(owner, id),
+        putRoute: (record) => first.store.putRoute(record),
         getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
         getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
         listLaps: (owner, id) => pick(id).listLaps(owner, id),

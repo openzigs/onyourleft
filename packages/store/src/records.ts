@@ -868,6 +868,18 @@ export interface GroupRideFact {
    */
   readonly walkthrough?: true;
   /**
+   * The rider's pull the line was set up with, seconds (#3700, the setup's
+   * *Your pull*): what the rotation asked of the rider's first turn, before
+   * any `pull-length` press in {@link presses}. **Absent, it was the
+   * rotation's own 30 s** (`@onyourleft/domain` §`ROTATION_RIDER_PULL_MS`),
+   * as on every ride kept before it, or the walkthrough's own, which
+   * {@link walkthrough} says. Between {@link GROUP_RIDE_PULL_SECONDS_LEAST}
+   * and {@link GROUP_RIDE_PULL_SECONDS_MOST}: one that is not does not read,
+   * and the fact is dropped whole, as a bad press is, since the line replays
+   * from it.
+   */
+  readonly riderPullSeconds?: number;
+  /**
    * Every correction said and every quiet mark kept, oldest first (#3383),
    * so the debrief can count them. At most {@link GROUP_RIDE_LOG_MOST}; past
    * that, {@link logCut}. Kept, **empty when there was none**, by every ride

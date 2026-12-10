@@ -115,7 +115,9 @@ import {
 } from './delivery/levels/level-weather';
 import { corridorStateText, type CorridorState } from './world-data/corridor';
 import { BOT_TIER_TEXT } from './hud/lap-race-hud';
+import { pullLengthText } from './hud/GroupRideControls';
 import {
+  GROUP_PULL_SECONDS_CHOICES,
   GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
@@ -208,6 +210,9 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+/** The rider's pull select (#3700), and what it is described by. */
+const GROUP_PULL_ID = 'oyl-game-group-pull';
+const GROUP_PULL_HINT_ID = 'oyl-game-group-pull-hint';
 /** The group ride's kind select (#3420). */
 const GROUP_KIND_ID = 'oyl-game-group-kind';
 /** The coaching level select (#3422), labelled the same way. */
@@ -376,6 +381,13 @@ export interface GroupRideOffer {
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /**
+   * The rider's pull the ride starts at, seconds (#3700): one of
+   * `group-ride/choice.ts` §`GROUP_PULL_SECONDS_CHOICES`. On a phone, where
+   * the ride draws no control for it, this is how a rider chooses one.
+   */
+  readonly pull: number;
+  readonly onPull: (value: number) => void;
   /** The kind of ride (#3420): no-drop unless the rider chose a drop ride. */
   readonly kind: GroupRideKind;
   readonly onKind: (value: GroupRideKind) => void;
@@ -839,6 +851,13 @@ interface RoutePickerProps {
   readonly onPreview?:
     ((route: RidableRoute, rider: SimulatedRider, position: RidingPosition) => void) | undefined;
   /**
+   * #4008: why the last press of *Preview* handed the picker back without
+   * riding — one of `simulated-rider.ts` §`PREVIEW_REFUSED` — said beside the
+   * button.
+   * `undefined` says nothing.
+   */
+  readonly previewRefused?: string | undefined;
+  /**
    * #2579: the setup opened from Delivery's own course picker (the Games tab,
    * `shell/routes.ts` §`hrefForGamePlay`): Delivery's own setup, the chosen
    * course, its round and Ride, and none of the trainer game's route cards
@@ -1170,6 +1189,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       <PreviewControl
         route={chosen}
         asking={props.asking}
+        refused={props.previewRefused}
         onPreview={(rider) => {
           props.onPreview?.(chosen, rider, props.position);
         }}
@@ -1220,6 +1240,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             <PreviewControl
               route={chosen}
               asking={props.asking}
+              refused={props.previewRefused}
               onPreview={(rider) => {
                 props.onPreview?.(chosen, rider, props.position);
               }}
@@ -1469,7 +1490,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
               : 'riding position, wind and a preview with no trainer'
           }
           changed={advancedChanged}
-          forceOpen={windRefused}
+          forceOpen={windRefused || props.previewRefused !== undefined}
         >
           <PositionControl position={props.position} onPosition={props.onPosition} />
           <WindControls
@@ -1620,6 +1641,7 @@ function DeliverySetup(props: {
 function PreviewControl(props: {
   readonly route: RidableRoute;
   readonly asking: boolean;
+  readonly refused: string | undefined;
   readonly onPreview: (rider: SimulatedRider) => void;
   readonly idPrefix: string;
 }): JSX.Element {
@@ -1629,6 +1651,7 @@ function PreviewControl(props: {
   const headingId = `${props.idPrefix}-preview`;
   const powerId = `${props.idPrefix}-preview-power`;
   const problemId = `${props.idPrefix}-preview-problem`;
+  const refusedId = `${props.idPrefix}-preview-refused`;
   return (
     <section className="oyl-chooser__preview" aria-labelledby={headingId}>
       <h4 id={headingId} className="tw:mt-0">
@@ -1689,7 +1712,13 @@ function PreviewControl(props: {
         variant="secondary"
         size="ride"
         unavailable={read.problem !== undefined || props.asking}
-        describedBy={read.problem === undefined ? undefined : problemId}
+        describedBy={
+          read.problem !== undefined
+            ? problemId
+            : props.refused === undefined
+              ? undefined
+              : refusedId
+        }
         onClick={() => {
           if (read.watts === undefined) return;
           props.onPreview(previewRider(read.watts, speedup));
@@ -1697,6 +1726,11 @@ function PreviewControl(props: {
       >
         <span className="oyl-chooser__ride-label">Preview {props.route.name}</span>
       </Button>
+      {props.refused === undefined ? null : (
+        <p className="oyl-game__problem tw:m-0" id={refusedId} role="alert">
+          {props.refused}
+        </p>
+      )}
     </section>
   );
 }
@@ -2674,6 +2708,12 @@ const GROUP_RIDE_CHOICE_TEXT = {
   } satisfies Readonly<Record<GroupRideKind, string>>,
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  // #3700: the rider's pull, as the ride's own control shows a length (`pullLengthText`).
+  pull: 'Your pull on the front',
+  // The second sentence is said only where the ride draws its pull-length control (the owner's
+  // ruling of 2026-12-09): theme.css hides it under the media query that hides that control.
+  pullHint: 'How long each of your turns on the front lasts.',
+  pullHintRide: 'You can change it while you ride.',
   kind: 'Kind of group ride',
   kinds: {
     'no-drop': 'No drop: the group waits for you',
@@ -2800,6 +2840,28 @@ function GroupRideControl(props: {
             {sizes.map((size) => (
               <option key={size} value={String(size)}>
                 {String(size)}
+              </option>
+            ))}
+          </select>
+          <label htmlFor={GROUP_PULL_ID}>{GROUP_RIDE_CHOICE_TEXT.pull}</label>
+          <p id={GROUP_PULL_HINT_ID} className="tw:m-0">
+            {GROUP_RIDE_CHOICE_TEXT.pullHint}{' '}
+            <span className="oyl-game__group-pull-ride-note">
+              {GROUP_RIDE_CHOICE_TEXT.pullHintRide}
+            </span>
+          </p>
+          <select
+            id={GROUP_PULL_ID}
+            className="oyl-input"
+            value={String(offer.pull)}
+            aria-describedby={GROUP_PULL_HINT_ID}
+            onChange={(event) => {
+              offer.onPull(Number(event.target.value));
+            }}
+          >
+            {GROUP_PULL_SECONDS_CHOICES.map((seconds) => (
+              <option key={seconds} value={String(seconds)}>
+                {pullLengthText(seconds)}
               </option>
             ))}
           </select>
@@ -3226,7 +3288,9 @@ function PositionControl(props: {
 }): JSX.Element {
   return (
     <div className="oyl-game__position tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
-      <fieldset className="oyl-segmented tw:mb-0">
+      {/* #4007: a stack, one full-width option to a row — the labels are
+          sentences, and three of them in a row fell one-then-two on a phone. */}
+      <fieldset className="oyl-segmented oyl-segmented--stacked tw:mb-0 tw:self-stretch">
         <legend>How you are riding</legend>
         <div className="oyl-segmented__options">
           {RIDING_POSITION_ORDER.map((id) => (

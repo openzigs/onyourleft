@@ -34,7 +34,12 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { ASSET_MANIFEST_SOURCE } from '../credits/source';
-import { creditsFrom, NOTHING_ASKED_LICENCES, SHIPPED_LICENCE_TEXTS } from '../credits/credits';
+import {
+  BRAND_ART_URL,
+  creditsFrom,
+  NOTHING_ASKED_LICENCES,
+  SHIPPED_LICENCE_TEXTS,
+} from '../credits/credits';
 import { parseAssetManifest } from '../credits/manifest';
 import { parseNotices, THIRD_PARTY_NOTICES_URL } from '../credits/notices';
 import * as licenceDocuments from '../credits/licence-documents';
@@ -198,7 +203,7 @@ function linksOfCreditFor(file: string): readonly string[] {
 function licenceSummaries(): readonly string[] {
   return queryAll<HTMLElement>(
     mounted?.container ?? document,
-    '[data-terms="licence-copy"] details > summary',
+    '[data-terms="licence-copy"] > details > summary',
   ).map((summary) => summary.textContent ?? '');
 }
 
@@ -365,6 +370,162 @@ describe('the menus’ music — #2057', () => {
     expect(linksOfCreditFor(MUSIC)).toContain(
       'https://freesound.org/people/Venus17/sounds/841299/',
     );
+  });
+});
+
+/**
+ * What a reader sees before opening anything: the page's text with every
+ * closed disclosure's content left out, its summary kept — #4016.
+ */
+function visibleText(): string {
+  const copy = mounted?.container.cloneNode(true) as HTMLElement | undefined;
+  if (copy === undefined) return '';
+  for (const closed of queryAll<HTMLDetailsElement>(copy, 'details:not([open])')) {
+    for (const child of [...closed.children]) {
+      if (child.tagName !== 'SUMMARY') child.remove();
+    }
+  }
+  return copy.textContent;
+}
+
+/** The credits, one `<li>` each, straight under a works section's list. */
+function creditItems(terms: string): readonly HTMLElement[] {
+  return queryAll<HTMLElement>(mounted?.container ?? document, `[data-terms="${terms}"] > ul > li`);
+}
+
+describe('a page a reader can scan — #4016', () => {
+  it('folds a credit’s files under a Details toggle, and shows none until it is opened', async () => {
+    await render(FIXTURE);
+    const code = queryAll<HTMLElement>(mounted?.container ?? document, 'code').find(
+      (each) => each.textContent === 'apps/web/src/game/models/rider.glb',
+    );
+    const details = code?.closest('details');
+    expect(details?.querySelector(':scope > summary')?.textContent).toBe('Details');
+    expect(details?.open).toBe(false);
+    expect(visibleText()).not.toContain('rider.glb');
+    // The credit itself is not folded: who, where from, under what.
+    expect(visibleText()).toContain('Ada Lovelace — the original, under CC-BY-4.0.');
+  });
+
+  it('shows no repository path of the real manifest until a credit is opened', async () => {
+    await render();
+    const credited = creditsFrom(parseAssetManifest(ASSET_MANIFEST_SOURCE));
+    const files = [...credited.required, ...credited.licenceCopy, ...credited.courtesy].flatMap(
+      (work) => work.files,
+    );
+    expect(files.length).toBeGreaterThan(50);
+    const seen = visibleText();
+    for (const file of files) {
+      expect(seen, `${file} is shown before anyone opens its details`).not.toContain(file);
+    }
+    expect(seen).not.toContain('gemini');
+    // And every one is still on the page, behind its toggle.
+    for (const file of files) {
+      expect(text(), `${file} is credited nowhere`).toContain(file);
+    }
+  });
+
+  it('says once per source who made it, and keeps each work’s changes in its details', async () => {
+    const twoWorks = [
+      FIXTURE,
+      '',
+      '[[asset]]',
+      'path = "apps/web/src/game/models/rider_two.glb"',
+      'source = "A model site"',
+      'licence = "CC-BY-4.0"',
+      'read = "2026-09-18"',
+      'sha256 = "cc"',
+      'creator = "Ada Lovelace"',
+      'url = "https://example.invalid/rider"',
+      'modified = "recoloured"',
+    ].join('\n');
+    await render(twoWorks);
+    const credits = creditItems('attribution');
+    expect(credits).toHaveLength(1);
+    const visible = visibleText();
+    expect(visible.split('Ada Lovelace').length - 1).toBe(1);
+    // §3(a)(1)(B): that it was modified stays on the visible line.
+    expect(visible).toContain('Modified by this app. What changed is in the details.');
+    expect(visible).not.toContain('recoloured');
+    const folded = credits[0]?.querySelector('details')?.textContent ?? '';
+    expect(folded).toContain('Modified by this app: merged into one geometry and rescaled');
+    expect(folded).toContain('Modified by this app: recoloured');
+    expect(credits[0]?.dataset.files).toBe('2');
+  });
+
+  it('says a source was partly modified when some of its works were used as they were', async () => {
+    const partly = [
+      FIXTURE,
+      '',
+      '[[asset]]',
+      'path = "apps/web/src/game/models/tree_oak.glb"',
+      'source = "Kenney Nature Kit"',
+      'licence = "CC0-1.0"',
+      'read = "2026-09-17"',
+      'sha256 = "dd"',
+      'creator = "Kenney"',
+      'url = "https://kenney.nl/assets/nature-kit"',
+      'modified = "rescaled"',
+    ].join('\n');
+    await render(partly);
+    expect(creditItems('nothing')).toHaveLength(1);
+    expect(visibleText()).toContain('Partly modified by this app. What changed is in the details.');
+  });
+
+  it('keeps “unmodified” and “not recorded” apart on the visible line', async () => {
+    await render(FIXTURE);
+    expect(creditItems('nothing')[0]?.querySelector(':scope > p:last-of-type')?.textContent).toBe(
+      'Used unmodified.',
+    );
+    const noNote = FIXTURE.split('\n')
+      .filter((line) => !line.startsWith('modified = "merged'))
+      .join('\n');
+    mounted?.unmount();
+    await render(noNote);
+    expect(
+      creditItems('attribution')[0]?.querySelector(':scope > p:last-of-type')?.textContent,
+    ).toBe('Whether this app changed it is not recorded.');
+  });
+
+  it('folds each list of software under a toggle that says how many it holds', async () => {
+    await render();
+    const software = parseNotices(THIRD_PARTY_CONTENTS_SOURCE);
+    const lists = queryAll<HTMLDetailsElement>(
+      mounted?.container ?? document,
+      '[data-terms="software"] > details[data-package-list]',
+    );
+    expect(lists.map((list) => list.querySelector(':scope > summary')?.textContent)).toEqual([
+      `List the ${String(software.app.length)} packages`,
+      `List the ${String(software.android.length)} native libraries`,
+    ]);
+    expect(lists.map((list) => list.open)).toEqual([false, false]);
+    expect(lists.map((list) => list.querySelectorAll(':scope > ul > li').length)).toEqual([
+      software.app.length,
+      software.android.length,
+    ]);
+    const names = queryAll<HTMLElement>(
+      mounted?.container ?? document,
+      '[data-terms="software"] code',
+    );
+    expect(names.length).toBe(software.app.length + software.android.length);
+    expect(names.filter((name) => name.closest('details:not([open])') === null)).toEqual([]);
+  });
+
+  it('credits the brand art plainly as made with an AI image tool, outside the details', async () => {
+    // The owner's ruling of 2026-12-08 on #4016.
+    await render();
+    const brand = creditItems('attribution').filter((item) =>
+      [...item.querySelectorAll('a')].some((a) => a.getAttribute('href') === BRAND_ART_URL),
+    );
+    expect(brand).toHaveLength(1);
+    const line = brand[0]?.querySelector('[data-credit="ai-brand-art"]');
+    expect(line?.textContent).toBe('Made with an AI image tool and edited by the project.');
+    expect(line?.closest('details')).toBeNull();
+    expect(brand[0]?.querySelector(':scope > p')?.textContent).toMatch(
+      /^Brand illustrations by Matthew Cronin — the original, under CC-BY-4\.0\.$/,
+    );
+    // No other credit claims it.
+    expect(mounted?.container.querySelectorAll('[data-credit="ai-brand-art"]')).toHaveLength(1);
   });
 });
 
@@ -903,7 +1064,7 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
 function readLicence(licence: string): HTMLElement {
   const summary = queryAll<HTMLElement>(
     mounted?.container ?? document,
-    '[data-terms="licence-copy"] details > summary',
+    '[data-terms="licence-copy"] > details > summary',
   ).find((candidate) => candidate.textContent === `Read the ${licence} licence`);
   if (summary === undefined) {
     throw new Error(`Credits has no "Read the ${licence} licence" disclosure`);

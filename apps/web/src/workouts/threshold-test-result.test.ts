@@ -2,22 +2,36 @@
 
 import {
   estimateThreshold,
+  lowerStartingPoint,
   RAMP_TEST,
   seconds,
+  THRESHOLD_TEST_RULES,
   thresholdShare,
   TWENTY_MINUTE_TEST,
   unixSeconds,
   watts,
+  type RefusalWhy,
   type WorkoutBlock,
 } from '@onyourleft/domain';
 import type { WorkoutBlockFact } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
+import { bannedWordIn } from '../privacy/no-medical-wording';
 import {
-  conventionText,
+  AT_LEAST_NEXT_TEXT,
+  CAVEAT_TEXT,
+  changesText,
   estimateFromRide,
+  NO_ESTIMATE_HEADING,
+  noEstimateText,
+  rangeText,
+  readingWords,
+  RETEST_TEXT,
   suggestionText,
   thresholdTestOf,
+  waysOn,
+  workedOutText,
+  type TestRideEstimate,
 } from './threshold-test-result';
 
 const START = 1_800_000_000;
@@ -264,52 +278,259 @@ describe('the estimate from a ride — #2307', () => {
   });
 });
 
-describe('what the offer says — #2307', () => {
-  const estimate = {
+describe('what the result says — #2307, made complete by #3687', () => {
+  const RAMP: TestRideEstimate = {
     test: 'ramp',
     estimate: {
       kind: 'estimate',
-      thresholdPower: watts(247),
-      basis: watts(329),
+      thresholdPower: watts(234),
+      basis: watts(312),
       windowSeconds: 60,
       multiplier: 0.75,
-      range: { low: watts(230), high: watts(264) },
+      range: { low: watts(218), high: watts(250) },
       caveats: [],
     },
-  } as const;
+  };
+  const TWENTY: TestRideEstimate = {
+    test: 'twenty-minute',
+    estimate: {
+      kind: 'estimate',
+      thresholdPower: watts(238),
+      basis: watts(250),
+      windowSeconds: 1200,
+      multiplier: 0.95,
+      range: { low: watts(225), high: watts(243) },
+      caveats: [],
+    },
+  };
+  const AT_LEAST: TestRideEstimate = {
+    test: 'ramp',
+    estimate: {
+      kind: 'at-least',
+      thresholdPower: watts(225),
+      basis: watts(300),
+      windowSeconds: 60,
+      multiplier: 0.75,
+      range: { low: watts(225), high: undefined },
+      caveats: [],
+    },
+  };
+  const made = (offer: TestRideEstimate) => {
+    if (offer.estimate.kind === 'refused') throw new Error('refused');
+    return offer.estimate;
+  };
+  const refused = (
+    test: TestRideEstimate['test'],
+    why: RefusalWhy,
+    riddenSeconds: number,
+    against?: TestRideEstimate['against'],
+  ): TestRideEstimate => ({
+    test,
+    estimate: { kind: 'refused', why, riddenSeconds, reason: 'The domain’s reason.' },
+    ...(against === undefined ? {} : { against }),
+  });
 
-  it('says the estimate as a suggestion, beside the threshold the rider has now', () => {
-    expect(suggestionText(estimate, watts(230))).toBe(
-      'Your ramp test suggests a threshold of 247 W (it is 230 W now).',
+  it('says the estimate as a suggestion, "about" the number, beside the threshold now', () => {
+    expect(suggestionText(RAMP, watts(220))).toBe(
+      'Your ramp test suggests a threshold of about 234 W (it is 220 W now).',
     );
-    expect(suggestionText(estimate, undefined)).toBe(
-      'Your ramp test suggests a threshold of 247 W (you have none set now).',
+    // Ridden from a starting point, or with none set: none set now.
+    expect(suggestionText(RAMP, undefined)).toBe(
+      'Your ramp test suggests a threshold of about 234 W (you have none set now).',
+    );
+    // The boundary: the threshold now IS the estimate.
+    expect(suggestionText(RAMP, watts(234))).toBe(
+      'Your ramp test suggests a threshold of about 234 W (it is 234 W now).',
+    );
+    expect(readingWords(made(RAMP))).toBe('about 234 W');
+  });
+
+  it('says how it was worked out with the rider’s own numbers', () => {
+    expect(workedOutText('ramp', made(RAMP))).toBe('75 % of your best minute (312 W) is 234 W.');
+    expect(workedOutText('twenty-minute', made(TWENTY))).toBe(
+      '95 % of your 20-minute average (250 W) is 238 W.',
     );
   });
 
-  it('says why a refused test made none', () => {
+  it('says the range, and what the share is, for each test', () => {
+    expect(rangeText('ramp', made(RAMP))).toBe(
+      'For most riders the real figure is between about 218 and 250 W. The 75 % is an average ' +
+        'across riders, not a measurement of you.',
+    );
+    expect(rangeText('twenty-minute', made(TWENTY))).toBe(
+      'For most riders the real figure is between about 225 and 243 W. The 95 % is an average ' +
+        'across riders, and for many it reads a little high.',
+    );
+    expect(rangeText('ramp', made(AT_LEAST))).toBeUndefined();
+  });
+
+  it('says what it changes, with a block in watts now and after', () => {
+    expect(changesText(watts(234), watts(220))).toBe(
+      'Workout targets and your power zones. At 234 W, a block at 90 % is 211 W (it is 198 W now).',
+    );
+    expect(changesText(watts(234), undefined)).toBe(
+      'Workout targets and your power zones. At 234 W, a block at 90 % is 211 W.',
+    );
+    // The boundary: the same number now.
+    expect(changesText(watts(234), watts(234))).toBe(
+      'Workout targets and your power zones. At 234 W, a block at 90 % is 211 W (it is 211 W now).',
+    );
+  });
+
+  it('says "at least" for a ramp ridden to its top, and that a second ramp will start higher', () => {
+    expect(suggestionText(AT_LEAST, watts(220))).toBe(
+      'You rode the whole ramp without stopping, so it started too low for you. Your threshold ' +
+        'is at least 225 W.',
+    );
+    expect(readingWords(made(AT_LEAST))).toBe('at least 225 W');
+    expect(workedOutText('ramp', made(AT_LEAST))).toBe(
+      '75 % of your best minute (300 W) is 225 W.',
+    );
+    expect(AT_LEAST_NEXT_TEXT).toBe(
+      'Set it, and ride the ramp again another day: it will start higher and give a closer figure.',
+    );
+  });
+
+  it('says each caveat about the ramp’s steps', () => {
+    expect(CAVEAT_TEXT['steps-small']).toContain('probably reads a little low');
+    expect(CAVEAT_TEXT['steps-large']).toContain('may read a little high');
+  });
+
+  it('makes every percentage from the rules it is handed: 0.76 says 76 % everywhere', () => {
+    const rules = {
+      ...THRESHOLD_TEST_RULES,
+      ramp: { ...THRESHOLD_TEST_RULES.ramp, multiplier: 0.76 },
+    };
+    expect(workedOutText('ramp', made(RAMP), rules)).toBe(
+      '76 % of your best minute (312 W) is 234 W.',
+    );
+    expect(rangeText('ramp', made(RAMP), rules)).toContain('The 76 % is an average');
+    expect(workedOutText('ramp', made(RAMP))).toContain('75 %');
+    // And a refusal's minutes come from the rule too.
+    const longer = {
+      ...THRESHOLD_TEST_RULES,
+      ramp: { ...THRESHOLD_TEST_RULES.ramp, minimumSeconds: 240 },
+    };
+    expect(noEstimateText(refused('ramp', 'effort-too-short', 100), longer)).toContain(
+      'in its first 4 minutes',
+    );
+  });
+
+  it('says each refusal kindly, that nothing changed, and never "failed"', () => {
+    expect(noEstimateText(refused('ramp', 'effort-not-reached', 0))).toBe(
+      'The test was stopped during its warm-up, before the part that makes an estimate. ' +
+        'Nothing was changed.',
+    );
+    expect(noEstimateText(refused('ramp', 'effort-too-short', 150))).toBe(
+      'The ramp ended in its first 3 minutes, which usually means it started too high for ' +
+        'today. Nothing was changed.',
+    );
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 779))).toBe(
+      'The estimate needs all 20 minutes, and you rode 12 of them. Those 12 hard minutes are ' +
+        'still a good session. Nothing was changed.',
+    );
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 60))).toContain(
+      'you rode 1 of them. That hard minute is still worth riding.',
+    );
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 59))).toContain(
+      'you rode less than one of them.',
+    );
+    expect(noEstimateText(refused('ramp', 'power-dropout', 600))).toBe(
+      'Power dropped out during the test, and a gap is never counted as zero, so no estimate ' +
+        'was made. Nothing was changed.',
+    );
+    expect(noEstimateText(refused('ramp', 'no-power', 0))).toBe(
+      'No power was recorded during the test, so there is nothing to estimate from. Nothing ' +
+        'was changed.',
+    );
+    expect(NO_ESTIMATE_HEADING).toBe('No estimate this time');
+    expect(suggestionText(refused('ramp', 'no-power', 0), watts(220))).toBe(
+      noEstimateText(refused('ramp', 'no-power', 0)),
+    );
+  });
+
+  it('rounds the ridden minutes down, never up', () => {
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 719))).toContain(
+      'you rode 11 of them',
+    );
+  });
+
+  it('offers ways on that are links, from the starting point the test had', () => {
+    const fromPoint = { watts: 160, by: 'starting-point' } as const;
+    expect(waysOn(refused('ramp', 'effort-not-reached', 0, fromPoint))).toEqual([
+      { text: 'Ride it again when you are ready', to: { kind: 'test', test: 'ramp', from: 160 } },
+    ]);
+    // Ended in its first minutes: lower, as `lowerStartingPoint` makes it.
+    expect(waysOn(refused('ramp', 'effort-too-short', 100, fromPoint))).toEqual([
+      {
+        text: 'Ride it again from a lower starting point',
+        to: { kind: 'test', test: 'ramp', from: lowerStartingPoint(watts(160)) },
+      },
+    ]);
+    // From the rider's own threshold: lower than that, and the test again with no `from`.
     expect(
-      suggestionText(
-        {
-          test: 'twenty-minute',
-          estimate: {
-            kind: 'refused',
-            why: 'effort-too-short',
-            riddenSeconds: 600,
-            reason: 'Too short.',
-          },
-        },
-        watts(230),
-      ),
-    ).toBe('Your 20-minute test made no threshold estimate. Too short.');
+      waysOn(refused('ramp', 'effort-too-short', 100, { watts: 240, by: 'own' }))[0]?.to,
+    ).toEqual({ kind: 'test', test: 'ramp', from: 180 });
+    expect(waysOn(refused('ramp', 'effort-not-reached', 0, { watts: 240, by: 'own' }))).toEqual([
+      {
+        text: 'Ride it again when you are ready',
+        to: { kind: 'test', test: 'ramp', from: undefined },
+      },
+    ]);
+    // At the floor there is no lower one: the test again.
+    expect(
+      waysOn(refused('ramp', 'effort-too-short', 100, { watts: 80, by: 'starting-point' })),
+    ).toEqual([
+      { text: 'Ride it again when you are ready', to: { kind: 'test', test: 'ramp', from: 80 } },
+    ]);
+    expect(
+      waysOn(refused('twenty-minute', 'effort-too-short', 700)).map((way) => way.text),
+    ).toEqual([
+      'Try the ramp test next time: it needs no pacing',
+      'Ride the 20-minute test again another day',
+    ]);
+    expect(waysOn(refused('ramp', 'power-dropout', 600))[0]?.text).toBe(
+      'Check the sensor’s battery and connection, then ride it again',
+    );
+    expect(waysOn(refused('ramp', 'no-power', 0))).toEqual([
+      { text: 'Check your power sensor on the Devices screen', to: { kind: 'devices' } },
+    ]);
+    expect(waysOn(RAMP)).toEqual([]);
   });
 
-  it('says the convention each test’s estimate is, from the rule it is computed with', () => {
-    expect(conventionText('ramp')).toBe(
-      'The estimate is a convention, not a measurement: 0.75 of your best minute.',
-    );
-    expect(conventionText('twenty-minute')).toBe(
-      'The estimate is a convention, not a measurement: 0.95 of your twenty-minute average.',
-    );
+  describe('no string makes a claim or names a mark', () => {
+    const every = [
+      suggestionText(RAMP, watts(220)),
+      suggestionText(AT_LEAST, undefined),
+      workedOutText('ramp', made(RAMP)),
+      workedOutText('twenty-minute', made(TWENTY)),
+      rangeText('ramp', made(RAMP)) ?? '',
+      rangeText('twenty-minute', made(TWENTY)) ?? '',
+      changesText(watts(234), watts(220)),
+      RETEST_TEXT,
+      AT_LEAST_NEXT_TEXT,
+      NO_ESTIMATE_HEADING,
+      ...Object.values(CAVEAT_TEXT),
+      ...(['effort-not-reached', 'effort-too-short', 'power-dropout', 'no-power'] as const).flatMap(
+        (why) =>
+          (['ramp', 'twenty-minute'] as const).flatMap((test) => [
+            noEstimateText(refused(test, why, 700)),
+            ...waysOn(refused(test, why, 700, { watts: 200, by: 'starting-point' })).map(
+              (way) => way.text,
+            ),
+          ]),
+      ),
+    ];
+
+    it.each(every)('“%s”', (text) => {
+      expect(text).not.toBe('');
+      expect(bannedWordIn(text)).toBeUndefined();
+      expect(text).not.toMatch(/\bvalidat/i);
+      expect(text).not.toMatch(/\baccura/i);
+      expect(text).not.toMatch(/\bexact/i);
+      expect(text).not.toMatch(/\bfail/i);
+      expect(text).not.toMatch(/\b(?:NP|TSS|IF|CTL|ATL|TSB|FTP)\b/);
+      expect(text).not.toMatch(/functional threshold/i);
+    });
   });
 });

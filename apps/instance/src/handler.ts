@@ -263,6 +263,20 @@ function jsonObject(body: Uint8Array | null): Record<string, unknown> | undefine
   }
 }
 
+/**
+ * Whether a held route's body only narrows (#3988): exactly one field, the
+ * one `narrows` names, with a value it says narrows. A second field of any
+ * name is held, so no handler can read a widening field past the hold.
+ */
+function onlyNarrows(
+  narrows: NonNullable<Route['narrows']>,
+  body: Record<string, unknown> | undefined,
+): boolean {
+  if (body === undefined) return false;
+  const fields = Object.keys(body);
+  return fields.length === 1 && fields[0] === narrows.field && narrows.to(body[narrows.field]);
+}
+
 /** Headers every response carries, whatever produced it. */
 const ALWAYS = {
   'cache-control': 'no-store',
@@ -457,8 +471,7 @@ export function createHandler(options: HandlerOptions): Handler {
         matched.whileUnconfirmed === 'held' ||
         (matched.whileUnconfirmed === undefined && matched.method !== 'GET');
       if (held && (await identity?.writesHeld(caller)) === true) {
-        const narrowing = matched.narrows === undefined ? undefined : jsonObject(body);
-        if (narrowing === undefined || matched.narrows?.(narrowing) !== true) {
+        if (matched.narrows === undefined || !onlyNarrows(matched.narrows, jsonObject(body))) {
           return errorResponse('account_unconfirmed');
         }
       }

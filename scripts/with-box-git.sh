@@ -69,9 +69,13 @@ mkdir -p "${work}/lists/partial" "${work}/cache/archives/partial" "${work}/parts
 for pocket in noble noble-updates noble-security; do
   printf 'deb [signed-by=%s] %s %s main\n' "${keyring}" "${mirror}" "${pocket}"
 done > "${work}/sources.list"
+# The two Acquire options (#3875): an unsigned repository, or one that has
+# lost its signature, is refused on this command line, whatever the machine's
+# own apt.conf.d says, so the signature rule does not depend on the machine.
 apt=(-o "Dir::Etc::SourceList=${work}/sources.list" -o "Dir::Etc::SourceParts=${work}/parts"
   -o "Dir::State::Lists=${work}/lists" -o "Dir::Cache=${work}/cache" -o Debug::NoLocking=1
-  -o APT::Sandbox::User=root -o "APT::Architecture=${arch}" -o "APT::Architectures::=${arch}")
+  -o APT::Sandbox::User=root -o "APT::Architecture=${arch}" -o "APT::Architectures::=${arch}"
+  -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false)
 
 # The pin, read and never sourced. A value not in its expected form is no pin:
 # then nothing is cached, and an unreachable archive fails the run.

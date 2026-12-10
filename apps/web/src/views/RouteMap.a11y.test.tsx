@@ -32,7 +32,7 @@ import { athleteId as toAthleteId, type RouteRecord } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
-import { OSM_ATTRIBUTION } from '../map/basemap';
+import { OSM_ATTRIBUTION, readBasemapConfig, type BasemapConfig } from '../map/basemap';
 import { stubMapPort } from '../map/testing';
 import { routeStub, stubRouteId } from '../routes/testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
@@ -67,7 +67,12 @@ function aRoute(): RouteRecord {
 }
 
 /** The screen inside the `main` and `h1` the shell gives it — `RouteBuilder.a11y.test.tsx`'s reason. */
-async function chosenWithMap(): Promise<Mounted> {
+async function chosenWithMap(
+  basemap: BasemapConfig = {
+    archiveUrl: 'https://tiles.example.org/basemap.pmtiles',
+    attribution: OSM_ATTRIBUTION,
+  },
+): Promise<Mounted> {
   document.documentElement.lang = 'en';
   const engine = stubMapPort();
   mounted = await mount(
@@ -77,10 +82,7 @@ async function chosenWithMap(): Promise<Mounted> {
         port={routeStub(ATHLETE, [aRoute()])}
         selected="route-1"
         map={() => Promise.resolve(engine)}
-        basemap={{
-          archiveUrl: 'https://tiles.example.org/basemap.pmtiles',
-          attribution: OSM_ATTRIBUTION,
-        }}
+        basemap={basemap}
       />
     </main>,
   );
@@ -117,5 +119,23 @@ describe('a chosen route with its map — #2003', () => {
     for (const button of moves) {
       expect(tabbable).toContain(button);
     }
+  });
+});
+
+describe('a chosen route the map has no streets under — #4014', () => {
+  it('says so in words a screen reader reaches, and passes the audit', async () => {
+    // The route is in London; the published archive has streets in the US only.
+    const published = readBasemapConfig({});
+    if (published === undefined) throw new Error('no published basemap');
+    await chosenWithMap(published);
+    const notice = document.querySelector('.oyl-map__notice');
+    expect(notice?.textContent).toBe(
+      'There is no map here: it has streets in the United States only, so the route is drawn on a plain background.',
+    );
+    // In a live region, and outside the picture, whose children are never read.
+    expect(notice?.closest('[role="status"]')).not.toBeNull();
+    expect(notice?.closest('[role="img"]')).toBeNull();
+    const violations = auditAccessibility(document);
+    expect(formatViolations(violations)).toBe('');
   });
 });

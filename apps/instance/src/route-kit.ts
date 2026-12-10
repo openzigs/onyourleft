@@ -367,13 +367,17 @@ export interface Route {
    * what is out there. Read from the parsed body; a body that is not a JSON
    * object is held.
    *
-   * ⚠️ The predicate passes the WHOLE body, so a narrowing route's handler
-   * may read only the one field its predicate tests: a handler that also
-   * read a second field would let `{ visibility: 'private', <a widening
-   * field> }` past the hold and widen. `sync/unconfirmed.test.ts` sends
-   * such a body to two narrowing sync routes and reads back that nothing widened.
+   * The request passes only when its body carries exactly one field, `field`,
+   * and `to` says its value narrows (#3988): the handler checks the shape, so
+   * a later handler change that reads a second field cannot let
+   * `{ visibility: 'private', <a widening field> }` past the hold.
+   * `sync/unconfirmed.test.ts` sends such a body to each narrowing route and
+   * reads back that it was held and nothing widened.
    */
-  readonly narrows?: (json: Readonly<Record<string, unknown>>) => boolean;
+  readonly narrows?: {
+    readonly field: string;
+    readonly to: (value: unknown) => boolean;
+  };
   /** The route needs a signed-in device: `Authorization: Bearer <session token>`. */
   readonly auth?: 'session';
   /**

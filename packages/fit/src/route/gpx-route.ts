@@ -23,11 +23,17 @@
 import type { RouteProfile, RouteProfileOptions, RoutePoint } from '@onyourleft/domain';
 import { RouteError, routeProfile } from '@onyourleft/domain';
 
+import type { FitDecodeError } from '../decode/errors';
 import type { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
 import { trackPointsOf } from '../xml/track';
+import type { RouteCoursePoint } from './course-point';
 
-/** A route as a GPX document carried it, and the profile built from it. */
+/**
+ * A route as a GPX, TCX or FIT document carried it, and the profile built from
+ * it. One shape for all three formats (#2740), so a caller never asks which
+ * file a route came from.
+ */
 export interface DecodedRoute {
   /**
    * The `<name>` of the `<rte>` or `<trk>` the points came from.
@@ -39,6 +45,12 @@ export interface DecodedRoute {
   readonly name: string | undefined;
   readonly profile: RouteProfile;
   /**
+   * The named places the file marked along the line, in file order — TCX's
+   * `<CoursePoint>` and FIT's `course_point` (#2740). Always empty for GPX,
+   * whose `<wpt>` this importer does not read.
+   */
+  readonly coursePoints: readonly RouteCoursePoint[];
+  /**
    * Recoverable faults from the document — an unreadable coordinate, an
    * elevation that is not a number.
    *
@@ -47,7 +59,7 @@ export interface DecodedRoute {
    * a rider which points did not survive. A route built from a document with
    * faults is still a route.
    */
-  readonly faults: readonly ActivityXmlError[];
+  readonly faults: readonly (ActivityXmlError | FitDecodeError)[];
 }
 
 /**
@@ -84,5 +96,10 @@ export function decodeGpxRoute(text: string, options?: RouteProfileOptions): Dec
     );
   }
 
-  return { name: activity.name, profile: routeProfile(points, options), faults };
+  return {
+    name: activity.name,
+    profile: routeProfile(points, options),
+    coursePoints: [],
+    faults,
+  };
 }

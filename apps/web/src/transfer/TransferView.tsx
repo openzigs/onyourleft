@@ -38,7 +38,15 @@
  * `#/transfer/selected/<job>`, and each panel moved into its job unchanged.
  */
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type JSX,
+  type ReactNode,
+} from 'react';
 
 import {
   riderChoiceOf,
@@ -56,12 +64,15 @@ import { FileDrop, FilePicker } from '../design/FileDrop';
 import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage, statusSurfaceClass, type StatusTone } from '../design/StatusMessage';
+import { rideTitle } from '../library/ride-title';
 import { useUnits } from '../units/context';
 import { formatDistance, measurementText, shownDistance } from '../units/format';
 
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
 import {
+  FAILURE_SENTENCE,
+  faultSentences,
   importActivityFiles,
   type ImportOutcome,
   type ImportProgress,
@@ -192,6 +203,12 @@ export interface TransferViewProps {
    */
   readonly selection?: string | undefined;
   /**
+   * The address's query (`shell/routes.ts` §`RouteMatch.query`) — #4009:
+   * `ride=<id>` opens *Export a ride* on that ride, which is how the ride's
+   * own page's *Export* arrives here (§`hrefForRideExport`).
+   */
+  readonly query?: string | undefined;
+  /**
    * Told what the unit preference has become after an erase (#238).
    *
    * ⚠️ **An erase resets it.** The preference is athlete data — ADR 0020 D-2
@@ -235,6 +252,7 @@ export interface TransferViewProps {
 export function TransferView({
   port,
   selection,
+  query,
   onUnitsReset,
   onMassReset,
   onKitColourReset,
@@ -315,6 +333,7 @@ export function TransferView({
           port={port}
           storeRevision={storeRevision}
           onStoreChanged={storeChanged}
+          query={query}
           {...(onUnitsReset === undefined ? {} : { onUnitsReset })}
           {...(onMassReset === undefined ? {} : { onMassReset })}
           {...(onKitColourReset === undefined ? {} : { onKitColourReset })}
@@ -383,6 +402,7 @@ function FileJobBody({
   port,
   storeRevision,
   onStoreChanged,
+  query,
   onUnitsReset,
   onMassReset,
   onKitColourReset,
@@ -433,7 +453,11 @@ function FileJobBody({
               Exporting needs the same local store the import does, so it is unavailable here too.
             </p>
           ) : (
-            <ExportPanel port={port} storeRevision={storeRevision} />
+            <ExportPanel
+              port={port}
+              storeRevision={storeRevision}
+              asked={new URLSearchParams(query ?? '').get('ride') ?? undefined}
+            />
           )}
         </>
       );
@@ -704,6 +728,27 @@ function ImportPanel({
       <p className={statusSurfaceClass('info')} role="status">
         {progressSentence(progress, running, total)}
       </p>
+      {/*
+        #4017: each file that was not imported says so in one plain sentence,
+        in error styling, and the codec's own reason — the byte or character
+        it stopped at — is behind its Details toggle. Not live: the status
+        line above announces the batch, and a region per file would speak
+        over it.
+      */}
+      {outcomes
+        .filter((outcome) => outcome.kind === 'failed')
+        .map((outcome, index) => (
+          <StatusMessage
+            key={`${String(index)}:${outcome.fileName}`}
+            tone="danger"
+            label={outcome.fileName}
+            {...(outcome.reason === undefined
+              ? {}
+              : { more: { summary: 'Details', detail: outcome.reason } })}
+          >
+            {failureSentence(outcome)}
+          </StatusMessage>
+        ))}
 
       <ChartSlot
         caption="What happened to each file"
@@ -830,10 +875,51 @@ function CoursePanel({
   );
 }
 
+/**
+ * The plain sentence for a file that was not imported — #4017. A failure with
+ * no code has none of the codec's words to hide, so it keeps its reason.
+ */
+function failureSentence(outcome: ImportOutcome): string {
+  return outcome.code === undefined ? (outcome.reason ?? '') : FAILURE_SENTENCE[outcome.code];
+}
+
 /** One row of the report: the filename first, because that is what is looked up. */
-function rowOf(outcome: ImportOutcome): readonly string[] {
-  const detail = outcome.reason ?? (outcome.faults.length === 0 ? '' : outcome.faults.join(' '));
+function rowOf(outcome: ImportOutcome): readonly ReactNode[] {
+  const detail =
+    outcome.kind === 'failed'
+      ? failureSentence(outcome)
+      : (outcome.reason ??
+        (outcome.faults.length === 0 ? '' : <ImportFaults faults={outcome.faults} />));
   return [outcome.fileName, OUTCOME_WORD[outcome.kind], detail];
+}
+
+/**
+ * What was wrong with a file that imported anyway, in the Detail column —
+ * #4082. One plain sentence per kind of fault; the codec's own sentences —
+ * the byte or the character, the field number — are under a Details toggle,
+ * as a refused file's are (#4017) and Credits' file paths (#4016). Neither
+ * half names a coordinate's value (`import-batch.ts` §`FAULT_SENTENCE`).
+ */
+function ImportFaults({ faults }: { readonly faults: ImportOutcome['faults'] }): JSX.Element {
+  return (
+    <>
+      {faultSentences(faults).join(' ')}
+      <details className="oyl-notices-more">
+        <summary>Details</summary>
+        <ul>
+          {faults.map((fault, index) => (
+            // By position: two faults may carry the same words.
+            <li key={index}>{fault.message}</li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
+}
+
+/** "1 file", "2 files" — #4017's "1 of 1 files". */
+function files(count: number): string {
+  return `${String(count)} file${count === 1 ? '' : 's'}`;
 }
 
 function progressSentence(
@@ -843,12 +929,12 @@ function progressSentence(
 ): string {
   if (progress === undefined) {
     return running
-      ? `Reading ${String(total)} file${total === 1 ? '' : 's'}.`
+      ? `Reading ${files(total)}.`
       : total === 0
         ? 'No files chosen yet.'
-        : `${String(total)} file${total === 1 ? '' : 's'} ready to import.`;
+        : `${files(total)} ready to import.`;
   }
-  const done = `${String(progress.completed)} of ${String(progress.total)} files`;
+  const done = `${String(progress.completed)} of ${files(progress.total)}`;
   const last = `${progress.outcome.fileName}: ${OUTCOME_WORD[progress.outcome.kind].toLowerCase()}`;
   return running ? `Importing — ${done}. Last: ${last}.` : `Finished ${done}. Last: ${last}.`;
 }
@@ -857,13 +943,17 @@ function progressSentence(
 function ExportPanel({
   port,
   storeRevision,
+  asked,
 }: {
   readonly port: TransferPort;
   /** Changes when something else on this page has written a ride. @see TransferView */
   readonly storeRevision: number;
+  /** #4009: the ride the address asked for, chosen first where it is on the device. */
+  readonly asked?: string | undefined;
 }): JSX.Element {
   const [rides, setRides] = useState<readonly ActivitySummary[]>([]);
   const [selected, setSelected] = useState<string>('');
+  const applied = useRef<string | undefined>(undefined);
   const [format, setFormat] = useState<ActivityFileFormat>('fit');
   const [message, setMessage] = useState<{ tone: StatusTone; text: string } | undefined>(undefined);
   const units = useUnits();
@@ -875,8 +965,15 @@ function ExportPanel({
   const load = useCallback(async (): Promise<void> => {
     const found = await port.store.listActivitySummaries(port.athleteId);
     setRides(found);
-    setSelected((current) => (current === '' ? (found[0]?.id ?? '') : current));
-  }, [port, storeRevision]);
+    // #4009: the ride the address asked for is chosen once per asking, so a
+    // later reload of the list (an import beside it) keeps the rider's choice.
+    const wanted =
+      asked !== undefined && asked !== applied.current && found.some((ride) => ride.id === asked)
+        ? asked
+        : undefined;
+    applied.current = asked;
+    setSelected((current) => wanted ?? (current === '' ? (found[0]?.id ?? '') : current));
+  }, [port, storeRevision, asked]);
 
   useEffect(() => {
     void load();
@@ -1479,9 +1576,11 @@ function rideLabel(ride: ActivitySummary, units: UnitSystem): string {
   // #1070: a stored 0 m says no distance is known, so the label leaves the
   // distance out rather than inventing "0.0 km" (`units/format.ts` §`shownDistance`).
   const known = shownDistance(ride.distance);
+  // #4009: named as History names it (`library/ride-title.ts`).
+  const name = rideTitle(ride);
   return known === undefined
-    ? `${ride.name} — ${minutes}`
-    : `${ride.name} — ${measurementText(formatDistance(known, units))}, ${minutes}`;
+    ? `${name} — ${minutes}`
+    : `${name} — ${measurementText(formatDistance(known, units))}, ${minutes}`;
 }
 
 /**

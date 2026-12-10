@@ -11,8 +11,10 @@
  *   beside the map, and visible without interaction.
  */
 
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { US_BASEMAP_COVERAGE } from '../game/open-world/start';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import {
@@ -613,5 +615,146 @@ describe('the route planner’s map — #2006', () => {
     await settle();
     expect(port.created[0]?.options.editable).toBeUndefined();
     expect(port.created[0]?.fits).toEqual([true]);
+  });
+});
+
+describe('#4014 — words on the map where it has no streets', () => {
+  /** The published archive's boxes, as `game/open-world/start.ts` states them. */
+  const COVERAGE = US_BASEMAP_COVERAGE;
+  const LONDON_VIEW = { west: -0.2, south: 51.45, east: 0, north: 51.55 };
+  const DENVER_VIEW = { west: -105.1, south: 39.7, east: -104.9, north: 39.8 };
+  const OUTSIDE = 'There is no map here: it has streets in the United States only';
+
+  function notice(): Element | null {
+    return document.querySelector('.oyl-map__notice-slot');
+  }
+
+  it('says so over the map when the line it is fitted to has no streets under it', async () => {
+    const port = stubMapPort();
+    mounted = await mount(
+      <MapPanel
+        port={port}
+        basemap={BASEMAP}
+        track={aTrack()}
+        subject="route"
+        explorable
+        coverage={COVERAGE}
+      />,
+    );
+    await settle();
+    // In the map's frame, beside the picture rather than inside `role="img"`.
+    const slot = notice();
+    expect(slot?.getAttribute('role')).toBe('status');
+    expect(slot?.parentElement?.className).toBe('oyl-map-frame');
+    expect(slot?.closest('[role="img"]')).toBeNull();
+    expect(slot?.textContent).toContain(OUTSIDE);
+    expect(slot?.textContent).toContain('the route is drawn on a plain background');
+    // The credit is still the next thing after the map's frame.
+    expect(slot?.parentElement?.nextElementSibling?.className).toBe('oyl-map__attribution');
+  });
+
+  it('says it again, or stops, at the end of every move of the view', async () => {
+    const port = stubMapPort();
+    mounted = await mount(
+      <MapPanel
+        port={port}
+        basemap={BASEMAP}
+        track={aTrack()}
+        subject="route"
+        explorable
+        coverage={COVERAGE}
+      />,
+    );
+    await settle();
+    const made = port.created[0];
+    if (made?.moved === undefined) throw new Error('the panel is not listening for moves');
+    expect(notice()?.textContent).toContain(OUTSIDE);
+
+    made.view = DENVER_VIEW;
+    await act(async () => {
+      made.moved?.();
+      await Promise.resolve();
+    });
+    expect(notice()?.textContent).toBe('');
+
+    made.view = LONDON_VIEW;
+    await act(async () => {
+      made.moved?.();
+      await Promise.resolve();
+    });
+    expect(notice()?.textContent).toContain(OUTSIDE);
+    // The same map throughout: a sentence is not a rebuild.
+    expect(port.created).toHaveLength(1);
+  });
+
+  it('says nothing over a line the map has streets under', async () => {
+    const port = stubMapPort();
+    const denver = trackGeometry([segment([39.74, -104.99], [39.75, -104.99])]) as TrackGeometry;
+    mounted = await mount(
+      <MapPanel
+        port={port}
+        basemap={BASEMAP}
+        track={denver}
+        subject="route"
+        explorable
+        coverage={COVERAGE}
+      />,
+    );
+    await settle();
+    expect(notice()).not.toBeNull();
+    expect(notice()?.textContent).toBe('');
+  });
+
+  it('says nothing, and draws no frame, where the caller does not know the coverage', async () => {
+    const port = stubMapPort();
+    mounted = await mount(
+      <MapPanel port={port} basemap={BASEMAP} track={aTrack()} subject="route" explorable />,
+    );
+    await settle();
+    expect(notice()).toBeNull();
+    expect(document.querySelector('.oyl-map')?.nextElementSibling?.className).toBe(
+      'oyl-map__attribution',
+    );
+  });
+
+  it('says nothing with map tiles off, where there are no streets anywhere to be outside of', async () => {
+    const port = stubMapPort();
+    mounted = await mount(
+      <MapPanel
+        port={port}
+        basemap={BASEMAP}
+        track={aTrack()}
+        tiles={false}
+        subject="route"
+        explorable
+        coverage={COVERAGE}
+      />,
+    );
+    await settle();
+    expect(notice()).toBeNull();
+    expect(document.body.textContent).not.toContain(OUTSIDE);
+  });
+
+  it('tells the planner to move back or find a place, on its empty map too', async () => {
+    const port = stubMapPort();
+    const editing: MapEditing = {
+      waypoints: [],
+      pointer: { tap: () => undefined, moveWaypoint: () => undefined, dragLine: () => undefined },
+      emptyView: LONDON_VIEW,
+    };
+    mounted = await mount(
+      <MapPanel
+        port={port}
+        basemap={BASEMAP}
+        track={undefined}
+        subject="draft"
+        editing={editing}
+        coverage={COVERAGE}
+      />,
+    );
+    await settle();
+    expect(notice()?.textContent).toBe(
+      'There is no map here: it has streets in the United States only. Move the map back, or find a place, to draw on roads.',
+    );
   });
 });

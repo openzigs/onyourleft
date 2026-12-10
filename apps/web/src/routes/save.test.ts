@@ -101,7 +101,7 @@ describe('importing a route — #73 criterion 4', () => {
     expect(record.updatedAt).toBe(NOW);
   });
 
-  it('refuses a file that is not a route, passing the importer’s own words through', () => {
+  it('refuses a file that is not a route, keeping the importer’s own words as the detail — #4017', () => {
     const outcome = routeFromGpx('<?xml version="1.0"?>\n<gpx version="1.1"></gpx>', {
       id: routeId('route-1'),
       owner: ATHLETE,
@@ -111,10 +111,32 @@ describe('importing a route — #73 criterion 4', () => {
     expect(outcome.status).toBe('refused');
     if (outcome.status !== 'refused') return;
     expect(outcome.refusal.code).toBe('not-a-route');
-    expect(outcome.refusal.message).toContain('<rte>');
+    expect(outcome.refusal.message).toBe('empty.gpx has no route in it that this app can follow.');
+    expect(outcome.refusal.detail).toContain('<rte>');
   });
 
-  it('refuses a file that is not readable at all, and names the file', () => {
+  it('says a route with no heights has none, and keeps the importer’s words — #4017', () => {
+    const flat =
+      '<?xml version="1.0"?>\n<gpx version="1.1"><rte>' +
+      '<rtept lat="40" lon="-75"></rtept><rtept lat="40.01" lon="-75"></rtept>' +
+      '</rte></gpx>';
+    const outcome = routeFromGpx(flat, {
+      id: routeId('route-1'),
+      owner: ATHLETE,
+      fileName: 'flat.gpx',
+      now: NOW,
+    });
+    expect(outcome.status).toBe('refused');
+    if (outcome.status !== 'refused') return;
+    expect(outcome.refusal.message).toBe(
+      'flat.gpx has no heights in it, so this app cannot make a route from it.',
+    );
+    expect(outcome.refusal.detail).toContain('elevation');
+    // CLAUDE.md §6: a coordinate's value is in no message about the file.
+    expect(`${outcome.refusal.message} ${outcome.refusal.detail ?? ''}`).not.toMatch(/40\.01|-75/);
+  });
+
+  it('refuses a file that is not readable at all in a plain sentence, the parser’s words as the detail — #4017', () => {
     const outcome = routeFromGpx('<gpx><rte><rtept lat="1"', {
       id: routeId('route-1'),
       owner: ATHLETE,
@@ -124,7 +146,10 @@ describe('importing a route — #73 criterion 4', () => {
     expect(outcome.status).toBe('refused');
     if (outcome.status !== 'refused') return;
     expect(outcome.refusal.code).toBe('unreadable-file');
-    expect(outcome.refusal.message).toContain('broken.gpx');
+    expect(outcome.refusal.message).toBe('broken.gpx isn’t a route this app can read.');
+    expect(outcome.refusal.detail).toBeDefined();
+    expect(outcome.refusal.detail).not.toBe('');
+    expect(outcome.refusal.message).not.toContain(outcome.refusal.detail ?? '');
   });
 });
 

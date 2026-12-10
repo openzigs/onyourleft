@@ -132,6 +132,7 @@ async function panelText(on: Rig): Promise<string> {
       onClearTarget={() => undefined}
       workoutOwnsTarget={false}
       announcementsOn={false}
+      testOver={undefined}
     />,
   );
   return (mounted.container.textContent ?? '').replace(/\s+/g, ' ');

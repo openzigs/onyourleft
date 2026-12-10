@@ -162,6 +162,7 @@ printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
 { : >&9; } 2> /dev/null && printf 'fd9-open scan\n' >> "${FAKE_LOG}"
 [ "${FAKE_CVE:-}" = fail ] && exit 1
 [ "${FAKE_CVE:-}" = vex ] && { printf 'scan-image-cves: CVE003 x is not a project VEX document\n' >&2; exit 1; }
+[ "${FAKE_CVE:-}" = inside ] && { printf 'scan-image-cves: CVE002 img: CVE-1 in p scan-image-cves: CVE003 q 1, fixed in 2 (HIGH)\n' >&2; exit 1; }
 exit 0
 STUB
 printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/instance/deploy/vps/secrets-alloy/\napps/instance/deploy/vps/.deployed\n' > "${SEED}/.gitignore"
@@ -500,6 +501,18 @@ if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan -- the project VEX document wa
   ok 'an image whose project VEX document is refused is not started, and says why'
 else
   bad 'an image whose project VEX document is refused is not started, and says why'
+fi
+
+# #4112: only a line that starts with CVE003 is a refused VEX document; a CVE
+# line whose package name holds the same words is a CVE.
+new_box
+FAKE_CVE=inside run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan -- the image holds a critical or high CVE' <<< "${out}" &&
+  ! grep -qF 'CVE003' <<< "${out}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'a CVE line holding the CVE003 words mid-line is reported as a CVE, and not started'
+else
+  bad 'a CVE line holding the CVE003 words mid-line is reported as a CVE, and not started'
 fi
 
 new_box

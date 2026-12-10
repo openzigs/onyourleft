@@ -357,6 +357,35 @@
  * threshold". The card adds the threshold rule's "100%", read from inside the
  * drawing's `aria-hidden` wrapper, and the zone key's lines follow the card
  * now, which reorders them. Nothing else moves.
+ *
+ * ⚠️ **Re-recorded by #4016, awaiting the owner's approval of its wording**,
+ * on the Credits screen's two walks only, when each source became one credit
+ * with its files and changes under *Details*, and the package lists folded.
+ * ONE line is REWORDED, the brand art's credit: "Matthew Cronin — the
+ * original, under CC-BY-4.0." is "Brand illustrations by Matthew Cronin — the
+ * original, under CC-BY-4.0.", the owner's ruling of 2026-12-08 on #4016.
+ * Added: the intro's "Each credit’s details list the files taken from the
+ * work and what was changed in them.", "Made with an AI image tool and edited
+ * by the project.", the credits' "Modified by this app.", "Partly modified by
+ * this app." and "What changed is in the details.", the toggles' "Details",
+ * "List the 80 packages" and "List the 50 native libraries". The colour map's
+ * modification note and file move after the line they now follow. Nothing is
+ * dropped: every file path and modification note still renders, behind its
+ * credit's toggle.
+ *
+ * ⚠️ **Re-recorded by #4013, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only, when the menus' music came
+ * to play on the Home screen alone. Three lines are REWORDED, named in
+ * {@link REWORDED_SINCE_3642}: the Music ⓘ's two sentences and the switch
+ * "Play music in the menus", now "Play music on the Home screen". Nothing is
+ * added or dropped.
+ *
+ * ⚠️ **One record added by #4082, awaiting the owner's approval of its
+ * wording**: {@link FAULTED_IMPORT_KEY}, the Import job after a GPX imported
+ * WITH faults (`transfer/testing.ts` §`faultedGpx`). Its Detail cell says the
+ * faults in plain sentences (`import-batch.ts` §`FAULT_SENTENCE`) and keeps
+ * the parser's own under a Details toggle, both recorded. No other record
+ * changes.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -367,16 +396,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
-import { ALL_ROUTES, routeById, type RouteDefinition } from '../shell/routes';
+import { ALL_ROUTES, hrefForSelection, routeById, type RouteDefinition } from '../shell/routes';
 import {
   everySelection,
+  goToHash,
   openRoute,
   selectFixtureItem,
   visitEverySelection,
 } from '../testing/hierarchy-walk';
-import type { Mounted } from '../testing/mount';
+import { activateWithKeyboard, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
+import { faultedGpx } from '../transfer/testing';
 
 /** `{ "<route id> <empty|populated>": [sentence, …] }`, in first-seen order. */
 type Record_ = Record<string, readonly string[]>;
@@ -534,6 +565,40 @@ async function selectionSentences(
   return record;
 }
 
+/**
+ * #4082: the Import job's record after a file imported with faults. No
+ * fixture's walk imports anything, so the report's Detail cell — its plain
+ * sentences and the parser's words under the toggle — is on no other record.
+ */
+const FAULTED_IMPORT_KEY = 'transfer populated/import, a file imported with faults';
+
+/** Import {@link faultedGpx} on the Import job and read its detail pane. */
+async function faultedImportSentences(): Promise<string[]> {
+  const route = routeById('transfer');
+  const main = await open(route, true);
+  await goToHash(hrefForSelection(route, 'import'));
+  const input = main.querySelector<HTMLInputElement>('#oyl-import-files');
+  if (input === null) throw new Error('the Import job drew no file input');
+  const file = new File([faultedGpx()], 'faulted.gpx');
+  const files: FileList = Object.assign([file], { item: (index: number) => [file][index] ?? null });
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  const start = queryAll<HTMLButtonElement>(main, 'button').find(
+    (button) => button.textContent === 'Import 1 file',
+  );
+  if (start === undefined) throw new Error('no “Import 1 file” button');
+  await activateWithKeyboard(start);
+  const status = (): string => main.querySelector('[role="status"]')?.textContent ?? '';
+  for (let turn = 0; turn < 200 && !status().includes('Finished'); turn += 1) await settle();
+  if (!status().includes('Finished')) throw new Error('the faulted import never finished');
+  const detail = main.querySelector('[data-oyl-pane="detail"]');
+  if (detail === null) throw new Error('transfer → import: no detail pane');
+  const shown = detail.cloneNode(true) as Element;
+  for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+  return sentencesIn(shown);
+}
+
 /** Every route over both fixtures, collected by {@link sentencesFor}. */
 async function recordNow(): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
@@ -554,6 +619,8 @@ async function recordNow(): Promise<Record<string, string[]>> {
       }
     }
   }
+  record[FAULTED_IMPORT_KEY] = await faultedImportSentences();
+  await unmount();
   return record;
 }
 
@@ -580,6 +647,8 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       // #3642, #3648: and every Settings group and every Files job, both ways.
       ...selectionKeys('empty'),
       ...selectionKeys('populated'),
+      // #4082: and the Import job after a file imported with faults.
+      FAULTED_IMPORT_KEY,
     ];
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);
@@ -610,6 +679,13 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       });
     }
   }
+
+  // #4082: the faulted import's Detail cell, held to its record as a job is.
+  it('transfer → import, a file imported with faults, populated', () => {
+    const rendered = new Set(now[FAULTED_IMPORT_KEY]);
+    const lost = (record[FAULTED_IMPORT_KEY] ?? []).filter((sentence) => !rendered.has(sentence));
+    expect(lost, 'sentences the faulted import no longer renders').toEqual([]);
+  });
 
   /** Every sentence `route` renders now, in its list or in any of its parts. */
   function renderedAnywhere(route: RouteDefinition, data: 'empty' | 'populated'): Set<string> {
@@ -693,9 +769,16 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     'Help with Delivery': 'Help with Help in Delivery',
     'Lap race': 'Help in a lap race',
     'Help with Lap race': 'Help with Help in a lap race',
-    // #3663: the ride's sounds' ⓘ says each sound is switched on its own.
+    // #3663: the ride's sounds' ⓘ says each sound is switched on its own;
+    // #3765: and since the tone moved to Advanced, where each switch is.
     'Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.':
-      'Three sounds during a ride, as well as anything your screen reader says, each switched on its own under Play sounds during a ride.',
+      'Three sounds during a ride, as well as anything your screen reader says.',
+    // #4013: the music plays on the Home screen only (owner ruling 2026-12-08).
+    'A music loop in the menus, from your first press.':
+      'A music loop on the Home screen, from your first press there.',
+    'It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.':
+      'It fades out when you leave Home and never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.',
+    'Play music in the menus': 'Play music on the Home screen',
   };
   const REWORDED: Readonly<Record<string, string>> = {
     ...REWORDED_BY_3642,

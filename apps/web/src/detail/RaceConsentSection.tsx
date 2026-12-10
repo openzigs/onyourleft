@@ -4,7 +4,8 @@
  * **"May be raced" — the consent on a ride's own page** (#793, ADR 0021
  * D-5.1, ADR 0039 D-2.1).
  *
- * One checkbox, per ride, **off unless the rider turns it on**, and revocable
+ * One switch (a checkbox with `role="switch"` since #4009), per ride, **off
+ * unless the rider turns it on**, and revocable
  * the same way. It is the one place in the client that sets
  * `ActivityRecord.mayBeRaced`, and it is deliberately NOT the share setting:
  * ADR 0021 D-5.1 says sharing a ride is not consent to being raced, so the
@@ -143,6 +144,10 @@ export function RaceConsentSection({
           <input
             id={boxId}
             type="checkbox"
+            // #4009: the app's own switch, not the browser's checkbox — the
+            // walkthrough read the bare box as a developer screen. Still a
+            // checkbox underneath (`theme.css` §"A SWITCH"), off by default.
+            role="switch"
             checked={consented}
             aria-describedby={sentenceId}
             onChange={(event) => {
