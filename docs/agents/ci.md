@@ -2493,6 +2493,17 @@ writes, the App's setup and the views are in [`docs/roadmap-board.md`](../roadma
 [#1201](https://github.com/openzigs/onyourleft/issues/1201) stays the written plan; the board
 mirrors it.
 
+[`.github/workflows/pr-moves-issue-to-now.yml`](../../.github/workflows/pr-moves-issue-to-now.yml) —
+**`Roadmap: issue to Now`** ([#4175](https://github.com/openzigs/onyourleft/issues/4175)) — runs on
+`pull_request` (`opened`, `reopened`, `ready_for_review`) with the default `GITHUB_TOKEN` at
+`issues: write` and nothing else, and gives every open, non-epic issue the pull request names
+`priority: now`. It checks out nothing: it fetches
+[`scripts/pr-moves-issue-to-now.py`](../../scripts/pr-moves-issue-to-now.py) as it is on the pull
+request's base commit, anonymously, and the script reads the event payload file, so no title or body
+is put into a `run:` line. A fork's pull request skips with a notice. It is not a required check;
+`scripts/check-repo-rules.test.sh` runs its tests, which also hold the workflow's trigger,
+permissions, runner and `run:` lines. The rule is in [`docs/roadmap-board.md`](../roadmap-board.md).
+
 #### The instance's tests write to memory — #2398
 
 ⚠️ **`tests-2` went red on cases of the `instance` project that take about 0.1 s alone**, past

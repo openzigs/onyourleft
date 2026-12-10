@@ -89,6 +89,29 @@ filter**, **grouped by Parent issue**, filtered `is:open` plus the issues closed
 and with the same date fields (**Date fields → Start / Target**). Its bars are the issues inside each
 epic.
 
+## An issue moves to Now when a pull request starts work on it
+
+[#4175](https://github.com/openzigs/onyourleft/issues/4175). When a pull request is opened, reopened
+or marked ready for review, [`.github/workflows/pr-moves-issue-to-now.yml`](../.github/workflows/pr-moves-issue-to-now.yml)
+runs [`scripts/pr-moves-issue-to-now.py`](../scripts/pr-moves-issue-to-now.py). Every open issue the
+pull request names gets `priority: now` in place of its `priority: next` or `priority: later`, so
+the **Now** view shows what is being built:
+
+- **What names an issue:** `Close`/`Closes`/`Closed`, `Fix`/`Fixes`/`Fixed`,
+  `Resolve`/`Resolves`/`Resolved` or `Ref`/`Refs` followed by `#N` in the body, or `[Issue #N]` in
+  the title or a commit's subject line. `Refs #N` counts: to mention an issue a pull request is not
+  working on, write it without a keyword ("see #N").
+- **Left alone:** an epic, a closed issue, a number that is a pull request, and an issue that
+  already has `priority: now` (nothing is written). `priority: high` (the device-check list, #733)
+  stays beside `priority: now`; Now outranks it, so the Tier is Now.
+- **Not undone:** a pull request closed without merging leaves the issue in Now; the owner or a
+  later run relabels it. A merged one closes the issue, which leaves the view as before.
+- **The Tier follows the label** at the nightly sync above: the workflow writes labels only, with the
+  default `GITHUB_TOKEN` (`issues: write`, nothing else), and never the board.
+- A fork's pull request has a read-only token, so it is skipped with a notice and its checks stay
+  green. The workflow is not a required check; its tests (`python3 -I
+  scripts/pr-moves-issue-to-now.test.py`) run in the required check.
+
 ## The weekly status update
 
 With `--status-update` (the workflow always passes it), the script posts a project status update
