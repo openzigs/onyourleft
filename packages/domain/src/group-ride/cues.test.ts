@@ -60,7 +60,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
-import { GROUP_BIKE_LENGTH_METRES } from './spacing';
+import { GROUP_BIKE_LENGTH_METRES, GROUP_LINE_SPACING_METRES } from './spacing';
 
 function bot(id: string, cp = 250): LineMember {
   const capacity: BotCapacity = {
@@ -1026,6 +1026,44 @@ describe('#3622: where to be, when the rider’s place on the road is not their 
       return { ...window, view: { ...window.view, members } };
     });
     expect(kinds(cuesOver(far).said)).not.toContain('hold-place');
+  });
+
+  it('hold-place: on the front, only for a bot whose wheels overlap the rider’s, a bike length up the road at most (#3633)', () => {
+    // The first window with the rider on the front and a bot aside, held six windows
+    // with that bot `aheadM` up the road of the rider's front wheel.
+    const clean = ride({ rider: CLEAN });
+    const at = clean.findIndex(
+      (window) =>
+        window.step.state.aside !== null &&
+        window.step.state.aside !== 'you' &&
+        window.step.roles['you'] === 'on-front',
+    );
+    expect(at).toBeGreaterThan(0);
+    const front = clean[at] as LineWindow;
+    const aside = front.step.state.aside as string;
+    const heldAt = (aheadM: number): readonly LineWindow[] => [
+      ...clean.slice(0, at),
+      ...Array.from({ length: 6 }, (_, n): LineWindow => {
+        const atMs = front.atMs + n * ROTATION_WINDOW_MS;
+        const you = front.view.members['you'] as MemberView;
+        const members = {
+          ...front.view.members,
+          [aside]: {
+            ...(front.view.members[aside] as MemberView),
+            distanceM: you.distanceM + aheadM,
+          },
+        };
+        return { ...front, atMs, view: { ...front.view, atMs, members } };
+      }),
+    ];
+    // Overlapping their wheel for the grace: said.
+    expect(when(cuesOver(heldAt(1)).said, 'hold-place')).toEqual([front.atMs + CUE_PLACE_GRACE_MS]);
+    expect(kinds(cuesOver(heldAt(GROUP_BIKE_LENGTH_METRES)).said)).toContain('hold-place');
+    // Still ahead of their wheel, the rider not yet beside it: nothing.
+    expect(kinds(cuesOver(heldAt(GROUP_BIKE_LENGTH_METRES + 0.1)).said)).not.toContain(
+      'hold-place',
+    );
+    expect(kinds(cuesOver(heldAt(GROUP_LINE_SPACING_METRES)).said)).not.toContain('hold-place');
   });
 });
 

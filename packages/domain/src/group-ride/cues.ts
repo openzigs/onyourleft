@@ -21,7 +21,7 @@
  * | `ease` | the rider's role becomes `drifting-back`, and again every {@link CUE_EASE_REPEAT_MS} while it still is (#3500) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
- * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622). Once a pull-off |
+ * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622); on the front, its wheels overlapping theirs (#3633). Once a pull-off |
  * | `line-up` | the front has pulled off and the rider, on a wheel, is now third in the line: one more change and they are next (#3655). Once a turn |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
  * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
@@ -208,7 +208,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
-import { groupWheelGapM } from './spacing';
+import { GROUP_BIKE_LENGTH_METRES, groupWheelGapM } from './spacing';
 
 /** The events, in the order a rotation meets them. */
 export const CUE_EVENT_KINDS = [
@@ -961,7 +961,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
 
   // #3622: a bot that has pulled off, beside the rider or the wheel ahead of
   // them: up the road of the rider, and no further up it than that wheel. On
-  // the front there is no wheel ahead, and it is anywhere up the road.
+  // the front there is no wheel ahead, and it is beside them while its wheels
+  // overlap theirs, a bike length up the road at most (#3633): further, the
+  // new front is still behind its wheel, where a line at its real length
+  // hands it the front 2.4 m back, and a clean rider is told nothing.
   const { order, aside } = view.rotation.state;
   const seat = order.indexOf(rider);
   const pulledOff = aside !== null && aside !== rider;
@@ -971,9 +974,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     (onFront || onWheel(role)) &&
     member(view.line, aside).distanceM >
       member(view.line, rider).distanceM + CUE_PLACE_LEVEL_METRES &&
-    (seat === 0 ||
-      member(view.line, aside).distanceM <=
-        member(view.line, order[seat - 1] as string).distanceM + CUE_PLACE_LEVEL_METRES);
+    member(view.line, aside).distanceM <=
+      (seat === 0
+        ? member(view.line, rider).distanceM + GROUP_BIKE_LENGTH_METRES
+        : member(view.line, order[seat - 1] as string).distanceM + CUE_PLACE_LEVEL_METRES);
   const besideSinceMs = beside ? (state.besideSinceMs ?? view.line.atMs) : null;
   const holdDue =
     besideSinceMs !== null &&

@@ -664,8 +664,10 @@ function lineTargets(
     // Passing the rider or being passed, as a race's row reads it (§`passing`): level, or
     // closing to be within the time a move across takes. Read only when it is level, a bot
     // the rider rode up on was pushed up the road ahead of them, and the line with it.
+    // Nor for a rider beside the line: they have pulled off, and are out of its lane.
     const makingWay =
       rider !== undefined &&
+      rider.beside !== true &&
       racer.id !== riderId &&
       racer.beside !== true &&
       Math.abs(racer.lateral - rider.lateral) < PACK_ABREAST_METRES &&

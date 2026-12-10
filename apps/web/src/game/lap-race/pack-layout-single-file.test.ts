@@ -81,15 +81,25 @@ describe('a line in single file', () => {
     expect([...withMark]).toStrictEqual([...plain]);
   });
 
-  it('#3633: owes no bot a step as the rider rides up through the line: each stays at its odometer', () => {
-    // The rider rolls up past `b` and level with `a`, a tick at a time: nothing is drawn
-    // anywhere but where the rules have it, so nothing is drawn ahead that the rules have behind.
+  it('#3633: owes no bot a row as the rider rides up through the line and back: each comes back to its odometer', () => {
+    // The rider rolls up past `b` and level with `a`, a tick at a time, and back to their place.
+    // A bot they ride into is held clear of them along the road for the ticks it takes to move
+    // across, a race's pass; never a row, and once they are back nothing is drawn anywhere but
+    // where the rules have it. Until #3633 each seat gained owed the picture a bike length.
     let layout = laid(HELD);
-    for (let along = 100; along <= 100 + 2 * S; along += 0.05) {
-      const field = HELD.map((each) => (each.id === RIDER ? racer(RIDER, along) : each));
+    let most = 0;
+    // At 1 m/s over the line's speed, and under it on the way back: 5 cm a tick of 0.05 s.
+    const ride = (along: number, speed = SPEED): void => {
+      const field = HELD.map((each) => (each.id === RIDER ? racer(RIDER, along, { speed }) : each));
       layout = stepPackLayout(field, RIDER, layout, 0.05, undefined, true);
-      atTheirOdometers(layout);
-    }
+      for (const place of layout.values()) most = Math.max(most, Math.abs(place.shift));
+    };
+    for (let along = 100; along <= 100 + 2 * S; along += 0.05) ride(along, SPEED + 1);
+    for (let along = 100 + 2 * S; along >= 100; along -= 0.05) ride(along, SPEED - 1);
+    for (let tick = 0; tick < 100; tick += 1) ride(100);
+    expect(most).toBeGreaterThan(0);
+    expect(most).toBeLessThan(BIKE_LENGTH_METRES / 2);
+    atTheirOdometers(layout);
   });
 
   it('lays a bot the rider overlaps a place beside them, and back in line once they are clear', () => {
@@ -145,6 +155,19 @@ describe('a racer beside the line', () => {
       const layout = laid([...bots, racer(RIDER, along, { lateral: -1.75, beside: true })]);
       expect(layout.has(RIDER)).toBe(false);
       atTheirOdometers(layout);
+    }
+  });
+
+  it('#3633: when it is the rider, still in the line’s lane as they pull off, no bot moves across for them as the line comes past', () => {
+    // The rider's lane is the game's to move across, and the pull-off is where it starts: a
+    // rider marked beside, not yet across, drifts back down the line a tick at a time.
+    const bots = [racer('a', 100 + S), racer('b', 100), racer('c', 100 - S)];
+    let layout = laid(bots);
+    for (let along = 100 + 2 * S; along >= 100 - 2 * S; along -= 0.05) {
+      const field = [...bots, racer(RIDER, along, { speed: SPEED - 1, beside: true })];
+      layout = stepPackLayout(field, RIDER, layout, 0.05, undefined, true);
+      // Held clear of them along the road as of anyone in its lane, but never moved across.
+      for (const [id, place] of layout) expect(place.aim, id).toBe(0);
     }
   });
 });
