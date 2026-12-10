@@ -36,6 +36,7 @@
 
 import {
   gradeAt,
+  groupWheelGapM,
   type CueCorrectionKind,
   type CueKind,
   type GroupRideKind,
@@ -46,14 +47,18 @@ import {
 import { groupRidePhysics } from '@onyourleft/physics';
 
 import {
+  GROUP_LINE_LANE,
   GROUP_RIDE_RIDER_ID,
   groupRideDrawing,
   groupRideStrip,
   pressGroupPullOff,
+  setGroupSitIn,
   startGroupRideSession,
   stepGroupRideSession,
   type GroupRideSession,
 } from '../../src/game/group-ride/ride-group';
+import { LANE_OFFSETS_METRES } from '../../src/game/lanes';
+import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 import { SIMULATION_STEP_SECONDS } from '../../src/game/simulation';
 
 import type { HarnessCourse } from './courses';
@@ -80,6 +85,9 @@ export const HARNESS_TARGET_KMH = 30;
  */
 export const HARNESS_BOTS = 7;
 
+/** Where the line's lane is across the road, metres. */
+const LINE_LATERAL_METRES = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
+
 /** A tick of a ride, seconds: the game's own step. See the file comment. */
 export const HARNESS_TICK_SECONDS = SIMULATION_STEP_SECONDS;
 
@@ -94,9 +102,19 @@ export interface WindowSample {
   readonly role: RiderRole;
   /** Who is on the front. */
   readonly front: string;
-  /** The largest gap between two neighbours of the line, front first, the rider included where they are in it; metres. */
+  /** Who is on the front's wheel, the second of the line's order, or `null` with nobody there. */
+  readonly second: string | null;
+  /**
+   * The largest gap between two neighbours of the line, front first, the
+   * rider included where they are in it; metres of open road between the
+   * wheels (#3633).
+   */
   readonly widestGapM: number;
-  /** How far the rider is behind the group, the sweep not counted, metres; 0 with nobody ahead. */
+  /**
+   * How far the rider is behind the group, the sweep not counted, metres of
+   * open road between the wheels (#3633); 0 with nobody ahead, or a wheel
+   * overlapped.
+   */
   readonly behindM: number;
   /** The group's speed now, m/s. */
   readonly groupSpeedMps: number;
@@ -106,7 +124,30 @@ export interface WindowSample {
   readonly drawnPlace: number;
   /** How fast the line's bots ride: the first bot in its order, m/s (#3499). */
   readonly lineSpeedMps: number;
+  /**
+   * Whether the strip shows the rider's pull while a bot **of the line** is
+   * drawn ahead of them (#3622): told they are on the front with a rider in
+   * front of them on the screen. The bot that has pulled off is beside the
+   * line and not of it.
+   */
+  readonly pullBehind: boolean;
+  /**
+   * Whether the rider is drawn on a wheel and has none of its shelter
+   * (#3622): in the line's lane, a bot of the line drawn with its back wheel
+   * within {@link DRAWN_WHEEL_METRES} ahead of their front wheel, and their
+   * draft worth under {@link SHELTER_LEAST_SHARE} of their drag. **Behind
+   * the wheel, not overlapping it** (#3633, the owner's choice (b) of
+   * 2026-12-09): a front wheel alongside the wheel ahead gives up shelter in
+   * proportion to the overlap by the rules, and is no wheel held.
+   */
+  readonly exposedOnWheel: boolean;
 }
+
+/** A bot drawn this near ahead of the rider's front wheel is a wheel they are on, metres: the rotation's wheel band. */
+export const DRAWN_WHEEL_METRES = 1;
+
+/** On a wheel that near, the draft is worth a third of the rider's drag (ADR 0038 D-3.1); under this share it is not there: **20 %**. */
+export const SHELTER_LEAST_SHARE = 0.2;
 
 /** A change of the rider's role, at the tick it happened. */
 export interface RoleChange {
@@ -125,7 +166,7 @@ export interface RideRecord {
   /** How many bots rode with the rider. */
   readonly bots: number;
   readonly courseMetres: number;
-  /** The line's order at the start, front first: the order its turns come round in. */
+  /** The line's order at the start, front first. */
   readonly lineOrder: readonly string[];
   readonly windows: readonly WindowSample[];
   /** The rider's role at the start, then every change of it, tick by tick. */
@@ -164,8 +205,9 @@ function membersOf(group: GroupNow, rider: MemberView): ReadonlyMap<string, numb
 
 /**
  * How far the rider is behind the group: the nearest bot ahead of them, the
- * sweep not counted while it is back with them, metres; 0 with none ahead.
- * A sweep that sits on a dropped rider is a wheel to take, not the group.
+ * sweep not counted while it is back with them, metres of open road between
+ * the wheels (#3633); 0 with none ahead, or with its wheel overlapped. A
+ * sweep that sits on a dropped rider is a wheel to take, not the group.
  */
 function behindOf(group: GroupNow, rider: MemberView): number {
   const riderM = rider.distanceM;
@@ -174,10 +216,10 @@ function behindOf(group: GroupNow, rider: MemberView): number {
   for (const [id, bot] of Object.entries(group.state.bots)) {
     if (id !== sweep && bot.distanceM > riderM) nearest = Math.min(nearest, bot.distanceM - riderM);
   }
-  return nearest === Number.POSITIVE_INFINITY ? 0 : nearest;
+  return nearest === Number.POSITIVE_INFINITY ? 0 : Math.max(0, groupWheelGapM(nearest, 0));
 }
 
-/** The widest gap between neighbours of the line as it is ordered, front first; metres. */
+/** The widest gap between neighbours of the line as it is ordered, front first; metres of open road (#3633). */
 function widestGapOf(group: GroupNow, rider: MemberView): number {
   const at = membersOf(group, rider);
   const { order } = group.state.rotation;
@@ -185,7 +227,7 @@ function widestGapOf(group: GroupNow, rider: MemberView): number {
   for (let seat = 1; seat < order.length; seat += 1) {
     const ahead = at.get(order[seat - 1] as string) as number;
     const here = at.get(order[seat] as string) as number;
-    widest = Math.max(widest, ahead - here);
+    widest = Math.max(widest, groupWheelGapM(ahead, here));
   }
   return widest;
 }
@@ -210,6 +252,14 @@ function drawnOf(session: GroupRideSession): ReadonlyMap<string, DrawnMember> {
   return drawn;
 }
 
+/** How far ahead of the rider each bot of the line's order is drawn, metres: under 0 behind them. */
+function lineDrawnAhead(session: GroupRideSession, group: GroupNow): readonly number[] {
+  return session.state.rotation.order
+    .filter((id) => id !== GROUP_RIDE_RIDER_ID)
+    .map((id) => (group.drawn.get(id)?.alongM ?? Number.NaN) - session.rider.distanceM)
+    .filter((by) => !Number.isNaN(by));
+}
+
 /** The rider's place on the screen: one more than the bots drawn ahead of them. */
 export function drawnPlaceOf(group: GroupNow, rider: MemberView): number {
   let ahead = 0;
@@ -228,6 +278,7 @@ export function groupOf(session: GroupRideSession): GroupNow {
     drawn: drawnOf(session),
     riderLateralM: session.riderSteer.offset,
     strip: groupRideStrip(session, true),
+    cue: session.cue,
   };
 }
 
@@ -398,6 +449,8 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
       session = pressGroupPullOff(session);
     }
     ride.pressing = press;
+    // #3446: a rider who sits in does so from the first tick, as the HUD's button does.
+    if (action.sitsIn === true) session = setGroupSitIn(session, true);
     const watts = Math.min(RIDER_MOST_WATTS, Math.max(0, action.wanted));
 
     // The rider, through the same physics at their own mass and the last tick's draft.
@@ -457,11 +510,14 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
     const now = groupOf(session);
     if (session.state.atMs % 1_000 === 0) {
       const { order } = session.state.rotation;
+      const ahead = lineDrawnAhead(session, now).filter((by) => by > 0);
+      const inLane = Math.abs(session.riderSteer.offset - LINE_LATERAL_METRES) < 1e-6;
       ride.windows.push({
         seconds: atSeconds,
         phase: session.phase,
         role: session.role,
         front: order[0] as string,
+        second: order[1] ?? null,
         widestGapM: widestGapOf(now, rider),
         behindM: behindOf(now, rider),
         groupSpeedMps: session.groupSpeedMps,
@@ -470,6 +526,13 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
         lineSpeedMps:
           session.state.bots[order.find((id) => id !== GROUP_RIDE_RIDER_ID) ?? '']?.speedMps ??
           session.groupSpeedMps,
+        pullBehind: now.strip.pullLeftSeconds !== undefined && ahead.length > 0,
+        exposedOnWheel:
+          inLane &&
+          ahead.some(
+            (by) => by - BIKE_LENGTH_METRES >= 0 && by - BIKE_LENGTH_METRES <= DRAWN_WHEEL_METRES,
+          ) &&
+          1 - session.riderDraft < SHELTER_LEAST_SHARE,
       });
     }
     if (ride.groupFinishSeconds === null && Math.max(...membersOf(now, rider).values()) >= total) {

@@ -259,7 +259,7 @@ function workKey(entry: AssetEntry): string {
  * package declares, so no closure does either.
  *
  * The one today is Binomial's **Basis Universal** transcoder, v1.50, which
- * `three@0.185.1` (MIT) vendors under `examples/jsm/libs/basis/` and
+ * `three@0.187.0` (MIT) vendors under `examples/jsm/libs/basis/` and
  * `tools/basis/transcoder-plugin.ts` copies into `realistic/basis/` for the
  * realistic world's KTX2 textures. It is **Apache-2.0** — its README and
  * upstream's `LICENSE` at the v1.50 tag, read by hand on 2026-09-27 because
@@ -287,7 +287,7 @@ export const COPIED_WORKS: readonly AssetEntry[] = [
   'basis_transcoder.wasm',
 ].map((file) => ({
   path: `realistic/basis/${file}`,
-  source: 'Basis Universal v1.50, as three 0.185.1 vendors it, copied into the build',
+  source: 'Basis Universal v1.50, as three 0.187.0 vendors it, copied into the build',
   licence: 'Apache-2.0',
   read: '2026-09-27',
   sha256: '',
@@ -296,6 +296,63 @@ export const COPIED_WORKS: readonly AssetEntry[] = [
   url: 'https://github.com/BinomialLLC/basis_universal',
   modified: 'no',
 }));
+
+/**
+ * Where the project's own brand art is published, which is the `url` every
+ * brand-art row in `ASSETS.toml` records — #4016.
+ *
+ * The owner's ruling of 2026-12-08 on #4016: the brand art was made with an
+ * AI image tool, and the screen says so plainly in place of the sheets' file
+ * names, which were the only place it showed. `credits.test.ts` holds this to
+ * the manifest, so a moved URL is a red test rather than a credit that
+ * silently stops saying it.
+ */
+export const BRAND_ART_URL =
+  'https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand';
+
+/**
+ * The works of one source under one licence, shown as one entry — #4016.
+ *
+ * A work is one (creator, material, licence, modification), so one pack whose
+ * files were changed in different ways was an entry per change, each naming
+ * the same creator, link and licence beside its own paragraph and file list —
+ * the brand art alone lists 47 files — and the page ran to about 27,000 px on
+ * a phone. The credit a reader needs — who, where from, under what — is the
+ * same for all of them, so it is said once, and what was changed in each and
+ * the files it went into are folded beneath it.
+ */
+export interface CreditGroup {
+  readonly creator: string;
+  readonly url?: string;
+  readonly licence: string;
+  /** In manifest order; never empty. */
+  readonly works: readonly CreditedWork[];
+}
+
+/**
+ * The works grouped by creator, link and licence, each group where its first
+ * work was — #4016. Equality on all three, as {@link creditsFrom}'s own key:
+ * two works by one creator from two pages are two sources, and each keeps its
+ * link visible, which CC BY 4.0 §3(a)(1)(A)(iv) asks of a credit.
+ */
+export function groupWorks(works: readonly CreditedWork[]): readonly CreditGroup[] {
+  const groups = new Map<string, { first: CreditedWork; works: CreditedWork[] }>();
+  for (const work of works) {
+    const key = [work.creator, work.url ?? '', work.licence].join('"');
+    const existing = groups.get(key);
+    if (existing === undefined) {
+      groups.set(key, { first: work, works: [work] });
+    } else {
+      existing.works.push(work);
+    }
+  }
+  return [...groups.values()].map(({ first, works: grouped }) => ({
+    creator: first.creator,
+    ...(first.url === undefined ? {} : { url: first.url }),
+    licence: first.licence,
+    works: grouped,
+  }));
+}
 
 /** The credits a manifest yields, and everything that got in the way. */
 export function creditsFrom(manifest: ParsedManifest, copied: readonly AssetEntry[] = []): Credits {

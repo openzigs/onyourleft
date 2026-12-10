@@ -31,6 +31,8 @@
 
 import { seconds, segmentAt, type WorkoutSegment, type WorkoutTimeline } from '@onyourleft/domain';
 
+import { plannedElapsed } from '../workout/now-next';
+import type { WorkoutTestStage } from '../workout/workout-graph';
 import { percentOf } from '../workouts/library';
 
 export interface Upcoming {
@@ -61,17 +63,17 @@ function spokenLength(totalSeconds: number): string {
  * (`workout/session.ts` §`ease`) — on every trainer, including one a Stop used
  * to free — so there IS a target, the least the machine will hold.
  */
-function spokenSegment(segment: WorkoutSegment): string {
+function spokenSegment(segment: WorkoutSegment, of: string): string {
   const length = spokenLength(segment.endsAt - segment.startsAt);
   if (segment.from === undefined || segment.to === undefined) {
     return `${length} of free riding, with the trainer at its lightest`;
   }
   if (segment.from === segment.to) {
-    return `${length} at ${String(percentOf(segment.from))} percent of your threshold`;
+    return `${length} at ${String(percentOf(segment.from))} percent of ${of}`;
   }
   return `${length} rising from ${String(percentOf(segment.from))} to ${String(
     percentOf(segment.to),
-  )} percent of your threshold`;
+  )} percent of ${of}`;
 }
 
 /** Which way the effort moves across the boundary, in a word a rider can prepare for. */
@@ -89,12 +91,22 @@ function direction(current: WorkoutSegment, next: WorkoutSegment): string {
  * The next change, when it is within `lead` seconds of `elapsed`, or nothing.
  *
  * @param elapsed the player's own offset — the ride's clock, never a wall one.
+ * @param against what the shares are of — #3682: a starting point is said as
+ * "your starting point", never as a threshold the rider does not have.
+ * @param test the threshold test's stage — #3832: once its effort has ended,
+ * the cool-down is looked up where it is written, so no ramp step the rider
+ * will never ride is said ahead (`workout/now-next.ts` §`plannedElapsed`).
+ * The boundary returned is then on the written timeline, which is all a key
+ * needs: one boundary, said once.
  */
 export function upcomingBlock(
   timeline: WorkoutTimeline,
-  elapsed: number,
+  ridden: number,
   lead: number,
+  against: 'own' | 'starting-point' = 'own',
+  test?: WorkoutTestStage,
 ): Upcoming | undefined {
+  const elapsed = plannedElapsed(ridden, test);
   const current = segmentAt(timeline, seconds(Math.max(0, elapsed)));
   if (current === undefined) {
     return undefined;
@@ -115,6 +127,10 @@ export function upcomingBlock(
   }
   return {
     boundary,
-    sentence: `${when}: ${direction(current, next)} — ${spokenSegment(next)}.`,
+    // #3682: a test ridden from a starting point never calls it a threshold.
+    sentence: `${when}: ${direction(current, next)} — ${spokenSegment(
+      next,
+      against === 'starting-point' ? 'your starting point' : 'your threshold',
+    )}.`,
   };
 }

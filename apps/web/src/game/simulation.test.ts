@@ -845,6 +845,50 @@ describe('held on a race’s start line — #785', () => {
   });
 });
 
+describe('time passed with nobody riding it — #3621, a group ride’s pause', () => {
+  it('rides none of the time, counts it on the wall clock, and owes the next advance only what follows', () => {
+    const simulation = new GameSimulation(hillyRoute());
+    simulation.advanceTo(0, PEDALLING);
+    simulation.advanceTo(5_000, PEDALLING);
+    const before = simulation.state;
+    // Thirty seconds pass, a frame at a time, the rider pedalling throughout.
+    for (let nowMs = 5_016; nowMs <= 35_000; nowMs += 16) simulation.skipTo(nowMs, PEDALLING);
+    simulation.skipTo(35_000);
+    expect(simulation.state.ride).toBe(before.ride);
+    expect(simulation.state.ridden).toBe(before.ridden);
+    expect(simulation.state.elapsed).toBe(35);
+    // The next quarter second is five steps from the speed the rider had, not a catch-up.
+    const tick = simulation.advanceTo(35_250, PEDALLING);
+    expect(tick).toStrictEqual({ steps: 5, skippedSeconds: 0 });
+    const control = new GameSimulation(hillyRoute());
+    control.advanceTo(0, PEDALLING);
+    control.advanceTo(5_250, PEDALLING);
+    expect(simulation.state.ride.distance).toBe(control.state.ride.distance);
+    expect(simulation.state.ride.speed).toBe(control.state.ride.speed);
+  });
+
+  it('draws the rider in the one place while it passes, whatever part of a step a frame lands in', () => {
+    const simulation = new GameSimulation(hillyRoute());
+    simulation.advanceTo(0, PEDALLING);
+    simulation.advanceTo(5_000, PEDALLING);
+    const at = simulation.state.ride.distance;
+    for (let nowMs = 5_016; nowMs <= 6_000; nowMs += 16) {
+      simulation.skipTo(nowMs);
+      expect(simulation.drawnAt(nowMs).riderDistance).toBe(at);
+    }
+  });
+
+  it('keeps the reading for the HUD, and passes no time before the ride’s first frame', () => {
+    const simulation = new GameSimulation(hillyRoute());
+    simulation.skipTo(60_000, PEDALLING);
+    expect(simulation.state.input).toBe(PEDALLING);
+    expect(simulation.state.elapsed).toBe(0);
+    // The first advance still only establishes the origin.
+    expect(simulation.advanceTo(60_016, PEDALLING).steps).toBe(0);
+    expect(simulation.advanceTo(60_266, PEDALLING).steps).toBe(5);
+  });
+});
+
 describe('a start up the road — #1647', () => {
   it('starts the rider at startMetres, on the gradient there, and rides on from it', () => {
     const simulation = new GameSimulation({ ...hillyRoute(), startMetres: 700 });

@@ -9,6 +9,171 @@
     }
   },
   "paths": {
+    "/.well-known/security.txt": {
+      "get": {
+        "operationId": "getSecurityTxt",
+        "summary": "Where to report a vulnerability in this instance (RFC 9116, #3733): Contact, Expires and Canonical, from the operator’s settings. `not_found` when the operator set none, and from the moment its Expires passes (#3882): an expired file is never served.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/app/confirm": {
+      "get": {
+        "operationId": "getConfirmLinkPage",
+        "summary": "The page a mail’s link opens in a browser (#3509, ADR 0105 D-2.3): it shows the code from the link’s fragment and says to type it into the app, and redeems nothing — the fragment never reaches the server. `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, no third-party resource, and one inline script allowed by its hash.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/app/recover": {
+      "get": {
+        "operationId": "getRecoverLinkPage",
+        "summary": "The page a mail’s link opens in a browser (#3509, ADR 0105 D-2.3): it shows the code from the link’s fragment and says to type it into the app, and redeems nothing — the fragment never reaches the server. `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, no third-party resource, and one inline script allowed by its hash.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/consumer-health-data": {
+      "get": {
+        "operationId": "getConsumerHealthDataPage",
+        "summary": "The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), and only once its operator also sets `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` after the owner approves the text; `not_found` otherwise. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/delete-account": {
+      "get": {
+        "operationId": "getDeleteAccountPage",
+        "summary": "How to delete an account (#4006, #906), rendered at build time from `docs/delete-your-account.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -68,7 +233,7 @@
     "/instance": {
       "get": {
         "operationId": "getInstance",
-        "summary": "What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes.",
+        "summary": "What the operator calls this instance, or null — the name a rider’s app shows once connected (#777) — and the date its terms of service in force took effect, or null for none (#909): a rider’s app tells them when it changes. And whether it takes usernames (#3509): `off`, `on`, or `required` — the hosted sign-up, which asks a new rider for a username, an email address, the 18+ declaration and the consent to health data — so the app asks for them before it signs up.",
         "responses": {
           "200": {
             "description": "OK",
@@ -88,11 +253,20 @@
                         "string",
                         "null"
                       ]
+                    },
+                    "usernames": {
+                      "type": "string",
+                      "enum": [
+                        "off",
+                        "on",
+                        "required"
+                      ]
                     }
                   },
                   "required": [
                     "name",
-                    "termsVersion"
+                    "termsVersion",
+                    "usernames"
                   ],
                   "additionalProperties": false
                 }
@@ -228,6 +402,39 @@
                 "schema": {
                   "type": "object",
                   "description": "An OpenAPI 3.1 document."
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/privacy": {
+      "get": {
+        "operationId": "getPrivacyPolicyPage",
+        "summary": "The project’s privacy policy (#4006), rendered at build time from `docs/privacy-policy.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1089,7 +1296,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1110,7 +1317,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1159,12 +1367,100 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "rideMinutes",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1240,7 +1536,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1261,7 +1557,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1310,12 +1607,100 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "rideMinutes",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1329,7 +1714,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -1373,7 +1765,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1394,7 +1786,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1443,12 +1836,100 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "rideMinutes",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1538,7 +2019,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1559,7 +2040,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1608,12 +2090,100 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "rideMinutes",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1627,7 +2197,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -1671,7 +2248,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1692,7 +2269,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1741,12 +2319,100 @@
                         "hosted"
                       ],
                       "additionalProperties": false
+                    },
+                    "allowance": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "properties": {
+                        "freeWriteUps": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "writeUps": {
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rePlans": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "ceilingReached": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "freeWriteUps",
+                        "writeUps",
+                        "rePlans",
+                        "rideMinutes",
+                        "ceilingReached"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
                     "key",
                     "consent",
-                    "offered"
+                    "offered",
+                    "allowance"
                   ],
                   "additionalProperties": false
                 }
@@ -1827,7 +2493,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -1928,7 +2601,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2256,7 +2936,7 @@
     "/v1/analysis/pacer/decide": {
       "post": {
         "operationId": "decidePacer",
-        "summary": "One line from your AI pacer (#2712, ADR 0072; #2835, ADR 0083): `input` is the ride as it stands, exactly `@onyourleft/domain`’s `ModelPacerInput` — the pacer’s W/kg, what it is doing (its intent, by how many percent, and the seconds held), why (`reason`, one of a closed list your device chose it by) and whether the ride has just started, your gap to it, your W/kg, whether you are in its draft, the grade ahead, the metres to the finish and the seconds ridden, and since #2760, each only when its sensor is live, your power over 3 s and the last minute with its zone, trend and time at or above threshold, your cadence, and your heart rate with its zone and trend, and up to three of the pacer’s own last lines, and since #2777 where you are against it (`ahead`, `level` or `behind`) and how the gap is moving, and since #2794 the course ahead of the pacer (the next climb and descent, and the climbing left), and since #2835 the gap in seconds, how long you have been where you are, and how the gap, your power, cadence and heart rate have drifted, as numbers; no coordinate, no name — at most 2 048 characters. A state without `reason` (a device from before #2835) is `validation_failed`. Answers `say` and nothing else: one line of feedback of at most 80 characters with no number but a cadence or power target, no metric name and no health wording, or \"\". **No power, ever, and no plan or intent**: your device decides what the pacer does before it asks, so no answer moves the pacer, and nothing of it reaches a trainer. The same consent as AI bots, the same model slot (`POST /v1/analysis/tactics/start` and `end`), the same rate limit and the same model call, with no tools and no reasoning. `tactics_invalid` when the model’s answer was not such a line or its line did not pass, `tactics_failed` when it gave none in time; either costs a line and nothing else.",
+        "summary": "One line from your AI pacer (#2712, ADR 0072; #2835, ADR 0083): `input` is the ride as it stands, exactly `@onyourleft/domain`’s `ModelPacerInput` — the pacer’s W/kg, what it is doing (its intent, by how many percent, and the seconds held), why (`reason`, one of a closed list your device chose it by) and whether the ride has just started, your gap to it, your W/kg, whether you are in its draft, the grade ahead, the metres to the finish and the seconds ridden, and since #2760, each only when its sensor is live, your power over 3 s and the last minute with its zone, trend and time at or above threshold, your cadence, and your heart rate with its zone and trend, and up to three of the pacer’s own last lines, and since #2777 where you are against it (`ahead`, `level` or `behind`) and how the gap is moving, and since #2794 the course ahead of the pacer (the next climb and descent, and the climbing left), and since #2835 the gap in seconds, how long you have been where you are, and how the gap, your power, cadence and heart rate have drifted, as numbers; no coordinate, no name — at most 2 048 characters. A state without `reason` (a device from before #2835) is `validation_failed`. Answers `say` and nothing else: one line of feedback of at most 80 characters with no number but a cadence or power target, no metric name and no health wording, or \"\". **No power, ever, and no plan or intent**: your device decides what the pacer does before it asks, so no answer moves the pacer, and nothing of it reaches a trainer. The same consent as AI bots, the same model slot (`POST /v1/analysis/tactics/start` and `end`), the same rate limit and the same model call, with no tools and no reasoning. `tactics_invalid` when the model’s answer was not such a line or its line did not pass, `tactics_failed` when it gave none in time; either costs a line and nothing else. On the project’s hosted instance, where `GET /v1/analysis/tactics` says `hosted` (#4004), the same prompt goes to its hosted model service on the instance’s own key instead, masked, with no tools: each call is first admitted against your monthly minutes of the AI pacer and AI bots (a minute with any call counts once) and the month’s spending ceiling, before any key is read — `hosted_quota_used`, `hosted_ceiling_reached` or `hosted_unavailable` otherwise — and takes no slot.",
         "security": [
           {
             "session": []
@@ -2311,7 +2991,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2320,7 +3007,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "One of `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
+            "description": "One of `hosted_unavailable`, `hosted_quota_used`, `hosted_ceiling_reached`, `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2357,7 +3044,7 @@
     "/v1/analysis/pacer/warm": {
       "post": {
         "operationId": "warmPacer",
-        "summary": "You turned the AI pacer on (#2835, ADR 0083 D-4): a call of the pacer’s own shape about a fixed ride, with nothing of yours in it, goes out to load the model and have it read the pacer’s words, so the first line of your ride is not a cold load. Answers 202 at once; `warming` is false when a warm-up of yours is already out. **It takes no model slot**: write-ups do not wait for it and nobody’s race is refused for it. `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`.",
+        "summary": "You turned the AI pacer on (#2835, ADR 0083 D-4): a call of the pacer’s own shape about a fixed ride, with nothing of yours in it, goes out to load the model and have it read the pacer’s words, so the first line of your ride is not a cold load. Answers 202 at once; `warming` is false when a warm-up of yours is already out. **It takes no model slot**: write-ups do not wait for it and nobody’s race is refused for it. `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`. On the project’s key (#4004) nothing is sent and `warming` is false.",
         "security": [
           {
             "session": []
@@ -2388,7 +3075,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2424,7 +3118,7 @@
     "/v1/analysis/replans": {
       "post": {
         "operationId": "startReplanJob",
-        "summary": "Queue a re-plan of the workout you are riding (ADR 0048), on a model this instance reaches (`source`: `instance-local`, or `instance-hosted` on your own key only). `input` is `{ revision, summarySeq, currentBlock, goals, blocks, summaries }`: the plan's revision and the summary's number, the block being ridden, your typed workout goals, the plan's blocks as shares of threshold power with no label, and one summary for each block ridden (seconds, heart rate, seconds in range, mean power as a share, cadence, rescues, an effort check-in). Its exact shape and nothing else, no picture, at most 8 KiB. `templateVersion` is `re-plan-1`. Answers 202 at once with a job's id; read, follow, cancel and acknowledge it through the job routes. Its `result` event is `{ status: \"succeeded\", proposal }`, where `proposal` is one `{ revision, summarySeq, move, reason }` from the closed lists of moves and reasons, or `null` when the workout should stay as it is; or `{ status: \"failed\", failure }` with no proposal. It carries no text, and the instance changes nothing: your device decides whether to apply a proposal. `job_running` while you have a job of either kind queued or running, `rate_limited` past 24 re-plans an hour on an instance with the default limits, and `analysis_off` when this instance has no model at all. `local_unavailable` or `hosted_unavailable` (#2609) when its operator does not offer you that source now, and nothing is queued: the plan stays as it is.",
+        "summary": "Queue a re-plan of the workout you are riding (ADR 0048), on a model this instance reaches (`source`: `instance-local`, or `instance-hosted` on your own key only). `input` is `{ revision, summarySeq, currentBlock, goals, blocks, summaries }`: the plan's revision and the summary's number, the block being ridden, your typed workout goals, the plan's blocks as shares of threshold power with no label, and one summary for each block ridden (seconds, heart rate, seconds in range, mean power as a share, cadence, rescues, an effort check-in). Its exact shape and nothing else, no picture, at most 8 KiB. `templateVersion` is `re-plan-1`. Answers 202 at once with a job's id; read, follow, cancel and acknowledge it through the job routes. Its `result` event is `{ status: \"succeeded\", proposal }`, where `proposal` is one `{ revision, summarySeq, move, reason }` from the closed lists of moves and reasons, or `null` when the workout should stay as it is; or `{ status: \"failed\", failure }` with no proposal. It carries no text, and the instance changes nothing: your device decides whether to apply a proposal. `job_running` while you have a job of either kind queued or running, `rate_limited` past 24 re-plans an hour on an instance with the default limits, and `analysis_off` when this instance has no model at all. `local_unavailable` or `hosted_unavailable` (#2609) when its operator does not offer you that source now, and nothing is queued: the plan stays as it is. `hosted_unavailable` too for `instance-hosted` on any key, before anything is read, on an instance whose operator refuses every hosted re-plan (#3992).",
         "security": [
           {
             "session": []
@@ -2490,7 +3184,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2533,7 +3234,7 @@
     "/v1/analysis/replans/warm": {
       "post": {
         "operationId": "warmReplanModel",
-        "summary": "A workout ride of yours with re-plans on is starting (#2841): load this instance's local model now, so the ride's first re-plan does not wait for it to load. `source` is the one your re-plans will name. Answers 202 at once, before the model is loaded; `warming` says one call went out — shaped as a re-plan's first, about a fixed workout nobody rode, with nothing of yours in it, its answer read by nothing. `false` for `instance-hosted`, which no instance loads. At most 6 an hour (`rate_limited`), one at a time. `analysis_off`, `local_unavailable` and `hosted_unavailable` as for a re-plan, and nothing is sent.",
+        "summary": "A workout ride of yours with re-plans on is starting (#2841): load this instance's local model now, so the ride's first re-plan does not wait for it to load. `source` is the one your re-plans will name. Answers 202 at once, before the model is loaded; `warming` says one call went out — shaped as a re-plan's first, about a fixed workout nobody rode, with nothing of yours in it, its answer read by nothing. `false` for `instance-hosted`, which no instance loads. At most 6 an hour (`rate_limited`), one at a time. `analysis_off`, `local_unavailable` and `hosted_unavailable` as for a re-plan (#3992 included), and nothing is sent.",
         "security": [
           {
             "session": []
@@ -2590,7 +3291,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2647,7 +3355,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -2682,6 +3390,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2689,7 +3400,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -2726,7 +3438,7 @@
     "/v1/analysis/tactics/consent": {
       "post": {
         "operationId": "recordBotTacticsConsent",
-        "summary": "Record your consent to this instance’s own local model choosing your lap-race bots’ tactics (ADR 0071 D-5.2). `instance` and `modelAddress` must be the ones `GET /v1/analysis/tactics` says now, else `validation_failed`. Replaces any consent you had. A change of the local model’s address withdraws it: your next race asks again. `local_unavailable` when no local model is offered to you.",
+        "summary": "Record your consent to this instance’s own local model — or, where the status says `hosted` (#4004), its hosted model service — choosing your lap-race bots’ tactics and writing your AI pacer’s lines (ADR 0071 D-5.2). `instance` and `modelAddress` must be the ones `GET /v1/analysis/tactics` says now, else `validation_failed`. Replaces any consent you had. A change of the model’s address withdraws it: your next race asks again. `local_unavailable` when no model is offered to you.",
         "security": [
           {
             "session": []
@@ -2763,7 +3475,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -2798,6 +3510,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2805,7 +3520,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -2819,7 +3535,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -2860,7 +3583,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -2895,6 +3618,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -2902,7 +3628,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -2939,7 +3666,7 @@
     "/v1/analysis/tactics/decide": {
       "post": {
         "operationId": "decideBotTactics",
-        "summary": "One decision for ONE of your AI bots (ADR 0071 D-3; one bot a call since #2836, ADR 0081): `input` is that bot’s ask, exactly `@onyourleft/domain`’s `ModelTacticsInput` — the race as it stands (laps, the course ahead of the leading bot since #2794, your rank, gaps and W/kg, and every racing bot’s seat, style, rank, move and gap), the story so far in numbers and closed words (seconds raced, laps left, the break, the lull, how the bots are for energy), and last the bot asked about: its style and strengths, the seconds since its last move, its move, rank, gaps, W′ share, laps and metres to the line, grade ahead and metres to the next climb, its cue words, and the menu of two to four moves your device offers it; no coordinate, no name — at most 4 096 characters. Answers `reason`, a word from a closed list, and `move`, one from that menu, with an `effort` word when the model named one. **No power, ever.** The model is given no tools, asked for no reasoning, and its text is neither kept nor returned. `tactics_invalid` when its answer was not such a pick, a move off the menu included, `tactics_failed` when it gave none in time; on either, and on every refusal, the bot rides its usual tactics. An ask of the shape sent before #2836 is `validation_failed`. Takes or refreshes the model race slot as `start` does. `rate_limited` past 90 a minute on an instance with the default limits, or while one of yours is out.",
+        "summary": "One decision for ONE of your AI bots (ADR 0071 D-3; one bot a call since #2836, ADR 0081): `input` is that bot’s ask, exactly `@onyourleft/domain`’s `ModelTacticsInput` — the race as it stands (laps, the course ahead of the leading bot since #2794, your rank, gaps and W/kg, and every racing bot’s seat, style, rank, move and gap), the story so far in numbers and closed words (seconds raced, laps left, the break, the lull, how the bots are for energy), and last the bot asked about: its style and strengths, the seconds since its last move, its move, rank, gaps, W′ share, laps and metres to the line, grade ahead and metres to the next climb, its cue words, and the menu of two to four moves your device offers it; no coordinate, no name — at most 4 096 characters. Answers `reason`, a word from a closed list, and `move`, one from that menu, with an `effort` word when the model named one. **No power, ever.** The model is given no tools, asked for no reasoning, and its text is neither kept nor returned. `tactics_invalid` when its answer was not such a pick, a move off the menu included, `tactics_failed` when it gave none in time; on either, and on every refusal, the bot rides its usual tactics. An ask of the shape sent before #2836 is `validation_failed`. Takes or refreshes the model race slot as `start` does. `rate_limited` past 90 a minute on an instance with the default limits, or while one of yours is out. On the project’s hosted instance, where `GET /v1/analysis/tactics` says `hosted` (#4004), the same prompt goes to its hosted model service on the instance’s own key instead, masked, with no tools: each call is first admitted against your monthly minutes of the AI pacer and AI bots (a minute with any call counts once) and the month’s spending ceiling, before any key is read — `hosted_quota_used`, `hosted_ceiling_reached` or `hosted_unavailable` otherwise — and takes no slot.",
         "security": [
           {
             "session": []
@@ -3023,7 +3750,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -3032,7 +3766,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "One of `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
+            "description": "One of `hosted_unavailable`, `hosted_quota_used`, `hosted_ceiling_reached`, `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3110,7 +3844,7 @@
     "/v1/analysis/tactics/start": {
       "post": {
         "operationId": "startBotTacticsRace",
-        "summary": "Your AI-bots race, or your ride with an AI pacer (ADR 0072), is starting (ADR 0071 D-6): it takes this instance’s one model race slot, and post-ride write-ups on this instance wait while it runs — none already running is stopped, and a re-plan does not wait. Answers 202 at once; `warming` says a call of the same shape about a fixed race, with nothing of yours in it, has gone out to load the model, so the first decision is not late. The slot is let go by `POST /v1/analysis/tactics/end`, after 30 s with no tactics request, or 2 hours after it was taken, whichever is first. `tactics_busy` while another rider’s AI-bots race holds it; `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`.",
+        "summary": "Your AI-bots race, or your ride with an AI pacer (ADR 0072), is starting (ADR 0071 D-6): it takes this instance’s one model race slot, and post-ride write-ups on this instance wait while it runs — none already running is stopped, and a re-plan does not wait. Answers 202 at once; `warming` says a call of the same shape about a fixed race, with nothing of yours in it, has gone out to load the model, so the first decision is not late. The slot is let go by `POST /v1/analysis/tactics/end`, after 30 s with no tactics request, or 2 hours after it was taken, whichever is first. `tactics_busy` while another rider’s AI-bots race holds it; `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`. On the project’s key (#4004) there is no slot and nothing to load: it passes the same gates and answers `warming` false.",
         "security": [
           {
             "session": []
@@ -3141,7 +3875,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -3307,6 +4048,24 @@
                         "reasons"
                       ],
                       "additionalProperties": false
+                    },
+                    "username": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3315,7 +4074,10 @@
                     "registrationState",
                     "adultConfirmedAt",
                     "moderatorRole",
-                    "publicRooms"
+                    "publicRooms",
+                    "username",
+                    "healthDataConsentedAt",
+                    "healthDataConsentVersion"
                   ],
                   "additionalProperties": false
                 }
@@ -3352,7 +4114,7 @@
     "/v1/auth/account-changes": {
       "get": {
         "operationId": "listAccountChanges",
-        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry another key made since this device last acknowledged. Sealed only.",
+        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.",
         "security": [
           {
             "session": []
@@ -3386,7 +4148,8 @@
                               "address_cleared",
                               "link_code_minted",
                               "key_added",
-                              "key_revoked"
+                              "key_revoked",
+                              "username_set"
                             ]
                           },
                           "actorKey": {
@@ -3452,7 +4215,8 @@
                               "address_cleared",
                               "link_code_minted",
                               "key_added",
-                              "key_revoked"
+                              "key_revoked",
+                              "username_set"
                             ]
                           },
                           "actorKey": {
@@ -3693,6 +4457,24 @@
                         "reasons"
                       ],
                       "additionalProperties": false
+                    },
+                    "username": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
                     }
                   },
                   "required": [
@@ -3701,7 +4483,10 @@
                     "registrationState",
                     "adultConfirmedAt",
                     "moderatorRole",
-                    "publicRooms"
+                    "publicRooms",
+                    "username",
+                    "healthDataConsentedAt",
+                    "healthDataConsentVersion"
                   ],
                   "additionalProperties": false
                 }
@@ -4454,7 +5239,7 @@
     "/v1/auth/recover": {
       "post": {
         "operationId": "recoverAccount",
-        "summary": "Add this device’s key to an athlete with a recovery code, or with a code mailed to an established recovery address where the operator enabled email recovery, and a signed `oyl-recover-v1` statement. A mailed code is re-checked as it is spent: its address must still be bound and past its first week, or it is `address_unbound`. With `reset`, the recovery codes are replaced — the new ones answered once, here — and every recovery address, pending confirmation, mailed code and link code is cleared or voided. With `revokeOtherKeys`, every other key is revoked as a plain revoke would (each one’s held addresses cleared), and every mailed code and link code voided. All of it in one transaction.",
+        "summary": "Add this device’s key to an athlete with a recovery code, or with a code mailed to an established recovery address where the operator enabled email recovery, and a signed `oyl-recover-v1` statement. A mailed code is re-checked as it is spent: its address must still be bound and past its first week, or it is `address_unbound`. With `reset`, the recovery codes are replaced — the new ones answered once, here — and every recovery address, pending confirmation, mailed code and link code is cleared or voided. With `revokeOtherKeys`, every other key is revoked as a plain revoke would (each one’s held addresses cleared), and every mailed code and link code voided. All of it in one transaction. A reset whose answer was lost may be asked again by the same device with the same code, within ten minutes and before that device signs in: the codes are replaced again and answered, rather than `key_in_use`. That retry replaces the codes and nothing else: one that also asks for `revokeOtherKeys` is `key_in_use`.",
         "x-oyl-sealed": "only",
         "requestBody": {
           "required": true,
@@ -4576,7 +5361,7 @@
     "/v1/auth/recover/email": {
       "post": {
         "operationId": "requestEmailRecovery",
-        "summary": "Email a single-use recovery code — a code to type into the app, never a link — to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing). The same answer either way. `not_found` where the operator has not enabled email recovery.",
+        "summary": "Email a single-use recovery code to an address, if it is an established recovery address of an athlete here (one in its first week recovers nothing) — or, where the instance takes usernames (#3509), to every established address of the account a `username` names: signing in by email on a new device is this route and `recover` (ADR 0105 D-2.3). Send `address` or `username`, one of the two. The same answer, in the same time, whether or not either exists. The mail carries a code to type into the app, and also an `https:` link on this origin with the code in its fragment only where the operator declared that TLS ends on this machine. `not_found` where the operator has not enabled email recovery, or for a `username` where the instance takes none.",
         "x-oyl-sealed": "only",
         "requestBody": {
           "required": true,
@@ -4587,11 +5372,12 @@
                 "properties": {
                   "address": {
                     "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
                   }
                 },
-                "required": [
-                  "address"
-                ],
+                "required": [],
                 "additionalProperties": false
               }
             }
@@ -4992,6 +5778,15 @@
                   },
                   "confirmsAdult": {
                     "type": "boolean"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "consentsToHealthData": {
+                    "type": "boolean"
+                  },
+                  "healthDataConsentVersion": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -5086,6 +5881,9 @@
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
           },
+          "409": {
+            "$ref": "#/components/responses/username_taken"
+          },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
           },
@@ -5177,6 +5975,221 @@
           },
           "403": {
             "$ref": "#/components/responses/sealed_required"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/auth/username": {
+      "post": {
+        "operationId": "setUsername",
+        "summary": "Choose or change this athlete’s username (#3509, ADR 0105 D-2.2): 3 to 30 of `a-z 0-9 - _`, compared case-folded, not a reserved word. A sign-in name, never shown to another rider. `username_taken` when another account holds it — the one answer that says a name exists, so every try is rate-limited per athlete. `not_found` where the instance takes no usernames.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "username"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "username": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "username"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/sealed_required"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "$ref": "#/components/responses/username_taken"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/billing/mail": {
+      "post": {
+        "operationId": "requestBillingMail",
+        "summary": "Mail a single-use BILLING code, good for 15 minutes, for the web account page (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1) — to an established recovery address, or to every established address of the account a `username` names. Its own kind of token: it adds no device key, recovers nothing, confirms nothing and reaches no sync, history or analysis route. The same answer whether or not either exists. In plaintext: the page is a browser, which seals nothing, so it is served only where the operator declared that TLS ends on this machine (`OYL_INSTANCE_TLS_ENDS_ON_BOX`) on an `https:` origin, with mail; `not_found` anywhere else.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "address": {
+                    "type": "string"
+                  },
+                  "username": {
+                    "type": "string"
+                  }
+                },
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "No content"
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
+    "/v1/billing/session": {
+      "post": {
+        "operationId": "createBillingSession",
+        "summary": "Spend a billing code for a billing session, good for an hour, that reaches billing alone (#3509, ADR 0105 D-2.3): ONLY by this POST, from the page’s own button or its typed code, and never by the GET that opening a link makes — a mail scanner that fetches a link spends nothing. Its address is re-checked as it is spent (`address_unbound`). The session is no session of the device routes: every one of them answers it `unauthenticated`. Counted per client address (`rate_limited`), as every try at a code takes the store’s write lock. In plaintext, as the page is a browser, and `not_found` where `POST /v1/billing/mail` is.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "token": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "token"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "billingSession": {
+                      "type": "string"
+                    },
+                    "expiresAt": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "billingSession",
+                    "expiresAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "401": {
+            "description": "One of `code_unknown`, `code_used`, `code_expired`, `address_unbound`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -5563,7 +6576,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -5790,7 +6810,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -5816,7 +6843,7 @@
     "/v1/instance/keys": {
       "get": {
         "operationId": "getInstanceKeys",
-        "summary": "The instance’s Ed25519 identity key, and each in-date `oyl-instance-key-v1` statement it signed for an X25519 encryption key still held, highest `serial` first, with its signature over the statement’s RFC 8785 bytes (ADR 0047 D-4, D-5). After a planned identity rotation, the old key’s `oyl-instance-identity-rotation-v1` endorsement. Plaintext: a device trusts it by the identity key it pinned from a card (D-6). `unavailable`, naming the variable, on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
+        "summary": "The instance’s Ed25519 identity key, and each in-date `oyl-instance-key-v1` statement it signed for an X25519 encryption key still held — and, once it holds one, each `oyl-instance-key-v2` statement for its X-Wing (`MLKEM768-X25519`) key, which carries `kem` and shares its X25519 key’s `serial` (ADR 0109 D-4) — highest `serial` first, with its signature over the statement’s RFC 8785 bytes (ADR 0047 D-4, D-5). After a planned identity rotation, the old key’s `oyl-instance-identity-rotation-v1` endorsement. Plaintext: a device trusts it by the identity key it pinned from a card (D-6). `unavailable`, naming the variable, on an instance with no `OYL_INSTANCE_SECRET_KEY`.",
         "responses": {
           "200": {
             "description": "OK",
@@ -5839,7 +6866,14 @@
                               "purpose": {
                                 "type": "string",
                                 "enum": [
-                                  "oyl-instance-key-v1"
+                                  "oyl-instance-key-v1",
+                                  "oyl-instance-key-v2"
+                                ]
+                              },
+                              "kem": {
+                                "type": "string",
+                                "enum": [
+                                  "MLKEM768-X25519"
                                 ]
                               },
                               "instanceOrigin": {
@@ -9500,7 +10534,8 @@
                         "no-origin",
                         "no-keys",
                         "unreadable",
-                        "busy"
+                        "busy",
+                        "no-hybrid-algorithm"
                       ]
                     },
                     "fingerprint": {
@@ -9754,7 +10789,8 @@
                               "registration_mode_set",
                               "invite_minted",
                               "setup_done",
-                              "analysis_model_pull"
+                              "analysis_model_pull",
+                              "rider_tokens_revoked"
                             ]
                           },
                           "detail": {
@@ -10345,7 +11381,8 @@
                         "no-origin",
                         "no-keys",
                         "unreadable",
-                        "busy"
+                        "busy",
+                        "no-hybrid-algorithm"
                       ]
                     }
                   },
@@ -10589,7 +11626,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10614,7 +11651,14 @@
             "$ref": "#/components/responses/internal"
           },
           "503": {
-            "$ref": "#/components/responses/unavailable"
+            "description": "One of `unavailable`, `instance_full`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -10721,7 +11765,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -11025,7 +12076,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11486,7 +12537,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -11512,7 +12570,7 @@
     "/v1/rooms/{roomId}/ticket": {
       "post": {
         "operationId": "createRoomTicket",
-        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784).",
+        "summary": "A ticket for one room’s WebSocket hello: single use, 30 seconds. The socket never carries the session token. A public room needs an eligible account (`GET /v1/auth/account`); a room a rider made needs its creator or a rider who joined it by its code, while it is open (#784). `rejoinToken` goes on the socket’s upgrade as `?rejoin=…` (#3793): it tells a full instance that the socket is a rider coming back to a seat they hold, it admits nobody, and it ends with its ticket.",
         "parameters": [
           {
             "name": "roomId",
@@ -11562,11 +12620,15 @@
                     },
                     "expiresAt": {
                       "type": "integer"
+                    },
+                    "rejoinToken": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "ticket",
-                    "expiresAt"
+                    "expiresAt",
+                    "rejoinToken"
                   ],
                   "additionalProperties": false
                 }
@@ -11580,7 +12642,7 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "description": "One of `sealed_required`, `not_eligible`, in the one error shape.",
+            "description": "One of `sealed_required`, `account_unconfirmed`, `not_eligible`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11932,7 +12994,7 @@
     "/v1/sealed": {
       "post": {
         "operationId": "sealedRequest",
-        "summary": "A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`), is sealed and sent with 200. An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.",
+        "summary": "A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`, `sealed_downgrade_refused`), is sealed and sent with 200, except `sealed_version_refused`, the plaintext answer to a `v: 1` request on an instance whose operator refuses them (ADR 0109 D-7). `v: 2` is sealed to the instance’s X-Wing key (suite `0x647a/0x0001/0x0002`), and while the instance holds one every sealed answer’s frame header carries `hybridRequired: true`. The inner path `/v1/sealed/probe` (no body, no session) answers, sealed, `{ hybrid, serial }` (ADR 0109 D-5). An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.",
         "requestBody": {
           "required": true,
           "content": {
@@ -12010,6 +13072,9 @@
           },
           "401": {
             "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/sealed_version_refused"
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -12131,7 +13196,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -12536,7 +13608,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -12642,7 +13721,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -12738,7 +13824,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13378,7 +14471,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13748,7 +14848,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -13928,7 +15035,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14024,7 +15138,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14133,7 +15254,14 @@
             "$ref": "#/components/responses/unauthenticated"
           },
           "403": {
-            "$ref": "#/components/responses/sealed_required"
+            "description": "One of `sealed_required`, `account_unconfirmed`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "404": {
             "$ref": "#/components/responses/not_found"
@@ -14187,7 +15315,10 @@
                   "claim_refused",
                   "registration_closed",
                   "sealed_required",
+                  "sealed_version_refused",
+                  "sealed_downgrade_refused",
                   "account_suspended",
+                  "account_unconfirmed",
                   "step_up_required",
                   "registration_pending",
                   "registration_refused",
@@ -14200,6 +15331,7 @@
                   "moderation_not_applicable",
                   "address_in_use",
                   "address_limit",
+                  "username_taken",
                   "confirmation_superseded",
                   "not_suspended",
                   "already_appealed",
@@ -14207,6 +15339,8 @@
                   "job_running",
                   "picture_source_unavailable",
                   "hosted_unavailable",
+                  "hosted_quota_used",
+                  "hosted_ceiling_reached",
                   "local_unavailable",
                   "tactics_consent_required",
                   "tactics_busy",
@@ -14232,7 +15366,8 @@
                   "unavailable",
                   "analysis_off",
                   "pictures_off",
-                  "routing_off"
+                  "routing_off",
+                  "instance_full"
                 ]
               },
               "message": {
@@ -14462,8 +15597,38 @@
           }
         }
       },
+      "sealed_version_refused": {
+        "description": "`sealed_version_refused` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "sealed_downgrade_refused": {
+        "description": "`sealed_downgrade_refused` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "account_suspended": {
         "description": "`account_suspended` (403), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "account_unconfirmed": {
+        "description": "`account_unconfirmed` (403), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {
@@ -14592,6 +15757,16 @@
           }
         }
       },
+      "username_taken": {
+        "description": "`username_taken` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
       "confirmation_superseded": {
         "description": "`confirmation_superseded` (409), in the one error shape.",
         "content": {
@@ -14654,6 +15829,26 @@
       },
       "hosted_unavailable": {
         "description": "`hosted_unavailable` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "hosted_quota_used": {
+        "description": "`hosted_quota_used` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "hosted_ceiling_reached": {
+        "description": "`hosted_ceiling_reached` (409), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {
@@ -14914,6 +16109,16 @@
       },
       "routing_off": {
         "description": "`routing_off` (503), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "instance_full": {
+        "description": "`instance_full` (503), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

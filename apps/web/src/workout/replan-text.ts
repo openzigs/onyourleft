@@ -58,10 +58,26 @@ export const PLAN_KEPT = 'The plan stays as it was.';
 /**
  * The one short line for every failure (ADR 0048 D-6 P8, D-9): no instance,
  * the connection down, a job that failed, a request the instance refused.
- * It names no cause, because none of them changes what the rider does.
+ * It names no cause, because none of them changes what the rider does —
+ * except {@link REPLAN_ACCOUNT_UNCONFIRMED}'s.
  */
 export const REPLAN_UNAVAILABLE =
   'No re-plan could be asked for just now. The workout carries on as planned.';
+
+/**
+ * The one failure that names its cause (#4019, ADR 0048's amendment of
+ * 2026-12-09, the owner's ruling of 2026-12-08): the hosted sign-up held the
+ * start (`account_unconfirmed`, `instance/account-unconfirmed.ts`) because the
+ * account has no confirmed email address. There the rider has one thing to do,
+ * and it is not on the trainer. Shown in {@link REPLAN_UNAVAILABLE}'s place,
+ * once: the session asks nothing more for that workout
+ * (`replan-session.ts` §`PERMANENT_REFUSALS`).
+ *
+ * Owner-approved wording (#4019). One short line about the workout (D-12).
+ */
+export const REPLAN_ACCOUNT_UNCONFIRMED =
+  'No re-plan until you confirm your email address on the Instance screen. ' +
+  'The workout carries on as planned.';
 
 /**
  * The one sentence for a waiting move that a pause or a lost trainer
@@ -297,6 +313,7 @@ export const REPLAN_FIXED_TEXTS: readonly string[] = [
   REPLAN_STARTS_AT_NEXT_BLOCK,
   PLAN_KEPT,
   REPLAN_UNAVAILABLE,
+  REPLAN_ACCOUNT_UNCONFIRMED,
   REPLAN_DISCARDED,
   REPLAN_OFF_BUTTON,
   REPLANS_OFF,

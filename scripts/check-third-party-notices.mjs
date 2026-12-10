@@ -34,6 +34,11 @@
  * 4. the code the bundler itself writes into `dist` — see
  *    `WRITTEN_BY_THE_BUNDLER`.
  *
+ * Since #991 a fifth part names the fonts the repository commits, and since
+ * #1758 a sixth the Swift packages the iOS app carries, from the reviewed list
+ * in `apps/mobile/ios-native-closure.json` (`IOS_NATIVE_INPUTS`). `cap sync ios`
+ * copies `dist`, this document included, into the app.
+ *
  * ## Shape (b): committed, and regenerated-and-diffed — not built
  *
  * #664 offered two shapes. This is (b), for three reasons that are about this
@@ -200,6 +205,14 @@ export const WEB_INPUTS = 'apps/web/third-party-notices.json';
 
 /** The reviewed native closure. */
 export const NATIVE_INPUTS = 'apps/mobile/native-closure.json';
+
+/**
+ * The reviewed iOS native closure (#1758): the Swift packages the built
+ * `App.app` carries, rendered as Part 6. `apps/mobile/src/ios/native-closure.ts`
+ * holds it to `Package.resolved` and `Package.swift`, and `ios-ci.mjs built-app`
+ * to the built product and the notices file inside it.
+ */
+export const IOS_NATIVE_INPUTS = 'apps/mobile/ios-native-closure.json';
 
 /**
  * The licence texts this generator can append by name, relative to the root.
@@ -623,6 +636,7 @@ export function renderNotices(root) {
 
   const web = readJson(root, WEB_INPUTS);
   const native = readJson(root, NATIVE_INPUTS);
+  const iosNative = readJson(root, IOS_NATIVE_INPUTS);
   const supplied = web.noLicenceFile ?? {};
   const used = new Set();
   const appendices = new Set();
@@ -1072,6 +1086,83 @@ export function renderNotices(root) {
     );
   }
 
+  // Part 6 (#1758): the Swift packages only the iOS app carries. Each one's
+  // own licence file is reproduced verbatim, as part 1 reproduces a package's;
+  // code it contains under another licence names that licence, whose text is
+  // appended, and the notice that travels with it.
+  const iosEntries = [];
+  const iosLines = [];
+  const iosPackages = [...(iosNative.packages ?? [])].sort((left, right) =>
+    byCodePoint(left.identity, right.identity),
+  );
+  for (const pkg of iosPackages) {
+    const key = `the Swift package ${pkg.identity} ${pkg.version}`;
+    if (typeof pkg.licenceFile?.text !== 'string' || pkg.licenceFile.text.trim() === '') {
+      problems.push(
+        `NOT005 ${key} carries no licence text in ${IOS_NATIVE_INPUTS}. Read its own licence ` +
+          'file at the pinned revision and copy it in verbatim.',
+      );
+      continue;
+    }
+    const sections = [
+      {
+        heading: `${basename(pkg.licenceFile.source)} (from the package at ${pkg.revision}, read ${pkg.licenceFile.read})`,
+        text: normalised(pkg.licenceFile.text),
+      },
+    ];
+    const held = [];
+    for (const part of pkg.contains ?? []) {
+      if (licenceText(root, part.licence) === undefined) {
+        problems.push(
+          `NOT005 ${key} contains code under ${part.licence}, whose text this generator does ` +
+            'not hold. Add it to LICENCE_TEXTS with a pinned copy.',
+        );
+        continue;
+      }
+      appendices.add(part.licence);
+      held.push(part.licence);
+      sections.push({
+        heading: `Also under ${part.licence}`,
+        text:
+          `${part.what}\nThe full text of ${part.licence} is reproduced once, at the end of ` +
+          'this document.',
+      });
+      if (part.notice !== undefined) {
+        sections.push({
+          heading: `NOTICE, from ${part.notice.source}, read ${part.notice.read}`,
+          text: normalised(part.notice.text),
+        });
+      }
+    }
+    iosLines.push(
+      `  ${pkg.identity} ${pkg.version} — ${pkg.licence}` +
+        (held.length > 0 ? `, with code under ${held.join(', ')}` : ''),
+      `    ${(pkg.frameworks ?? []).join(', ')}`,
+    );
+    iosEntries.push(
+      entry({
+        name: pkg.identity,
+        version: pkg.version,
+        licence: pkg.licence,
+        part: 'ios',
+        sections,
+      }),
+    );
+  }
+  const iosLocal = [];
+  for (const local of [...(iosNative.local ?? [])].sort((left, right) =>
+    byCodePoint(left.package, right.package),
+  )) {
+    if (!names.has(local.npm)) {
+      problems.push(
+        `NOT005 the Swift package ${local.package} is said to be built from ${local.npm}, which ` +
+          'is not in the closure, so nothing in this document notices it.',
+      );
+      continue;
+    }
+    iosLocal.push(`  ${local.package} — built from ${local.npm}, noticed in part 1`);
+  }
+
   if (problems.length > 0) return { problems };
 
   const appendixText = [...appendices]
@@ -1101,6 +1192,8 @@ export function renderNotices(root) {
     "that the build bundles into the app's own code. Part 4 is code the build",
     'tools write into the app, which no package in part 1 accounts for. Part 5',
     "is the fonts this app's source repository commits and the app serves.",
+    'Part 6 is the native Swift packages only the iOS app contains, which carries',
+    'part 1 as well.',
     '',
     'Generated from the installed dependency tree by',
     'scripts/check-third-party-notices.mjs. Do not edit it by hand.',
@@ -1130,6 +1223,11 @@ export function renderNotices(root) {
     '',
     'Part 5 — fonts committed in the source repository and served by the app',
     ...(fontLines.length > 0 ? fontLines : ['  (none)']),
+    '',
+    `Part 6 — in the iOS app only (${String(iosPackages.length)} Swift ` +
+      `${iosPackages.length === 1 ? 'package' : 'packages'})`,
+    ...(iosLines.length > 0 ? iosLines : ['  (none)']),
+    ...(iosLocal.length > 0 ? ['', '  Built into the iOS app from source:', ...iosLocal] : []),
   ].join('\n');
   const document = [
     contents,
@@ -1139,6 +1237,7 @@ export function renderNotices(root) {
     ...bundlerEntries,
     ...fontEntries,
     ...nativeEntries,
+    ...iosEntries,
     ...appendixText,
   ].join('\n');
 

@@ -70,6 +70,30 @@
  * raised to the floor if that would fall under it — an ease the machine would
  * refuse as out of range would rescue nobody.
  *
+ * ## A free ride on a flat road — #3619
+ *
+ * ⚠️ **The floor is still ERG**, so since #3619 a free stretch is not eased to
+ * it where the machine can do better. A trainer holding its floor LOWERS its
+ * resistance as the rider pushes harder, so a "free" sprint could not be
+ * ridden as a sprint. Where the machine takes Set Indoor Bike Simulation
+ * Parameters (Target Setting bit 13, {@link WorkoutTrainer.canRideFlat}), a
+ * free stretch is a `0x11` to a flat road ({@link FLAT_ROAD}, grade 0): out of
+ * ERG, with resistance that rises with speed. The next ERG stretch writes its
+ * `0x05` again. Three things are free stretches:
+ *
+ * - a free-ride block;
+ * - a stretch short and hard enough to be a sprint (`short-hard-block.ts`);
+ * - the whole of the workout while the rider has switched ERG off
+ *   ({@link WorkoutSession.setErg}). The clock, the blocks and the targets on
+ *   screen carry on; only what the trainer is told changes.
+ *
+ * Where the machine cannot (bit 13 clear), or refuses the flat road, the free
+ * stretch is eased to the floor as before (#441), so no ERG target is ever
+ * left above the floor while nothing judges cadence. A stalled rider and a
+ * pause are still eased to the floor, and the end of the workout is unchanged
+ * (#2348): a flat road is not a rescue. ⚠️ **The grade cannot come from the
+ * workout**: {@link WorkoutTrainer.rideFlat} takes no parameters.
+ *
  * ⚠️ **No test here can prove a real trainer eases.** Every assertion is about
  * what is SENT. Validation 0002 Part S is the pedal-through that says whether
  * power falls.
@@ -83,6 +107,7 @@
  */
 
 import {
+  createThresholdTestPlayer,
   createWorkoutPlayer,
   seconds,
   watts,
@@ -92,19 +117,25 @@ import {
   type PlayerPlan,
   type PlayerState,
   type Seconds,
+  type ThresholdTest,
+  type ThresholdTestPlayer,
+  type ThresholdTestProgress,
   type Watts,
   type WorkoutPlayer,
   type WorkoutRescue,
   type WorkoutTimeline,
+  gradePercent,
 } from '@onyourleft/domain';
 import {
   createErgWriter,
   type ErgWriter,
+  type SimulationParameters,
   type TrainerControl,
   type TrainerRelease,
 } from '@onyourleft/sensors/protocol';
 import { TargetHeldBack } from '../ride/held-back';
 import { reliefAtFloorReason } from './rescue-text';
+import { ridesAsShortHard } from './short-hard-block';
 
 /** How long a cadence history is kept for the ERG rule. */
 export const CADENCE_HISTORY_SECONDS = 30;
@@ -144,6 +175,17 @@ export const LARGEST_RAISE_WATTS = 50;
 export const CARRY_ON_RAMP_SECONDS = 10;
 
 /**
+ * The one simulation a workout ever writes — #3619: a flat road, grade 0,
+ * still air and the client's default rolling and wind resistance, so the
+ * resistance rises with the rider's speed as it would outdoors on the flat.
+ *
+ * ⚠️ **The only grade that can reach a trainer from a workout.** Written by
+ * {@link WorkoutTrainer.rideFlat}, which takes no parameters, so nothing a
+ * workout file says can put a hill under a rider in an interval.
+ */
+export const FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
  * What the session needs from a trainer.
  *
  * `setTargetPower`, `stop` and `letGo` and nothing else that COMMANDS — in
@@ -172,6 +214,22 @@ export type WorkoutTrainer = Pick<TrainerControl, 'setTargetPower' | 'stop' | 't
    * Rejects when the Stop could not be sent at all, as `letGo` does.
    */
   letGo(stepDownTo: Watts | undefined): Promise<WorkoutRelease>;
+  /**
+   * Whether this machine takes Set Indoor Bike Simulation Parameters (FTMS
+   * Target Setting bit 13) — #3619. A read, asked on every free stretch,
+   * because the trainer may be another connection after a reconnect.
+   * `false`: a free stretch is eased to the floor (#441).
+   */
+  canRideFlat(): boolean;
+  /**
+   * Put the trainer on a flat road — `0x11` with {@link FLAT_ROAD} — which
+   * takes it out of ERG (#3619). Rejects when the machine refused or did not
+   * answer; the session then eases it to the floor.
+   *
+   * ⚠️ **No parameters, on purpose**: the grade is {@link FLAT_ROAD}'s, and a
+   * method that takes none cannot be handed one by a later edit.
+   */
+  rideFlat(): Promise<void>;
 };
 
 /** What the end of a workout achieved, as far as the machine said (#2348). */
@@ -223,6 +281,21 @@ export interface WorkoutSessionOptions {
   readonly heartRateStrap?: (() => boolean) | undefined;
   /** Told what happened, so a screen can re-render. */
   readonly onChange?: ((state: WorkoutSessionState) => void) | undefined;
+  /**
+   * The threshold test this workout is — #3677. Present, the session rides it
+   * with `createThresholdTestPlayer` in place of `createWorkoutPlayer`, so the
+   * first stall-rescue verdict in the test's effort, or
+   * {@link WorkoutSession.finishEffort}, ends the effort, releases the trainer
+   * and starts the cool-down; nothing higher is asked afterwards.
+   *
+   * ⚠️ **A test refuses three things an ordinary workout has**: a start part
+   * way in ({@link WorkoutSession.start} throws for any `at` but nought), a
+   * re-plan ({@link WorkoutSession.revise} and `keepPlan` answer `false`) and a
+   * heart-rate hold ({@link heartRateHold} is not handed to its player). A test
+   * ridden shorter, re-planned or held to a heart rate is not the test its
+   * arithmetic assumes (`library/test.ts`).
+   */
+  readonly test?: ThresholdTest | undefined;
 }
 
 export interface WorkoutSessionState {
@@ -273,6 +346,11 @@ export interface WorkoutSessionState {
    */
   readonly cadenceRetained: number;
   /**
+   * Where the threshold test is, and how its effort ended — #3677. `undefined`
+   * for a workout that is not a test.
+   */
+  readonly test?: ThresholdTestProgress | undefined;
+  /**
    * The last write this session could not complete.
    *
    * Kept rather than thrown: a workout does not end because one setpoint was
@@ -284,13 +362,38 @@ export interface WorkoutSessionState {
    * an older fault.
    */
   readonly lastFault: string | undefined;
+  /**
+   * Whether the rider has switched ERG off (#3619, {@link WorkoutSession.setErg}).
+   * The workout's clock, blocks and targets carry on; the trainer is on a flat
+   * road, or at its floor where it cannot ride one.
+   */
+  readonly ergOff: boolean;
+  /**
+   * Whether the trainer confirmed the flat road ({@link FLAT_ROAD}) and has
+   * been written no target since — #3619. While it is, {@link holding} is
+   * `undefined`: the machine holds no ERG target.
+   */
+  readonly flatRoad: boolean;
 }
 
 export interface WorkoutSession {
   state(): WorkoutSessionState;
-  start(now: Seconds): void;
+  /**
+   * Begin at `now`, `at` seconds into the plan — #3616: where the rider chose
+   * to start (`player.ts` §`start`, which refuses an `at` outside the plan).
+   * Writes nothing itself: the first target is the next tick's, and it is the
+   * target at `at`.
+   */
+  start(now: Seconds, at?: Seconds): void;
   /** Advance the clock and act. Never rejects. */
   tick(now: Seconds): void;
+  /**
+   * The rider's *Stop the test* in a threshold test's effort — #3677: the
+   * test player's `done(now)`, which ends the effort there, and the release
+   * and cool-down that follow, acted on at once. Writes nothing and changes
+   * nothing outside a test, outside its effort, or a second time.
+   */
+  finishEffort(now: Seconds): void;
   /** One cadence reading, for the ERG spiral rule. */
   observeCadence(reading: CadenceReading): void;
   /**
@@ -301,6 +404,14 @@ export interface WorkoutSession {
   observeHeartRate(reading: HeartRateSample): void;
   pause(now: Seconds): void;
   resume(now: Seconds): void;
+  /**
+   * Nothing ticked between `from` and `now`: the app was suspended — #3842.
+   * The workout's clock stops at `from` and runs on from `now`. Writes
+   * nothing itself, and unlike {@link pause} does not ease the trainer: it
+   * held the last target throughout, and the next tick asks for the one at
+   * `from` again, which is that target. @see WorkoutPlayer.suspended
+   */
+  suspended(from: Seconds, now: Seconds): void;
   /** The trainer link dropped. Pauses; loses nothing. */
   linkLost(now: Seconds): void;
   /**
@@ -317,6 +428,18 @@ export interface WorkoutSession {
    * control has been taken again (`ride/controller.ts` §`carryOnWorkout`).
    */
   carryOn(now: Seconds): void;
+  /**
+   * The rider's ERG switch — #3619. Off, every stretch is ridden free (the
+   * module note §"A free ride on a flat road"): the clock, the block and the
+   * targets on screen carry on, and no `0x05` is written. On again, the next
+   * tick writes the current block's target.
+   *
+   * Writes nothing itself; the next tick does. `false` when switching off is
+   * refused — the machine cannot ride a flat road (Target Setting bit 13
+   * clear), or the workout is over — and then nothing has changed. Switching
+   * on is never refused.
+   */
+  setErg(on: boolean): boolean;
   /** End the workout and release the trainer — see the module note. */
   stop(): void;
   /**
@@ -349,20 +472,34 @@ export interface WorkoutSession {
 export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSession {
   const { thresholdPower, control, powerFloor, onChange } = options;
 
-  const player: WorkoutPlayer = createWorkoutPlayer({
-    timeline: options.timeline,
-    thresholdPower,
-    heartRateHold: options.heartRateHold,
-    trainerRange:
-      options.powerCeiling === undefined
-        ? undefined
-        : { minimum: powerFloor, maximum: options.powerCeiling },
-  });
+  const trainerRange =
+    options.powerCeiling === undefined
+      ? undefined
+      : { minimum: powerFloor, maximum: options.powerCeiling };
+  // #3677: a test is ridden by the test player, with no heart-rate hold.
+  const test =
+    options.test === undefined
+      ? undefined
+      : createThresholdTestPlayer({ test: options.test, thresholdPower, trainerRange });
+  const player: WorkoutPlayer =
+    test === undefined
+      ? createWorkoutPlayer({
+          timeline: options.timeline,
+          thresholdPower,
+          heartRateHold: options.heartRateHold,
+          trainerRange,
+        })
+      : asWorkoutPlayer(test);
   const writer: ErgWriter = createErgWriter(control);
 
   let cadence: CadenceReading[] = [];
   let heartRate: HeartRateSample[] = [];
   let lastFault: string | undefined;
+  /**
+   * A target of this workout was held back while the iOS app was in the
+   * background — #1764. Cleared by the next one to land, which says so.
+   */
+  let missedInBackground = false;
   /**
    * Whether the trainer has been eased to its floor since this session last
    * set a target.
@@ -415,6 +552,43 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
    */
   let ramp: { from: Seconds | undefined } | undefined;
 
+  /** @see WorkoutSessionState.ergOff */
+  let ergOff = false;
+  /**
+   * Whether the last running tick rode free (#3619): a free-ride block, a short
+   * hard stretch, or ERG switched off. While it is, no stall rescue is told —
+   * nothing it would ease is on the machine.
+   */
+  let ridingFree = false;
+  /**
+   * The flat road (#3619): `'asked'` from the moment it is decided until the
+   * trainer answers, `'landed'` once it confirmed it, `undefined` while the
+   * trainer is not known to be on one — and again as soon as anything else is
+   * written. Guards the flat road as `released` guards the floor: one `0x11`
+   * a free stretch, not one a second.
+   */
+  let flat: 'asked' | 'landed' | undefined;
+  /**
+   * Which flat-road ask is current. Moved by anything that writes, or ends,
+   * after it: an ask still waiting for the writer to go idle is then dropped,
+   * so a flat road can never land on top of a target written after it.
+   */
+  let flatAsks = 0;
+  /** The flat road's write, for {@link WorkoutSession.settled}. Never rejects. */
+  let flatWrite: Promise<void> = Promise.resolve();
+  /**
+   * The machine refused the flat road in this free stretch, so it is eased to
+   * the floor for the rest of it rather than asked again every second. Cleared
+   * by the next target written, which ends the stretch.
+   */
+  let flatRefused = false;
+
+  /** Forget the flat road: something else is being written, or nothing will be. */
+  const leaveFlat = (): void => {
+    flat = undefined;
+    flatAsks += 1;
+  };
+
   /**
    * What the ramp lets the trainer be sent at `now` for a target of
    * `target`, or `undefined` when the ramp holds nothing back — none is in
@@ -437,20 +611,26 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
   /** @see WorkoutSessionState.rescue */
   const rescueAsTold = (rescue: WorkoutRescue | undefined): WorkoutRescue | undefined =>
-    rescue?.kind === 'relief' && blockAtFloor && writer.lastWritten() === powerFloor
-      ? { ...rescue, reason: reliefAtFloorReason(powerFloor) }
-      : rescue;
+    ridingFree
+      ? undefined
+      : rescue?.kind === 'relief' && blockAtFloor && writer.lastWritten() === powerFloor
+        ? { ...rescue, reason: reliefAtFloorReason(powerFloor) }
+        : rescue;
 
   const snapshot = (): WorkoutSessionState => ({
     player: player.state(),
     rescue: rescueAsTold(player.state().rescue),
-    holding: steppedDownTo ?? writer.lastWritten(),
+    // #3619: on a flat road the machine holds no ERG target at all.
+    holding: flat === 'landed' ? undefined : (steppedDownTo ?? writer.lastWritten()),
     writing: writer.busy(),
     // #1305's review: only once the raise is what the trainer acknowledged.
     raisedFrom: writer.lastWritten() === powerFloor ? raisedFrom : undefined,
     raiseRefused,
     cadenceRetained: cadence.length,
     lastFault: raiseRefused ? raiseRefusedText(powerFloor) : lastFault,
+    ergOff,
+    flatRoad: flat === 'landed',
+    test: test?.state().test,
   });
 
   /**
@@ -519,6 +699,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     }
     released = true;
     lastOffered = undefined;
+    // #3619: the floor replaces a flat road, and one still waiting is dropped.
+    leaveFlat();
     void writer.offer(powerFloor).then((outcome) => {
       if (outcome.kind === 'written') {
         return;
@@ -528,6 +710,61 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         lastFault = faultText(outcome.error);
         changed();
       }
+    });
+  };
+
+  /**
+   * Ride a free stretch — #3619, @see the module note §"A free ride on a flat
+   * road". A flat road where the machine takes one, written once for the
+   * stretch; the floor ({@link ease}) where it does not, or where it refused.
+   *
+   * ⚠️ **Written only once the writer is idle**, and dropped if anything was
+   * written or ended meanwhile ({@link flatAsks}). The flat road is not the
+   * writer's, so without that a target still in flight could land AFTER it
+   * and leave the machine in ERG for a stretch the rider was told is free;
+   * once it is on the client's one queue, anything written later lands later.
+   *
+   * ⚠️ **A refused flat road is followed by the floor at once.** The trainer
+   * still holds whatever target came before, and leaving it there while
+   * nothing judges cadence is what #441 forbids.
+   */
+  const rideFree = (): void => {
+    // As in `ease`: a free stretch ends any refusal and any raise (#1305).
+    raiseRefused = false;
+    raisedFrom = undefined;
+    if (flatRefused || !control.canRideFlat()) {
+      ease();
+      return;
+    }
+    if (flat !== undefined) {
+      return;
+    }
+    leaveFlat();
+    flat = 'asked';
+    const ask = flatAsks;
+    // The floor guard is about the floor: from here the machine is not on it.
+    released = false;
+    lastOffered = undefined;
+    flatWrite = writer.idle().then(async () => {
+      if (ask !== flatAsks) {
+        return;
+      }
+      try {
+        await control.rideFlat();
+        if (ask === flatAsks) {
+          flat = 'landed';
+          lastFault = undefined;
+        }
+      } catch (error: unknown) {
+        if (ask !== flatAsks) {
+          return;
+        }
+        flat = undefined;
+        flatRefused = true;
+        lastFault = error instanceof TargetHeldBack ? faultText(error) : FLAT_ROAD_REFUSED;
+        ease();
+      }
+      changed();
     });
   };
 
@@ -554,6 +791,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     }
     finished = true;
     released = true;
+    // #3619: a flat road still waiting would land after the Stop.
+    leaveFlat();
     raiseRefused = false;
     // The workout is over: no block is asking for anything (#1305's review).
     raisedFrom = undefined;
@@ -634,6 +873,10 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
   const offer = (target: Watts, ramped = false): void => {
     released = false;
+    // #3619: a target ends a free stretch. A flat road still waiting for the
+    // writer is dropped, so it cannot land on top of this target.
+    leaveFlat();
+    flatRefused = false;
     if (lastOffered?.target === target) {
       // Still on the wire: its own answer acknowledges the player's ask, which
       // is the current one (`asks` has not moved). Already landed: nothing
@@ -656,7 +899,10 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       const current = ask === asks;
       switch (outcome.kind) {
         case 'written':
-          lastFault = undefined;
+          // #1764: the first target to land after the iOS app was in the
+          // background says what the rider missed, in place of nothing.
+          lastFault = missedInBackground ? MISSED_IN_BACKGROUND : undefined;
+          missedInBackground = false;
           offered.landed = outcome.quantised;
           // ⚠️ #579. An older write answered late is not an answer to the
           // player's current ask: acknowledging it cleared the newer target
@@ -669,6 +915,9 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
           break;
         case 'failed':
           lastFault = faultText(outcome.error);
+          if (outcome.error instanceof TargetHeldBack && outcome.error.hold === 'in-background') {
+            missedInBackground = true;
+          }
           if (current) {
             lastOffered = undefined;
             player.writeFailed();
@@ -689,98 +938,156 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     });
   };
 
+  /**
+   * One tick's work: ask the player, then act on its intent — or, for
+   * `'ended'` (#3677), act on the intent the test player gave when the
+   * rider's press ended its effort.
+   */
+  const act = (now: Seconds, why: 'tick' | 'ended'): void => {
+    // ⚠️ Prune before the assessment, not after. The ERG rule filters its own
+    // window, so a history that only ever grows would be correct and would
+    // also grow without bound for the length of a workout — an hour at 1 Hz
+    // is 3 600 readings scanned every tick to look at eight of them.
+    const floor = now - CADENCE_HISTORY_SECONDS;
+    cadence = cadence.filter((reading) => reading.at >= floor);
+    heartRate = heartRate.filter((reading) => reading.at >= now - HEART_RATE_HISTORY_SECONDS);
+
+    // #3677: an effort the rider's press just ended is acted on as it
+    // stands — its release — without asking the player to move on first.
+    const state =
+      why === 'ended'
+        ? player.state()
+        : player.tick(now, {
+            cadence,
+            // #1240: no strap is NO history; a quiet strap is a stale one.
+            heartRate: options.heartRateStrap?.() === true ? heartRate : undefined,
+          });
+
+    // ⚠️ Act on the intent only when the player is actually playing. A
+    // paused or idle player returns its LAST intent unchanged — that is what
+    // lets a screen keep showing "Paused." — so a tick arriving after
+    // `linkLost` would otherwise re-issue that release and write to a trainer
+    // that is not there. Found by the disconnect test, which counts octets.
+    if (state.status !== 'running' && state.status !== 'finished') {
+      changed();
+      return;
+    }
+
+    // #3619: a free stretch — a free-ride block, a short hard stretch, or
+    // ERG switched off. Before the intent, because the player may say
+    // `hold` on the first tick of one (an unchanged target, a write still
+    // outstanding) and a free stretch is free from its first second.
+    const segment = state.segment;
+    ridingFree =
+      state.status === 'running' &&
+      (ergOff ||
+        (segment !== undefined && (segment.from === undefined || ridesAsShortHard(segment))));
+    if (ridingFree) {
+      // The player's ask is told it did not land, every tick of the stretch:
+      // its timer and blocks carry on, and the first ERG tick after the
+      // stretch asks for that block's target afresh, even an unchanged one.
+      // A stalled rider in a free stretch has nothing on the machine to
+      // ease, so the stall's own `release` is not acted on either.
+      player.writeFailed();
+      rideFree();
+      changed();
+      return;
+    }
+
+    switch (state.intent.kind) {
+      case 'write-target': {
+        // ⚠️ #1297: a target under the floor is raised to the floor, the
+        // workout's own as well as an eased one. The machine refuses a
+        // target under its reported minimum outright (it does not clamp),
+        // and a refusal leaves the target it had: a 0.3 block after a hard
+        // one kept the hard one on the trainer, and a refused ease rescues
+        // nobody. The floor is the least this machine can be asked to hold,
+        // so it is the nearest thing to the number asked for. The player is
+        // told what was written (`acknowledge`), and the screen reads
+        // `holding`.
+        const asked = state.intent.watts;
+        const raised = asked < powerFloor;
+        // ⚠️ #1305, the owner's rulings of 2026-10-12 (refuse a large
+        // raise; then "yes" to this narrower rule, both on the issue): the
+        // workout's OWN target is not raised by more than
+        // `LARGEST_RAISE_WATTS` when the raise could raise what the trainer
+        // holds. Nothing is written for it, so the trainer keeps whatever
+        // it has, and the rider is told (`lastFault`). The player is told
+        // its ask did not land, so it asks again next tick and a ramp that
+        // climbs to within reach is written then.
+        //
+        // A floor at or below a target the trainer may already hold is
+        // written whatever the gap: it only eases. Refusing it left a hard
+        // block's 250 W on the machine through a 75 W recovery.
+        //
+        // An EASED target (the stall relief) is not covered by the ruling
+        // and is raised as before: it exists to lower what the trainer
+        // holds, and withholding it would rescue nobody.
+        const held = mayBeHolding();
+        const onlyEases = held !== undefined && powerFloor <= held;
+        if (!state.intent.eased && !onlyEases && powerFloor - asked > LARGEST_RAISE_WATTS) {
+          raiseRefused = true;
+          player.writeFailed();
+          break;
+        }
+        raiseRefused = false;
+        raisedFrom = raised && !state.intent.eased ? asked : undefined;
+        // #1305's second pass. `share` is the block's own ask, before
+        // any relief (`player.ts` §`write-target`).
+        blockAtFloor = Math.round(thresholdPower * state.intent.share) <= powerFloor;
+        // #2669: a workout carried on after a reconnect eases back up.
+        const target = raised ? powerFloor : asked;
+        const capped = rampCap(now, target);
+        offer(capped ?? target, capped !== undefined);
+        break;
+      }
+      case 'release':
+        // Since #3619 a free-ride block is ridden above; what is left is a
+        // stalled rider, eased to the floor as ever (#441).
+        ease();
+        break;
+      case 'finished':
+        finish();
+        break;
+      case 'hold':
+        break;
+    }
+    changed();
+  };
+
   return {
     state: snapshot,
 
-    start(now: Seconds): void {
-      player.start(now);
+    start(now: Seconds, at?: Seconds): void {
+      player.start(now, at);
       lastOffered = undefined;
       ramp = undefined;
       changed();
     },
 
     tick(now: Seconds): void {
-      // ⚠️ Prune before the assessment, not after. The ERG rule filters its own
-      // window, so a history that only ever grows would be correct and would
-      // also grow without bound for the length of a workout — an hour at 1 Hz
-      // is 3 600 readings scanned every tick to look at eight of them.
-      const floor = now - CADENCE_HISTORY_SECONDS;
-      cadence = cadence.filter((reading) => reading.at >= floor);
-      heartRate = heartRate.filter((reading) => reading.at >= now - HEART_RATE_HISTORY_SECONDS);
+      act(now, 'tick');
+    },
 
-      const state = player.tick(now, {
-        cadence,
-        // #1240: no strap is NO history; a quiet strap is a stale one.
-        heartRate: options.heartRateStrap?.() === true ? heartRate : undefined,
-      });
-
-      // ⚠️ Act on the intent only when the player is actually playing. A
-      // paused or idle player returns its LAST intent unchanged — that is what
-      // lets a screen keep showing "Paused." — so a tick arriving after
-      // `linkLost` would otherwise re-issue that release and write to a trainer
-      // that is not there. Found by the disconnect test, which counts octets.
-      if (state.status !== 'running' && state.status !== 'finished') {
-        changed();
+    finishEffort(now: Seconds): void {
+      if (test === undefined) {
         return;
       }
-
-      switch (state.intent.kind) {
-        case 'write-target': {
-          // ⚠️ #1297: a target under the floor is raised to the floor, the
-          // workout's own as well as an eased one. The machine refuses a
-          // target under its reported minimum outright (it does not clamp),
-          // and a refusal leaves the target it had: a 0.3 block after a hard
-          // one kept the hard one on the trainer, and a refused ease rescues
-          // nobody. The floor is the least this machine can be asked to hold,
-          // so it is the nearest thing to the number asked for. The player is
-          // told what was written (`acknowledge`), and the screen reads
-          // `holding`.
-          const asked = state.intent.watts;
-          const raised = asked < powerFloor;
-          // ⚠️ #1305, the owner's rulings of 2026-10-12 (refuse a large
-          // raise; then "yes" to this narrower rule, both on the issue): the
-          // workout's OWN target is not raised by more than
-          // `LARGEST_RAISE_WATTS` when the raise could raise what the trainer
-          // holds. Nothing is written for it, so the trainer keeps whatever
-          // it has, and the rider is told (`lastFault`). The player is told
-          // its ask did not land, so it asks again next tick and a ramp that
-          // climbs to within reach is written then.
-          //
-          // A floor at or below a target the trainer may already hold is
-          // written whatever the gap: it only eases. Refusing it left a hard
-          // block's 250 W on the machine through a 75 W recovery.
-          //
-          // An EASED target (the stall relief) is not covered by the ruling
-          // and is raised as before: it exists to lower what the trainer
-          // holds, and withholding it would rescue nobody.
-          const held = mayBeHolding();
-          const onlyEases = held !== undefined && powerFloor <= held;
-          if (!state.intent.eased && !onlyEases && powerFloor - asked > LARGEST_RAISE_WATTS) {
-            raiseRefused = true;
-            player.writeFailed();
-            break;
-          }
-          raiseRefused = false;
-          raisedFrom = raised && !state.intent.eased ? asked : undefined;
-          // #1305's second pass. `share` is the block's own ask, before
-          // any relief (`player.ts` §`write-target`).
-          blockAtFloor = Math.round(thresholdPower * state.intent.share) <= powerFloor;
-          // #2669: a workout carried on after a reconnect eases back up.
-          const target = raised ? powerFloor : asked;
-          const capped = rampCap(now, target);
-          offer(capped ?? target, capped !== undefined);
-          break;
-        }
-        case 'release':
-          ease();
-          break;
-        case 'finished':
-          finish();
-          break;
-        case 'hold':
-          break;
+      const { test: progress, elapsed } = test.state();
+      // ⚠️ The test player's `done` ends a test in its WARM-UP too (it goes
+      // straight to the cool-down). *Stop the test* there is *End workout*
+      // (`WorkoutPanel`), so this is only ever the effort's end.
+      if (elapsed < progress.effortStartsAt) {
+        return;
       }
-      changed();
+      const before = progress.endedBy;
+      test.done(now);
+      // Only an effort this press ended is acted on: in the warm-up, the
+      // cool-down or a second time `done` changes nothing, and nothing is
+      // written for it.
+      if (before === undefined && test.state().test.endedBy !== undefined) {
+        act(now, 'ended');
+      }
     },
 
     observeCadence(reading: CadenceReading): void {
@@ -802,12 +1109,20 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       changed();
     },
 
+    suspended(from: Seconds, now: Seconds): void {
+      player.suspended(from, now);
+      changed();
+    },
+
     linkLost(now: Seconds): void {
       player.linkLost(now);
       lastOffered = undefined;
       raiseRefused = false;
       // What the machine holds is no longer known to be this block's raise.
       raisedFrom = undefined;
+      // #3619: nor known to be a flat road. The rider's switch stays as it is.
+      leaveFlat();
+      flatRefused = false;
       // #2669: a ramp in force is over; the next carry-on starts its own.
       ramp = undefined;
       // ⚠️ No `stop()`, no release, and — the one that was wrong first — **no
@@ -830,6 +1145,22 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       changed();
     },
 
+    setErg(on: boolean): boolean {
+      if (on) {
+        // The next tick is an ERG tick, and the player — told on every free
+        // tick that its ask did not land — asks for the block's target.
+        ergOff = false;
+        changed();
+        return true;
+      }
+      if (finished || player.state().status === 'finished' || !control.canRideFlat()) {
+        return false;
+      }
+      ergOff = true;
+      changed();
+      return true;
+    },
+
     stop(): void {
       player.stop();
       ramp = undefined;
@@ -843,6 +1174,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
       player.stop();
       ramp = undefined;
       writer.close();
+      leaveFlat();
       // A bare Stop, as ever. Not `ease`: the writer is closed, and the
       // replacement's first target follows at once.
       void control.stop().catch(() => undefined);
@@ -855,7 +1187,12 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     keepPlan: () => player.keepPlan(),
     plan: () => player.plan(),
 
-    settled: () => writer.idle(),
+    // #3619: and the flat road's write, and the floor a refusal of it writes.
+    settled: async () => {
+      await writer.idle();
+      await flatWrite;
+      await writer.idle();
+    },
   };
 }
 
@@ -898,6 +1235,15 @@ export function raiseRefusedText(minimum: Watts): string {
   return `This trainer's lowest target is ${String(minimum)} W, more than ${String(LARGEST_RAISE_WATTS)} W above what this block asks for, so no target was sent for it.`;
 }
 
+/**
+ * What a rider is told when the trainer refused the flat road of a free
+ * stretch, or did not answer — #3619. It was eased to its lowest target
+ * instead, which is still ERG: pushing harder spins the rider out.
+ * ⚠️ **Draft wording for the owner.**
+ */
+export const FLAT_ROAD_REFUSED =
+  'The trainer did not take the flat road, so it was eased to its lowest target instead.';
+
 /** A target held back while the trainer is let go so it can be forgotten (#729). */
 const HELD_WHILE_LETTING_GO =
   'That target was held back: this app asked the trainer to let go so it can be forgotten.';
@@ -909,6 +1255,23 @@ const HELD_AFTER_LETTING_GO =
 /** A target held back once the trainer was detached (#732). Says nothing about resistance. */
 const HELD_AFTER_DISCONNECT =
   'No more targets are being sent: this trainer is not connected to this app any more.';
+
+/**
+ * A target held back while the iOS app was in the background — #1764, the
+ * owner's D-15 on #15: trainer control runs only in the foreground. Said of
+ * what is happening, while it is. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_IN_BACKGROUND =
+  'Targets are not sent while On Your Left is in the background. The current step is sent when you come back.';
+
+/**
+ * Said when the first target lands after the app was in the background —
+ * #1764's third criterion. The steps that ran meanwhile were never on the
+ * trainer: the trainer held what it had, and they are not replayed.
+ * ⚠️ **Draft wording for the owner.**
+ */
+export const MISSED_IN_BACKGROUND =
+  'While On Your Left was in the background, this workout’s steps were not applied to the trainer. It is on the current step now.';
 
 /**
  * What a rider is told about a refused write.
@@ -944,6 +1307,8 @@ function faultText(error: unknown): string {
         return HELD_AFTER_LETTING_GO;
       case 'disconnected':
         return HELD_AFTER_DISCONNECT;
+      case 'in-background':
+        return HELD_IN_BACKGROUND;
     }
   }
   const message = error instanceof Error ? error.message : String(error);
@@ -958,3 +1323,39 @@ function faultText(error: unknown): string {
 
 /** Re-exported so a caller needs one import for the whole loop. */
 export { seconds, watts };
+
+/**
+ * A threshold test's player, as the session drives every player — #3677.
+ *
+ * The test player has every method the session calls but three, and a test
+ * refuses each of them rather than gaining it (@see WorkoutSessionOptions.test):
+ *
+ * - `start(now, at)`: only from the start. Any other `at` throws, as the
+ *   ordinary player throws for an `at` outside its plan, before anything is
+ *   begun — `RideController.startWorkout` refuses it before it gets here.
+ * - `revise` and `keepPlan`: `false`, which is "nothing changed", the
+ *   ordinary player's answer to a revision it refuses.
+ * - `plan`: the test as written, with nothing waiting.
+ */
+function asWorkoutPlayer(test: ThresholdTestPlayer): WorkoutPlayer {
+  return {
+    state: () => test.state(),
+    start: (now, at) => {
+      if (at !== undefined && at !== 0) {
+        throw new RangeError('A threshold test is ridden from its start.');
+      }
+      return test.start(now);
+    },
+    tick: (now, rider) => test.tick(now, rider),
+    pause: (now) => test.pause(now),
+    resume: (now) => test.resume(now),
+    suspended: (from, now) => test.suspended(from, now),
+    acknowledge: (written) => test.acknowledge(written),
+    writeFailed: () => test.writeFailed(),
+    linkLost: (now) => test.linkLost(now),
+    stop: () => test.stop(),
+    revise: () => false,
+    keepPlan: () => false,
+    plan: () => ({ riding: test.timeline, waiting: undefined }),
+  };
+}

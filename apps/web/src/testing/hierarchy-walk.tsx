@@ -19,7 +19,10 @@ import {
   type ViewButtons,
 } from '../a11y/button-hierarchy';
 import type { RideController } from '../ride/controller';
+import { EVERYTHING_OFFERED } from '../shell/offered';
 import { hrefFor, hrefForSelection, type RouteDefinition } from '../shell/routes';
+import { FILE_JOB_IDS } from '../transfer/file-jobs';
+import { settingsGroups } from '../views/settings/groups';
 
 import { mount, settle, type Mounted } from './mount';
 import {
@@ -59,14 +62,18 @@ export async function openRoute(
   populated: boolean,
   rideController?: RideController,
   extras: Omit<PopulatedShellExtras, 'rideController'> = {},
+  /** #3642: an address on `route` to open instead of its own, e.g. a selection. */
+  hash?: string,
 ): Promise<Mounted> {
   // #1439: a ride's chart is a `React.lazy` chunk whose axes are TEXT, so a
   // walk that settled before the chunk arrived recorded the page without
   // them, and one that settled after recorded them — the route-sentences
   // record then depended on which test in the worker loaded it first. Loaded
   // here, before any route renders, every walk sees the chart.
-  await import('../detail/TraceChart');
-  globalThis.location.hash = hashFor(route);
+  // #3709: the power curve's chart is one too; a re-take that settled before
+  // it arrived dropped its axes and its legend from the ride's record.
+  await Promise.all([import('../detail/TraceChart'), import('../detail/PowerCurveChart')]);
+  globalThis.location.hash = hash ?? hashFor(route);
   const mounted = await mount(
     <PopulatedShell
       populated={populated}
@@ -100,10 +107,54 @@ export async function selectFixtureItem(route: RouteDefinition): Promise<boolean
   if (route.selection === undefined || id === undefined) {
     return false;
   }
-  globalThis.location.hash = hrefForSelection(route, id);
+  await goToHash(hrefForSelection(route, id));
+  return true;
+}
+
+/**
+ * The selections a walk opens one by one on a route whose list is a list of
+ * its own parts rather than of a rider's items — Settings' groups (#3642) and
+ * Files' jobs (#3648) — or `undefined` for any other route, whose walk reads
+ * the list and the fixture's one selection (#670). A walk that read only the
+ * list, or only the fixture's one selection, would read one part of several.
+ */
+export function everySelection(route: RouteDefinition): readonly string[] | undefined {
+  switch (route.id) {
+    case 'settings':
+      return settingsGroups(EVERYTHING_OFFERED).map((group) => group.id);
+    case 'transfer':
+      return FILE_JOB_IDS;
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * Open each of {@link everySelection}'s selections in turn on the shell
+ * already open at `route`, and call `visit` with each. `false`, having
+ * visited nothing, for a route that has none.
+ */
+export async function visitEverySelection(
+  route: RouteDefinition,
+  visit: (id: string) => void | Promise<void>,
+): Promise<boolean> {
+  const ids = everySelection(route);
+  if (ids === undefined) return false;
+  for (const id of ids) {
+    await goToHash(hrefForSelection(route, id));
+    await visit(id);
+  }
+  return true;
+}
+
+/**
+ * Move the open shell to `hash`, as a link would, and settle — #3642, for a
+ * walk that opens every group of Settings over one mount.
+ */
+export async function goToHash(hash: string): Promise<void> {
+  globalThis.location.hash = hash;
   globalThis.dispatchEvent(new HashChangeEvent('hashchange'));
   await settled();
-  return true;
 }
 
 /** What one route of the walk found. */

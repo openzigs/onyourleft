@@ -21,17 +21,27 @@
  *
  * ## A ride outside the archive's coverage is a line on a plain background
  *
- * The published archive covers the contiguous United States (`basemap.ts`
+ * The published archive covers the United States (`basemap.ts`
  * §`PUBLISHED_BASEMAP_URL`). A ride anywhere else gets the map container, the
  * style's background colour, the ride's own line fitted to its bounds, and the
- * attribution beneath — and no tiles, because MapLibre asks for none outside
- * the bounds the archive's header declares. No error, no retry, no spinner:
- * there is no loading state on this panel to get stuck in. It is deliberately
- * NOT a fourth message: whether the line falls inside coverage is a question
- * about the archive's header, and answering it here would mean fetching that
- * header for a panel that has already drawn everything it can.
- * `map.browser.spec.ts` §"a ride outside the archive's coverage" is the
- * measurement.
+ * attribution beneath — and no tiles, because the archive holds none there.
+ * No error, no retry, no spinner: there is no loading state on this panel to
+ * get stuck in. `map.browser.spec.ts` §"a ride outside the archive's
+ * coverage" is the measurement.
+ *
+ * ⚠️ **And, since #4014, words on the map where it has nothing to show** — a
+ * reviewer who remembers this paragraph saying it is "deliberately NOT a
+ * fourth message" is reading the old file. That reason was that answering
+ * would mean fetching the archive's header; but the published archive's
+ * coverage is boxes the client already holds (`game/open-world/start.ts`
+ * §`US_BASEMAP_COVERAGE`), so the answer costs no request. A caller that
+ * passes `coverage` (the route planner and a saved route's page, the two
+ * places the pre-beta walkthrough found an empty square) gets a sentence
+ * over the map's corner whenever the view has no box in it
+ * (`coverage.ts`), asked again at the end of every move. It is a polite live
+ * region, on the page from the start, so a rider who moves the map off the
+ * streets with a button hears that they did. With map tiles off there are no
+ * streets anywhere to be outside of, and nothing is said.
  *
  * ## The attribution is a licence obligation
  *
@@ -126,11 +136,12 @@
  */
 
 import { LocateFixed, MapPinPlus, Minus, Plus } from 'lucide-react';
-import { useEffect, useId, useRef, type JSX } from 'react';
+import { useEffect, useId, useRef, useState, type JSX } from 'react';
 
 import { Button } from '../design/Button';
 import { VisuallyHidden } from '../design/VisuallyHidden';
 import { basemapStyle, MAP_COLOURS, type BasemapConfig } from './basemap';
+import { viewHasCoverage } from './coverage';
 import type { MapPointerHandlers, MapPort, MapView, MapWaypoint } from './port';
 import { createThemedMap } from './themed-map';
 import { trackBounds, trackFeature, type TrackBounds, type TrackGeometry } from './track';
@@ -216,6 +227,12 @@ export interface MapPanelProps {
    * waypoints as markers and the pointer heard. Implies {@link explorable}.
    */
   readonly editing?: MapEditing | undefined;
+  /**
+   * Where the basemap has streets, as boxes (#4014), or `undefined` where the
+   * caller does not know — a self-hoster's own archive — and nothing is said.
+   * Given, the panel says so on the map whenever the view shows none of them.
+   */
+  readonly coverage?: readonly TrackBounds[] | undefined;
 }
 
 /** @see MapPanelProps.subject */
@@ -235,6 +252,8 @@ const WORDS: Readonly<
       readonly label: (parts: number) => string;
       readonly noRenderer: string;
       readonly noBasemap: string;
+      /** Said on the map when its view shows no ground the archive has streets for (#4014). */
+      readonly outside: string;
     }
   >
 > = {
@@ -249,6 +268,9 @@ const WORDS: Readonly<
     noBasemap:
       'No basemap is configured for this build, so the route is not drawn. The ride’s track is ' +
       'stored on this device either way, and exporting it gives you the whole thing.',
+    outside:
+      'There is no map here: it has streets in the United States only, so the ride is drawn on a ' +
+      'plain background.',
   },
   route: {
     label: (parts) =>
@@ -263,6 +285,9 @@ const WORDS: Readonly<
     noBasemap:
       'This build has no basemap, so the route is not drawn on a map. Its facts and downloads ' +
       'are unaffected.',
+    outside:
+      'There is no map here: it has streets in the United States only, so the route is drawn on ' +
+      'a plain background.',
   },
   draft: {
     label: (legs) =>
@@ -275,6 +300,9 @@ const WORDS: Readonly<
     noBasemap:
       'This build has no basemap, so there is no map to draw on. The waypoint list places and ' +
       'moves every waypoint.',
+    outside:
+      'There is no map here: it has streets in the United States only. Move the map back, or ' +
+      'find a place, to draw on roads.',
   },
   // #2007: a saved route being edited, whose controls take distances along it.
   edit: {
@@ -285,6 +313,9 @@ const WORDS: Readonly<
     noBasemap:
       'This build has no basemap, so there is no map to tap. The controls below make every ' +
       'change by distance along the route.',
+    outside:
+      'There is no map here: it has streets in the United States only, so the route is drawn on ' +
+      'a plain background.',
   },
   // #2889: the open-world ride's start, a pin dropped and moved on the map.
   start: {
@@ -294,6 +325,9 @@ const WORDS: Readonly<
     noBasemap:
       'This build has no basemap, so there is no map to place a pin on. Start from a saved ' +
       'route or a past ride.',
+    outside:
+      'There is no map here: an open-world ride can start only in the United States, where the ' +
+      'map has streets.',
   },
 };
 
@@ -322,6 +356,7 @@ export function MapPanel({
   explorable = false,
   offline = false,
   editing,
+  coverage,
 }: MapPanelProps): JSX.Element | null {
   const container = useRef<HTMLDivElement>(null);
   const view = useRef<MapView | undefined>(undefined);
@@ -336,6 +371,19 @@ export function MapPanel({
   latest.current = editing;
   /** Whether this map has been fitted once, which an editable map does only once. */
   const fittedOnce = useRef(false);
+  /**
+   * Whether the view shows no ground the archive has streets for (#4014).
+   * Asked only with tiles on: with them off there are no streets anywhere.
+   */
+  const watchesCoverage = coverage !== undefined && tiles;
+  const [outside, setOutside] = useState(false);
+  const covered = useRef(coverage);
+  covered.current = watchesCoverage ? coverage : undefined;
+  /** Ask again whether the view has streets in it, if this panel was given where they are. */
+  const askCoverage = useRef((shown: MapView): void => {
+    const boxes = covered.current;
+    setOutside(boxes !== undefined && !viewHasCoverage(shown.bounds(), boxes));
+  });
 
   // Offline matters only to a map that fetches streets: with the tiles switch
   // off the style has no source, needs no network, and draws as it does online.
@@ -384,6 +432,9 @@ export function MapPanel({
     );
     view.current = created;
     fittedOnce.current = false;
+    created.onMoved(() => {
+      askCoverage.current(created);
+    });
     if (editable) {
       created.listen({
         tap: (position) => {
@@ -423,6 +474,9 @@ export function MapPanel({
     const fitNow = !editable || !fittedOnce.current;
     view.current.setTrack(trackFeature(track), trackBounds(track) ?? emptyView, fitNow);
     fittedOnce.current = true;
+    // A fit is a move, which the adapter reports; asked here as well so the
+    // answer does not wait on an event a map that has not loaded may not send.
+    askCoverage.current(view.current);
     // `drawable` too: a map created when the device comes back online (#2003)
     // is created after this effect last ran, and needs the line handed again.
   }, [track, drawable, editable, emptyView]);
@@ -509,9 +563,22 @@ export function MapPanel({
     );
   }
 
+  const surface = <div className="oyl-map" ref={container} role="img" aria-label={label} />;
   return (
     <>
-      <div className="oyl-map" ref={container} role="img" aria-label={label} />
+      {watchesCoverage ? (
+        // #4014: the frame is the sentence's containing block, so it sits on
+        // the map's corner without being inside MapLibre's container — or
+        // inside `role="img"`, whose children a screen reader never reads.
+        <div className="oyl-map-frame">
+          {surface}
+          <div className="oyl-map__notice-slot" role="status">
+            {outside ? <p className="oyl-map__notice">{words.outside}</p> : null}
+          </div>
+        </div>
+      ) : (
+        surface
+      )}
       {/*
         Directly under the map, as ordinary text. A licence obligation rather
         than a credit — see the module note and ODbL §4.3.

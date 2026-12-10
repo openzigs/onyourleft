@@ -51,6 +51,19 @@ describe('readServerConfig (#780, #791)', () => {
     });
   });
 
+  it('refuses hosted re-plans only when OYL_INSTANCE_REFUSE_HOSTED_REPLANS is the word on (#3992)', () => {
+    const unset = readServerConfig({}, 1);
+    expect(unset.ok && unset.config.refuseHostedReplans).toBe(false);
+    const on = readServerConfig({ refuseHostedReplans: ' On ' }, 1);
+    expect(on.ok && on.config.refuseHostedReplans).toBe(true);
+    const off = readServerConfig({ refuseHostedReplans: 'off' }, 1);
+    expect(off.ok && off.config.refuseHostedReplans).toBe(false);
+    expect(readServerConfig({ refuseHostedReplans: 'yes' }, 1)).toEqual({
+      ok: false,
+      problems: ['OYL_INSTANCE_REFUSE_HOSTED_REPLANS must be on or off.'],
+    });
+  });
+
   it('opens no loopback listener unless OYL_INSTANCE_ADMIN_LOOPBACK_PORT names a port (#2643), with the admin pages on or off (#2784)', () => {
     const unset = readServerConfig({ adminPages: 'on' }, 1);
     expect(unset.ok && unset.config.adminLoopbackPort).toBeUndefined();
@@ -66,6 +79,22 @@ describe('readServerConfig (#780, #791)', () => {
     const setupOnly = readServerConfig({ adminLoopbackPort: '8788' }, 1);
     expect(setupOnly.ok && setupOnly.config.adminPages).toBe(false);
     expect(setupOnly.ok && setupOnly.config.adminLoopbackPort).toBe(8788);
+  });
+
+  it('reads the loopback listener’s peers as addresses, empty by default (#3815)', () => {
+    const unset = readServerConfig({}, 1);
+    expect(unset.ok && unset.config.adminLoopbackPeers).toEqual([]);
+    const listed = readServerConfig({ adminLoopbackPeers: '172.30.90.1, FD6F:796C:7670::1' }, 1);
+    expect(listed.ok && listed.config.adminLoopbackPeers).toEqual([
+      '172.30.90.1',
+      'fd6f:796c:7670::1',
+    ]);
+    expect(readServerConfig({ adminLoopbackPeers: '172.30.90.0/24' }, 1)).toEqual({
+      ok: false,
+      problems: [
+        'OYL_INSTANCE_ADMIN_LOOPBACK_PEERS must be IP addresses separated by commas, each written exactly as the connection reports it.',
+      ],
+    });
   });
 
   it('reads the tunnel sign-in allowlist as addresses, empty by default (#2643)', () => {
@@ -126,6 +155,39 @@ describe('readServerConfig (#780, #791)', () => {
     }
     // No origin at all serves no account, and no setup: nothing to refuse.
     expect(isTemplateOrigin(null)).toBe(false);
+  });
+
+  it('sets no room ceiling by default, today’s behaviour — #3749', () => {
+    expect(readServerConfig({}, 1)).toMatchObject({
+      config: { roomCeilings: { sockets: undefined, rooms: undefined, seated: undefined } },
+    });
+  });
+
+  it('reads each room ceiling as a whole number in its range, and refuses anything else at start-up — #3749', () => {
+    expect(
+      readServerConfig(
+        { maxRoomSockets: '150', maxRoomsRunning: ' 30 ', maxRidersSeated: '150' },
+        1,
+      ),
+    ).toMatchObject({ config: { roomCeilings: { sockets: 150, rooms: 30, seated: 150 } } });
+    expect(
+      readServerConfig(
+        { maxRoomSockets: '100000', maxRoomsRunning: '10000', maxRidersSeated: '1' },
+        1,
+      ),
+    ).toMatchObject({ config: { roomCeilings: { sockets: 100_000, rooms: 10_000, seated: 1 } } });
+    for (const bad of ['0', '-1', '1.5', 'ten', '1e3', '100001']) {
+      const read = readServerConfig({ maxRoomSockets: bad, maxRidersSeated: bad }, 1);
+      expect(read.ok, bad).toBe(false);
+      expect(read.ok ? [] : read.problems).toEqual([
+        'OYL_INSTANCE_MAX_ROOM_SOCKETS must be empty (no ceiling) or a whole number from 1 to 100000.',
+        'OYL_INSTANCE_MAX_RIDERS_SEATED must be empty (no ceiling) or a whole number from 1 to 100000.',
+      ]);
+    }
+    const rooms = readServerConfig({ maxRoomsRunning: '10001' }, 1);
+    expect(rooms.ok ? [] : rooms.problems).toEqual([
+      'OYL_INSTANCE_MAX_ROOMS_RUNNING must be empty (no ceiling) or a whole number from 1 to 10000.',
+    ]);
   });
 
   it('refuses a worker count that is not one, and reports every problem', () => {

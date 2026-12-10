@@ -671,7 +671,7 @@ describe('the section-level answers filed on Play — #562', () => {
     expect(encryptedInTransit.answer).toBe(true);
     expect(encryptedInTransit.exceptions).toEqual(['own-computer']);
     expect(deletionRequests.answer).toBe(true);
-    expect(DELETION_REQUEST_EMAIL).toBe('matt@openzigs.ai');
+    expect(DELETION_REQUEST_EMAIL).toBe('privacy@openzigs.com');
     expect(deletionRequests.how).toContain(DELETION_REQUEST_EMAIL);
     // #906: the in-app path, by the label its button carries, and the web page.
     expect(deletionRequests.how).toContain('#906');

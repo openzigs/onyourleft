@@ -34,6 +34,16 @@
  * and a frame that straddles two settings can draw one or two more.
  * `scenery-plan.test.ts` holds the per-setting count.
  *
+ * ## By region — #3321
+ *
+ * A planted item carries how exposed its place is ({@link exposureOf}): the
+ * last stretch below the tree line, and the far north. {@link drawnScale}
+ * draws a tree or a bush there smaller and wind-cut ({@link REGION_SHRINK}),
+ * and past {@link SPRUCE_LATITUDE_DEGREES} a setting's conifers are its spruce
+ * where it grows one ({@link regionalVariant}). Neither touches `wild`, and
+ * every place the browser gate draws is lowland, below 55°, where both are
+ * nothing.
+ *
  * ## Seeded, by where an item stands
  *
  * {@link ageScale}, {@link instanceBuild} and {@link rockSeat} are hashed
@@ -55,10 +65,18 @@ import { mixInto, uniformFrom } from './seeded';
  * - `open` — mapped, and no land use says what it is: unclassified countryside;
  * - `wood`, `wood-edge` — a mapped wood, and the scrubby strip at its edge;
  * - `hedgerow`, `pasture` — a mapped field's roadside or edge, and its open middle;
- * - `park` — a mown park, a cemetery, a playground, a golf course's stand.
+ * - `park` — a mown park, a cemetery, a playground, a golf course's stand;
+ * - `street` — a town's pavement, where #3319's street trees stand
+ *   (`street-trees.ts`): never read off the mask, which calls a town
+ *   built-up and grows nothing there. Since the owner's ruling of 2026-12-02
+ *   on PR #3578, a mapped town road's verge too, where it has no pavement
+ *   (`town-trees.ts`);
+ * - `garden` — the open ground round a mapped house on residential land,
+ *   where `town-trees.ts` plants a few trees: built-up too, so never read off
+ *   the mask either.
  */
 export type ScenerySetting =
-  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park';
+  'wild' | 'open' | 'wood' | 'wood-edge' | 'hedgerow' | 'pasture' | 'park' | 'street' | 'garden';
 
 /** Every setting, in a fixed order. */
 export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
@@ -69,6 +87,8 @@ export const SCENERY_SETTINGS: readonly ScenerySetting[] = [
   'hedgerow',
   'pasture',
   'park',
+  'street',
+  'garden',
 ];
 
 /** The kinds this file plans: the four the realistic world has shapes for. */
@@ -238,6 +258,23 @@ export const SCENERY_PLAN: Readonly<
     'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
     shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
   },
+  // #3319: a town's pavement — the lime, the avenue tree, and a hornbeam's
+  // narrow crown among them. Only broadleaves are planted there
+  // (`street-trees.ts`); the other two kinds are the park's, for the type.
+  street: {
+    'tree-broadleaf': [LIME, LIME, HORNBEAM_A, LIME, LIME, HORNBEAM_A],
+    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
+  },
+  // The owner's ruling of 2026-12-02 on PR #3578: a house's garden — a maple,
+  // a lime, a hornbeam and now and then an oak, every one a shape a park or
+  // the open countryside already draws. Only broadleaves are planted there
+  // (`town-trees.ts`); the other two kinds are the park's, for the type.
+  garden: {
+    'tree-broadleaf': [MAPLE, LIME, HORNBEAM_A, MAPLE, OAK_A, LIME],
+    'tree-conifer': [SPRUCE, SPRUCE, FIR_B, SPRUCE, SPRUCE, FIR_B],
+    shrub: [LAUREL, LAUREL, THORN, LAUREL, LAUREL, THORN],
+  },
 };
 
 /** An item's variant folded into the slots, as `three-renderer.ts` §`variantOf` folds one. */
@@ -324,6 +361,15 @@ export const AGE_SCALE: Readonly<Partial<Record<ScenerySetting, Readonly<Record<
     hedgerow: { 'field-maple': [0.8, 1.15], oak: [1.05, 1.4], thorn: [0.9, 1.35] },
     pasture: { oak: [1.2, 1.5], poplar: [1.3, 1.5], 'field-maple': [0.9, 1.2] },
     park: { lime: [1.15, 1.5], poplar: [1.3, 1.5], hornbeam: [1, 1.3], oak: [1.1, 1.4] },
+    // #3319: a street tree is planted young and kept in bounds.
+    street: { lime: [0.85, 1.1], hornbeam: [0.85, 1.05] },
+    // A garden tree is kept in bounds as a street tree is, a little bigger.
+    garden: {
+      'field-maple': [0.9, 1.15],
+      lime: [0.9, 1.15],
+      hornbeam: [0.9, 1.1],
+      oak: [0.9, 1.2],
+    },
   };
 
 /**
@@ -411,6 +457,8 @@ export interface ScaledItem {
   readonly scale: number;
   readonly variant: number;
   readonly setting?: ScenerySetting;
+  /** #3321: how exposed the place it grows in is, 0 to 1. @see exposureOf */
+  readonly exposure?: number;
 }
 
 /** How big an item is drawn, of its kind's fitted size: across, both ways in plan, and up. */
@@ -420,13 +468,16 @@ export interface DrawnScale {
 }
 
 const PLANNED: ReadonlySet<string> = new Set(['tree-broadleaf', 'tree-conifer', 'shrub', 'rock']);
+/** #3321: what a region's exposure shrinks — what grows, and never a rock. */
+const GROWING: ReadonlySet<string> = new Set(['tree-broadleaf', 'tree-conifer', 'shrub']);
 const BUILD_SCRATCH = { height: 1, girth: 1 };
 const SCALE_SCRATCH = { across: 1, up: 1 };
 
 /**
  * How big an item is DRAWN, of its kind's fitted size — its `scale`, its
- * species' age in its setting ({@link ageScale}) and its own build
- * ({@link instanceBuild}), together.
+ * species' age in its setting ({@link ageScale}), its own build
+ * ({@link instanceBuild}) and, since #3321, its region's exposure
+ * ({@link regionScale}), together.
  *
  * ⚠️ **The one statement of it, and every reader takes it from here** —
  * #3252's review: the renderer sized a tree by all three while the guards
@@ -454,9 +505,107 @@ export function drawnScale(item: ScaledItem): DrawnScale {
   const shape = shapeNameFor(item.kind as PlannedKind, item.setting, item.variant);
   const aged = item.scale * ageScale(item.setting, shape, item.x, item.z);
   const build = instanceBuild(item.setting, item.x, item.z, BUILD_SCRATCH);
-  SCALE_SCRATCH.across = aged * build.girth;
-  SCALE_SCRATCH.up = aged * build.height;
+  // #3321: smaller and wind-cut toward the tree line and the far north.
+  const exposure = GROWING.has(item.kind) ? (item.exposure ?? 0) : 0;
+  SCALE_SCRATCH.across = aged * build.girth * regionScale(exposure, 'across');
+  SCALE_SCRATCH.up = aged * build.height * regionScale(exposure, 'up');
   return SCALE_SCRATCH;
+}
+
+/**
+ * Where a tree grows, as the region sees it — #3321: its latitude, in degrees
+ * either side of the equator, its altitude, and the local tree line, both in
+ * metres (`world.ts` §`treeLineMetres`). `scatter.ts` reads all three off the
+ * route once a cell.
+ */
+export interface RegionPlace {
+  readonly latitude: number;
+  readonly altitude: number;
+  readonly treeLine: number;
+}
+
+/**
+ * Where trees start to shrink below the tree line, as a share of its altitude:
+ * **0.6**. From there to the tree line itself a tree is drawn smaller and
+ * smaller, as the last trees below any tree line are. This repository's own,
+ * as `scatter.ts`' ramps are.
+ */
+export const EXPOSURE_TREE_LINE_SHARE = 0.6;
+
+/**
+ * The latitudes, either side of the equator, over which trees shrink toward
+ * the far north: from **55°**, where `scatter.ts`
+ * §`PLANTED_BROADLEAF_LATITUDE_DEGREES` starts the planted land's conifers,
+ * to **70°**, where `world.ts` puts the tree line at sea level. This
+ * repository's own ramp.
+ */
+export const EXPOSURE_LATITUDE_DEGREES: Range = [55, 70];
+
+/**
+ * How exposed a place is, 0 to 1 — #3321: the larger of how far it is up the
+ * last {@link EXPOSURE_TREE_LINE_SHARE} of the way to its tree line, and how
+ * far it is into {@link EXPOSURE_LATITUDE_DEGREES}. Nought in the lowlands
+ * below 55°, which is every place the browser gate draws. 1 at the tree
+ * line, and wherever the tree line is at sea level or below.
+ */
+export function exposureOf(place: RegionPlace): number {
+  const [south, north] = EXPOSURE_LATITUDE_DEGREES;
+  const far = clamp01((Math.abs(place.latitude) - south) / (north - south));
+  if (!(place.treeLine > 0)) return 1;
+  const high = clamp01(
+    (place.altitude / place.treeLine - EXPOSURE_TREE_LINE_SHARE) / (1 - EXPOSURE_TREE_LINE_SHARE),
+  );
+  return Math.max(far, high);
+}
+
+/**
+ * How much a fully exposed tree loses, of its height and of its girth:
+ * **0.45** and **0.25** — #3321. Wind-cut: shorter far more than narrower,
+ * so a tree at the tree line is a little over half its lowland height and
+ * three quarters of its spread.
+ */
+export const REGION_SHRINK = { up: 0.45, across: 0.25 } as const;
+
+/** What a tree at `exposure` keeps of its height or its girth. @see REGION_SHRINK */
+export function regionScale(exposure: number, way: 'up' | 'across'): number {
+  return 1 - REGION_SHRINK[way] * clamp01(exposure);
+}
+
+const clamp01 = (value: number): number => Math.min(1, Math.max(0, value));
+
+/**
+ * The latitude, either side of the equator, from which a setting's conifers
+ * are all spruce where it grows any: **55°**, {@link EXPOSURE_LATITUDE_DEGREES}'
+ * start — #3321's "spruce over fir in the boreal belt". This repository's own.
+ */
+export const SPRUCE_LATITUDE_DEGREES = 55;
+
+/**
+ * The variant a conifer standing at `latitude` is drawn at in `setting` —
+ * #3321: past {@link SPRUCE_LATITUDE_DEGREES}, the nearest slot on from its
+ * own that the plan grows a spruce in, where the setting has one to offer;
+ * its own variant everywhere else. A setting with no spruce (a wood, which is
+ * the forest) and an item with no setting (`wild`, the world with no map) keep
+ * theirs, so the world with no map data is unmoved.
+ *
+ * A variant, never a shape, so that the renderer and every guard read the
+ * shape off the one item ({@link shapeNameFor}).
+ */
+export function regionalVariant(
+  kind: PlannedKind,
+  setting: ScenerySetting | undefined,
+  variant: number,
+  latitude: number,
+): number {
+  if (kind !== 'tree-conifer' || setting === undefined) return variant;
+  if (Math.abs(latitude) < SPRUCE_LATITUDE_DEGREES) return variant;
+  const table = SCENERY_PLAN[setting][kind];
+  const own = slotOf(variant);
+  for (let step = 0; step < PLAN_SLOTS; step += 1) {
+    const slot = (own + step) % PLAN_SLOTS;
+    if (table[slot] === SPRUCE) return slot;
+  }
+  return variant;
 }
 
 /**
@@ -510,14 +659,21 @@ export function rockSeat(
 /**
  * The boundaries the realistic world builds, and the setting each stands in.
  * `three-renderer.ts` builds each from numbers (`BOUNDARY_STYLE`,
- * `stoneWallGeometry`, `builtFenceGeometry`); nothing is downloaded.
+ * `stoneWallGeometry`, `builtFenceGeometry`, `clippedHedgeGeometry`); nothing
+ * is downloaded.
  */
 export type BoundaryType =
-  'stone-wall' | 'hedge' | 'post-and-rail' | 'timber-fence' | 'chain-link' | 'noise-barrier';
+  | 'stone-wall'
+  | 'hedge'
+  | 'clipped-hedge'
+  | 'post-and-rail'
+  | 'timber-fence'
+  | 'chain-link'
+  | 'noise-barrier';
 
 /** What a boundary stands beside. @see boundaryFor */
 export type BoundarySetting =
-  'upland-field' | 'field' | 'field-by-wood' | 'garden' | 'works' | 'highway';
+  'upland-field' | 'field' | 'field-by-wood' | 'allotments' | 'garden' | 'works' | 'highway';
 
 /**
  * Which boundary a setting gets:
@@ -525,17 +681,23 @@ export type BoundarySetting =
  * | Beside | Boundary | Placed by |
  * |---|---|---|
  * | a field on high or steep ground | a drystone wall | `settlements.ts` (walled) |
- * | a field | a hedge | `settlements.ts` |
+ * | a field | a hedge, rounded and irregular | `settlements.ts` |
  * | a field where it meets a wood or a park | a post-and-rail fence | `settlements.ts` §`landEdgesAt` |
- * | allotments or a mapped garden | a close-board timber fence | `chain-link.ts` §`TIMBER_FENCE_KINDS` |
+ * | allotments | a close-board timber fence | `chain-link.ts` §`TIMBER_FENCE_KINDS` |
+ * | a mapped garden | a clipped hedge, square and level | `chain-link.ts` §`CLIPPED_HEDGE_KINDS` (#3320) |
  * | an industrial, school or sports ground | a chain-link fence | `chain-link.ts` (#1274) |
  * | a highway where it passes built-up land | a noise barrier | `chain-link.ts` §`noiseBarrierPieces` |
+ *
+ * ⚠️ #3320 took the mapped garden from the timber fence, which #3252 had
+ * given allotments and gardens together: a garden's boundary along a road is
+ * a clipped hedge, and allotments keep their boards.
  */
 export const BOUNDARY_PLAN: Readonly<Record<BoundarySetting, BoundaryType>> = {
   'upland-field': 'stone-wall',
   field: 'hedge',
   'field-by-wood': 'post-and-rail',
-  garden: 'timber-fence',
+  allotments: 'timber-fence',
+  garden: 'clipped-hedge',
   works: 'chain-link',
   highway: 'noise-barrier',
 };
@@ -573,4 +735,15 @@ export function fenceFoldOf(item: {
   readonly boundary?: 'timber-fence' | 'noise-barrier';
 }): number {
   return item.chainLink === true || item.boundary === 'noise-barrier' ? 1 : 0;
+}
+
+/**
+ * Which shape a `hedge` item is drawn as in the realistic world — #3320: 1
+ * for a clipped garden hedge, 0 for the field's rounded one. The two share
+ * the hedge's ONE instanced mesh, as the chain-link shares the field
+ * fence's, and this is what the hedge's material is told for each instance
+ * (`three-renderer.ts` §`ScatterFold`). The stylised world has one hedge.
+ */
+export function hedgeFoldOf(item: { readonly clipped?: true }): number {
+  return item.clipped === true ? 1 : 0;
 }

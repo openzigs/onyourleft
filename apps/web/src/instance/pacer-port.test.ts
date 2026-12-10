@@ -49,6 +49,10 @@ interface IdentityTesting {
   startIdentityInstance(options?: {
     bodyLimitBytes?: number;
     tactics?: { local?: () => Promise<unknown>; fetch?: typeof globalThis.fetch };
+    /** #3983: the hosted sign-up, which holds an unconfirmed account's writes. */
+    usernames?: 'required';
+    emailRecovery?: boolean;
+    config?: { usernames?: 'required' };
   }): Promise<IdentityInstance>;
 }
 
@@ -89,13 +93,17 @@ afterEach(async () => {
   for (const harness of harnesses.splice(0)) await harness.destroy();
 });
 
-async function world(answer: () => string | undefined) {
+async function world(answer: () => string | undefined, hosted = false) {
   const server = tactics.chatServer((body) =>
     tactics.asksForPacer(body) ? answer() : '{"bots":[]}',
   );
   const w = await testing.startIdentityInstance({
     bodyLimitBytes: 1024 * 1024,
     tactics: { local: tactics.OFFERED, fetch: server.fetch },
+    // #3983: one setting, read by the identity and by `GET /instance`, as one Config is.
+    ...(hosted
+      ? { usernames: 'required', emailRecovery: true, config: { usernames: 'required' } }
+      : {}),
   });
   worlds.push(w);
   const seen: string[] = [];
@@ -244,6 +252,30 @@ describe('the AI pacer, from the instance (#2712)', () => {
   });
 });
 
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('reads the held consent as `unconfirmed`, and no consent is recorded', async () => {
+    const { w, send, server } = await world(() => tactics.PACER_ANSWER, true);
+    const on = await device(send);
+    const card = (await w.instanceKeys.show()).card;
+    expect(
+      await on.instance.connect(testing.TEST_ORIGIN, 'Anna', card, {
+        username: 'anna_r',
+        recoveryEmail: 'anna@example.org',
+        confirmsAdult: true,
+        consentsToHealthData: true,
+      }),
+    ).toMatchObject({ kind: 'connected' });
+    // Reading the status is not held: it keeps nothing and spends nothing.
+    const before = await on.pacers.pacerStatus();
+    expect(before).toMatchObject({ kind: 'offered', consented: false });
+    if (before.kind !== 'offered') throw new Error('not offered');
+    expect(await on.pacers.consentToPacer(before)).toEqual({ kind: 'unconfirmed' });
+    // Read back through a fresh status, as the chooser next reads it.
+    expect(await on.pacers.pacerStatus()).toMatchObject({ consented: false });
+    expect(server.requests).toEqual([]);
+  });
+});
+
 describe('what this device reads back from the instance (#2712)', () => {
   it('reads an answer again, whatever the instance checked', () => {
     expect(parsePacerReply(200, { say: 'Stay with me.' })).toEqual({
@@ -267,6 +299,14 @@ describe('what this device reads back from the instance (#2712)', () => {
     for (const code of ['tactics_consent_required', 'local_unavailable', 'tactics_busy']) {
       expect(parsePacerReply(409, coded(code))).toEqual({ kind: 'refused' });
     }
+    // #4004: the project's key, refused for the rest of the ride, and why, so the rider is told.
+    expect(parsePacerReply(409, coded('hosted_quota_used'))).toEqual({
+      kind: 'refused',
+      hosted: 'minutes-used',
+    });
+    for (const code of ['hosted_ceiling_reached', 'hosted_unavailable']) {
+      expect(parsePacerReply(409, coded(code))).toEqual({ kind: 'refused', hosted: 'unavailable' });
+    }
     expect(parsePacerReply(502, coded('tactics_invalid'))).toEqual({ kind: 'invalid' });
     expect(parsePacerReply(502, coded('tactics_failed'))).toEqual({ kind: 'failed' });
     expect(parsePacerReply(429, coded('rate_limited'))).toEqual({ kind: 'failed' });
@@ -287,6 +327,23 @@ describe('what this device reads back from the instance (#2712)', () => {
       instance: 'https://ride.example',
       modelAddress: 'http://127.0.0.1:11434/v1',
       consented: false,
+    });
+    // #4004: the project's hosted instance says its model is an AI service on its own key.
+    expect(
+      parsePacerStatus({
+        offered: true,
+        instance: 'https://ride.example',
+        modelAddress: 'https://models.example',
+        consent: null,
+        consented: true,
+        hosted: true,
+      }),
+    ).toEqual({
+      kind: 'offered',
+      instance: 'https://ride.example',
+      modelAddress: 'https://models.example',
+      consented: true,
+      hosted: true,
     });
     expect(parsePacerStatus({ offered: false, consented: false })).toEqual({ kind: 'not-offered' });
     expect(parsePacerStatus({ offered: true, consented: false })).toEqual({ kind: 'unavailable' });

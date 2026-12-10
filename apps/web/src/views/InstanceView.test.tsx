@@ -47,8 +47,12 @@ import {
 import { CHANGE_NAME_TEXT } from './InstanceName';
 import {
   DISCONNECT_KEEPS_RIDES,
+  INSTANCE_BELONGS_TO_ITS_OPERATOR,
   INSTANCE_CONNECTED_KEPT_VISIBLE,
   INSTANCE_KEPT_VISIBLE,
+  INSTANCE_RECEIVES_KEPT_VISIBLE,
+  INSTANCE_RECEIVES_SUMMARY,
+  ONE_RIDER_PER_INSTALL,
   INSTANCE_NO_PORT,
   INSTANCE_RECEIVES,
   INSTANCE_RECEIVES_LEAD,
@@ -61,10 +65,12 @@ import {
 import { ACCOUNT_NOTICES_TEXT } from './InstanceDevices';
 import { ERASE_ACCOUNT_TEXT } from './EraseAccount';
 import { CONNECT_FLOW_TEXT } from './ConnectFlow';
+import { CARD_MEANS } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-port';
 import type { BlocksPort } from '../instance/blocks-port';
 import { BLOCKS_TEXT } from './BlocksPanel';
+import { RECOVERY_CODES_TEXT } from './RecoveryCodes';
 
 const CODE = 'k7mq-x3ra-p9tz-wc4e';
 
@@ -100,20 +106,34 @@ async function connectAs(address: string, name: string): Promise<void> {
 }
 
 /**
- * What the instance receives is on the screen: in the document, and with no
- * CLOSED disclosure above it — #2828 put it in one drawn open (owner ruling
- * of 2026-11-18), which the rider may fold and nothing opens closed.
+ * What the instance receives, before sign-in — #2828, then #4015. Its one-line
+ * summary is on the screen, kept visible and under no disclosure; the whole
+ * list is in the document, in a disclosure whose summary is the lead and which
+ * is drawn CLOSED (#4015: the screen opened on a wall of text).
  */
 function expectReceivesShown(where: string): void {
   for (const sentence of INSTANCE_KEPT_VISIBLE) expect(text(), where).toContain(sentence);
-  const list = mounted?.container.querySelector('[data-oyl-kept-visible] ul');
+  const summary = [
+    ...(mounted?.container.querySelectorAll('[data-oyl-kept-visible] p') ?? []),
+  ].find((each) => each.textContent === INSTANCE_RECEIVES_SUMMARY);
+  expect(summary, where).toBeDefined();
+  expect(summary?.closest('details'), where).toBeNull();
+  const list = mounted?.container.querySelector('details ul');
   expect(list, where).not.toBeNull();
-  for (let at = list?.parentElement; at; at = at.parentElement) {
-    if (at instanceof HTMLDetailsElement) expect(at.open, where).toBe(true);
+  for (const sentence of INSTANCE_RECEIVES_KEPT_VISIBLE) {
+    expect(list?.closest('details')?.textContent?.replace(/\s+/g, ' '), where).toContain(sentence);
   }
-  expect(list?.closest('details')?.querySelector('summary')?.textContent, where).toBe(
-    INSTANCE_RECEIVES_LEAD,
-  );
+  const details = list?.closest('details');
+  expect(details?.open, `${where}: the list is folded until the rider opens it`).toBe(false);
+  expect(details?.querySelector('summary')?.textContent, where).toBe(INSTANCE_RECEIVES_LEAD);
+  // The one line comes before the folded list, so it is read first.
+  expect(
+    summary !== undefined &&
+      details !== null &&
+      details !== undefined &&
+      (summary.compareDocumentPosition(details) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+    where,
+  ).toBe(true);
 }
 
 describe('the Connect screen — #777, #778', () => {
@@ -199,7 +219,7 @@ describe('the Connect screen — #777, #778', () => {
     expect(DISCONNECT_KEEPS_RIDES).not.toContain('this app cannot remove it');
   });
 
-  it('lists what a private room and a sync send, before Connect and kept visible — #778, #1195', async () => {
+  it('lists what a private room and a sync send, before Connect (folded since #4015) and kept visible once connected — #778, #1195', async () => {
     // Rooms shipped (#784, #785): a list that ended "nothing else" with no
     // room in it told a rider less than the app sends. Sync's line comes
     // before sync does (#1195 is blocked by #778).
@@ -225,16 +245,94 @@ describe('the Connect screen — #777, #778', () => {
     // #1104 (review): the two other things that go to the instance without a sync.
     expect(ask).toContain('a summary of each block you have ridden, for a re-plan during the ride');
     expect(ask).toContain('the side camera’s pictures');
-    expect(INSTANCE_KEPT_VISIBLE).toContain(ask);
-    expect(INSTANCE_KEPT_VISIBLE).toContain(room);
-    expect(INSTANCE_KEPT_VISIBLE).toContain(sync);
+    // #4015: folded before sign-in, kept visible once connected.
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(ask);
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(room);
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(sync);
     const scripted = scriptedInstance();
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
-    const list = mounted.container.querySelector('[data-oyl-kept-visible] ul');
+    const list = mounted.container.querySelector('details ul');
     expect(list?.textContent).toContain(room ?? 'no room line');
     expect(list?.textContent).toContain(sync ?? 'no sync line');
     expectReceivesShown('not connected');
+  });
+
+  it('says one install holds one rider’s account and there is no account switching, before sign-in and after it (#3744)', async () => {
+    expect(ONE_RIDER_PER_INSTALL).toContain('one install, one rider');
+    expect(ONE_RIDER_PER_INSTALL).toContain('There is no account switching');
+    expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(ONE_RIDER_PER_INSTALL);
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain(ONE_RIDER_PER_INSTALL);
+    mounted.unmount();
+    scripted.held.connected = true;
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain('Your devices on this instance');
+    expect(text()).toContain(ONE_RIDER_PER_INSTALL);
+  });
+
+  it('says in one line what connecting sends, and lists it whole once connected — #4015', async () => {
+    // Pinned as literals, as `AboutView.test.tsx` pins its claims: a test
+    // that rendered the constant could not tell a true line from a false one.
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('Connecting sends this device’s public key');
+    // A server that asks you to sign up also gets what the sign-up form takes,
+    // so "only" would be false there (ConnectFlow connectWith -> signUpToSend).
+    expect(INSTANCE_RECEIVES_SUMMARY).not.toMatch(/\bonly this device/);
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain(
+      'if the server asks you to sign up, the username, email address, 18-or-over confirmation and health-data consent you give',
+    );
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('a name if you type one');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain('your internet address and device type');
+    expect(INSTANCE_RECEIVES_SUMMARY).toContain(
+      'your rides and anything else go only when you choose to send them',
+    );
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    // Connected: a section of its own, open, the line and then the whole list.
+    const section = [...mounted.container.querySelectorAll('[data-oyl-kept-visible]')].find(
+      (each) => each.querySelector('h2')?.textContent === INSTANCE_RECEIVES_LEAD,
+    );
+    expect(section).toBeDefined();
+    expect(section?.closest('details')).toBeNull();
+    const said = (section?.textContent ?? '').replace(/\s+/g, ' ');
+    expect(said).toContain(INSTANCE_RECEIVES_SUMMARY);
+    for (const sentence of INSTANCE_RECEIVES_KEPT_VISIBLE) expect(said).toContain(sentence);
+  });
+
+  it('names the project’s hosted server truthfully beside running your own — #4015', () => {
+    // It said only that the project's instance ran on its maintainer's
+    // computer at home, behind Cloudflare: false of the hosted beta (#3504).
+    // What the privacy policy's "Who you are sending it to" says (#3515).
+    const said = INSTANCE_BELONGS_TO_ITS_OPERATOR;
+    expect(said).toContain('You can run your own, on a computer of yours.');
+    expect(said).toContain('The project runs one too, on a rented server in the United States');
+    expect(said).toContain('by invitation only, for adults in the United States');
+    expect(said).toContain('the project can read what you sync to it');
+    expect(said).toContain('The project’s other server runs on its maintainer’s computer at home');
+    expect(said).not.toContain('The project’s own instance runs on its maintainer’s computer');
+  });
+
+  it('explains “card” where the word first appears, before sign-in and after — #4015', async () => {
+    expect(CARD_MEANS).toContain('A server’s card is a line of text');
+    expect(CARD_MEANS).toContain('tells this device which server it is');
+    const firstCard = (): number => text().search(/\bcards?\b/i);
+    const explained = (): number => text().indexOf(CARD_MEANS);
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(explained()).toBeGreaterThanOrEqual(0);
+    expect(firstCard(), 'before sign-in').toBe(explained() + 'A server’s '.length);
+    mounted.unmount();
+    scripted.held.connected = true;
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain('Your devices on this instance');
+    expect(explained()).toBeGreaterThanOrEqual(0);
+    expect(firstCard(), 'signed in').toBe(explained() + 'A server’s '.length);
   });
 
   it('shows the names the instance holds after connecting, not the ones typed', async () => {
@@ -273,7 +371,13 @@ describe('the Connect screen — #777, #778', () => {
     await connectAs('https://ride.example', '');
     expect(text()).toContain(RECOVERY_CODES_LEAD);
     expect(text()).toContain('cccc-dddd');
-    await activateWithKeyboard(button('I have written them down'));
+    // #3742: put away only once one of them is typed back.
+    const done = button('I have written them down');
+    await submitForm(done.closest('form')!);
+    expect(text()).toContain('cccc-dddd');
+    expect(text()).toContain(RECOVERY_CODES_TEXT.typeBackWrong);
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'CCCC dddd');
+    await submitForm(done.closest('form')!);
     await settle();
     expect(text()).not.toContain('cccc-dddd');
   });
@@ -621,8 +725,11 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
     const keys = scripted.held.devices;
-    const notices = SCRIPTED_ACCOUNT_CHANGES.filter((entry) => entry.actorKey !== THIS);
-    expect(notices).toHaveLength(2);
+    // Another key's changes, and the key this device's own link code added (#3744).
+    const notices = SCRIPTED_ACCOUNT_CHANGES.filter((entry) =>
+      entry.kind === 'key_added' ? entry.subjectKey !== THIS : entry.actorKey !== THIS,
+    );
+    expect(notices).toHaveLength(3);
     for (const notice of notices) expect(text()).toContain(noticeText(notice, keys, THIS));
     // Not this device's own changes, and nothing tucked in a disclosure.
     expect(text()).not.toContain('this device made a link code');
@@ -715,6 +822,123 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     await settle();
     expect(scripted.calls.some((call) => call.startsWith('revokeDevice'))).toBe(false);
     expect(text()).not.toContain(ACCOUNT_NOTICES_TEXT.confirm(REVOKED_NAME));
+  });
+
+  it('revokes a key a link code added from its notice, in one tap, and reads the list back (#3744)', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    const keys = scripted.held.devices;
+    const added = SCRIPTED_ACCOUNT_CHANGES.find((entry) => entry.kind === 'key_added');
+    const other = keys.find((device) => !device.thisDevice);
+    if (added === undefined || other === undefined) throw new Error('no key added in the script');
+    // The notice says a key was added with this device's own code, and offers its revoke beside it.
+    const notice = [...mounted.container.querySelectorAll('.oyl-instance__notices li')].find(
+      (each) => each.textContent?.startsWith(noticeText(added, keys, THIS)),
+    );
+    expect(notice?.textContent).toContain('by a link code from this device');
+    const offered = ACCOUNT_NOTICES_TEXT.revokeAdded(revokeKeyName(other, keys));
+    expect(notice?.querySelector('button')?.textContent).toBe(offered);
+    scripted.calls.length = 0;
+    await activateWithKeyboard(button(offered));
+    await settle();
+    // One tap: revoked with no confirmation asked, and the list read again.
+    expect(scripted.calls[0]).toBe(`revokeDevice ${other.publicKey}`);
+    expect(text()).not.toContain(ACCOUNT_NOTICES_TEXT.confirm(revokeKeyName(other, keys)));
+    expect(scripted.calls).toContain('devices');
+    expect(text()).toContain(AFTER_REVOKE_TEXT);
+    // The key is revoked now, so its notice offers nothing more.
+    expect(
+      [...mounted.container.querySelectorAll('button')].some((each) =>
+        (each.textContent ?? '').startsWith('Not mine'),
+      ),
+    ).toBe(false);
+  });
+
+  it('offers no one-tap revoke for a key recovery added, for this device, or for a key already revoked (#3744)', async () => {
+    const scripted = fiveKeys();
+    scripted.held.changes = [
+      {
+        id: 6,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: SINCE,
+        subjectKey: SINCE,
+        subjectAddedAt: 1_790_150_000,
+        via: 'recovery_code',
+        address: null,
+      },
+      {
+        id: 7,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: THIS,
+        subjectAddedAt: 1_790_120_000,
+        via: 'link_code',
+        address: null,
+      },
+      {
+        id: 8,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: REVOKED,
+        subjectAddedAt: 1_790_100_000,
+        via: 'link_code',
+        address: null,
+      },
+    ];
+    scripted.held.devices = scripted.held.devices.map((device) =>
+      device.publicKey === REVOKED ? { ...device, revokedAt: 1_790_600_000 } : device,
+    );
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    // The recovery and the revoked key's notices are shown; this device's own addition is not.
+    expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
+    expect(
+      [...mounted.container.querySelectorAll('button')].some((each) =>
+        (each.textContent ?? '').startsWith('Not mine'),
+      ),
+    ).toBe(false);
+  });
+
+  it('offers the one tap only for a key linked after this device, never for an older one (#3799)', async () => {
+    const scripted = fiveKeys();
+    // A device's mark starts at 0, so a newly linked device is told of every
+    // earlier link. LINKED and OLDER were added before THIS; SINCE after it.
+    scripted.held.changes = [
+      {
+        id: 6,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: OLDER,
+        subjectKey: LINKED,
+        subjectAddedAt: 1_789_000_000,
+        via: 'link_code',
+        address: null,
+      },
+      {
+        id: 7,
+        at: 1_790_500_000,
+        kind: 'key_added',
+        actorKey: THIS,
+        subjectKey: SINCE,
+        subjectAddedAt: 1_790_150_000,
+        via: 'link_code',
+        address: null,
+      },
+    ];
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
+    const offered = [...mounted.container.querySelectorAll('.oyl-instance__notices button')]
+      .map((each) => each.textContent ?? '')
+      .filter((name) => name.startsWith('Not mine'));
+    const keys = scripted.held.devices;
+    const since = keys.find((device) => device.publicKey === SINCE);
+    if (since === undefined) throw new Error('no SINCE key');
+    expect(offered).toEqual([ACCOUNT_NOTICES_TEXT.revokeAdded(revokeKeyName(since, keys))]);
   });
 
   it('offers no revoke of this device, of a key already revoked, or of the last key', async () => {

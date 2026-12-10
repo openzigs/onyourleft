@@ -291,8 +291,18 @@ export interface RiderSample {
 
 export interface WorkoutPlayer {
   state(): PlayerState;
-  /** Begin, at this instant. */
-  start(now: Seconds): PlayerState;
+  /**
+   * Begin, at this instant — and, since #3616, `at` seconds into the plan:
+   * the rider chose where the workout starts (a step, or a time into it). The
+   * elapsed clock begins there, so the first target asked for is the one at
+   * `at`, and nothing before it is ridden.
+   *
+   * @throws {RangeError} for an `at` that is not a finite number of seconds
+   * from nought up to, and not including, the plan's end. A workout started
+   * at its end would have nothing to ride, and a negative or `NaN` start
+   * would put the player before its own plan.
+   */
+  start(now: Seconds, at?: Seconds): PlayerState;
   /**
    * Advance to `now` and decide what to do.
    *
@@ -303,6 +313,22 @@ export interface WorkoutPlayer {
   tick(now: Seconds, rider?: RiderSample): PlayerState;
   pause(now: Seconds): PlayerState;
   resume(now: Seconds): PlayerState;
+  /**
+   * Nothing ran between `from` and `now` — #3842: the app was suspended, so
+   * nothing ticked and nothing was written, and the trainer held the last
+   * target. The clock stops at `from` and runs on from `now`, so the next
+   * tick asks for the target it would have asked for at `from`, not one
+   * several blocks on.
+   *
+   * ⚠️ Not a {@link pause}: it writes nothing and forgets nothing. A pause
+   * eases the trainer and forgets the last target so that a resume writes it
+   * again; here the trainer never stopped holding it, so an unchanged target
+   * is not written again. Only the part of the gap the player was running
+   * for is taken off — a resume inside it began a stretch the clock has
+   * not yet run, so a `from` before that resume never winds the clock back.
+   * Does nothing unless running.
+   */
+  suspended(from: Seconds, now: Seconds): PlayerState;
   /** The trainer answered. `written` is what it actually holds. */
   acknowledge(written: Watts): PlayerState;
   /** The write failed. The player will ask again on the next tick. */
@@ -361,6 +387,18 @@ function sameSegment(a: WorkoutSegment, b: WorkoutSegment): boolean {
         hold.range.low === other.range.low &&
         hold.range.high === other.range.high)
   );
+}
+
+/**
+ * The watts a share of threshold asks the trainer for: rounded to a whole
+ * watt, as every target this player writes is — #3681.
+ *
+ * One function, so a sentence that states a target in watts
+ * (`library/test.ts` §`rampInWatts`) and the target the trainer is sent
+ * cannot round differently.
+ */
+export function targetWattsOf(thresholdPower: number, share: number): Watts {
+  return watts(Math.round(thresholdPower * share));
 }
 
 export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
@@ -470,10 +508,17 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
   return {
     state: snapshot,
 
-    start(now: Seconds): PlayerState {
+    start(now: Seconds, at: Seconds = seconds(0)): PlayerState {
+      // #3616: refused before anything changes, so a bad start leaves an idle
+      // player idle rather than half-started.
+      if (!Number.isFinite(at) || at < 0 || at >= timeline.totalSeconds) {
+        throw new RangeError(
+          `A workout starts from 0 s up to before its end at ${String(timeline.totalSeconds)} s.`,
+        );
+      }
       status = 'running';
-      elapsed = 0;
-      elapsedAtResume = 0;
+      elapsed = at;
+      elapsedAtResume = at;
       runningSince = now;
       pending = undefined;
       held = undefined;
@@ -575,7 +620,7 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       let holdReason: HoldReason | undefined;
       if (hold === undefined) {
         const effective = step.kind === 'relief' ? share * step.share : share;
-        target = watts(Math.round(thresholdPower * effective));
+        target = targetWattsOf(thresholdPower, effective);
       } else if (step.kind === 'relief') {
         // H9 again: the relief applies to what the hold holds now, and the
         // hold takes the eased number as its own. No heart-rate decision is
@@ -686,6 +731,20 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // (D-9: no failure raises a target).
       activeHold?.hold.resumed(now);
       holdStatus = undefined;
+      return snapshot();
+    },
+
+    suspended(from: Seconds, now: Seconds): PlayerState {
+      if (status !== 'running' || runningSince === undefined) {
+        return snapshot();
+      }
+      const since = Math.max(from, runningSince);
+      if (now > since) {
+        // `elapsed` is `elapsedAtResume + (now - runningSince)`, so moving the
+        // stretch's start on by the gap stops the clock for it without a
+        // second place that rebases the offset (@see resume).
+        runningSince += now - since;
+      }
       return snapshot();
     },
 

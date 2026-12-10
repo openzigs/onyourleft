@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
+import { fileURLToPath } from 'node:url';
+
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vitest/config';
 
+import { appVersionDefine } from './tools/app-version/app-version';
+
 export default defineConfig({
   plugins: [react()],
+  // #3913: the same app version the build defines (`vite.config.ts`).
+  define: appVersionDefine(fileURLToPath(new URL('../..', import.meta.url))),
   test: {
     name: 'web',
     // `node` with server-side rendering rather than jsdom: the scaffold's

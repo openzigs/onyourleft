@@ -12,6 +12,39 @@ It has the same authority as the root file. Where the text below says "this file
 
 ## Which numbers were taken, and by what (from CLAUDE.md §7, "ADRs")
 
+  ⚠️ **0104 is [ADR 0104](../adr/0104-bots-and-a-group-line-in-a-ride-room.md)**, taken by
+  [#3432](https://github.com/openzigs/onyourleft/issues/3432) on 2026-11-28 for bots and a group
+  line in a room of kind `ride` (Phase 5 of the epic
+  [#3296](https://github.com/openzigs/onyourleft/issues/3296)). **Accepted** by the owner on
+  2026-11-28 on its pull request #3464, with an answer to each of its twelve questions; Q2 (a human
+  ride leader is allowed) and Q4 (drop and soft drop are offered in a room) depart from the
+  recommendations. It supersedes in part the owner's acceptance of 2026-09-28 (*"no bot pacer in
+  rooms"*), ADR 0060 D-8 and D-14 Q3, ADR 0067 D-5.1 and ADR 0028 D-7.2, and the accepting commit
+  appended the dated `## Amendments` pointers its D-8 lists to ADR 0060, 0067, 0028 and 0038. No open pull request or
+  issue claimed 0104 when it was written. 0102 was then claimed by the open pull request #3459 (the optional model touches
+  in the AI group ride, now ADR 0102 below) and 0103 by the open pull request #3463, so both were skipped.
+  It merged on 2026-12-09, after ADRs 0105 to 0109 below had been taken, so the entries below that
+  say 0104 is still claimed were true when written and it does not move the next free number. 0098
+  is still claimed by the open pull request #2966. The next free number is **0110**.
+  ⚠️ **0098 is [ADR 0098](../adr/0098-the-ridden-block-cache-keeps-street-names-on-the-device.md)**,
+  taken by [#2891](https://github.com/openzigs/onyourleft/issues/2891) on 2026-11-25, in its pull
+  request [#2966](https://github.com/openzigs/onyourleft/pull/2966), for the ridden-block cache
+  keeping street names on the device. **Accepted** the same day on the owner's ruling on #2966
+  (option (a)). It supersedes in part ADR 0096 D-1.4 and D-1.2, for the ridden-block store alone;
+  ADR 0096 gained one dated `## Amendments` pointer. It skipped **0097**, which the open pull
+  requests [#3149](https://github.com/openzigs/onyourleft/pull/3149) and
+  [#3194](https://github.com/openzigs/onyourleft/pull/3194) both claim by adding `docs/adr/0097-…`.
+  It merged later, after 0099 to 0109 were taken, so it did not change the next free number.
+  ⚠️ **0109 is [ADR 0109](../adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md)**, taken
+  by [#3903](https://github.com/openzigs/onyourleft/issues/3903) on 2026-12-07 for a post-quantum
+  hybrid KEM (X-Wing) for sealed requests, on the owner's request of that day, **Accepted** the
+  same day on the owner's rulings on #3903, with its measurements in spike 0048. It supersedes ADR
+  0047 D-1, D-3, D-4, D-6, D-8 and D-9 in part, and ADR 0014 D-2's no-dependency rule for the
+  client's X-Wing only; ADR 0047 and ADR 0014 each gained a dated `## Amendments` pointer. 0104 is still
+  claimed by an open pull request (0098 later merged, see its entry). ⚠️ **0110 is claimed by the open
+  pull request #4044** ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), Accepted
+  2026-12-09: the AI pacer and the AI bots on the hosted instance's key, superseding ADR 0071 D-5.1 and
+  ADR 0072 D-8.1 in part. The next free number is **0111**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.
@@ -19,14 +52,14 @@ It has the same authority as the root file. Where the text below says "this file
   [#3527](https://github.com/openzigs/onyourleft/pull/3527), with its three questions answered as
   recommended. The acceptance asked for 0108, but #3528 (#3523) had already merged as ADR 0108, so
   it keeps 0107. It supersedes ADR 0099 D-1 in part (the *For* cell of its Quaternius row), and ADR
-  0099 gained a dated `## Amendments` pointer. The next free number is **0109**.
+  0099 gained a dated `## Amendments` pointer. The next free number was then **0109**, which ADR 0109 above took.
   ⚠️ **0108 is [ADR 0108](../adr/0108-new-installs-start-in-the-realistic-world.md)**, taken by
   [#3523](https://github.com/openzigs/onyourleft/issues/3523) on 2026-11-29 for new installs
   starting in the realistic world, **Accepted** the same day on the owner's ruling on that issue. It
   supersedes ADR 0026 D-3's stylised default only, and ADR 0026 gained a dated `## Amendments`
   pointer. 0098 and 0104 are still claimed by open pull requests. 0107 was claimed by
   [#3527](https://github.com/openzigs/onyourleft/pull/3527) when this entry was written, and is now
-  ADR 0107 below. The next free number is **0109**.
+  ADR 0107 below. The next free number was then **0109**, which ADR 0109 above took.
   ⚠️ **0105 is [ADR 0105](../adr/0105-a-project-run-hosted-instance-as-an-optional-service.md)
   and 0106 is [ADR 0106](../adr/0106-paying-for-the-hosted-service-a-fee-buys-service-never-code.md)**,
   taken together on 2026-11-29 in one pull request for the hosted-service epic
@@ -77,7 +110,7 @@ It has the same authority as the root file. Where the text below says "this file
   **accepted** it as written the same day on #3330, its D-3 list and the `CLAUDE.md` §1 qualifier. It took the number reserved for
   it on #15 on 2026-10-27, which every entry below kept as claimed. **0058 stays claimed** by
   [#1752](https://github.com/openzigs/onyourleft/issues/1752). ADR 0036 gained one dated
-  `## Amendments` pointer. The next free number is still the one the 0102 entry above states.
+  `## Amendments` pointer. The next free number is still the one the 0104 entry above states.
   ⚠️ **0058 is [ADR 0058](../adr/0058-on-ios-the-camera-screens-detect-screen-capture-and-blank-the-picture.md)**,
   taken by [#1752](https://github.com/openzigs/onyourleft/issues/1752) on 2026-11-26 for the iOS
   counterpart of ADR 0044 D-12: the camera screens detect screen capture and blank the picture. It
@@ -85,7 +118,7 @@ It has the same authority as the root file. Where the text below says "this file
   every recommendation (the app-switcher cover included). It took the number
   reserved for it on #15 on 2026-10-27, which every entry below kept as claimed. 0057 is ADR 0057
   ([#1748](https://github.com/openzigs/onyourleft/issues/1748), the entry above). ADR 0044 gained one
-  dated `## Amendments` pointer. The next free number is still the one the 0102 entry above states.
+  dated `## Amendments` pointer. The next free number is still the one the 0104 entry above states.
   ⚠️ **0099 is [ADR 0099](../adr/0099-model-sources-for-modern-buildings-trees-and-track-and-what-a-new-model-owes.md)**,
   taken by [#3250](https://github.com/openzigs/onyourleft/issues/3250) on 2026-11-26 for the model
   sources #3251 to #3253 may use, the two licences, the credit and the budget a new model holds.

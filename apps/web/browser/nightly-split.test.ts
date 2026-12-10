@@ -24,7 +24,7 @@
  * assertions are about which commands a file names, which text answers.
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -115,6 +115,59 @@ const codeOf = (spec: string): string =>
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|\s)\/\/.*$/gm, '$1');
 
+/**
+ * What drives the ride harness's page — #2376, #2394: its URL, or one of the
+ * two helpers that open it. A spec drives it when its own code says so, or
+ * the code of a local module it imports does (@see reachesRideHarness).
+ */
+const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b/;
+
+/**
+ * The local modules a browser file imports or re-exports for their values,
+ * each `./name` resolved to the first of `name`, `name.ts` and `name.tsx` that
+ * exists. `import type` brings no code to the page, so it is not followed.
+ */
+function localImports(code: string, exists: (name: string) => boolean): string[] {
+  const named = [
+    ...code.matchAll(
+      /^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+'\.\/([\w.-]+)'|\bimport\(\s*'\.\/([\w.-]+)'\s*\)/gm,
+    ),
+  ].map((match) => String(match[1] ?? match[2]));
+  return named
+    .map((name) => [name, `${name}.ts`, `${name}.tsx`].find(exists))
+    .filter((name): name is string => name !== undefined);
+}
+
+/**
+ * Whether a spec drives the ride harness: its code, or that of any module it
+ * reaches through local value imports, matches {@link RIDE_HARNESS}. Until
+ * #2394 only the spec's own code was read, so a spec that opened the page
+ * through a helper (`ride-corridor.ts`, `ai-pacer-line.ts`) was missed unless
+ * it also named `./ride-stage`. ⚠️ It still misses a page name BUILT at run
+ * time (`` `/${'ride'}.html` ``), which no reading of the text can see; a spec
+ * written that way is out of what this holds.
+ */
+function reachesRideHarness(spec: string, moduleOf: (name: string) => string | undefined): boolean {
+  const exists = (name: string): boolean => moduleOf(name) !== undefined;
+  const seen = new Set<string>();
+  const queue = [spec];
+  while (queue.length > 0) {
+    const file = queue.pop() ?? '';
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const code = moduleOf(file) ?? '';
+    if (RIDE_HARNESS.test(code)) return true;
+    queue.push(...localImports(code, exists));
+  }
+  return false;
+}
+
+/** A module of the browser directory by file name, comments out; undefined when there is none. */
+const browserModule = (name: string): string | undefined =>
+  existsSync(join(BROWSER, name)) && statSync(join(BROWSER, name)).isFile()
+    ? codeOf(name)
+    : undefined;
+
 /** Every describe tagged nightly, as `spec › title`, read from the sources. */
 function taggedDescribes(): string[] {
   const found: string[] = [];
@@ -177,6 +230,29 @@ const jobField = (job: string, key: string): string | undefined =>
 
 /** The name `main` requires a status check under. */
 const REQUIRED_CHECK = 'Repository rules';
+
+/** The condition `rules.yml`'s `ios` shard runs on since #3615: the filter said so. */
+const IOS_CONDITION = "needs.changes.outputs.ios == 'true'";
+
+/**
+ * The condition the Vitest and browser shards run on since #3767: every event
+ * but a pull request, and a pull request unless the filter wrote exactly
+ * 'false' -- so an output it did not write runs them.
+ */
+const WEB_CONDITION = "github.event_name != 'pull_request' || needs.changes.outputs.web != 'false'";
+
+/** The shards that condition gates: every Vitest shard and every browser shard. */
+const WEB_SHARDS = [
+  'tests-1',
+  'tests-2',
+  'tests-3',
+  'tests-4',
+  'browser-1',
+  'browser-2',
+  'browser-3',
+  'browser-4',
+  'browser-5',
+];
 
 /**
  * The shards as they were last measured — #1285 (the one job, until then:
@@ -614,8 +690,8 @@ describe('the browser gate is split into a required run and a nightly one — #8
     // shards — #2376"). So the shard that holds them names no spec that
     // drives `ride.html`, read from the spec's own code rather than a list.
     const demos = ['shell-demo.browser.spec.ts', 'demo-world.browser.spec.ts'];
-    const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b|from '\.\/ride-stage'/;
-    expect(SPECS.filter((spec) => RIDE_HARNESS.test(codeOf(spec))).length).toBeGreaterThan(0);
+    const ridesHarness = (spec: string): boolean => reachesRideHarness(spec, browserModule);
+    expect(SPECS.filter(ridesHarness).length).toBeGreaterThan(0);
     for (const demo of demos) {
       const homes = shardScripts().filter(([, script]) => script.includes(` /${demo}`));
       expect(homes, demo).toHaveLength(1);
@@ -624,10 +700,52 @@ describe('the browser gate is split into a required run and a nightly one — #8
         .split(/\s+/)
         .filter((one) => one.startsWith('/'));
       const riders = SPECS.filter(
-        (spec) =>
-          filters.some((filter) => selects(filter, spec)) && RIDE_HARNESS.test(codeOf(spec)),
+        (spec) => filters.some((filter) => selects(filter, spec)) && ridesHarness(spec),
       );
       expect(riders, demo).toEqual([]);
+    }
+  });
+
+  it('catches a spec that reaches the ride harness through a module it imports, and says what it misses — #2394', () => {
+    // A synthetic browser directory, so each road is a case of its own.
+    const files = new Map<string, string>([
+      ['direct.browser.spec.ts', "await page.goto('/ride.html');"],
+      ['opener.browser.spec.ts', "import { openRide } from './ride-harness-client';"],
+      ['indirect.browser.spec.ts', "import { rideStage } from './stage';\nrideStage(page);"],
+      [
+        'stage.ts',
+        "import { RIDE_URL } from './urls';\nexport const rideStage = (page) => page.goto(RIDE_URL);",
+      ],
+      ['urls.ts', "export const RIDE_URL = '/ride.html?room=1';"],
+      ['looped.browser.spec.ts', "import { a } from './loop-a';"],
+      ['loop-a.ts', "import { b } from './loop-b';"],
+      ['loop-b.ts', "import { a } from './loop-a';"],
+      ['typed.browser.spec.ts', "import type { Harness } from './urls';"],
+      ['other.browser.spec.ts', "await page.goto('/rideview.html');"],
+      // What it misses, by design: a name built at run time.
+      ['built.browser.spec.ts', "await page.goto(`/${'ride'}.html`);"],
+    ]);
+    const lookup = (name: string): string | undefined => files.get(name);
+    const caught = [...files.keys()]
+      .filter((name) => name.endsWith('.spec.ts'))
+      .filter((name) => reachesRideHarness(name, lookup));
+    expect(caught.sort()).toEqual([
+      'direct.browser.spec.ts',
+      'indirect.browser.spec.ts',
+      'opener.browser.spec.ts',
+    ]);
+    // And on the real directory: every spec importing a helper that drives
+    // `ride.html` is caught, though its own code names none of the forms.
+    const helpers = readdirSync(BROWSER).filter(
+      (name) => /\.tsx?$/.test(name) && !name.includes('.spec.') && !name.includes('.test.'),
+    );
+    const driving = helpers.filter((name) => RIDE_HARNESS.test(codeOf(name)));
+    expect(driving).toContain('ride-stage.ts');
+    for (const spec of SPECS) {
+      const imports = localImports(codeOf(spec), (name) => browserModule(name) !== undefined);
+      if (imports.some((name) => driving.includes(name))) {
+        expect(reachesRideHarness(spec, browserModule), spec).toBe(true);
+      }
     }
   });
 
@@ -824,11 +942,14 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     // §"Coverage in a job of its own — #1701", one column per job id, so a job
     // added without being measured is a red case. `report` runs only after a
     // red run, so it has no reading to hold.
+    // `ios` (#3615) runs rules.yml's iOS steps, so it is held against the
+    // iOS shard's own table, §"The iOS shard — #1756".
     const measured = measuredShards('nightly-measurements');
+    const measuredIos = measuredShards('ios-measurements');
     for (const [id, job] of jobsOf(nightly)) {
       if (id === 'report') continue;
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
-      const slowest = Math.max(...measured(id));
+      const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under 20 s is a typo, not a job that installs: #2285's
       // `coverage` installs and merges the halves in 27 to 36 s, and every
       // other job runs a suite and takes minutes (a minute was the floor
@@ -839,8 +960,10 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
   });
 
   it('runs every nightly job on the standard runner, on actions pinned to a commit — CLAUDE.md §8', () => {
+    // `ios` (#3615) is the iOS build every night, on exactly the standard
+    // macOS label, as in rules.yml.
     for (const [id, job] of jobsOf(nightly)) {
-      expect(jobField(job, 'runs-on'), id).toBe('ubuntu-latest');
+      expect(jobField(job, 'runs-on'), id).toBe(id === 'ios' ? 'macos-latest' : 'ubuntu-latest');
     }
     const uses = [...nightly.matchAll(/^ +uses: (\S+)/gm)].map((match) => String(match[1]));
     for (const action of uses) expect(action).toMatch(/^[\w-]+\/[\w-]+@[0-9a-f]{40}$/);
@@ -1036,6 +1159,27 @@ describe('the nightly workflow runs what left the required job, and cannot pass 
     expect(report).toContain('${steps:-(the steps could not be read; open the run)}');
   });
 
+  it('builds the iOS app every night with the required shard’s own steps, whatever changed — #3615', () => {
+    // The required shard runs only on a change that can affect the app, so
+    // the night is where a change its filter did not foresee is seen. Built
+    // here with no condition: an `if:` would make the night skip it too.
+    const ios = jobsOf(nightly).get('ios') ?? '';
+    const required = jobsOf(rules).get('ios') ?? '';
+    expect(jobField(ios, 'runs-on')).toBe('macos-latest');
+    expect(jobField(ios, 'if')).toBeUndefined();
+    expect(jobField(ios, 'needs')).toBeUndefined();
+    expect(jobField(ios, 'timeout-minutes')).toBe(jobField(required, 'timeout-minutes'));
+    // Line for line, from the Xcode it selects to the launch: a step changed
+    // in one and not the other is a night that proves something else.
+    const fromEnv = (job: string): string => {
+      const code = uncommented(job).replace(/\n+$/, '\n');
+      return code.slice(code.indexOf('\n    env:\n'));
+    };
+    expect(fromEnv(required)).toContain('xcodebuild');
+    expect(fromEnv(required)).toContain('ios-ci.mjs launch');
+    expect(fromEnv(ios)).toBe(fromEnv(required));
+  });
+
   it('does not run on the merge queue, where it could not block and would report as a red night — #2198', () => {
     // Not a required check, so a queue run of it decides nothing; and its
     // `report` job runs on every event but `pull_request`, so a red queue run
@@ -1065,6 +1209,31 @@ describe('the required check is one job over every shard — #1285', () => {
   const named = [...jobs].filter(([, job]) => jobField(job, 'name') === REQUIRED_CHECK);
   const aggregate = named[0]?.[1] ?? '';
   const shards = new Map([...jobs].filter(([, job]) => jobField(job, 'name') !== REQUIRED_CHECK));
+  /**
+   * #3615: the job that decides whether `ios` runs. It is in `needs:` like a
+   * shard, so a filter that failed fails the check, but it installs nothing
+   * and gates nothing of its own: the shards that do the work are the others.
+   */
+  const FILTER = 'changes';
+  /**
+   * The verdict's allowance, as the `rules` job writes it: `ios` when the
+   * filter said `ios=false` (#3615), and the nine web shards when a pull
+   * request's filter said `web=false` (#3767).
+   */
+  const SKIP_ALLOWED =
+    "${{ format('{0} {1}', needs.changes.result == 'success' && needs.changes.outputs.ios == 'false' && 'ios' || '', github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && 'tests-1 tests-2 tests-3 tests-4 browser-1 browser-2 browser-3 browser-4 browser-5' || '') }}";
+  /**
+   * #3924: the lookup that names `ios` when GitHub abandoned it with no runner
+   * on a merge-queue run, and the allowance the verdict reads it through.
+   */
+  const NEVER_ACQUIRED_LOOKUP = "bash scripts/never-acquired.sh ios 'iOS simulator build'";
+  const NEVER_ACQUIRED = '${{ steps.acquired.outputs.shards }}';
+  const working = new Map([...shards].filter(([id]) => id !== FILTER));
+  /**
+   * #3874: the shards that run bash and nothing else, so install nothing:
+   * `check:repo`'s commands, and the hosted box's suites.
+   */
+  const NO_INSTALL = ['bare-clone', 'vps'];
 
   /** What a job runs: every `run:` line, with a concurrent step's commands unfolded. */
   const commandsOf = (job: string): string[] => {
@@ -1117,10 +1286,13 @@ describe('the required check is one job over every shard — #1285', () => {
     // exception, by design (#3205): `Commit identity` must tell a fork's pull
     // request from this repository's, which only the payload says, and each of
     // its reads falls back to the queue's own field or sits behind an
-    // event_name test -- the #3205 describe below holds that.
+    // event_name test -- the #3205 describe below holds that. `Secret paths
+    // added in the range` (#3738) reads the same range the same way, and the
+    // #3738 describe below holds that one.
     const withoutIdentity = workflow
       .replace(/^\s*#.*\n/gm, '')
-      .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '');
+      .replace(/^ {6}- name: Commit identity\n(?: {8}.*\n)+/m, '')
+      .replace(/^ {6}- name: Secret paths added in the range\n(?: {8}.*\n)+/m, '');
     expect(withoutIdentity).not.toMatch(
       /github\.event\.pull_request|github\.(base|head)_ref|GITHUB_(BASE|HEAD)_REF/,
     );
@@ -1141,8 +1313,12 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(jobField(aggregate, 'if')).toBe('always()');
     // The verdict is the checker over ALL of `needs`, so a shard added to
     // `needs:` is judged without a second edit; its suite holds that failure,
-    // cancelled and skipped each fail, and so does no shard at all.
-    expect(commandsOf(aggregate)).toEqual(['bash scripts/check-shard-results.sh']);
+    // cancelled and skipped each fail, and so does no shard at all. Before it,
+    // since #3924, the one lookup that may name an `abandoned` it then passes.
+    expect(commandsOf(aggregate)).toEqual([
+      NEVER_ACQUIRED_LOOKUP,
+      'bash scripts/check-shard-results.sh',
+    ]);
     expect(aggregate).toMatch(/^ {10}NEEDS: \$\{\{ toJSON\(needs\) \}\}$/m);
     expect([...shards.values()].flatMap(commandsOf)).toContain(
       'bash scripts/check-shard-results.test.sh',
@@ -1159,18 +1335,138 @@ describe('the required check is one job over every shard — #1285', () => {
     const verdict = steps.find((step) => step.includes('check-shard-results.sh')) ?? '';
     expect(verdict).not.toMatch(/^ +(if|shell|continue-on-error):/m);
     expect(uncommented(aggregate).match(/^ +(if|shell):/gm)).toHaveLength(1);
-    // Across the file: the job-level `if:` above is the only condition (the
-    // Docker logout's `always()` left with the Docker Hub login, #1231). Any
-    // step-level `if:` can skip a gate command in a shard and the shard still
-    // succeeds.
+    // Across the file: the job-level `if:` above, the nine web shards'
+    // (#3767) and `ios`'s (#3615), the cases below, are the only conditions
+    // (the Docker logout's `always()` left with the Docker Hub login, #1231).
+    // Any step-level `if:` can skip a gate command in a shard and the shard
+    // still succeeds.
     expect(
       uncommented(workflow)
         .match(/^ +if: .+$/gm)
         ?.map((line) => line.trim()),
-    ).toEqual(['if: always()']);
+    ).toEqual([
+      ...WEB_SHARDS.map(() => `if: ${WEB_CONDITION}`),
+      `if: ${IOS_CONDITION}`,
+      'if: always()',
+    ]);
+    // Each a job-level one, on the job it is meant for.
+    for (const [id, job] of shards) {
+      const expected = WEB_SHARDS.includes(id)
+        ? WEB_CONDITION
+        : id === 'ios'
+          ? IOS_CONDITION
+          : undefined;
+      expect(jobField(job, 'if'), id).toBe(expected);
+    }
     expect(uncommented(workflow)).not.toMatch(/^ +shell:/m);
     // A stop of its own, so it cannot be what hangs the required check.
     expect(Number(jobField(aggregate, 'timeout-minutes'))).toBeLessThanOrEqual(5);
+  });
+
+  it('skips the iOS build only on the filter’s word, and passes that skip alone — #3615', () => {
+    // The filter is a job of its own that `ios` waits for, and `ios` runs on
+    // exactly 'true': any other output, an empty one included, is a skip.
+    const filter = jobs.get(FILTER) ?? '';
+    const ios = jobs.get('ios') ?? '';
+    expect(jobField(ios, 'needs')).toBe(FILTER);
+    expect(jobField(ios, 'if')).toBe(IOS_CONDITION);
+    expect(commandsOf(filter)).toEqual([
+      'bash scripts/ios-affected.sh',
+      'bash scripts/web-affected.sh',
+    ]);
+    expect(filter).toMatch(/^ {6}ios: \$\{\{ steps\.filter\.outputs\.ios \}\}$/m);
+    // A pull request is read against the test merge's first parent, which a
+    // checkout of one commit does not have.
+    expect(filter).toMatch(/^ {10}fetch-depth: 2$/m);
+    // Its bases are the queue's and the push's, never the pull request
+    // payload's (#2198): under `merge_group` that payload is absent.
+    expect(filter).toMatch(/^ {10}QUEUE_BASE: \$\{\{ github\.event\.merge_group\.base_sha \}\}$/m);
+    expect(filter).toMatch(/^ {10}PUSH_BASE: \$\{\{ github\.event\.before \}\}$/m);
+    expect(Number(jobField(filter, 'timeout-minutes'))).toBeLessThanOrEqual(5);
+    // Its suite runs in a shard.
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/ios-affected.test.sh',
+    );
+    // The verdict allows a skipped `ios` only when the filter SUCCEEDED and
+    // said 'false'; check-shard-results.test.sh holds that the allowance
+    // passes a skip and still fails a failure or a cancel.
+    expect(aggregate).toContain(`          SKIP_ALLOWED: ${SKIP_ALLOWED}\n`);
+    expect(uncommented(workflow).match(/SKIP_ALLOWED/g)).toHaveLength(1);
+  });
+
+  it('passes an abandoned iOS build only when no runner took it, in the queue — #3924', () => {
+    // The lookup is a step of the required job, with no condition of its own
+    // (the test above holds that), before the verdict that reads its output.
+    const steps = stepsOf(aggregate);
+    const lookupAt = steps.findIndex((step) => step.includes(NEVER_ACQUIRED_LOOKUP));
+    const verdictAt = steps.findIndex((step) => step.includes('check-shard-results.sh'));
+    expect(lookupAt).toBeGreaterThan(-1);
+    expect(lookupAt).toBeLessThan(verdictAt);
+    const lookup = steps[lookupAt] ?? '';
+    // Its output is read by the id it is written under.
+    expect(lookup).toMatch(/^ {8}id: acquired$/m);
+    // It is told the event, so a pull request or a push is never looked up,
+    // and the shard's own result, so only an `abandoned` one is.
+    expect(lookup).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    expect(lookup).toMatch(/^ {10}RESULT: \$\{\{ needs\.ios\.result \}\}$/m);
+    // The job's own token, not a secret: the file holds one secret reference.
+    expect(lookup).toMatch(/^ {10}GH_TOKEN: \$\{\{ github\.token \}\}$/m);
+    // The job name it looks up is the `ios` shard's.
+    expect(jobField(jobs.get('ios') ?? '', 'name')).toBe('iOS simulator build');
+    // The verdict reads the allowance from that step and from nowhere else.
+    const verdict = steps[verdictAt] ?? '';
+    expect(verdict).toContain(`          NEVER_ACQUIRED: ${NEVER_ACQUIRED}\n`);
+    expect(uncommented(workflow).match(/NEVER_ACQUIRED/g)).toHaveLength(1);
+    // The lookup lists this run's jobs, so the required job, and only it, may
+    // read Actions; nothing in the file writes.
+    expect(/^ {4}permissions:\n((?: {6}.+\n)+)/m.exec(aggregate)?.[1]).toBe(
+      '      contents: read\n      actions: read\n',
+    );
+    for (const [id, job] of shards) {
+      expect(job, id).not.toMatch(/^ {4}permissions:/m);
+    }
+    expect(uncommented(workflow)).not.toMatch(/^ +[\w-]+: write *$/m);
+    // Its suite runs in a shard.
+    expect([...working.values()].flatMap(commandsOf)).toContain(
+      'bash scripts/never-acquired.test.sh',
+    );
+  });
+
+  it('skips the Vitest and browser shards only on a pull request, on the filter’s word — #3767', () => {
+    const filter = jobs.get(FILTER) ?? '';
+    // Every Vitest shard and every browser shard, and nothing else: `checks`
+    // carries the repository rules and the shell suites, and `lint` is lint.
+    const gated = [...shards].filter(([, job]) => jobField(job, 'if') === WEB_CONDITION);
+    expect(gated.map(([id]) => id).sort()).toEqual([...WEB_SHARDS].sort());
+    expect([...shards.keys()].filter((id) => /^(tests|browser)-\d+$/.test(id)).sort()).toEqual(
+      [...WEB_SHARDS].sort(),
+    );
+    for (const id of WEB_SHARDS) {
+      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBe(FILTER);
+    }
+    for (const id of ['checks', 'lint']) {
+      expect(jobField(jobs.get(id) ?? '', 'if'), id).toBeUndefined();
+      expect(jobField(jobs.get(id) ?? '', 'needs'), id).toBeUndefined();
+    }
+    // The answer is the web step's output, read from its own step id; the
+    // step is given the event and nothing from the pull_request payload.
+    expect(filter).toMatch(/^ {6}web: \$\{\{ steps\.web\.outputs\.web \}\}$/m);
+    const step = /^ {6}- name: Can this pull request affect[^\n]*\n((?: {8}.*\n)+)/m.exec(
+      filter,
+    )?.[1];
+    expect(step).toMatch(/^ {8}id: web$/m);
+    expect(step).toMatch(/^ {10}EVENT: \$\{\{ github\.event_name \}\}$/m);
+    expect(step).toMatch(/^ {8}run: bash scripts\/web-affected\.sh$/m);
+    // Its suite runs in a shard that is not one it gates.
+    expect(
+      [...shards].filter(([id]) => !WEB_SHARDS.includes(id)).flatMap(([, job]) => commandsOf(job)),
+    ).toContain('bash scripts/web-affected.test.sh');
+    // The verdict allows their skip only on a pull request whose filter
+    // succeeded and said exactly 'false': under merge_group and push that
+    // half is empty, so a skipped test shard fails the required check there.
+    expect(SKIP_ALLOWED).toContain(
+      `github.event_name == 'pull_request' && needs.changes.result == 'success' && needs.changes.outputs.web == 'false' && '${WEB_SHARDS.join(' ')}' || ''`,
+    );
   });
 
   it('runs every command the one job ran, each in exactly one shard — nothing left the required check', () => {
@@ -1215,6 +1511,13 @@ describe('the required check is one job over every shard — #1285', () => {
       'bash scripts/check-capacitor-generated.test.sh',
       'bash scripts/check-third-party-notices.test.sh',
       'pnpm run check:notices',
+      // #3879: later than #1285's base, and pinned here too, so neither can
+      // leave every shard: the pull-request text suite (#3726), until now
+      // held only through `check:repo`, and the compose image checker and its
+      // suite (#3729), held by nothing.
+      'bash scripts/check-pr-text.test.sh',
+      'bash scripts/check-compose-images.sh',
+      'bash scripts/check-compose-images.test.sh',
       // #2154: the one Vitest command is a command per Vitest shard.
       ...requiredShardScripts().map((name) => `pnpm run ${name}`),
       // #2207: the headless shell and nothing from apt, @see the case below.
@@ -1222,14 +1525,15 @@ describe('the required check is one job over every shard — #1285', () => {
       // #1362: the one gate command is a command per browser shard.
       ...shardScripts().map(([name]) => gateCommand(name)),
     ];
-    const ran = new Map([...shards].map(([id, job]) => [id, commandsOf(job)]));
+    const ran = new Map([...working].map(([id, job]) => [id, commandsOf(job)]));
     for (const command of required) {
       const where = [...ran].filter(([, commands]) => commands.includes(command)).map(([id]) => id);
-      // The install is each shard's own, and the browser install each browser
-      // shard's (#1362); everything else runs once.
+      // The install is each shard's own but the two that run bash and
+      // nothing else (#3874), and the browser install each browser shard's
+      // (#1362); everything else runs once.
       const expected =
         command === 'pnpm install --frozen-lockfile'
-          ? shards.size
+          ? working.size - NO_INSTALL.length
           : command.includes('playwright install')
             ? shardScripts().length
             : 1;
@@ -1253,6 +1557,128 @@ describe('the required check is one job over every shard — #1285', () => {
     expect(vitest.filter(([, commands]) => commands.includes('pnpm run test:a11y'))).toHaveLength(
       1,
     );
+  });
+
+  it('runs bash and nothing else in the two shards with no install — #3874', () => {
+    for (const id of NO_INSTALL) {
+      const job = jobs.get(id) ?? '';
+      expect(job, id).toMatch(/^ +bash scripts\/run-concurrently\.sh$/m);
+      // The CPU line, and bash scripts through the concurrency runner: no
+      // install, no Node, no build, nothing a missing toolchain would skip.
+      expect(
+        commandsOf(job).filter(
+          (command) =>
+            command !== '>-' &&
+            !command.startsWith('lscpu ') &&
+            !/^bash [\w./-]+\.sh( |$)/.test(command) &&
+            command !== 'shellcheck apps/instance/deploy/vps/*.sh',
+        ),
+        id,
+      ).toEqual([]);
+      // #3879: and no action beyond the checkout and, in `vps`, the box-git
+      // cache (#3884). A `uses:` step is no `run:` line, so the filter above
+      // cannot see one: a setup action added here installs as surely.
+      expect(
+        [...uncommented(job).matchAll(/^ +(?:- )?uses: ([^@\s]+)@/gm)].map((match) =>
+          String(match[1]),
+        ),
+        id,
+      ).toEqual(id === 'vps' ? ['actions/checkout', 'actions/cache'] : ['actions/checkout']);
+      // A shard like the others, with no condition: `rules` needs it (the case
+      // above), and the concurrency runner's suite runs in `checks`, which
+      // `rules` needs as well.
+      expect(jobField(job, 'needs'), id).toBeUndefined();
+      expect(jobField(job, 'if'), id).toBeUndefined();
+    }
+    expect(commandsOf(jobs.get('checks') ?? '')).toContain('bash scripts/run-concurrently.test.sh');
+  });
+
+  it('runs `check:repo` in the `bare-clone` shard, command for command — #3874', () => {
+    // The bare-clone set is what a contributor runs as `pnpm run check:repo`;
+    // read from package.json, so a command added there and not here, or here
+    // and not there, is a red case.
+    const { scripts } = JSON.parse(read(ROOT, 'package.json')) as {
+      scripts: Record<string, string>;
+    };
+    const checkRepo = (scripts['check:repo'] ?? '').split(' && ');
+    expect(checkRepo.length).toBeGreaterThanOrEqual(5);
+    const bareClone = commandsOf(jobs.get('bare-clone') ?? '').filter((command) =>
+      command.startsWith('bash '),
+    );
+    expect(bareClone.sort()).toEqual([...checkRepo].sort());
+  });
+
+  it('runs every suite of the hosted box in the `vps` shard, and none anywhere else — #3874', () => {
+    // Each hosted-deploy suite was one more entry in `Checks, concurrently`
+    // until that job was within a minute of its stop. The list is derived
+    // from the directory, so a new suite there that is run nowhere, or run in
+    // `checks` again, is a red case rather than a slower `checks`.
+    const VPS = join(ROOT, 'apps', 'instance', 'deploy', 'vps');
+    const suites = readdirSync(VPS)
+      .filter((name) => name.endsWith('.test.sh'))
+      .map((name) => `apps/instance/deploy/vps/${name}`);
+    expect(suites.length).toBeGreaterThanOrEqual(5);
+    // #3879: the whole command list, exactly. A prefix match let a suite run
+    // as `bash …/deploy.test.sh || true`, or with an argument that selects no
+    // case, and stay green. So each suite runs as `bash <suite>` and nothing
+    // else, with two known forms: the checklist suite as its three parts
+    // (#3731), and the deploy and release suites under the box's own git
+    // (#3871) -- which pins the suites that may carry that wrapper, too.
+    const BOX_GIT = 'bash scripts/with-box-git.sh ';
+    const PARTS: Record<string, readonly string[]> = {
+      'check.test.sh': ['host', 'backup', 'outside'],
+    };
+    const UNDER_BOX_GIT = ['deploy.test.sh', 'oyl-release.test.sh'];
+    for (const name of [...Object.keys(PARTS), ...UNDER_BOX_GIT]) {
+      expect(suites, name).toContain(`apps/instance/deploy/vps/${name}`);
+    }
+    const expected = suites.flatMap((suite) => {
+      const name = suite.slice(suite.lastIndexOf('/') + 1);
+      const runs = (PARTS[name] ?? ['']).map((part) =>
+        part === '' ? `bash ${suite}` : `bash ${suite} --part ${part}`,
+      );
+      return UNDER_BOX_GIT.includes(name) ? runs.map((run) => `${BOX_GIT}${run}`) : runs;
+    });
+    // The CPU line, and the folded `run: >-` whose commands are unfolded.
+    const vps = commandsOf(jobs.get('vps') ?? '').filter(
+      (command) => command !== '>-' && !command.startsWith('lscpu '),
+    );
+    expect(vps.sort()).toEqual(['shellcheck apps/instance/deploy/vps/*.sh', ...expected].sort());
+    // And no other shard names the directory in a command.
+    for (const [id, job] of working) {
+      if (id === 'vps') continue;
+      expect(
+        commandsOf(job).filter((command) => command.includes('apps/instance/deploy/vps/')),
+        id,
+      ).toEqual([]);
+    }
+  });
+
+  it('caches the box’s git package in `vps`, keyed on its pin, and runs the wrapper’s suite in `checks` — #3884', () => {
+    // The fetch from Ubuntu's archive failed two required runs on #3880.
+    // with-box-git.sh verifies whatever the cache hands it (its suite holds
+    // that); this holds that the cache is there to hand it anything: a step
+    // keyed on the pin file and nothing broader, pinned to a commit, and the
+    // directory named to the step that runs the wrapper.
+    const vps = jobs.get('vps') ?? '';
+    const cache =
+      /^ {6}- name: .+\n {8}uses: actions\/cache@([0-9a-f]+) .*\n {8}with:\n((?: {10}.+\n)+)/m.exec(
+        vps,
+      );
+    expect(cache?.[1]).toMatch(/^[0-9a-f]{40}$/);
+    const settings = cache?.[2] ?? '';
+    expect(settings).toMatch(/^ {10}path: \$\{\{ runner\.temp \}\}\/box-git$/m);
+    expect(settings).toMatch(
+      /^ {10}key: box-git-.*\$\{\{ hashFiles\('scripts\/with-box-git\.pin'\) \}\}$/m,
+    );
+    expect(settings).not.toMatch(/restore-keys/);
+    const suites = /^ {6}- name: VPS suites, concurrently\n((?: {8}.+\n)+)/m.exec(vps)?.[1] ?? '';
+    expect(suites).toContain('bash scripts/with-box-git.sh ');
+    expect(suites).toMatch(/^ {10}WITH_BOX_GIT_CACHE: \$\{\{ runner\.temp \}\}\/box-git$/m);
+    expect(vps.indexOf('uses: actions/cache@')).toBeLessThan(
+      vps.indexOf('- name: VPS suites, concurrently'),
+    );
+    expect(commandsOf(jobs.get('checks') ?? '')).toContain('bash scripts/with-box-git.test.sh');
   });
 
   it('installs only the browser the gate launches, and nothing from Ubuntu’s archives — #2207', () => {
@@ -1348,15 +1774,74 @@ describe('the required check is one job over every shard — #1285', () => {
     // smaller number here.
     // `ios` (#1756) has the table of its own, §"The iOS shard — #1756": it
     // ran on three commits of its own, not on the rows of the shared table.
+    // The change filter (#3615, #3767) does two diffs in seconds and is held to a
+    // five-minute stop in the case that pins it.
     const measured = measuredShards();
     const measuredIos = measuredShards('ios-measurements');
-    for (const [id, job] of shards) {
+    for (const [id, job] of working) {
       const stop = Number(jobField(job, 'timeout-minutes')) * 60;
       const slowest = Math.max(...(id === 'ios' ? measuredIos(id) : measured(id)));
       // A figure under a minute is a typo, not a shard that installs.
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
     }
+  });
+
+  it('raises no stop: every job’s and step’s `timeout-minutes` at most what it is today — #3879', () => {
+    // The case above is a lower bound only: a stop raised to clear a slow row
+    // passes it. CLAUDE.md and the owner's rule of 2026-11-12 say a stop is
+    // not raised to make a gate pass, so each is pinned here, in the order the
+    // job states them (the job's own, then each step's). Lowering one is free;
+    // raising one, or adding a job or a step stop, is a red case that names
+    // the job. The answer to a red row is the "what is next" of
+    // docs/agents/ci.md §4c, not a larger number here.
+    const STOPS: Record<string, readonly number[]> = {
+      checks: [12],
+      lint: [12],
+      'tests-1': [16],
+      'tests-2': [16],
+      'tests-3': [16],
+      'tests-4': [16],
+      'browser-1': [25, 10, 14],
+      'browser-2': [25, 10, 14],
+      'browser-3': [25, 10, 14],
+      'browser-4': [25, 10, 14],
+      'browser-5': [25, 10, 14],
+      changes: [5],
+      ios: [25, 10, 8],
+      'bare-clone': [12],
+      vps: [12],
+      rules: [5],
+    };
+    expect([...jobs.keys()].sort()).toEqual(Object.keys(STOPS).sort());
+    for (const [id, job] of jobs) {
+      const stops = [...job.matchAll(/^ +timeout-minutes: (\d+)$/gm)].map((match) =>
+        Number(match[1]),
+      );
+      const pinned = STOPS[id] ?? [];
+      expect(stops, id).toHaveLength(pinned.length);
+      stops.forEach((stop, at) => {
+        expect(stop, `${id}, stop ${String(at + 1)}`).toBeLessThanOrEqual(pinned[at] ?? 0);
+      });
+    }
+  });
+
+  it('checks out with no persisted token, under a workflow token that only reads — #3879', () => {
+    // Nothing in this workflow pushes, so no checkout leaves the token in
+    // .git/config for a later step to reach; and the token itself is
+    // `contents: read` for the whole workflow (the `rules` job adds
+    // `actions: read` alone, held by the #3924 case above).
+    expect(/^permissions:\n((?: {2}.+\n)+)/m.exec(uncommented(workflow))?.[1]).toBe(
+      '  contents: read\n',
+    );
+    let checkouts = 0;
+    for (const [id, job] of jobs) {
+      for (const step of stepsOf(job).filter((one) => /uses: actions\/checkout@/.test(one))) {
+        checkouts += 1;
+        expect(step, id).toMatch(/^ {8}with:\n(?: {10}.+\n)*? {10}persist-credentials: false\n/m);
+      }
+    }
+    expect(checkouts).toBeGreaterThanOrEqual(jobs.size);
   });
 
   it('reports inside fifteen minutes of the push on every run measured — #1285', () => {
@@ -1403,5 +1888,39 @@ describe('the required check hands one secret to one step: the commit-identity l
     );
     // With the fork test above, the step's only reads of it.
     expect(step.match(/github\.event\.pull_request/g)).toHaveLength(3);
+  });
+});
+
+describe('CI refuses a secret path that any commit of the range adds — #3738', () => {
+  const rules = uncommented(read(ROOT, '.github', 'workflows', 'rules.yml'));
+  const steps = stepsOf(jobsOf(rules).get('checks') ?? '');
+  const at = steps.findIndex((step) => step.startsWith('name: Secret paths added in the range\n'));
+  const step = steps[at] ?? '';
+
+  it('runs in `checks`, after `Commit identity` has fetched the history', () => {
+    expect(at).toBeGreaterThan(-1);
+    const identity = steps.findIndex((text) => text.startsWith('name: Commit identity\n'));
+    expect(at).toBeGreaterThan(identity);
+    expect(step).toContain(
+      'git fetch --no-tags --quiet --refetch --filter=blob:none origin "$RANGE_HEAD"\n',
+    );
+    expect(step).toContain(
+      'bash scripts/check-secret-paths.sh range "$RANGE_BASE" "$RANGE_HEAD"\n',
+    );
+  });
+
+  it('reads the range as `Commit identity` does, falling back to the queue’s own field', () => {
+    expect(step).toContain(
+      '          RANGE_BASE: ${{ github.event.pull_request.base.sha || ' +
+        'github.event.merge_group.base_sha || github.event.before }}\n',
+    );
+    expect(step).toContain(
+      '          RANGE_HEAD: ${{ github.event.pull_request.head.sha || ' +
+        'github.event.merge_group.head_sha || github.event.after }}\n',
+    );
+    // Those two are its only reads of the pull request's payload, and it holds
+    // no secret.
+    expect(step.match(/github\.event\.pull_request/g)).toHaveLength(2);
+    expect(step).not.toContain('secrets.');
   });
 });

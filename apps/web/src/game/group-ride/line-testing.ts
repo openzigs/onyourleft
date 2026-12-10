@@ -25,7 +25,12 @@
  * the tests read the drawing through `ride-group.ts` §`groupRideDrawing`.
  */
 
-import { ROTATION_EASE_SHARE, type CueLevel, type RouteProfile } from '@onyourleft/domain';
+import {
+  groupWheelGapM,
+  ROTATION_EASE_SHARE,
+  type CueLevel,
+  type RouteProfile,
+} from '@onyourleft/domain';
 
 import { northRoute } from '../route-fixtures-testing';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
@@ -44,7 +49,11 @@ export const SCRIPT_FLAT: RouteProfile = northRoute(20_000, () => 0);
 /** The scripted rides' target average, m/s: 30 km/h. */
 export const SCRIPT_TARGET_MPS = speedFrom(30, 'metric');
 
-/** How far behind a wheel the scripted rider holds, metres. */
+/**
+ * How far behind a wheel the scripted rider holds, metres of open road
+ * between the wheels (#3633, `@onyourleft/domain` §`groupWheelGapM`), as
+ * every gap here is.
+ */
 export const SCRIPT_WHEEL_GAP_METRES = 0.65;
 
 /** How long the scripted rider holds the group's speed on the front before they fade, seconds. */
@@ -92,6 +101,14 @@ export interface LineScript {
   readonly coaching?: { readonly level: CueLevel; readonly fade: boolean };
   /** Whether the rider has stopped at ride time `at`, seconds; never unless said (#3422). */
   readonly stopped?: (at: number) => boolean;
+  /**
+   * What the rider tells the group before the step that ends at ride time
+   * `at`, seconds (#3631): the session after a press, or the session handed
+   * in. Nothing unless said.
+   */
+  readonly told?: (session: GroupRideSession, at: number) => GroupRideSession;
+  /** Whether the ride is the first-ride walkthrough (#3425); not unless said. */
+  readonly walkthrough?: boolean;
 }
 
 /** The scripted rider's speed for the next step, m/s. */
@@ -108,13 +125,13 @@ function scriptedSpeed(
     id === GROUP_RIDE_RIDER_ID ? session.rider : (bots[id] ?? session.rider);
   const onWheel = (id: string, back = wheelGap): number => {
     const wheel = where(id);
-    const gap = wheel.distanceM - session.rider.distanceM;
+    const gap = groupWheelGapM(wheel.distanceM, session.rider.distanceM);
     return wheel.speedMps + Math.max(-1, Math.min(1, gap - back));
   };
   const last = rotation.order[rotation.order.length - 1] as string;
   if (rotation.aside === GROUP_RIDE_RIDER_ID) {
     const front = where(rotation.order[0] as string);
-    const behind = where(last).distanceM - session.rider.distanceM;
+    const behind = groupWheelGapM(where(last).distanceM, session.rider.distanceM);
     return behind < latchGap ? front.speedMps * (1 - ROTATION_EASE_SHARE) : onWheel(last, latchGap);
   }
   const seat = rotation.order.indexOf(GROUP_RIDE_RIDER_ID);
@@ -130,7 +147,12 @@ function scriptedSpeed(
  */
 export function rideLine(script: LineScript): readonly LineFrame[] {
   const start = startGroupRideSession({
-    choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: script.bots ?? 5, ...script.coaching },
+    choice: {
+      targetSpeed: SCRIPT_TARGET_MPS,
+      bots: script.bots ?? 5,
+      ...script.coaching,
+      ...(script.walkthrough === true ? { walkthrough: true as const } : {}),
+    },
     profile: SCRIPT_FLAT,
     riderDistance: 100,
     riderSpeed: SCRIPT_TARGET_MPS,
@@ -143,6 +165,7 @@ export function rideLine(script: LineScript): readonly LineFrame[] {
   const steps = Math.round(script.seconds / SIMULATION_STEP_SECONDS);
   for (let step = 1; step <= steps; step += 1) {
     const at = step * SIMULATION_STEP_SECONDS;
+    session = script.told?.(session, at) ?? session;
     const onFront = session.state.rotation.order[0] === GROUP_RIDE_RIDER_ID;
     frontSince = onFront ? (frontSince ?? at) : null;
     const speedMps = scriptedSpeed(

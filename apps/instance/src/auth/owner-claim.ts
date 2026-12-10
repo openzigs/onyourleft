@@ -46,7 +46,7 @@ import type {
   SqlStore,
 } from '../store/sql-store.ts';
 import { isPublicKey } from './crypto.ts';
-import { addressKey, type RateLimit, type RateLimiter } from './rate-limit.ts';
+import { clientKey, type RateLimit, type RateLimiter } from './rate-limit.ts';
 
 /** How long a claim code, and so a pending claim, lives: ADR 0069 D-1's ten minutes. */
 export const OWNER_CLAIM_LIFETIME_SECONDS = 10 * 60;
@@ -169,7 +169,7 @@ export function createOwnerClaim(options: OwnerClaimOptions): OwnerClaim {
         };
       }
       // Counted before anything is looked up, so a refused guess costs one.
-      if (!perAddress.allow(address === null ? 'unknown' : addressKey(address))) {
+      if (!perAddress.allow(clientKey(address))) {
         return { ok: false, code: 'rate_limited' };
       }
       if (!overall.allow('all')) return { ok: false, code: 'rate_limited' };

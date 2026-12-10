@@ -58,6 +58,7 @@ import {
   deleteRideText,
 } from './ActivitiesView';
 import { whereRidesAreText } from './where-rides-are';
+import { rideTitle } from '../library/ride-title';
 
 const OWNER = athleteId('athlete-a');
 
@@ -592,7 +593,7 @@ describe('#62 — the local activity library', () => {
       link.getAttribute('href'),
     );
     expect(hrefs).toContain('#/ride');
-    expect(hrefs).toContain('#/transfer');
+    expect(hrefs).toContain('#/transfer/selected/import');
   });
 
   it('says so when there is no local store, rather than showing an empty list', async () => {
@@ -793,7 +794,10 @@ describe('#1041 — every ride a card, at every width', () => {
 
     const card = queryAll(document.body, '.oyl-activity-cards > li')[0];
     const text = card?.textContent ?? '';
-    expect(text).toContain('Ride 2026-09-25');
+    // #4009: the saved name is shown as its title, which says "indoor" once.
+    expect(text).toContain(rideTitle({ name: 'Ride 2026-09-25', hasPosition: false }));
+    expect(text).not.toContain('Ride 2026-09-25');
+    expect(text).not.toContain('· indoor');
     expect(text).not.toContain('Avg power');
     expect(text).not.toMatch(/\b0 W\b/);
     expect(
@@ -802,7 +806,9 @@ describe('#1041 — every ride a card, at every width', () => {
 
     // #1439: the chosen ride's facts are its page's own, in the pane
     // (`ActivityDetailView.test.tsx` §"#1054").
-    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Ride 2026-09-25');
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+      rideTitle({ name: 'Ride 2026-09-25', hasPosition: false }),
+    );
   });
 
   it('issues no read per card: one list read for fifty cards, and no ride read alone', async () => {
@@ -1297,7 +1303,7 @@ describe('#1438 — the footer says where the rides are, per platform and per in
 describe('#1450 — the delete dialog says where else the ride is, per platform and per instance', () => {
   // #1431's sentence on its own, and with #1450's instance sentence after it.
   const ALONE =
-    'It moves to Recently deleted, at the foot of this list, where you can bring it back for ' +
+    'It moves to Recently deleted, at the foot of your list of rides, where you can bring it back for ' +
     '30 days. After that it is removed from this device for good.';
   const WITH_INSTANCE =
     `${ALONE} A ride you synced is deleted from your instance at the next sync, and bringing ` +
@@ -1437,5 +1443,57 @@ describe('#1437 — History leads with moving time, and says which', () => {
     const values = queryAll(pane as Element, 'dd').map((value) => value.textContent);
     expect(terms.slice(1, 3)).toStrictEqual(['Moving time', 'Elapsed time']);
     expect(values.slice(1, 3)).toStrictEqual(['0:10', '10:31:26']);
+  });
+});
+
+describe('#4009 — Delete on the ride’s page in History’s pane', () => {
+  it('deletes the chosen ride through the list’s own port, reads the list again, and goes back to it', async () => {
+    // Saved with the recorder's name, so every place it is named shows its title.
+    const chosen = summary('ride-1', { name: 'Ride 2025-10-09', hasPosition: false });
+    const title = rideTitle(chosen);
+    const other = summary('ride-2', {
+      name: 'Thursday loop',
+      startedAt: unixSeconds(1_600_000_000),
+    });
+    const library = { ...stubLibrary(OWNER, [chosen, other]), now: () => NOW };
+    const detail = stubDetail(OWNER, {
+      activity: stubActivity({ id: chosen.id, athleteId: OWNER, name: chosen.name }),
+      channels: {},
+      laps: [],
+    });
+    mounted = await mount(<ActivitiesView library={library} detail={detail} selected="ride-1" />);
+    await until(
+      () => document.querySelector('.oyl-ride-actions') !== null,
+      'the chosen ride’s page to draw its actions',
+    );
+    const readsBefore = library.reads.length;
+
+    const onPage = queryAll<HTMLButtonElement>(
+      document.querySelector('.oyl-ride-actions') ?? document.body,
+      'button',
+    ).find((button) => button.textContent === 'Delete');
+    await activateWithKeyboard(onPage as HTMLElement);
+    await settle();
+    expect(document.querySelector('[role="alertdialog"]')?.textContent).toContain(
+      `Delete “${title}”?`,
+    );
+    await activateWithKeyboard(buttonNamed('Delete the ride') as HTMLElement);
+    await until(() => library.reads.length > readsBefore, 'the list to be read again');
+    await settle();
+
+    // Through the list's port, so what the shell wraps it with hears of it too.
+    expect(library.deleted).toStrictEqual(['ride-1']);
+    expect(rowText().some((text) => text.includes(title))).toBe(false);
+    expect(rowText().some((text) => text.includes('Thursday loop'))).toBe(true);
+    expect((await library.store.listRecentlyDeleted(OWNER, NOW)).map((ride) => ride.id)).toEqual([
+      'ride-1',
+    ]);
+    // Recently deleted names it as the list did.
+    await until(
+      () => document.querySelector('.oyl-recently-deleted__list strong')?.textContent === title,
+      'Recently deleted to name the ride by its title',
+    );
+    expect(globalThis.location.hash).toBe('#/activities');
+    globalThis.location.hash = '';
   });
 });

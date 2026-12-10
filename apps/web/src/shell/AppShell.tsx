@@ -16,7 +16,8 @@
  *
  * So on a route change focus moves to `<main>`, which carries `tabindex="-1"`
  * to be focusable without joining the tab order, and is labelled by the view's
- * `h1` so that landing on it announces the page you have arrived at.
+ * `h1` so that landing on it announces the page you have arrived at. It moves
+ * without scrolling and draws no ring (#4011): the page opens at its top.
  *
  * **Not on first render.** Moving focus during the initial mount takes it from
  * wherever the browser put it, which on a reload is often a control the athlete
@@ -59,6 +60,7 @@ import { Wordmark } from '../brand/Brand';
 import { ScreenHelp, ScreenNotes } from '../design/ScreenHelp';
 import { HomeView } from '../views/HomeView';
 import { NotFoundView } from '../views/NotFoundView';
+import { ThresholdCard } from '../workouts/ThresholdCard';
 import type { RoutingProvider } from '@onyourleft/domain';
 
 import { RideSession } from '../ride/RideSession';
@@ -121,7 +123,11 @@ import { NavIcon } from './NavIcon';
 import {
   groupDestination,
   hrefFor,
+  DELIVERY_SETUP_SUMMARY,
+  DELIVERY_SETUP_TITLE,
   LEVEL_GAME_SUMMARY,
+  MORE_ROUTE,
+  moreSummary,
   moderationSectionFromQuery,
   NAV_GROUPS,
   navGroupOf,
@@ -136,6 +142,13 @@ import type { MenuSounds } from './menu-sounds';
 import type { OtherPlayer } from './other-player';
 import { OtherPlayerControls } from './OtherPlayerControls';
 import { useAndroidBack } from './android-back';
+import {
+  NOT_ON_IOS_YET_TEXT,
+  OfferedContext,
+  offeredOn,
+  routeOffered,
+  type Offered,
+} from './offered';
 import type { ShellKind } from '../support/capacitor';
 import { rideBack, RideBackContext } from './ride-back';
 import { rideLeave, RideLeaveContext } from './ride-leave';
@@ -177,6 +190,7 @@ export const VIEW_GROUPS: readonly ViewGroup<unknown>[] = [
 const RideView = lazyView(RIDE_GROUP, (group) => group.RideView);
 const GameView = lazyView(RIDE_GROUP, (group) => group.GameView);
 const WorkoutsView = lazyView(RIDE_GROUP, (group) => group.WorkoutsView);
+const FindThresholdView = lazyView(RIDE_GROUP, (group) => group.FindThresholdView);
 const GamesView = lazyView(GAMES_GROUP, (group) => group.GamesView);
 const GameCoursesView = lazyView(GAMES_GROUP, (group) => group.GameCoursesView);
 const ActivitiesView = lazyView(HISTORY_GROUP, (group) => group.ActivitiesView);
@@ -729,6 +743,7 @@ function viewFor(
     readonly onBodyChange: (body: RiderBody | undefined) => void;
   },
   onLevelChosen: (chosen: boolean) => void,
+  onDeliverySetup: (focused: boolean) => void,
 ): JSX.Element {
   switch (match.route.id) {
     case 'home':
@@ -749,6 +764,8 @@ function viewFor(
           analysis={props.analysis}
           // #2306: a tailored built-in to ride, from the address.
           query={match.query}
+          // #3830: the app's screen lock, the game's too, held for the ride.
+          screenLock={props.screenLock}
           // #551: the side camera's line, its Stop, and its link going said.
           {...(props.sidePairing === undefined ? {} : { sidePairing: props.sidePairing })}
         />
@@ -777,6 +794,10 @@ function viewFor(
         <ActivityDetailView
           port={props.detail}
           activityId={match.parameter}
+          // #4009: the page's own *Delete*, through the library's port, and
+          // what its dialog says about an instance.
+          library={props.library}
+          instance={props.instance}
           map={props.map}
           basemap={props.basemap}
           instanceWriteUp={props.instanceAnalysis}
@@ -849,6 +870,9 @@ function viewFor(
           analysis={props.analysis}
         />
       );
+    case 'find-threshold':
+      // #3683: the answers are the address; the rider's threshold and rides are read.
+      return <FindThresholdView analysis={props.analysis} query={match.query} />;
     case 'game':
       return (
         <GameView
@@ -869,6 +893,8 @@ function viewFor(
           onImmersive={onImmersive}
           // #2362: a built-in level's card chosen, for the line under the title.
           onLevelChosen={onLevelChosen}
+          // #2579: Delivery's own setup, for the page's title.
+          onDeliverySetup={onDeliverySetup}
           // #382. The quality ladder's fifth figure reaches the camera through
           // here and nowhere else — `game/quality.ts` §`QualitySettings.capture`.
           {...(props.camera === undefined ? {} : { camera: props.camera })}
@@ -938,6 +964,10 @@ function viewFor(
     case 'transfer':
       return (
         <TransferView
+          // #3648: the chosen job, from `#/transfer/selected/<job>`.
+          selection={match.parameter}
+          // #4009: `?ride=<id>`, the ride a ride's own *Export* opens on.
+          query={match.query}
           port={props.transfer}
           // ⚠️ An erase takes the unit preference with everything else — it is
           // athlete data (ADR 0020 D-2). Without this the shell goes on
@@ -967,6 +997,8 @@ function viewFor(
     case 'settings':
       return (
         <SettingsView
+          // #3642: the chosen group, from `#/settings/selected/<group>`.
+          selection={match.parameter}
           port={props.settings}
           units={units}
           onUnitsChange={onUnitsChange}
@@ -1029,7 +1061,72 @@ function viewFor(
   }
 }
 
-export function AppShell(props: AppShellProps): JSX.Element {
+/** Each hidden feature's ports, by the feature they belong to. */
+const FEATURE_PORTS: Readonly<Record<keyof Offered, readonly (keyof AppShellProps)[]>> = {
+  sideCamera: [
+    'camera',
+    'sideCameraLink',
+    'sidePairing',
+    'sideSnapshots',
+    'rideSnapshots',
+    'sidePictures',
+  ],
+  instance: [
+    'instance',
+    'statements',
+    'blocks',
+    'moderation',
+    'operate',
+    'sync',
+    'hostedSettings',
+    'instanceAnalysis',
+    'boards',
+    'room',
+    'roomId',
+    'madeTheRoom',
+    'rooms',
+    'tactics',
+    'sidePictures',
+  ],
+};
+
+/**
+ * The shell's props with every port of a feature this platform does not offer
+ * dropped — #1780, `offered.ts`. Dropped HERE, before any view or effect sees
+ * them, so a hidden feature has nothing to start, draw or send with: each view
+ * handed `undefined` renders the state it renders on a platform with no such
+ * port, and the views that would still point at the feature read `useOffered`.
+ */
+export function withoutUnoffered(props: AppShellProps, offered: Offered): AppShellProps {
+  const hidden = (Object.keys(FEATURE_PORTS) as (keyof Offered)[]).filter(
+    (feature) => !offered[feature],
+  );
+  if (hidden.length === 0) return props;
+  const shown: Partial<Record<keyof AppShellProps, unknown>> = { ...props };
+  for (const feature of hidden) {
+    for (const port of FEATURE_PORTS[feature]) delete shown[port];
+  }
+  return shown as AppShellProps;
+}
+
+/**
+ * A hidden feature's route, opened directly — #1780. Nothing in the app links
+ * to it on a platform that hides it, so only an address reaches it; the line
+ * under the title says it is not here yet, and this is the way back to the
+ * menu it would have been on.
+ */
+function NotOfferedView(): JSX.Element {
+  return (
+    <p>
+      <a href={hrefFor(MORE_ROUTE)}>Go to {MORE_ROUTE.title}</a>
+    </p>
+  );
+}
+
+export function AppShell(shellProps: AppShellProps): JSX.Element {
+  // #1780: what this platform offers, and the props with the rest dropped.
+  const offered = offeredOn(shellProps.shellKind);
+  const props = withoutUnoffered(shellProps, offered);
   // #423, and described at length below. Declared before the router because
   // #945 asks it, per navigation, whether the navigation may animate.
   const [immersive, setImmersive] = useState(false);
@@ -1040,6 +1137,12 @@ export function AppShell(props: AppShellProps): JSX.Element {
    * when the rider picks a saved route. Told by `GameViewProps.onLevelChosen`.
    */
   const [levelChosen, setLevelChosen] = useState(false);
+  /**
+   * Whether the trainer game's setup is Delivery's own — #2579: opened from
+   * Delivery's course picker, the page is titled as Delivery's
+   * ({@link DELIVERY_SETUP_TITLE}). Told by `GameViewProps.onDeliverySetup`.
+   */
+  const [deliverySetup, setDeliverySetup] = useState(false);
   // #2349's review, B2: a browser Back or a typed address under a ride on the
   // game's stage is asked about first (`ride-leave.ts`).
   const [rideLeaves] = useState(rideLeave);
@@ -1048,7 +1151,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
     props.routeUpdates,
     rideLeaves,
   );
-  const route = match.route;
+  // #1780: a hidden feature's route keeps its title and says it is not here yet.
+  const offeredHere = routeOffered(match.route.id, offered);
+  const route: RouteDefinition = offeredHere
+    ? match.route.id === MORE_ROUTE.id
+      ? { ...match.route, summary: moreSummary(offered) }
+      : match.route
+    : { ...match.route, summary: NOT_ON_IOS_YET_TEXT, help: undefined, notes: undefined };
   // ⚠️ Seeded from the prop and then owned here. See `AppShellProps.units`.
   const [units, setUnits] = useState<UnitSystem>(props.units ?? DEFAULT_UNIT_SYSTEM);
   // ⚠️ Seeded from the prop and then owned here, like `units` — and **not**
@@ -1134,9 +1243,17 @@ export function AppShell(props: AppShellProps): JSX.Element {
    * `motion.browser.spec.ts` §"focus and the title move in the commit that
    * changes the route" goes red with either one passive again.
    */
+  /*
+   * #4011: `preventScroll`. A bare `focus()` scrolls `main` into view, and on
+   * a phone that put every page 53 px down on arrival, its section row and
+   * part of the header above the screen. The focus move — what a screen
+   * reader announces — is unchanged; the skip link below is the one place
+   * that scrolls to `main`, because there the rider asked for it.
+   * `shell.browser.spec.ts` §"#4011" reads every tabbed page's scroll.
+   */
   useLayoutEffect(() => {
     if (previousRouteId.current !== null && previousRouteId.current !== route.id) {
-      mainRef.current?.focus();
+      mainRef.current?.focus({ preventScroll: true });
     }
     previousRouteId.current = route.id;
   }, [route.id]);
@@ -1220,32 +1337,40 @@ export function AppShell(props: AppShellProps): JSX.Element {
   const view = (
     // #1072's review (N5): a view deciding about motion of its own reads
     // whether a ride has the screen here (`route-motion.ts` §`mayCarryOn`).
-    <RideHasTheScreen value={immersive}>
-      <RideBackContext value={rideBackPresses}>
-        <RideLeaveContext value={rideLeaves}>
-          <ViewBoundary key={route.id}>
-            <Suspense fallback={<ViewLoading />}>
-              {viewFor(
-                match,
-                props,
-                units,
-                setUnits,
-                riderMass,
-                setRiderMass,
-                setImmersive,
-                {
-                  colour: kitColour,
-                  onChange: setKitColour,
-                  body: riderBody,
-                  onBodyChange: setRiderBody,
-                },
-                setLevelChosen,
-              )}
-            </Suspense>
-          </ViewBoundary>
-        </RideLeaveContext>
-      </RideBackContext>
-    </RideHasTheScreen>
+    // #1780: what this platform offers, for a view that would point at a hidden feature.
+    <OfferedContext value={offered}>
+      <RideHasTheScreen value={immersive}>
+        <RideBackContext value={rideBackPresses}>
+          <RideLeaveContext value={rideLeaves}>
+            <ViewBoundary key={route.id}>
+              <Suspense fallback={<ViewLoading />}>
+                {!offeredHere ? (
+                  <NotOfferedView />
+                ) : (
+                  viewFor(
+                    match,
+                    props,
+                    units,
+                    setUnits,
+                    riderMass,
+                    setRiderMass,
+                    setImmersive,
+                    {
+                      colour: kitColour,
+                      onChange: setKitColour,
+                      body: riderBody,
+                      onBodyChange: setRiderBody,
+                    },
+                    setLevelChosen,
+                    setDeliverySetup,
+                  )
+                )}
+              </Suspense>
+            </ViewBoundary>
+          </RideLeaveContext>
+        </RideBackContext>
+      </RideHasTheScreen>
+    </OfferedContext>
   );
 
   return (
@@ -1336,9 +1461,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
           </header>
         )}
 
-        {immersive ? null : <PrimaryNav route={route} group={navGroupOf(match)} />}
+        {immersive ? null : (
+          <PrimaryNav route={route} group={navGroupOf(match)} offered={offered} />
+        )}
 
-        {immersive ? null : <SectionNav route={route} group={navGroupOf(match)} />}
+        {immersive ? null : (
+          <SectionNav route={route} group={navGroupOf(match)} offered={offered} />
+        )}
 
         <main
           id={MAIN_ID}
@@ -1361,13 +1490,26 @@ export function AppShell(props: AppShellProps): JSX.Element {
           */}
           <div className={immersive ? undefined : 'oyl-view-head'}>
             <h1 id={VIEW_TITLE_ID} className={immersive ? 'oyl-visually-hidden' : undefined}>
-              {route.title}
+              {route.id === 'game' && deliverySetup ? DELIVERY_SETUP_TITLE : route.title}
             </h1>
             {immersive ? null : (
               <p className="oyl-muted">
                 {/* #2362: a built-in level's card chosen in the setup is a Delivery round's, not a saved route's. */}
-                {route.id === 'game' && levelChosen ? LEVEL_GAME_SUMMARY : route.summary}
+                {route.id === 'game' && levelChosen
+                  ? LEVEL_GAME_SUMMARY
+                  : route.id === 'game' && deliverySetup
+                    ? DELIVERY_SETUP_SUMMARY
+                    : route.summary}
               </p>
+            )}
+            {/*
+              #3838, Owner decision D4: Workouts' threshold card, on the
+              title's row — the way to Find your threshold with no filter
+              chosen, and the rider's threshold. After the line, so the order
+              is still title, line, help, and `h1 + p` is still the line.
+            */}
+            {immersive || route.id !== 'workouts' ? null : (
+              <ThresholdCard analysis={props.analysis} />
             )}
             {/*
               #993: one line under the title, and the rest one press away.
@@ -1375,7 +1517,10 @@ export function AppShell(props: AppShellProps): JSX.Element {
               the title alone; `theme.css` §`.oyl-help` draws the ⓘ at the end
               of the title's row, and the panel opens under the row.
             */}
-            {immersive || route.help === undefined ? null : (
+            {/* #2579: and none on Delivery's own setup: the trainer game's help is about pacers and ghosts. */}
+            {immersive ||
+            route.help === undefined ||
+            (route.id === 'game' && deliverySetup) ? null : (
               <ScreenHelp title={route.title} paragraphs={route.help} />
             )}
           </div>
@@ -1474,10 +1619,13 @@ export function AppShell(props: AppShellProps): JSX.Element {
 function PrimaryNav({
   route,
   group: under,
+  offered,
 }: {
   readonly route: RouteDefinition;
   /** The group the rider is under: {@link navGroupOf}, not always the route's own. */
   readonly group: NavGroupId | undefined;
+  /** #1780: what this platform offers; a hidden feature's page is in no group. */
+  readonly offered: Offered;
 }): JSX.Element {
   return (
     <nav aria-label="Primary" className="oyl-nav">
@@ -1493,7 +1641,7 @@ function PrimaryNav({
       <ul className="oyl-nav-list">
         {NAV_GROUPS.map((group) => {
           const destination = groupDestination(group.id);
-          const pages = routesInGroup(group.id);
+          const pages = routesInGroup(group.id, offered);
           const here = under === group.id;
           // `page` where no section row will say which page this is: a group
           // of one, or the group's own menu page (#1429), which has none.
@@ -1528,6 +1676,7 @@ function PrimaryNav({
 function SectionNav({
   route,
   group: under,
+  offered,
 }: {
   readonly route: RouteDefinition;
   /**
@@ -1535,12 +1684,14 @@ function SectionNav({
    * from Games is under Games, a group of one page, so it has no Ride row.
    */
   readonly group: NavGroupId | undefined;
+  /** #1780: as {@link PrimaryNav}'s. */
+  readonly offered: Offered;
 }): JSX.Element | null {
   if (under === undefined) {
     return null;
   }
   const group = NAV_GROUPS.find((each) => each.id === under);
-  const pages = routesInGroup(under);
+  const pages = routesInGroup(under, offered);
   // #1429: the group's menu page lists the same pages itself, with a line
   // each, so a row of them above it would be the list twice.
   const menu = route.id === groupDestination(under).id && !pages.includes(route);

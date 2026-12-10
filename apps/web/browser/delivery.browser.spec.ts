@@ -62,6 +62,8 @@ import { expect, test, type Page } from '@playwright/test';
 import { CONTACT_SHADOW_DARKNESS } from '../src/game/contact-shadow';
 import { DELIVERY_MOST_VERTEX_ATTRIBUTES } from '../src/game/realistic-budget';
 import {
+  DUSK_LAMP_GLOW,
+  DUSK_TAIL_LAMP_GLOW,
   OVERCAST_SHADOW_SHARE,
   RAIN_ROAD_SHEEN,
   RAIN_SHADOW_SHARE,
@@ -358,6 +360,16 @@ test.describe('Delivery’s belt — #1814', () => {
     // No streak stands nearer the camera than 2.5 m.
     for (const frame of [rain, both]) {
       expect(frame.rainClearance ?? 0).toBeGreaterThanOrEqual(2.5);
+    }
+    // #3408: the lamps' lanterns and the rear lights, lit at dusk and at a
+    // rainy dusk by the frame itself, and in clear daylight and rain not at all.
+    for (const frame of [clear, rain]) {
+      expect(frame.lampGlow).toEqual([0, 0, 0]);
+      expect(frame.tailLampGlow).toEqual([0, 0, 0]);
+    }
+    for (const frame of [dusk, both]) {
+      expect(frame.lampGlow).toEqual([...DUSK_LAMP_GLOW]);
+      expect(frame.tailLampGlow).toEqual([...DUSK_TAIL_LAMP_GLOW]);
     }
   });
 

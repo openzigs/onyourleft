@@ -17,6 +17,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mount, settle, type Mounted } from '../testing/mount';
 
+import type { RideLeave } from './ride-leave';
 import type { RouteMatch } from './routes';
 import { useRoute, type MayAnimate, type RouteUpdates } from './useRoute';
 
@@ -151,5 +152,32 @@ describe('useRoute (#945)', () => {
     await settle();
     expect(shown[0]).toBe('home');
     expect(mounted.container.textContent).toBe('settings');
+  });
+});
+
+describe('a navigation a ride on the stage takes — #3771’s review', () => {
+  function Left({ leave }: { readonly leave: RideLeave }): JSX.Element {
+    const match = useRoute(undefined, 'synchronous', leave);
+    shown.push(match.route.id);
+    return <p>{match.route.id}</p>;
+  }
+
+  it('puts the address back on a new entry that carries none of the state of the one moved to', async () => {
+    const leave: RideLeave = { register: () => () => undefined, attempt: () => true };
+    globalThis.location.hash = '#/game';
+    await settle();
+    mounted = await mount(<Left leave={leave} />);
+    // The entry the browser moves to holds an app mark, as a Ride entry the
+    // app made does (`rideFromAppStartingPoint`).
+    globalThis.location.hash = '#/ride?workout=built-in%3Aramp-test&from=300';
+    globalThis.history.replaceState({ mark: 'for this entry only' }, '');
+    await settle();
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+    await settle();
+    expect(globalThis.location.hash).toBe('#/game');
+    expect(shown.at(-1)).toBe('game');
+    expect(globalThis.history.state).toBeNull();
   });
 });

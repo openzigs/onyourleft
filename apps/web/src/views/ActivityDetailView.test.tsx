@@ -45,7 +45,7 @@ import {
   streamSetFor,
 } from '@onyourleft/store/testing';
 
-import { act, type ReactElement } from 'react';
+import { act, Activity, StrictMode, useState, type JSX, type ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { stubAnalysis, type StubAnalysis } from '../analysis/testing';
@@ -714,10 +714,10 @@ describe('criterion 4 — the view does not load a full 1 Hz stream', () => {
     expect(port.channelReads).not.toContain('latitude');
   });
 
-  it('states the reduction on the page, so the budget is visible rather than assumed', async () => {
+  it('says no reading count or point budget on the page — #4009: a developer’s note, not the rider’s', async () => {
     mounted = await open(indoorRide());
-    expect(document.body.textContent).toContain('1200 readings a second apart');
-    expect(document.body.textContent).toContain(`up to ${String(CHART_POINTS)} points a trace`);
+    expect(document.body.textContent).not.toContain('readings a second apart');
+    expect(document.body.textContent).not.toContain(`${String(CHART_POINTS)} points`);
   });
 });
 
@@ -1103,6 +1103,7 @@ describe('a ride’s snapshots do not carry over to the next ride — #1063’s 
         setActivityMayBeRaced: (owner, id, wanted) =>
           pick(id).setActivityMayBeRaced(owner, id, wanted),
         getRoute: (owner, id) => first.store.getRoute(owner, id),
+        putRoute: (record) => first.store.putRoute(record),
         getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
         getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
         listLaps: (owner, id) => pick(id).listLaps(owner, id),
@@ -2010,6 +2011,39 @@ describe('#2373 — a read that settles after the page has gone reaches no sette
     };
   }
 
+  /**
+   * #2375: the positive control for `countWindowReads`.
+   *
+   * That a setter reads `window` is a React internal (19.3.1's
+   * `dispatchSetState`). If an upgrade stopped reading it, "no read after the
+   * page had gone" would pass with the defect back. So each test also runs one
+   * setter it knows of while the counter is installed, and asserts it counted.
+   * The setter is called inside `act` and measured before `act` renders, so
+   * the count is the setter's own and not the render that follows it.
+   */
+  async function expectASetterIsCounted(watch: { readonly reads: () => number }): Promise<void> {
+    let setValue: ((value: number) => void) | undefined;
+    function Probe(): JSX.Element {
+      const [value, set] = useState(0);
+      setValue = set;
+      return <span>{value}</span>;
+    }
+    const probe = await mount(<Probe />);
+    try {
+      let counted = 0;
+      await act(async () => {
+        const before = watch.reads();
+        setValue?.(1);
+        counted = watch.reads() - before;
+        await Promise.resolve();
+      });
+      expect(counted, 'the counter did not see a setter that ran').toBeGreaterThan(0);
+      expect(probe.container.textContent).toBe('1');
+    } finally {
+      probe.unmount();
+    }
+  }
+
   it('does not set a trace, nor read the channels still to come, once the page is unmounted', async () => {
     observers = installFakeIntersectionObserver();
     const base = indoorRide();
@@ -2050,6 +2084,7 @@ describe('#2373 — a read that settles after the page has gone reaches no sette
       await settle();
       expect(watch.reads(), 'a setter ran after the page had unmounted').toBe(0);
       expect(asked, 'a channel was read after the page had unmounted').toEqual(['power']);
+      await expectASetterIsCounted(watch);
     } finally {
       watch.restore();
     }
@@ -2086,8 +2121,86 @@ describe('#2373 — a read that settles after the page has gone reaches no sette
       await settle();
       await settle();
       expect(watch.reads(), 'a setter ran after the page had unmounted').toBe(0);
+      await expectASetterIsCounted(watch);
     } finally {
       watch.restore();
     }
+  });
+
+  it('shows the shared copy under StrictMode, which main.tsx renders in (#2375)', async () => {
+    // StrictMode runs the unmount cleanup once before the real mount, so `gone`
+    // is true at mount unless the effect sets it back. Without that reset the
+    // shared copy is read and never shown.
+    await import('../detail/TraceChart');
+    const port = outdoorRide([homeZone()]);
+    mounted = await mount(
+      <StrictMode>
+        <ActivityDetailView port={port} activityId={RIDE} />
+      </StrictMode>,
+    );
+    await settle();
+    await settle();
+    const reveal = queryAll<HTMLButtonElement>(document, 'button').find((button) =>
+      button.textContent?.includes('Show what a shared copy would contain'),
+    );
+    if (reveal === undefined) throw new Error('no shared-view button');
+    await activateWithKeyboard(reveal);
+    await settle();
+    await settle();
+    expect(port.zoneReads.length, 'the shared copy was never read').toBeGreaterThan(0);
+    expect(document.body.textContent).toContain('Positions withheld');
+  });
+
+  it('reads a channel again when the page is shown after a cleanup cut its read short (#2375)', async () => {
+    // An `<Activity>` hidden mid-read runs the unmount cleanup and keeps the
+    // instance. The read that settles while it is hidden is dropped by its
+    // generation, so the channel must not stay marked as asked for: shown
+    // again, the page reads it once more rather than say "Reading …" for good.
+    observers = installFakeIntersectionObserver();
+    await import('../detail/TraceChart');
+    const base = indoorRide();
+    const asked: StreamChannel[] = [];
+    let release: (() => void) | undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const port: StubDetail = {
+      ...base,
+      store: {
+        ...base.store,
+        getStreamChannel: async (owner, id, channel) => {
+          asked.push(channel);
+          if (channel === 'power') {
+            await held;
+          }
+          return base.store.getStreamChannel(owner, id, channel);
+        },
+      },
+    };
+    const page = (mode: 'visible' | 'hidden'): JSX.Element => (
+      <Activity mode={mode}>
+        <ActivityDetailView port={port} activityId={RIDE} />
+      </Activity>
+    );
+    const powerSlot = (): Element =>
+      document.querySelector('[data-oyl-trace-slot="power"]') as Element;
+    mounted = await mount(page('visible'));
+    await settle();
+    await settle();
+    await observers.reveal([powerSlot()]);
+    await settle();
+    expect(asked).toEqual(['power']);
+
+    await mounted.rerender(page('hidden'));
+    await settle();
+    release?.();
+    await settle();
+    await settle();
+    await mounted.rerender(page('visible'));
+    await settle();
+    await settle();
+
+    expect(asked, 'the cut-short channel was not read again').toEqual(['power', 'power']);
+    expect(powerSlot().querySelector('svg.oyl-trace')).not.toBeNull();
   });
 });

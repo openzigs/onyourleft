@@ -178,3 +178,19 @@ describe('the next block, before it changes — #398', () => {
     expect(heard.join(' ')).not.toMatch(/\bW\b|watt/i);
   });
 });
+
+describe('the next block on a workout ridden from a starting point — #3682', () => {
+  it('names the starting point, never "your threshold"', async () => {
+    const heard = await ride(
+      [
+        { ...at(589.9), against: 'starting-point' },
+        { ...at(590), against: 'starting-point' },
+      ],
+      storageWith(true),
+    );
+    expect(heard).toEqual([
+      '',
+      'In 10 seconds: harder — 5 minutes at 95 percent of your starting point.',
+    ]);
+  });
+});

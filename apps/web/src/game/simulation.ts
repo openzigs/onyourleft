@@ -683,6 +683,39 @@ export class GameSimulation {
   }
 
   /**
+   * Passes the time up to `nowMs` with nobody riding it — #3621: a group
+   * ride's pause, in which the rider stands as the group does; and since
+   * #3693 every solo ride's, the owner's "pause means pause everywhere".
+   *
+   * ⚠️ **Not {@link holdAt}.** A hold moves the origin, so the wait is on no
+   * clock. This is a stall as {@link MAXIMUM_STEPS_PER_ADVANCE} makes one,
+   * with nothing ridden: {@link GameState.elapsed}, the wall clock, counts
+   * the time, and {@link GameState.ridden}, the road and the speed do not
+   * move. So the next {@link advanceTo} owes only the steps since this call,
+   * and rides them from the speed the rider had.
+   *
+   * The rider is drawn where the newest step left them from here on, not on
+   * the way there from the step before: {@link drawnAt} blends by the part of
+   * a step a frame lands in, which goes on changing while no step runs.
+   *
+   * `input`, when given, is kept for the HUD as {@link holdAt} keeps it.
+   * Before the first {@link advanceTo} there is no time to pass.
+   */
+  skipTo(nowMs: number, input?: RiderInput): void {
+    if (input !== undefined) this.#state = { ...this.#state, input };
+    if (this.#originMs === undefined) return;
+    const owed = Math.floor((nowMs - this.#originMs) / 1000 / SIMULATION_STEP_SECONDS);
+    if (owed > this.#stepsCredited) {
+      this.#stepsCredited = owed;
+      this.#state = { ...this.#state, elapsed: seconds(owed * SIMULATION_STEP_SECONDS) };
+    }
+    this.#previous = {
+      riderDistance: this.#state.ride.distance,
+      botDistance: this.#state.bot?.state.distance,
+    };
+  }
+
+  /**
    * Ride the rider at draft multiplier `k` from the next step — #787: the
    * room's predicted `k`, which the room's own re-simulation then corrects
    * (ADR 0038 D-4). `k` outside (0, 1] is riding alone: a prediction that is

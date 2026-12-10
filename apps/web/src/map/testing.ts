@@ -21,6 +21,7 @@ import {
 
 import type {
   MapCreateOptions,
+  MapPlace,
   MapPointerHandlers,
   MapPort,
   MapRenderer,
@@ -55,6 +56,15 @@ export interface RecordedMap {
   centre: GeographicPosition;
   /** Every place `show` flew to (#2889), in order. */
   readonly shown: GeographicPosition[];
+  /**
+   * What `bounds()` answers (#4014): the box last fitted, until a test moves
+   * the view by setting it and calling {@link moved}.
+   */
+  view: TrackBounds;
+  /** The listener the map's owner gave `onMoved` (#4014), which a test fires as a move's end would. */
+  moved: (() => void) | undefined;
+  /** What `places()` answers (#4014): the places a test says the map has loaded. */
+  loadedPlaces: MapPlace[];
   /** The handlers the map's owner gave `listen`, which a test fires as the pointer would (#2006). */
   handlers: MapPointerHandlers | undefined;
   destroyed: boolean;
@@ -65,6 +75,14 @@ export const STUB_MAP_CENTRE = geographicPosition(
   degreesLatitude(39.74),
   degreesLongitude(-104.99),
 );
+
+/** What a recorded map's view shows before anything fits it: a small box round {@link STUB_MAP_CENTRE}. */
+export const STUB_MAP_VIEW: TrackBounds = {
+  west: -105.0,
+  south: 39.73,
+  east: -104.98,
+  north: 39.75,
+};
 
 export interface StubMapPort extends MapPort {
   readonly created: RecordedMap[];
@@ -110,6 +128,9 @@ export function stubMapPort(): StubMapPort {
         waypoints: [],
         centre: STUB_MAP_CENTRE,
         shown: [],
+        view: STUB_MAP_VIEW,
+        moved: undefined,
+        loadedPlaces: [],
         handlers: undefined,
         destroyed: false,
       };
@@ -123,6 +144,7 @@ export function stubMapPort(): StubMapPort {
           record.tracks.push(track);
           record.bounds.push(bounds);
           record.fits.push(fitNow !== false);
+          if (fitNow !== false && bounds !== undefined) record.view = bounds;
         },
         setStyle(next: MapViewOptions): void {
           record.styles.push(next);
@@ -145,6 +167,15 @@ export function stubMapPort(): StubMapPort {
         show(position: GeographicPosition): void {
           record.moves.push('show');
           record.shown.push(position);
+        },
+        bounds(): TrackBounds {
+          return record.view;
+        },
+        onMoved(moved: () => void): void {
+          record.moved = moved;
+        },
+        places(): readonly MapPlace[] {
+          return record.loadedPlaces;
         },
         listen(handlers: MapPointerHandlers): void {
           record.handlers = handlers;

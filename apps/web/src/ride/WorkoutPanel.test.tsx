@@ -23,10 +23,22 @@ import {
   type WorkoutRescue,
 } from '@onyourleft/domain';
 import { athleteId as toAthleteId, workoutId, type WorkoutRecord } from '@onyourleft/store';
+import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { recordingOutput } from '../game/audio-testing';
+import { DEFAULT_CUES, writeCuePreference } from '../game/cue-preference';
+import type { PreferenceStorage } from '../game/hud/announce-preference';
 import { workoutStub } from '../workouts/testing';
-import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import {
+  activateWithKeyboard,
+  chooseOption,
+  mount,
+  queryAll,
+  settle,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
 
 import {
   REPLAN_SWITCH_LABEL,
@@ -44,7 +56,7 @@ import {
 } from '../workout/replan-text';
 
 import type { RideWorkoutSnapshot, TrainerSnapshot } from './controller';
-import { WorkoutPanel } from './WorkoutPanel';
+import { ASKING_FOR_CONTROL, WORKOUT_TRAINER_PROMISE, WorkoutPanel } from './WorkoutPanel';
 
 const ATHLETE = toAthleteId('athlete-a');
 
@@ -138,13 +150,21 @@ describe('what the panel will not offer', () => {
     expect(view.container.textContent).toBe('');
   });
 
-  it('asks for control first rather than offering a workout that would be refused', async () => {
-    // ⚠️ A trainer that has not granted control answers every setpoint
-    // 0x05 Control Not Permitted, so a Start here would run a clock and control
-    // nothing — #14's revision block's named silent failure.
+  it('offers Ride without control, under the sentence saying what Ride does to the trainer — #3616', async () => {
+    // ⚠️ This case asserted "Ask the trainer for control first" and no Ride
+    // until #3616: the owner's ruling of 2026-12-01 is that the workout's Ride
+    // asks for control itself, as the game's has since #503. The silent failure
+    // it guarded — a workout whose clock runs against a trainer refusing every
+    // target — is now refused in the controller (`rideWorkout` starts nothing
+    // unless control is granted; `controller.test.ts` §"#3616"), and what makes
+    // the press the rider's own request is the sentence before it.
     const view = await render({ trainer: trainer({ hasControl: false }) });
-    expect(view.container.textContent).toContain('Ask the trainer for control first');
-    expect(buttonSaying(view.container, 'Ride ')).toBeUndefined();
+    expect(view.container.textContent).not.toContain('Ask the trainer for control first');
+    const promise = queryAll(view.container, '[data-oyl-kept-visible]').find(
+      (each) => each.textContent === WORKOUT_TRAINER_PROMISE,
+    );
+    expect(promise, 'the promise, kept on the screen').toBeDefined();
+    expect(buttonSaying(view.container, 'Ride Sweet spot')).toBeDefined();
   });
 
   it('refuses without a threshold rather than substituting one', async () => {
@@ -183,6 +203,198 @@ describe('starting one', () => {
   it('describes each workout before a rider commits to it', async () => {
     const view = await render();
     expect(view.container.textContent).toContain('10 min at 60%');
+  });
+});
+
+describe('one press, and where it starts — #3616', () => {
+  const withWarmUp = (): WorkoutRecord => ({
+    ...record('Openers'),
+    workout: {
+      name: 'Openers',
+      blocks: [
+        {
+          kind: 'ramp',
+          seconds: seconds(600),
+          from: thresholdShare(0.45),
+          to: thresholdShare(0.7),
+          label: 'Warm-up',
+        },
+        { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.9), label: 'Tempo' },
+        { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.5), label: 'Cool-down' },
+      ],
+    },
+  });
+
+  /** Open *Start later in it* as a rider does, by its summary; nothing is in it closed. */
+  async function openStartLater(root: ParentNode): Promise<void> {
+    const details = root.querySelector<HTMLDetailsElement>('[data-oyl-start-at]');
+    expect(details?.querySelector('select'), 'nothing inside while closed').toBeNull();
+    await activateWithKeyboard(details?.querySelector('summary') as HTMLElement);
+    await settle();
+  }
+
+  /** A press the test answers when it chooses, as a trainer asked for control does. */
+  function heldPress() {
+    const pressed: { name: string; choices: unknown }[] = [];
+    let answer: (() => void) | undefined;
+    return {
+      pressed,
+      answer: () => answer?.(),
+      onStart: (chosen: WorkoutRecord, choices: unknown) => {
+        pressed.push({ name: chosen.name, choices });
+        return new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+      },
+    };
+  }
+
+  it('says it is asking the trainer while the press is answered, and ignores a second press', async () => {
+    const held = heldPress();
+    const view = await render({ trainer: trainer({ hasControl: false }), onStart: held.onStart });
+    const ride = buttonSaying(view.container, 'Ride Sweet spot') as HTMLElement;
+    await activateWithKeyboard(ride);
+    expect(view.container.textContent).toContain(ASKING_FOR_CONTROL);
+    await activateWithKeyboard(ride);
+    expect(held.pressed).toHaveLength(1);
+    held.answer();
+    await settle();
+    expect(view.container.textContent).not.toContain(ASKING_FOR_CONTROL);
+    // Answered, a press is a press again.
+    await activateWithKeyboard(ride);
+    expect(held.pressed).toHaveLength(2);
+  });
+
+  it('does not say it is asking when control is already held', async () => {
+    const held = heldPress();
+    const view = await render({ onStart: held.onStart });
+    await activateWithKeyboard(buttonSaying(view.container, 'Ride Sweet spot') as HTMLElement);
+    expect(held.pressed).toHaveLength(1);
+    expect(view.container.textContent).not.toContain(ASKING_FOR_CONTROL);
+  });
+
+  it('offers Skip warm-up beside Ride, which starts at the second step', async () => {
+    const started: unknown[] = [];
+    const view = await render({
+      port: workoutStub(ATHLETE, [withWarmUp()]),
+      onStart: (_, choices) => {
+        started.push(choices);
+      },
+    });
+    await activateWithKeyboard(buttonSaying(view.container, 'Skip warm-up') as HTMLElement);
+    expect(started).toEqual([{ startAt: 600 }]);
+  });
+
+  it('offers no Skip warm-up for a workout that does not open with one', async () => {
+    const view = await render();
+    expect(buttonSaying(view.container, 'Skip warm-up')).toBeUndefined();
+  });
+
+  it('starts at a step chosen under Start later in it', async () => {
+    const started: unknown[] = [];
+    const view = await render({
+      port: workoutStub(ATHLETE, [withWarmUp()]),
+      onStart: (_, choices) => {
+        started.push(choices);
+      },
+    });
+    await openStartLater(view.container);
+    const select = view.container.querySelector<HTMLSelectElement>('[data-oyl-start-at] select');
+    expect([...(select?.options ?? [])].map((option) => option.textContent)).toEqual([
+      'Step 2: Tempo, 10:00 in',
+      'Step 3: Cool-down, 20:00 in',
+      'A time into it',
+    ]);
+    await chooseOption(select as HTMLSelectElement, '1200');
+    await activateWithKeyboard(buttonSaying(view.container, 'Ride from 20:00') as HTMLElement);
+    expect(started).toEqual([{ startAt: 1200 }]);
+  });
+
+  it('starts at a time typed in minutes, and offers no Ride for one outside the workout', async () => {
+    const started: unknown[] = [];
+    const view = await render({
+      port: workoutStub(ATHLETE, [withWarmUp()]),
+      onStart: (_, choices) => {
+        started.push(choices);
+      },
+    });
+    await openStartLater(view.container);
+    const select = view.container.querySelector<HTMLSelectElement>('[data-oyl-start-at] select');
+    await chooseOption(select as HTMLSelectElement, 'time');
+    const minutes = view.container.querySelector<HTMLInputElement>('[data-oyl-start-at] input');
+    // 25 minutes long: minute 25 is its end.
+    await typeInto(minutes as HTMLInputElement, '25');
+    expect(buttonSaying(view.container, 'Ride from')).toBeUndefined();
+    expect(view.container.textContent).toContain('Type whole minutes, from 0 to 24.');
+    await typeInto(minutes as HTMLInputElement, '12');
+    await activateWithKeyboard(buttonSaying(view.container, 'Ride from 12:00') as HTMLElement);
+    expect(started).toEqual([{ startAt: 720 }]);
+  });
+
+  it('carries the re-plan choice into a start later in the workout', async () => {
+    const started: unknown[] = [];
+    const view = await render({
+      replansAvailable: true,
+      port: workoutStub(ATHLETE, [withWarmUp()]),
+      onStart: (_, choices) => {
+        started.push(choices);
+      },
+    });
+    const replanSwitch = queryAll<HTMLInputElement>(view.container, 'input[role="switch"]')[0];
+    await activateWithKeyboard(replanSwitch as HTMLElement);
+    await activateWithKeyboard(buttonSaying(view.container, 'Skip warm-up') as HTMLElement);
+    expect(started).toEqual([{ replans: true, startAt: 600 }]);
+  });
+});
+
+describe('the workout’s sounds, as Settings left them — #3663', () => {
+  it('plays the block notes and no tone with only the master on, chosen after the panel mounted', async () => {
+    const values = new Map<string, string>();
+    const store: PreferenceStorage = {
+      getItem: (key) => values.get(key) ?? null,
+      setItem: (key, value) => {
+        values.set(key, value);
+      },
+    };
+    const output = recordingOutput();
+    const twoBlocks: readonly WorkoutBlock[] = [
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(300), target: thresholdShare(0.95) },
+    ];
+    const timeline = expandWorkout({ name: 'Sweet spot', blocks: twoBlocks });
+    const panel = (workout: RideWorkoutSnapshot | undefined, power: number) => (
+      <WorkoutPanel
+        trainer={trainer()}
+        workout={workout}
+        port={workoutStub(ATHLETE, [record()])}
+        thresholdPower={watts(250)}
+        onStart={() => undefined}
+        onEnd={() => undefined}
+        power={power}
+        sounds={output}
+        announcements={store}
+      />
+    );
+    const view = await render({ sounds: output, announcements: store, power: 150 });
+    // The rider turns sounds on in Settings while this panel is mounted, and
+    // touches nothing else: the defaults of the tone and the block notes.
+    writeCuePreference(store, { ...DEFAULT_CUES, enabled: true });
+    await act(async () => {
+      buttonSaying(view.container, 'Ride Sweet spot')?.click();
+      await Promise.resolve();
+    });
+    expect(output.calls).toEqual([{ kind: 'resume' }]);
+    await view.rerender(panel(running({ elapsedSeconds: 30, timeline }), 150));
+    await view.rerender(panel(running({ elapsedSeconds: 31, timeline }), 190));
+    await view.rerender(
+      panel(running({ elapsedSeconds: 600, nowRiding: '5 min at 95%', timeline }), 230),
+    );
+    await settle();
+    expect(output.calls.filter((call) => call.kind === 'playCue')).toEqual([
+      expect.objectContaining({ cue: 'interval' }),
+    ]);
+    expect(output.count('startTone')).toBe(0);
+    expect(output.count('setTone')).toBe(0);
   });
 });
 
@@ -444,6 +656,59 @@ describe('what a stalled rider sees first — #605', () => {
   });
 });
 
+describe('the Now card, in #605’s order — #3658', () => {
+  it('comes after End workout, the notices and the sounds, and before the band', async () => {
+    const storage = new Map<string, string>();
+    const announcements = {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+    };
+    writeCuePreference(announcements, { ...DEFAULT_CUES, enabled: true });
+    const view = await render({
+      announcements,
+      sounds: recordingOutput(),
+      workout: running({
+        fault: 'The trainer did not accept the last target.',
+        thresholdWatts: 250,
+        hasControl: true,
+        targetConfirmed: true,
+        live: { power: 150, heartRate: undefined, cadence: 90 },
+      }),
+    });
+    const section = view.container.querySelector('section');
+    const end = buttonSaying(section ?? view.container, 'End workout');
+    const notice = section?.querySelector('.oyl-status');
+    const sounds = section?.querySelector('[role="group"][aria-label="Sounds"]');
+    const card = section?.querySelector('[data-oyl-workout-now]');
+    const band = section?.querySelector('[data-oyl-target-band]');
+    if (
+      end === undefined ||
+      notice === null ||
+      notice === undefined ||
+      sounds === null ||
+      sounds === undefined ||
+      card === null ||
+      card === undefined ||
+      band === null ||
+      band === undefined
+    ) {
+      throw new Error('the running section is missing a part');
+    }
+    const follows = (a: Node, b: Node): boolean =>
+      (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(follows(end, notice)).toBe(true);
+    expect(follows(notice, sounds)).toBe(true);
+    expect(follows(sounds, card)).toBe(true);
+    expect(follows(card, band)).toBe(true);
+    // Every sentence the section read before is in the card.
+    expect(card.textContent).toContain('Now: 10 min at 60%');
+    expect(card.textContent).toContain('Holding 150 W.');
+    expect(card.textContent).toContain('Riding — 2 min of 10 min');
+  });
+});
+
 describe('the running workout as a picture is not this panel’s — #1307', () => {
   it('draws no graph: the Ride screen draws it, in a group after this one', async () => {
     // `views/RideView.test.tsx` §"#1307" holds where it IS drawn. Here: the
@@ -562,12 +827,17 @@ describe('re-plans during the ride — #1244', () => {
     });
 
     it('is not shown where no workout can be started', async () => {
+      // #3616: a trainer that has not granted control is no longer such a
+      // place — the workout's Ride asks for control — so the switch is there.
       const noControl = await render({
         replansAvailable: true,
         trainer: trainer({ hasControl: false }),
       });
-      expect(theSwitch(noControl.container)).toBeUndefined();
+      expect(theSwitch(noControl.container)).toBeDefined();
       noControl.unmount();
+      const noWorkouts = await render({ replansAvailable: true, port: workoutStub(ATHLETE) });
+      expect(theSwitch(noWorkouts.container)).toBeUndefined();
+      noWorkouts.unmount();
       const noThreshold = await render({ replansAvailable: true, thresholdPower: undefined });
       expect(theSwitch(noThreshold.container)).toBeUndefined();
     });
@@ -944,5 +1214,47 @@ describe('re-plans during the ride — #1244', () => {
     // and `controller.test.ts` §"no model text renders" holds what is in it.
     const view = await render({ workout: waiting({ waiting: undefined }) });
     expect(view.container.textContent).not.toContain('because');
+  });
+});
+
+/*
+ * #3739: which controls are the screen's one press, and so kept on the
+ * screen when their place is under the fold (`FoldDock.tsx`). Where they are
+ * drawn is `ride-chooser.browser.spec.ts` §"#3739"'s.
+ */
+describe('the screen’s one press, kept on the screen — #3739', () => {
+  const docked = (button: HTMLElement | undefined): boolean =>
+    button?.closest('[data-oyl-dock-place]') !== null && button !== undefined;
+
+  it('keeps the offered workout’s Ride, and no saved workout’s', async () => {
+    const offered: WorkoutRecord = {
+      ...record('Tempo from Workouts'),
+      id: workoutId('built-in:tempo'),
+    };
+    const view = await render({ offered: { status: 'offered', record: offered } });
+    const rides = queryAll<HTMLButtonElement>(view.container, 'button').filter((button) =>
+      (button.textContent ?? '').startsWith('Ride '),
+    );
+    expect(rides.map((button) => button.textContent)).toEqual([
+      'Ride Tempo from Workouts',
+      'Ride Sweet spot',
+    ]);
+    expect(rides.map(docked)).toEqual([true, false]);
+    // In the row's line, beside its Skip warm-up, not a block of its own.
+    expect(rides[0]?.closest('[data-oyl-dock-place]')?.tagName).toBe('SPAN');
+  });
+
+  it('keeps no Ride with nothing offered', async () => {
+    const view = await render();
+    expect(queryAll(view.container, '[data-oyl-dock-place]')).toHaveLength(0);
+  });
+
+  it('keeps End workout, with the controls on its row', async () => {
+    const view = await render({ workout: running() });
+    const end = buttonSaying(view.container, 'End workout');
+    expect(docked(end)).toBe(true);
+    expect(end?.closest('[data-oyl-dock-place]')?.querySelector('.oyl-workout-controls')).toBe(
+      end?.parentElement,
+    );
   });
 });

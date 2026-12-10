@@ -69,9 +69,20 @@ describe('every built-in is a card — #2304', () => {
     for (const category of BUILT_IN_CATEGORIES) {
       expect(CATEGORY_NAMES[category]).toMatch(/^[A-Z]/);
     }
+    // #3838 (Owner decision D4): the tests first, then the library's order.
+    const library = [...new Set(BUILT_IN_WORKOUTS.map((template) => template.category))];
     expect(BUILT_IN_CATEGORIES).toEqual([
-      ...new Set(BUILT_IN_WORKOUTS.map((template) => template.category)),
+      'test',
+      ...library.filter((category) => category !== 'test'),
     ]);
+  });
+
+  it('names the tests and the training at threshold apart — #3838, Owner decision D4', () => {
+    const names = BUILT_IN_CATEGORIES.map((category) => CATEGORY_NAMES[category]);
+    expect(names[0]).toBe('Tests: find your threshold');
+    expect(names).toContain('At threshold');
+    expect(names).not.toContain('Threshold');
+    expect(names).not.toContain('Threshold tests');
   });
 
   it('marks a template with a heart-rate range anywhere, and none without one', () => {
@@ -98,6 +109,17 @@ describe('every built-in is a card — #2304', () => {
     expect(isBuiltInId('workout-4f1c')).toBe(false);
     expect(isBuiltInId(undefined)).toBe(false);
     expect(builtInById('built-in:no-such-template')).toBeUndefined();
+  });
+});
+
+describe('every built-in card is drawn on the cards’ one scale — #3665', () => {
+  it('puts its threshold rule at the same height on every card, however hard the workout', () => {
+    // 100 % of the 150 % top: a third of the drawing's height down from it.
+    expect(new Set(BUILT_IN_CARDS.map((card) => card.chart.rule))).toEqual(
+      new Set(['M0 33.33L1000 33.33']),
+    );
+    // Including the ones that peak above the top, which are clipped to it.
+    expect(BUILT_IN_CARDS.some((card) => (card.hardestPercent ?? 0) > 150)).toBe(true);
   });
 });
 

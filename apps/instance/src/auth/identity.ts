@@ -94,7 +94,12 @@ import {
 } from '@onyourleft/domain';
 import { declaredMassAdmissible } from '@onyourleft/physics';
 
-import { DEFAULT_REGISTRATION, type RegistrationMode } from '../config.ts';
+import {
+  DEFAULT_REGISTRATION,
+  DEFAULT_USERNAMES,
+  type RegistrationMode,
+  type UsernameMode,
+} from '../config.ts';
 import type { ErrorCode, FieldProblem } from '../errors.ts';
 import {
   DEFAULT_PUBLIC_ROOM_THRESHOLDS,
@@ -119,6 +124,7 @@ import {
   InviteRefusedError,
   OwnershipConflictError,
   type AccountChange,
+  type AccountChangeKind,
   type DeviceKey,
   isEstablished,
   type KeyAddedVia,
@@ -126,8 +132,22 @@ import {
   type SessionScope,
   type SqlStore,
   type Take,
+  UsernameTakenError,
 } from '../store/sql-store.ts';
-import { confirmationMailText, recoveryMailText, type RecoveryMailText } from './recovery-mail.ts';
+import { checkUsername, USERNAME_PROBLEMS } from './username.ts';
+import type { LogSink } from '../log.ts';
+import { createMailQueue } from './mail-queue.ts';
+import {
+  billingMailText,
+  CONFIRM_LINK_PATH,
+  confirmationMailText,
+  mailLink,
+  RECOVER_LINK_PATH,
+  recoveryMailText,
+  recoveryNoticeText,
+  type RecoveryChange,
+  type RecoveryMailText,
+} from './recovery-mail.ts';
 import {
   isPublicKey,
   isSignature,
@@ -137,8 +157,9 @@ import {
   verifyEd25519,
 } from './crypto.ts';
 import { HIDDEN_DISPLAY_NAME, publicAthlete, type PublicAthlete } from './public-athlete.ts';
+import { isKnownHealthDataConsentVersion } from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
-import { addressKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
+import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
 
 /** A challenge's life: #772's "+60 s". */
@@ -154,6 +175,10 @@ export const LEAVE_SESSION_LIFETIME_SECONDS = 60 * 60;
 export const LINK_CODE_LIFETIME_SECONDS = 5 * 60;
 /** An emailed recovery link's life. */
 export const EMAIL_RECOVERY_LIFETIME_SECONDS = 30 * 60;
+/** A billing token's life (#3509, ADR 0106 D-5.1): short, as D-2.3 asks. Chosen. */
+export const BILLING_TOKEN_LIFETIME_SECONDS = 15 * 60;
+/** A billing session's life (#3509): long enough to manage a subscription. Chosen. */
+export const BILLING_SESSION_LIFETIME_SECONDS = 60 * 60;
 /** An invitation's life (#775). */
 export const INVITE_LIFETIME_SECONDS = 7 * 24 * 60 * 60;
 /** The life of the link that confirms a recovery address (#865). */
@@ -164,6 +189,13 @@ export const EMAIL_CONFIRMATION_LIFETIME_SECONDS = 24 * 60 * 60;
  * bound it clears it. Past it, the address is established.
  */
 export const RECOVERY_ADDRESS_HOLD_SECONDS = 7 * 24 * 60 * 60;
+/**
+ * How long after a `recover` with the reset the same device may ask again for
+ * its codes when the answer never reached it (#3753, `sql-store.ts`
+ * §`unseenResetIn`): long enough to retry after a dropped connection, short
+ * enough that a key taken later finds the way shut.
+ */
+export const RESET_ANSWER_WINDOW_SECONDS = 10 * 60;
 /** The most recovery addresses an account holds, held or established (#1194). */
 export const RECOVERY_ADDRESS_LIMIT = 2;
 /** How many recovery codes a new athlete is shown (ruling Q1). */
@@ -188,6 +220,46 @@ export interface IdentityLimits {
    * `rate_limited`, which says nothing about who holds the address.
    */
   readonly confirmationRequestsPerAthlete: RateLimit;
+  /**
+   * How many times one athlete may give an address in a UTC day (the Fable
+   * review of #3769), on top of {@link confirmationRequestsPerAthlete}: every
+   * confirmation is a mail against the instance's one daily send budget
+   * (`mail/smtp-mailer.ts`), and five an hour let one account spend it.
+   * Over it the answer is `rate_limited`, like the hourly limit's.
+   *
+   * A count, not a {@link RateLimit}, because its window is a day: its key is
+   * an athlete id, which the store holds anyway, never an internet or email
+   * address, so the privacy policy's hour (#892) is not what bounds it. The
+   * window is the UTC day, the budget's own, and is swept at its end.
+   */
+  readonly confirmationRequestsPerAthletePerDay: number;
+  /**
+   * How many recovery-code mails one athlete may be sent in a UTC day (#3781,
+   * the Fable reviews of #3769 and #3773), whichever of their addresses was
+   * asked for — but **only while the day's recovery share is under
+   * pressure** ({@link RecoveryMailer.recoveryUnderPressure}), and counting
+   * only the mails asked for from then on (the Fable review of #3796).
+   * Counted INSIDE the mail queue, once the address has been found to be an
+   * athlete's, so the answer to `POST /v1/auth/recover/email` stays the same
+   * whether or not it is: over it, the request is answered as every other is,
+   * no mail goes, and the mailer logs a problem line and counts it
+   * ({@link RecoveryMailer.recoveryCapped}). Without it a caller asking, an
+   * hour apart, for a few held addresses — each under
+   * {@link emailRecoveryPerAddress} — could spend the recovery codes' share
+   * of the day's send budget (`mail/smtp-mailer.ts` §`mailShares`) and leave
+   * another rider who has lost their devices with no mail until midnight UTC.
+   *
+   * Why not always: the route needs no sign-in, so a cap that counted every
+   * request would let a stranger who knows a rider's address spend her three
+   * in the first minute of the day and stop her recovery mail until
+   * midnight. On an ordinary day nobody can be capped; to spend a rider's
+   * cap a caller must first push the day's count past half the recovery
+   * share, the many-address flood the cap exists to stop.
+   *
+   * A count, not a {@link RateLimit}, for {@link confirmationRequestsPerAthletePerDay}'s
+   * reason: the key is an athlete id, the window the budget's UTC day.
+   */
+  readonly recoveryMailsPerAthletePerDay: number;
   /**
    * How many links one athlete may have mailed to one address. Keyed by the
    * PAIR, so one athlete cannot use up another's share: Mallory asking for
@@ -259,6 +331,30 @@ export interface IdentityLimits {
    * (`moderation.ts` §`NOTICES_PER_HOUR`).
    */
   readonly noticesPerAddress: RateLimit;
+  /**
+   * Usernames tried per client address at sign-up, and per athlete when one
+   * is changed (#3509, ADR 0105 D-2.2): every try is counted BEFORE the name
+   * is looked up, so the one answer that says a name exists — `username_taken`
+   * — is rate-limited. ⚠️ It slows enumeration and does not close it, which
+   * D-2.2 accepts for the invite-only beta; #3514 covers it before `open`.
+   */
+  readonly usernameChecksPerAddress: RateLimit;
+  /**
+   * Sign-in mails asked for by one username (#3509): a mail to its account's
+   * addresses each time, so a stranger who knows the name cannot have them
+   * mailed without end. Over it the answer is `rate_limited`, the same
+   * whether or not the name exists.
+   */
+  readonly signInMailsPerUsername: RateLimit;
+  /**
+   * Room tickets minted by one athlete (#3815): `POST /v1/rooms/{roomId}/ticket`
+   * reads the store several times and holds a ticket in memory for each, and
+   * {@link sealedPerSession} counts per session, so an athlete with several
+   * sessions had several allowances. Keyed by the athlete, never an address.
+   * Over it the answer is `rate_limited`. The book itself also holds no more
+   * than `UNSPENT_TICKETS_PER_ATHLETE` of one athlete's (`tickets.ts`).
+   */
+  readonly ticketsPerAthlete: RateLimit;
 }
 
 export const DEFAULT_LIMITS: IdentityLimits = {
@@ -269,6 +365,13 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   emailRecoveryPerAddress: { limit: 3, windowMs: 60 * 60_000 },
   registrationPerAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationRequestsPerAthlete: { limit: 5, windowMs: 60 * 60_000 },
+  // Chosen: a rider gives an address once, and again for a typo; three a day
+  // is far under the daily send budget, so no one account can spend it.
+  confirmationRequestsPerAthletePerDay: 3,
+  // Chosen: a rider who has lost their devices asks once, and again if the
+  // mail was slow or went to spam; three a day is far under the recovery
+  // codes' share, so a few accounts cannot spend it.
+  recoveryMailsPerAthletePerDay: 3,
   confirmationsPerAthleteAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationsPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   firstLinksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
@@ -282,17 +385,31 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // Chosen: one person reporting what they saw sends one or two; five an
   // hour leaves room for a correction and bounds a script.
   noticesPerAddress: { limit: 5, windowMs: 60 * 60_000 },
+  // Chosen (#3509): a rider choosing a name tries a few; ten an hour bounds a
+  // script listing names to a slow trickle per address.
+  usernameChecksPerAddress: { limit: 10, windowMs: 60 * 60_000 },
+  // Chosen (#3509): as email recovery's per address.
+  signInMailsPerUsername: { limit: 3, windowMs: 60 * 60_000 },
+  // Chosen (#3815): a rider mints one ticket to join a room and one more for
+  // each reconnect; thirty a minute is far over a flaky connection's
+  // reconnects and bounds a loop.
+  ticketsPerAthlete: { limit: 30, windowMs: 60_000 },
 };
 
 /**
- * How a mailed code reaches a rider. The instance has no mail transport of
- * its own; an operator who enables email recovery supplies one.
+ * How a mailed code reaches a rider. The Node adapter supplies the SMTP
+ * mailer (`mail/smtp-mailer.ts`, #3734) when the operator configures SMTP,
+ * and none otherwise.
  *
  * ⚠️ **A mailer sends `mail` as it is** (#1194, ADR 0047 D-8): the token is a
  * code the rider TYPES into the app, and the mail holds no link of any kind —
  * no URL on the instance's origin or any other, no custom scheme, no App
  * Link. `docs/operating-an-instance.md` §"Email recovery" says why, and says
  * not to route the mail through Cloudflare Email Routing.
+ *
+ * A mailer logs its own failures, never with the address (#3743): the
+ * identity swallows a rejected send, because what it would tell a caller is
+ * whether the address is held.
  */
 export interface RecoveryMailer {
   /** A recovery code: the token goes in `POST /v1/auth/recover`'s `emailToken`. */
@@ -303,6 +420,24 @@ export interface RecoveryMailer {
    * athlete. Until it does, the address recovers nothing.
    */
   confirm(address: string, token: string, mail: RecoveryMailText): Promise<void>;
+  /**
+   * A notice of a recovery (#3743, NIST SP 800-63B-4): a key added by
+   * recovery, or the codes replaced. It says what happened and when, and
+   * carries no code and no link.
+   */
+  notice(address: string, mail: RecoveryMailText): Promise<void>;
+  /**
+   * Whether the day's recovery-code share is under pressure (#3781, the
+   * Fable review of #3796): only then is the per-athlete cap
+   * ({@link IdentityLimits.recoveryMailsPerAthletePerDay}) enforced. A mailer
+   * with no daily budget leaves it out, and is never under pressure.
+   */
+  recoveryUnderPressure?(): Promise<boolean>;
+  /**
+   * A recovery-code mail the per-athlete cap dropped (#3781): the mailer
+   * logs a problem line and counts it, with no address and no athlete.
+   */
+  recoveryCapped?(): void;
 }
 
 export interface IdentityOptions {
@@ -313,10 +448,22 @@ export interface IdentityOptions {
   readonly now?: () => number;
   /** How this instance takes new riders (#775). Unset is `approval` (`config.ts` §`DEFAULT_REGISTRATION`). */
   readonly registration?: RegistrationMode;
+  /** Whether riders have usernames here, and must (#3509). Unset is `off` (`config.ts` §`DEFAULT_USERNAMES`). */
+  readonly usernames?: UsernameMode;
+  /**
+   * The operator declared TLS ends on this machine (#3509, ADR 0105 D-2.3).
+   * With an `https:` origin, a mailed code then also carries a link
+   * ({@link mailLinkBase}); otherwise the typed code alone.
+   */
+  readonly tlsEndsOnBox?: boolean;
   /** Public-room eligibility's thresholds (#775). */
   readonly publicRooms?: PublicRoomThresholds;
   /** Email recovery: absent unless the operator enabled it (ruling Q1). */
   readonly emailRecovery?: RecoveryMailer;
+  /** Where a queued mail's unexpected failure is logged, by its name alone (#3743). */
+  readonly log?: LogSink;
+  /** Called for each mail dropped because the mail queue was full (#3781): `/metrics`' counter. */
+  readonly onMailDropped?: () => void;
   readonly limits?: IdentityLimits;
   /** The device keys of the owner and the deputy, who moderate (#83, ruling Q13). */
   readonly moderators?: Moderators;
@@ -453,8 +600,37 @@ export interface AccountChanges {
   readonly changes: readonly AccountChangeRead[];
   /** This device's mark: the highest entry id it has acknowledged, or 0. */
   readonly acknowledgedThrough: number;
-  /** Entries after that mark made by a key other than this device's. */
+  /** Entries after that mark that {@link noticedBy} this device. */
   readonly notices: readonly AccountChangeRead[];
+}
+
+/**
+ * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):
+ * every change another key made — and a key added to the account by ANY key
+ * but the added key itself.
+ *
+ * ⚠️ **Until #3744 a key added with a link code was noticed only by the keys
+ * that had not minted the code**, since the minting key is the entry's
+ * actor. A rider with one device who linked a second was then told of it on
+ * no device at all, and nor was one whose code somebody else used first. So
+ * a `key_added` is noticed by every key but its subject: the device that
+ * minted the code is told the code was used, with the revoke beside it (the
+ * app's `InstanceDevices.tsx`), and the new device is not told of itself.
+ * A key added by recovery is its own actor and subject, so the rule is the
+ * same for it as before.
+ */
+/**
+ * Kinds the log took after #1193's six, answered only to a device that names
+ * them in `include` (#3931). An app from before one of them reads the whole
+ * list as unreadable if it meets a kind it does not know (the app's
+ * `instance-port.ts` §`accountChangesFrom`), and would then show the rider no
+ * notice at all — a later key added among them. So such an app is not handed
+ * one; the account export, which no app parses, carries every entry.
+ */
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+
+export function noticedBy(entry: AccountChangeView, deviceKey: string): boolean {
+  return entry.kind === 'key_added' ? entry.subjectKey !== deviceKey : entry.actorKey !== deviceKey;
 }
 
 /** What an athlete sees of their own account (#775). */
@@ -465,6 +641,12 @@ export interface Account {
   readonly adultConfirmedAt: number | null;
   readonly moderatorRole: 'owner' | 'deputy' | null;
   readonly publicRooms: Eligibility;
+  /** The rider's own username, or `null` (#3509): shown to them, and to no other rider. */
+  readonly username: string | null;
+  /** When the rider consented to health data at sign-up, or `null` (#3509, ADR 0105 D-4.5). */
+  readonly healthDataConsentedAt: number | null;
+  /** Which wording of that consent they agreed to, or `null` (#3515). */
+  readonly healthDataConsentVersion: string | null;
 }
 
 /** What a registration may carry beyond the signed statement. */
@@ -475,6 +657,22 @@ export interface RegistrationFields {
   readonly inviteCode?: unknown;
   /** `true` when the rider confirms they are 18 or over (ruling Q5). */
   readonly confirmsAdult?: unknown;
+  /** A username, where the instance takes them (#3509, ADR 0105 D-2.2). */
+  readonly username?: unknown;
+  /** `true` when the rider gives the explicit consent to health data (#3509, ADR 0105 D-4.5). */
+  readonly consentsToHealthData?: unknown;
+  /**
+   * Which wording of that consent the app showed (#3515): one of
+   * `health-data-consent.ts` §`HEALTH_DATA_CONSENT_VERSIONS`, and required
+   * beside a consent.
+   */
+  readonly healthDataConsentVersion?: unknown;
+}
+
+/** What a sign-in mail is asked for by (#3509): an address, or a username. */
+export interface SignInMailRequest {
+  readonly address?: unknown;
+  readonly username?: unknown;
 }
 
 export interface Identity {
@@ -484,6 +682,24 @@ export interface Identity {
   /** The owner's claim (#2782, ADR 0080 D-3), over the same store, clock and named keys. */
   readonly ownerClaim: OwnerClaim;
   readonly emailRecoveryEnabled: boolean;
+  /**
+   * Resolves once every mail queued so far has been sent or has failed
+   * (#3743): every mail is sent after the request that caused it is answered.
+   */
+  mailSettled(): Promise<void>;
+  /**
+   * Waits for every mail queued so far, for at most `boundMs` (#3781): the
+   * instance's stop. `false` if the bound came first.
+   */
+  drainMail(boundMs: number): Promise<boolean>;
+  /**
+   * Queue the notices the day's mail budget refused, kept owed in the store
+   * (#3743): the instance calls this every hour (`instance.ts`), so a notice
+   * goes at the latest in the first hour of the next UTC day. First, and
+   * with or without a mailer, every notice owed for longer than
+   * {@link OWED_NOTICE_MAX_AGE_SECONDS} is deleted unsent (#3781).
+   */
+  sendOwedNotices(): void;
   /**
    * The registration mode a new rider meets now (#2784, ADR 0080 D-6): the
    * database's, which the setup wizard or `operator registration set` wrote,
@@ -529,6 +745,17 @@ export interface Identity {
   account(caller: Caller): Promise<Outcome<Account>>;
   /** Record the caller's confirmation that they are 18 or over (#775). */
   confirmAdult(caller: Caller, confirmed: unknown): Promise<Outcome<Account>>;
+  /**
+   * Whether the caller's writes are held (#3910, ADR 0105 D-7) — every route
+   * `held` `whileUnconfirmed`: only where the sign-up requires usernames
+   * (`required`, the hosted instance), and there until the account has a
+   * consent to health data and a CONFIRMED recovery address — one still in
+   * its week's hold counts. A moderator is exempt from the address half only
+   * (the owner's ruling of 2026-12-08): their health data, too, is kept only
+   * with a consent date. Every other mode holds nobody, so a self-hosted
+   * instance does not start refusing its riders (ADR 0036 D-3 (a)).
+   */
+  writesHeld(caller: Caller): Promise<boolean>;
   /** A moderator mints a single-use invitation, logged (#775). */
   mintInvite(
     caller: Caller,
@@ -539,6 +766,8 @@ export interface Identity {
   ticket(caller: Caller, roomId: string, declaredMass: unknown): Promise<Outcome<MintedTicket>>;
   /** The room core's admission for one room. */
   admitterFor(roomId: string): Admit;
+  /** Whose unspent ticket for `roomId` a rejoin token stands for (#3793, `tickets.ts`). Spends nothing. */
+  rejoinerOf(roomId: string, rejoinToken: string): string | undefined;
   devices(caller: Caller): Promise<DevicesView>;
   revokeDevice(caller: Caller, publicKey: string, recoveryCode: unknown): Promise<Outcome<null>>;
   mintLinkCode(caller: Caller): Promise<Outcome<{ linkCode: string; expiresAt: number }>>;
@@ -546,7 +775,10 @@ export interface Identity {
   /**
    * Add a key with a recovery code or a mailed token (#773), and — #1194 —
    * the full reset and *revoke every other key* in the same transaction. The
-   * new codes, with the reset, are answered once.
+   * new codes, with the reset, are answered once — and #3753, if that answer
+   * never arrived, the same device sending the same secret with the reset
+   * again within {@link RESET_ANSWER_WINDOW_SECONDS}, before it has signed
+   * in, has the codes replaced again and answered, rather than `key_in_use`.
    */
   recover(
     statement: unknown,
@@ -554,6 +786,36 @@ export interface Identity {
     options?: RecoverOptions,
   ): Promise<Outcome<{ athleteId: string; recoveryCodes?: readonly string[] }>>;
   requestEmailRecovery(address: unknown, client: string | null): Promise<Outcome<null>>;
+  /**
+   * Sign in by email on a new device, asked for by a USERNAME (#3509, ADR 0105
+   * D-2.2, D-2.3): a recovery code is mailed to each ESTABLISHED address of
+   * the account that holds it, for `POST /v1/auth/recover`'s `emailToken`, by
+   * the same route and rules as {@link requestEmailRecovery}. The same answer,
+   * in the same time, whether or not the name exists; `not_found` where the
+   * instance has no usernames or no mail.
+   */
+  requestSignInMailByUsername(username: unknown, client: string | null): Promise<Outcome<null>>;
+  /** Set or change the caller's username (#3509): `username_taken`, rate-limited, when another holds it. */
+  setUsername(caller: Caller, username: unknown): Promise<Outcome<{ username: string }>>;
+  /**
+   * Mail a BILLING code (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1) to an
+   * established address, or to each established address of a username's
+   * account: the web account page's own token, which nothing but
+   * {@link redeemBillingToken} reads. The same answer whether or not either
+   * exists; `not_found` unless the instance has mail and mail links (TLS ends
+   * on this machine, an `https:` origin), because the page is a browser,
+   * which seals nothing.
+   */
+  requestBillingMail(request: SignInMailRequest, client: string | null): Promise<Outcome<null>>;
+  /**
+   * Spend a billing token for a billing session (#3509): single use, and only
+   * by the POST that calls this. The session reaches billing alone: it is not
+   * a `session` row, so {@link authenticate} never finds it.
+   */
+  redeemBillingToken(
+    token: unknown,
+    client: string | null,
+  ): Promise<Outcome<{ billingSession: string; expiresAt: number }>>;
   /** Give an address for recovery: mails a code to confirm it, and binds nothing (#865). */
   setRecoveryEmail(caller: Caller, address: unknown): Promise<Outcome<null>>;
   /**
@@ -585,10 +847,13 @@ export interface Identity {
   ): Promise<Outcome<{ recoveryCodes: readonly string[] }>>;
   /**
    * The caller's account-change log (#1193, ADR 0047 D-8): every entry, this
-   * device's mark, and the NOTICES — each entry made by a key other than the
-   * caller's since the caller's device last acknowledged.
+   * device's mark, and the NOTICES — each entry since the caller's device
+   * last acknowledged that {@link noticedBy} it: one another key made, or a
+   * key added other than the caller's own (#3744). An entry of a kind in
+   * {@link OPT_IN_ACCOUNT_CHANGE_KINDS} is in neither unless `include` names
+   * it (#3931).
    */
-  accountChanges(caller: Caller): Promise<AccountChanges>;
+  accountChanges(caller: Caller, include?: readonly string[]): Promise<AccountChanges>;
   /**
    * Move the CALLER's device's mark to `through` (#1193): the session's key,
    * never a key the request names, so no key can mark a notice seen for
@@ -629,6 +894,44 @@ export interface Identity {
   allowSessionlessSealedRequest(address: string | null): boolean;
 }
 
+/** A UTC day, in milliseconds: the window of a daily count, aligned to midnight UTC. */
+const DAY_MS = 24 * 60 * 60_000;
+
+/** A mailer's refusal because the day's send budget is spent (`mail/smtp-mailer.ts`). */
+const isBudgetSpent = (error: unknown): boolean =>
+  error instanceof Error && error.name === 'MailBudgetSpent';
+
+/**
+ * A send that would fail the same way again (`mail/smtp-mailer.ts`
+ * §`MailNotSent`): the server refused the recipient or the message, or the
+ * failure was none the mailer knows (an address it will not send to among
+ * them). The network, TLS, the provider's sign-in and its protocol are not.
+ */
+const isPermanentFailure = (error: unknown): boolean => {
+  if (!(error instanceof Error) || error.name !== 'MailNotSent') return false;
+  const { code } = error as { code?: unknown };
+  return code === 'refused-by-server' || code === 'other';
+};
+
+/** Every change a notice can name, in the order it names them (`recovery-mail.ts`). */
+const RECOVERY_CHANGES: readonly RecoveryChange[] = [
+  'key_added',
+  'other_keys_signed_out',
+  'codes_replaced',
+];
+
+/** How many owed notices one try sends at most: the rest wait for the next. */
+const OWED_NOTICES_PER_TRY = 100;
+
+/**
+ * How long a notice may stay owed (#3781): one owed for longer is deleted
+ * unsent. A row holds a rider's address, so a long outage, or SMTP switched
+ * off with notices still owed, must not leave the only copy of an address
+ * the rider has since removed in that table for good. A notice a week late
+ * no longer warns of anything the rider could still stop.
+ */
+export const OWED_NOTICE_MAX_AGE_SECONDS = 7 * 24 * 60 * 60;
+
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
   fields === undefined ? { ok: false, code } : { ok: false, code, fields };
 
@@ -650,11 +953,32 @@ function normalisedCode(value: string): string {
 }
 
 /**
- * Sixteen characters from a 31-letter alphabet with no 0, o, 1, i or l,
- * grouped in fours for reading: 79 bits. Drawn by rejection, so no letter is
- * likelier than another.
+ * A 31-letter alphabet with no 0, o, 1, i or l, a code from it grouped in
+ * fours for reading: log2(31) = 4.954 bits a character. Drawn by rejection,
+ * so no letter is likelier than another.
  */
 const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+/**
+ * How long a recovery code is (#3744): twenty-four of {@link CODE_ALPHABET},
+ * in six groups of four — 24 × 4.954 = 118.9 bits.
+ *
+ * OWASP ASVS 5.0 V6.5.2: a lookup secret under 112 bits must be stored with
+ * a salted password hash, and one of 112 bits or more may be stored with a
+ * standard hash. A recovery code lives for ever and the store keeps its plain
+ * SHA-256, so it is the length that meets V6.5.2 — not a keyed hash, which
+ * would also make every code depend on the operator's secret surviving.
+ *
+ * ⚠️ **Until #3744 a recovery code was sixteen characters, 79 bits**, and a
+ * reviewer who remembers that is reading the old file. The codes minted
+ * before it are still accepted, unchanged ({@link RECOVERY_CODE}): the store
+ * looks a code up by the SHA-256 of what was typed, whatever its length, and
+ * a rider who wants the longer kind replaces their codes (`resetRecovery`).
+ */
+export const RECOVERY_CODE_LENGTH = 24;
+
+/** The length of a recovery code minted before #3744, still accepted (see {@link RECOVERY_CODE_LENGTH}). */
+const EARLIER_RECOVERY_CODE_LENGTH = 16;
 
 /**
  * The length of a MAILED code — a recovery code from `/recover/email` and a
@@ -663,7 +987,8 @@ const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
  * base64url characters). Twelve from {@link CODE_ALPHABET}:
  * 12 × log2(31) = 12 × 4.954 = 59.4 bits, about 7.9 × 10^17 codes.
  *
- * Why that is enough for these two and not for the recovery codes (79 bits):
+ * Why that is enough for these two and not for the recovery codes
+ * ({@link RECOVERY_CODE_LENGTH}, 118.9 bits):
  * a mailed code is single use and lives 30 minutes (recovery) or 24 hours
  * (confirmation), and every guess is rate-limited. A recovery guess needs a
  * fresh signed challenge, at most 60 a minute per client address
@@ -672,7 +997,7 @@ const CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
  * live code. A confirmation guess is scoped to the athlete who asked and
  * goes through their sealed session, at most 120 a minute
  * (`sealedPerSession`): 172 800 in a code's 24 hours, 2.2 × 10^-13. A
- * recovery code lives for ever, which is why it keeps sixteen.
+ * recovery code lives for ever, which is why it is longer still.
  */
 const MAILED_CODE_LENGTH = 12;
 
@@ -707,8 +1032,15 @@ function takeRefusal(outcome: Take<object>['outcome'], prefix: 'challenge' | 'co
 
 const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
 
-/** A recovery code once {@link normalisedCode} has read it: sixteen of {@link CODE_ALPHABET}. */
-const RECOVERY_CODE = new RegExp(`^[${CODE_ALPHABET}]{16}$`);
+/**
+ * A recovery code once {@link normalisedCode} has read it:
+ * {@link RECOVERY_CODE_LENGTH} of {@link CODE_ALPHABET}, or the sixteen of a
+ * code minted before #3744 — which is also the admin code's shape
+ * (`admin/code.ts`).
+ */
+const RECOVERY_CODE = new RegExp(
+  `^(?:[${CODE_ALPHABET}]{${String(RECOVERY_CODE_LENGTH)}}|[${CODE_ALPHABET}]{${String(EARLIER_RECOVERY_CODE_LENGTH)}})$`,
+);
 
 /**
  * The SHA-256 the store keeps of a recovery code as a rider typed it — in
@@ -723,7 +1055,9 @@ export async function recoveryCodeSha256(typed: string): Promise<string | undefi
 
 /** Fresh recovery codes, and the SHA-256s the store keeps of them. */
 async function freshRecoveryCodes(): Promise<{ codes: string[]; sha256s: string[] }> {
-  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, readableCode);
+  const codes = Array.from({ length: RECOVERY_CODE_COUNT }, () =>
+    readableCode(RECOVERY_CODE_LENGTH),
+  );
   return {
     codes,
     sha256s: await Promise.all(codes.map((code) => sha256Hex(normalisedCode(code)))),
@@ -765,6 +1099,21 @@ function flag(value: unknown, field: string): Outcome<boolean> {
   return typeof value === 'boolean' ? { ok: true, value } : invalid(field, 'must be true or false');
 }
 
+/**
+ * The origin a mail's link is on, or `undefined` for no link (#3509, ADR 0105
+ * D-2.3): only where the operator declared that TLS ends on this machine, and
+ * only on an `https:` origin. Anything else is the typed code alone.
+ */
+export function mailLinkBase(origin: string, tlsEndsOnBox: boolean): string | undefined {
+  if (!tlsEndsOnBox) return undefined;
+  try {
+    const parsed = new URL(origin);
+    return parsed.protocol === 'https:' ? parsed.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createIdentity(options: IdentityOptions): Identity {
   const { store, origin } = options;
   const now = options.now ?? (() => Date.now());
@@ -786,10 +1135,68 @@ export function createIdentity(options: IdentityOptions): Identity {
   // approval, which a restart does not reset. `docs/moderation.md` says so.
   const registrations = createRateLimiter(limits.registrationPerAddress, now);
   const mailer = options.emailRecovery;
+  // #3743: every mail goes out after its request is answered, one at a time.
+  const mailQueue = createMailQueue(options.log, undefined, options.onMailDropped);
+  /**
+   * Queue a notice of `changes` to each of `addresses` of `athleteId`'s
+   * account (#3743): no code, no link. A notice the day's budget refused is
+   * kept OWED in the store, and {@link Identity.sendOwedNotices} sends it
+   * once the budget allows (the Fable review of #3773: the one mail that
+   * tells a rider somebody recovered their account must not be lost to a
+   * budget other mail spent). Any other failure is swallowed here: the mailer
+   * has logged it without the address, and nothing about it may reach the
+   * request that caused it.
+   */
+  const queueNotices = (
+    athleteId: string,
+    addresses: readonly string[],
+    changes: RecoveryChange[],
+    at: number,
+  ) => {
+    if (mailer === undefined) return;
+    for (const address of addresses) {
+      mailQueue.enqueue(() =>
+        mailer.notice(address, recoveryNoticeText(changes, at)).catch((error: unknown) => {
+          if (!isBudgetSpent(error)) return undefined;
+          return store.oweRecoveryNotice({ athleteId, address, changes, at });
+        }),
+      );
+    }
+  };
+  /**
+   * Send what is owed, oldest first, until the budget refuses one: each sent
+   * notice is settled. A notice that would fail the same way again is
+   * settled too, since sending it again would only spend the budget again;
+   * any other failure (the network, TLS, the provider's sign-in) leaves it
+   * owed for the next try, and ends this one, as a refusal by the budget does.
+   */
+  const sendOwedNotices = async (): Promise<void> => {
+    // Before anything is sent, and with no mailer too (#3781): what is too
+    // old to send goes unsent, so SMTP switched off cannot keep it for good.
+    await store.dropOwedRecoveryNoticesBefore(seconds() - OWED_NOTICE_MAX_AGE_SECONDS);
+    if (mailer === undefined) return;
+    for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
+      const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
+      const sent = await mailer.notice(owed.address, recoveryNoticeText(changes, owed.at)).then(
+        () => true,
+        (error: unknown) => isPermanentFailure(error),
+      );
+      if (!sent) return;
+      await store.settleOwedRecoveryNotice(owed);
+    }
+  };
   const perKey = createRateLimiter(limits.challengePerKey, now);
   const perAddress = createRateLimiter(limits.challengePerAddress, now);
   const emailPerAddress = createRateLimiter(limits.emailRecoveryPerAddress, now);
   const confirmationRequests = createRateLimiter(limits.confirmationRequestsPerAthlete, now);
+  const confirmationRequestsToday = createRateLimiter(
+    { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
+  const recoveryMailsToday = createRateLimiter(
+    { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
   const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
   const confirmationsPerAddress = createRateLimiter(limits.confirmationsPerAddress, now);
   const firstLinksPerAddress = createRateLimiter(limits.firstLinksPerAddress, now);
@@ -797,6 +1204,18 @@ export function createIdentity(options: IdentityOptions): Identity {
   const sealedPerSession = createRateLimiter(limits.sealedPerSession, now);
   const sessionlessSealed = createRateLimiter(limits.sessionlessSealedPerAddress, now);
   const noticesPerAddress = createRateLimiter(limits.noticesPerAddress, now);
+  const usernameChecks = createRateLimiter(limits.usernameChecksPerAddress, now);
+  // Every try at a billing code is counted per client address (#3509): the
+  // route is plaintext and unauthenticated, and each try takes the store's
+  // write lock. The same ceiling as an emailed confirmation's.
+  const billingRedemptions = createRateLimiter(limits.confirmationsPerAddress, now);
+  const signInMailsPerUsername = createRateLimiter(limits.signInMailsPerUsername, now);
+  const ticketsPerAthlete = createRateLimiter(limits.ticketsPerAthlete, now);
+  const usernames = options.usernames ?? DEFAULT_USERNAMES;
+  const linkBase = mailLinkBase(origin, options.tlsEndsOnBox === true);
+  /** A mail's link to `path` for `token`, or `undefined` where D-2.3 allows none (#3509). */
+  const linkTo = (path: string, token: string): string | undefined =>
+    linkBase === undefined ? undefined : mailLink(linkBase, path, token);
   const tickets = createTicketBook(now, () => randomToken(32));
   const moderation = createModeration({
     store,
@@ -805,8 +1224,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     ...(options.moderationLimits === undefined ? {} : { limits: options.moderationLimits }),
     // An address the adapter could not give shares one bucket, as a
     // registration's does: failing closed.
-    allowNoticeFrom: (address) =>
-      noticesPerAddress.allow(address === null ? 'unknown' : addressKey(address)),
+    allowNoticeFrom: (address) => noticesPerAddress.allow(clientKey(address)),
   });
   const ownerClaimLimits = options.ownerClaimLimits ?? DEFAULT_OWNER_CLAIM_LIMITS;
   const ownerClaimLimiters = {
@@ -921,7 +1339,11 @@ export function createIdentity(options: IdentityOptions): Identity {
   async function account(athleteId: string): Promise<Account | undefined> {
     const athlete = await store.getAthlete(athleteId);
     if (athlete === undefined) return undefined;
+    const details = await store.accountDetails(athleteId);
     return {
+      username: details.username,
+      healthDataConsentedAt: details.healthDataConsentedAt,
+      healthDataConsentVersion: details.healthDataConsentVersion,
       athleteId: athlete.id,
       displayName: athlete.displayName,
       registrationState: athlete.registrationState,
@@ -972,6 +1394,66 @@ export function createIdentity(options: IdentityOptions): Identity {
     };
   }
 
+  /**
+   * Mail a recovery code to an established address `held`, and keep it once
+   * it went (#3734): what `POST /v1/auth/recover/email` queues, by address or
+   * (#3509) by username. Called only from the mail queue, after the answer.
+   */
+  async function mailRecoveryCode(
+    mailer: RecoveryMailer,
+    held: { readonly athleteId: string; readonly address: string },
+  ): Promise<void> {
+    // Per athlete, whichever address (#3781), and only while the day's
+    // recovery share is under pressure (the Fable review of #3796): a
+    // few held addresses asked for in turn must not spend that share,
+    // and a stranger asking for a rider's address on an ordinary day
+    // must not spend her cap. Only the asks made under pressure count.
+    if (
+      (await mailer.recoveryUnderPressure?.()) === true &&
+      !recoveryMailsToday.allow(held.athleteId)
+    ) {
+      mailer.recoveryCapped?.();
+      return;
+    }
+    const { code: token, sha256 } = await mailedCode();
+    // Mailed FIRST, and the token stored only once it went (#3734): a
+    // send the transport failed, or the day's budget refused, leaves no
+    // live token that nobody was sent. The mailer logged it, without
+    // the address.
+    const sent = await mailer
+      .send(held.address, token, recoveryMailText(token, linkTo(RECOVER_LINK_PATH, token)))
+      .then(
+        () => true,
+        () => false,
+      );
+    if (!sent) return;
+    await store.putEmailRecoveryToken({
+      tokenSha256: sha256,
+      athleteId: held.athleteId,
+      expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
+      address: held.address,
+    });
+  }
+
+  /** The established addresses of the account holding `username` (#3509): none for no such account. */
+  async function establishedAddressesOf(
+    username: string,
+  ): Promise<readonly { readonly athleteId: string; readonly address: string }[]> {
+    const athleteId = await store.findAthleteByUsername(username);
+    if (athleteId === undefined) return [];
+    const since = heldSince();
+    return (await store.listRecoveryEmails(athleteId)).filter((held) => isEstablished(held, since));
+  }
+
+  /** A valid username, case-folded, or the refusal (#3509). */
+  function usernameOf(value: unknown): Outcome<string> {
+    if (typeof value !== 'string') return invalid('username', 'must be a string');
+    const checked = checkUsername(value);
+    return checked.ok
+      ? { ok: true, value: checked.username }
+      : invalid('username', USERNAME_PROBLEMS[checked.problem]);
+  }
+
   /** A valid address, normalised, or the refusal. */
   function addressOf(value: unknown, field: string): Outcome<string> {
     if (typeof value !== 'string' || !EMAIL.test(value.trim())) {
@@ -1004,6 +1486,58 @@ export function createIdentity(options: IdentityOptions): Identity {
     if (fields.confirmsAdult !== undefined && typeof fields.confirmsAdult !== 'boolean') {
       return invalid('confirmsAdult', 'must be true or false');
     }
+    if (
+      fields.consentsToHealthData !== undefined &&
+      typeof fields.consentsToHealthData !== 'boolean'
+    ) {
+      return invalid('consentsToHealthData', 'must be true or false');
+    }
+    // #3515: a consent is evidence only with the words it was given to. The
+    // app names the wording it showed; one this instance does not know is
+    // refused, and so is a consent that names none.
+    if (
+      fields.healthDataConsentVersion !== undefined &&
+      !isKnownHealthDataConsentVersion(fields.healthDataConsentVersion)
+    ) {
+      return invalid(
+        'healthDataConsentVersion',
+        'this instance does not know that wording of the health-data consent',
+      );
+    }
+    if (fields.consentsToHealthData === true && fields.healthDataConsentVersion === undefined) {
+      return invalid(
+        'healthDataConsentVersion',
+        'a consent to health data names the wording the rider was shown',
+      );
+    }
+    let username: string | undefined;
+    if (fields.username !== undefined) {
+      if (usernames === 'off') return invalid('username', 'this instance does not take usernames');
+      if (typeof fields.username !== 'string') return invalid('username', 'must be a string');
+      const checked = checkUsername(fields.username);
+      if (!checked.ok) return invalid('username', USERNAME_PROBLEMS[checked.problem]);
+      username = checked.username;
+    }
+    // The hosted sign-up (#3509, ADR 0105 D-7): everything it asks for, or
+    // nothing is written. A moderator's key is the operator's, and registers
+    // without it, as it registers in every mode.
+    if (usernames === 'required' && !moderator) {
+      if (username === undefined) {
+        return invalid('username', 'this instance asks every new rider for a username');
+      }
+      if (fields.recoveryEmail === undefined) {
+        return invalid('recoveryEmail', 'this instance asks every new rider for an email address');
+      }
+      if (fields.confirmsAdult !== true) {
+        return invalid('confirmsAdult', 'this instance is for riders 18 or over');
+      }
+      if (fields.consentsToHealthData !== true) {
+        return invalid(
+          'consentsToHealthData',
+          'this instance keeps health data only with the rider’s explicit consent',
+        );
+      }
+    }
     let displayName = DEFAULT_DISPLAY_NAME;
     if (fields.displayName !== undefined) {
       if (typeof fields.displayName !== 'string') return invalid('displayName', 'must be a string');
@@ -1023,7 +1557,20 @@ export function createIdentity(options: IdentityOptions): Identity {
     // Counted per client address, only for a NEW account (#775). An address
     // the adapter could not give shares one bucket: failing closed slows
     // registration, where one busy client could otherwise open the door.
-    if (!registrations.allow(address === null ? 'unknown' : addressKey(address))) {
+    // Counted BEFORE the name is looked up (#3509, ADR 0105 D-2.2): the one
+    // answer that says a name exists is rate-limited, per client address.
+    if (username !== undefined) {
+      if (!usernameChecks.allow(clientKey(address))) return refuse('rate_limited');
+      // Not on an invite-only instance: the look would answer a stranger with
+      // no invite whether a name exists (ADR 0105 D-2.2 accepts that only where
+      // an invited or approved person reaches sign-up). There the write checks
+      // the invite first and the name second, in one transaction, so a taken
+      // name is told to a holder of a spendable invitation and to nobody else.
+      if (!invited && (await store.findAthleteByUsername(username)) !== undefined) {
+        return refuse('username_taken');
+      }
+    }
+    if (!registrations.allow(clientKey(address))) {
       return refuse('rate_limited');
     }
     const athleteId = randomHex(16);
@@ -1033,14 +1580,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     // answer cannot depend on whether somebody already holds the address.
     const confirmation =
       recoveryEmail === undefined ? undefined : await confirmationFor(athleteId, recoveryEmail, at);
-    const recoveryCodes = Array.from({ length: RECOVERY_CODE_COUNT }, readableCode);
+    const { codes: recoveryCodes, sha256s: recoveryCodeSha256s } = await freshRecoveryCodes();
     try {
       await store.registerAthlete({
         athlete: { id: athleteId, displayName, createdAt: at, registrationState },
         key: { publicKey, athleteId, addedAt: at, revokedAt: null },
-        recoveryCodeSha256s: await Promise.all(
-          recoveryCodes.map((code) => sha256Hex(normalisedCode(code))),
-        ),
+        recoveryCodeSha256s,
         ...(confirmation === undefined
           ? {}
           : {
@@ -1051,12 +1596,22 @@ export function createIdentity(options: IdentityOptions): Identity {
               },
             }),
         ...(fields.confirmsAdult === true ? { adultConfirmedAt: at } : {}),
+        ...(fields.consentsToHealthData === true &&
+        isKnownHealthDataConsentVersion(fields.healthDataConsentVersion)
+          ? {
+              healthDataConsentedAt: at,
+              healthDataConsentVersion: fields.healthDataConsentVersion,
+            }
+          : {}),
+        ...(username === undefined ? {} : { username }),
         ...(invited
           ? { inviteCodeSha256: await sha256Hex(normalisedCode(fields.inviteCode as string)) }
           : {}),
       });
     } catch (error) {
       if (error instanceof InviteRefusedError) return refuse(takeRefusal(error.outcome, 'code'));
+      // Taken between the look above and the write (#3509): the same answer.
+      if (error instanceof UsernameTakenError) return refuse('username_taken');
       throw error;
     }
     const session = await openSession({ athleteId, publicKey });
@@ -1068,7 +1623,11 @@ export function createIdentity(options: IdentityOptions): Identity {
         .confirm(
           confirmation.address,
           confirmation.token,
-          confirmationMailText(confirmation.token, at),
+          confirmationMailText(
+            confirmation.token,
+            at,
+            linkTo(CONFIRM_LINK_PATH, confirmation.token),
+          ),
         )
         .catch(() => undefined);
     }
@@ -1094,6 +1653,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     perAddress,
     emailPerAddress,
     confirmationRequests,
+    confirmationRequestsToday,
+    recoveryMailsToday,
     confirmationsPerPair,
     confirmationsPerAddress,
     firstLinksPerAddress,
@@ -1101,8 +1662,13 @@ export function createIdentity(options: IdentityOptions): Identity {
     sealedPerSession,
     sessionlessSealed,
     noticesPerAddress,
+    usernameChecks,
+    signInMailsPerUsername,
+    // #3918: a billing try's client address, swept as every other key is.
+    billingRedemptions,
     ownerClaimLimiters.perAddress,
     ownerClaimLimiters.overall,
+    ticketsPerAthlete,
   ];
 
   return {
@@ -1110,6 +1676,11 @@ export function createIdentity(options: IdentityOptions): Identity {
     moderation,
     ownerClaim,
     emailRecoveryEnabled: mailer !== undefined,
+    mailSettled: () => mailQueue.settled(),
+    drainMail: (boundMs) => mailQueue.drain(boundMs),
+    sendOwedNotices: () => {
+      mailQueue.enqueue(sendOwedNotices);
+    },
     registrationMode,
     rateLimitSweepPeriodMs: sweepPeriodMs([
       limits.registrationPerAddress,
@@ -1117,6 +1688,8 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.challengePerAddress,
       limits.emailRecoveryPerAddress,
       limits.confirmationRequestsPerAthlete,
+      { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
+      { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
       limits.confirmationsPerAthleteAddress,
       limits.confirmationsPerAddress,
       limits.firstLinksPerAddress,
@@ -1124,8 +1697,14 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.sealedPerSession,
       limits.sessionlessSealedPerAddress,
       limits.noticesPerAddress,
+      limits.usernameChecksPerAddress,
+      limits.signInMailsPerUsername,
+      // billingRedemptions' (#3918): the confirmations' limit, listed again
+      // so this list stays one line per limiter.
+      limits.confirmationsPerAddress,
       ownerClaimLimits.perAddress,
       ownerClaimLimits.overall,
+      limits.ticketsPerAthlete,
     ]),
 
     sweepRateLimits() {
@@ -1145,7 +1724,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     allowSessionlessSealedRequest(address) {
-      return sessionlessSealed.allow(address === null ? 'unknown' : addressKey(address));
+      return sessionlessSealed.allow(clientKey(address));
     },
 
     async challenge(publicKey, address) {
@@ -1154,10 +1733,11 @@ export function createIdentity(options: IdentityOptions): Identity {
       // Both limits are counted, so a caller over one does not escape the other.
       // Per key, only challenges a valid signature spent are counted (`proven`),
       // so a stranger asking for a key's challenges cannot lock its holder
-      // out. Per address, an address the adapter did not know is NOT one
-      // shared bucket (#861's review): the per-key limit still holds for it.
+      // out. Per address, an address the adapter did not know is counted in
+      // the one `unknown` bucket (#3744, `rate-limit.ts` §`clientKey`): no
+      // request skips the limit. #861's review let it through instead.
       const keyAllowed = perKey.peek(publicKey);
-      const addressAllowed = address === null || perAddress.allow(addressKey(address));
+      const addressAllowed = perAddress.allow(clientKey(address));
       if (!keyAllowed || !addressAllowed) return refuse('rate_limited');
       const at = seconds();
       await store.pruneChallenges(at - CHALLENGE_LIFETIME_SECONDS);
@@ -1310,6 +1890,17 @@ export function createIdentity(options: IdentityOptions): Identity {
       return held === undefined ? refuse('not_found') : { ok: true, value: held };
     },
 
+    async writesHeld(caller) {
+      if (usernames !== 'required') return false;
+      const details = await store.accountDetails(caller.athleteId);
+      if (details.healthDataConsentedAt === null) return true;
+      // A moderator's key registers without an address: exempt from that half.
+      if ((await moderation.roleOf(caller.athleteId)) !== undefined) return false;
+      // A row here is an address `/confirm` bound: one given and not yet
+      // confirmed is a waiting confirmation, not a recovery address.
+      return (await store.listRecoveryEmails(caller.athleteId)).length === 0;
+    },
+
     async confirmAdult(caller, confirmed) {
       // Only `true`: a confirmation is a statement the rider makes, and there
       // is nothing to un-state — the first date is kept. No birth date is asked.
@@ -1359,6 +1950,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     async ticket(caller, roomId, declaredMass) {
+      // #3815: counted first, before the store is read or anything is held.
+      if (!ticketsPerAthlete.allow(caller.athleteId)) return refuse('rate_limited');
       if (typeof declaredMass !== 'number' || !declaredMassAdmissible(declaredMass)) {
         return invalid('declaredMassKilograms', 'must be a mass a room admits, in kilograms');
       }
@@ -1408,6 +2001,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     admitterFor: (roomId) => tickets.admitterFor(roomId),
+
+    rejoinerOf: (roomId, rejoinToken) => tickets.holderOf(roomId, rejoinToken),
 
     async devices(caller) {
       const since = heldSince();
@@ -1493,24 +2088,58 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (!revokeOtherKeys.ok) return revokeOtherKeys;
       const key = await proven(statement, RECOVER_PURPOSE);
       if (!key.ok) return key;
-      if (await keyInUse(key.value)) return refuse('key_in_use');
+      // A reset asked again is the store's to judge (#3753): its answer may
+      // have been lost after the key was added. A retry replaces the codes and
+      // nothing else, so one that also asks to revoke the other keys is
+      // refused, not answered as though it had signed them out.
+      if ((!reset.value || revokeOtherKeys.value) && (await keyInUse(key.value))) {
+        return refuse('key_in_use');
+      }
       const fresh = reset.value ? await freshRecoveryCodes() : undefined;
+      const at = seconds();
       // One transaction (#1194): the secret spent — a mailed token re-checked
       // against its address — the key added, and the options applied, so a
       // rider recovering from a thief leaves the thief no key to race with.
       const taken = await store.recoverAccount({
         publicKey: key.value,
-        at: seconds(),
+        at,
         heldSince: heldSince(),
         proof: byEmail
           ? { kind: 'token', tokenSha256: await sha256Hex(normalisedCode(secret)) }
           : { kind: 'code', codeSha256: await sha256Hex(normalisedCode(secret)) },
         revokeOtherKeys: revokeOtherKeys.value,
-        ...(fresh === undefined ? {} : { resetCodeSha256s: fresh.sha256s }),
+        ...(fresh === undefined
+          ? {}
+          : { resetCodeSha256s: fresh.sha256s, reissueSince: at - RESET_ANSWER_WINDOW_SECONDS }),
       });
       if (taken.outcome === 'key_in_use') return refuse('key_in_use');
+      if (taken.outcome === 'reissued') {
+        // #3753: the same device, with the same secret, asking again for a
+        // reset it never saw the answer to. The codes it was never shown are
+        // replaced once more, and these are answered. Nobody is told by mail:
+        // the first reset cleared every address, and told them.
+        return {
+          ok: true,
+          value: {
+            athleteId: taken.athleteId,
+            ...(fresh === undefined ? {} : { recoveryCodes: fresh.codes }),
+          },
+        };
+      }
       if (taken.outcome === 'unbound') return refuse('address_unbound');
       if (taken.outcome !== 'taken') return refuse(takeRefusal(taken.outcome, 'code'));
+      // #3743: told outside the app, at every address established when it
+      // happened — a reset's among them, though it has just cleared them.
+      queueNotices(
+        taken.athleteId,
+        taken.noticeTo,
+        [
+          'key_added',
+          ...(revokeOtherKeys.value ? (['other_keys_signed_out'] as const) : []),
+          ...(fresh === undefined ? [] : (['codes_replaced'] as const)),
+        ],
+        at,
+      );
       return {
         ok: true,
         value: {
@@ -1520,30 +2149,148 @@ export function createIdentity(options: IdentityOptions): Identity {
       };
     },
 
-    async requestEmailRecovery(address, client) {
-      if (mailer === undefined) return refuse('not_found');
+    // Not `async`, on purpose (#3743): nothing before the answer is awaited,
+    // so nothing that depends on the address can delay it.
+    requestEmailRecovery(address, client) {
+      if (mailer === undefined) return Promise.resolve(refuse('not_found'));
       const given = addressOf(address, 'address');
-      if (!given.ok) return given;
+      if (!given.ok) return Promise.resolve(given);
       const normalised = given.value;
-      const clientAllowed = client === null || perAddress.allow(addressKey(client));
+      const clientAllowed = perAddress.allow(clientKey(client));
       if (!emailPerAddress.allow(normalised) || !clientAllowed) {
-        return refuse('rate_limited');
+        return Promise.resolve(refuse('rate_limited'));
       }
-      // The same answer whether or not the address is known, so it cannot be
-      // used to find out who rides here. Only an ESTABLISHED address is
-      // mailed (#1194): one inside its hold recovers nothing.
-      const held = await store.findRecoveryEmail(normalised);
-      if (held !== undefined && isEstablished(held, heldSince())) {
-        const { code: token, sha256 } = await mailedCode();
-        await store.putEmailRecoveryToken({
-          tokenSha256: sha256,
-          athleteId: held.athleteId,
-          expiresAt: seconds() + EMAIL_RECOVERY_LIFETIME_SECONDS,
-          address: held.address,
-        });
-        await mailer.send(held.address, token, recoveryMailText(token));
+      // The same answer, in the same time, whether or not the address is
+      // known, so it cannot be used to find out who rides here (#3743).
+      // Everything that depends on it — the lookup, the code, the mail
+      // server, the write — runs in the mail queue, after this answer. Only
+      // an ESTABLISHED address is mailed (#1194): one inside its hold
+      // recovers nothing.
+      mailQueue.enqueue(async () => {
+        const held = await store.findRecoveryEmail(normalised);
+        if (held === undefined || !isEstablished(held, heldSince())) return;
+        await mailRecoveryCode(mailer, held);
+      });
+      return Promise.resolve({ ok: true, value: null });
+    },
+
+    requestSignInMailByUsername(username, client) {
+      if (mailer === undefined || usernames === 'off') return Promise.resolve(refuse('not_found'));
+      const given = usernameOf(username);
+      if (!given.ok) return Promise.resolve(given);
+      const clientAllowed = perAddress.allow(clientKey(client));
+      if (!signInMailsPerUsername.allow(given.value) || !clientAllowed) {
+        return Promise.resolve(refuse('rate_limited'));
       }
-      return { ok: true, value: null };
+      // As for an address (#3743): the same answer, in the same time, whether
+      // or not the name exists, and the lookup runs after it, in the queue.
+      // A code goes to each ESTABLISHED address of the account, by the same
+      // mail and the same token rules as recovery: this IS recovery by email
+      // (ADR 0105 D-2.3), asked for by a name instead of an address.
+      mailQueue.enqueue(async () => {
+        for (const held of await establishedAddressesOf(given.value)) {
+          await mailRecoveryCode(mailer, held);
+        }
+      });
+      return Promise.resolve({ ok: true, value: null });
+    },
+
+    async setUsername(caller, username) {
+      if (usernames === 'off') return refuse('not_found');
+      const given = usernameOf(username);
+      if (!given.ok) return given;
+      // Per athlete, before the look (#3509): `username_taken` is the one
+      // answer that says a name exists, and it is rate-limited here as well.
+      if (!usernameChecks.allow(`athlete\n${caller.athleteId}`)) return refuse('rate_limited');
+      const outcome = await store.setUsername(
+        caller.athleteId,
+        given.value,
+        seconds(),
+        caller.deviceKey,
+      );
+      if (outcome === 'taken') return refuse('username_taken');
+      if (outcome === 'not_found') return refuse('not_found');
+      return { ok: true, value: { username: given.value } };
+    },
+
+    requestBillingMail(request, client) {
+      // Only where a mail may carry a link (ADR 0105 D-2.3): the page is a
+      // browser, which seals nothing, so it is served only where TLS ends on
+      // this machine and nothing in front of it reads the plaintext.
+      if (mailer === undefined || linkBase === undefined) {
+        return Promise.resolve(refuse('not_found'));
+      }
+      const byAddress = request.address !== undefined;
+      if (byAddress === (request.username !== undefined)) {
+        return Promise.resolve(invalid('body', 'must carry an address or a username, not both'));
+      }
+      // #3918: a name is looked up only where the instance takes names, as
+      // every other username route does, so one kept from before is not.
+      if (!byAddress && usernames === 'off') {
+        return Promise.resolve(invalid('username', 'this instance does not take usernames'));
+      }
+      const given = byAddress
+        ? addressOf(request.address, 'address')
+        : usernameOf(request.username);
+      if (!given.ok) return Promise.resolve(given);
+      const clientAllowed = perAddress.allow(clientKey(client));
+      // Its own share of the per-address limit: a newline is in no address
+      // and no username, so the keys cannot meet a recovery's.
+      if (!emailPerAddress.allow(`billing\n${given.value}`) || !clientAllowed) {
+        return Promise.resolve(refuse('rate_limited'));
+      }
+      mailQueue.enqueue(async () => {
+        const targets = byAddress
+          ? [await store.findRecoveryEmail(given.value)].filter(
+              (held): held is NonNullable<typeof held> =>
+                held !== undefined && isEstablished(held, heldSince()),
+            )
+          : await establishedAddressesOf(given.value);
+        for (const held of targets) {
+          // It spends the recovery codes' share of the day's budget, so it is
+          // held to the same per-athlete cap under pressure (#3781).
+          if (
+            (await mailer.recoveryUnderPressure?.()) === true &&
+            !recoveryMailsToday.allow(held.athleteId)
+          ) {
+            mailer.recoveryCapped?.();
+            continue;
+          }
+          const { code: token, sha256 } = await mailedCode();
+          // Mailed first, and kept only once it went, as a recovery code is.
+          const sent = await mailer.send(held.address, token, billingMailText(token)).then(
+            () => true,
+            () => false,
+          );
+          if (!sent) continue;
+          await store.putBillingToken({
+            tokenSha256: sha256,
+            athleteId: held.athleteId,
+            address: held.address,
+            expiresAt: seconds() + BILLING_TOKEN_LIFETIME_SECONDS,
+          });
+        }
+      });
+      return Promise.resolve({ ok: true, value: null });
+    },
+
+    async redeemBillingToken(token, client) {
+      if (mailer === undefined || linkBase === undefined) return refuse('not_found');
+      if (typeof token !== 'string') return invalid('token', 'must be a string');
+      if (!billingRedemptions.allow(clientKey(client))) return refuse('rate_limited');
+
+      const billingSession = randomToken(32);
+      const at = seconds();
+      const expiresAt = at + BILLING_SESSION_LIFETIME_SECONDS;
+      const taken = await store.redeemBillingToken(
+        await sha256Hex(normalisedCode(token)),
+        at,
+        heldSince(),
+        { tokenSha256: await sha256Hex(billingSession), expiresAt },
+      );
+      if (taken.outcome === 'unbound') return refuse('address_unbound');
+      if (taken.outcome !== 'taken') return refuse(takeRefusal(taken.outcome, 'code'));
+      return { ok: true, value: { billingSession, expiresAt } };
     },
 
     async setRecoveryEmail(caller, address) {
@@ -1554,6 +2301,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       // time would otherwise have the instance mail anyone, as often as it
       // liked. The refusal depends on the caller's count alone.
       if (!confirmationRequests.allow(caller.athleteId)) return refuse('rate_limited');
+      if (!confirmationRequestsToday.allow(caller.athleteId)) return refuse('rate_limited');
       // The same answer whether or not somebody holds the address (#865): a
       // link goes to it either way, and only following it binds anything.
       // The account's age decides the first-link exception (#889's B2); an
@@ -1576,10 +2324,18 @@ export function createIdentity(options: IdentityOptions): Identity {
           await mailer.confirm(
             confirmation.address,
             confirmation.token,
-            confirmationMailText(confirmation.token, askedBy),
+            confirmationMailText(
+              confirmation.token,
+              askedBy,
+              linkTo(CONFIRM_LINK_PATH, confirmation.token),
+            ),
           );
-        } catch {
-          return refuse('internal');
+        } catch (error) {
+          // A spent budget (`mail/smtp-mailer.ts` §`MailBudgetSpent`, matched
+          // by name so the core needs no adapter) is a daily condition, not a
+          // fault: answered as the other refusals are, so neither the app nor
+          // a caller counting its answers learns where the budget stands.
+          return refuse(isBudgetSpent(error) ? 'rate_limited' : 'internal');
         }
         // Replaces THIS KEY's earlier unconfirmed code, if any, so the table
         // holds at most one pending confirmation a key (#883, #1194).
@@ -1651,29 +2407,36 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (!proof.ok) return proof;
       if (proof.value.kind === 'token' && mailer === undefined) return refuse('not_found');
       const fresh = await freshRecoveryCodes();
+      const at = seconds();
+      // #3743: read before the reset clears them — told, every one.
+      const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
+        .filter((held) => isEstablished(held, heldSince()))
+        .map((held) => held.address);
       const outcome = await store.resetRecovery({
         athleteId: caller.athleteId,
-        at: seconds(),
+        at,
         actorKey: caller.deviceKey,
         heldSince: heldSince(),
         proof: proof.value,
         newCodeSha256s: fresh.sha256s,
       });
-      return outcome === 'reset'
-        ? { ok: true, value: { recoveryCodes: fresh.codes } }
-        : refuse(outcome);
+      if (outcome !== 'reset') return refuse(outcome);
+      queueNotices(caller.athleteId, noticeTo, ['codes_replaced'], at);
+      return { ok: true, value: { recoveryCodes: fresh.codes } };
     },
 
-    async accountChanges(caller) {
+    async accountChanges(caller, include = []) {
       const added = new Map(
         (await store.listDeviceKeys(caller.athleteId)).map((key) => [key.publicKey, key.addedAt]),
       );
-      const changes = (await store.listAccountChanges(caller.athleteId)).map(
-        (entry): AccountChangeRead => ({
+      const shown = (entry: AccountChange): boolean =>
+        !OPT_IN_ACCOUNT_CHANGE_KINDS.includes(entry.kind) || include.includes(entry.kind);
+      const changes = (await store.listAccountChanges(caller.athleteId))
+        .filter(shown)
+        .map((entry): AccountChangeRead => ({
           ...accountChangeView(entry),
           subjectAddedAt: entry.subjectKey === null ? null : (added.get(entry.subjectKey) ?? null),
-        }),
-      );
+        }));
       const mark =
         (await store.listAccountChangeMarks(caller.athleteId)).find(
           (each) => each.deviceKey === caller.deviceKey,
@@ -1681,7 +2444,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       return {
         changes,
         acknowledgedThrough: mark,
-        notices: changes.filter((entry) => entry.id > mark && entry.actorKey !== caller.deviceKey),
+        notices: changes.filter((entry) => entry.id > mark && noticedBy(entry, caller.deviceKey)),
       };
     },
 

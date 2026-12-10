@@ -37,10 +37,12 @@ import {
   measurementText,
 } from '../units/format';
 import { deviceStorage, type PreferenceStorage } from '../game/hud/announce-preference';
+import { insideCoverage, startCoverage } from '../game/open-world/start';
 import type { BasemapConfig } from '../map/basemap';
 import { MapPanel } from '../map/MapPanel';
 import { useOnline } from '../map/online';
-import type { MapPointerHandlers, MapPort, MapView } from '../map/port';
+import { findPlaces } from '../map/place-search';
+import type { MapPlace, MapPointerHandlers, MapPort, MapView } from '../map/port';
 import type { TrackBounds } from '../map/track';
 import { readMapTilesChoice } from '../map/tiles-preference';
 import {
@@ -115,6 +117,7 @@ import {
   type SaveRefusal,
 } from '../routes/save';
 import type { RoutePort } from '../routes/store-port';
+import { useOffered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
 
 /**
@@ -161,6 +164,28 @@ import { hrefForSelection, routeById } from '../shell/routes';
  * that arrived after it would be ignored — and a draft kept across a reload
  * opens on its own line as before, with no read at all. The place is never
  * sent, logged or said: it only decides what the map shows first.
+ *
+ * ## Never on an empty map — #4014
+ *
+ * The pre-beta walkthrough opened the planner on a device whose rides were
+ * all in a country the published basemap does not cover: the map opened on
+ * that place, and that place is a dark square with no street and no name. So
+ * a place outside the archive's coverage (`game/open-world/start.ts`
+ * §`startCoverage`) is not opened on, and the map opens on the whole-country
+ * view instead, which is inside it. A self-hoster's archive has no coverage
+ * this client knows, and every place is opened on as before.
+ *
+ * Above the map, two ways to somewhere else. **Find a place** matches a typed
+ * name against the place names the map has already loaded
+ * (`map/place-search.ts` says why that and not a geocoder: nothing typed
+ * leaves the device). **Go to where you ride** reads the same place again and
+ * flies the map there. ⚠️ It is not the device's position, and that is a
+ * decision: the app asks for no GPS fix (`apps/mobile`'s Android manifest
+ * declares the location permission only where Bluetooth scanning needs it,
+ * below Android 12, and the Play data-safety answer says the app requests no
+ * GPS fix), and a browser's own position service is a third party no privacy
+ * page names. Where the view has no streets, the map
+ * says so in words on its corner (`map/MapPanel.tsx`, `coverage`).
  *
  * ## The routing engine — #2008
  *
@@ -272,9 +297,47 @@ export const NO_ROUTING_NO_HEIGHTS_TEXT =
 export const NO_ROUTING_TERRAIN_HEIGHTS_TEXT =
   'Lines are drawn straight between your points: the distance is at least the one shown, and the climbing is that of the ground under the straight line. Connect a home instance that runs road routing to follow roads and see their surfaces and climbing.';
 
+/**
+ * The two sentences above without their last, which names an instance — #1780:
+ * where no instance is offered (the iOS app), the planner points at none.
+ */
+export function withoutInstanceHint(text: string): string {
+  return text.slice(0, text.lastIndexOf(' Connect a home instance'));
+}
+
 /** What the planner says when the map engine itself could not be loaded (#2006). */
 export const PLANNER_MAP_FAILED_TEXT =
   'The map could not be loaded on this device. The waypoint list places and moves every waypoint.';
+
+/** The place search's label (#4014). */
+export const FIND_PLACE_LABEL = 'Find a place on the map';
+
+/** The button that flies the map to where the rider rides (#4014). */
+export const GO_WHERE_YOU_RIDE_LABEL = 'Go to where you ride';
+
+/**
+ * What the place search says when no loaded place answers (#4014): it reads
+ * the names the map has drawn so far, so the way to find one is to show the
+ * map near it (`map/place-search.ts`).
+ */
+export const NO_PLACES_FOUND_TEXT =
+  'No place by that name is on the map yet. The search reads the places the map has drawn, so move the map nearer to it and search again.';
+
+/** What *Go to where you ride* says with no saved route or ride with a place on this device (#4014). */
+export const NO_RIDING_PLACE_TEXT =
+  'No saved route or ride on this device has a place on the map yet, so there is nowhere to go to.';
+
+/** What it says when that place is outside the archive's coverage (#4014). */
+export const RIDING_PLACE_OUTSIDE_TEXT =
+  'Where you ride is outside the map, which has streets in the United States only.';
+
+/** What it says once the map is on its way there (#4014). Never the place itself. */
+export const SHOWING_RIDING_PLACE_TEXT = 'The map shows where you ride.';
+
+/** What the place search says of its results (#4014). */
+export function placesFoundText(count: number): string {
+  return `${String(count)} ${count === 1 ? 'place' : 'places'} found on the map.`;
+}
 
 /** The planner's one line about its map's gestures (#2006). */
 export const PLANNER_MAP_TEXT =
@@ -356,6 +419,8 @@ export function RouteBuilderView({
   now,
   ridingPlace,
 }: RouteBuilderViewProps): JSX.Element {
+  // #1780: the no-routing line names no instance where none is offered.
+  const offered = useOffered();
   const keep = useRef<DraftStorage>(
     storage ?? browserDraftStorage(typeof localStorage === 'undefined' ? undefined : localStorage),
   );
@@ -376,11 +441,18 @@ export function RouteBuilderView({
   const [clearArmed, setClearArmed] = useState(false);
   const [engine, setEngine] = useState<MapEngine>({ kind: 'loading' });
   const [saved, setSaved] = useState<Saved | undefined>(undefined);
+  /** The place search's answers (#4014), until one is chosen or the next search. */
+  const [found, setFound] = useState<readonly MapPlace[]>([]);
+  /** What the place search or *Go to where you ride* last said (#4014), in a live region. */
+  const [findStatus, setFindStatus] = useState('');
   // Read once, as `RoutesView` reads it: the switch is on the Settings screen.
   const [tiles] = useState(() => readMapTilesChoice(tilePreferences ?? deviceStorage()));
   const online = useOnline();
   const nameId = useId();
   const targetId = useId();
+  const findId = useId();
+  /** Where the basemap has streets (#4014): the published archive's boxes, or `'unknown'`. */
+  const coverage = useMemo(() => startCoverage(basemap), [basemap]);
   /** The short loop's target (#2102). This screen's alone: nothing is saved with it. */
   const [loopTarget, setLoopTarget] = useState<LoopTargetKm>(DEFAULT_LOOP_TARGET_KM);
   /**
@@ -500,7 +572,14 @@ export function RouteBuilderView({
     let live = true;
     ridingPlace().then(
       (place) => {
-        if (live) setStartView(place === undefined ? EMPTY_PLANNER_VIEW : viewAround(place));
+        // #4014: never a place the map has no streets for.
+        if (live) {
+          setStartView(
+            place === undefined || !insideCoverage(place, coverage)
+              ? EMPTY_PLANNER_VIEW
+              : viewAround(place),
+          );
+        }
       },
       () => {
         if (live) setStartView(EMPTY_PLANNER_VIEW);
@@ -509,7 +588,7 @@ export function RouteBuilderView({
     return () => {
       live = false;
     };
-  }, [startView, ridingPlace]);
+  }, [startView, ridingPlace, coverage]);
 
   // The map engine, fetched once (#2006): the loader is the module's `import()`.
   useEffect(() => {
@@ -559,6 +638,51 @@ export function RouteBuilderView({
   const onView = useCallback((view: MapView | undefined) => {
     mapView.current = view;
   }, []);
+
+  /** The place search (#4014): the typed name against the places the map has loaded. */
+  const onFind = (event: FormEvent<HTMLFormElement>): void => {
+    event.preventDefault();
+    const shown = mapView.current;
+    if (shown === undefined) return;
+    const query = new FormData(event.currentTarget).get('place');
+    const answers = findPlaces(
+      shown.places(),
+      typeof query === 'string' ? query : '',
+      shown.centre(),
+    );
+    setFound(answers);
+    setFindStatus(answers.length === 0 ? NO_PLACES_FOUND_TEXT : placesFoundText(answers.length));
+  };
+
+  /** One of the search's answers, chosen (#4014): the map flies there and the list goes. */
+  const goTo = (place: MapPlace): void => {
+    mapView.current?.show(place.position);
+    setFound([]);
+    setFindStatus(`The map shows ${place.name}.`);
+  };
+
+  /**
+   * *Go to where you ride* (#4014): the same place a new route opens on, read
+   * again now, so a kept draft — which never read it — has it too.
+   */
+  const goWhereYouRide = (): void => {
+    if (ridingPlace === undefined) return;
+    ridingPlace().then(
+      (place) => {
+        if (place === undefined) {
+          setFindStatus(NO_RIDING_PLACE_TEXT);
+        } else if (!insideCoverage(place, coverage)) {
+          setFindStatus(RIDING_PLACE_OUTSIDE_TEXT);
+        } else {
+          mapView.current?.show(place);
+          setFindStatus(SHOWING_RIDING_PLACE_TEXT);
+        }
+      },
+      () => {
+        setFindStatus(NO_RIDING_PLACE_TEXT);
+      },
+    );
+  };
 
   const onSave = async (event: FormEvent<HTMLFormElement>): Promise<void> => {
     event.preventDefault();
@@ -679,11 +803,16 @@ export function RouteBuilderView({
       </ScrollTable>
     );
 
+  const noRouting =
+    heights === undefined ? NO_ROUTING_NO_HEIGHTS_TEXT : NO_ROUTING_TERRAIN_HEIGHTS_TEXT;
+  /** Whether there is a map on the screen to draw on: the gestures' line and the finding need one. */
+  const mapDrawn =
+    map !== undefined && engine.kind === 'ready' && basemap !== undefined && (online || !tiles);
   return (
     <>
       {provider === undefined ? (
         <StatusMessage tone="warning" label="No routing service">
-          {heights === undefined ? NO_ROUTING_NO_HEIGHTS_TEXT : NO_ROUTING_TERRAIN_HEIGHTS_TEXT}
+          {offered.instance ? noRouting : withoutInstanceHint(noRouting)}
         </StatusMessage>
       ) : null}
 
@@ -805,12 +934,58 @@ export function RouteBuilderView({
 
           {/* Only over a map there is to tap: with no basemap, or offline with
               tiles on, the panel says why there is none instead. */}
-          {map !== undefined &&
-          engine.kind === 'ready' &&
-          basemap !== undefined &&
-          (online || !tiles) ? (
-            <p>{PLANNER_MAP_TEXT}</p>
+          {mapDrawn ? <p>{PLANNER_MAP_TEXT}</p> : null}
+
+          {/*
+            #4014: somewhere else to look. The search reads the map's own
+            place names, so it is absent with map tiles off, where there are
+            none; *Go to where you ride* only needs a map to move. Both are
+            absent with no map (`Button.tsx`'s rule for a control that
+            cannot act).
+          */}
+          {mapDrawn && startView !== undefined && (tiles || ridingPlace !== undefined) ? (
+            <div className="oyl-planner__find">
+              {tiles ? (
+                <form role="search" aria-label="Find a place" onSubmit={onFind}>
+                  <label htmlFor={findId}>{FIND_PLACE_LABEL}</label>{' '}
+                  <input
+                    id={findId}
+                    name="place"
+                    type="search"
+                    autoComplete="off"
+                    className="oyl-input oyl-planner__place"
+                  />{' '}
+                  <Button type="submit" variant="secondary">
+                    Search
+                  </Button>
+                </form>
+              ) : null}
+              {ridingPlace === undefined ? null : (
+                <Button variant="secondary" onClick={goWhereYouRide}>
+                  {GO_WHERE_YOU_RIDE_LABEL}
+                </Button>
+              )}
+            </div>
           ) : null}
+          <div role="status" className="oyl-planner__found">
+            {findStatus === '' ? null : <p>{findStatus}</p>}
+          </div>
+          {found.length === 0 ? null : (
+            <ul className="oyl-planner__places" aria-label="Places found">
+              {found.map((place, index) => (
+                <li key={`${String(index)}-${place.name}`}>
+                  <Button
+                    variant="secondary"
+                    onClick={() => {
+                      goTo(place);
+                    }}
+                  >
+                    {place.name}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {/*
             #3185: the two numbers a rider plans by, directly above the map,
@@ -857,6 +1032,7 @@ export function RouteBuilderView({
                   emptyView: startView,
                   onView,
                 }}
+                coverage={coverage === 'unknown' ? undefined : coverage}
               />
             </>
           )}

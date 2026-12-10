@@ -45,7 +45,11 @@ function portFor(...answers: readonly TransportAvailability[]): {
   }
   availability.mockResolvedValue(answers[answers.length - 1] ?? { kind: 'available' });
   return {
-    port: capacitorShellSupport({ availability, notice: permissionNotice, mayShowDeviceList }),
+    port: capacitorShellSupport({
+      availability,
+      notice: (availability) => permissionNotice(availability, 'android'),
+      mayShowDeviceList,
+    }),
     availability,
   };
 }
@@ -189,6 +193,7 @@ describe('the instruction maps every action the notice can carry', () => {
 describe('a permission granted outside the app is visible to the next read', () => {
   function shellOverRealTransport(stack: ScriptedStack): ReturnType<typeof capacitorShellSupport> {
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin: scriptedPort(stack),
       // No profile is needed to answer "can this stack be used at all", and
       // passing none keeps this about availability rather than about GATT.
@@ -197,7 +202,7 @@ describe('a permission granted outside the app is visible to the next read', () 
     });
     return capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: permissionNotice,
+      notice: (availability) => permissionNotice(availability, 'android'),
       mayShowDeviceList,
     });
   }

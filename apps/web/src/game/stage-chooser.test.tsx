@@ -28,16 +28,30 @@ import type { UnitSystem } from '@onyourleft/store';
 
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
 import { auditAccessibility, formatViolations } from '../a11y/audit';
-import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { readAdvancedOpen } from '../design/advanced-preference';
+import {
+  activateWithKeyboard,
+  mount,
+  queryAll,
+  settle,
+  typeInto,
+  type Mounted,
+} from '../testing/mount';
+import { pressSettingsLink } from '../testing/settings-link';
+import { DEFAULT_LAP_RACE_CHOICE } from './lap-race/choice';
 import { pacerChoice } from './pacer-choice';
 import { DEFAULT_RIDING_POSITION, type RidingPosition } from './rider';
+import { RIDE_SKY_CHOICES, type RideSkyChoice } from './ride-sky';
+import { circuitRoute } from './route-fixtures-testing';
 import {
   DELIVERY_CHOICE_TEXT,
   DELIVERY_COURSE_TEXT,
+  DELIVERY_SETUP_TEXT,
   deliveryCourseLine,
   deliveryCoursesText,
   deliveryWeekText,
   type DeliveryCourse,
+  LAP_RACE_CHOICE_TEXT,
   LOADOUT_HELP,
   RoutePicker,
   steepestClimbPercent,
@@ -82,6 +96,14 @@ interface Options {
   readonly week?: { readonly day: number; readonly houses: number };
   /** #1818: the switch already on, as a rider's earlier choice leaves it once the world is off. */
   readonly switchedOn?: boolean;
+  /** #2579: Delivery's own setup asked for. */
+  readonly focus?: 'delivery';
+  /** #2579: every argument a press hands `onStart`. */
+  readonly onStartWith?: (args: readonly unknown[]) => void;
+  readonly onAllOptions?: () => void;
+  /** #4008: a Preview control drawn, and why its last press was refused. */
+  readonly withPreview?: boolean;
+  readonly previewRefused?: string;
 }
 
 /** The chooser with its own state, as `GameView` holds it. */
@@ -128,7 +150,12 @@ function Chooser(options: Options): JSX.Element {
             ? undefined
             : { chosen: withDelivery, onChoose: setWithDelivery, week: options.week }
         }
-        onStart={async (route, ghost, _pacer, _air, _position, _riderGhost, delivery) => {
+        focus={options.focus}
+        onAllOptions={options.onAllOptions}
+        onPreview={options.withPreview === true ? () => undefined : undefined}
+        previewRefused={options.previewRefused}
+        onStart={async (route, ghost, pacer, air, riding, riderGhost, delivery, lapRace) => {
+          options.onStartWith?.([route, ghost, pacer, air, riding, riderGhost, delivery, lapRace]);
           await options.onStart?.(route, ghost, delivery);
         }}
       />
@@ -463,10 +490,12 @@ describe('#1011 — tiles, the loadout behind an ⓘ, and the realistic world in
     expect(line?.classList.contains('oyl-status')).toBe(false);
     const link = line?.querySelector('a');
     expect(link?.textContent).toBe('Change in Settings');
-    expect(link?.getAttribute('href')).toBe('#/settings');
+    expect(link?.getAttribute('href')).toBe('#/settings/selected/games-and-world');
     const more = line?.querySelector<HTMLDetailsElement>('details');
     expect(more?.open).toBe(false);
     expect(more?.textContent).toContain('the ride is in the standard world instead');
+    // #3642: pressed, it opens the group that holds the world's switch.
+    expect(await pressSettingsLink(link ?? undefined)).toBe('Games and world');
   });
 });
 
@@ -687,5 +716,391 @@ describe('#2294 — what each route card says it holds for a Delivery round', ()
     expect(Object.values(DELIVERY_COURSE_TEXT).join(' ')).not.toMatch(
       /paper|subscriber|newspaper/i,
     );
+  });
+});
+
+/**
+ * #3647: the riding position, the wind and *Preview without a trainer* behind
+ * one remembered *Advanced* row at the end of *Your ride*, and the bot
+ * paragraph behind the panel's ⓘ. The chooser here holds the position and the
+ * wind as `GameView` does, and every ride is read off what `onStart` — the
+ * consumer — is handed, never off the chooser's own state.
+ */
+describe('#3647 — Advanced in Your ride', () => {
+  /** A saved route that is a loop, so the race, the group and the preview are all offered. */
+  const OWN_LOOP: RidableRoute = {
+    id: 'own-loop',
+    name: 'Park loop',
+    profile: circuitRoute(60),
+    attempts: 1,
+  };
+  const CIRCUIT: RidableRoute = {
+    id: 'circuit:one',
+    name: 'Circuit one',
+    profile: circuitRoute(40, () => 0),
+    attempts: 0,
+  };
+  type Started = Parameters<Parameters<typeof RoutePicker>[0]['onStart']>;
+
+  interface FullOptions {
+    readonly picked?: string;
+    readonly withWind?: boolean;
+    readonly windSpeed?: string;
+    readonly position?: RidingPosition;
+    readonly raceOn?: boolean;
+    readonly onStart?: (...started: Started) => void;
+  }
+
+  function Full(options: FullOptions): JSX.Element {
+    const [picked, setPicked] = useState(options.picked);
+    const [position, setPosition] = useState<RidingPosition>(
+      options.position ?? DEFAULT_RIDING_POSITION,
+    );
+    const [withWind, setWithWind] = useState(options.withWind ?? false);
+    const [windSpeed, setWindSpeed] = useState(options.windSpeed ?? '10');
+    const [sky, setSky] = useState<RideSkyChoice>(RIDE_SKY_CHOICES[0]);
+    const [raceOn, setRaceOn] = useState(options.raceOn ?? false);
+    return (
+      <main>
+        <h1>Trainer game</h1>
+        <RoutePicker
+          routes={[OWN_LOOP]}
+          picked={picked}
+          onPick={setPicked}
+          units="metric"
+          withGhost={false}
+          onGhost={() => undefined}
+          withPacer={false}
+          onPacer={() => undefined}
+          intensity="2.5"
+          onIntensity={() => undefined}
+          choice={pacerChoice(false, '2.5')}
+          draft={{ on: true, onChange: () => undefined, onDevice: true }}
+          withWind={withWind}
+          onWind={setWithWind}
+          windSpeed={windSpeed}
+          onWindSpeed={setWindSpeed}
+          windFrom="270"
+          onWindFrom={() => undefined}
+          air={windChoice(withWind, windSpeed, '270', 'metric')}
+          windUnit="km/h"
+          trainerNotice={undefined}
+          trainerPromise={undefined}
+          asking={false}
+          releaseNotice={undefined}
+          position={position}
+          onPosition={setPosition}
+          worldChosen
+          delivery={{ chosen: false, onChoose: () => undefined, week: { day: 1, houses: 5 } }}
+          sky={{ chosen: sky, onChoose: setSky }}
+          circuits={{ circuits: [CIRCUIT], credit: 'Map data credit' }}
+          lapRace={{
+            chosen: raceOn,
+            onChoose: setRaceOn,
+            choice: DEFAULT_LAP_RACE_CHOICE,
+            onChoice: () => undefined,
+            assisted: false,
+          }}
+          groupRide={{
+            chosen: false,
+            onChoose: () => undefined,
+            speed: '28.8',
+            onSpeed: () => undefined,
+            speedUnit: 'km/h',
+            bots: 4,
+            onBots: () => undefined,
+            pull: 30,
+            onPull: () => undefined,
+            kind: 'no-drop',
+            onKind: () => undefined,
+            coaching: 'learn',
+            onCoaching: () => undefined,
+            fade: true,
+            onFade: () => undefined,
+            loop: true,
+            asked: { ride: undefined, problem: undefined },
+            unavailable: undefined,
+          }}
+          onPreview={() => undefined}
+          onStart={(...started) => {
+            options.onStart?.(...started);
+            return Promise.resolve();
+          }}
+        />
+      </main>
+    );
+  }
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  async function full(options: FullOptions = {}): Promise<Mounted> {
+    mounted = await mount(<Full {...options} />);
+    await settle();
+    return mounted;
+  }
+
+  function advanced(): HTMLDetailsElement {
+    const found = document.querySelectorAll<HTMLDetailsElement>('details.oyl-advanced');
+    expect(found, 'one Advanced on the chooser').toHaveLength(1);
+    return found[0] as HTMLDetailsElement;
+  }
+
+  function summaryText(): string {
+    return (advanced().querySelector('summary')?.textContent ?? '').replace(/\s+/g, ' ').trim();
+  }
+
+  async function toggleAdvanced(): Promise<void> {
+    await activateWithKeyboard(advanced().querySelector('summary') as HTMLElement);
+    await settle();
+  }
+
+  function rideButtonHere(): HTMLButtonElement {
+    return queryAll<HTMLButtonElement>(
+      document.body,
+      '.oyl-chooser__go button',
+    )[0] as HTMLButtonElement;
+  }
+
+  it('tucks the position, the wind and the preview, and nothing that says what kind of ride this is', async () => {
+    await full();
+    const loadout = document.querySelector('.oyl-chooser__loadout') as Element;
+    expect(advanced().open, 'closed on a new device').toBe(false);
+    expect(summaryText()).toBe('Advanced: riding position, wind and a preview with no trainer');
+    // Inside the loadout, and its last part.
+    expect(loadout.lastElementChild).toBe(advanced());
+    for (const tucked of ['.oyl-game__position', '.oyl-game__wind', '.oyl-chooser__preview']) {
+      const element = loadout.querySelector(tucked);
+      expect(element, tucked).not.toBeNull();
+      expect(element?.closest('details.oyl-advanced'), tucked).toBe(advanced());
+    }
+    for (const shown of [
+      '.oyl-game__ghost',
+      '.oyl-game__pacer',
+      '.oyl-game__draft',
+      '.oyl-game__group-ride',
+      '.oyl-game__sky',
+      '.oyl-game__delivery',
+      '.oyl-game__lap-race',
+    ]) {
+      const element = loadout.querySelector(shown);
+      expect(element, shown).not.toBeNull();
+      expect(element?.closest('details'), shown).toBeNull();
+    }
+    // Light and weather straight before the Delivery switch.
+    expect(loadout.querySelector('.oyl-game__sky')?.nextElementSibling?.className).toContain(
+      'oyl-game__delivery',
+    );
+    // h2 → h3 "Your ride" → h4 "Preview without a trainer".
+    const previewHeading = advanced().querySelector('.oyl-chooser__preview > :first-child');
+    expect(previewHeading?.tagName).toBe('H4');
+    expect(previewHeading?.textContent).toBe('Preview without a trainer');
+    expect(loadout.querySelector('h3')?.textContent).toBe('Your ride');
+    expect(formatViolations(auditAccessibility(document)), 'closed').toBe('');
+    await toggleAdvanced();
+    expect(advanced().open).toBe(true);
+    expect(formatViolations(auditAccessibility(document)), 'open').toBe('');
+  });
+
+  it('keeps every sentence about the trainer outside it', async () => {
+    await full({ raceOn: true });
+    const loadout = document.querySelector('.oyl-chooser__loadout') as Element;
+    const help = loadout.querySelector('details.oyl-chooser__help') as Element;
+    const aboutTheTrainer = [...loadout.querySelectorAll('p, label, h4, legend')].filter(
+      (each) => /trainer/i.test(each.textContent ?? '') && !help.contains(each),
+    );
+    expect(aboutTheTrainer.length).toBeGreaterThan(2);
+    const tucked = aboutTheTrainer.filter((each) => advanced().contains(each));
+    // The preview's own heading, beside the control it describes, and nothing else.
+    expect(tucked.map((each) => each.textContent)).toEqual(['Preview without a trainer']);
+  });
+
+  it('hands the position chosen inside it to the ride started next, closed again', async () => {
+    const started: Started[] = [];
+    await full({ onStart: (...ride) => started.push(ride) });
+    await toggleAdvanced();
+    const drops = document.querySelector<HTMLInputElement>('#oyl-position-drops');
+    await activateWithKeyboard(drops as HTMLInputElement);
+    await settle();
+    await toggleAdvanced();
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toMatch(/ · 1 changed$/);
+    await activateWithKeyboard(rideButtonHere());
+    expect(started).toHaveLength(1);
+    expect(started[0]?.[4]).toBe('drops');
+  });
+
+  it('counts what is not at its default, off what the ride is started with, while closed', async () => {
+    const started: Started[] = [];
+    await full({ withWind: true, onStart: (...ride) => started.push(ride) });
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toBe(
+      'Advanced: riding position, wind and a preview with no trainer · 1 changed',
+    );
+    // A ride started with it closed still has the wind.
+    await activateWithKeyboard(rideButtonHere());
+    expect(started[0]?.[3]).toBeDefined();
+    expect(started[0]?.[4]).toBe(DEFAULT_RIDING_POSITION);
+    mounted?.unmount();
+    await full({ withWind: true, position: 'drops' });
+    expect(advanced().open).toBe(false);
+    expect(summaryText()).toMatch(/ · 2 changed$/);
+    mounted?.unmount();
+    await full();
+    expect(summaryText()).not.toContain('changed');
+  });
+
+  it('is open on the next visit once opened', async () => {
+    await full();
+    await toggleAdvanced();
+    expect(advanced().open).toBe(true);
+    mounted?.unmount();
+    await full();
+    expect(advanced().open, 'the open state did not survive a remount').toBe(true);
+  });
+
+  it('opens over a wind that refuses Ride, says why, and writes nothing', async () => {
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+    await full({ withWind: true, windSpeed: '' });
+    expect(advanced().open, 'a refusal hidden in a closed Advanced').toBe(true);
+    const problem = advanced().querySelector('.oyl-game__wind [role="alert"]');
+    expect(problem?.textContent ?? '').not.toBe('');
+    expect(rideButtonHere().getAttribute('aria-disabled')).toBe('true');
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+    // Fixed, it stays open under the rider's hands, and still nothing is written.
+    const box = document.querySelector<HTMLInputElement>('.oyl-game__wind input[type="number"]');
+    await typeInto(box as HTMLInputElement, '12');
+    await settle();
+    expect(advanced().querySelector('.oyl-game__wind [role="alert"]')).toBeNull();
+    expect(advanced().open).toBe(true);
+    expect(readAdvancedOpen(localStorage, 'pre-ride')).toBe(false);
+  });
+
+  it('on a circuit, holds the position and the wind and no preview, and the bot paragraph is behind the ⓘ', async () => {
+    await full({ picked: CIRCUIT.id });
+    expect(summaryText()).toBe('Advanced: riding position and wind');
+    expect(document.querySelector('.oyl-chooser__preview')).toBeNull();
+    const help = document.querySelector('.oyl-chooser__loadout details.oyl-chooser__help');
+    expect([...(help?.querySelectorAll('p') ?? [])].map((each) => each.textContent)).toEqual([
+      ...LOADOUT_HELP,
+      LAP_RACE_CHOICE_TEXT.tierLive,
+    ]);
+    const race = document.querySelector('.oyl-game__lap-race');
+    expect(race?.textContent).not.toContain(LAP_RACE_CHOICE_TEXT.tierLive);
+    // What the four chips mean stays beside them.
+    expect(race?.textContent).toContain(LAP_RACE_CHOICE_TEXT.tierHint());
+  });
+
+  it('adds the bot paragraph to the ⓘ only while the race’s paces are on the panel', async () => {
+    await full();
+    const helpParagraphs = (): (string | null)[] =>
+      [...document.querySelectorAll('.oyl-chooser__loadout details.oyl-chooser__help p')].map(
+        (each) => each.textContent,
+      );
+    expect(helpParagraphs()).toEqual(LOADOUT_HELP);
+    const raceSwitch = queryAll<HTMLInputElement>(
+      document.body,
+      '.oyl-game__lap-race input[role="switch"]',
+    )[0];
+    await activateWithKeyboard(raceSwitch as HTMLInputElement);
+    await settle();
+    expect(helpParagraphs()).toEqual([...LOADOUT_HELP, LAP_RACE_CHOICE_TEXT.tierLive]);
+  });
+});
+
+describe('#2579 — Delivery’s own setup', () => {
+  const WEEK = { day: 2, houses: 9 };
+
+  it('keeps every standing notice before Ride, #503’s promise last, and draws no route card or loadout', async () => {
+    const tree = await render({ notices: true, worldChosen: true, week: WEEK, focus: 'delivery' });
+    const ride = rideButton(tree.container);
+    const notices = noticesOf(tree.container);
+    expect(notices.length).toBeGreaterThan(1);
+    for (const notice of notices) {
+      expect(notice.compareDocumentPosition(ride) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+        Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    }
+    expect(notices.at(-1)?.textContent).toContain(NOTICES.trainerPromise);
+    expect(radios(tree.container)).toHaveLength(0);
+    expect(queryAll(tree.container, 'input[role="switch"]')).toHaveLength(0);
+    const setup = tree.container.querySelector('[data-setup="delivery"]');
+    expect(setup?.textContent).toContain('Day 2 of 7 · up to 9 houses on the round');
+    expect(ride.textContent).toBe(`Ride ${ROUTES[0]?.name ?? ''}`);
+  });
+
+  it('rides the chosen course with a round and nothing else, a pacer asked for on the whole setup left out', async () => {
+    const pressed: (readonly unknown[])[] = [];
+    const tree = await render({
+      worldChosen: true,
+      week: WEEK,
+      focus: 'delivery',
+      intensity: '3.0',
+      onStartWith: (args) => pressed.push(args),
+    });
+    await activateWithKeyboard(rideButton(tree.container));
+    expect(pressed).toHaveLength(1);
+    const [route, ghost, pacer, air, riding, riderGhost, delivery, lapRace] = pressed[0] ?? [];
+    expect(route).toBe(ROUTES[0]);
+    expect([ghost, pacer, air, riderGhost, delivery, lapRace]).toEqual([
+      false,
+      undefined,
+      undefined,
+      false,
+      true,
+      undefined,
+    ]);
+    expect(riding).toBe(DEFAULT_RIDING_POSITION);
+  });
+
+  it('says Ride is unavailable while the trainer is asked for control, as the whole setup does (#509)', async () => {
+    // The press itself is refused by `GameView` §`startingRef`, for both setups.
+    const asking = await render({ worldChosen: true, week: WEEK, focus: 'delivery', asking: true });
+    expect(rideButton(asking.container).getAttribute('aria-disabled')).toBe('true');
+    asking.unmount();
+    const idle = await render({ worldChosen: true, week: WEEK, focus: 'delivery' });
+    expect(rideButton(idle.container).getAttribute('aria-disabled')).not.toBe('true');
+  });
+
+  it('hands the rider the whole setup at All ride options', async () => {
+    let asked = 0;
+    const tree = await render({
+      worldChosen: true,
+      week: WEEK,
+      focus: 'delivery',
+      onAllOptions: () => {
+        asked += 1;
+      },
+    });
+    const all = queryAll<HTMLButtonElement>(tree.container, 'button').find(
+      (button) => button.textContent === DELIVERY_SETUP_TEXT.allOptions,
+    );
+    await activateWithKeyboard(all as HTMLButtonElement);
+    expect(asked).toBe(1);
+  });
+
+  it('says why a Preview was refused beside its button, as the whole setup does (#4008)', async () => {
+    const said = 'The preview did not start. Try again, or ride this route with your trainer.';
+    const tree = await render({
+      worldChosen: true,
+      week: WEEK,
+      focus: 'delivery',
+      withPreview: true,
+      previewRefused: said,
+    });
+    const setup = tree.container.querySelector('[data-setup="delivery"]');
+    const alert = setup?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(said);
+    const describedBy = queryAll<HTMLElement>(setup ?? tree.container, '[aria-describedby]')
+      .map((each) => each.getAttribute('aria-describedby') ?? '')
+      .join(' ');
+    expect(describedBy).toContain(alert?.id ?? 'no alert');
+  });
+
+  it('is the whole setup where no round is offered on the course: the standard world, a saved route', async () => {
+    const tree = await render({ worldChosen: false, week: WEEK, focus: 'delivery' });
+    expect(tree.container.querySelector('[data-setup="delivery"]')).toBeNull();
+    expect(radios(tree.container).length).toBeGreaterThan(0);
   });
 });

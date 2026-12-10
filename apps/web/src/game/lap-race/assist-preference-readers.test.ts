@@ -62,9 +62,9 @@ describe('the setting stays on the device and changes nothing on any other ride 
         relativeImports(path).some((name) => name === target || name === THIS_MODULE),
       )
       .map((path) => relative(SOURCE_ROOT, path).split('\\').join('/'));
-    expect(readers).toContain('views/SettingsView.tsx');
+    expect(readers).toContain('views/settings/GamesAndWorldGroup.tsx');
     expect(readers.filter((path) => !path.startsWith('game/lap-race/'))).toEqual([
-      'views/SettingsView.tsx',
+      'views/settings/GamesAndWorldGroup.tsx',
     ]);
   });
 

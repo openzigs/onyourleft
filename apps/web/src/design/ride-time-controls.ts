@@ -89,6 +89,9 @@ export const RIDE_TIME_CONTROLS: readonly RideTimeControl[] = [
   // #1244's review, ADR 0048 D-7: the mid-workout switch-off, beside *End
   // workout* while a workout runs with re-plans on.
   { surface: 'workout-panel', name: 'Switch re-plans off', match: 'exact' },
+  // #3619: the rider's ERG switch, beside *End workout* on a trainer that can
+  // ride a flat road — *Switch ERG off* and *Switch ERG back on*. Mid-interval.
+  { surface: 'workout-panel', name: 'Switch ERG ', match: 'prefix' },
   // `game/hud/HudPanel.tsx` and `game/SoundControls.tsx`.
   { surface: 'game-hud', name: 'Pause', match: 'exact' },
   // The same HUD control while the ride is paused (#710's review).
@@ -102,6 +105,9 @@ export const RIDE_TIME_CONTROLS: readonly RideTimeControl[] = [
   { surface: 'game-hud', name: 'Lock', match: 'exact' },
   // #785: a private race waiting on its line — the rider who made it starts it.
   { surface: 'game-hud', name: 'Start the race', match: 'exact' },
+  // #3621: a group ride standing under the rider's own pause of the recording —
+  // the control that resumes it, pressed at the bars to set off.
+  { surface: 'game-hud', name: 'Resume ride', match: 'exact' },
   { surface: 'game-hud', name: 'Mute sounds', match: 'exact' },
   // #788: *Report* on the HUD in a room — #789's control, pressed at the bars
   // to report the rider followed. A PREFIX: it is named for them ("Report Bea").

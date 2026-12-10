@@ -48,6 +48,7 @@ import {
   openActivityStore,
   webCryptoHpkePrimitives,
   webCryptoSha256,
+  webXWingEncapsulator,
   type ActivityId,
 } from '@onyourleft/store';
 import { rideFor, streamSetFor } from '@onyourleft/store/testing';
@@ -65,6 +66,7 @@ import type {
   InstanceJobView,
 } from '../src/ride-analysis/instance-analysis-port';
 import { jobSessionOf, type JobSession } from '../src/ride-analysis/instance-job';
+import { ProbeBackoff } from '../src/instance/hybrid-sealing';
 import {
   createInstanceClock,
   sealedInstance,
@@ -246,21 +248,36 @@ window.__oylIdentity = {
     // a pin here: what this page proves is the device key's signature (#772).
     const served = (await (
       await exposedSend(`${options.instanceOrigin}/v1/instance/keys`, { method: 'GET' })
-    ).json()) as { statements: { statement: { keyId: string; encryptionKey: string } }[] };
+    ).json()) as {
+      statements: { statement: { keyId: string; encryptionKey: string; serial: number } }[];
+    };
     const newest = served.statements.at(-1)?.statement;
     if (newest === undefined) throw new Error('the instance serves no encryption key');
     await local();
+    // ADR 0109 D-5 (#3935: every sealed call takes it): the instance, which
+    // holds no hybrid key, is probed once before the sign-in.
+    const held = new Map<string, string>();
     const sealed = sealedInstance(
       options.instanceOrigin,
       {
         instanceKey: {
           keyId: newest.keyId,
           publicKey: fromHex(newest.encryptionKey, 'the encryption key', 32),
+          serial: newest.serial,
         },
         signingKey: await signingKey(),
         primitives: webCryptoHpkePrimitives,
         sha256: webCryptoSha256,
         clock: createInstanceClock(),
+        hybrid: {
+          xwing: webXWingEncapsulator,
+          storage: {
+            getItem: (key) => held.get(key) ?? null,
+            setItem: (key, value) => void held.set(key, value),
+          },
+          refresh: () => Promise.resolve({}),
+          backoff: new ProbeBackoff(),
+        },
       },
       exposedSend,
     );

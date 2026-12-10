@@ -209,6 +209,15 @@ export type ModelTacticsLogReason =
   | 'validation_failed'
   | 'unauthenticated'
   | 'unavailable'
+  /**
+   * #4004: on the project's hosted instance, the rider's monthly minutes of
+   * the AI pacer and AI bots are used, the month's spending ceiling is
+   * reached, or there is no service to send to. The race rides its seeded
+   * tactics from then on.
+   */
+  | 'hosted_quota_used'
+  | 'hosted_ceiling_reached'
+  | 'hosted_unavailable'
   /** The instance could not be reached, or its answer could not be read. */
   | 'unreachable'
   /** No answer within {@link MODEL_TACTICS_LATE_MS}: given up. */
@@ -239,6 +248,9 @@ export const MODEL_TACTICS_LOG_REASONS: readonly ModelTacticsLogReason[] = [
   'validation_failed',
   'unauthenticated',
   'unavailable',
+  'hosted_quota_used',
+  'hosted_ceiling_reached',
+  'hosted_unavailable',
   'unreachable',
   'no-answer',
   'refused',

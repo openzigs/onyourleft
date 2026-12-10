@@ -72,6 +72,11 @@ import { createRideController } from '../ride/controller';
 import { createSteeringController, STEERING_CONTROLLER_BUTTONS } from '../ride/steering-controller';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import type { GameEffectName } from './audio-port';
+import { recordingOutput, type RecordingOutput } from './audio-testing';
+import { writeMasterMuted } from './audio-mix';
+import { CUES_STORAGE_KEY, DEFAULT_CUES, writeCuePreference } from './cue-preference';
+import { GAME_EFFECT_LEVEL } from './game-effects';
 
 import { DELIVERY_ASSIST_STORAGE_KEY, type DeliveryAssist } from './delivery/assist-preference';
 import type { ControllerPort } from './delivery/controller-port';
@@ -81,6 +86,12 @@ import { parseLevelFile, type LevelFile } from './delivery/levels/level-file';
 import {
   AVOIDABLE_FASTEST_METRES_PER_SECOND,
   MOVING_HAZARD_KINDS,
+  OBSTACLE_KINDS,
+  ONCOMING_PASSING_GAP_METRES,
+  ONCOMING_SWERVE_SECONDS,
+  RIDER_AHEAD_METRES,
+  RIDER_BEHIND_METRES,
+  RIDER_HALF_WIDTH_METRES,
   type ObstacleKind,
 } from './delivery/obstacles';
 import { levelCorridor, levelRoute } from './delivery/levels/levels';
@@ -201,6 +212,8 @@ const steerOutputs = vi.hoisted((): (number | undefined)[] => []);
  * to the odometer), so it is read back off the input the frame was made from.
  */
 const drawnAlongInputs = vi.hoisted((): (number | undefined)[] => []);
+/** #2969: whether each frame asked for people on the verges, which only a level's round does. */
+const vergeInputs = vi.hoisted((): (boolean | undefined)[] => []);
 /**
  * #3278: the `parkedCars` of every input `GameView` built a frame from, in
  * order. `scene.ts` §`SceneInput.parkedCars` says whether a ride may stand
@@ -218,6 +231,7 @@ vi.mock('./scene', async (importOriginal) => {
       cameraInputs.push(args[0].cameraLateral);
       swayInputs.push(args[0].steeredSway);
       drawnAlongInputs.push(args[0].riderDistance);
+      vergeInputs.push(args[0].vergeWalkers);
       parkedInputs.push(args[0].parkedCars);
       movingInputs.push(args[0].movingCars);
       const frame = actual.sceneFrame(...args);
@@ -546,6 +560,8 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
         along: frame.along,
         speed: frame.speed,
         throwTo: asked,
+        // #3076: the crash clock, as `GameView` hands it: every frame's wall clock.
+        clockMs: (index + 1) * FRAME_MS,
       });
       asked = undefined;
       ride = stepped.ride;
@@ -558,7 +574,7 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
     // #3021, ADR 0094: aimed from where the round DRAWS the rider, which a
     // crash holds back and pays out, and never while they are down, when a
     // throw is refused.
-    if (ride.stopTicks > 0) return;
+    if (ride.stopSeconds > 0) return;
     const paying = ride.crashOffset < 0;
     const here = ride.along;
     const ahead = (shadow[index + 1]?.along ?? Infinity) - frame.along;
@@ -581,6 +597,18 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
 }
 
 let script: Script;
+
+/**
+ * Every name a parcel's landing has been heard by: #3012's two on the game bus
+ * and #2577's former pair on the cue bus, which the owner's ruling of
+ * 2026-12-09 dropped (#4038). Strings, so a cue named either way is caught.
+ */
+const LANDING_SOUNDS: readonly string[] = [
+  'delivery-delivered',
+  'delivery-missed',
+  'delivered',
+  'missed',
+];
 
 beforeAll(() => {
   const shadow = shadowRide(FRAMES);
@@ -611,16 +639,22 @@ async function rideTheTrace(options: {
   readonly controller?: ControllerPort | undefined;
   /** Filled with the distance each frame's input drew the rider at, by frame index (#3021). */
   readonly drawnAlong?: Map<number, number | undefined> | undefined;
+  /** The ride's sounds, a recording double (#2577). The platform's own unless given. */
+  readonly sounds?: RecordingOutput | undefined;
+  /** The game's port: {@link port}'s unless given (#4084's review). */
+  readonly port?: GamePort | undefined;
 }): Promise<void> {
   stubSeed(script.seed);
   mounted = await mount(
     <GameView
-      port={port()}
+      port={options.port ?? port()}
       {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
       {...(options.controller === undefined ? {} : { controller: options.controller })}
+      {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
       renderer={() => Promise.resolve(capturingRenderer(options.drawn ?? []))}
       now={() => nowMs}
       delivery={options.delivery}
+      {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
       {...(options.room ?? {})}
     />,
   );
@@ -665,6 +699,12 @@ interface RideResult {
   readonly drawnAlong: ReadonlyMap<number, number | undefined>;
   /** The Next house field's value after each frame, in order (#3021: held while the rider is). */
   readonly nextHouses: readonly (string | undefined)[];
+  /** Every short sound the ride played, in order (#2577), with the rider's sounds on. */
+  readonly cues: readonly string[];
+  /** The short sounds played since the frame before, after each frame, in order (#4038). */
+  readonly cuesByFrame: readonly (readonly string[])[];
+  /** The Houses field's phrase after each frame, in order (#4038). */
+  readonly housesDetails: readonly (string | undefined)[];
 }
 
 /** The scripted ride, start to *End ride*, read and unmounted. */
@@ -681,8 +721,15 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
   const scoreDetails: (string | undefined)[] = [];
   const drawnAlong = new Map<number, number | undefined>();
   const nextHouses: (string | undefined)[] = [];
+  const cuesByFrame: string[][] = [];
+  const housesDetails: (string | undefined)[] = [];
+  // #2577: the rider's sounds on, into a recording double.
+  localStorage.setItem(CUES_STORAGE_KEY, JSON.stringify({ ...DEFAULT_CUES, enabled: true }));
+  const sounds = recordingOutput();
+  let heard = 0;
   await rideTheTrace({
     delivery,
+    sounds,
     trainer: trainerPort(writes),
     drawn,
     steered,
@@ -690,14 +737,22 @@ async function rideOnce(delivery: boolean): Promise<RideResult> {
     onFrame: () => {
       scoreDetails.push(field('Score')?.detail);
       nextHouses.push(field('Next house')?.value);
+      housesDetails.push(field('Houses')?.detail);
+      cuesByFrame.push(
+        sounds.calls.slice(heard).flatMap((call) => (call.kind === 'playCue' ? [call.cue] : [])),
+      );
+      heard = sounds.calls.length;
       return Promise.resolve();
     },
   });
   const read = {
     steered,
+    cues: sounds.calls.flatMap((call) => (call.kind === 'playCue' ? [call.cue] : [])),
     scoreDetails,
     drawnAlong,
     nextHouses,
+    cuesByFrame,
+    housesDetails,
     started: [...startedRounds],
     houses: field('Houses'),
     score: field('Score'),
@@ -740,6 +795,106 @@ const without = (): Promise<RideResult> => (withoutRide ??= rideOnce(false));
  * every other such case 1 450 ms or less with `--coverage`. They carried a 16 s per-case limit; the
  * removal changes nothing they run. A filtered run of one case rides both.
  */
+
+describe('the round’s game sounds — #3012, on by default (the owner’s ruling of 2026-11-29)', () => {
+  /** The game sounds the ride asked the port for, in order. */
+  const effectsOf = (calls: RecordingOutput['calls']): readonly GameEffectName[] =>
+    calls.flatMap((call) =>
+      call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue as GameEffectName)
+        ? [call.cue as GameEffectName]
+        : [],
+    );
+  const GAME_EFFECTS: readonly string[] = [
+    'delivery-throw',
+    'delivery-delivered',
+    'delivery-missed',
+    'delivery-crash',
+    'hazard-dog',
+    'hazard-car',
+    'hazard-rider',
+    'car-engine',
+  ];
+
+  it('plays a throw, a delivery, a miss and a crash by default, with Menu sounds and the ride’s cues off', async () => {
+    // Nothing stored: Settings' *Menu sounds* and the ride's own sounds are both off.
+    const sounds = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds });
+    const played = effectsOf(sounds.calls);
+    for (const name of [
+      'delivery-throw',
+      'delivery-delivered',
+      'delivery-missed',
+      'delivery-crash',
+    ] as const) {
+      expect(played, name).toContain(name);
+    }
+    // At one level, times the ride's Sound volume, which is at its default.
+    for (const call of sounds.calls) {
+      if (call.kind === 'playCue' && GAME_EFFECTS.includes(call.cue)) {
+        expect(call.gain).toBeCloseTo(GAME_EFFECT_LEVEL * DEFAULT_CUES.volume, 10);
+      }
+    }
+  });
+
+  it('is muted mid-ride by the ride’s Mute sounds, with the ride’s sounds on', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, enabled: true });
+    const sounds = recordingOutput();
+    let mutedAt: number | undefined;
+    let heardBefore = 0;
+    await rideTheTrace({
+      delivery: true,
+      sounds,
+      onFrame: async () => {
+        if (mutedAt !== undefined) return;
+        heardBefore = effectsOf(sounds.calls).length;
+        if (heardBefore === 0) return;
+        const mute = buttonStarting('Mute');
+        expect(mute?.getAttribute('aria-pressed')).toBe('false');
+        await clickThrough(mute);
+        mutedAt = sounds.calls.length;
+      },
+    });
+    expect(mutedAt).toBeDefined();
+    expect(heardBefore).toBeGreaterThan(0);
+    expect(buttonStarting('Mute')?.getAttribute('aria-pressed')).toBe('true');
+    expect(effectsOf(sounds.calls.slice(mutedAt))).toEqual([]);
+  });
+
+  it('plays none of them where Mute sounds was left pressed', async () => {
+    writeCuePreference(localStorage, { ...DEFAULT_CUES, muted: true });
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+    expect(muted.count('resume')).toBe(0);
+  });
+
+  it('plays none of them under the header’s Mute all sound', async () => {
+    writeMasterMuted(localStorage, true);
+    const muted = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds: muted });
+    expect(effectsOf(muted.calls)).toEqual([]);
+  });
+
+  it('wakes the audio for them at the press, and lets it go at End ride (#447’s reason)', async () => {
+    const sounds = recordingOutput();
+    await rideTheTrace({ delivery: true, sounds, frames: 20 });
+    // The ride's own cues are off by default: the one resume is the game sounds'.
+    expect(sounds.count('resume')).toBe(1);
+    expect(sounds.calls[0]?.kind).toBe('resume');
+    expect(sounds.count('suspend')).toBe(0);
+    await clickThrough(buttonStarting('End ride'));
+    await clickThrough(endRideAnswer(document, 'End ride'));
+    expect(sounds.count('suspend')).toBe(1);
+  });
+
+  it('plays none of them, and wakes no audio for them, on a ride with no round', async () => {
+    const plain = recordingOutput();
+    await rideTheTrace({ delivery: false, sounds: plain, frames: 60 });
+    expect(effectsOf(plain.calls)).toEqual([]);
+    // And wakes no audio for them: the ride's own cues are off by default too.
+    expect(plain.count('resume')).toBe(0);
+  });
+});
 
 describe('a Delivery round inside a game ride — #1816', () => {
   it('runs the round the script predicts: every house settled, a delivery, a miss and a crash', async () => {
@@ -784,6 +939,53 @@ describe('a Delivery round inside a game ride — #1816', () => {
     expect(ride.drawn.at(-1)?.delivery?.markers).toEqual([]);
     expect(ride.drawn.some((frame) => (frame.delivery?.parcels.length ?? 0) > 0)).toBe(true);
     expect(ride.drawn.some((frame) => (frame.delivery?.obstacles.length ?? 0) > 0)).toBe(true);
+    // #2969: a rider's own route walks its streets and footways only, never the verges.
+    expect(vergeInputs.length).toBeGreaterThan(100);
+    expect(vergeInputs.filter((asked) => asked !== false)).toEqual([]);
+  });
+
+  it('shows each parcel’s landing under the score with its point, says it, and plays a hit’s sound for it — #2577', async () => {
+    const ride = await withRound();
+    const plain = await without();
+    const tally = roundTally(script.ride.round);
+    // A hit: the Score field said it, with the point it earned, for a while after each delivery.
+    expect(ride.scoreDetails).toContain('Delivered +1');
+    expect(ride.said.some((text) => /^Delivered to the 1st house: 1 point\./.test(text))).toBe(
+      true,
+    );
+    // Heard: #3012's game sound, one a delivered parcel, at least one landed on each house delivered.
+    const hits = ride.cues.filter((cue) => cue === 'delivery-delivered').length;
+    expect(hits).toBeGreaterThanOrEqual(1);
+    expect(hits).toBeLessThanOrEqual(tally.delivered);
+    // The frames marked it at the house, the mark gone again by the ride's end.
+    expect(
+      ride.drawn.some((frame) => frame.delivery?.markers.some((each) => each.kind === 'delivered')),
+    ).toBe(true);
+    expect(ride.drawn.at(-1)?.delivery?.markers).toEqual([]);
+    // An ordinary ride throws nothing, so it plays no landing sound and draws no mark.
+    expect(plain.cues.filter((cue) => LANDING_SOUNDS.includes(cue))).toEqual([]);
+  });
+
+  it('plays exactly one landing sound for a parcel that lands on a house, with the ride’s sounds on — the owner’s ruling of 2026-12-09', async () => {
+    const ride = await withRound();
+    // The frames on which the Houses field's delivered count went up: a parcel landed on a house.
+    const deliveredOf = (detail: string | undefined): number =>
+      Number(/^(\d+)\u00a0delivered/.exec(detail ?? '')?.[1] ?? 0);
+    const landings = ride.housesDetails.flatMap((detail, index) =>
+      deliveredOf(detail) > deliveredOf(ride.housesDetails[index - 1]) ? [index] : [],
+    );
+    // Non-vacuity: the ride delivered.
+    expect(landings.length).toBeGreaterThan(0);
+    for (const index of landings) {
+      const heard = (ride.cuesByFrame[index] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
+      // #3012's game sound, once, and #2577's cue-bus pair never beside it.
+      expect(heard, `frame ${String(index)}`).toEqual(['delivery-delivered']);
+    }
+    // And no frame plays a landing sound twice, whichever it is.
+    for (const [index, cues] of ride.cuesByFrame.entries()) {
+      const heard = cues.filter((cue) => LANDING_SOUNDS.includes(cue));
+      expect(new Set(heard).size, `frame ${String(index)}`).toBe(heard.length);
+    }
   });
 
   it('sends the trainer the same writes, each grade at the same time, with the round as without it (DL5)', async () => {
@@ -1095,38 +1297,138 @@ describe('a crash drawn inside a game ride — #2454', () => {
     for (const sight of sights) expect(sight.detail === 'Crashed').toBe(sight.lean > 74.9);
   });
 
-  it('keeps a rider who paused while down still down on resume, and gets them back up after', async () => {
+  /** A scripted ride paused for `pauseMs` on the first frame drawn down, and resumed. */
+  async function pausedWhileDown(pauseMs: number): Promise<{
+    readonly sights: readonly Sight[];
+    /** #3076: where each sight drew the rider along the road, by the sight's index. */
+    readonly alongs: readonly (number | undefined)[];
+    /** The index of the first sight after the pause. */
+    readonly resumedAt: number;
+    /** How many sights after the pause still said "Crashed". */
+    readonly up: number;
+  }> {
     const drawn: SceneFrame[] = [];
     const sights: Sight[] = [];
+    const alongs: (number | undefined)[] = [];
     let resumedAt: number | undefined;
     await rideTheTrace({
       delivery: true,
       drawn,
       onFrame: watching(drawn, sights, async () => {
+        alongs[sights.length - 1] = drawnAlongInputs.at(-1);
         const down = sights.at(-1);
         if (resumedAt !== undefined || down === undefined || down.lean < 70) return;
-        // Down: pause for longer than a whole crash, and ride on.
+        // Down: pause, and ride on.
         await clickThrough(buttonStarting('Pause'));
         // The paused loop's frame, cancelled: this file's `cancelAnimationFrame` is a no-op.
         pending = [];
-        nowMs += 3_000;
+        nowMs += pauseMs;
         await clickThrough(buttonStarting('Resume'));
         resumedAt = sights.length;
       }),
     });
     expect(resumedAt).toBeDefined();
+    const at = resumedAt ?? 0;
+    const up = sights.slice(at).findIndex((sight) => sight.detail !== 'Crashed');
+    return { sights, alongs, resumedAt: at, up };
+  }
+
+  it('spends none of a crash on the frames a rider stands under the recorder’s auto-pause (#4084’s review)', async () => {
+    // The recorder's auto-pause, which holds a solo ride's rider producing no
+    // power (#3693): the trainer reads them stopped while it lasts.
+    let autoPaused = false;
+    const trainer: GameTrainerPort = {
+      ...trainerPort([]),
+      recordingPaused: () => autoPaused,
+      recordingPausedByRider: () => false,
+    };
+    const pedalled = port();
+    const drawn: SceneFrame[] = [];
+    const sights: Sight[] = [];
+    /** The crash clip's seconds each sight drew the rider at, by the sight's index. */
+    const clips: (number | undefined)[] = [];
+    /** Ten frames, two seconds: longer than a whole crash's CRASH_SECONDS. */
+    const STAND = 10;
+    let stoodAt: number | undefined;
+    await rideTheTrace({
+      delivery: true,
+      trainer,
+      drawn,
+      port: {
+        ...pedalled,
+        readSensors: () =>
+          autoPaused
+            ? {
+                rider: { power: watts(0), live: true, paired: true },
+                cadence: { value: 0, live: true, paired: true },
+                heartRate: { value: 142, live: true, paired: true },
+              }
+            : pedalled.readSensors(),
+      },
+      onFrame: watching(drawn, sights, () => {
+        clips[sights.length - 1] = drawn.at(-1)?.markers.find((marker) => marker.kind === 'rider')
+          ?.crash?.seconds;
+        const down = sights.at(-1);
+        if (stoodAt === undefined && down !== undefined && down.lean >= 70) {
+          stoodAt = sights.length;
+          autoPaused = true;
+        } else if (stoodAt !== undefined && sights.length === stoodAt + STAND) {
+          autoPaused = false;
+        }
+        return Promise.resolve();
+      }),
+    });
+    expect(stoodAt).toBeDefined();
+    const at = stoodAt ?? 0;
+    const downAt = clips[at - 1];
+    expect(downAt).toBeDefined();
+    // Every frame stood: still down, at the clip's instant it stood at, "Crashed" on the HUD.
+    for (let index = at; index < at + STAND; index += 1) {
+      expect(clips[index], `stood frame ${String(index - at)}`).toBeCloseTo(
+        downAt ?? Number.NaN,
+        9,
+      );
+      expect(sights[index]?.detail).toBe('Crashed');
+    }
+    // And the crash runs on once the rider rides again, and is over by its own clock.
+    const up = sights.slice(at + STAND).findIndex((sight) => sight.detail !== 'Crashed');
+    expect(up).toBeGreaterThan(0);
+    expect(up).toBeLessThanOrEqual(Math.ceil((CRASH_SECONDS * 1_000) / FRAME_MS));
+  });
+
+  it('keeps a rider who paused while down still down on resume, and gets them back up after', async () => {
+    // A pause longer than a whole crash.
+    const { sights, alongs, resumedAt, up } = await pausedWhileDown(3_000);
     const after = sights.slice(resumedAt);
     // Still down on the first frame after the pause, and "Crashed" says so…
     expect(after[0]?.lean).toBeGreaterThan(70);
     expect(after[0]?.detail).toBe('Crashed');
     // …then on the way up, still "Crashed", and back on the bike within the
     // crash's CRASH_SECONDS (1.8 s), with "Crashed" gone.
-    const up = after.findIndex((sight) => sight.detail !== 'Crashed');
     expect(up).toBeGreaterThan(1);
     expect(up).toBeLessThanOrEqual(8);
     expect(after.slice(1, up).some((sight) => sight.lean < 70)).toBe(true);
     expect(after[up]?.lean).toBeLessThan(45);
     expect(after[up]?.detail).toMatch(/^Day \d of 7$/u);
+    // #3076: held where they lay on the resume frame, whose catch-up burst
+    // went to the offset and not the stop. Here the burst takes the offset to
+    // the bound a frame later, which ends the stop there (D-3.2).
+    expect(alongs[resumedAt]).toBeCloseTo(alongs[resumedAt - 1] ?? Number.NaN, 2);
+  });
+
+  it('holds a rider who paused while down where they lay until they are back up, the resume frame’s catch-up spending none of the stop (#3076, D-3.4)', async () => {
+    // A pause whose catch-up, with the rest of the stop, keeps inside the 25 m bound.
+    const { sights, alongs, resumedAt, up } = await pausedWhileDown(1_000);
+    const heldAt = alongs[resumedAt - 1];
+    expect(heldAt).toBeDefined();
+    expect(sights[resumedAt]?.lean).toBeGreaterThan(70);
+    // Down for the rest of the crash on its own clock: more than half its 9 frames.
+    expect(up).toBeGreaterThan(4);
+    const whileDown = alongs.slice(resumedAt, resumedAt + up);
+    expect(whileDown).toHaveLength(up);
+    for (const along of whileDown) expect(along).toBeCloseTo(heldAt ?? Number.NaN, 2);
+    // Up, they ride on from there.
+    expect(alongs[resumedAt + up + 1]).toBeGreaterThan((heldAt ?? Infinity) + 1);
   });
 
   it('starts the next ride upright, with no “Crashed”, after a ride ended while down', async () => {
@@ -3127,6 +3429,56 @@ describe('a built-in level’s parked cars change nothing the trainer is sent �
     expect(steady.every((piece) => piece.car?.indicator !== undefined)).toBe(true);
     expect(steady.every((piece) => piece.car?.indicatorSeconds === undefined)).toBe(true);
     expect(Math.max(...steady.map((piece) => piece.car?.travelledMetres ?? 0))).toBeCloseTo(8, 6);
+  });
+
+  // Ridden only to the crash and through its stop, as the cases above.
+  it('hands the view an oncoming rider steering round the rider a crash into it holds, never through them — #3077, ADR 0094 D-3.3', async () => {
+    const { seed, frame } = crashingRide(
+      MOVING_LEVEL,
+      'oncoming-rider',
+      EARLY_CRASH_SEEDS['oncoming-rider'] ?? 1,
+    );
+    const drawn: SceneFrame[] = [];
+    await rideLevel(
+      'normal',
+      MOVING_LEVEL,
+      seed,
+      frame + 12,
+      FRAME_MS,
+      new Map(),
+      undefined,
+      drawn,
+    );
+    // Every frame drawn with the rider down past the swerve's first
+    // ONCOMING_SWERVE_SECONDS (the rider they crashed into is level with them
+    // by the contact): how far apart each oncoming rider is drawn from them
+    // across the road, on the frames it is level with them along it.
+    const { halfLength, halfWidth } = OBSTACLE_KINDS['oncoming-rider'];
+    const acrossWhileLevel: number[] = [];
+    for (const each of drawn) {
+      const rider = each.markers.find((marker) => marker.kind === 'rider');
+      if (rider?.crash === undefined || rider.crash.seconds < ONCOMING_SWERVE_SECONDS) continue;
+      for (const piece of each.delivery?.obstacles ?? []) {
+        if (piece.kind !== 'oncoming-rider') continue;
+        // The road's heading where it is drawn: it faces back down the road.
+        const roadX = Math.sin(piece.yaw);
+        const roadZ = Math.cos(piece.yaw);
+        const dx = piece.x - rider.x;
+        const dz = piece.z - rider.z;
+        const along = Math.abs(dx * roadX + dz * roadZ);
+        if (along >= halfLength + (RIDER_AHEAD_METRES + RIDER_BEHIND_METRES) / 2) continue;
+        acrossWhileLevel.push(Math.abs(dx * roadZ - dz * roadX));
+      }
+    }
+    // Non-vacuity: the rider was drawn down with the rider they crashed into level with them.
+    expect(acrossWhileLevel.length).toBeGreaterThan(0);
+    // Never drawn through them: the two half widths and the gap apart, less
+    // what the drawing's blend of a step can move either.
+    for (const across of acrossWhileLevel) {
+      expect(across).toBeGreaterThan(
+        RIDER_HALF_WIDTH_METRES + halfWidth + ONCOMING_PASSING_GAP_METRES - 0.1,
+      );
+    }
   });
 
   // #1688's ruling: cheaper, never a longer timeout. Both rides are the

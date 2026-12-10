@@ -49,6 +49,7 @@ import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './model-turn.ts';
 import { createRateLimiter, type RateLimit } from '../auth/rate-limit.ts';
 import { askHostedTestQuestion, type HostedTestOutcome } from './hosted-test.ts';
 import type { SourceOptions } from './source.ts';
+import type { AllowanceStatus, HostedAllowance } from './allowance.ts';
 import {
   hostedKeyFrom,
   hostedModelFrom,
@@ -69,18 +70,20 @@ export const HOSTED_KEY_NEEDS_SECRET =
 /** What a rider may read back of their own hosted settings. Never the key. */
 export interface HostedStatus {
   readonly key: {
+    /** The key's URL; for `instance-shared`, its ORIGIN only: what the consent names. */
     readonly url: string;
     readonly model: string;
-    /** Unix seconds. */
+    /** Unix seconds; `0` for `instance-shared`, whose history is the operator's. */
     readonly setAt: number;
     /** What you said a turn may spend reasoning (#1268), or null: the agent finds out. */
     readonly reasoningTokens: number | null;
     /**
      * `app` for a key the rider stored themselves; `operator-command` for the
-     * operator's one key (`operator model-key set`), which serves only the
-     * operator's own jobs and is cleared only by that command.
+     * operator's one key (`operator model-key set`) on the operator's own
+     * account, cleared only by that command; `instance-shared` for that key
+     * as another rider reads it in Share mode (#3512).
      */
-    readonly setBy: 'app' | 'operator-command';
+    readonly setBy: 'app' | 'operator-command' | 'instance-shared';
   } | null;
   readonly consent: {
     readonly origin: string;
@@ -95,6 +98,13 @@ export interface HostedStatus {
    * your own key and consent are still needed.
    */
   readonly offered: { readonly local: boolean; readonly hosted: boolean };
+  /**
+   * What you have left of the hosted allowance on this instance's own key
+   * (#3513, `allowance.ts` §`AllowanceStatus`), or `null` where the
+   * instance meters nothing or your jobs do not run on its own key. A key of
+   * your own is never metered.
+   */
+  readonly allowance: AllowanceStatus | null;
 }
 
 export type HostedOutcome =
@@ -184,6 +194,14 @@ export interface HostedSettingsOptions {
    * Absent, every test question is `not-ready` and nothing is sent.
    */
   readonly sources?: SourceOptions;
+  /**
+   * The operator's one key is offered to other riders (#3512, ADR 0105
+   * D-6.1, the hosted instance only): a rider with no key of their own reads
+   * its URL and model as `instance-shared`, to agree to the service by name.
+   */
+  readonly sharedKey?: boolean;
+  /** The hosted allowance (#3513); absent, {@link HostedStatus.allowance} is `null`. */
+  readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
 
 const KEY_FIELDS = ['url', 'model', 'key'] as const;
@@ -238,6 +256,24 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     };
   }
 
+  /**
+   * #3991: whether `athleteId`, with no key of their own, reads the operator's
+   * one key as `instance-shared` at `origin` now — so the consent they give
+   * is to the shared key, under its words. Recorded with the consent, and
+   * read at a start in Share mode (`sql-store.ts`
+   * §`withdrawUnsharedConsents`).
+   */
+  async function readsSharedKeyAt(athleteId: string, origin: string): Promise<boolean> {
+    if (options.sharedKey !== true) return false;
+    if ((await store.getAthleteHostedKey(athleteId)) !== undefined) return false;
+    const operators = await store.getHostedModelKey();
+    return (
+      operators !== undefined &&
+      operators.athleteId !== athleteId &&
+      hostedOriginOf(operators.url) === origin
+    );
+  }
+
   async function status(athleteId: string): Promise<HostedStatus> {
     const own = await store.getAthleteHostedKey(athleteId);
     const operators = own === undefined ? await store.getHostedModelKey() : undefined;
@@ -251,20 +287,42 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
             reasoningTokens: own.reasoningTokens ?? null,
             setBy: 'app' as const,
           }
-        : operators?.athleteId === athleteId
-          ? {
-              url: operators.url,
-              model: operators.model,
-              setAt: operators.setAt,
-              reasoningTokens: null,
-              setBy: 'operator-command' as const,
-            }
+        : operators !== undefined &&
+            (operators.athleteId === athleteId || options.sharedKey === true)
+          ? operators.athleteId === athleteId
+            ? {
+                url: operators.url,
+                model: operators.model,
+                setAt: operators.setAt,
+                reasoningTokens: null,
+                setBy: 'operator-command' as const,
+              }
+            : {
+                // #3512 (the Fable review of #3979): another rider reads the
+                // service, which is the origin their consent names, never the
+                // operator's full URL (a path may carry an account) or when
+                // it was set.
+                url: hostedOriginOf(operators.url) ?? '',
+                model: operators.model,
+                setAt: 0,
+                reasoningTokens: null,
+                setBy: 'instance-shared' as const,
+              }
           : null;
+    // #4071 (the reviews of #3999): on the shared key, a consent is given only
+    // as its use reads it (`hosted-key.ts` §`jobHostedKeyState`): to the shared
+    // key, at its origin. One its use refuses reads as none, so the rider is
+    // asked again rather than shown as agreed with every job refused.
+    const given =
+      consent !== undefined &&
+      (key?.setBy !== 'instance-shared' ||
+        (consent.shared === true &&
+          hostedOriginOf(consent.origin) === hostedOriginOf(operators?.url ?? '')));
     return {
       key,
-      consent:
-        consent === undefined ? null : { origin: consent.origin, recordedAt: consent.recordedAt },
+      consent: given ? { origin: consent.origin, recordedAt: consent.recordedAt } : null,
       offered: await offered(athleteId),
+      allowance: (await options.allowance?.status(athleteId)) ?? null,
     };
   }
 
@@ -323,9 +381,19 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async clearKey(caller) {
-      await store.clearAthleteHostedKey(caller.athleteId);
+      // #3512 (the reviews of #3979): in Share mode, a rider whose removed key
+      // leaves them on the operator's key has their consent, given to their
+      // OWN key's service under the own-key consent's words, withdrawn with
+      // their list, in the key delete's own transaction: never carried over
+      // to the shared key, whose consent says whose key it is and what the
+      // allowance is. Only when a key was removed (the store's answer).
+      await store.clearAthleteHostedKey(
+        caller.athleteId,
+        options.sharedKey === true ? { at: Math.floor(options.now() / 1000) } : undefined,
+      );
       const now = await status(caller.athleteId);
-      // Only the operator's own key can still be held here, and its command removes it.
+      // Nothing left to use: the list goes (#1251). The operator's own key,
+      // still held, is removed only by its command.
       if (now.key === null) await forgetMasking(caller.athleteId);
       return now;
     },
@@ -345,6 +413,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
         athleteId: caller.athleteId,
         origin,
         recordedAt: Math.floor(options.now() / 1000),
+        ...((await readsSharedKeyAt(caller.athleteId, origin)) ? { shared: true } : {}),
       });
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       return { ok: true, value: await status(caller.athleteId) };
@@ -362,6 +431,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       }
       // #2609: hosted not offered — refused before the limit, a consent or a key is read.
       if (!(await offered(caller.athleteId)).hosted) return 'not-offered';
+      // #3512: the test question runs on a key of the rider's own; never on
+      // the project's shared key, whose every request is metered as a job.
+      if ((await status(caller.athleteId)).key?.setBy === 'instance-shared') {
+        return { result: 'not-ready', reasoned: false };
+      }
       if (testing.has(caller.athleteId)) return undefined;
       testLimit.sweep();
       if (!testLimit.allow(caller.athleteId)) return undefined;

@@ -3,11 +3,14 @@
 import { useMemo, useRef, useState, type JSX } from 'react';
 
 import {
+  BRAND_ART_URL,
   COPIED_WORKS,
   creditsFrom,
   externalLink,
+  groupWorks,
   licenceLink,
   type CreditedWork,
+  type CreditGroup,
 } from '../credits/credits';
 import { parseAssetManifest, type AssetEntry } from '../credits/manifest';
 import { loadShippedLicence, READABLE_LICENCES } from '../credits/licence-documents';
@@ -93,6 +96,16 @@ import {
  * into the page on demand instead. ⚠️ Since #1744 the same goes for the
  * licence texts the licence-copy section names (Apache-2.0, OFL-1.1): a
  * disclosure per licence, read through `credits/licence-documents.ts`.
+ *
+ * ## A page a reader can scan, since #4016
+ *
+ * At phone width the page ran to about 27,000 px, most of it repository file
+ * paths and the paragraph each changed file carried. Each source — one
+ * creator, link and licence — is now one credit that says who, where from,
+ * under what and whether it was changed, and its files and what was changed
+ * in each are folded under its own Details toggle; the package lists are
+ * folded under a toggle that says how many. Nothing is dropped from the page:
+ * every path and note still renders, behind the toggle.
  */
 
 export interface CreditsViewProps {
@@ -164,14 +177,36 @@ const NOTICE =
 /** ESA WorldCover's licence (#1975), from the same table every CC BY credit here links through. */
 const CC_BY_LICENCE_URL = licenceLink('CC-BY-4.0');
 
-/** One work, its licence, what was changed, and the files taken from it. */
-function Work({ work }: { readonly work: CreditedWork }): JSX.Element {
-  const licence = licenceLink(work.licence);
-  const original = externalLink(work.url);
+/**
+ * What a brand-art credit says beside its creator — the owner's ruling of
+ * 2026-12-08 on #4016, in draft wording for the owner's approval.
+ */
+const BRAND_ART_TITLE = 'Brand illustrations';
+const BRAND_ART_NOTE = 'Made with an AI image tool and edited by the project.';
+
+/**
+ * One source's credit: who, where from and under what, said once, with what
+ * was changed in each work and the files it went into folded beneath it —
+ * #4016. A reader at phone width scans the credits; the file paths are there
+ * for whoever opens the details, and nothing is dropped from the page.
+ */
+function Credit({ group }: { readonly group: CreditGroup }): JSX.Element {
+  const licence = licenceLink(group.licence);
+  const original = externalLink(group.url);
+  const brand = group.url === BRAND_ART_URL;
+  const creator = group.creator === '' ? 'Creator not recorded' : group.creator;
+  const files = group.works.reduce((sum, work) => sum + work.files.length, 0);
   return (
-    <li>
+    <li data-files={files}>
       <p>
-        <strong>{work.creator === '' ? 'Creator not recorded' : work.creator}</strong>
+        {brand ? (
+          <>
+            <strong>{BRAND_ART_TITLE}</strong>
+            {` by ${creator}`}
+          </>
+        ) : (
+          <strong>{creator}</strong>
+        )}
         {original === undefined ? null : (
           <>
             {' — '}
@@ -182,35 +217,66 @@ function Work({ work }: { readonly work: CreditedWork }): JSX.Element {
         )}
         {', under '}
         {licence === undefined ? (
-          work.licence
+          group.licence
         ) : (
           <a href={licence} target="_blank" rel="noreferrer">
-            {work.licence}
+            {group.licence}
           </a>
         )}
         .
       </p>
-      <p>{modificationNote(work)}</p>
-      <ul>
-        {work.files.map((file) => (
-          <li key={file}>
-            <code>{file}</code>
-          </li>
+      {brand ? <p data-credit="ai-brand-art">{BRAND_ART_NOTE}</p> : null}
+      <p>{modificationSummary(group.works)}</p>
+      <details className="oyl-notices-more">
+        <summary>Details</summary>
+        {group.works.map((work) => (
+          <div key={work.files[0] ?? ''}>
+            <p>{modificationNote(work)}</p>
+            <ul>
+              {work.files.map((file) => (
+                <li key={file}>
+                  <code>{file}</code>
+                </li>
+              ))}
+            </ul>
+          </div>
         ))}
-      </ul>
+      </details>
     </li>
   );
 }
 
-/** A list of works, keyed by the first file each one took. */
+/** A list of credits, one per source, keyed by its creator, link and licence. */
 function WorkList({ works }: { readonly works: readonly CreditedWork[] }): JSX.Element {
   return (
     <ul>
-      {works.map((work) => (
-        <Work key={`${work.creator}${work.licence}${work.files[0] ?? ''}`} work={work} />
+      {groupWorks(works).map((group) => (
+        <Credit key={`${group.creator}"${group.url ?? ''}"${group.licence}`} group={group} />
       ))}
     </ul>
   );
+}
+
+/**
+ * What a credit says of its works' modification, in one line — #4016.
+ *
+ * CC BY 4.0 §3(a)(1)(B) asks that a modification be indicated, so whether
+ * the works were changed stays on the visible line; what was changed, work by
+ * work, is in the details. "Not recorded" is never folded into "unmodified",
+ * for {@link modificationNote}'s reason.
+ */
+function modificationSummary(works: readonly CreditedWork[]): string {
+  const unmodified = (work: CreditedWork): boolean =>
+    work.modified !== undefined && work.modified.trim().toLowerCase() === 'no';
+  const changed = works.filter((work) => work.modified !== undefined && !unmodified(work));
+  if (changed.length === 0) {
+    return works.every(unmodified)
+      ? 'Used unmodified.'
+      : 'Whether this app changed it is not recorded.';
+  }
+  return changed.length === works.length
+    ? 'Modified by this app. What changed is in the details.'
+    : 'Partly modified by this app. What changed is in the details.';
 }
 
 /**
@@ -230,16 +296,30 @@ function modificationNote(work: CreditedWork): string {
     : `Modified by this app: ${work.modified}`;
 }
 
-/** One package, its version and the licence it declares. */
-function SoftwareList({ items }: { readonly items: readonly IncludedSoftware[] }): JSX.Element {
+/**
+ * One package a line, its version and the licence it declares, folded under a
+ * toggle that says how many — #4016. At phone width the two lists were 6,400
+ * px of the page; the notices above are what the licences ask to travel, and
+ * this is the index to them, there for whoever opens it.
+ */
+function SoftwareList({
+  items,
+  noun,
+}: {
+  readonly items: readonly IncludedSoftware[];
+  readonly noun: readonly [one: string, many: string];
+}): JSX.Element {
   return (
-    <ul>
-      {items.map((item) => (
-        <li key={`${item.name}@${item.version}`}>
-          <code>{item.name}</code> {item.version}, under {item.licence}
-        </li>
-      ))}
-    </ul>
+    <details className="oyl-notices-more" data-package-list="">
+      <summary>{`List the ${String(items.length)} ${items.length === 1 ? noun[0] : noun[1]}`}</summary>
+      <ul>
+        {items.map((item) => (
+          <li key={`${item.name}@${item.version}`}>
+            <code>{item.name}</code> {item.version}, under {item.licence}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -414,7 +494,8 @@ export function CreditsView({
         else made — the artwork in the trainer game, the lettering on the map, the side
         camera&rsquo;s pose model, and the templates the Android build is assembled from. Nothing
         here is typed by hand, so an asset cannot be added without appearing here. The last section
-        does the same for the software the app is built from. Links to the originals open in a new
+        does the same for the software the app is built from. Each credit&rsquo;s details list the
+        files taken from the work and what was changed in them. Links to the originals open in a new
         tab.
       </p>
 
@@ -650,13 +731,13 @@ export function CreditsView({
           <p>
             What a browser downloads when it opens this app. The Android app carries all of it too.
           </p>
-          <SoftwareList items={software.app} />
+          <SoftwareList items={software.app} noun={['package', 'packages']} />
           <h3>In the Android app only</h3>
           <p>
             The native libraries the Android app is built with, beside the app above. A browser
             never downloads these.
           </p>
-          <SoftwareList items={software.android} />
+          <SoftwareList items={software.android} noun={['native library', 'native libraries']} />
           <p>
             Generated from this project&rsquo;s installed dependencies rather than typed by hand,
             and checked on every change: a package added without its notice fails the build.

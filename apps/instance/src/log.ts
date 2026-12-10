@@ -112,6 +112,7 @@ export const LOGGED_CLOSE_REASONS: ReadonlySet<string> = new Set([
   'ticket-refused',
   'room-full',
   'room-closed',
+  'instance-full',
   'hello-expected',
   'replaced',
   'server-stopping',
@@ -244,6 +245,14 @@ export const EVENT_KEYS: ReadonlyMap<
       permissions: (value) => value === 'not-kept',
     },
   ],
+  // #3882: security.txt's Expires has passed, so the file answers 404 from
+  // now on. The variable to renew, never its value.
+  [
+    'security-txt',
+    {
+      variable: (value) => value === 'OYL_INSTANCE_SECURITY_EXPIRES',
+    },
+  ],
   // #2784 (ADR 0080 D-2): where the first-run setup is and where its code
   // IS — the file in the secrets folder, or the command that prints one —
   // and when the code ends. Never the code: standard output is not private.
@@ -322,13 +331,16 @@ const SERVER_SIDE_CLOSES: ReadonlySet<string> = new Set(['room-lost']);
  * - a room worker that died, a room's result or flag the instance could not
  *   write, a rooms sweep or a history catch-up that failed, a voice request
  *   that failed;
+ * - a hosted-AI reservation of a job on the rider's own key that could not be
+ *   released (#3991);
  * - an analysis job that failed; the analysis model, the picture model, the
  *   routing engine (#2008) or
  *   the history index off for a reason other than not being set (#2859: each
  *   is optional, and not set is not a problem); the instance keys not `ready`; a hosted model key
  *   held with no secret or one that will not open; voice turned off by a
  *   refusal (not merely unset); a refusal to serve over migrations;
- * - a room socket closed for a server-side reason (`room-lost`).
+ * - a room socket closed for a server-side reason (`room-lost`);
+ * - a mail the SMTP mailer could not send, or the day's budget refused (#3734).
  *
  * `docs/operating-an-instance.md` has a sentence for each.
  */
@@ -344,6 +356,7 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
     case 'history-index-failed':
     case 'voice-failed':
     case 'refusing':
+    case 'hosted-ai-release-failed':
       return true;
     case 'analysis-job':
       return state === 'failed';
@@ -361,6 +374,12 @@ export function isProblem(line: Readonly<Record<string, unknown>>): boolean {
       return state === 'off' && code !== 'not-set';
     case 'room-socket-closed':
       return typeof line.reason === 'string' && SERVER_SIDE_CLOSES.has(line.reason);
+    case 'mail':
+      // #3734: a recovery mail the transport failed, or the day's budget refused.
+      return state === 'failed' || state === 'refused';
+    case 'security-txt':
+      // #3882: the file has expired and answers 404 until it is renewed.
+      return state === 'expired';
     default:
       return false;
   }

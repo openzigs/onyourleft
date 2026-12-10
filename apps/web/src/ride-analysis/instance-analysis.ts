@@ -94,6 +94,7 @@ import type {
   RideInProgressWatch,
 } from './instance-analysis-port';
 import { readRideInput, type RideInputStore } from './read-input';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 
 /** A write-up record whose text passed the screen (#798). */
 export type ScreenedRideWriteUp = Omit<RideWriteUpRecord, 'text'> & {
@@ -192,6 +193,8 @@ export function reconnectDelayMilliseconds(attempt: number): number {
  * model wrote. Keyed by the instance's own codes (#1095, #1096, #1098).
  */
 export const INSTANCE_FAILURE_TEXT = {
+  // #3983: the hosted sign-up holds the start until the address is confirmed.
+  account_unconfirmed: `Nothing was sent and nothing was kept. ${ACCOUNT_UNCONFIRMED_TEXT}`,
   // Refusals of the start (#1095).
   analysis_off:
     'Your instance has no model set up for write-ups, so nothing was sent and nothing was kept. Whoever runs it can set one up.',
@@ -201,6 +204,11 @@ export const INSTANCE_FAILURE_TEXT = {
     'You have asked your instance for many write-ups in the last hour, so it is not taking another yet. Nothing was kept; try again later.',
   validation_failed:
     'Your instance could not read this ride as this app sent it, so nothing was kept. Updating the app or the instance may help.',
+  // #3513: a write-up on the instance's own key, refused before it was queued.
+  hosted_quota_used:
+    'You have used the write-ups your instance gives you on its own key for now, so nothing was sent and nothing was kept. A key of your own still works.',
+  hosted_ceiling_reached:
+    'Your instance has reached its spending limit for write-ups this month, so nothing was sent and nothing was kept. It offers them again next month, and a key of your own still works.',
   // How a job ended (#1095, #1096, #1098).
   'out-of-steps':
     'The model took more steps than your instance allows, so the write-up was stopped and nothing was kept.',
@@ -330,9 +338,12 @@ export interface HostedSourceOptions {
   /**
    * Give the instance the rider's masking list and privacy zones, as they are
    * NOW (`hosted-settings.ts` §`sendMaskingGuard`). `false` when it could not
-   * be done — and then the job is not started.
+   * be done, `account-unconfirmed` when the hosted sign-up held it (#3983) —
+   * and then the job is not started.
    */
-  readonly sendGuard: (session: Extract<JobSession, { kind: 'open' }>) => Promise<boolean>;
+  readonly sendGuard: (
+    session: Extract<JobSession, { kind: 'open' }>,
+  ) => Promise<boolean | 'account-unconfirmed'>;
 }
 
 /** What {@link syncedRideId} reads: `ActivityStore.listSyncBase`. */
@@ -613,6 +624,8 @@ export function createInstanceAnalysis(options: InstanceAnalysisOptions): Instan
     // list, so that copy is made current first — or the job is not started.
     if (source === 'instance-hosted') {
       const sent = options.hosted === undefined ? false : await options.hosted.sendGuard(session);
+      // #3983: the hosted sign-up held the list, so the rider is told what to do.
+      if (sent === 'account-unconfirmed') return failed(INSTANCE_FAILURE_TEXT.account_unconfirmed);
       if (!sent) return failed(INSTANCE_ASK_TEXT['masking-not-sent']);
     }
     const rideId = await syncedRideId(options.syncBase, owner, activityId);

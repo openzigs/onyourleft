@@ -33,6 +33,8 @@
  *
  * ## The presses (#3307, ADR 0101 D-6.5)
  *
+ * (And since #3631 the pull's length, pressed longer and shorter beside each
+ * sit-in toggle: an input to the rotation too, and to nothing else.)
  * The pull-off press and the sit-in choice are inputs to the rotation and to
  * a drawing. A fourth ride, **pressed**, holds a wheel (its power chosen each
  * frame from the line, kept frame by frame), presses pull off before every
@@ -70,9 +72,14 @@
  * the rotation ends at once inside 5 m, so it is reached only as the line's
  * first hold ends and it rides away unpaced: after any wait or regroup the
  * line is paced to the rider (ADR 0101's Amendments) and never pulls away
- * again. So the wait comes first and the climb last. No sound plays: #3306's
- * sounds are not built, and its own criterion adds a ride with every sound
- * fired to this gate when they are.
+ * again. So the wait comes first and the climb last.
+ *
+ * **Every sound fires** (#3306, ADR 0101 D-5.2): the device's sounds are on
+ * and a recording double stands for the platform's audio (`audio-testing.ts`),
+ * so the group ride's sound for each cue kind it selects reaches the port,
+ * and the twin's reaches it none. A sound is a call on the audio port, which
+ * has no trainer method, and the write-for-write equality below holds with
+ * them playing.
  *
  * ## ERG (#3308, ADR 0101 D-6.3)
  *
@@ -111,6 +118,7 @@ import {
   CUE_DROP_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
+  groupWheelGapM,
   seconds,
   thresholdShare,
   unixSeconds,
@@ -128,9 +136,20 @@ import { createRideController, type RideController } from '../../ride/controller
 import { simulatedOpenTrainer } from '../../ride/simulated-trainer-testing';
 import { chooseOption, mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { endRideAnswer } from '../end-ride-testing';
+import { GROUP_RIDE_CUE_SOUND } from '../audio-cues';
+import { recordingOutput } from '../audio-testing';
+import { CUES_STORAGE_KEY } from '../cue-preference';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import { ANNOUNCEMENTS_STORAGE_KEY } from '../hud/announce-preference';
-import { PULL_OFF_BUTTON_LABEL, SIT_IN_BUTTON_LABEL } from '../hud/GroupRideControls';
+import {
+  GROUP_TARGET_FASTER_LABEL,
+  GROUP_TARGET_LIMIT_SENTENCE,
+  GROUP_TARGET_SLOWER_LABEL,
+  PULL_LONGER_LABEL,
+  PULL_OFF_BUTTON_LABEL,
+  PULL_SHORTER_LABEL,
+  SIT_IN_BUTTON_LABEL,
+} from '../hud/GroupRideControls';
 import type { GameRenderer } from '../port';
 import { northRoute } from '../route-fixtures-testing';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
@@ -155,6 +174,10 @@ const seen = vi.hoisted(() => ({
   forceOffered: false,
   /** Each step the first-ride walkthrough was on, in order, as the ride's frames left it (#3425). */
   walkthroughSteps: [] as string[],
+  /** Each target the group's plan rode, in order, as the ride's frames left it (#3424). */
+  targets: [] as number[],
+  /** The screen's text as the newest minute's ride was left (#3424). */
+  shown: '',
 }));
 
 vi.mock('./choice', async (importOriginal) => {
@@ -244,18 +267,26 @@ const port: GamePort = {
 };
 
 /**
- * The first-ride walkthrough's road: the same rolling grade as {@link ROUTE}, a
- * quarter of its length, which is still more than the rider rides in the
- * walkthrough's minute. The chooser solves the group's plan over the route at
- * the choice and at the walkthrough's press, so a shorter road is a cheaper
- * ride (#3551: the walkthrough's first case ran to 5 s under coverage on CI;
- * #1688: cheaper, never a longer timeout).
+ * The road of every ride of a minute (the first block's, the walkthrough's and
+ * the coaching levels'): the same rolling grade as {@link ROUTE}, a quarter of
+ * its length, which is still more than the rider rides in a minute. The
+ * chooser solves the group's plan over the route as the switch is turned on,
+ * again for the walkthrough's offer, and again as the ride starts: each solve
+ * is a steady speed for every 10 m of road at every power it tries, so a
+ * shorter road is a cheaper ride (#3551: the walkthrough's first case ran to
+ * 5 s under coverage on CI; #3576: the file's first case ran past 5 s on CI,
+ * and locally three in five of its milliseconds were those solves on the 4 km
+ * road; #1688: cheaper, never a longer timeout). The pressed, drop and ERG
+ * rides keep {@link ROUTE}.
  */
-const WALK_ROUTE: RidableRoute = {
+const MINUTE_ROUTE: RidableRoute = {
   ...ROUTE,
   id: 'route-rolling-short',
   profile: northRoute(1_000, (along) => 3 * Math.sin((along / 300) * Math.PI * 2)),
 };
+
+/** {@link port} on {@link MINUTE_ROUTE}. */
+const minutePort: GamePort = { ...port, listRoutes: () => Promise.resolve([MINUTE_ROUTE]) };
 
 /** A view with no drawing context (#2524): the frame is built once and the ride is ridden in full. */
 const renderer: GameRenderer = {
@@ -301,12 +332,16 @@ function writingTrainer(written: Write[]): GameTrainerPort {
   });
 }
 
-const FRAME_MS = 250;
+/**
+ * A ride of a minute's frame is half a second, so its minute is ridden in
+ * half the frames of a quarter-second one: the walkthrough's since #3551, and
+ * every such ride's since #3576, when the first case's ride ran past 5 s on CI
+ * and its 240 frames were three in five of its milliseconds once its road was
+ * shortened. The grade is sampled on each, and written at its own rate.
+ */
+const FRAME_MS = 500;
 /** Sixty seconds: the rider crosses a rise and a fall of the road. */
-const FRAMES = 240;
-/** The walkthrough's frame is half a second, so its minute is ridden in half the frames (#3551). */
-const WALK_FRAME_MS = 500;
-const WALK_FRAMES = 120;
+const FRAMES = 120;
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -340,7 +375,13 @@ beforeEach(() => {
   );
 });
 
-afterEach(() => {
+afterEach(({ task }) => {
+  // #3576: a case that failed, a timeout above all, may leave its ride
+  // running. Its screen is taken down here whatever it was part of, so the
+  // ride stops at its next frame (`owned`) instead of riding on into the next
+  // case's frames and taking that case's screen down as it ends: on CI one
+  // timed-out case failed the 74 after it that way.
+  if (task.result?.state === 'fail') partRide = undefined;
   if (partRide !== undefined) return;
   mounted?.unmount();
   mounted = undefined;
@@ -358,12 +399,26 @@ async function clickThrough(element: HTMLElement | undefined): Promise<void> {
 }
 
 /**
- * One quarter-second frame: every callback waiting. The ride's own, and,
- * since #3307, the one poll the HUD's gamepad reader makes as a group ride
- * mounts it (it finds no pad and asks for no more), which would otherwise be
- * handed a frame of the ride's.
+ * Refuse a frame to a ride whose screen is no longer the one mounted (#3576):
+ * one a failed case left running, whose screen the file's `afterEach` took
+ * down. Each ride keeps its own screen and takes down only that one, so such a
+ * ride fails here, in the case that left it, and never rides the next case's
+ * frames.
  */
-async function oneFrame(frame: number, frameMs = FRAME_MS): Promise<void> {
+function owned(view: Mounted, frame: number): void {
+  if (mounted !== view) {
+    throw new Error(`the ride was left by a case that failed, at frame ${String(frame)}`);
+  }
+}
+
+/**
+ * One frame of `view`'s ride: every callback waiting. The
+ * ride's own, and, since #3307, the one poll the HUD's gamepad reader makes as
+ * a group ride mounts it (it finds no pad and asks for no more), which would
+ * otherwise be handed a frame of the ride's.
+ */
+async function oneFrame(view: Mounted, frame: number, frameMs = FRAME_MS): Promise<void> {
+  owned(view, frame);
   const due = pending;
   if (due.length === 0) throw new Error(`the ride stopped asking for frames at ${String(frame)}`);
   pending = [];
@@ -385,61 +440,77 @@ interface Run {
 }
 
 /**
- * Ride {@link FRAMES} frames from the real picker and leave; `replay` hands a
- * groupless ride these factors. `'walkthrough'` switches the group on and
- * presses the setup's *Show me how it works* in place of *Ride* (#3425).
- * `walked` rides the walkthrough's road at its half-second frame (#3551), by
- * default for the walkthrough and, handed `true`, for its groupless twin.
+ * Ride {@link FRAMES} frames of {@link MINUTE_ROUTE} from the real picker and
+ * leave; `replay` hands a groupless ride these factors. `'walkthrough'`
+ * switches the group on and presses the setup's *Show me how it works* in
+ * place of *Ride* (#3425).
  */
 async function rideWith(
   group: boolean | 'walkthrough',
   replay?: readonly number[],
-  walked = group === 'walkthrough',
+  presses?: ReadonlyMap<number, string>,
 ): Promise<Run> {
-  const [frames, frameMs, ridePort] = walked
-    ? [WALK_FRAMES, WALK_FRAME_MS, { ...port, listRoutes: () => Promise.resolve([WALK_ROUTE]) }]
-    : [FRAMES, FRAME_MS, port];
   seen.given = [];
   seen.replay = replay;
   seen.replayed = 0;
+  seen.targets = [];
+  // One line every time: the seed `ride-group.ts` draws at the press. Drawn afresh for
+  // each run, the line's turns fell differently from one run to the next, and the rider's
+  // shelter over this minute with them: by 392 m of road in one run and 373 m in the next,
+  // either side of the mark below (#3593 found it; the rides further down pin theirs so).
+  const seeded = vi
+    .spyOn(globalThis.crypto, 'getRandomValues')
+    .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
+      (array as unknown as Uint32Array)[0] = 7;
+      return array;
+    });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
-      port={ridePort}
+      port={minutePort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (group !== false) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       group === 'walkthrough'
         ? button.textContent === GROUP_WALKTHROUGH_OFFER_TEXT.show
         : (button.textContent ?? '').startsWith('Ride '),
     ),
   );
   seen.walkthroughSteps = [];
-  for (let frame = 0; frame < frames; frame += 1) {
-    await oneFrame(frame, frameMs);
+  for (let frame = 0; frame < FRAMES; frame += 1) {
+    // #3424: a press of the HUD's Slower or Faster, between frames as a tap is.
+    const pressed = presses?.get(frame);
+    if (pressed !== undefined) await clickThrough(hudButton(pressed));
+    await oneFrame(view, frame);
+    const target = seen.session?.road.plan.targetSpeed;
+    if (target !== undefined && target !== seen.targets.at(-1)) seen.targets.push(target);
     const step = seen.session?.walkthrough?.step;
     if (step !== undefined && step !== seen.walkthroughSteps.at(-1))
       seen.walkthroughSteps.push(step);
   }
   await settle();
+  // #3424: what the HUD said as the ride was left.
+  seen.shown = view.container.textContent ?? '';
   const distance = seen.odometer();
   const given = [...seen.given];
   // Leaving the ride releases the trainer, as any game ride does.
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
+  seeded.mockRestore();
   return { written: [...written], given, distance };
 }
 
@@ -450,20 +521,31 @@ async function rideWith(
  */
 const runs = new Map<string, Promise<Run>>();
 function ridden(
-  name: 'grouped' | 'replayed' | 'alone' | 'walked' | 'walkedReplayed',
+  name:
+    | 'grouped'
+    | 'replayed'
+    | 'alone'
+    | 'walked'
+    | 'walkedReplayed'
+    | 'targeted'
+    | 'targetedReplayed',
 ): Promise<Run> {
   let run = runs.get(name);
   if (run === undefined) {
     run =
-      name === 'grouped'
-        ? rideWith(true)
-        : name === 'alone'
-          ? rideWith(false)
-          : name === 'walked'
-            ? rideWith('walkthrough')
-            : name === 'walkedReplayed'
-              ? ridden('walked').then((walked) => rideWith(false, walked.given, true))
-              : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
+      name === 'targeted'
+        ? rideWith(true, undefined, TARGET_PRESSES)
+        : name === 'targetedReplayed'
+          ? ridden('targeted').then((targeted) => rideWith(false, targeted.given))
+          : name === 'grouped'
+            ? rideWith(true)
+            : name === 'alone'
+              ? rideWith(false)
+              : name === 'walked'
+                ? rideWith('walkthrough')
+                : name === 'walkedReplayed'
+                  ? ridden('walked').then((walked) => rideWith(false, walked.given))
+                  : ridden('grouped').then((grouped) => rideWith(false, grouped.given));
     runs.set(name, run);
     run.catch(() => runs.delete(name));
   }
@@ -484,6 +566,8 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
     expect(sent.length).toBeGreaterThan(15);
     expect(Math.max(...sent)).toBeGreaterThan(2);
     expect(Math.min(...sent)).toBeLessThan(-2);
+    // The shorter road (#3576) outlasts the minute: the rider never reaches its end.
+    expect(grouped.distance).toBeLessThan(MINUTE_ROUTE.profile.totalDistance);
   });
 
   it('rides alone: no factor is handed, the rider is slower, and the grades arrive differently', async () => {
@@ -511,13 +595,52 @@ describe('a group ride reaches no trainer write in simulation mode — #3303, AD
   });
 });
 
+/**
+ * #3424: *Slower* five times, then *Faster* five times, on the HUD, each
+ * between two frames of the minute's ride: a step every two seconds down,
+ * and up again after a while at the slowest of them. Down first: this line
+ * can lead 33 km/h on this road and no more, so five steps up from the
+ * chooser's 30 km/h would be refused at the fourth. Then four more *Faster*,
+ * the last past what the line can lead: refused, and said.
+ */
+const TARGET_PRESSES: ReadonlyMap<number, string> = new Map([
+  ...[20, 24, 28, 32, 36].map((frame) => [frame, GROUP_TARGET_SLOWER_LABEL] as const),
+  ...[70, 74, 78, 82, 86].map((frame) => [frame, GROUP_TARGET_FASTER_LABEL] as const),
+  ...[92, 96, 100, 104].map((frame) => [frame, GROUP_TARGET_FASTER_LABEL] as const),
+]);
+
+describe('Slower and Faster reach no trainer write — #3424, ADR 0101 D-6.5', () => {
+  it('presses Slower five times and Faster five times through a ride, each press moving the group’s target, and one past the fastest refused and said', async () => {
+    const targeted = await ridden('targeted');
+    expect(targeted.given.some((k) => k < 1)).toBe(true);
+    // Down a km/h a press, and up again, and three more: fourteen targets ridden.
+    const kmh = seen.targets.map((target) => Math.round(target * 3.6 * 1e6) / 1e6);
+    expect(kmh).toStrictEqual([30, 29, 28, 27, 26, 25, 26, 27, 28, 29, 30, 31, 32, 33]);
+    // The fourth was past what the line can lead: the target stayed, and the HUD said why.
+    expect(seen.shown).toContain(GROUP_TARGET_LIMIT_SENTENCE.fastest);
+  });
+
+  it('sends the same writes, write for write, the release included, as the same power at the same draft factors with no group and no press', async () => {
+    const targeted = await ridden('targeted');
+    const replayed = await ridden('targetedReplayed');
+    expect(replayed.given).toStrictEqual([]);
+    expect(seen.replayed).toBe(targeted.given.length);
+    expect(replayed.distance).toBe(targeted.distance);
+    expect(replayed.written.length).toBe(targeted.written.length);
+    targeted.written.forEach((write, index) => {
+      expect(replayed.written[index], `write ${String(index)}`).toStrictEqual(write);
+    });
+    expect(targeted.written.at(-1)).toStrictEqual({ kind: 'release' });
+  });
+});
+
 describe('the first-ride walkthrough reaches no trainer write — #3425, ADR 0101 D-6.6', () => {
   it('rides the walkthrough from the setup: three bots, the rider sheltered, its steps followed', async () => {
     const walked = await ridden('walked');
     expect(seen.session?.choice.walkthrough).toBe(true);
     expect(seen.session?.botIds).toHaveLength(3);
     // The rider WAS drafted, and the walkthrough moved on with the line.
-    expect(walked.given.length).toBeGreaterThan(WALK_FRAMES / 2);
+    expect(walked.given.length).toBeGreaterThan(FRAMES / 2);
     expect(Math.min(...walked.given)).toBeLessThan(0.7);
     expect(seen.walkthroughSteps[0]).toBe('hold-wheel');
     expect(seen.walkthroughSteps.length).toBeGreaterThan(1);
@@ -562,21 +685,22 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
   seen.cued = [];
   const written: Write[] = [];
   try {
-    mounted = await mount(
+    const view = await mount(
       <GameView
-        port={port}
+        port={minutePort}
         renderer={() => Promise.resolve(renderer)}
         trainer={writingTrainer(written)}
         now={() => nowMs}
       />,
     );
+    mounted = view;
     await settle();
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const coaching = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const coaching = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Coaching'),
     );
     await chooseOption(
@@ -585,11 +709,11 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
     );
     await settle();
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('Ride '),
       ),
     );
-    for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(frame);
+    for (let frame = 0; frame < FRAMES; frame += 1) await oneFrame(view, frame);
     await settle();
     // Through a function: the mock writes `seen.session` where the compiler cannot see it.
     const line = (): GroupRideSession | undefined => seen.session;
@@ -599,8 +723,8 @@ async function rideLevel(level: CueLevel): Promise<LevelRun> {
       level: line()?.cues.level,
       cued: [...seen.cued],
     };
-    mounted.unmount();
-    mounted = undefined;
+    view.unmount();
+    if (mounted === view) mounted = undefined;
     await settle();
     return { ...run, written: [...written] };
   } finally {
@@ -662,6 +786,8 @@ interface PressedRun extends Run {
   readonly pressedIn: ReadonlySet<string>;
   /** Every `phase/role` the line was in as sit-in was toggled. */
   readonly toggledIn: ReadonlySet<string>;
+  /** Every pull length the session held after a press of *Longer pull* or *Shorter pull* (#3631). */
+  readonly pullLengths: ReadonlySet<number>;
   /** Every `phase/role` the line passed through. */
   readonly states: ReadonlySet<string>;
   /** How many times the rider went from the front to drifting back. */
@@ -675,7 +801,7 @@ interface PressedRun extends Run {
   readonly replayed: number;
 }
 
-/** The power that holds the wheel, from the line as the newest step left it. */
+/** The power that holds the wheel, open road behind it (#3633), from the line as the newest step left it. */
 function holdingWatts(): number {
   const session = seen.session;
   if (session === undefined) return 150;
@@ -688,7 +814,7 @@ function holdingWatts(): number {
     wheel === undefined
       ? 180 + 400 * (session.groupSpeedMps - speedMps)
       : 110 +
-        60 * (wheel.distanceM - BOT_TACTIC_WHEEL_GAP_METRES - distanceM) +
+        60 * (groupWheelGapM(wheel.distanceM, distanceM) - BOT_TACTIC_WHEEL_GAP_METRES) +
         250 * (wheel.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
@@ -705,6 +831,13 @@ const EASED_FRAMES = 40;
 const BACK_FRAMES = 30;
 /** The most frames the rider is given to reach the front and pull off. */
 const TO_THE_FRONT_MOST = 600;
+/**
+ * The most frames after the sit-in stretch the rider is given to be on the
+ * last wheel, where easing off has the line wait for them. Since #3498 their
+ * seat follows the road, so they may be in the line with bots on their wheel
+ * then, and easing there is off a wheel with the line still around them.
+ */
+const TO_THE_BACK_MOST = 200;
 /**
  * The pressed ride's frame: half a second, ten simulation steps, so its three
  * minutes are ridden in half the frames (#1688's ruling: a slow case is made
@@ -725,7 +858,12 @@ const PRESSED_PART_FRAMES = 60;
 const PRESSED_PARTS =
   1 +
   Math.ceil(
-    (TO_THE_FRONT_MOST + SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES - PRESSED_FIRST_PART_FRAMES) /
+    (TO_THE_FRONT_MOST +
+      SIT_IN_FRAMES +
+      TO_THE_BACK_MOST +
+      EASED_FRAMES +
+      BACK_FRAMES -
+      PRESSED_FIRST_PART_FRAMES) /
       PRESSED_PART_FRAMES,
   );
 
@@ -753,7 +891,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={port}
       renderer={() => Promise.resolve(renderer)}
@@ -761,33 +899,37 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
     // Three bots, so the rider's turn on the front comes round soonest.
-    const size = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const size = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Riders in the group'),
     );
     await chooseOption(document.getElementById(size?.htmlFor ?? '') as HTMLSelectElement, '3');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
   const powers: number[] = [];
   const pressedIn = new Set<string>();
   const toggledIn = new Set<string>();
+  const pullLengths = new Set<number>();
   const states = new Set<string>();
   let pullOffs = 0;
   let framesOnFront = 0;
   /** The frame the rider first drifted back at, or `undefined` before it. */
   let pulledOffAt: number | undefined;
+  /** The frame the rider eased off at, on the last wheel after the sit-in stretch, or `undefined` before it. */
+  let easedAt: number | undefined;
   let role = '';
   // Through a function: the mock writes `seen.session` where the compiler cannot see it.
   const line = (): GroupRideSession | undefined => seen.session;
@@ -795,13 +937,18 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   for (let frame = 0; ; frame += 1) {
     if (replayOf === undefined) {
       const since = pulledOffAt === undefined ? -1 : frame - pulledOffAt;
-      if (since >= SIT_IN_FRAMES + EASED_FRAMES + BACK_FRAMES) break;
+      if (easedAt !== undefined && frame - easedAt >= EASED_FRAMES + BACK_FRAMES) break;
       if (pulledOffAt === undefined && frame >= TO_THE_FRONT_MOST) {
         throw new Error(`the rider never pulled off: ${stateNow()}`);
       }
-      // Eased right off after the sit-in stretch, so the line waits; a wheel held otherwise.
-      powerNow =
-        since >= SIT_IN_FRAMES && since < SIT_IN_FRAMES + EASED_FRAMES ? 0 : holdingWatts();
+      if (easedAt === undefined && since >= SIT_IN_FRAMES + TO_THE_BACK_MOST) {
+        throw new Error(`the rider was never on the last wheel to ease off: ${stateNow()}`);
+      }
+      if (easedAt === undefined && since >= SIT_IN_FRAMES && line()?.role === 'last-wheel') {
+        easedAt = frame;
+      }
+      // Eased right off on the last wheel after the sit-in stretch, so the line waits; a wheel held otherwise.
+      powerNow = easedAt !== undefined && frame - easedAt < EASED_FRAMES ? 0 : holdingWatts();
       // Pull off, before every frame: the lane key and the HUD's button in turn.
       pressedIn.add(stateNow());
       await act(async () => {
@@ -819,13 +966,23 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
           hudButton(SIT_IN_BUTTON_LABEL)?.click();
           await Promise.resolve();
         });
+        // #3631: and the pull's length, a step longer with each, then back down past where it began.
+        const step = pullLengths.size < 4 ? PULL_LONGER_LABEL : PULL_SHORTER_LABEL;
+        await act(async () => {
+          queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button')
+            .find((button) => button.getAttribute('aria-label') === step)
+            ?.click();
+          await Promise.resolve();
+        });
+        const length = line()?.riderPullSeconds;
+        if (length !== undefined) pullLengths.add(length);
       }
     } else {
       if (frame >= replayOf.powers.length) break;
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, PRESSED_FRAME_MS);
+    await oneFrame(view, frame, PRESSED_FRAME_MS);
     states.add(stateNow());
     if (pulledOffAt === undefined && stateNow() === 'steady/on-front') framesOnFront += 1;
     const now: string = line()?.role ?? '';
@@ -840,8 +997,8 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return {
@@ -851,6 +1008,7 @@ async function* ridePressed(replayOf?: PressedRun): AsyncGenerator<number, Press
     powers,
     pressedIn,
     toggledIn,
+    pullLengths,
     states,
     pullOffs,
     framesOnFront,
@@ -903,6 +1061,9 @@ describe('a pull-off press and a sit-in choice reach no trainer write — #3307,
     // Sit-in was toggled on and off, and the line heard it.
     expect(pressed.toggledIn.size).toBeGreaterThan(1);
     expect([...roles(pressed.states)]).toContain('sitting-in');
+    // #3631: the pull's length was pressed longer and shorter, and the session took each.
+    expect(pressed.pullLengths.size).toBeGreaterThan(2);
+    expect(Math.max(...pressed.pullLengths)).toBeGreaterThan(30);
     // The trainer was sent a road that rises and falls all the while.
     const sent = grades(pressed);
     expect(sent.length).toBeGreaterThan(30);
@@ -984,7 +1145,7 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={port}
       renderer={() => Promise.resolve(renderer)}
@@ -992,21 +1153,22 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+    const kind = queryAll<HTMLLabelElement>(view.container, 'label').find(
       (label) => label.textContent === 'Kind of group ride',
     );
     await chooseOption(document.getElementById(kind?.htmlFor ?? '') as HTMLSelectElement, 'drop');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1035,7 +1197,7 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, DROP_FRAME_MS);
+    await oneFrame(view, frame, DROP_FRAME_MS);
     const now = line();
     if (now !== undefined) {
       if (roles.at(-1) !== now.role) roles.push(now.role);
@@ -1046,8 +1208,8 @@ async function rideDrop(replayOf?: DropRun): Promise<DropRun> {
   const distance = seen.odometer();
   const given = [...seen.given];
   const cued = [...seen.cued];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return { written: [...written], given, distance, powers, roles, phases, cued };
@@ -1157,7 +1319,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={{ ...port, listRoutes: () => Promise.resolve([SOFT_ROUTE]) }}
       renderer={() => Promise.resolve(renderer)}
@@ -1165,14 +1327,15 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const kind = queryAll<HTMLLabelElement>(mounted.container, 'label').find(
+    const kind = queryAll<HTMLLabelElement>(view.container, 'label').find(
       (label) => label.textContent === 'Kind of group ride',
     );
     await chooseOption(
@@ -1182,7 +1345,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1216,7 +1379,7 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
       powerNow = replayOf.powers[frame] as number;
     }
     powers.push(powerNow);
-    await oneFrame(frame, DROP_FRAME_MS);
+    await oneFrame(view, frame, DROP_FRAME_MS);
     const now = line();
     if (now !== undefined) {
       if (roles.at(-1) !== now.role) roles.push(now.role);
@@ -1229,8 +1392,8 @@ async function rideSoft(replayOf?: SoftRun): Promise<SoftRun> {
   const distance = seen.odometer();
   const given = [...seen.given];
   const cued = [...seen.cued];
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return { written: [...written], given, distance, powers, roles, phases, cued, climbingPhases };
@@ -1285,21 +1448,36 @@ describe('a soft drop on a climb, the rider dropped and regrouped for, reaches n
   });
 });
 
-/** Where the worst case's rise starts, metres: 500 m at 2.5 %, short of a climb, for the rider to stop on. */
+/**
+ * Where the worst case's rise starts, metres: 600 m at 2.5 %, short of a climb, for the rider
+ * to stop on. 500 m until #3633: the line at its real length takes longer to come past the
+ * rider, who stopped inside the 300 m before the climb, where no correction is said.
+ */
 const RISE_FROM = 2_200;
-const RISE_TO = RISE_FROM + 500;
+const RISE_TO = RISE_FROM + 600;
 const RISE_GRADE = 0.025;
-/** Where its climb starts and ends: 220 m at 6 %. */
-const CLIMB_FROM = RISE_TO + 60;
+/**
+ * Where its climb starts and ends: 220 m at 6 %. 260 m after the rise since #3633 (60 m
+ * before), so the climb starts where it did on the road's 300 m roll and its crest still
+ * reads as one.
+ */
+const CLIMB_FROM = RISE_TO + 260;
 const CLIMB_TO = CLIMB_FROM + 220;
 const CLIMB_GRADE = 0.06;
 /** How far up the rise the rider, on the front since their second turn came, presses pull off. */
 const PULL_OFF_ON_THE_RISE = 50;
 /** How far behind the line's last wheel the rider ends its wait: inside the latching band, only just. */
 const WAIT_ENDED_METRES = 4.5;
-/** How far before the crest the rider lets the line go, and how far behind its front they ride then. */
+/** How far behind the bot that pulled off the rider holds, front wheel to front wheel: overlapping it. */
+const HOLD_PLACE_BEHIND_METRES = 1;
+/**
+ * How far before the crest the rider lets the line go, and how much open road behind its front
+ * they ride then: 17 m, about 12 m behind its last wheel, gapped and short of the 15 m the line
+ * waits at, so it regroups over the crest rather than waiting on the climb. 22 m until #3633,
+ * when the line was shorter on the road.
+ */
 const GAPPED_BEFORE_CREST = 60;
-const CREST_BEHIND_METRES = 22;
+const CREST_BEHIND_METRES = 17;
 
 /** The worst case's road: half a metre up and down every 300 m, so the grade keeps changing; a rise; a climb. */
 const WORST_ROUTE: RidableRoute = {
@@ -1358,7 +1536,10 @@ type WorstStage =
   | 'regrouped'
   | 'after';
 
-/** The power that rides `gapMetres` behind the wheel the line gives the rider, from the newest step. */
+/**
+ * The power that rides `gapMetres` behind the wheel the line gives the rider, from the newest
+ * step: open road between the wheels (#3633), as the rules read every gap.
+ */
 function wheelWatts(session: GroupRideSession, gapMetres: number): number {
   const { order } = session.state.rotation;
   const seat = order.indexOf('rider');
@@ -1368,7 +1549,40 @@ function wheelWatts(session: GroupRideSession, gapMetres: number): number {
   const asked =
     wheel === undefined
       ? 180 + 400 * (session.groupSpeedMps - speedMps)
-      : 110 + 60 * (wheel.distanceM - gapMetres - distanceM) + 250 * (wheel.speedMps - speedMps);
+      : 110 +
+        60 * (groupWheelGapM(wheel.distanceM, distanceM) - gapMetres) +
+        250 * (wheel.speedMps - speedMps);
+  return Math.max(0, Math.min(500, Math.round(asked)));
+}
+
+/**
+ * Whether the bot aside is between the rider and the wheel ahead of them, front wheel to front
+ * wheel, from the newest step: where `hold-place` reads it, the rider on a wheel.
+ */
+function pulledOffBeside(session: GroupRideSession): boolean {
+  const { aside, order } = session.state.rotation;
+  const seat = order.indexOf('rider');
+  const bot = aside === null ? undefined : session.state.bots[aside];
+  const wheel = seat > 0 ? session.state.bots[order[seat - 1] ?? ''] : undefined;
+  return (
+    bot !== undefined &&
+    wheel !== undefined &&
+    bot.distanceM > session.rider.distanceM &&
+    bot.distanceM <= wheel.distanceM
+  );
+}
+
+/**
+ * The power that rides `behindMetres` behind the front wheel of the bot aside, odometer to
+ * odometer, from the newest step; the group's speed with nobody aside.
+ */
+function asideWatts(session: GroupRideSession, behindMetres: number): number {
+  const { aside } = session.state.rotation;
+  const bot = aside === null ? undefined : session.state.bots[aside];
+  if (bot === undefined) return pullWatts(session, 0);
+  const { distanceM, speedMps } = session.rider;
+  const asked =
+    110 + 60 * (bot.distanceM - distanceM - behindMetres) + 250 * (bot.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
 
@@ -1386,14 +1600,16 @@ function frontAt(session: GroupRideSession): number {
     : (session.state.bots[frontId ?? '']?.distanceM ?? Number.NaN);
 }
 
-/** The power that rides `behindMetres` behind the line's front, from the newest step. */
+/** The power that rides `behindMetres` of open road behind the line's front (#3633), from the newest step. */
 function frontWatts(session: GroupRideSession, behindMetres: number): number {
   const frontId = session.state.rotation.order[0];
   const front = frontId === undefined ? undefined : session.state.bots[frontId];
   const { distanceM, speedMps } = session.rider;
   if (front === undefined) return wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
   const asked =
-    110 + 60 * (front.distanceM - behindMetres - distanceM) + 250 * (front.speedMps - speedMps);
+    110 +
+    60 * (groupWheelGapM(front.distanceM, distanceM) - behindMetres) +
+    250 * (front.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
 
@@ -1414,6 +1630,8 @@ interface WorstRun extends Run {
   readonly replayed: number;
   /** Every cue kind the selector chose, in order. */
   readonly cued: readonly CueKind[];
+  /** Every group ride sound the audio port was asked to play, in order (#3306). */
+  readonly sounded: readonly string[];
   /** Every phase and every role the line passed through. */
   readonly phases: ReadonlySet<string>;
   readonly roles: ReadonlySet<string>;
@@ -1464,6 +1682,13 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       climbLeadMetres: 'never',
     }),
   );
+  // And the sounds on, at the platform's audio as a recording double (#3306),
+  // for the twin as well: the same device, the same settings, no group.
+  localStorage.setItem(
+    CUES_STORAGE_KEY,
+    JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+  );
+  const sounds = recordingOutput();
   const seeded = vi
     .spyOn(globalThis.crypto, 'getRandomValues')
     .mockImplementation(<T extends ArrayBufferView>(array: T): T => {
@@ -1471,29 +1696,31 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       return array;
     });
   const written: Write[] = [];
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={worstPort}
       renderer={() => Promise.resolve(renderer)}
       trainer={writingTrainer(written)}
+      sounds={sounds}
       now={() => nowMs}
     />,
   );
+  mounted = view;
   await settle();
   if (replayOf === undefined) {
     await clickThrough(
-      queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+      queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
         (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
       ),
     );
-    const size = queryAll<HTMLLabelElement>(mounted.container, 'label').find((label) =>
+    const size = queryAll<HTMLLabelElement>(view.container, 'label').find((label) =>
       (label.textContent ?? '').startsWith('Riders in the group'),
     );
     await chooseOption(document.getElementById(size?.htmlFor ?? '') as HTMLSelectElement, '3');
     await settle();
   }
   await clickThrough(
-    queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+    queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     ),
   );
@@ -1539,7 +1766,12 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       } else {
         switch (stage) {
           case 'to-the-front':
-            powerNow = wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
+            // #3633: a bot pulling off passes a seat of the line at its real length in about
+            // 2.4 s, under the 3 s `hold-place` waits; the rider drops back with it until told.
+            powerNow =
+              !cued('hold-place') && pulledOffBeside(session)
+                ? asideWatts(session, HOLD_PLACE_BEHIND_METRES)
+                : wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
             if (role === 'on-front') next('surge', frame);
             break;
           case 'surge':
@@ -1584,19 +1816,33 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
             if (role === 'on-front') next('second-pull', frame);
             break;
           case 'second-pull':
-            // On the front, past the pull's end, until the rise.
+            // On the front, past the pull's end, until the rise; and until the bot who had
+            // the front before them has its wheel back (#3633: at its real length the line
+            // takes longer to come past it), so the press is taken.
             powerNow = pullWatts(session, 0);
-            if (session.rider.distanceM >= RISE_FROM + PULL_OFF_ON_THE_RISE) {
+            if (
+              session.rider.distanceM >= RISE_FROM + PULL_OFF_ON_THE_RISE &&
+              session.state.rotation.aside === null
+            ) {
               await pullOff();
               next('alongside', frame);
             }
             break;
-          case 'alongside':
-            // Aside and level with the line a frame after the press: the reading is lost here.
-            powerNow = 0;
-            liveNow = false;
-            next('reading-lost', frame);
+          case 'alongside': {
+            // Aside, drifting back beside the line half a metre a second under its speed, the
+            // reading is lost level with its second-last wheel. Until #3633 it was lost a frame
+            // after the press, the line then being 1.3 m long: at its real length that left
+            // the rider stopped on its last wheel, inside the 5 m `eased-too-much` is said past.
+            const { order } = session.state.rotation;
+            const level = session.state.bots[order[order.length - 2] ?? '']?.distanceM;
+            powerNow = pullWatts(session, -0.5);
+            if (level === undefined || session.rider.distanceM <= level) {
+              powerNow = 0;
+              liveNow = false;
+              next('reading-lost', frame);
+            }
             break;
+          }
           case 'reading-lost':
             powerNow = 0;
             if (session.rider.speedMps <= 0.05 && session.groupSpeedMps <= 0.05) {
@@ -1605,16 +1851,23 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
             }
             break;
           case 'eased':
-            // Back up to the waiting line to end its wait, then let it go.
-            powerNow = phase === 'waiting' ? wheelWatts(session, WAIT_ENDED_METRES) : 0;
+            // Back up to the waiting line to end its wait, then let it go at an easy 150 W.
+            // Not at none since #3633: from a stop, the line at its real length is past the
+            // 15 m it waits at before the 2 s `eased-too-much` takes has run.
+            powerNow = phase === 'waiting' ? wheelWatts(session, WAIT_ENDED_METRES) : 150;
             if (cued('eased-too-much')) next('back-on', frame);
             break;
           case 'back-on':
-            // Chased at full power to a wheel: the line does not ease for a gapped rider.
-            powerNow = ON_A_WHEEL.has(role)
-              ? wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES)
-              : 500;
-            if (ON_A_WHEEL.has(role) && since > 3) next('to-the-climb', frame);
+            // Let go until the line waits and says so, then chased at full power to a wheel:
+            // the line does not ease for a gapped rider. #3633: the line at its real length
+            // begins its wait with the rider inside the 15 m, a soft wait, which is silent
+            // (#3593), until they are past it.
+            powerNow = !cued('regroup')
+              ? 0
+              : ON_A_WHEEL.has(role)
+                ? wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES)
+                : 500;
+            if (cued('regroup') && ON_A_WHEEL.has(role) && since > 3) next('to-the-climb', frame);
             break;
           case 'to-the-climb': {
             powerNow = wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
@@ -1650,7 +1903,7 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
     }
     powers.push(powerNow);
     lives.push(liveNow);
-    await oneFrame(frame, WORST_FRAME_MS);
+    await oneFrame(view, frame, WORST_FRAME_MS);
     const ridden = frame + 1 - WORST_FIRST_PART_FRAMES;
     if (ridden >= 0 && ridden % WORST_PART_FRAMES === 0) yield written.length;
     const session = line();
@@ -1662,14 +1915,14 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
         slowestWaiting = Math.min(slowestWaiting, session.groupSpeedMps);
       }
     }
-    if (queryAll(mounted.container, '.oyl-hud__pacer-say').length > 0) cueLineFrames += 1;
+    if (queryAll(view.container, '.oyl-hud__pacer-say').length > 0) cueLineFrames += 1;
   }
   await settle();
   const distance = seen.odometer();
   const given = [...seen.given];
   const presses = (line()?.presses ?? []).map((each) => each.press);
-  mounted.unmount();
-  mounted = undefined;
+  view.unmount();
+  if (mounted === view) mounted = undefined;
   await settle();
   seeded.mockRestore();
   return {
@@ -1680,6 +1933,9 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
     lives,
     replayed: seen.replayed,
     cued: [...seen.cued],
+    sounded: sounds.calls.flatMap((call) =>
+      call.kind === 'playCue' && call.cue.startsWith('group-') ? [call.cue] : [],
+    ),
     phases,
     roles,
     stages,
@@ -1735,16 +1991,21 @@ async function ridePart<Name extends PartRideName>(name: Name): Promise<number |
   if (done !== undefined) return done;
   if (partRide !== undefined && partRide.name !== name) await wholeRide(partRide.name);
   partRide ??= { name, ride: await startPartRide(name) };
+  const riding = partRide;
   try {
-    const step = await partRide.ride.next();
+    const step = await riding.ride.next();
     if (step.done !== true) return step.value;
     partsDone.set(name, step.value);
     partRide = undefined;
     return step.value as PartRuns[Name];
   } catch (error) {
-    partRide = undefined;
-    mounted?.unmount();
-    mounted = undefined;
+    // A ride a failed case left (#3576) is no longer the one part of the way
+    // through, and the screen mounted is another ride's: leave both alone.
+    if (partRide === riding) {
+      partRide = undefined;
+      mounted?.unmount();
+      mounted = undefined;
+    }
     throw error;
   }
 }
@@ -1780,14 +2041,34 @@ describe('the worst case reaches no trainer write in simulation mode — #3308, 
     // a rider who overstays 55 s on the front, and this one presses or fades.
     // It writes nothing: a cue is a kind for the HUD and the announcer, as
     // `pull-off` is (`@onyourleft/domain` §`cues.ts`).
+    // Nor the two that tell a rider on a wheel where to be (#3622): the seat follows the
+    // road within a window, so they need a line that waits for a rider who then rides
+    // through it, or a rider who drops behind the wheel on theirs. They write nothing
+    // either, and `hud/group-ride-hud.test.tsx` rides both through the session.
+    // Nor `line-up` (#3655), said only in a line of six or more: this ride's line is
+    // smaller. `hud/group-ride-hud.test.tsx` rides it behind five bots.
     const noDropKinds = CUE_KINDS.filter(
       (kind) =>
         kind !== 'coaching-fades' &&
         kind !== 'coming-through' &&
+        kind !== 'move-up' &&
+        kind !== 'drop-back' &&
+        kind !== 'line-up' &&
         !(CUE_DROP_KINDS as CueKind[]).includes(kind),
     );
     expect(new Set(worst.cued)).toStrictEqual(new Set(noDropKinds));
     expect(worst.cueLineFrames).toBeGreaterThan(noDropKinds.length);
+  });
+
+  it('plays the sound of every cue kind it selects, and the twin plays none (#3306)', async () => {
+    const worst = await wholeRide('worst');
+    const twin = await wholeRide('twin');
+    const expected = new Set(worst.cued.map((kind) => GROUP_RIDE_CUE_SOUND[kind]));
+    // Each sound reached the audio port: the ride's cues were not only drawn and said.
+    expect(new Set(worst.sounded)).toStrictEqual(expected);
+    expect(expected.size).toBeGreaterThan(5);
+    // The same ride, ridden alone with the same device settings, is silent.
+    expect(twin.sounded).toStrictEqual([]);
   });
 
   it('takes a pull, presses pull off, sits in, is gapped, falls off the back, is swept, waits to a stop and regroups over a climb', async () => {
@@ -1938,12 +2219,13 @@ async function rideErg(group: boolean): Promise<ErgRun> {
   const stamp = (): void => {
     while (frames.length < written.length) frames.push(frame);
   };
+  let view: Mounted | undefined;
   try {
     await controller.pair('trainer');
     await controller.requestTrainerControl();
     await controller.start();
     expect(controller.startWorkout(INTERVALS, ERG_THRESHOLD)).toBe(true);
-    mounted = await mount(
+    view = await mount(
       <GameView
         port={port}
         renderer={() => Promise.resolve(renderer)}
@@ -1951,21 +2233,23 @@ async function rideErg(group: boolean): Promise<ErgRun> {
         now={() => nowMs}
       />,
     );
+    mounted = view;
     await flush();
     if (group) {
       await clickThrough(
-        queryAll<HTMLInputElement>(mounted.container, 'input[type="checkbox"]').find((input) =>
+        queryAll<HTMLInputElement>(view.container, 'input[type="checkbox"]').find((input) =>
           (input.closest('label')?.textContent ?? '').includes('Ride with a group'),
         ),
       );
     }
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('Ride '),
       ),
     );
     stamp();
     for (frame = 1; frame <= ERG_FRAMES; frame += 1) {
+      owned(view, frame);
       const due = pending;
       if (due.length === 0)
         throw new Error(`the ride stopped asking for frames at ${String(frame)}`);
@@ -1985,7 +2269,7 @@ async function rideErg(group: boolean): Promise<ErgRun> {
     const given = [...seen.given];
     const endedAt = written.length;
     await clickThrough(
-      queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
+      queryAll<HTMLButtonElement>(view.container, 'button').find((button) =>
         (button.textContent ?? '').startsWith('End ride'),
       ),
     );
@@ -1997,8 +2281,8 @@ async function rideErg(group: boolean): Promise<ErgRun> {
     const wire = written.map((bytes, index) => ({ bytes, frame: frames[index] ?? Number.NaN }));
     return { riding: wire.slice(0, endedAt), release: wire.slice(endedAt), given, grouped };
   } finally {
-    mounted?.unmount();
-    mounted = undefined;
+    view?.unmount();
+    if (mounted === view) mounted = undefined;
     controller.dispose();
     await flush();
     seen.forceOffered = false;

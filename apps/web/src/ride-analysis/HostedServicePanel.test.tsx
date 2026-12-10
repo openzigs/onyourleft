@@ -11,7 +11,8 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 
-import type { InstanceState } from '../instance/instance-port';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
+import type { HeldSealedSession, InstanceState } from '../instance/instance-port';
 import { scriptedInstance } from '../instance/testing';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
@@ -50,6 +51,7 @@ import {
   hostedTestText,
   hostedWithdrawLabel,
 } from './hosted-consent';
+import { createHostedSettingsPort } from './hosted-settings';
 import {
   SCRIPTED_HOSTED_KEY,
   scriptedHostedSettings,
@@ -269,6 +271,57 @@ describe('agreeing', () => {
     },
   );
 
+  // #3512: the instance's own key, offered to a rider with no key of their own
+  // on the project's hosted instance. Literal on purpose, as above.
+  it('names the service on the instance’s own key, says whose key it is and what it covers, and offers no remove', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' },
+        consent: null,
+      }),
+    );
+    const box = agreeBox();
+    const shown =
+      document.getElementById(box?.getAttribute('aria-describedby') ?? '')?.textContent ?? '';
+    expect(shown).toContain(
+      `This sends your ride, from your instance, to ${SCRIPTED_HOSTED_KEY.origin}.`,
+    );
+    expect(shown).toContain(
+      "This service is reached on your instance's own key, which whoever runs your instance pays for, not on a key of yours.",
+    );
+    // #4004: the version of 2026-12-09 names the AI pacer and AI bots, what each sends and the minutes.
+    expect(shown).toContain(
+      'This agreement also covers the AI pacer and the AI bots, each only once you turn it on for a ride and agree to it there.',
+    );
+    expect(shown).toContain('your power per kilogram, cadence and heart rate');
+    expect(shown).toContain('your place in the race');
+    expect(shown).toContain('counts against your monthly minutes');
+    expect(shown).toContain(
+      'The bike-fit check does not use this service; if it ever does, you are asked again first.',
+    );
+    expect(shown).not.toContain('The AI pacer, the AI bots and the bike-fit check do not use');
+    expect(shown).toContain('Your instance deletes them when you withdraw your agreement.');
+    expect(shown).not.toContain('It also deletes them when you remove your key');
+    expect(shown).not.toContain('Your key is held by your instance');
+    expect(text()).toContain('Your instance offers you its own key for');
+    expect(queryAll(panel()!, 'button').map((each) => each.textContent)).not.toContain(
+      HOSTED_REMOVE_BUTTON,
+    );
+  });
+
+  it('offers no test button on the instance’s own key even once agreed: the test question never runs on it', async () => {
+    await open(
+      scriptedHostedSettings({
+        key: { ...SCRIPTED_HOSTED_KEY, setBy: 'instance-shared' },
+        consent: { origin: ENDPOINT },
+      }),
+    );
+    expect(agreeBox()?.checked).toBe(true);
+    expect(queryAll(panel()!, 'button').map((each) => each.textContent)).not.toContain(
+      HOSTED_TEST_BUTTON,
+    );
+  });
+
   it('records the consent for the service the INSTANCE named, and withdraws it', async () => {
     const scripted = scriptedHostedSettings({ key: SCRIPTED_HOSTED_KEY, consent: null });
     await open(scripted);
@@ -394,5 +447,38 @@ describe('the test question', () => {
     await activateWithKeyboard(button(HOSTED_TEST_BUTTON));
     await settle();
     expect(text()).toContain('Your instance did not say how it went.');
+  });
+});
+
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('says to confirm the address when storing the key was held, through the production port', async () => {
+    // The production port over a sealed session whose instance holds every write,
+    // as `apps/instance` §`handler.ts` answers a held route.
+    const held = {
+      kind: 'open',
+      token: 'session-token',
+      account: { origin: 'https://i.example' },
+      sealed: {
+        call: (method: string) =>
+          Promise.resolve(
+            method === 'GET'
+              ? { status: 200, body: { key: null, consent: null } }
+              : {
+                  status: 403,
+                  body: { error: { code: 'account_unconfirmed', message: 'Confirm.' } },
+                },
+          ),
+      },
+    } as unknown as HeldSealedSession;
+    const port = createHostedSettingsPort({
+      session: () => Promise.resolve(held),
+      storage: undefined,
+      guard: () => Promise.resolve({ words: [], zones: [] }),
+    });
+    await open({ port } as unknown as ScriptedHostedSettings);
+    await storeKey();
+    expect(text()).toContain(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(text()).toContain(HOSTED_NO_KEY);
+    expect(field('The model’s name').value).toBe('a-model');
   });
 });

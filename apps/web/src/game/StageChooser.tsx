@@ -57,7 +57,7 @@
  */
 
 import { Check, Info } from 'lucide-react';
-import { useId, useState, type JSX } from 'react';
+import { useEffect, useId, useState, type JSX } from 'react';
 
 import {
   BOT_TIER_WATTS_PER_KILOGRAM,
@@ -78,33 +78,61 @@ import {
 } from '@onyourleft/domain';
 import type { UnitSystem } from '@onyourleft/store';
 
+import { AdvancedOptions } from '../design/AdvancedOptions';
 import { Button, ButtonLink } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { ProfileShape } from '../design/illustration/ProfileShape';
 import { StatusMessage } from '../design/StatusMessage';
 import { Stepper } from '../design/Stepper';
 import { NO_ROUTES_YET } from '../routes/two-importers';
-import { hrefFor, routeById, ROUTE_BUILDER_ROUTE } from '../shell/routes';
+import {
+  coursesRouteFor,
+  hrefFor,
+  hrefForSettingsGroup,
+  routeById,
+  ROUTE_BUILDER_ROUTE,
+} from '../shell/routes';
 import { isNativeShell, platformCapacitor } from '../support/capacitor';
 import { formatDistance, formatSmallDistance, measurementText } from '../units/format';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type { PacerStatus } from '../instance/pacer-port';
 import type { PacerChoice } from './pacer-choice';
 import { REALISTIC_DOWNLOAD_SIZE_TEXT, realisticWorldChosenText } from './realistic-assets';
-import { RIDING_POSITIONS, RIDING_POSITION_ORDER, type RidingPosition } from './rider';
+import {
+  DEFAULT_RIDING_POSITION,
+  RIDING_POSITIONS,
+  RIDING_POSITION_ORDER,
+  type RidingPosition,
+} from './rider';
 import { RIDE_SKY_CHOICES, type RideSkyChoice } from './ride-sky';
 import { MAXIMUM_BEARING_DEGREES, type WindChoice, type WindProblemField } from './wind-choice';
+import { levelHousesText } from './delivery/levels/catalogue';
 import { DAYS_IN_WEEK, FEWEST_DELIVERY_HOUSES, type WeekProgress } from './delivery/round';
+import {
+  LEVEL_WEATHER_CHOICES,
+  type LevelSky,
+  type LevelWeatherChoice,
+} from './delivery/levels/level-weather';
 import { corridorStateText, type CorridorState } from './world-data/corridor';
 import { BOT_TIER_TEXT } from './hud/lap-race-hud';
-import { LAP_RACE_MOST_BOTS, LAP_RACE_MOST_LAPS, type LapRaceChoice } from './lap-race/choice';
+import { pullLengthText } from './hud/GroupRideControls';
 import {
+  GROUP_PULL_SECONDS_CHOICES,
   GROUP_RIDE_AVERAGE_TEXT,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
+  GROUP_RIDE_PLANNING_DELAY_MS,
+  GROUP_RIDE_PLANNING_TEXT,
   GROUP_WALKTHROUGH_OFFER_TEXT,
   type GroupRideAsked,
   type GroupRideChoice,
 } from './group-ride/choice';
+import {
+  AI_BOTS_RACE_TEXT,
+  LAP_RACE_MOST_BOTS,
+  LAP_RACE_MOST_LAPS,
+  type LapRaceChoice,
+} from './lap-race/choice';
 import { isOpenWorldRouteId } from './open-world/route-id';
 import {
   PREVIEW_DEFAULT_WATTS,
@@ -182,6 +210,9 @@ const GROUP_UNAVAILABLE_ID = 'oyl-game-group-unavailable';
 /** The group ride's speed box and size select (#3303), labelled by a `<label for>` as the boxes below are. */
 const GROUP_SPEED_ID = 'oyl-game-group-speed';
 const GROUP_SIZE_ID = 'oyl-game-group-size';
+/** The rider's pull select (#3700), and what it is described by. */
+const GROUP_PULL_ID = 'oyl-game-group-pull';
+const GROUP_PULL_HINT_ID = 'oyl-game-group-pull-hint';
 /** The group ride's kind select (#3420). */
 const GROUP_KIND_ID = 'oyl-game-group-kind';
 /** The coaching level select (#3422), labelled the same way. */
@@ -192,6 +223,55 @@ const GROUP_SUGGEST_ID = 'oyl-game-group-suggest';
 
 /** What the average is, over the route or each lap (#3447): what the speed box is described by. */
 const GROUP_AVERAGE_ID = 'oyl-game-group-average';
+
+/** The id of the line that says the group's plan is being made, which *Ride* is described by then (#3614). */
+const GROUP_PLANNING_ID = 'oyl-game-group-planning';
+
+/**
+ * Whether to SAY that the group's plan is being made — #3614, the owner's
+ * ruling of 2026-12-01: only once it has been in the making for
+ * {@link GROUP_RIDE_PLANNING_DELAY_MS}, so a short route's plan, which lands
+ * inside that, does not flash a sentence nobody can read. *Ride* is busy for
+ * the whole of the making either way; this holds back the words alone.
+ *
+ * One wait for one stretch of planning: a newer change that supersedes the
+ * solve under way keeps `planning` true, so the wait is not begun again and a
+ * rider stepping the pace is told once. The plan landing ends the stretch,
+ * and the next one waits afresh.
+ */
+function usePlanningSaid(planning: boolean): boolean {
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!planning) return undefined;
+    const timer = setTimeout(() => {
+      setWaited(true);
+    }, GROUP_RIDE_PLANNING_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+      setWaited(false);
+    };
+  }, [planning]);
+  return planning && waited;
+}
+
+/** The line beside *Ride* that says the group's plan is being made (#3614): where and why is at its one use. */
+function GroupPlanningLine(props: { readonly offer: GroupRideOffer }): JSX.Element {
+  const { offer } = props;
+  const said = usePlanningSaid(offer.asked.planning === true);
+  return (
+    <p
+      id={GROUP_PLANNING_ID}
+      role="status"
+      className={
+        offer.unavailable === undefined && offer.chosen
+          ? 'oyl-chooser__planning oyl-chooser__planning--held'
+          : 'oyl-chooser__planning'
+      }
+    >
+      {said ? GROUP_RIDE_PLANNING_TEXT : ''}
+    </p>
+  );
+}
 
 /**
  * The three number boxes' ids — #994. Each box is labelled by a `<label for>`
@@ -301,6 +381,13 @@ export interface GroupRideOffer {
   /** How many bots ride in the line. */
   readonly bots: number;
   readonly onBots: (value: number) => void;
+  /**
+   * The rider's pull the ride starts at, seconds (#3700): one of
+   * `group-ride/choice.ts` §`GROUP_PULL_SECONDS_CHOICES`. On a phone, where
+   * the ride draws no control for it, this is how a rider chooses one.
+   */
+  readonly pull: number;
+  readonly onPull: (value: number) => void;
   /** The kind of ride (#3420): no-drop unless the rider chose a drop ride. */
   readonly kind: GroupRideKind;
   readonly onKind: (value: GroupRideKind) => void;
@@ -387,8 +474,16 @@ export interface AiBotsOffer {
   readonly onConsent: () => void;
   /** Withdraw the rider's consent (ADR 0071 D-5.4). */
   readonly onWithdraw: () => void;
-  /** The last consent call could not reach the instance. */
-  readonly problem: boolean;
+  /**
+   * The last consent call could not reach the instance, or the hosted
+   * sign-up held it until the rider's address is confirmed (#3983).
+   */
+  readonly problem: 'unreachable' | 'unconfirmed' | undefined;
+  /**
+   * #4004: the model is the AI service the project's hosted instance reaches
+   * on its own key, and {@link modelAddress} is that service's origin.
+   */
+  readonly hosted?: true;
 }
 
 /**
@@ -406,8 +501,8 @@ export const AI_BOTS_TEXT = {
     'Nothing in the race changes what your trainer is sent.',
   consentTitle: 'Agree to AI bots',
   consent: (instance: string, modelAddress: string): string =>
-    `Every few seconds of the race, this device sends the race as it stands to your instance ` +
-    `at ${instance}, and your instance asks its own model at ${modelAddress} for the bots’ ` +
+    `About once a second during the race, this device sends the race as it stands to your ` +
+    `instance at ${instance}, and your instance asks its own model at ${modelAddress} for the bots’ ` +
     `moves. What is sent: each bot’s place, gaps, energy and move, and your place, who is just ` +
     `ahead of you, your gaps, whether you are drafting, and your watts per kilogram. No ` +
     `location, no names and no dates. Your instance keeps none of it. ` +
@@ -418,12 +513,37 @@ export const AI_BOTS_TEXT = {
     `You agreed to your instance at ${instance} asking its model at ${modelAddress}.`,
   withdraw: 'Withdraw consent',
   problem: 'Your instance could not be reached. Try again when it is.',
+  /**
+   * #4004: on the project's hosted instance, where the model is an AI service
+   * on the instance's own key. Approved by the owner on 2026-12-09.
+   */
+  hostedHint:
+    'An AI service your instance reaches on its own key picks the bots’ moves as the race ' +
+    'goes, within your monthly AI minutes. The bots keep their strength and tire as usual, and ' +
+    'any move the model misses is ridden the usual way. Nothing in the race changes what your ' +
+    'trainer is sent.',
+  hostedConsent: (instance: string, service: string): string =>
+    `About once a second during the race, this device sends the race as it stands to your ` +
+    `instance at ${instance}, and your instance asks the AI service at ${service}, on your instance’s ` +
+    `own key, for the bots’ moves. What is sent: each bot’s place, gaps, energy and move, and ` +
+    `your place in the race, who is just ahead of you, your gaps, whether you are drafting, and ` +
+    `your watts per kilogram. No location, no names and no dates. That service is not yours ` +
+    `and not ours, and is asked to keep none of it. Your instance keeps none of it either, but ` +
+    `counts each minute of the race with a call against your monthly AI minutes; when they are ` +
+    `used, or the instance’s AI budget for the month is, the bots race on their own. You can ` +
+    `withdraw this at any time.`,
+  hostedConsented: (instance: string, service: string): string =>
+    `You agreed to your instance at ${instance} asking the AI service at ${service}.`,
 } as const;
 
 /**
  * The AI bots switch, and the consent it asks for — #2710. A race chosen with
  * it and no consent is the seeded race: the consent is asked here, on the
  * first race, and again after a withdrawal or a change of model address.
+ *
+ * #2868: chosen with the consent given, the race will be against AI bots, and
+ * the line the standings used to carry for the whole race says so here,
+ * worded as it was (`lap-race/choice.ts` §`AI_BOTS_RACE_TEXT`).
  */
 function AiBotsControl(props: {
   readonly ai: AiBotsOffer;
@@ -447,7 +567,7 @@ function AiBotsControl(props: {
         {AI_BOTS_TEXT.label}
       </label>
       <p id={id('ai-hint')} className="tw:m-0">
-        {AI_BOTS_TEXT.hint}
+        {ai.hosted === true ? AI_BOTS_TEXT.hostedHint : AI_BOTS_TEXT.hint}
       </p>
       {chosen && !ai.consented ? (
         <div
@@ -460,7 +580,10 @@ function AiBotsControl(props: {
             <strong>{AI_BOTS_TEXT.consentTitle}</strong>
           </p>
           <p id={id('ai-consent')} className="tw:m-0">
-            {AI_BOTS_TEXT.consent(ai.instance, ai.modelAddress)}
+            {(ai.hosted === true ? AI_BOTS_TEXT.hostedConsent : AI_BOTS_TEXT.consent)(
+              ai.instance,
+              ai.modelAddress,
+            )}
           </p>
           <button type="button" className="oyl-button" onClick={ai.onConsent}>
             {AI_BOTS_TEXT.agree}
@@ -478,7 +601,12 @@ function AiBotsControl(props: {
       ) : null}
       {ai.consented ? (
         <>
-          <p className="tw:m-0">{AI_BOTS_TEXT.consented(ai.instance, ai.modelAddress)}</p>
+          <p className="tw:m-0">
+            {(ai.hosted === true ? AI_BOTS_TEXT.hostedConsented : AI_BOTS_TEXT.consented)(
+              ai.instance,
+              ai.modelAddress,
+            )}
+          </p>
           <button
             type="button"
             className="oyl-button oyl-button--secondary"
@@ -488,8 +616,13 @@ function AiBotsControl(props: {
           </button>
         </>
       ) : null}
+      {chosen && ai.consented ? <p className="tw:m-0">{AI_BOTS_RACE_TEXT.racing}</p> : null}
       <p role="status" className="tw:m-0">
-        {ai.problem ? AI_BOTS_TEXT.problem : ''}
+        {ai.problem === 'unreachable'
+          ? AI_BOTS_TEXT.problem
+          : ai.problem === 'unconfirmed'
+            ? ACCOUNT_UNCONFIRMED_TEXT
+            : ''}
       </p>
     </div>
   );
@@ -532,7 +665,51 @@ export interface LevelOffer {
    * never one of the rider's routes' counts (review of PR #2378, round 3).
    */
   readonly houses: number;
+  /**
+   * #2970: how many of {@link houses} get no parcel, the level's own count
+   * (`catalogue.ts` §`LevelListing.noDelivery`), so the setup says the houses
+   * the HUD will count as left.
+   */
+  readonly noDelivery: number;
+  /**
+   * #2578: the round's weather and light to choose, beside the round's
+   * switch. `undefined` offers no choice.
+   */
+  readonly weather?: LevelWeatherOffer | undefined;
 }
+
+/**
+ * The weather and light a level's round rides in, as the setup offers it —
+ * #2578: the level's own (its file's, `own`), or clear, rain or dusk.
+ */
+export interface LevelWeatherOffer {
+  readonly own: LevelSky;
+  readonly chosen: LevelWeatherChoice;
+  readonly onChoose: (choice: LevelWeatherChoice) => void;
+}
+
+/**
+ * The words of the weather choice — #2578, for the owner's approval: the
+ * project's own. The level's own names what it is, so a rider can tell
+ * whether choosing it changes anything.
+ */
+export const LEVEL_WEATHER_TEXT = {
+  legend: 'Weather',
+  level: (own: LevelSky): string => `Level’s own: ${skyName(own)}`,
+  clear: 'Clear',
+  rain: 'Rain',
+  dusk: 'Dusk',
+  hint: 'In rain and at dusk a house’s marker shows only once you are close to it. The weather changes nothing your trainer is sent.',
+} as const;
+
+/** A weather and light in words: *"clear"*, *"rain"*, *"dusk"* or *"rain at dusk"*. */
+function skyName(sky: LevelSky): string {
+  if (sky.weather === 'rain') return sky.light === 'dusk' ? 'rain at dusk' : 'rain';
+  return sky.light === 'dusk' ? 'dusk' : 'clear';
+}
+
+/** The weather choice's hint — #2578. One chooser a page, so a fixed id. */
+export const LEVEL_WEATHER_HINT_ID = 'oyl-chooser-level-weather-hint';
 
 /**
  * The rider-facing words of a built-in level in the setup — #2362, round 2,
@@ -673,6 +850,23 @@ interface RoutePickerProps {
    */
   readonly onPreview?:
     ((route: RidableRoute, rider: SimulatedRider, position: RidingPosition) => void) | undefined;
+  /**
+   * #4008: why the last press of *Preview* handed the picker back without
+   * riding — one of `simulated-rider.ts` §`PREVIEW_REFUSED` — said beside the
+   * button.
+   * `undefined` says nothing.
+   */
+  readonly previewRefused?: string | undefined;
+  /**
+   * #2579: the setup opened from Delivery's own course picker (the Games tab,
+   * `shell/routes.ts` §`hrefForGamePlay`): Delivery's own setup, the chosen
+   * course, its round and Ride, and none of the trainer game's route cards
+   * and loadout. Only where a round is offered on the chosen course (the
+   * realistic world, or a built-in level); anywhere else the whole setup.
+   */
+  readonly focus?: 'delivery' | undefined;
+  /** #2579: the rider asked for the whole setup from Delivery's own. */
+  readonly onAllOptions?: (() => void) | undefined;
   readonly onStart: (
     route: RidableRoute,
     ghost: boolean,
@@ -850,12 +1044,17 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // in it would be #237's defect again.
   const groupRide = onCircuit || onOpenWorld || onLevel ? undefined : props.groupRide;
   const groupRefused = groupRide?.asked.problem !== undefined;
+  // #3614: the group's plan is being made. *Ride* is busy, described by the
+  // line that says so, and a press is ignored until the plan is known: a ride
+  // started now would have no group in it, or would stop to solve one.
+  const groupPlanning = groupRide?.asked.planning === true;
   const refused = pacerRefused || windRefused || groupRefused;
   const describedBy =
     [
       pacerRefused ? PACER_PROBLEM_ID : undefined,
       windRefused ? WIND_PROBLEM_ID : undefined,
       groupRefused ? GROUP_PROBLEM_ID : undefined,
+      groupPlanning ? GROUP_PLANNING_ID : undefined,
     ]
       .filter((id) => id !== undefined)
       .join(' ') || undefined;
@@ -900,9 +1099,13 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       : undefined;
   const courseOf = (route: RidableRoute): CourseLine | undefined => {
     if (route.id === levelId) {
-      return levelCourse === undefined || deliveryOffer === undefined
-        ? undefined
-        : deliveryCourseLine(levelCourse, deliveryOffer.week);
+      if (levelCourse === undefined || props.level === undefined) return undefined;
+      // #2970: a level's round is its own houses, whatever the week holds, said as
+      // the setup says them below: never the week's smaller count, never "up to".
+      const line = deliveryCourseLine(levelCourse, { houses: props.level.houses });
+      return line.holds === true
+        ? { ...line, text: `Delivery: ${levelHousesText(props.level)}` }
+        : line;
     }
     return courses === undefined
       ? undefined
@@ -977,6 +1180,77 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
     props.lapRace === undefined || onLevel || onOpenWorld ? undefined : (
       <LapRaceControl offer={props.lapRace} route={chosen} builtIn={onCircuit} idPrefix={ids} />
     );
+  // #3647: the bot paragraph is behind the ⓘ while the race's pace chips are on the panel.
+  const raceOnPanel =
+    lapRace !== undefined && chosen.profile.loop && (onCircuit || props.lapRace?.chosen === true);
+  // #3647: *Preview without a trainer* plays a saved route, so not a circuit or the open world.
+  const preview =
+    props.onPreview === undefined || onCircuit || onOpenWorld ? null : (
+      <PreviewControl
+        route={chosen}
+        asking={props.asking}
+        refused={props.previewRefused}
+        onPreview={(rider) => {
+          props.onPreview?.(chosen, rider, props.position);
+        }}
+        idPrefix={ids}
+      />
+    );
+  /**
+   * #3647: how many of Advanced's settings are not at their default, read off
+   * the PROPS — what the ride is started with — and never off what the
+   * disclosure remembers. The preview is a tool, not a setting: never counted.
+   */
+  const advancedChanged =
+    (props.position === DEFAULT_RIDING_POSITION ? 0 : 1) + (props.withWind ? 1 : 0);
+  // #2579: Delivery's own setup — the course, its round and Ride — where the
+  // rider came from Delivery's course picker and a round is offered here.
+  if (props.focus === 'delivery' && deliveryOffer !== undefined && !onCircuit && !onOpenWorld) {
+    return (
+      <DeliverySetup
+        notices={notices}
+        route={chosen}
+        units={props.units}
+        course={courseOf(chosen)}
+        week={deliveryOffer.week}
+        onLevel={onLevel}
+        // ADR 0065 D-6.5: a level's credit beside it, here as on its card.
+        levelCredit={onLevel ? props.level?.credit : undefined}
+        // #2578: a level's weather is chosen here too, not only on the whole setup.
+        levelWeather={onLevel ? props.level?.weather : undefined}
+        asking={props.asking}
+        recording={props.recording}
+        onRide={() => {
+          // A Delivery round and nothing else: no ghost, no pacer and no
+          // wind, which this setup does not offer, in the position chosen.
+          void props.onStart(
+            chosen,
+            false,
+            undefined,
+            undefined,
+            props.position,
+            false,
+            true,
+            undefined,
+          );
+        }}
+        onAllOptions={props.onAllOptions}
+        preview={
+          props.onPreview === undefined ? undefined : (
+            <PreviewControl
+              route={chosen}
+              asking={props.asking}
+              refused={props.previewRefused}
+              onPreview={(rider) => {
+                props.onPreview?.(chosen, rider, props.position);
+              }}
+              idPrefix={ids}
+            />
+          )
+        }
+      />
+    );
+  }
   return (
     <div className="oyl-game__picker oyl-chooser">
       {/*
@@ -1016,10 +1290,12 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             // as while a box refuses. The click is not guarded on `asking`
             // here — `GameView` §`startingRef` refuses it, so the refusal
             // holds for a press that lands before this re-renders.
-            unavailable={refused || props.asking}
+            // #3614: and busy while the group's plan is being made.
+            unavailable={refused || props.asking || groupPlanning}
+            busy={groupPlanning}
             describedBy={describedBy}
             onClick={() => {
-              if (refused) {
+              if (refused || groupPlanning) {
                 return;
               }
               if (onCircuit) {
@@ -1064,6 +1340,26 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           has, and a rider with no recording running — most riders, at this
           screen — would otherwise have one more above it on every phone.
         */}
+        {/*
+          #3614, the owner's rulings of 2026-12-01: the app says when the
+          group's plan is being made, BESIDE *Ride* — the control that waits
+          for it — straight after it in the reading order and under it on the
+          screen, so it moves nothing #940 measures above. Its words wait
+          `GROUP_RIDE_PLANNING_DELAY_MS` (`usePlanningSaid`).
+
+          ⚠️ A live region that is THERE before it has words in it: one that
+          arrives with its words is not announced. So it is mounted wherever
+          the group's control is, with the switch off too (the PR's review:
+          under the switch's own `on` it arrived with the first plan's words,
+          and the switch being turned on was the one change said to nobody).
+          Polite, so it does not interrupt, and empty once the plan is known.
+          *Ride* is described by it while the plan is being made.
+
+          With the switch on it holds a line's height whether or not it has
+          words (`theme.css` §`.oyl-chooser__planning`), so the words coming
+          and going move no control under a rider who is stepping the pace.
+        */}
+        {groupRide === undefined ? null : <GroupPlanningLine offer={groupRide} />}
         {props.recording === undefined ? undefined : <RecordingLine offer={props.recording} />}
       </div>
       <h2 id={headingId}>Choose a route</h2>
@@ -1098,7 +1394,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
       />
       <div className="oyl-chooser__loadout tw:relative tw:mb-md tw:bg-surface-raised tw:rounded-card">
         <h3 className="oyl-chooser__loadout-title tw:mt-0">Your ride</h3>
-        <LoadoutHelp />
+        <LoadoutHelp lapRace={raceOnPanel} />
         {/*
           #1970: on a loop the race comes FIRST in the loadout, so on a
           1280×800 tablet its switch is on the screen under Ride without a
@@ -1154,21 +1450,10 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
             }}
           />
         )}
-        <PositionControl position={props.position} onPosition={props.onPosition} />
-        <WindControls
-          withWind={props.withWind}
-          onWind={props.onWind}
-          speed={props.windSpeed}
-          onSpeed={props.onWindSpeed}
-          fromBearing={props.windFrom}
-          onFromBearing={props.onWindFrom}
-          speedUnit={props.windUnit}
-          problem={props.air.problem}
-          field={props.air.field}
-        />
         {/*
           #3281: the ride's light and weather, on every card but a level's,
           and not while a Delivery round is chosen: a round rides in its own.
+          #3647: it stays out of Advanced, straight before the Delivery switch.
         */}
         {props.sky === undefined || onLevel || deliveryOffer?.chosen === true ? null : (
           <RideSkyControl offer={props.sky} />
@@ -1177,22 +1462,152 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
           <DeliveryControl
             offer={deliveryOffer}
             onLevel={onLevel}
+            level={onLevel ? props.level : undefined}
             // #2294: said beside the switch too, for the route chosen.
             chosenCourse={courseOf(chosen)}
           />
         )}
+        {/* #2578: on a level, the round's weather, under its switch. */}
+        {!onLevel || props.level?.weather === undefined ? null : (
+          <LevelWeatherControl offer={props.level.weather} />
+        )}
         {lapRace === undefined || chosen.profile.loop ? null : lapRace}
+        {/*
+          #3647: what most riders never change, LAST in the panel and behind
+          one remembered row, so what says what kind of ride this is stays on
+          the first screen. Nothing in it is a default changed by hiding it:
+          the summary counts what is not at its default, and a wind the setup
+          cannot use, which refuses Ride, holds it open so its reason shows.
+          ⚠️ No sentence about what the trainer is sent goes in here
+          (`AdvancedOptions` §"Where it may go"); the preview's own "nothing
+          paired" sentence is beside the control it describes.
+        */}
+        <AdvancedOptions
+          id="pre-ride"
+          contains={
+            preview === null
+              ? 'riding position and wind'
+              : 'riding position, wind and a preview with no trainer'
+          }
+          changed={advancedChanged}
+          forceOpen={windRefused || props.previewRefused !== undefined}
+        >
+          <PositionControl position={props.position} onPosition={props.onPosition} />
+          <WindControls
+            withWind={props.withWind}
+            onWind={props.onWind}
+            speed={props.windSpeed}
+            onSpeed={props.onWindSpeed}
+            fromBearing={props.windFrom}
+            onFromBearing={props.onWindFrom}
+            speedUnit={props.windUnit}
+            problem={props.air.problem}
+            field={props.air.field}
+          />
+          {preview}
+        </AdvancedOptions>
       </div>
-      {props.onPreview === undefined || onCircuit || onOpenWorld ? null : (
-        <PreviewControl
-          route={chosen}
-          asking={props.asking}
-          onPreview={(rider) => {
-            props.onPreview?.(chosen, rider, props.position);
-          }}
-          idPrefix={ids}
-        />
-      )}
+    </div>
+  );
+}
+
+/**
+ * The rider-facing words of Delivery's own setup — #2579, for the owner's
+ * approval: the project's own (DL1).
+ */
+export const DELIVERY_SETUP_TEXT = {
+  heading: 'Your Delivery round',
+  otherCourse: 'Choose another course',
+  allOptions: 'All ride options',
+  allOptionsHint:
+    'Ride with a pacer, a ghost, wind or another route: the trainer game’s whole setup, with the round still on.',
+} as const;
+
+/**
+ * Delivery's own setup — #2579, the owner on the tablet: *"the menu to get
+ * into the game seems quirky. Seems to bring you to the regular trainer game
+ * which is a hard flow to follow."* Reached from Delivery's course picker, so
+ * the course is already chosen: the standing notices and Ride first (#940's
+ * order, so #503's promise is still the last thing before the press), then
+ * the course and its round in words, the way back to the courses, and the
+ * whole setup one press away for a rider who wants a pacer or wind with it.
+ * No route cards, no loadout. Ride is still pressed here: nothing starts a
+ * ride from a link (`shell/routes.ts` §`hrefForGameRoute`).
+ */
+function DeliverySetup(props: {
+  readonly notices: readonly JSX.Element[];
+  readonly route: RidableRoute;
+  readonly units: UnitSystem;
+  readonly course: CourseLine | undefined;
+  readonly week: Pick<WeekProgress, 'day' | 'houses'>;
+  readonly onLevel: boolean;
+  /** A built-in level's OpenStreetMap credit (ADR 0065 D-6.5); absent on a saved route. */
+  readonly levelCredit: string | undefined;
+  /** #2578: a built-in level's weather and light to choose; absent on a saved route. */
+  readonly levelWeather: LevelWeatherOffer | undefined;
+  readonly asking: boolean;
+  readonly recording: RecordingOffer | undefined;
+  readonly onRide: () => void;
+  readonly onAllOptions: (() => void) | undefined;
+  readonly preview: JSX.Element | undefined;
+}): JSX.Element {
+  const headingId = useId();
+  return (
+    // Not `.oyl-chooser`, whose grid sets cards beside a loadout this page has
+    // none of: one column, at the page's reading width.
+    <div className="oyl-game__picker oyl-delivery-setup" data-setup="delivery">
+      <div className="oyl-chooser__lead tw:mb-md">
+        {props.notices.length === 0 ? undefined : (
+          <div className="oyl-chooser__notices">{props.notices}</div>
+        )}
+        <div className="oyl-chooser__go">
+          {/* `aria-disabled` while the trainer is asked, as the whole setup's Ride (#509). */}
+          <Button size="ride" unavailable={props.asking} onClick={props.onRide}>
+            <span className="oyl-chooser__ride-label">Ride {props.route.name}</span>
+          </Button>
+        </div>
+        {props.recording === undefined ? undefined : <RecordingLine offer={props.recording} />}
+      </div>
+      <section className="oyl-panel tw:mb-md" aria-labelledby={headingId}>
+        <h2 id={headingId} className="tw:mt-0">
+          {DELIVERY_SETUP_TEXT.heading}
+        </h2>
+        <h3 className="tw:mt-0 tw:mb-xs">{props.route.name}</h3>
+        <p className="oyl-muted tw:mt-0">{routeFacts(props.route.profile, props.units)}</p>
+        {props.levelCredit === undefined ? null : (
+          <p className="oyl-chooser__circuits-credit" data-credit="level">
+            {props.levelCredit} ·{' '}
+            <a href={hrefFor(routeById('credits'))}>{BUILT_IN_CIRCUITS_TEXT.licence}</a>
+          </p>
+        )}
+        {props.course === undefined ? null : (
+          <p className={props.course.holds ? 'tw:m-0' : 'oyl-game__problem tw:m-0'}>
+            {props.course.holds
+              ? props.course.text
+              : `${props.course.text}. ${DELIVERY_COURSE_TEXT.chosenNoRound}`}
+          </p>
+        )}
+        {/* A level's round is its own, never the week's (ADR 0065 D-9.3): its line above says it. */}
+        {props.onLevel ? null : <p className="tw:m-0">{deliveryWeekText(props.week)}</p>}
+        {props.levelWeather === undefined ? null : (
+          <LevelWeatherControl offer={props.levelWeather} />
+        )}
+        <p>{props.onLevel ? DELIVERY_CHOICE_TEXT.levelHint : DELIVERY_CHOICE_TEXT.hint}</p>
+        <p className="tw:flex tw:flex-wrap tw:gap-sm tw:mb-0">
+          <ButtonLink variant="secondary" href={hrefFor(coursesRouteFor('delivery'))}>
+            {DELIVERY_SETUP_TEXT.otherCourse}
+          </ButtonLink>
+          {props.onAllOptions === undefined ? null : (
+            <Button variant="secondary" onClick={props.onAllOptions}>
+              {DELIVERY_SETUP_TEXT.allOptions}
+            </Button>
+          )}
+        </p>
+        {props.onAllOptions === undefined ? null : (
+          <p className="oyl-muted tw:mb-0">{DELIVERY_SETUP_TEXT.allOptionsHint}</p>
+        )}
+      </section>
+      {props.preview}
     </div>
   );
 }
@@ -1202,9 +1617,11 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
  * button"): the address switch (`simulated-rider.ts`) cannot be typed in the
  * tablet app, so the same simulated ride is offered here, for the chosen route.
  *
- * ⚠️ **Its own tile, after the loadout and outside it**, because it is not
- * a way of riding: it is a look at the route with nothing paired, and none of
- * the loadout applies to it but the riding position. Its button names what it
+ * ⚠️ **Its own section, last inside the loadout's *Advanced* (#3647)**,
+ * because it is not a way of riding: it is a look at the route with nothing
+ * paired, and none of the loadout applies to it but the riding position, which
+ * is beside it there. Its heading is an `h4`, under the loadout's `h3`. It was
+ * its own tile after the loadout until #3647. Its button names what it
  * does, and the sentence above it says what it does not — the trainer, the
  * recording and sharing — before the press, as #503's promise does for *Ride*.
  *
@@ -1224,6 +1641,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
 function PreviewControl(props: {
   readonly route: RidableRoute;
   readonly asking: boolean;
+  readonly refused: string | undefined;
   readonly onPreview: (rider: SimulatedRider) => void;
   readonly idPrefix: string;
 }): JSX.Element {
@@ -1233,14 +1651,12 @@ function PreviewControl(props: {
   const headingId = `${props.idPrefix}-preview`;
   const powerId = `${props.idPrefix}-preview-power`;
   const problemId = `${props.idPrefix}-preview-problem`;
+  const refusedId = `${props.idPrefix}-preview-refused`;
   return (
-    <section
-      className="oyl-chooser__preview tw:mb-md tw:bg-surface-raised tw:rounded-card"
-      aria-labelledby={headingId}
-    >
-      <h3 id={headingId} className="tw:mt-0">
+    <section className="oyl-chooser__preview" aria-labelledby={headingId}>
+      <h4 id={headingId} className="tw:mt-0">
         Preview without a trainer
-      </h3>
+      </h4>
       <p>Ride this route at a steady power with nothing paired. Not recorded or shared.</p>
       <div className="tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
         <label htmlFor={powerId}>Power, watts</label>
@@ -1296,7 +1712,13 @@ function PreviewControl(props: {
         variant="secondary"
         size="ride"
         unavailable={read.problem !== undefined || props.asking}
-        describedBy={read.problem === undefined ? undefined : problemId}
+        describedBy={
+          read.problem !== undefined
+            ? problemId
+            : props.refused === undefined
+              ? undefined
+              : refusedId
+        }
         onClick={() => {
           if (read.watts === undefined) return;
           props.onPreview(previewRider(read.watts, speedup));
@@ -1304,6 +1726,11 @@ function PreviewControl(props: {
       >
         <span className="oyl-chooser__ride-label">Preview {props.route.name}</span>
       </Button>
+      {props.refused === undefined ? null : (
+        <p className="oyl-game__problem tw:m-0" id={refusedId} role="alert">
+          {props.refused}
+        </p>
+      )}
     </section>
   );
 }
@@ -1613,7 +2040,7 @@ function RealisticWorldLine(): JSX.Element {
       <p className="tw:m-0 tw:flex-1">
         <span className="oyl-chooser__world-label">Realistic world</span>
         {' · '}
-        <a href={hrefFor(routeById('settings'))}>Change in Settings</a>
+        <a href={hrefForSettingsGroup('games-and-world')}>Change in Settings</a>
       </p>
       <details className="oyl-chooser__world-more">
         <summary>
@@ -1661,7 +2088,12 @@ export const LOADOUT_HELP: readonly string[] = [
   'A wind blows from the direction you set for the whole ride, so it is a headwind or a tailwind as the road turns.',
 ];
 
-function LoadoutHelp(): JSX.Element {
+/**
+ * @param lapRace the race's pace chips are on the panel, so the paragraph on
+ *   how a bot's figure moves is here, after the rest (#3647; it was under the
+ *   chips, and every word of it is still on the route).
+ */
+function LoadoutHelp(props: { readonly lapRace: boolean }): JSX.Element {
   return (
     <details className="oyl-chooser__help">
       <summary>
@@ -1672,6 +2104,7 @@ function LoadoutHelp(): JSX.Element {
         {LOADOUT_HELP.map((paragraph) => (
           <p key={paragraph}>{paragraph}</p>
         ))}
+        {props.lapRace ? <p>{LAP_RACE_CHOICE_TEXT.tierLive}</p> : null}
       </div>
     </details>
   );
@@ -1975,6 +2408,8 @@ function DeliveryControl(props: {
   readonly chosenCourse?: CourseLine | undefined;
   /** #2362: the chosen card is a built-in level, whose round is its own houses. */
   readonly onLevel?: boolean;
+  /** #2970: and that level's houses, said in place of the week's day. */
+  readonly level?: Pick<LevelOffer, 'houses' | 'noDelivery'> | undefined;
 }): JSX.Element {
   const noRound = props.chosenCourse?.holds === false ? props.chosenCourse : undefined;
   return (
@@ -2001,10 +2436,53 @@ function DeliveryControl(props: {
         </p>
       )}
       <p id={DELIVERY_WEEK_ID} className="tw:m-0">
-        {deliveryWeekText(props.offer.week)}
+        {/* #2970: a level's round is not the week's: its houses, with no day of the week. */}
+        {props.level === undefined
+          ? deliveryWeekText(props.offer.week)
+          : levelHousesText(props.level)}
       </p>
       <p id={DELIVERY_HINT_ID} className="tw:m-0">
         {props.onLevel === true ? DELIVERY_CHOICE_TEXT.levelHint : DELIVERY_CHOICE_TEXT.hint}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * The weather a level's round rides in — #2578: four options, so chips, as
+ * the lap race's bot tiers are, not a segmented control (`theme.css`
+ * §`.oyl-segmented` stops at three), the level's own first and chosen unless
+ * the rider picks another. A drawing and the markers' reveal only; the hint says the
+ * trainer is not touched (`delivery/levels/level-weather.ts`).
+ */
+function LevelWeatherControl(props: { readonly offer: LevelWeatherOffer }): JSX.Element {
+  const label = (choice: LevelWeatherChoice): string =>
+    choice === 'level' ? LEVEL_WEATHER_TEXT.level(props.offer.own) : LEVEL_WEATHER_TEXT[choice];
+  return (
+    <div className="oyl-game__weather tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
+      <fieldset className="oyl-chips tw:mb-0">
+        <legend>{LEVEL_WEATHER_TEXT.legend}</legend>
+        <div className="oyl-chips__options">
+          {LEVEL_WEATHER_CHOICES.map((choice) => (
+            <label key={choice} htmlFor={`oyl-level-weather-${choice}`}>
+              <input
+                type="radio"
+                id={`oyl-level-weather-${choice}`}
+                name="oyl-level-weather"
+                value={choice}
+                checked={props.offer.chosen === choice}
+                aria-describedby={LEVEL_WEATHER_HINT_ID}
+                onChange={() => {
+                  props.offer.onChoose(choice);
+                }}
+              />
+              {label(choice)}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <p id={LEVEL_WEATHER_HINT_ID} className="tw:m-0">
+        {LEVEL_WEATHER_TEXT.hint}
       </p>
     </div>
   );
@@ -2181,7 +2659,6 @@ function LapRaceControl(props: {
           <p id={id('tiers')} className="tw:m-0">
             {LAP_RACE_CHOICE_TEXT.tierHint()}
           </p>
-          <p className="tw:m-0">{LAP_RACE_CHOICE_TEXT.tierLive}</p>
           <label>
             <input
               type="checkbox"
@@ -2205,7 +2682,9 @@ function LapRaceControl(props: {
           )}
           <p className="tw:m-0">
             {offer.assisted ? LAP_RACE_CHOICE_TEXT.assistedOn : LAP_RACE_CHOICE_TEXT.assistedOff}{' '}
-            <a href={hrefFor(routeById('settings'))}>{LAP_RACE_CHOICE_TEXT.assistedLink}</a>
+            <a href={hrefForSettingsGroup('games-and-world')}>
+              {LAP_RACE_CHOICE_TEXT.assistedLink}
+            </a>
           </p>
         </>
       ) : null}
@@ -2229,6 +2708,12 @@ const GROUP_RIDE_CHOICE_TEXT = {
   } satisfies Readonly<Record<GroupRideKind, string>>,
   speed: (unit: string): string => `Group average speed, ${unit}`,
   size: 'Riders in the group, besides you',
+  // #3700: the rider's pull, as the ride's own control shows a length (`pullLengthText`).
+  pull: 'Your pull on the front',
+  // The second sentence is said only where the ride draws its pull-length control (the owner's
+  // ruling of 2026-12-09): theme.css hides it under the media query that hides that control.
+  pullHint: 'How long each of your turns on the front lasts.',
+  pullHintRide: 'You can change it while you ride.',
   kind: 'Kind of group ride',
   kinds: {
     'no-drop': 'No drop: the group waits for you',
@@ -2355,6 +2840,28 @@ function GroupRideControl(props: {
             {sizes.map((size) => (
               <option key={size} value={String(size)}>
                 {String(size)}
+              </option>
+            ))}
+          </select>
+          <label htmlFor={GROUP_PULL_ID}>{GROUP_RIDE_CHOICE_TEXT.pull}</label>
+          <p id={GROUP_PULL_HINT_ID} className="tw:m-0">
+            {GROUP_RIDE_CHOICE_TEXT.pullHint}{' '}
+            <span className="oyl-game__group-pull-ride-note">
+              {GROUP_RIDE_CHOICE_TEXT.pullHintRide}
+            </span>
+          </p>
+          <select
+            id={GROUP_PULL_ID}
+            className="oyl-input"
+            value={String(offer.pull)}
+            aria-describedby={GROUP_PULL_HINT_ID}
+            onChange={(event) => {
+              offer.onPull(Number(event.target.value));
+            }}
+          >
+            {GROUP_PULL_SECONDS_CHOICES.map((seconds) => (
+              <option key={seconds} value={String(seconds)}>
+                {pullLengthText(seconds)}
               </option>
             ))}
           </select>
@@ -2667,20 +3174,30 @@ function AiPacerControls(props: { readonly control: AiPacerControl }): JSX.Eleme
       </label>
       {!control.on ? null : status === 'asking' || status === undefined ? (
         <p className="tw:m-0">{AI_PACER_TEXT.asking}</p>
+      ) : status.kind === 'unconfirmed' ? (
+        // #3983: the hosted sign-up held the consent; the pacer rides as usual.
+        <p className="tw:m-0">{`${AI_PACER_TEXT.unconfirmed} ${ACCOUNT_UNCONFIRMED_TEXT}`}</p>
       ) : status.kind === 'unavailable' ? (
         <p className="tw:m-0">{AI_PACER_TEXT.unavailable}</p>
       ) : status.kind === 'not-offered' ? (
         <p className="tw:m-0">{AI_PACER_TEXT.notOffered}</p>
       ) : status.consented ? (
         <>
-          <p className="tw:m-0">{AI_PACER_TEXT.consented}</p>
+          <p className="tw:m-0">
+            {status.hosted === true ? AI_PACER_TEXT.hostedConsented : AI_PACER_TEXT.consented}
+          </p>
           <Button variant="secondary" onClick={control.onWithdraw}>
             {AI_PACER_TEXT.withdraw}
           </Button>
         </>
       ) : (
         <>
-          <p className="tw:m-0">{aiPacerConsentText(status.instance, status.modelAddress)}</p>
+          <p className="tw:m-0">
+            {(status.hosted === true ? aiPacerHostedConsentText : aiPacerConsentText)(
+              status.instance,
+              status.modelAddress,
+            )}
+          </p>
           <Button onClick={control.onConsent}>{AI_PACER_TEXT.consent}</Button>
         </>
       )}
@@ -2694,8 +3211,14 @@ const AI_PACER_TEXT = {
   asking: 'Asking your instance…',
   unavailable: 'Your instance could not be reached. The pacer rides as usual.',
   notOffered: 'Your instance offers you no AI model now. The pacer rides as usual.',
+  // #3983: draft, said before the hosted hold's sentence.
+  unconfirmed: 'The pacer rides as usual.',
   consented:
     'The AI will coach you on this ride. Write-ups on your server wait until the ride ends.',
+  /** #4004: on the project's hosted instance. Approved by the owner on 2026-12-09. */
+  hostedConsented:
+    'The AI will coach you on this ride, within your monthly AI minutes. When they are used, ' +
+    'the pacer rides as usual.',
   consent: 'Allow the AI pacer',
   withdraw: 'Withdraw consent',
 } as const;
@@ -2708,14 +3231,36 @@ const AI_PACER_TEXT = {
  */
 function aiPacerConsentText(instance: string, modelAddress: string): string {
   return (
-    `Every few seconds this ride sends your gap to the pacer, whether you are in its draft, ` +
-    `the grade ahead, the pacer's last few lines and, from the sensors you have paired, your ` +
-    `power per kilogram, cadence and heart rate, with how they are trending and their zones ` +
-    `if you set thresholds, to the AI model at ${modelAddress}, run by your instance ` +
+    `At the start of the ride and then about once every 30 to 60 seconds, this ride sends your ` +
+    `gap to the pacer, whether you are in its draft, the grade ahead, the pacer's last few ` +
+    `lines and, from the sensors you have paired, your power per kilogram, cadence and heart ` +
+    `rate, with how they are trending and their zones if you set thresholds, to the AI model at ${modelAddress}, run by your instance ` +
     `${instance}. No place, no name and nothing of your trainer is sent. ` +
     // #2835, ADR 0083: the AI no longer picks how the pacer rides, so the consent stops saying so.
     `The app picks how the pacer rides; the AI writes a short line for you and never sets your ` +
     `trainer. The same consent lets AI bots race you. You can withdraw it here at any time.`
+  );
+}
+
+/**
+ * {@link aiPacerConsentText} on the project's hosted instance (#4004): the
+ * same list of what is sent, to the AI service it reaches on its own key, and
+ * what the monthly minutes mean. Approved by the owner on 2026-12-09.
+ */
+function aiPacerHostedConsentText(instance: string, service: string): string {
+  return (
+    `At the start of the ride and then about once every 30 to 60 seconds, this ride sends your ` +
+    `gap to the pacer, whether you are in its draft, the grade ahead, the pacer's last few ` +
+    `lines and, from the sensors you have paired, your power per kilogram, cadence and heart ` +
+    `rate, with how they are trending and their zones if you set thresholds, to your ` +
+    `instance ${instance}, which asks the AI service at ${service} on its own key. That ` +
+    `service is not yours and not ours, and is asked to keep none of it. No place, no name ` +
+    `and nothing of your trainer is sent. ` +
+    `The app picks how the pacer rides; the AI writes a short line for you and never sets your ` +
+    `trainer. Each minute of the ride in which the pacer asks the AI a question counts against ` +
+    `your monthly AI minutes; when they are used, or the instance's AI budget for the month ` +
+    `is, the pacer rides as usual. ` +
+    `The same consent lets AI bots race you. You can withdraw it here at any time.`
   );
 }
 
@@ -2743,7 +3288,9 @@ function PositionControl(props: {
 }): JSX.Element {
   return (
     <div className="oyl-game__position tw:flex tw:flex-col tw:items-start tw:gap-xs tw:mb-sm">
-      <fieldset className="oyl-segmented tw:mb-0">
+      {/* #4007: a stack, one full-width option to a row — the labels are
+          sentences, and three of them in a row fell one-then-two on a phone. */}
+      <fieldset className="oyl-segmented oyl-segmented--stacked tw:mb-0 tw:self-stretch">
         <legend>How you are riding</legend>
         <div className="oyl-segmented__options">
           {RIDING_POSITION_ORDER.map((id) => (

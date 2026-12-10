@@ -42,6 +42,7 @@ import { Button } from '../design/Button';
 import { ScrollTable } from '../design/ScrollTable';
 import { StatusMessage } from '../design/StatusMessage';
 import { formatDuration } from '../format';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import type {
   BoardPeriod,
   BoardScope,
@@ -112,6 +113,9 @@ export function flagSentence(outcome: FlagOutcome, instance: string): string {
       return `${instance} did not take the flag: either you have no counted effort of your own shared on this segment, or what you flagged is no longer there.`;
     case 'unavailable':
       return `${instance} could not be reached, so nothing was flagged.`;
+    // #3983: the hosted sign-up holds the flag until the address is confirmed.
+    case 'unconfirmed':
+      return `Nothing was flagged. ${ACCOUNT_UNCONFIRMED_TEXT}`;
   }
 }
 
@@ -143,6 +147,8 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
       `Your instance did not take ${String(outcome.failed)} ${outcome.failed === 1 ? 'ride' : 'rides'}; nothing about ${outcome.failed === 1 ? 'it' : 'them'} changed there.`,
     );
   }
+  // #3983: what to do about a ride the hosted sign-up held, after what happened.
+  if (outcome.unconfirmed === true) parts.push(ACCOUNT_UNCONFIRMED_TEXT);
   return parts.join(' ');
 }
 
@@ -251,7 +257,9 @@ export function InstanceBoard({
           text:
             outcome === 'refused'
               ? `${instance} did not take this segment, so nothing was published.`
-              : `${instance} could not be reached, so nothing was published.`,
+              : outcome === 'unconfirmed'
+                ? `Nothing was published. ${ACCOUNT_UNCONFIRMED_TEXT}`
+                : `${instance} could not be reached, so nothing was published.`,
         });
       }
     } finally {

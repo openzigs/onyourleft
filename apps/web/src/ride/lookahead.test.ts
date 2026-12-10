@@ -87,3 +87,46 @@ describe('the lookahead — #398', () => {
     );
   });
 });
+
+describe('the lookahead on a test ridden from a starting point — #3682', () => {
+  it('says "your starting point", never a threshold the rider does not have', () => {
+    const sentence = upcomingBlock(TIMELINE, 600 - LEAD, LEAD, 'starting-point')?.sentence;
+    expect(sentence).toBe(
+      'In 10 seconds: harder — 5 minutes at 95 percent of your starting point.',
+    );
+    expect(sentence).not.toMatch(/threshold/);
+  });
+});
+
+describe('after a test’s effort ends, nothing of the effort is said ahead — #3832', () => {
+  // A miniature ramp: steps at 0.6 and 0.7, then a free-ride cool-down at 1200 s.
+  const RAMP = expandWorkout({
+    name: 'Ramp',
+    blocks: [
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(600), target: thresholdShare(0.7) },
+      { kind: 'free-ride', seconds: seconds(300) },
+    ],
+  });
+  const ended = { stage: 'cool-down', effort: { endsAt: 400 }, coolDownStartsAt: 1200 } as const;
+
+  it('ten seconds before the written step change: silent in the cool-down', () => {
+    // The control: the same second, with no stage, says the next step.
+    expect(upcomingBlock(RAMP, 590, LEAD)?.sentence).toContain('70 percent');
+    expect(upcomingBlock(RAMP, 590, LEAD, 'own', ended)).toBeUndefined();
+  });
+
+  it('the cool-down’s end is said where the cool-down ends, as the workout ending', () => {
+    // 300 s of cool-down from 300 s: it ends at 600 s on the ride's clock.
+    expect(upcomingBlock(RAMP, 590, LEAD, 'own', { ...ended, effort: { endsAt: 300 } })).toEqual({
+      boundary: 1500,
+      sentence: 'In 10 seconds, the workout ends.',
+    });
+  });
+
+  it('in the effort the lookahead is as it was', () => {
+    expect(upcomingBlock(RAMP, 590, LEAD, 'own', { ...ended, stage: 'effort' })).toEqual(
+      upcomingBlock(RAMP, 590, LEAD),
+    );
+  });
+});

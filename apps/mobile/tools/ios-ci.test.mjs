@@ -18,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import config from '../capacitor.config.ts';
+import { IOS_KEEP_ALIVE_BACKGROUND_MODES } from '../src/recording/ride-keep-alive.ts';
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../../web/src/design/theme-selection.ts';
 import { paletteColours } from '../../web/src/design/tokens.ts';
 
@@ -29,11 +30,13 @@ import {
   RESOLVE_WAIT_S,
   SOURCE_PRIVACY_MANIFEST,
   STILL_RUNNING_AFTER_S,
+  SWIFT_TESTS_MINIMUM,
   XCODE_FLOOR,
   actoolProblems,
   builtAppProblems,
   builtAssetProblems,
   builtConfigProblems,
+  builtNoticesProblems,
   encryptionProblems,
   withoutIconSize,
   launchedPid,
@@ -45,6 +48,7 @@ import {
   signedAppProblems,
   signingAuthority,
   simulatorFor,
+  swiftTestProblems,
   withRetries,
   xcodeProblems,
 } from './ios-ci.mjs';
@@ -231,6 +235,15 @@ describe('the built Info.plist', () => {
         JSON.stringify(modes),
       ).toHaveLength(1);
     }
+  });
+
+  // #1765: the one shipped feature that needs a background mode is the ride
+  // keep-alive, and these are its modes, so a key added to EXPECTED that no
+  // feature uses is red here, as is a mechanism the build does not declare.
+  it('expects exactly the background modes the ride keep-alive needs (#1765)', () => {
+    expect([...EXPECTED.backgroundModes].sort()).toEqual(
+      [...IOS_KEEP_ALIVE_BACKGROUND_MODES].sort(),
+    );
   });
 
   it('names every difference at once, and refuses what is not a dictionary', () => {
@@ -577,6 +590,74 @@ describe('the built Assets.car — #1759', () => {
   });
 });
 
+describe('the third-party notices in the built app — #1758', () => {
+  // The committed document is what `vite build` copies into dist and
+  // `cap sync ios` into App/App/public, byte for byte; CI runs the same check
+  // on the copy inside the built .app.
+  const document = read('apps', 'web', 'public', 'licences', 'third-party.txt');
+  const closure = JSON.parse(read('apps', 'mobile', 'ios-native-closure.json'));
+  const embedded = ['Capacitor.framework', 'Cordova.framework'];
+
+  it('passes the document this tree ships, with the frameworks CI saw embedded', () => {
+    expect(builtNoticesProblems(document, closure, embedded)).toEqual([]);
+  });
+
+  it('fails a framework in the app that no listed package accounts for', () => {
+    expect(builtNoticesProblems(document, closure, [...embedded, 'Extra.framework'])).toEqual([
+      'Frameworks/Extra.framework is in the app and no package in ' +
+        'apps/mobile/ios-native-closure.json puts it there: it ships with no notice',
+    ]);
+  });
+
+  it('fails a listed framework the app no longer embeds', () => {
+    expect(builtNoticesProblems(document, closure, ['Capacitor.framework'])).toEqual([
+      'Cordova.framework is listed in apps/mobile/ios-native-closure.json and the app does ' +
+        'not embed it: it no longer ships',
+    ]);
+  });
+
+  it('fails an app with no notices file in it', () => {
+    expect(builtNoticesProblems(null, closure, embedded)).toEqual([
+      'public/licences/third-party.txt is not in the app, so no notice ships with it',
+    ]);
+  });
+
+  it("fails a document missing a package's entry, licence text or contained NOTICE", () => {
+    const [pkg] = closure.packages;
+    const licence = pkg.licenceFile.text.trim();
+    const notice = pkg.contains[0].notice.text.trim();
+    expect(
+      builtNoticesProblems(
+        document.replace(`Name: ${pkg.identity}\n`, 'Name: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([`the app's notices have no entry for ${pkg.identity} ${pkg.version}`]);
+    expect(builtNoticesProblems(document.replaceAll(licence, '(gone)'), closure, embedded)).toEqual(
+      [`the app's notices do not carry ${pkg.identity}'s licence text`],
+    );
+    expect(builtNoticesProblems(document.replaceAll(notice, '(gone)'), closure, embedded)).toEqual([
+      `the app's notices do not carry the NOTICE of the code inside ${pkg.identity}`,
+    ]);
+  });
+
+  it("fails a document missing a plugin's npm package, whose notice covers its Swift", () => {
+    expect(
+      builtNoticesProblems(
+        document.replace('\nName: @capacitor/splash-screen\n', '\nName: x\n'),
+        closure,
+        embedded,
+      ),
+    ).toEqual([
+      "the app's notices have no entry for @capacitor/splash-screen, which CapacitorSplashScreen is built from",
+    ]);
+  });
+
+  it('reads a document written with CRLF line ends the same', () => {
+    expect(builtNoticesProblems(document.replace(/\n/g, '\r\n'), closure, embedded)).toEqual([]);
+  });
+});
+
 describe('the capacitor.config.json in the built app — #1759', () => {
   it('passes the config this tree syncs, and capacitor.config.ts is it', () => {
     expect(builtConfigProblems(config)).toEqual([]);
@@ -738,6 +819,59 @@ describe('the simulator launch', () => {
   });
 });
 
+describe('the Swift unit tests in the simulator — #1763', () => {
+  const PASS = [
+    "Test Case '-[RideRestorationCoreTests.RideRestorationTests testA]' passed (0.001 seconds).",
+    `\t Executed ${String(SWIFT_TESTS_MINIMUM)} tests, with 0 failures (0 unexpected) in 0.007 (0.009) seconds`,
+    '** TEST SUCCEEDED **',
+  ].join('\n');
+
+  it('passes a run of every case written, with no failure', () => {
+    expect(swiftTestProblems(PASS, 0)).toEqual([]);
+  });
+
+  it('asks for exactly as many cases as RideRestorationTests.swift writes', () => {
+    const written = read(
+      'apps',
+      'mobile',
+      'ios',
+      'App',
+      'RideRestoration',
+      'Tests',
+      'RideRestorationCoreTests',
+      'RideRestorationTests.swift',
+    ).match(/^\s*func test\w*\(\)/gm);
+    expect(written?.length).toBe(SWIFT_TESTS_MINIMUM);
+  });
+
+  it('fails a run that tested nothing, fewer cases than written, or any failure', () => {
+    expect(swiftTestProblems('** TEST SUCCEEDED **', 0)).toEqual([
+      'no `Executed N tests` summary: nothing was tested',
+    ]);
+    expect(
+      swiftTestProblems(
+        PASS.replace(`Executed ${String(SWIFT_TESTS_MINIMUM)} tests`, 'Executed 0 tests'),
+        0,
+      ),
+    ).toEqual([`0 tests executed, fewer than the ${String(SWIFT_TESTS_MINIMUM)} written`]);
+    expect(
+      swiftTestProblems(
+        PASS.replace('with 0 failures', 'with 1 failure').replace('TEST SUCCEEDED', 'TEST FAILED'),
+        65,
+      ),
+    ).toEqual([
+      'xcodebuild test exited 65',
+      'no `** TEST SUCCEEDED **` line',
+      `1 of ${String(SWIFT_TESTS_MINIMUM)} tests failed`,
+    ]);
+  });
+
+  it('reads the last summary, which is the whole suite’s', () => {
+    const nested = `\t Executed 1 test, with 1 failure (0 unexpected)\n${PASS}`;
+    expect(swiftTestProblems(nested, 0)).toEqual([]);
+  });
+});
+
 describe('resolving the Swift packages — #3565', () => {
   /**
    * An attempt that fails `failures` times and then succeeds, recording each
@@ -869,6 +1003,7 @@ function iosJobProblems(workflow) {
     'pnpm --filter @onyourleft/mobile exec cap sync ios',
     'node apps/mobile/tools/ios-ci.mjs built-app ',
     'node apps/mobile/tools/ios-ci.mjs launch ',
+    'node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration',
   ]) {
     if (!job.includes(command)) problems.push(`the job does not run \`${command.trim()}\``);
   }
@@ -977,7 +1112,17 @@ describe('the `ios` job of rules.yml — #1756', () => {
   });
 
   it('goes red when the required check stops waiting for it', () => {
-    const altered = WORKFLOW.replace(/, ios\]$/m, ']');
+    // `ios` taken out of the list wherever it stands in it (#3879): a list
+    // that merely puts it somewhere other than last is not this failure.
+    const altered = WORKFLOW.replace(
+      /^( {4}needs: \[)(.*)\]$/m,
+      (_line, head, list) =>
+        `${head}${String(list)
+          .split(',')
+          .map((id) => id.trim())
+          .filter((id) => id !== 'ios')
+          .join(', ')}]`,
+    );
     expect(altered).not.toBe(WORKFLOW);
     expect(iosJobProblems(altered)).toEqual(['the required `rules` job does not need `ios`']);
   });
@@ -988,6 +1133,17 @@ describe('the `ios` job of rules.yml — #1756', () => {
     expect(iosJobProblems(unselected)).toEqual(['the job selects no Xcode through DEVELOPER_DIR']);
     const old = WORKFLOW.replace(/Xcode_\d+(\.\d+)*\.app/, 'Xcode_16.4.app');
     expect(iosJobProblems(old)).toEqual(['the job selects Xcode 16, below the floor']);
+  });
+
+  it('goes red when the Swift unit tests are dropped — #1763', () => {
+    const dropped = WORKFLOW.replace(
+      /^ +run: node apps\/mobile\/tools\/ios-ci\.mjs swift-tests .*\n/m,
+      '',
+    );
+    expect(dropped).not.toBe(WORKFLOW);
+    expect(iosJobProblems(dropped)).toEqual([
+      'the job does not run `node apps/mobile/tools/ios-ci.mjs swift-tests apps/mobile/ios/App/RideRestoration`',
+    ]);
   });
 
   it('goes red when a check is dropped or reads another path', () => {

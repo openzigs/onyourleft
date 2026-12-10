@@ -307,6 +307,7 @@ describe('no string in this client carries a word ADR 0048 D-12 bans (#1245)', (
     for (const held of [
       join(SOURCE_ROOT, 'workout', 'hold-text.ts'),
       join(SOURCE_ROOT, 'workout', 'replan-disclosure.ts'),
+      join(SOURCE_ROOT, 'workout', 'test-protocol-text.ts'),
       join(SOURCE_ROOT, 'workout-goals', 'wording.ts'),
       join(SOURCE_ROOT, 'views', 'RideView.tsx'),
       join(DOMAIN_SOURCE_ROOT, 'workout', 'goals.ts'),

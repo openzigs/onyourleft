@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Caddy for the hosted instance on a VPS (#3729, epic #3507). TLS ends here, on
+# the box. A host-neutral template: the hostname is OYL_VPS_HOSTNAME from the
+# compose file's `.env`, and nothing here names a real deployment.
+#
+# apps/instance/src/vps-compose.test.ts holds every line of this file that
+# #3729 names; ../smoke.sh proves them through real requests.
+
+{
+	# NO admin API on any network address. Caddy's admin endpoint is a unix
+	# socket in Caddy's own config volume, which no other service mounts, so
+	# only Caddy's own user inside its own container reaches it. It is there
+	# for one thing: `caddy reload` (the command is in compose.yaml), because
+	# with `admin off` a config change would be a restart, and a restart drops
+	# every ride.
+	admin unix//config/caddy/admin.sock
+
+	# Let's Encrypt and only Let's Encrypt: no ZeroSSL fallback, which the
+	# box's CAA record would refuse anyway.
+	cert_issuer acme https://acme-v02.api.letsencrypt.org/directory
+
+	# Caddy's own metrics, served only on the internal listener at the end of
+	# this file.
+	metrics
+
+	servers {
+		# HTTP/3 off: no UDP 443 (ufw allows none). Rooms are WebSocket over
+		# TLS on TCP 443 (ADR 0037 D-3), so this costs them nothing.
+		protocols h1 h2
+
+		# A connection that has sent no request header after 10 s is closed
+		# (#3850). Caddy's default is a minute; the time covers the TLS
+		# handshake too, and an idle connection held open with nothing sent is
+		# one of the open files the firewall's per-source cap rations. A
+		# rider's request header arrives in well under a second. Only the
+		# wait for the header: a room socket, once upgraded, is not touched.
+		timeouts {
+			read_header 10s
+		}
+	}
+
+	# NO address and NO request header in Caddy's output (the privacy policy:
+	# no IP address in any log). There is no access log: no site below has a
+	# `log` directive. And Caddy writes the WHOLE request, address and headers,
+	# to http.log.error on every 5xx even with no access log, so that logger
+	# is discarded with the access logger. smoke.sh stops the instance, makes
+	# 5xx answers, aborts a response part-way, and greps all of Caddy's output for the client's address
+	# and a marker header. The reverse proxy writes the whole request too when
+	# the instance cuts a response off part-way (restart, crash) and when a
+	# WebSocket upgrade fails, under http.handlers.reverse_proxy, so every
+	# http.handlers logger is discarded as well (#3806).
+	#
+	# And no address in any line that is kept (#3815): Caddy's certificate
+	# code logs the peer of an ACME challenge it answers at INFO ("served key
+	# authentication" under tls.issuance.acme for HTTP-01, "served key
+	# authentication certificate" under tls for TLS-ALPN-01) and of a failed
+	# challenge lookup, under the field names below. Those peers are the
+	# certificate authority's validators, never riders, but the rule is no
+	# address in any log. The fields are deleted rather than the loggers
+	# excluded, because `tls` also says why a certificate was not issued.
+	# smoke.sh issues no ACME certificate, so it never makes these lines; the
+	# first real issuance is checked on the box (docs/self-hosting/vps.md).
+	log default {
+		output stderr
+		format filter {
+			wrap json
+			fields {
+				remote delete
+				remote_addr delete
+				remote_ip delete
+				remote_port delete
+			}
+		}
+		exclude http.log.error http.log.access http.handlers
+	}
+}
+
+{$OYL_VPS_HOSTNAME} {
+	# Hybrid post-quantum key exchange first (#3902): X25519 with ML-KEM-768,
+	# so traffic recorded today cannot be read later by a quantum computer.
+	# X25519 alone after it, for the devices that offer nothing better (an
+	# older browser or WebView, docs/self-hosting/vps.md section 10). Named
+	# here rather than left to Caddy's default, so a change of default is a
+	# change to this file. No NIST curve: every client that reaches the
+	# instance offers X25519. check.sh --outside proves the hybrid group is
+	# what a client offering only it gets.
+	tls {
+		curves x25519mlkem768 x25519
+	}
+
+	# HSTS WITHOUT includeSubDomains and WITHOUT preload: it binds this name
+	# only, and can be taken back.
+	header Strict-Transport-Security "max-age=31536000"
+
+	# The instance's metrics, admin pages and first-run setup are never on the
+	# public origin: the admin pages and the setup are reached over SSH on the
+	# tailnet (compose.yaml), and the metrics from inside the box.
+	@internal path /metrics /metrics/* /admin /admin/* /setup /setup/*
+	handle @internal {
+		respond 404
+	}
+
+	handle {
+		# WebSockets pass through, the room sockets with them. Caddy closes
+		# an upgraded connection on a config reload unless
+		# stream_close_delay is set: a day, longer than any race (the
+		# instance sets no race length, and a day is how long a room nobody
+		# is riding lives). NO stream_timeout: Caddy sets no idle limit on a
+		# socket, and the instance's 25-second ping is the keepalive.
+		reverse_proxy instance:8787 {
+			stream_close_delay 24h
+		}
+	}
+}
+
+# Caddy's own metrics on an internal listener: nothing publishes 9180
+# (compose.yaml), so only a container on the project's network reaches it.
+http://:9180 {
+	metrics
+}

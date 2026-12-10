@@ -28,6 +28,7 @@ import {
   drawnScale,
   FENCE_VARIANTS,
   fenceFoldOf,
+  hedgeFoldOf,
   fenceVariantOf,
   instanceBuild,
   PLAN_SLOTS,
@@ -311,14 +312,24 @@ describe('a rock sits in the ground — #3252', () => {
 });
 
 describe('which boundary a setting gets — #3252', () => {
-  it('walls high fields in stone, fences gardens in timber and screens a highway', () => {
+  it('walls high fields in stone, fences allotments in timber and screens a highway', () => {
     expect(boundaryFor('upland-field')).toBe('stone-wall');
     expect(boundaryFor('field')).toBe('hedge');
     expect(boundaryFor('field-by-wood')).toBe('post-and-rail');
-    expect(boundaryFor('garden')).toBe('timber-fence');
+    expect(boundaryFor('allotments')).toBe('timber-fence');
     expect(boundaryFor('works')).toBe('chain-link');
     expect(boundaryFor('highway')).toBe('noise-barrier');
-    expect(new Set(Object.values(BOUNDARY_PLAN)).size).toBe(6);
+  });
+
+  it('hedges a mapped garden clipped, and every setting its own boundary — #3320', () => {
+    expect(boundaryFor('garden')).toBe('clipped-hedge');
+    expect(new Set(Object.values(BOUNDARY_PLAN)).size).toBe(7);
+    expect(Object.keys(BOUNDARY_PLAN)).toHaveLength(7);
+  });
+
+  it('draws a clipped hedge as the hedge’s second shape, and every other hedge as its first — #3320', () => {
+    expect(hedgeFoldOf({})).toBe(0);
+    expect(hedgeFoldOf({ clipped: true })).toBe(1);
   });
 
   it('gives the built fences the fence’s second variant, and the chain-link the field fence’s', () => {
@@ -386,7 +397,9 @@ describe('the setting a frame’s items carry, read off synthetic land — #3252
       riderMetres: 1_500,
     });
     expect(bare.length).toBeGreaterThan(50);
-    expect(bare.every((item) => !('setting' in item))).toBe(true);
+    // ⚠️ Since #3319 every natural item carries the key (`scatter.ts`, one
+    // shape of object to the engine), `undefined` where nothing planted it.
+    expect(bare.every((item) => item.setting === undefined)).toBe(true);
   });
 });
 

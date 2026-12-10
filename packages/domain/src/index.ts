@@ -246,16 +246,20 @@ export {
   RECOVER_PURPOSE,
 } from './identity/device-statement';
 export type {
+  InstanceHybridKeyStatement,
   InstanceIdentityRotation,
   InstanceKeyRole,
   InstanceKeyStatement,
 } from './identity/instance-key-statement';
 export {
   base32Unpadded,
+  INSTANCE_CARD_HYBRID_SUFFIX,
   INSTANCE_CARD_PREFIX,
   INSTANCE_FINGERPRINT_BASE32_LENGTH,
   INSTANCE_IDENTITY_FINGERPRINT_LABEL,
   INSTANCE_IDENTITY_ROTATION_PURPOSE,
+  INSTANCE_HYBRID_KEM,
+  INSTANCE_HYBRID_KEY_PURPOSE,
   INSTANCE_KEY_ID_BYTES,
   INSTANCE_KEY_PURPOSE,
   INSTANCE_KEY_WRAP_PURPOSE,
@@ -263,8 +267,10 @@ export {
   instanceIdentityFingerprint,
   instanceIdentityRotationBytes,
   instanceKeyId,
+  instanceHybridKeyStatementBytes,
   instanceKeyStatementBytes,
   instanceKeyWrapAad,
+  parseInstanceHybridKeyStatement,
   parseInstanceKeyStatement,
 } from './identity/instance-key-statement';
 export type {
@@ -340,27 +346,43 @@ export {
 // as `@onyourleft/domain/hpke-testing`, from tests.
 
 export type { HpkeRefusal } from './hpke/errors';
-export { HpkeError } from './hpke/errors';
-export type { HpkePrimitives, X25519KeyPair } from './hpke/primitives';
+export { HpkeError, XWingUnavailableError } from './hpke/errors';
+export type {
+  HpkePrimitives,
+  X25519KeyPair,
+  XWingEncapsulation,
+  XWingEncapsulator,
+  XWingKeyPair,
+  XWingRecipientKem,
+} from './hpke/primitives';
 export type {
   HpkeRecipientContext,
   HpkeReplyOpener,
   HpkeReplySealer,
   HpkeSenderContext,
+  HpkeSuiteName,
 } from './hpke/hpke';
 export {
   HPKE_AEAD_ID,
+  HPKE_AES256_AEAD_ID,
   HPKE_KDF_ID,
   HPKE_KEM_ID,
   HPKE_MESSAGE_LIMIT,
   HPKE_MODE_BASE,
   HPKE_RESPONSE_LABEL,
   HPKE_RESPONSE_NONCE_BYTES,
+  HPKE_XWING_KEM_ID,
+  HPKE_XWING_RESPONSE_NONCE_BYTES,
+  isWellFormedXWingPublicKey,
   openReply,
   sealReply,
   setupBaseRecipient,
   setupBaseSender,
+  setupXWingRecipient,
+  setupXWingSender,
   X25519_KEY_BYTES,
+  XWING_ENC_BYTES,
+  XWING_PUBLIC_KEY_BYTES,
 } from './hpke/hpke';
 
 // --- Sealed requests between the app and its instance (#1191, ADR 0047 D-8, D-9)
@@ -382,6 +404,7 @@ export type {
   SealedRequest,
   SealedRequestStatement,
   SealedStreamOpener,
+  SealedVersion,
   SealRequestInput,
 } from './sealed/sealed';
 export {
@@ -391,7 +414,9 @@ export {
   fromBase64url,
   isLowerHex32,
   MAXIMUM_FRAME_HEADER_BYTES,
+  isAppVersion,
   openSealedRequest,
+  openSealedRequestHybrid,
   pad,
   PAD_MINIMUM_BYTES,
   PAD_POWER_CEILING_BYTES,
@@ -404,8 +429,11 @@ export {
   SEALED_CLOCK_NOTICE_SECONDS,
   SEALED_END_KIND,
   SEALED_FRESHNESS_SECONDS,
+  SEALED_HYBRID_INFO,
+  SEALED_HYBRID_VERSION,
   SEALED_INFO,
   SEALED_PATH,
+  SEALED_PROBE_PATH,
   SEALED_REPLAY_SECONDS,
   SEALED_REQUEST_PURPOSE,
   SEALED_TAG_BYTES,
@@ -459,12 +487,32 @@ export {
 // `analysis/threshold-estimate.ts`; an unfinished test is refused, not guessed.
 
 export type {
+  EstimateCaveat,
+  RefusalWhy,
+  Salvage,
   ThresholdEstimate,
   ThresholdTestKind,
   ThresholdTestRecording,
   ThresholdTestRule,
 } from './analysis/threshold-estimate';
-export { estimateThreshold, THRESHOLD_TEST_RULES } from './analysis/threshold-estimate';
+export {
+  estimateThreshold,
+  PRESENT_SHARE_NEEDED,
+  presentSecondsNeeded,
+  RAMP_STEP_SHARE_LARGE,
+  RAMP_STEP_SHARE_SMALL,
+  THRESHOLD_TEST_RULES,
+} from './analysis/threshold-estimate';
+
+// A threshold starting point from the last six weeks of rides (#3680): 0.95 of
+// the best 20 minutes, offered and never set.
+export type { HistoryThreshold, RideBest } from './analysis/history-threshold';
+export {
+  HISTORY_MULTIPLIER,
+  HISTORY_WINDOW_DAYS,
+  HISTORY_WINDOW_SECONDS,
+  historyThreshold,
+} from './analysis/history-threshold';
 
 // A ride's calorie estimate (#2431, epic #2430): from its work at an assumed
 // gross efficiency, else from its heart rate by Keytel 2005, else none. The
@@ -1053,12 +1101,17 @@ export type {
   GroupPlan,
   GroupPlanInput,
   GroupPlanRefusal,
+  GroupPlanSolution,
   GroupSpeedModel,
 } from './group-ride/plan';
 export {
   GROUP_LEDGER_BAND,
   GROUP_LEDGER_FULL_BAND_SECONDS,
   GROUP_LEDGER_START,
+  GROUP_MAKEUP_BAND,
+  GROUP_MAKEUP_FACTOR_CEILING,
+  GROUP_MAKEUP_FULL_SECONDS,
+  GROUP_MAKEUP_GRADE_PERCENT,
   GROUP_PLAN_DEFAULT_CAPACITY_WATTS,
   GROUP_PLAN_EASE_BEFORE_CLIMB,
   GROUP_PLAN_FACTOR_CEILING,
@@ -1066,6 +1119,8 @@ export {
   GROUP_PLAN_MAXIMUM_UPLIFT,
   GROUP_PLAN_SOLVE_STEPS,
   groupGradeFactor,
+  groupPlanOf,
   planGroupRide,
+  solveGroupPlan,
   stepGroupLedger,
 } from './group-ride/plan';

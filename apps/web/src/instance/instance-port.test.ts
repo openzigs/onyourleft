@@ -59,6 +59,18 @@ interface IdentityInstance {
     options?: { body?: unknown; token?: string; signer?: { readonly signingKey: unknown } },
   ): Promise<{ status: number; body: unknown }>;
   close(): Promise<void>;
+  /** A read or write through a store of its own over the same file (#3931's test sets a name). */
+  freshRead<T>(
+    read: (store: {
+      findDeviceKey(publicKey: string): Promise<{ readonly athleteId: string } | undefined>;
+      setUsername(
+        athleteId: string,
+        username: string,
+        at: number,
+        actorKey: string,
+      ): Promise<string>;
+    }) => Promise<T>,
+  ): Promise<T>;
 }
 
 interface IdentityTesting {
@@ -70,6 +82,7 @@ interface IdentityTesting {
       terms?: { readonly text: string; readonly version: string } | null;
     };
     registration?: 'open' | 'closed';
+    usernames?: 'off' | 'on' | 'required';
     originIsTheListener?: boolean;
     keyless?: boolean;
   }): Promise<IdentityInstance>;
@@ -612,8 +625,8 @@ describe('changing the name other riders see, sealed — #906 item 2', () => {
 
 describe('the account-change notices and a revoke, sealed — #1208', () => {
   /** A rider with two devices: `first` signed in with the card and linked `second`. */
-  async function twoDevices() {
-    const world = await instance();
+  async function twoDevices(options: Parameters<typeof instance>[0] = {}) {
+    const world = await instance(options);
     const send = wire(world);
     const first = device(send);
     await first.port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
@@ -627,26 +640,52 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     return { world, send, first, second, other };
   }
 
-  it('shows a device the changes another key made, and not its own', async () => {
-    const { first, second } = await twoDevices();
-    // The first device minted the code that added the second: on the SECOND
-    // those are another key's changes, so notices; on the first, its own.
+  it('shows a device the changes another key made, and a key its own code added, and nothing else of its own', async () => {
+    const { first, second, other } = await twoDevices();
+    // The first device minted the code that added the second. On the SECOND
+    // the mint is another key's change, so a notice, and its own addition is
+    // not (#3744); on the first, the mint is its own and the key its code
+    // added is a notice — the one that offers a one-tap revoke.
     const seen = await second.port.accountChanges();
     expect(seen.kind).toBe('read');
     if (seen.kind !== 'read') return;
-    expect(seen.notices.map((entry) => entry.kind)).toEqual(['link_code_minted', 'key_added']);
+    expect(seen.notices.map((entry) => entry.kind)).toEqual(['link_code_minted']);
     expect(seen.acknowledgedThrough).toBe(0);
     const own = await first.port.accountChanges();
-    expect(own).toMatchObject({ kind: 'read', notices: [] });
+    expect(own.kind === 'read' ? own.notices : []).toEqual([
+      expect.objectContaining({ kind: 'key_added', via: 'link_code', subjectKey: other }),
+    ]);
     expect(own.kind === 'read' ? own.changes.length : 0).toBe(2);
+  });
+
+  it('asks for, reads and notices a username the other device changed (#3931)', async () => {
+    const { world, first, second, other } = await twoDevices({ usernames: 'on' });
+    // The second device changes the name, as `POST /v1/auth/username` does.
+    await world.freshRead(async (store) => {
+      const athleteId = (await store.findDeviceKey(other))?.athleteId ?? '';
+      return store.setUsername(athleteId, 'anna', NOW, other);
+    });
+    const seen = await first.port.accountChanges();
+    expect(seen.kind === 'read' ? seen.notices.at(-1) : undefined).toMatchObject({
+      kind: 'username_set',
+      actorKey: other,
+      address: null,
+    });
+    // The device that made it is not told of itself.
+    const own = await second.port.accountChanges();
+    expect(own.kind === 'read' ? own.notices.map((entry) => entry.kind) : []).not.toContain(
+      'username_set',
+    );
   });
 
   it('moves only this device’s mark when it acknowledges, read back on both devices', async () => {
     const { first, second } = await twoDevices();
-    // A change by the second key, so the FIRST device has a notice too.
+    // A change by the second key, so the FIRST device has a notice of it, after
+    // the one of the key its own code added (#3744).
     expect((await second.port.linkCode()).kind).toBe('shown');
     const before = await first.port.accountChanges();
     expect(before.kind === 'read' ? before.notices.map((entry) => entry.kind) : []).toEqual([
+      'key_added',
       'link_code_minted',
     ]);
     const seen = await second.port.accountChanges();
@@ -665,7 +704,10 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     expect(await first.port.accountChanges()).toMatchObject({
       kind: 'read',
       acknowledgedThrough: 0,
-      notices: [expect.objectContaining({ kind: 'link_code_minted' })],
+      notices: [
+        expect.objectContaining({ kind: 'key_added' }),
+        expect.objectContaining({ kind: 'link_code_minted' }),
+      ],
     });
   });
 

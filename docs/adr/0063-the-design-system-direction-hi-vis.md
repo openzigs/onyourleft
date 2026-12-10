@@ -335,3 +335,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   [ADR 0075](0075-the-ride-controls-fade-slower-than-the-menus-motion-cap.md) supersedes D-7 in part
   for that fade. *Opaque or not drawn* still holds: a control is translucent only while it fades,
   and not at all for a rider who asked for less motion.
+- **2026-12-08** — D-8's "Music plays by default on menu routes" now holds on the Home screen only,
+  on the owner's ruling of 2026-12-08 on [#4013](https://github.com/openzigs/onyourleft/issues/4013)
+  (*"the background music is annoying after a while. Maybe that only plays on the home screen."*):
+  the loop starts from the rider's first tap on Home, leaving Home fades it out, and coming back to
+  Home brings it back (`shell/menu-music.ts` §`heardHere`). The rest of D-8 stands: on by default,
+  never before a tap in a browser, a visible mute, and never on a ride or game route.

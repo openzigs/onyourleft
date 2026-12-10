@@ -31,6 +31,20 @@
  * - **distance**: one short low note — a mark passed.
  * - **select**, **confirm** and **back** (#946): the menus' sounds — one
  *   short high note; two rising; two falling. Each is over in 130 ms.
+ * - **the group ride's nine** (#3306, ADR 0101 D-5.2): one per event kind —
+ *   *next up* one short high note, *your pull* two rising, *pull off* the
+ *   same two falling, *ease* one long low note, *last wheel* three quick at
+ *   one pitch, *back in line* two slow at one pitch, *climb* three rising,
+ *   *regroup* the same three falling — and one short low pair shared by every
+ *   correction. On the cue bus, like the ride's other two; each is over in
+ *   under 0.6 s.
+ * - Delivery's sounds (#3012), on the game bus: **delivery-throw**, a
+ *   quick rising flick; **delivery-delivered**, three rising bright notes;
+ *   **delivery-missed**, two falling soft ones; **delivery-crash**, a low
+ *   buzzing thud; **hazard-dog**, two short high yaps; **hazard-car**, a
+ *   two-note horn; **hazard-rider**, a bell rung twice; and **car-engine**, a
+ *   low rumble climbing as a car pulls out (#2992). Each but the engine is
+ *   over within half a second, the engine within a second.
  *
  * Designed here, from nothing; ADR 0009 forbids deriving them from a product
  * and none was consulted. Each note has a 10 ms attack and a short release so
@@ -44,6 +58,7 @@
  * music bus → duck → master → destination
  * effects bus ────────┘
  * cue bus ────────────┘
+ * game bus ───────────┘
  * ```
  *
  * The menus' sounds go to the effects bus and the ride's cues and tone to the
@@ -52,6 +67,13 @@
  * HERE, at the bus, and nowhere else**: `audio-cues.ts` and
  * `shell/menu-sounds.ts` play at their full level, and a second multiplication
  * there would square the rider's volume.
+ *
+ * ⚠️ **The game bus is the one exception** (the owner's ruling of 2026-11-29
+ * on #3012's pull request): Delivery's sounds are on by default during a
+ * round, tied neither to *Menu sounds* (the effects bus, off by default) nor
+ * to the ride's cues being turned on. So the game bus stands at 1 and only the
+ * master mutes it here; `game-effects.ts` applies the ride's *Mute sounds* and
+ * *Sound volume*, once, as it schedules each sound.
  *
  * The bus gains are set from the rider's mix (`audio-mix.ts`), read again at
  * every press that resumes the context and before every sound is scheduled, so
@@ -106,11 +128,19 @@ export type AudioContextLike = Pick<
   | 'createMediaElementSource'
 >;
 
-/** One note of a short sound: its pitch, when it starts, how long it lasts. */
+/** One note of a short sound: its pitch, when it starts, how long it lasts, and its wave (a sine unless given). */
 interface Note {
   readonly hz: number;
   readonly at: number;
   readonly seconds: number;
+  /**
+   * Its peak as a share of the level the sound is played at, 1 when absent
+   * (#3306: the coaching fade's one quiet note). Only ever below 1, so a
+   * sound is never louder than the level asked; the bus's gain, the rider's
+   * volume and mute, still applies on top.
+   */
+  readonly share?: number;
+  readonly wave?: OscillatorType;
 }
 
 const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
@@ -132,15 +162,157 @@ const SOUNDS: Readonly<Record<CueName, readonly Note[]>> = {
     { hz: 587.33, at: 0, seconds: 0.05 },
     { hz: 440, at: 0.06, seconds: 0.06 },
   ],
+  // #3306: the group ride's, in ADR 0101 D-5.2's draft shapes, each in a
+  // register or a rhythm of its own so no two share a note sequence
+  // (`group-ride/cue-sounds.test.ts` walks every sound here). Drafts for the
+  // owner's ear on a moving ride. `your-pull` and `interval` are both two
+  // rising notes, a fourth low against a fifth high: a group ride is never
+  // offered beside a workout (ADR 0101 D-1.5), so the two never meet.
+  'group-next-up': [{ hz: 1046.5, at: 0, seconds: 0.08 }],
+  'group-your-pull': [
+    { hz: 392, at: 0, seconds: 0.12 },
+    { hz: 523.25, at: 0.15, seconds: 0.18 },
+  ],
+  'group-pull-off': [
+    { hz: 523.25, at: 0, seconds: 0.12 },
+    { hz: 392, at: 0.15, seconds: 0.18 },
+  ],
+  // #3499's hand-over, added by #3306: the overstaying rider is asked to drop
+  // in behind the rider coming through, which is a pull-off they did not
+  // make. So it is `pull-off`'s own falling step (C5 to G4) with one quick
+  // high note in front: the same family, heard as more pressing.
+  'group-coming-through': [
+    { hz: 659.25, at: 0, seconds: 0.06 },
+    { hz: 523.25, at: 0.08, seconds: 0.12 },
+    { hz: 392, at: 0.23, seconds: 0.18 },
+  ],
+  'group-ease': [{ hz: 196, at: 0, seconds: 0.5 }],
+  'group-last-wheel': [
+    { hz: 659.25, at: 0, seconds: 0.06 },
+    { hz: 659.25, at: 0.1, seconds: 0.06 },
+    { hz: 659.25, at: 0.2, seconds: 0.06 },
+  ],
+  'group-back-in-line': [
+    { hz: 523.25, at: 0, seconds: 0.2 },
+    { hz: 523.25, at: 0.35, seconds: 0.2 },
+  ],
+  // #3622: hold your place while the rider beside you pulls off. One pitch, a
+  // short note and then a held one: nothing rises or falls, as nothing is to
+  // change. `back-in-line` is two even notes a third higher. A draft for the
+  // owner's ear.
+  'group-hold-place': [
+    { hz: 392, at: 0, seconds: 0.08 },
+    { hz: 392, at: 0.12, seconds: 0.3 },
+  ],
+  // #3655: the line has moved up under the rider. News, and nothing to do:
+  // two quick notes a tone apart, rising, shorter than `your-pull`'s rising
+  // fourth and an octave above it. A draft for the owner's ear.
+  'group-line-up': [
+    { hz: 783.99, at: 0, seconds: 0.06 },
+    { hz: 880, at: 0.08, seconds: 0.08 },
+  ],
+  'group-climb': [
+    { hz: 261.63, at: 0, seconds: 0.12 },
+    { hz: 329.63, at: 0.15, seconds: 0.12 },
+    { hz: 392, at: 0.3, seconds: 0.16 },
+  ],
+  'group-regroup': [
+    { hz: 392, at: 0, seconds: 0.12 },
+    { hz: 329.63, at: 0.15, seconds: 0.12 },
+    { hz: 261.63, at: 0.3, seconds: 0.16 },
+  ],
+  'group-correction': [
+    { hz: 220, at: 0, seconds: 0.07 },
+    { hz: 220, at: 0.11, seconds: 0.07 },
+  ],
+  // The drop ride's two (#3420) and the coaching fade (#3422), added to the
+  // draft table by #3306. The warning is the most urgent sound the group
+  // makes: four quick notes, high, alternating a fourth apart, faster than
+  // `last-wheel`'s three at one pitch. Being dropped is an octave falling to
+  // a long low note, apart from `pull-off`'s step and `ease`'s one note. The
+  // fade is news and asks nothing: one soft mid note at half the level.
+  'group-drop-warning': [
+    { hz: 987.77, at: 0, seconds: 0.06 },
+    { hz: 739.99, at: 0.08, seconds: 0.06 },
+    { hz: 987.77, at: 0.16, seconds: 0.06 },
+    { hz: 739.99, at: 0.24, seconds: 0.06 },
+  ],
+  'group-dropped': [
+    { hz: 440, at: 0, seconds: 0.12 },
+    { hz: 220, at: 0.16, seconds: 0.36 },
+  ],
+  'group-coaching-fades': [{ hz: 587.33, at: 0, seconds: 0.25, share: 0.5 }],
+  // #3012: Delivery's sounds, this project's own. Each has its equivalent on
+  // the screen or in words (`delivery/delivery-sounds.ts`).
+  'delivery-throw': [
+    { hz: 440, at: 0, seconds: 0.05, wave: 'triangle' },
+    { hz: 740, at: 0.04, seconds: 0.06, wave: 'triangle' },
+  ],
+  'delivery-delivered': [
+    { hz: 783.99, at: 0, seconds: 0.08 },
+    { hz: 987.77, at: 0.08, seconds: 0.08 },
+    { hz: 1318.51, at: 0.16, seconds: 0.16 },
+  ],
+  'delivery-missed': [
+    { hz: 392, at: 0, seconds: 0.12, wave: 'triangle' },
+    { hz: 311.13, at: 0.13, seconds: 0.2, wave: 'triangle' },
+  ],
+  'delivery-crash': [
+    { hz: 98, at: 0, seconds: 0.18, wave: 'square' },
+    { hz: 73.42, at: 0.04, seconds: 0.24, wave: 'sawtooth' },
+    { hz: 196, at: 0.02, seconds: 0.06, wave: 'square' },
+  ],
+  'hazard-dog': [
+    { hz: 880, at: 0, seconds: 0.05, wave: 'square' },
+    { hz: 987.77, at: 0.1, seconds: 0.06, wave: 'square' },
+  ],
+  'hazard-car': [
+    { hz: 349.23, at: 0, seconds: 0.3, wave: 'square' },
+    { hz: 440, at: 0, seconds: 0.3, wave: 'square' },
+  ],
+  'hazard-rider': [
+    { hz: 2093, at: 0, seconds: 0.08 },
+    { hz: 2093, at: 0.14, seconds: 0.22 },
+  ],
+  'car-engine': [
+    { hz: 55, at: 0, seconds: 0.24, wave: 'sawtooth' },
+    { hz: 61.74, at: 0.22, seconds: 0.24, wave: 'sawtooth' },
+    { hz: 69.3, at: 0.44, seconds: 0.24, wave: 'sawtooth' },
+    { hz: 82.41, at: 0.66, seconds: 0.3, wave: 'sawtooth' },
+  ],
 };
 
-/** Which bus each short sound plays on: the menus' on effects, the ride's on cues. */
-const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues'>> = {
+/** Which bus each short sound plays on: the menus' on effects, the ride's on cues, the games' on game. */
+const BUS_OF: Readonly<Record<CueName, 'effects' | 'cues' | 'game'>> = {
   interval: 'cues',
   distance: 'cues',
+  'group-next-up': 'cues',
+  'group-your-pull': 'cues',
+  'group-pull-off': 'cues',
+  'group-coming-through': 'cues',
+  'group-ease': 'cues',
+  'group-last-wheel': 'cues',
+  'group-back-in-line': 'cues',
+  'group-hold-place': 'cues',
+  'group-line-up': 'cues',
+  'group-climb': 'cues',
+  'group-regroup': 'cues',
+  'group-drop-warning': 'cues',
+  'group-dropped': 'cues',
+  'group-coaching-fades': 'cues',
+  'group-correction': 'cues',
   select: 'effects',
   confirm: 'effects',
   back: 'effects',
+  // #3012: the games' sounds, on by default in a round (the owner's ruling of 2026-11-29).
+  'delivery-throw': 'game',
+  'delivery-delivered': 'game',
+  'delivery-missed': 'game',
+  'delivery-crash': 'game',
+  'hazard-dog': 'game',
+  'hazard-car': 'game',
+  'hazard-rider': 'game',
+  'car-engine': 'game',
 };
 
 /**
@@ -190,6 +362,8 @@ interface Graph {
   readonly duck: GainNode;
   readonly effects: GainNode;
   readonly cues: GainNode;
+  /** #3012: the games' sounds, at 1 always; the master alone mutes it. @see the module note */
+  readonly game: GainNode;
 }
 
 /** The gains the rider's mix sets, and the level each is heading to. */
@@ -292,6 +466,7 @@ export function webAudioOutput(
         music: gain(duck, levels.music),
         effects: gain(master, levels.effects),
         cues: gain(master, levels.cues),
+        game: gain(master, 1),
       };
     } else {
       for (const bus of ['master', 'music', 'effects', 'cues'] as const) {
@@ -417,10 +592,10 @@ export function webAudioOutput(
         const gain = context.createGain();
         const from = start + note.at;
         const until = from + note.seconds;
-        oscillator.type = 'sine';
+        oscillator.type = note.wave ?? 'sine';
         oscillator.frequency.value = note.hz;
         gain.gain.setValueAtTime(0, from);
-        gain.gain.linearRampToValueAtTime(level, from + NOTE_ATTACK_SECONDS);
+        gain.gain.linearRampToValueAtTime(level * (note.share ?? 1), from + NOTE_ATTACK_SECONDS);
         gain.gain.linearRampToValueAtTime(0, until);
         oscillator.connect(gain);
         gain.connect(bus);

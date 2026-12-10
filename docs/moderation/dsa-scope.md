@@ -155,3 +155,31 @@ this position.
 3. Whether approval registration keeps the instance outside "online platform" (§3; lawyer).
 4. Who the Art. 13 representative would be, if needed (§5; owner).
 5. Consolidated text and later amendments of the DSA, not checked (spike §5 item 8).
+
+## Amendments
+
+### 2026-12-08: the project's hosted instance, in its beta ([#3515](https://github.com/openzigs/onyourleft/issues/3515))
+
+The owner's rulings of 2026-12-04 on the hosted-service epic
+([#3504](https://github.com/openzigs/onyourleft/issues/3504); ADR 0105 and ADR 0106, amendments of
+2026-12-04) bring in a second instance: the project's **hosted instance**, on a rented server in the
+United States. This reading was written for the project's own instance, and **is not extended
+to the hosted instance**. Instead:
+
+- The hosted beta is **by invitation only**, for **adults (18+)**, **in the United States only**,
+  **not offered in the European Union or the United Kingdom**, and with **no public user content**:
+  no public rooms, only private rooms joined by a code. Its
+  [terms of service](../hosted/terms-of-service.md) say so, and invitations go only to riders in the
+  United States.
+- There is no counsel (#1750 is closed). The DSA is kept out of scope by design rather than answered: with
+  the service not offered in the Union, §2's *"substantial connection to the Union"* has neither an
+  establishment nor a targeting criterion to rest on. The open points above stay open, and ADR 0106
+  D-8's question — whether a fee makes the service *"normally provided for remuneration"* (§1) —
+  stays open with them, because no checkout opens until the owner records a decision to accept the
+  risk of taking money without counsel.
+- **This reading stays a draft for the hosted instance, and is required again — updated for it, and
+  adopted by the owner — before** the hosted instance's registration moves to `open` (ADR 0105
+  D-4.2) **or before any rider outside the United States is invited** (ADR 0105 D-8.2, as amended on
+  2026-12-04).
+- **GDPR is kept out of scope the same way**: Art. 3(2) and Art. 27's representative turn on offering
+  the service to people in the Union, which the beta does not do (ADR 0105 D-4.5, as amended).

@@ -17,6 +17,11 @@ import {
   BOT_TACTIC_WHEEL_FURTHEST_METRES,
   BOT_TACTIC_WHEEL_NEAREST_METRES,
   gradeAt,
+  GROUP_BIKE_LENGTH_METRES,
+  GROUP_DRAFT_TOUCHING_METRES,
+  GROUP_LINE_SPACING_METRES,
+  groupDraftFactors,
+  groupWheelGapM,
   metres,
   metresPerSecond,
   ROTATION_RIDER_CHANGE_MOST_MS,
@@ -95,7 +100,9 @@ describe('the line stays together over the hilly fixture (criterion 1)', () => {
     expect(steady.length).toBeGreaterThan(600);
     for (const id of ['b1', 'b2', 'b3', 'b4', 'b5']) {
       const following = steady.filter((frame) => frame.order.indexOf(id) > 0);
-      expect(following.length).toBeGreaterThan(300);
+      // Fewer steady windows than the 300 of a line 0.65 m a rider: each change
+      // takes longer along the line at its real length (#3633).
+      expect(following.length).toBeGreaterThan(250);
       const held = following.filter((frame) => inBand(gapAhead(frame, id) as number));
       expect(held.length / following.length).toBeGreaterThanOrEqual(0.95);
     }
@@ -191,7 +198,10 @@ describe("the bot behind the rider follows the rider's wheel (criterion 2)", () 
   it("keeps b3's gap to the rider inside the band, and b3 never passes", () => {
     expect((ride.frames[0] as Frame).order).toEqual(['b1', 'b2', YOU, 'b3', 'b4', 'b5']);
     for (const frame of during) {
-      const gap = (frame.at[YOU] as MemberView).distanceM - (frame.at.b3 as MemberView).distanceM;
+      const gap = groupWheelGapM(
+        (frame.at[YOU] as MemberView).distanceM,
+        (frame.at.b3 as MemberView).distanceM,
+      );
       expect(gap).toBeGreaterThanOrEqual(BOT_TACTIC_WHEEL_NEAREST_METRES);
       expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
     }
@@ -203,9 +213,34 @@ describe('every rider drafts by the one model, from one call (criterion 3)', () 
   const frame = ride.frames[60] as Frame;
   const ids = SIX.map((member) => member.id);
 
-  it("hands back draft.ts's own factors for the odometers as the tick began", () => {
-    const expected = fieldDraftFactors(ids.map((id) => (frame.at[id] as MemberView).distanceM));
+  it("hands back draft.ts's own factors for the open road between the wheels as the tick began", () => {
+    // Through the group ride's wrapper (#3633): the model reads the open road between wheels.
+    const expected = groupDraftFactors(
+      fieldDraftFactors,
+      ids.map((id) => (frame.at[id] as MemberView).distanceM),
+    );
     expect(ids.map((id) => frame.draft[id])).toEqual(expected);
+  });
+
+  it('hands the model the line at its real length as the open road between the wheels (#3633)', () => {
+    // The domain cannot import this package: the nearest gap it hands the model is the model's level.
+    expect(GROUP_DRAFT_TOUCHING_METRES).toBe(LEVEL_METRES);
+    // A line 2.4 m a rider has the shelter of 0.65 m between the wheels.
+    const line = [10, 10 - GROUP_LINE_SPACING_METRES, 10 - 2 * GROUP_LINE_SPACING_METRES];
+    const factors = groupDraftFactors(fieldDraftFactors, line);
+    const wheels = fieldDraftFactors([10, 9.35, 8.7]);
+    factors.forEach((factor, index) => expect(factor).toBeCloseTo(wheels[index] as number, 12));
+    // Touching, where 2.4 m less 0.05 m rounds to under the level gap: the touch's shelter, not none.
+    expect(
+      groupDraftFactors(fieldDraftFactors, [2.4, 2.4 - GROUP_BIKE_LENGTH_METRES])[1],
+    ).toBeCloseTo(fieldDraftFactors([10, 9.95])[1] as number, 6);
+    expect(fieldDraftFactors([10, 9.95])[1]).toBeLessThan(1);
+    // And a bot aside, beside the line from its front to its last wheel, shelters nobody in it.
+    for (const asideM of [10.4, 10, 9, 7.6, 6.1, 5.2]) {
+      expect(groupDraftFactors(fieldDraftFactors, [...line, asideM], 3).slice(0, 3)).toEqual(
+        factors,
+      );
+    }
   });
 
   it('shelters every following bot and gives the front the leading-rider factor', () => {
@@ -349,13 +384,16 @@ describe('a full rotation does not yo-yo the line (criterion 5)', () => {
   });
 
   it('does not let a bot new to the front chase a rider who goes off the front', () => {
-    // The rider starts 3 m up the road from the front bot and rides away from it.
+    // The rider starts 3.7 m up the road from the front bot, formed up at 4.8 m,
+    // clear of the line, and rides away from it. Nearer than the line's 2.4 m
+    // and the wheel band (#3633) they are not off the front but on it (#3498):
+    // their seat follows the road.
     const away = rideGroup({
       course: FLAT,
       targetKmh: TARGET_KMH,
       line: [bot('b1'), bot('b2'), RIDER],
       seconds: 25,
-      rider: { watts: 320, start: { distanceM: 3, speedMps: TARGET_KMH * KMH } },
+      rider: { watts: 320, start: { distanceM: 8.5, speedMps: TARGET_KMH * KMH } },
     });
     const last = away.frames[away.frames.length - 1] as Frame;
     expect(
@@ -427,7 +465,13 @@ describe('#3499: a rider who overstays the front is brought round by the next ri
   });
 });
 
-describe('#3500: after a press, the new front comes past even if the rider has not eased', () => {
+describe('#3500: after a press, the change ends in a bounded time even if the rider has not eased', () => {
+  // What this holds is the bound, not the come-past. Since #3593 the front
+  // comes past at 2 % over the speed asked, which does not pass a rider who
+  // holds its speed in its shelter, and the rotation counts such a rider off
+  // 15 s into the change: with the come-past taken out, these cases are
+  // still green. The come-past itself is held in `@onyourleft/domain`
+  // §`step.test.ts` ("comes past a rider who has not eased at 2 % …").
   // A rider who presses at 20 s and keeps the power that holds 30 km/h in the
   // open air: aside, they never ease. Before #3500 the line stayed in
   // `changing` for the rest of the ride, the new front held in their shelter.
@@ -451,9 +495,11 @@ describe('#3500: after a press, the new front comes past even if the rider has n
     expect(back).toBeGreaterThan(from);
     const took = ((frames[back] as Frame).atMs - (frames[from] as Frame).atMs) / 1_000;
     expect(took).toBeLessThanOrEqual(30);
-    // The line passing the rider ends the change in about 20 s. The count-off
-    // at 30 s would also pass the bound above, so this is what only the
-    // come-past rule can meet.
+    // Well inside the count-off at 30 s, which would also pass the bound above.
+    // Until #3593 the line passing the rider ended the change in about 20 s, at
+    // 12 % over the speed asked. It comes past at 2 % now, which does not pass a
+    // rider who holds its speed in its shelter, and such a rider is counted off
+    // 15 s into the change (`ROTATION_RIDER_UNPASSED_MS`).
     expect(took).toBeLessThan(25);
     expect((frames[back] as Frame).order.at(-1)).toBe(YOU);
   });

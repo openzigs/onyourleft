@@ -79,7 +79,7 @@ import {
 import { mapLibrePort } from '../src/map/maplibre';
 import type { MapViewOptions } from '../src/map/port';
 import { createThemedMap } from '../src/map/themed-map';
-import { trackBounds, trackFeature, type TrackGeometry } from '../src/map/track';
+import { trackBounds, trackFeature, type TrackBounds, type TrackGeometry } from '../src/map/track';
 import { parseTrackParameter } from './hosted-archive';
 
 /** What the spec reads back off the page. Serialisable, so it survives `evaluate`. */
@@ -282,6 +282,18 @@ declare global {
      */
     __oylMapWaypointAtCentre?: (label?: string) => void;
     __oylMapProbe?: () => MapProbe;
+    /**
+     * Present once the map exists (#4014): the named places the map has
+     * loaded, as `MapView.places` answers them, positions `[longitude, latitude]`.
+     */
+    __oylMapPlaces?: () => readonly {
+      readonly name: string;
+      readonly at: readonly [number, number];
+    }[];
+    /** Present once the map exists (#4014): the box the view shows now, as `MapView.bounds` answers. */
+    __oylMapBounds?: () => TrackBounds;
+    /** How many moves `MapView.onMoved` has reported since the map was created (#4014). */
+    __oylMapMoves?: number;
     __oylHarness?: HarnessResult;
     __oylMapLoad?: MapLoadResult;
     __oylLabels?: LabelLoadResult;
@@ -914,6 +926,17 @@ function run(): void {
       editable,
     );
     created = true;
+    // #4014: through the seam the panel uses, before the first fit, which is a move too.
+    window.__oylMapMoves = 0;
+    view.onMoved(() => {
+      window.__oylMapMoves = (window.__oylMapMoves ?? 0) + 1;
+    });
+    window.__oylMapBounds = () => view.bounds();
+    window.__oylMapPlaces = () =>
+      view.places().map((place) => ({
+        name: place.name,
+        at: [place.position.longitude, place.position.latitude] as const,
+      }));
     const track = trackFor();
     view.setTrack(trackFeature(track), trackBounds(track));
     if (editable) {

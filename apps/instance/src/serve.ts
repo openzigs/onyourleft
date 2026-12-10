@@ -2,11 +2,13 @@
 
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { join } from 'node:path';
 
 import manifest from '../package.json' with { type: 'json' };
 import { readConfig } from './config.ts';
 import { InstanceRefusal, startInstance } from './instance.ts';
 import { logEvent, type LogSink } from './log.ts';
+import { SMTP_PASSWORD_FILE, type SmtpPasswordFile } from './mail/smtp-settings.ts';
 import { readDiscordTokenFile, readServerConfig } from './server-config.ts';
 import { resolveSecrets } from './setup/secrets.ts';
 
@@ -40,6 +42,8 @@ const http = readConfig({
   commit: process.env.OYL_INSTANCE_COMMIT,
   sourceUrl: process.env.OYL_INSTANCE_SOURCE_URL,
   registration: process.env.OYL_INSTANCE_REGISTRATION,
+  usernames: process.env.OYL_INSTANCE_USERNAMES,
+  tlsEndsOnBox: process.env.OYL_INSTANCE_TLS_ENDS_ON_BOX,
   ownerKey: process.env.OYL_INSTANCE_OWNER_KEY,
   deputyKey: process.env.OYL_INSTANCE_DEPUTY_KEY,
   publicRoomMinAccountDays: process.env.OYL_INSTANCE_PUBLIC_ROOM_MIN_ACCOUNT_DAYS,
@@ -67,6 +71,26 @@ const http = readConfig({
   termsText,
   termsVersion: process.env.OYL_INSTANCE_TERMS_VERSION,
   termsFileUnreadable,
+  // #4006: the project's hosted instance serves the project's documents.
+  projectDocuments: process.env.OYL_INSTANCE_PROJECT_DOCUMENTS,
+  // #3515: and its Consumer Health Data page, once the owner approved the text.
+  consumerHealthDataPage: process.env.OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE,
+  // #3733: security.txt, its Canonical on the origin `readServerConfig` owns.
+  securityContact: process.env.OYL_INSTANCE_SECURITY_CONTACT,
+  securityExpires: process.env.OYL_INSTANCE_SECURITY_EXPIRES,
+  // #3513: the hosted instance's AI allowance. Unset on a self-hosted instance.
+  aiSpendCeiling: process.env.OYL_INSTANCE_AI_SPEND_CEILING,
+  hostingBill: process.env.OYL_INSTANCE_HOSTING_BILL,
+  aiInputPrice: process.env.OYL_INSTANCE_AI_INPUT_PRICE,
+  aiOutputPrice: process.env.OYL_INSTANCE_AI_OUTPUT_PRICE,
+  aiFreeWriteUps: process.env.OYL_INSTANCE_AI_FREE_WRITE_UPS,
+  aiWriteUpsPerMonth: process.env.OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH,
+  aiReplansPerMonth: process.env.OYL_INSTANCE_AI_REPLANS_PER_MONTH,
+  aiRideMinutesPerMonth: process.env.OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH,
+  // #3512: the hosted instance, and the operator's key offered to other riders.
+  hosted: process.env.OYL_INSTANCE_HOSTED,
+  shareModelKey: process.env.OYL_INSTANCE_SHARED_MODEL,
+  origin: process.env.OYL_INSTANCE_ORIGIN,
 });
 // #2781 (ADR 0080 D-4): the secrets from the environment, else from their
 // files in the secrets folder, made there on the first start. Refused whole
@@ -87,12 +111,31 @@ if (!secrets.ok) {
   process.exit(1);
 }
 
+// #3734: the SMTP password, from its file in the secrets folder and never the
+// environment, read only when a mailer is configured. A read that throws is
+// `unreadable`, and what it said is dropped.
+const secretsDirectory = process.env.OYL_INSTANCE_SECRETS_DIR?.trim();
+let smtpPasswordFile: SmtpPasswordFile = { kind: 'unset' };
+if (process.env.OYL_INSTANCE_SMTP_HOST?.trim() && secretsDirectory) {
+  try {
+    smtpPasswordFile = {
+      kind: 'read',
+      text: readFileSync(join(secretsDirectory, SMTP_PASSWORD_FILE), 'utf8'),
+    };
+  } catch {
+    smtpPasswordFile = { kind: 'unreadable' };
+  }
+}
+
 const server = readServerConfig(
   {
     database: process.env.OYL_INSTANCE_DATABASE,
     blobs: process.env.OYL_INSTANCE_BLOBS,
     origin: process.env.OYL_INSTANCE_ORIGIN,
     roomWorkers: process.env.OYL_INSTANCE_ROOM_WORKERS,
+    maxRoomSockets: process.env.OYL_INSTANCE_MAX_ROOM_SOCKETS,
+    maxRoomsRunning: process.env.OYL_INSTANCE_MAX_ROOMS_RUNNING,
+    maxRidersSeated: process.env.OYL_INSTANCE_MAX_RIDERS_SEATED,
     compression: process.env.OYL_INSTANCE_WS_COMPRESSION,
     metrics: process.env.OYL_INSTANCE_METRICS,
     pingIntervalMs: process.env.OYL_INSTANCE_PING_INTERVAL_MS,
@@ -107,8 +150,21 @@ const server = readServerConfig(
     discordGuildId: process.env.OYL_INSTANCE_DISCORD_GUILD_ID,
     tunnelReadyUrl: process.env.OYL_INSTANCE_TUNNEL_READY_URL,
     adminPages: process.env.OYL_INSTANCE_ADMIN_PAGES,
+    sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
+    refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
+    adminLoopbackPeers: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PEERS,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,
+    mail: {
+      host: process.env.OYL_INSTANCE_SMTP_HOST,
+      port: process.env.OYL_INSTANCE_SMTP_PORT,
+      tls: process.env.OYL_INSTANCE_SMTP_TLS,
+      user: process.env.OYL_INSTANCE_SMTP_USER,
+      from: process.env.OYL_INSTANCE_SMTP_FROM,
+      dailyBudget: process.env.OYL_INSTANCE_MAIL_DAILY_BUDGET,
+      secretsDirectory,
+      passwordFile: smtpPasswordFile,
+    },
   },
   availableParallelism(),
 );
@@ -141,6 +197,14 @@ if (http.config.pictures.kind === 'off' && http.config.pictures.code !== 'not-se
 // riders' planners draw straight lines.
 if (http.config.routing.kind === 'off' && http.config.routing.code !== 'not-set') {
   process.stderr.write(`instance: routing is off: ${http.config.routing.reason}\n`);
+}
+
+// #3513: metered, with no price to reserve a job's worst case at — every job
+// on the operator's key is refused `hosted_unavailable` until both are set.
+if (http.config.allowance !== undefined && http.config.allowance.price === undefined) {
+  process.stderr.write(
+    'instance: hosted AI is metered and OYL_INSTANCE_AI_INPUT_PRICE and OYL_INSTANCE_AI_OUTPUT_PRICE are not set: every job on the operator’s key is refused until they are.\n',
+  );
 }
 
 const notices = readFileSync(new URL('../third-party.txt', import.meta.url), 'utf8');

@@ -38,7 +38,7 @@ import {
   type RideController,
 } from './ride/controller';
 import { openCapacitorTrainer, openWebBluetoothTrainer } from './ride/trainer';
-import { androidRecordingService, createShellRideController } from './ride/shell-ride-controller';
+import { createShellRideController, shellKeepAlive } from './ride/shell-ride-controller';
 import { createShellSteeringController } from './ride/shell-steering-controller';
 import {
   createSteeringController,
@@ -59,7 +59,8 @@ import {
 import { gameSensors } from './game/sensors';
 import { fastestAttempt, ghostFromSpeed } from './game/ghost-source';
 import { ownThresholdHeartRateFrom, ownThresholdPowerFrom } from './game/own-threshold';
-import { isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
+import { bluetoothShell, isNativeShell, platformCapacitor, shellKind } from './support/capacitor';
+import { documentInForeground, trainerForShell } from './ride/foreground-trainer';
 import { platformServiceWorkerContainer, registerServiceWorker } from './offline/register';
 import {
   createUpdateWatcher,
@@ -206,6 +207,7 @@ import { browserRoutingGraphConfig } from './routing/browser-graph';
 import { routingTiers } from './routing/tiers';
 import { valhallaBrowserProvider } from './routing/valhalla-browser-provider';
 import { rideSummaryOf } from './ride-analysis/ride-summary';
+import { documentForegroundPort } from './net/foreground-port';
 import { createRoomPort, type RoomPort } from './net/room-port';
 import { createRoomsPort, type RoomsPort } from './net/rooms-port';
 import type { AthleteMassPort } from './athlete/store-port';
@@ -346,6 +348,12 @@ interface ClientPlatform {
    */
   readonly menuMusicAutoplay: Promise<boolean> | undefined;
   /**
+   * The iOS restoration hold, for *Erase everything* to forget with the
+   * recording it names — #1763. The shell's ride controller's own; `undefined`
+   * in a browser and the demo, which hold nothing.
+   */
+  readonly restorationHold: TransferPort['restorationHold'];
+  /**
    * Each connected sensor's battery, for Home's sensors module — #2047. A
    * browser's, from the Web Bluetooth transport; `undefined` in the shell,
    * whose plugin reads no Battery Service yet.
@@ -408,6 +416,11 @@ async function buildPlatform(
     // must not collide on a session id, and a counter in a module is per tab.
     newSessionId: () => recordingSessionId(globalThis.crypto.randomUUID()),
     now: browserClock,
+    // #3835: the page's visibility, so a threshold test refused for a gap in
+    // the app's own pause says so rather than blaming the sensor. ⚠️ An
+    // optional option, as `presence` is: dropping this line is green in
+    // `check:wiring`; `threshold-gap-kind.store.test.tsx` drives it.
+    page: document,
     // ⚠️ Without this a recorded ride is checkpointed and then abandoned: it
     // never becomes an activity, so it is absent from the library, the
     // analysis screens, the matcher and export — which is what `finish.ts`
@@ -437,11 +450,15 @@ async function buildPlatform(
   if (isNativeShell(capacitor)) {
     const mobile = await import('@onyourleft/mobile');
     const plugin = mobile.capacitorBlePort();
+    // #1762: the traits, the notice's words and the settings page are this
+    // shell's — an iPhone or iPad never declares Android's background claim.
+    const bluetooth = bluetoothShell(capacitor);
     // #2669. ONE memory, which the transport asks about, the controller
     // writes and *Erase everything* forgets (`deviceRememberedSensors`).
     const rememberedSensors = deviceRememberedSensors();
     const transport = mobile.createCapacitorTransport({
       plugin,
+      platform: bluetooth,
       profiles: rideProfiles(),
       now: browserClock,
       remembered: transportSeed(rememberedSensors),
@@ -455,7 +472,7 @@ async function buildPlatform(
     // which is the same reason this whole branch is behind an `import()`.
     const shell = capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: mobile.permissionNotice,
+      notice: (availability) => mobile.permissionNotice(availability, bluetooth),
       mayShowDeviceList: mobile.mayShowDeviceList,
     });
     // #524. The shell's controller, which adds the connectedDevice foreground
@@ -463,9 +480,15 @@ async function buildPlatform(
     // question beside it. Built in `ride/shell-ride-controller.ts` rather than
     // here because both are optional options, which `check:wiring` cannot see
     // supplied and nothing tests in this file; see that module's header.
-    // #1755: `RecordingService` is the Android shell's alone; the iOS app's
-    // controller has no keep-alive, as a browser's has none.
-    const rideController = createShellRideController(androidRecordingService(capacitor, mobile), {
+    // #1755: `RecordingService` is the Android shell's alone. #1765: the iOS
+    // app's keep-alive is its own `RideKeepAlive` plugin, spike S1's V1, and
+    // #1763: it holds the remembered sensors for CoreBluetooth state
+    // restoration where the transport's traits say it can.
+    const keepAlive = shellKeepAlive(capacitor, mobile, {
+      traits: transport.traits,
+      remembered: rememberedSensors,
+    });
+    const rideController = createShellRideController(keepAlive, {
       ...shared,
       transport,
       remembered: rememberedSensors,
@@ -474,14 +497,20 @@ async function buildPlatform(
       // subscriptions and its own view of which links are up, and the first
       // symptom would be a setpoint written to a device the transport had
       // already seen disconnect.
-      openTrainer: openCapacitorTrainer({
-        readMachine: async (deviceId) => mobile.readCapacitorFitnessMachine(plugin, deviceId),
-        openChannel: (deviceId) => mobile.createCapacitorFitnessMachineChannel(plugin, deviceId),
-        // #370. The same `plugin`, for the reason the comment above gives:
-        // asking a second one what the link resolved would be asking about a
-        // link this object does not hold.
-        resolvedUuids: async (deviceId) => mobile.readCapacitorResolvedUuids(plugin, deviceId),
-      }),
+      // #1764: in the iOS app no setpoint, grade or draft is sent while the
+      // app is in the background (D-15 on #15); Android's is unchanged.
+      openTrainer: trainerForShell(
+        openCapacitorTrainer({
+          readMachine: async (deviceId) => mobile.readCapacitorFitnessMachine(plugin, deviceId),
+          openChannel: (deviceId) => mobile.createCapacitorFitnessMachineChannel(plugin, deviceId),
+          // #370. The same `plugin`, for the reason the comment above gives:
+          // asking a second one what the link resolved would be asking about a
+          // link this object does not hold.
+          resolvedUuids: async (deviceId) => mobile.readCapacitorResolvedUuids(plugin, deviceId),
+        }),
+        bluetooth,
+        documentInForeground(globalThis.document),
+      ),
     });
     // #1435. The same `plugin`, for the reason `openTrainer` above gives: the
     // link whose signal is read is the one this object holds.
@@ -491,7 +520,7 @@ async function buildPlatform(
     // #1436. The same `plugin`: opening a settings page is the plugin's own
     // Intent, and it needs no initialised stack.
     const systemSettings: SystemSettingsPort = {
-      openSystemSettings: async (page) => mobile.openCapacitorSettings(plugin, page),
+      openSystemSettings: async (page) => mobile.openCapacitorSettings(plugin, page, bluetooth),
     };
     // #2051. `@capacitor/splash-screen`'s own plugin, which #2050 configured
     // to hold the launch splash until this is called or 3 s pass.
@@ -536,6 +565,8 @@ async function buildPlatform(
       // platform lets it. Asked once, and not awaited: the shell does not wait for it.
       // #1755: Android's alone; the iOS app keeps the first-press rule.
       menuMusicAutoplay: shellMenuMusicAutoplay(capacitor, mobile),
+      // #1763: a no-op unless this is the iOS app holding sensors.
+      restorationHold: { forget: () => rideController.forgetHold() },
       // #2047: the plugin reads no Battery Service, so the shell shows no level.
       battery: undefined,
     };
@@ -552,6 +583,7 @@ async function buildPlatform(
       steering: undefined,
       otherPlayer: undefined,
       menuMusicAutoplay: undefined,
+      restorationHold: undefined,
       battery: undefined,
     };
   }
@@ -582,6 +614,7 @@ async function buildPlatform(
     launch: NO_LAUNCH,
     otherPlayer: undefined,
     menuMusicAutoplay: undefined,
+    restorationHold: undefined,
     // #1826. Its own client on the same `navigator.bluetooth`: each pairing
     // is the rider's press, as every device's is in a browser.
     steering: createSteeringController(
@@ -897,6 +930,10 @@ function buildGamePort(
       mapTilesOn: () => readMapTilesChoice(deviceStorage()),
       // #2899: the open-world road's real heights, from #2013's archive.
       terrain: browserTerrainConfig,
+      // #2891: the local athlete's ridden blocks, in the store the ride uses.
+      // ⚠️ An optional member: `open-world/ridden-blocks-wiring.test.ts` is
+      // what goes red when it is dropped.
+      riddenBlocks: { store, owner: LOCAL_ATHLETE },
     }),
     // #331: another rider's ghost, only through the instance (ADR 0039 D-2.5).
     // No instance, no choice: `ghosts` is undefined or says it is not offered.
@@ -1089,6 +1126,7 @@ function deviceTrainerTargets(): TrainerTargetMemory {
 function buildTransferPort(
   corridors: WorldCorridorPort,
   heldSnapshots: SideSnapshotPort | undefined,
+  restorationHold: TransferPort['restorationHold'],
 ): TransferPort | undefined {
   if (globalThis.crypto?.subtle === undefined) {
     return undefined;
@@ -1117,6 +1155,8 @@ function buildTransferPort(
     rememberedSensors: deviceRememberedSensors(),
     // #1063: snapshots held in memory for a ride not yet saved go with an erase.
     ...(heldSnapshots === undefined ? {} : { heldSnapshots }),
+    // #1763: the iOS restoration hold and the recording id it names.
+    ...(restorationHold === undefined ? {} : { restorationHold }),
     athleteRow: localAthleteRecord(unixSeconds(Math.floor(Date.now() / 1000))),
   };
 }
@@ -1536,7 +1576,8 @@ function buildBlocksPort(): BlocksPort | undefined {
  * one instance module (ADR 0036 D-3 (a)); a device signed in to none sends
  * nothing and rides alone. A joined room holds the ride controller's
  * foreground service in the Android shell, so the socket survives the screen
- * going off (#524).
+ * going off (#524). The page's own visibility and `online` are its app state
+ * (#3750): a room looks at its link when the app comes back to the front.
  *
  * `undefined` where there is no `localStorage` to read a sign-in from.
  */
@@ -1547,6 +1588,7 @@ function buildRoomPort(rideController: RideController | undefined): RoomPort | u
     // #1210: the ticket is sealed, signed by this device's key (ADR 0047 D-7 phase 2).
     loadedFrom: loadedFrom(),
     signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
+    foreground: documentForegroundPort({ document, window }),
     ...(rideController === undefined ? {} : { keepAlive: () => rideController.keepAliveForRoom() }),
   });
 }
@@ -2120,7 +2162,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           rideController={rideController}
           menuSounds={menuSounds}
           menuMusic={menuMusic}
-          transfer={buildTransferPort(worldCorridorPort, sideSnapshots)}
+          transfer={buildTransferPort(worldCorridorPort, sideSnapshots, platform.restorationHold)}
           library={buildLibraryPort()}
           detail={buildDetailPort()}
           {...(instanceAnalysis === undefined ? {} : { instanceAnalysis })}

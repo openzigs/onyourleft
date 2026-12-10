@@ -43,6 +43,7 @@ import {
   WRITE_UP_SAVED,
   WRITE_UP_SOURCE_TEXT,
 } from '../detail/write-up';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { AppShell } from '../shell/AppShell';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
@@ -443,6 +444,26 @@ describe('the real detail route, with the port main.tsx builds', () => {
   });
 });
 
+describe('an account the hosted sign-up still holds (#3983)', () => {
+  it('says to confirm the address when the start was held, and keeps nothing', async () => {
+    const id = await seededRide();
+    const scripted = scriptedJobs([succeeded(WRITE_UP)]);
+    scripted.startAnswer = {
+      status: 403,
+      body: { error: { code: 'account_unconfirmed', message: 'Confirm your address.' } },
+    };
+    await openShell(id, builtAsMainBuildsIt(scripted));
+    await until(() => askButton() !== undefined, 'the ask button appears');
+    await activateWithKeyboard(askButton() as HTMLButtonElement);
+    await until(
+      () => liveRegion() === INSTANCE_FAILURE_TEXT.account_unconfirmed,
+      'the page says to confirm the address',
+    );
+    expect(liveRegion()).toContain(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(await saved(id)).toBeUndefined();
+  });
+});
+
 describe('the hosted source on the real page, offered from the note main.tsx reads (#1228)', () => {
   const INSTANCE = 'https://instance.example';
   const ENDPOINT = 'https://models.example';
@@ -465,6 +486,7 @@ describe('the hosted source on the real page, offered from the note main.tsx rea
   function builtWithHosted(
     scripted: ScriptedJobs,
     storage: Storage,
+    guarded: boolean | 'account-unconfirmed' = true,
   ): { port: InstanceAnalysisPort; guards: () => number } {
     let guards = 0;
     const port = createInstanceAnalysis({
@@ -479,7 +501,7 @@ describe('the hosted source on the real page, offered from the note main.tsx rea
         endpoint: () => readHostedOffer(storage, INSTANCE),
         sendGuard: async () => {
           guards += 1;
-          return Promise.resolve(true);
+          return Promise.resolve(guarded);
         },
       },
     });
@@ -519,6 +541,28 @@ describe('the hosted source on the real page, offered from the note main.tsx rea
     expect(built.guards()).toBe(1);
     expect(startedWith(scripted)?.source).toBe('instance-hosted');
     expect((await saved(id))?.source).toBe('instance-hosted');
+  });
+
+  it('says to confirm the address when the hosted sign-up held the masking list, and starts nothing (#3983)', async () => {
+    const id = await seededRide();
+    const scripted = scriptedJobs([succeeded(WRITE_UP)]);
+    const storage = noteStorage();
+    storage.setItem(
+      HOSTED_OFFER_STORAGE_KEY,
+      JSON.stringify({ instance: INSTANCE, endpoint: ENDPOINT }),
+    );
+    const built = builtWithHosted(scripted, storage, 'account-unconfirmed');
+    await openShell(id, built.port);
+    await until(() => hostedButton() !== undefined, 'the hosted press appears');
+    await activateWithKeyboard(hostedButton()!);
+    await until(
+      () => liveRegion() === INSTANCE_FAILURE_TEXT.account_unconfirmed,
+      'the page says to confirm the address',
+    );
+    expect(liveRegion()).toContain(ACCOUNT_UNCONFIRMED_TEXT);
+    expect(built.guards()).toBe(1);
+    expect(scripted.requests).toStrictEqual([]);
+    expect(await saved(id)).toBeUndefined();
   });
 
   it('withdrawn after the page was drawn, the press still shown sends nothing and says why', async () => {

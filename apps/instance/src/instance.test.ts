@@ -10,7 +10,7 @@
 
 import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { existsSync, readFileSync } from 'node:fs';
 import { mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -30,14 +30,21 @@ import type { Resolver } from './history/address.ts';
 import { RETRY_PERIOD_MS } from './history/history.ts';
 import { startInstance, type InstanceOptions, type StartedInstance } from './instance.ts';
 import type { SweepTimers } from './node-listener.ts';
-import { freeLoopbackPort, testConfig } from './instance-testing.ts';
+import { testConfig } from './instance-testing.ts';
+import { ROOM_LOST } from './room/close-codes.ts';
 import { joinRoom, type RoomClient } from './room/node/router-testing.ts';
 import { until } from './room/node/node-room-testing.ts';
 import { readDiscordTokenFile, readServerConfig, type ServerConfig } from './server-config.ts';
 import { migrateForDeploy, migratingMarker, openServingStore } from './store/serving.ts';
 import type { SyncItemWrite } from './store/sql-store.ts';
-import { deviceKeyFixture, migrateAllBut, registrationFixture } from './store/testing/index.ts';
-import type { Caller } from './auth/identity.ts';
+import {
+  deviceKeyFixture,
+  migrateAllBut,
+  registrationFixture,
+  seedWorld,
+} from './store/testing/index.ts';
+import { startSmtpFake } from './mail/testing/smtp-fake.ts';
+import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
 import { importSecretKey, sealHostedKey } from './analysis/hosted-key.ts';
@@ -46,6 +53,7 @@ import { HOSTED_TEST_QUESTION, HOSTED_TEST_SYSTEM } from './analysis/hosted-test
 import { modelKeySet } from './operator/commands.ts';
 import { runCommand } from './operator/run.ts';
 import { jobBody, parseStream } from './analysis/jobs-testing.ts';
+import { replanBody } from './analysis/replan-testing.ts';
 import { ROOM_GPX, roomBody } from './rooms/rooms-testing.ts';
 import { ANALYSIS_SWEEP_PERIOD_MS } from './analysis/jobs.ts';
 import { ROOM_SWEEP_PERIOD_MS } from './rooms/rooms.ts';
@@ -66,6 +74,8 @@ import {
   type SentRequest,
 } from './voice/discord-testing.ts';
 import { TEST_STATEMENT } from './moderation/moderation-testing.ts';
+import { base64Of, testPicture } from './camera/picture-testing.ts';
+import { ATTACK, PACER_ANSWER, PACER_INPUT, TACTICS_INPUT } from './analysis/tactics-testing.ts';
 
 const INSTANCE = fileURLToPath(new URL('..', import.meta.url));
 const MAIN = fileURLToPath(new URL('./main.ts', import.meta.url));
@@ -122,7 +132,7 @@ async function start(
   extra: {
     config?: Partial<Config>;
     resolve?: Resolver;
-    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs'>;
+    timing?: Pick<InstanceOptions, 'now' | 'sweepTimers' | 'defaultCountdownMs' | 'mailDrainMs'>;
     hosted?: Pick<InstanceOptions, 'hostedFetch'>;
     voice?: Pick<InstanceOptions, 'discordFetch' | 'voiceInviteWaitMs'>;
   } = {},
@@ -148,19 +158,21 @@ async function signIn(
   url: string,
   displayName: string,
   issuedAt: number = Math.floor(Date.now() / 1000),
+  /** Extra headers on both requests: a client address, behind a trusted proxy. */
+  headers: Readonly<Record<string, string>> = {},
 ) {
   const device = await testDevice();
   const challenge = (await (
     await fetch(`${url}/v1/auth/challenge`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({ publicKey: device.publicKey }),
     })
   ).json()) as { nonce: string };
   const session = (await (
     await fetch(`${url}/v1/auth/session`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...headers },
       body: JSON.stringify({
         ...(await device.statement(challenge.nonce, { issuedAt })),
         displayName,
@@ -253,7 +265,7 @@ describe('the running instance forgets every rate-limited address when its windo
     // #784: the rooms' sweep is armed beside it, on the next ten-minute
     // boundary, through the same timers. Held apart here, so what follows
     // reads the rate limits' alone.
-    expect(pending).toHaveLength(4);
+    expect(pending).toHaveLength(5);
     const roomsSweep = pending.find((entry) => entry.at % ROOM_SWEEP_PERIOD_MS === 0);
     expect(roomsSweep?.at).toBe(Math.ceil(clock.ms / ROOM_SWEEP_PERIOD_MS) * ROOM_SWEEP_PERIOD_MS);
     pending.splice(pending.indexOf(roomsSweep!), 1);
@@ -269,6 +281,11 @@ describe('the running instance forgets every rate-limited address when its windo
       Math.ceil(clock.ms / NOTICE_RETENTION_SWEEP_PERIOD_MS) * NOTICE_RETENTION_SWEEP_PERIOD_MS,
     );
     pending.splice(pending.indexOf(noticeSweep!), 1);
+    // #3781: and the owed recovery notices' hourly try, with SMTP off too,
+    // since it deletes what is past its age limit: on the next hour as well.
+    const owedSweep = pending.find((entry) => entry.at % 3_600_000 === 0);
+    expect(owedSweep?.at).toBe(Math.ceil(clock.ms / 3_600_000) * 3_600_000);
+    pending.splice(pending.indexOf(owedSweep!), 1);
     await signIn(instance.url, 'Ann Rider', Math.floor(clock.ms / 1000));
     const held = instance.heldRateLimitKeys();
     expect(held).toBeGreaterThan(1);
@@ -291,8 +308,9 @@ describe('the running instance forgets every rate-limited address when its windo
     expect(pending).toHaveLength(1);
     await instance.stop();
     running = undefined;
-    // Every sweep is stopped: the rate limits', the rooms', the jobs' and the notices'.
-    expect(cleared).toBe(4);
+    // Every sweep is stopped: the rate limits', the rooms', the jobs', the
+    // notices' and the owed recovery notices'.
+    expect(cleared).toBe(5);
     expect(pending).toHaveLength(0);
   });
 });
@@ -508,6 +526,474 @@ describe('the entry point opens the store — #780 (from #861: every identity ro
   });
 });
 
+describe('the SMTP mailer, wired — #3734', () => {
+  it('tries the notices it owes once it starts, and again every hour (#3743)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    // Three athletes, each owed a notice of recovery.
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const owed = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    expect(owed).toHaveLength(3);
+    // A mail server on the loopback address whose certificate the instance
+    // does not trust: each try reaches it, fails its handshake as `tls`, and
+    // leaves every notice owed for the next.
+    const server = await startSmtpFake({ tls: 'implicit' });
+    try {
+      const clock = { ms: 1_790_000_000_000 };
+      const pending: { at: number; run: () => void }[] = [];
+      const timers: SweepTimers = {
+        now: () => clock.ms,
+        setTimeout: (run, delayMs) => {
+          const entry = { at: clock.ms + delayMs, run };
+          pending.push(entry);
+          return entry;
+        },
+        clearTimeout: (handle) => {
+          const at = pending.indexOf(handle as { at: number; run: () => void });
+          if (at >= 0) pending.splice(at, 1);
+        },
+      };
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'implicit' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      const { instance, lines } = await start(
+        path,
+        { mail },
+        { timing: { now: () => clock.ms, sweepTimers: timers } },
+      );
+      await instance.opened;
+      const failedTls = () =>
+        lines.filter((line) => line === '{"event":"mail","state":"failed","code":"tls"}').length;
+      await until(() => failedTls() === 1, 'the first try', WAIT_MS);
+      // The next hour's boundary: every sweep due then runs, the owed notices' among them.
+      const hour = Math.ceil(clock.ms / 3_600_000) * 3_600_000;
+      clock.ms = hour;
+      for (const entry of pending.filter((each) => each.at === hour)) entry.run();
+      await until(() => failedTls() === 2, 'the hourly try', WAIT_MS);
+      await running?.stop();
+      running = undefined;
+      const after = await openSqlStore(path);
+      expect(await after.listOwedRecoveryNotices(10)).toEqual(owed);
+      await after.close();
+      expect(lines.join('\n')).not.toContain('@example.org');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('with SMTP off, still deletes a notice owed past its age limit (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    const [first] = await seeding.listOwedRecoveryNotices(10);
+    await seeding.close();
+    // A week and a second after the seeded notices were owed.
+    const clock = { ms: (first!.at + OWED_NOTICE_MAX_AGE_SECONDS + 1) * 1000 };
+    const { instance } = await start(path, {}, { timing: { now: () => clock.ms } });
+    await instance.opened;
+    const owedNow = async () => {
+      const reading = await openSqlStore(path);
+      try {
+        return await reading.listOwedRecoveryNotices(10);
+      } finally {
+        await reading.close();
+      }
+    };
+    const started = Date.now();
+    while ((await owedNow()).length > 0) {
+      if (Date.now() - started > WAIT_MS) throw new Error('timed out waiting for the age limit');
+      await new Promise((done) => setTimeout(done, 5));
+    }
+    expect(await owedNow()).toEqual([]);
+  });
+
+  it('a stop waits for a mail in hand, but no longer than its bound (#3781)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const seeding = await openSqlStore(path);
+    await seedWorld(seeding);
+    await seeding.close();
+    // A mail server that accepts the connection and never greets: the
+    // mailer would wait its 10 s greeting timeout on the first owed notice.
+    const server = await startSmtpFake({ tls: 'starttls', silent: true });
+    try {
+      const mail = {
+        host: '127.0.0.1',
+        port: server.port,
+        tls: 'starttls' as const,
+        user: 'mailer',
+        password: 'synthetic-password-opens-nothing',
+        from: 'recovery@example.org',
+        dailyBudget: 80,
+      };
+      // The seeded notices' own time, so none is past its age limit.
+      const { instance } = await start(
+        path,
+        { mail },
+        { timing: { now: () => 1_790_000_000_000, mailDrainMs: 400 } },
+      );
+      await instance.opened;
+      await until(() => server.connections() === 1, 'the first owed notice', WAIT_MS);
+      const stopping = Date.now();
+      await running?.stop();
+      running = undefined;
+      const took = Date.now() - stopping;
+      // It waited for the mail queue, and gave up at the bound, not the server's timeout.
+      expect(took).toBeGreaterThanOrEqual(350);
+      expect(took).toBeLessThan(4_000);
+    } finally {
+      await server.close();
+    }
+  });
+
+  const recoverEmail = (url: string) =>
+    fetch(`${url}/v1/auth/recover/email`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ address: 'nobody@example.org' }),
+    });
+  const token = 't'.repeat(40);
+  const scrape = async (url: string) =>
+    (await fetch(`${url}/metrics`, { headers: { authorization: `Bearer ${token}` } })).text();
+
+  it('configured, turns email recovery on and counts mail in /metrics; unconfigured, the route is not_found as before', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const mail = {
+      host: 'smtp.example.org',
+      port: 465,
+      tls: 'implicit' as const,
+      user: 'mailer',
+      password: 'synthetic-password-opens-nothing',
+      from: 'recovery@example.org',
+      dailyBudget: 80,
+    };
+    const { instance } = await start(path, { metrics: true, metricsToken: token, mail });
+    expect((await recoverEmail(instance.url)).status).toBe(204);
+    const metrics = await scrape(instance.url);
+    expect(metrics).toContain('\noyl_mail_sent_total 0\n');
+    expect(metrics).toContain('\noyl_mail_failed_total 0\n');
+    expect(metrics).toContain('\noyl_mail_budget_refused_total 0\n');
+    // #3781: the mail queue's drops, wired from the identity.
+    expect(metrics).toContain('\noyl_mail_queue_dropped_total 0\n');
+    // The Fable review of #3796: recovery codes the per-athlete cap dropped.
+    expect(metrics).toContain('\noyl_mail_recovery_capped_total 0\n');
+    await running?.stop();
+    running = undefined;
+
+    const { instance: plain } = await start(path, { metrics: true, metricsToken: token });
+    const refused = await recoverEmail(plain.url);
+    expect(refused.status).toBe(404);
+    expect(await scrape(plain.url)).not.toContain('oyl_mail_');
+  });
+
+  it('writes the month’s hosted-AI spend where a ceiling is set, and none where it is not — #3513', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    // A settled job and an open reservation this month, written before the instance starts: a restart reads them.
+    const now = Date.now();
+    const month = new Date(now).toISOString().slice(0, 7);
+    const athleteId = 'athlete-spend';
+    const store = openServingStore(path);
+    await store.registerAthlete(registrationFixture(athleteId));
+    const reservation = {
+      athleteId,
+      month,
+      counter: 'free-write-ups' as const,
+      limit: 3,
+      amount: 160_000,
+      budget: 14_650_000,
+      at: now,
+    };
+    await store.reserveHostedAi({ ...reservation, jobId: 'settled' });
+    await store.settleHostedAi(athleteId, 'settled', { spent: 250_000 });
+    await store.reserveHostedAi({ ...reservation, jobId: 'open' });
+    await store.close();
+    const allowance = {
+      ceiling: 20_000_000,
+      hostingBill: 5_350_000,
+      price: { input: 1_000_000, output: 4_000_000 },
+      freeWriteUps: 3,
+      writeUpsPerMonth: 30,
+      replansPerMonth: 0,
+      rideMinutesPerMonth: 0,
+    };
+    await start(path, { metrics: true, metricsToken: token }, { config: { allowance } });
+    const lines = (await scrape(running!.url)).split('\n');
+    for (const expected of [
+      'oyl_hosted_ai_spend_ceiling_dollars 20',
+      'oyl_hosted_ai_hosting_bill_dollars 5.35',
+      // The open reservation's job did not survive the restart, so the start
+      // settled it at its whole worst case: $0.25 + $0.16.
+      'oyl_hosted_ai_spent_dollars 0.41',
+      'oyl_hosted_ai_reserved_dollars 0',
+      'oyl_hosted_ai_ceiling_reached 0',
+    ]) {
+      expect(lines).toContain(expected);
+    }
+    // No rider in them: not the athlete, and no label at all.
+    expect(lines.filter((line) => line.startsWith('oyl_hosted_ai_')).join('\n')).not.toMatch(
+      /[{}]|athlete/,
+    );
+    await running?.stop();
+    running = undefined;
+
+    await start(path, { metrics: true, metricsToken: token });
+    expect(await scrape(running!.url)).not.toContain('oyl_hosted_ai_');
+  });
+});
+
+describe('an instance’s ceilings on rooms, on the running instance — #3749', () => {
+  /** A real instance with one group ride open, `ride`, and these ceilings. */
+  async function ceilinged(overrides: Partial<ServerConfig>, rooms: readonly string[] = ['ride']) {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    for (const roomId of rooms) {
+      expect(
+        await runCommand(
+          ['room-open', roomId, '--kind', 'ride', '--length', '10000', '--countdown', '0'],
+          { database: path },
+        ),
+      ).toBe(0);
+    }
+    // Each rider from an address of their own (the documentation range, RFC
+    // 5737), through a proxy the instance trusts: an address registers three.
+    const started = await start(path, overrides, {
+      config: { clientAddressHeader: ADDRESS_HEADER, trustedProxies: ['127.0.0.1'] },
+    });
+    return { ...started, path };
+  }
+
+  const ADDRESS_HEADER = 'x-test-client-address';
+  let riders = 0;
+
+  async function seat(url: string, name: string, roomId = 'ride') {
+    riders += 1;
+    const rider = await signIn(url, name, undefined, {
+      [ADDRESS_HEADER]: `198.51.100.${String(riders)}`,
+    });
+    const client = await joinRoom(
+      wsUrl(url),
+      roomId,
+      await ticket(url, rider.sessionToken, roomId),
+    );
+    clients.push(client);
+    return { rider, client };
+  }
+
+  const welcomedIn = (client: RoomClient) => client.messages.some((m) => m.type === 'welcome');
+
+  it('refuses a fourth rider at a seated ceiling of 3, and the three riders’ frames go on unchanged', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: undefined, rooms: undefined, seated: 3 },
+    });
+    const three: Awaited<ReturnType<typeof seat>>[] = [];
+    for (const name of ['Ann', 'Bob', 'Cat']) three.push(await seat(instance.url, name));
+    await until(() => three.every(({ client }) => welcomedIn(client)), 'three welcomes', WAIT_MS);
+    const fourth = await seat(instance.url, 'Dee');
+    expect(await fourth.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    expect(fourth.client.messages).toEqual([{ type: 'refuse', reason: 'instance-full' }]);
+    // Every frame each of the three receives, before and after, is of the same three riders.
+    const after = three.map(({ client }) => client.messages.length);
+    await until(
+      () =>
+        three.every(({ client }, i) =>
+          client.messages.slice(after[i]).some((m) => m.type === 'frame'),
+        ),
+      'a frame after the refusal',
+      WAIT_MS,
+    );
+    for (const { client } of three) {
+      const frames = client.messages.filter((m) => m.type === 'frame');
+      for (const frame of frames) {
+        expect(frame.type === 'frame' && frame.riders.map((r) => r.riderId)).toEqual([0, 1, 2]);
+      }
+    }
+  });
+
+  it('gives a rider who dropped their own seat back with the instance at its ceiling', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: undefined, rooms: undefined, seated: 3 },
+    });
+    const three: Awaited<ReturnType<typeof seat>>[] = [];
+    for (const name of ['Ann', 'Bob', 'Cat']) three.push(await seat(instance.url, name));
+    await until(() => three.every(({ client }) => welcomedIn(client)), 'three welcomes', WAIT_MS);
+    const [ann] = three;
+    if (ann === undefined) throw new Error('no Ann');
+    ann.client.socket.terminate();
+    await until(() => instance.router.counts().sockets === 2, 'ann’s socket to go', WAIT_MS);
+    // Her held seat still counts: the instance is still at its ceiling…
+    expect(instance.router.counts().seated).toBe(3);
+    const again = await joinRoom(
+      wsUrl(instance.url),
+      'ride',
+      await ticket(instance.url, ann.rider.sessionToken, 'ride'),
+    );
+    clients.push(again);
+    // …and she rejoins inside the window, into the same seat.
+    const first = ann.client.messages.find((m) => m.type === 'welcome');
+    await until(() => again.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(again.messages[0]).toMatchObject({
+      type: 'welcome',
+      riderId: first?.type === 'welcome' ? first.riderId : -1,
+    });
+  });
+
+  it('knows a rider coming back by the rejoin token of their ticket: a stranger’s socket a moment old makes way — #3793', async () => {
+    const { instance } = await ceilinged({
+      roomCeilings: { sockets: 2, rooms: undefined, seated: undefined },
+    });
+    const ann = await seat(instance.url, 'Ann');
+    const bob = await seat(instance.url, 'Bob');
+    await until(() => welcomedIn(ann.client) && welcomedIn(bob.client), 'two welcomes', WAIT_MS);
+    ann.client.socket.terminate();
+    await until(() => instance.router.counts().sockets === 1, 'ann’s socket to go', WAIT_MS);
+    // Her ticket first, so that the strangers' sockets are as young as can be
+    // when she comes back: far younger than the router's minimum age.
+    const answer = await fetch(`${instance.url}/v1/rooms/ride/ticket`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${ann.rider.sessionToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ declaredMassKilograms: 72 }),
+    });
+    expect(answer.status).toBe(200);
+    const minted = (await answer.json()) as { ticket: string; rejoinToken: string };
+    // Two sockets that say nothing: her freed place, and the one probation
+    // place her held seat opens.
+    for (let i = 0; i < 2; i += 1)
+      clients.push(await joinRoom(wsUrl(instance.url), 'ride', undefined));
+    expect(instance.router.counts().sockets).toBe(3);
+    const again = await joinRoom(wsUrl(instance.url), 'ride', minted.ticket, {
+      rejoinToken: minted.rejoinToken,
+    });
+    clients.push(again);
+    const first = ann.client.messages.find((m) => m.type === 'welcome');
+    await until(() => again.messages.length > 0, 'ann’s answer', WAIT_MS);
+    expect(again.messages[0]).toMatchObject({
+      type: 'welcome',
+      riderId: first?.type === 'welcome' ? first.riderId : -1,
+    });
+    expect(instance.router.refusals()).toEqual({});
+  });
+
+  it('answers instance_full for a new room at the rooms ceiling, stores no route, and starts no other room', async () => {
+    const { instance, path } = await ceilinged(
+      { roomCeilings: { sockets: undefined, rooms: 1, seated: undefined } },
+      ['ride', 'idle'],
+    );
+    const { rider, client } = await seat(instance.url, 'Ann');
+    await until(() => welcomedIn(client), 'a welcome', WAIT_MS);
+    const made = await fetch(`${instance.url}/v1/rooms`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${rider.sessionToken}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(roomBody()),
+    });
+    expect(made.status).toBe(503);
+    expect(await made.json()).toEqual({
+      error: {
+        code: 'instance_full',
+        message: 'This instance is full. Try again in a few minutes.',
+      },
+    });
+    expect(existsSync(join(serverConfig(path).blobsPath, 'rooms', 'objects'))).toBe(false);
+    const other = await seat(instance.url, 'Bob', 'idle');
+    expect(await other.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+  });
+
+  it('closes a socket that never says hello at its deadline, and it no longer counts', async () => {
+    const { instance } = await ceilinged({ helloDeadlineMs: 300 });
+    const silent = await joinRoom(wsUrl(instance.url), 'ride', undefined);
+    clients.push(silent);
+    await until(() => instance.router.counts().sockets === 1, 'the socket counted', WAIT_MS);
+    expect(await silent.closed).toEqual({ code: 1008, reason: 'hello-expected' });
+    await until(() => instance.router.counts().sockets === 0, 'the socket let go', WAIT_MS);
+  });
+
+  it('shows the ceilings and counts on /metrics, read back after a join and a leave', async () => {
+    const token = 't'.repeat(40);
+    const { instance } = await ceilinged({
+      metrics: true,
+      metricsToken: token,
+      roomCeilings: { sockets: 10, rooms: 5, seated: 1 },
+    });
+    const scrape = async () =>
+      (
+        await fetch(`${instance.url}/metrics`, { headers: { authorization: `Bearer ${token}` } })
+      ).text();
+    const ann = await seat(instance.url, 'Ann');
+    await until(() => welcomedIn(ann.client), 'a welcome', WAIT_MS);
+    const bob = await seat(instance.url, 'Bob');
+    expect(await bob.client.closed).toEqual({ code: 4007, reason: 'instance-full' });
+    await until(() => instance.router.counts().sockets === 1, 'bob’s socket to go', WAIT_MS);
+    const joined = await scrape();
+    for (const expected of [
+      'oyl_instance_room_sockets 1',
+      'oyl_instance_room_sockets_ceiling 10',
+      'oyl_instance_rooms_running 1',
+      'oyl_instance_rooms_running_ceiling 5',
+      'oyl_instance_riders_seated 1',
+      'oyl_instance_riders_seated_ceiling 1',
+    ]) {
+      expect(joined.split('\n')).toContain(expected);
+    }
+    expect(joined).toMatch(/^oyl_room_refusals_total\{worker="\d",reason="instance-full"\} 1$/m);
+    // Ann leaves: her socket goes, and her seat is held inside the rejoin window.
+    ann.client.socket.close(1000, 'bye');
+    await until(() => instance.router.counts().sockets === 0, 'ann’s socket to go', WAIT_MS);
+    const left = (await scrape()).split('\n');
+    expect(left).toContain('oyl_instance_room_sockets 0');
+    expect(left).toContain('oyl_instance_riders_seated 1');
+    for (const secret of [ann.rider.athleteId, 'Ann', 'ride"']) {
+      expect(left.join('\n')).not.toContain(secret);
+    }
+  });
+});
+
+describe('usernames required need a mailer (#3918)', () => {
+  const mail = {
+    host: '127.0.0.1',
+    port: 1,
+    tls: 'implicit' as const,
+    user: 'mailer',
+    password: 'synthetic-password-opens-nothing',
+    from: 'recovery@example.org',
+    dailyBudget: 80,
+  };
+
+  it('refuses to start with usernames required and no mail, naming both settings, and touches no database', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await expect(start(path, {}, { config: { usernames: 'required' } })).rejects.toThrow(
+      /OYL_INSTANCE_USERNAMES=required.*OYL_INSTANCE_SMTP_/,
+    );
+    expect(existsSync(path)).toBe(false);
+  });
+
+  it('starts with usernames required and mail set, and with usernames on and no mail', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const required = await start(path, { mail }, { config: { usernames: 'required' } });
+    expect((await fetch(`${required.instance.url}/instance`)).status).toBe(200);
+    await required.instance.stop();
+    running = undefined;
+    const on = await start(path, {}, { config: { usernames: 'on' } });
+    expect((await fetch(`${on.instance.url}/instance`)).status).toBe(200);
+  });
+});
+
 describe('migrations are a deploy step — #791 criteria 5 and 8', () => {
   it('refuses to start against an un-migrated database, naming the command', async () => {
     const path = join(await freshDirectory(), 'instance.sqlite');
@@ -710,14 +1196,14 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
     } finally {
       report.mockRestore();
     }
-    // The operating system's choice, never a random one: #954.
-    const port = await freeLoopbackPort();
+    // Port 0, the operating system's choice, read back from the `listening`
+    // line: never a random port (#954), nor one picked here and bound there (#3939).
     const child = spawn(process.execPath, [MAIN], {
       cwd: INSTANCE,
       env: {
         ...process.env,
         OYL_INSTANCE_COMMIT: COMMIT,
-        OYL_INSTANCE_PORT: String(port),
+        OYL_INSTANCE_PORT: '0',
         OYL_INSTANCE_DATABASE: path,
         OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
         OYL_INSTANCE_REGISTRATION: 'open',
@@ -733,8 +1219,8 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
     // rejection; the await still throws it.
     listening.catch(() => undefined);
     try {
-      const url = `http://127.0.0.1:${String(port)}`;
-      expect(await listening).toBe(url);
+      const url = await listening;
+      expect(url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
       const ready = await fetch(`${url}/ready`);
       expect(ready.status, await ready.text()).toBe(200);
       ann = await signIn(url, 'Ann');
@@ -812,6 +1298,271 @@ describe('graceful shutdown drains rooms — #780 criterion 6', () => {
       expect((await fresh.getRoomCourse('race-1'))?.raceStartedAt).not.toBeNull();
     } finally {
       await fresh.close();
+    }
+  });
+});
+
+const UPGRADE_HEADERS =
+  'Host: instance.test\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n' +
+  'Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n';
+
+/**
+ * One upgrade request on a raw socket, as a client that follows no URL rules
+ * sends it: what was answered, whole, once the instance has closed the
+ * connection — or what had arrived by `WELCOMES_WAIT_MS`, with `closed` false.
+ */
+function rawUpgrade(port: number, target: string): Promise<{ answer: string; closed: boolean }> {
+  return new Promise((resolve) => {
+    let answer = '';
+    const socket = connect(port, '127.0.0.1');
+    const late = setTimeout(() => {
+      socket.destroy();
+      resolve({ answer, closed: false });
+    }, WELCOMES_WAIT_MS);
+    socket.setEncoding('utf8');
+    socket.on('data', (chunk: string) => {
+      answer += chunk;
+    });
+    socket.on('error', () => undefined);
+    socket.once('close', () => {
+      clearTimeout(late);
+      resolve({ answer, closed: true });
+    });
+    socket.write(`GET ${target} HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+  });
+}
+
+/**
+ * An upgrade request whose sender is gone before it can be answered: the
+ * request written, and the connection reset (a TCP RST) as soon as it is. `then`
+ * is sent first when the instance answers the handshake, for a peer that
+ * misbehaves only once it has been accepted.
+ */
+function upgradeThenReset(port: number, requestLine: string, then?: Buffer): Promise<void> {
+  return new Promise((resolve) => {
+    const socket = connect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    socket.once('close', () => resolve());
+    if (then === undefined) {
+      socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`, () => socket.resetAndDestroy());
+      return;
+    }
+    const late = setTimeout(() => socket.resetAndDestroy(), WELCOMES_WAIT_MS);
+    socket.once('data', () => {
+      clearTimeout(late);
+      socket.write(then, () => socket.resetAndDestroy());
+    });
+    socket.write(`${requestLine}\r\n${UPGRADE_HEADERS}`);
+  });
+}
+
+describe('an upgrade the instance refuses never ends it', () => {
+  let spawned: ChildProcessByStdio<null, Readable, Readable> | undefined;
+  afterEach(() => {
+    if (spawned?.exitCode === null && spawned.signalCode === null) spawned.kill('SIGKILL');
+    spawned = undefined;
+  });
+
+  /**
+   * The instance as `serve.ts` runs it, in a process of its own — what an
+   * error nothing handles ends is that process, with every room in it — with
+   * one ride open, `ride-1`, and Ann seated in it on a real socket.
+   */
+  async function instanceWithARide(env: Readonly<Record<string, string>> = {}) {
+    const dir = await freshDirectory();
+    const path = join(dir, 'instance.sqlite');
+    await migrateForDeploy(path);
+    const report = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      expect(
+        await runCommand(
+          ['room-open', 'ride-1', '--kind', 'ride', '--length', '100000', '--countdown', '0'],
+          { database: path },
+        ),
+      ).toBe(0);
+    } finally {
+      report.mockRestore();
+    }
+    // Port 0, read back from the `listening` line (#3939).
+    const child = spawn(process.execPath, [MAIN], {
+      cwd: INSTANCE,
+      env: {
+        ...process.env,
+        OYL_INSTANCE_COMMIT: COMMIT,
+        OYL_INSTANCE_PORT: '0',
+        OYL_INSTANCE_DATABASE: path,
+        OYL_INSTANCE_ORIGIN: TEST_ORIGIN,
+        OYL_INSTANCE_REGISTRATION: 'open',
+        OYL_INSTANCE_ROOM_WORKERS: '1',
+        ...env,
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    spawned = child;
+    let printed = '';
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', (chunk: Buffer | string) => {
+        printed += chunk.toString();
+      });
+    }
+    const listening = listeningOn(child);
+    listening.catch(() => undefined);
+    const url = await listening;
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:[1-9][0-9]*$/);
+    const port = Number(new URL(url).port);
+    const ann = await signIn(url, 'Ann');
+    const annSocket = await joinRoom(
+      wsUrl(url),
+      'ride-1',
+      await ticket(url, ann.sessionToken, 'ride-1'),
+    );
+    clients.push(annSocket);
+    await until(() => annSocket.messages.length > 0, 'a welcome', WELCOMES_WAIT_MS);
+    annSocket.report(1, 200);
+    return { child, port, url, annSocket, printed: () => printed };
+  }
+
+  /** The same process, still serving; and the ride Ann is in, still sending frames. */
+  async function stillUp(world: Awaited<ReturnType<typeof instanceWithARide>>): Promise<void> {
+    const frames = (): number => world.annSocket.messages.filter((m) => m.type === 'frame').length;
+    const framesBefore = frames();
+    // A frame a second: by the next one, an error raised by the requests above has been.
+    await until(() => frames() > framesBefore, 'a frame afterwards', ACROSS_THE_LINE_WAIT_MS);
+    expect(world.child.exitCode, world.printed()).toBeNull();
+    expect(world.child.signalCode).toBeNull();
+    expect((await fetch(`${world.url}/health`)).status).toBe(200);
+    expect(world.annSocket.socket.readyState).toBe(world.annSocket.socket.OPEN);
+  }
+
+  it('answers a target that is no URL 400 and closes it, stays up with a ride under way, and prints nothing of it', async () => {
+    const world = await instanceWithARide();
+    const printedBefore = world.printed().length;
+    // Each is a request-target Node's HTTP parser passes on and the listener's
+    // `requestUrl` refuses; the last carries a query, which is no more printed
+    // than a path.
+    const refused = ['*', 'http://[', 'http://[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of refused) {
+      const { answer, closed } = await rawUpgrade(world.port, target);
+      expect(answer.split('\r\n')[0], target).toBe('HTTP/1.1 400 Bad Request');
+      expect(closed, target).toBe(true);
+    }
+    // #3841: the same parser reads each of these as a path, as it does for
+    // every other request, and none is a room's socket: closed unanswered.
+    const paths = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of paths) {
+      expect(await rawUpgrade(world.port, target), target).toEqual({ answer: '', closed: true });
+    }
+    await stillUp(world);
+
+    // All it printed since is the `/health` asked just above: a record a
+    // refused upgrade printed, whatever it held, would be a line more.
+    const since = world.printed().slice(printedBefore);
+    for (const fragment of ['oyl-probe', '127.0.0.1']) {
+      expect(since.includes(fragment), `printed: ${fragment}`).toBe(false);
+    }
+    const records = since
+      .split('\n')
+      .filter((line) => line !== '')
+      .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+    expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+  });
+
+  it.each([
+    ['a target that is no URL (400)', 'GET //[ HTTP/1.1'],
+    ['a POST to a room’s socket (400)', 'POST /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a room there is none of (404)', 'GET /v1/rooms/no-such-room/socket HTTP/1.1'],
+    ['a room’s socket, handed to its worker', 'GET /v1/rooms/ride-1/socket HTTP/1.1'],
+    ['a path that is no room’s socket', 'GET /nothing HTTP/1.1'],
+  ])('stays up when the peer resets the connection after asking for %s', async (_, requestLine) => {
+    const world = await instanceWithARide();
+    for (let sent = 0; sent < 8; sent += 1) await upgradeThenReset(world.port, requestLine);
+    await stillUp(world);
+  });
+
+  it('stays up when a peer refused in words, the instance full, sends a frame no client may and resets', async () => {
+    // One socket and no more: Ann's. The next is accepted only to be told why not.
+    const world = await instanceWithARide({ OYL_INSTANCE_MAX_ROOM_SOCKETS: '1' });
+    // A text frame that is not masked, which a server must refuse (RFC 6455 §5.1).
+    const unmasked = Buffer.from([0x81, 0x01, 0x41]);
+    for (let sent = 0; sent < 4; sent += 1) {
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1', unmasked);
+      await upgradeThenReset(world.port, 'GET /v1/rooms/ride-1/socket HTTP/1.1');
+    }
+    await stillUp(world);
+  });
+
+  // #3841: `pgrep` and `SIGSTOP` are POSIX; Windows has neither.
+  it.skipIf(process.platform === 'win32')(
+    'stays up when a worker dies holding sockets whose peers have reset, and tells the riders it held',
+    async () => {
+      const world = await instanceWithARide();
+      // Sockets handed to the worker and answered by it, which the router keeps a copy of.
+      const held = await Promise.all(
+        Array.from(
+          { length: 4 },
+          () =>
+            new Promise<Socket>((resolve) => {
+              const socket = connect(world.port, '127.0.0.1');
+              socket.on('error', () => undefined);
+              socket.once('data', () => resolve(socket));
+              socket.write(`GET /v1/rooms/ride-1/socket HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+            }),
+        ),
+      );
+      // The room worker by its module (#3841), not whichever child there is.
+      const found = spawnSync('pgrep', ['-P', String(world.child.pid), '-f', 'worker-main'], {
+        encoding: 'utf8',
+      });
+      const workers = found.stdout.split('\n').filter((line) => line !== '');
+      expect(workers).toHaveLength(1);
+      const worker = Number(workers[0]);
+      // The worker is stopped, so it never says the sockets closed; then they
+      // are reset, and it is killed: the router writes each copy a close frame.
+      process.kill(worker, 'SIGSTOP');
+      await Promise.all(
+        held.map(
+          (socket) =>
+            new Promise<void>((done) => {
+              socket.once('close', () => done());
+              socket.resetAndDestroy();
+            }),
+        ),
+      );
+      process.kill(worker, 'SIGKILL');
+      expect(await world.annSocket.closed).toEqual(ROOM_LOST);
+      // A moment for an error the writes raised to be thrown, were nobody listening.
+      await new Promise((done) => setTimeout(done, 250));
+      expect(world.child.exitCode, world.printed()).toBeNull();
+      expect(world.child.signalCode).toBeNull();
+      expect((await fetch(`${world.url}/health`)).status).toBe(200);
+    },
+  );
+
+  it('closes the socket, and stays up, if the router’s upgrade throws', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const { instance, lines } = await start(path);
+    // Every line the start itself logs, logged.
+    await Promise.all([instance.opened, instance.hostedKeyReported, instance.keysMaintained]);
+    const printedBefore = lines.length;
+    vi.spyOn(instance.router, 'upgrade').mockImplementation(() => {
+      throw new Error('oyl-probe');
+    });
+    try {
+      const { port } = instance.listening.server.address() as AddressInfo;
+      expect(await rawUpgrade(port, '/v1/rooms/ride-1/socket')).toEqual({
+        answer: '',
+        closed: true,
+      });
+      expect((await fetch(`${instance.url}/health`)).status).toBe(200);
+      // All it logged since is the `/health` asked just above: nothing of the
+      // request that got no further, nor of what was thrown.
+      const records = lines
+        .slice(printedBefore)
+        .map((line) => JSON.parse(line) as { event?: unknown; route?: unknown });
+      expect(records.map(({ event, route }) => [event, route])).toEqual([['request', '/health']]);
+    } finally {
+      vi.restoreAllMocks();
     }
   });
 });
@@ -1681,11 +2432,32 @@ describe('a hosted analysis job on the running instance — #1223', () => {
      * Whose key is held: the operator's one key, set by `operator model-key
      * set` (the default), or a key the job's own athlete stored (#1199).
      */
-    readonly key?: 'operator' | 'own';
+    readonly key?: 'operator' | 'own' | 'both';
     /** Whose job it is: the operator's unless said. */
     readonly athleteId?: string;
     /** The service the start names (#1796): the key's own origin unless said. */
     readonly endpoint?: string;
+    /** The hosted allowance the instance meters with (#3513): none unless said. */
+    readonly allowance?: Config['allowance'];
+    /** Share mode (#3512): the operator's key offered to other riders. Off unless said. */
+    readonly share?: boolean;
+    /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
+    readonly dropOwnKeyAfterQueue?: boolean;
+    /** After the job, ask for a hosted side-camera look at the same service (#3512, #3513). */
+    readonly look?: boolean;
+    /**
+     * Which words the consent was given under (#3991): the shared key's, as a
+     * rider with no key of their own agrees in Share mode (the default there),
+     * or a key of their own's, as everybody else agrees.
+     */
+    readonly consentTo?: 'shared' | 'own';
+    /** Make the start's Share-mode sweep fail (#3991): no consent can be deleted. */
+    readonly sweepFails?: boolean;
+    /**
+     * A key of the rider's own, stored in the same transaction as the job's
+     * admission on the project's key reserves it, so before it runs (#4071).
+     */
+    readonly ownKeyOnAdmission?: boolean;
   }) {
     const model = await startFakeModelServer([
       { kind: 'tool-calls', calls: [{ name: 'goals', arguments: '{}' }] },
@@ -1716,12 +2488,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
             now: 1_790_000_000 + index,
           });
         }
-        // Q10 (#1199): the job's athlete's own consent, recorded in the store,
-        // naming the key's endpoint's origin.
-        if (options.consent) {
-          await write.putHostedConsent({ athleteId, origin: HOSTED.origin, recordedAt: 1 });
-        }
-        if (options.key === 'own') {
+        if (options.key === 'own' || options.key === 'both' || options.ownKeyOnAdmission === true) {
           const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
           await write.putAthleteHostedKey(athleteId, {
             url: HOSTED.href,
@@ -1750,11 +2517,80 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           },
         );
       }
+      // Q10 (#1199): the job's athlete's own consent, recorded in the store,
+      // naming the key's endpoint's origin — after the operator's key is set,
+      // as a rider agrees to a key on offer: a consent recorded before it
+      // was on offer is withdrawn when it is set (#3512).
+      if (options.consent) {
+        const agree = openServingStore(path);
+        try {
+          const keyless = options.key === undefined || options.key === 'operator';
+          const shared =
+            options.consentTo === 'shared' ||
+            (options.consentTo === undefined &&
+              options.share === true &&
+              athleteId !== OPERATOR &&
+              keyless);
+          await agree.putHostedConsent({
+            athleteId,
+            origin: HOSTED.origin,
+            recordedAt: 1,
+            ...(shared ? { shared: true } : {}),
+          });
+        } finally {
+          await agree.close();
+        }
+      }
+      if (options.ownKeyOnAdmission === true) {
+        // Kept aside, and put back by the reservation's own insert: a key the
+        // rider stored between the job's admission and its run, with no race.
+        const database = openDatabase(path);
+        try {
+          database.exec(
+            `CREATE TABLE own_key_aside AS SELECT * FROM athlete_hosted_key;
+             DELETE FROM athlete_hosted_key;
+             CREATE TRIGGER own_key_on_admission AFTER INSERT ON hosted_ai_reservation
+             BEGIN INSERT INTO athlete_hosted_key SELECT * FROM own_key_aside; END`,
+          );
+        } finally {
+          database.close();
+        }
+      }
+      if (options.sweepFails === true) {
+        const database = openDatabase(path);
+        try {
+          database.exec(
+            `CREATE TRIGGER refuse_consent_delete BEFORE DELETE ON athlete_hosted_consent
+             BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+          );
+        } finally {
+          database.close();
+        }
+      }
       const { instance } = await start(
         path,
         { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
-        { hosted: { hostedFetch } },
+        {
+          hosted: { hostedFetch },
+          config: {
+            ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
+            ...(options.share === true ? { shareModelKey: true as const } : {}),
+          },
+        },
       );
+      /** What the store holds of this month's hosted spend and the athlete's counters (#3513). */
+      const metered = async () => {
+        const read = openServingStore(path);
+        try {
+          const month = new Date().toISOString().slice(0, 7);
+          return {
+            month: await read.hostedAiMonth(month),
+            usage: await read.hostedAiUsage(athleteId, month),
+          };
+        } finally {
+          await read.close();
+        }
+      };
       await instance.jobsRecovered;
       expect((await instance.hostedModelKey()).kind).toBe(options.key === 'own' ? 'none' : 'held');
       const jobs = instance.analysisJobs();
@@ -1766,17 +2602,21 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         endpoint: options.endpoint ?? HOSTED.origin,
       });
       if (!started.ok) {
-        if (options.endpoint === undefined)
+        if (options.endpoint === undefined && options.allowance === undefined)
           throw new Error(`not started: ${JSON.stringify(started)}`);
         return {
           refused: started,
+          metered: await metered(),
           events: [],
           bodies: [...bodies],
           requests: [...model.requests],
           tested: undefined,
           testRequests: [],
+          looked: undefined,
+          lookSent: [],
         };
       }
+      if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
       await jobs.idle();
       const stream = await jobs.events(caller, started.value.jobId, null);
       const events = parseStream((await stream?.text()) ?? '').events;
@@ -1784,12 +2624,35 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       // #1251: then the test question, through the running instance's own
       // settings — which must pass the gate that job just did.
       const tested = await instance.hostedSettings()?.testQuestion(caller);
+      const testRequests = model.requests.slice(sent.requests.length);
+      // #3512, #3513: then a side-camera picture to the same service, through
+      // the running instance's own look, which must never reach the shared key,
+      // nor the project's key on a metered instance.
+      const sentBefore = { bodies: bodies.length, requests: model.requests.length };
+      const looked =
+        options.look === true
+          ? await instance.sidePose()?.look(
+              caller,
+              {
+                picture: base64Of(testPicture()),
+                source: 'instance-hosted',
+                endpoint: HOSTED.origin,
+              },
+              new AbortController().signal,
+            )
+          : undefined;
       return {
         refused: undefined,
+        metered: await metered(),
         events,
         ...sent,
         tested,
-        testRequests: model.requests.slice(sent.requests.length),
+        testRequests,
+        looked,
+        lookSent: [
+          ...bodies.slice(sentBefore.bodies),
+          ...model.requests.slice(sentBefore.requests),
+        ],
       };
     } finally {
       await model.close();
@@ -1845,6 +2708,296 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     });
     expect(outcome.bodies).toStrictEqual([]);
     expect(outcome.requests).toStrictEqual([]);
+  });
+
+  /** The beta's figures (#3513): $20 less a $5.35 bill, at $1 and $4 a million tokens. */
+  const ALLOWANCE = {
+    ceiling: 20_000_000,
+    hostingBill: 5_350_000,
+    price: { input: 1_000_000, output: 4_000_000 },
+    freeWriteUps: 3,
+    writeUpsPerMonth: 30,
+    replansPerMonth: 0,
+    rideMinutesPerMonth: 0,
+  };
+
+  it('meters the operator’s job on the operator’s key: one free write-up, settled to what it spent (#3513)', async () => {
+    const { events, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: ALLOWANCE,
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(requests).toHaveLength(2);
+    expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+    // Settled: nothing left reserved, and what it spent is less than its $0.16 worst case.
+    expect(metered.month.reserved).toBe(0);
+    expect(metered.month.spent).toBeGreaterThan(0);
+    expect(metered.month.spent).toBeLessThan(160_000);
+  });
+
+  it('refuses the operator’s job once the free write-ups are used, before the key is read, and sends nothing (#3513)', async () => {
+    const outcome = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
+    expect(outcome.bodies).toStrictEqual([]);
+    expect(outcome.requests).toStrictEqual([]);
+  });
+
+  it('never meters the operator’s job on a key they stored themselves, though the operator’s key is held too (#3513)', async () => {
+    const { events, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'both',
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  describe('Share mode on the hosted instance (#3512, ADR 0105 D-6)', () => {
+    it('an instance with Share mode off never runs another rider’s job on the operator’s key, and sends nothing', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+      // Not the project's key for this rider, so nothing was reserved or counted.
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+    });
+
+    it('runs a rider’s job on the operator’s key under their own consent, masked, and counts a free write-up', async () => {
+      const { events, bodies, requests, metered, tested, testRequests } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      // The test question is never sent on the shared key: it would be the project's spend, unmetered.
+      expect(tested).toEqual({ result: 'not-ready', reasoned: false });
+      expect(testRequests).toStrictEqual([]);
+      expect(events.at(-1)?.data).toEqual({
+        status: 'succeeded',
+        writeUp: 'A steady ride.',
+        templateVersion: '2',
+      });
+      expect(requests).toHaveLength(2);
+      // ADR 0046 D-10 on every such job: no planted word or privacy-zone point reaches the service.
+      for (const body of [...bodies, ...requests.map((request) => JSON.stringify(request))]) {
+        expect(personalDetailFaults(body)).toStrictEqual([]);
+      }
+      const last = JSON.stringify(requests.at(-1));
+      for (const placeholder of Object.values(MASK_PLACEHOLDER))
+        expect(last).toContain(placeholder);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 1 });
+      expect(metered.month.spent).toBeGreaterThan(0);
+    });
+
+    it('withdraws at start a consent given under a key of their own’s words while Share mode was off, so the rider’s job is refused and nothing is sent (#3991, the Fable review of #3979)', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        consentTo: 'own',
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses the rider’s job on the shared key under a consent not given to it, though the start’s sweep failed, and sends nothing (#3991, the Fable review of #3999)', async () => {
+      const { events, bodies, requests, metered } = await hostedJob({
+        consent: true,
+        consentTo: 'own',
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+        sweepFails: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(bodies).toStrictEqual([]);
+      expect(requests).toStrictEqual([]);
+      // #4071: admitted, and refused at use, its reservation is given back: nothing counted.
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('releases the reservation of a job admitted on the shared key that runs on a key the rider stored since: nothing counted, nothing spent (#4071, #3513)', async () => {
+      const { events, requests, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+        ownKeyOnAdmission: true,
+      });
+      // It ran, on the rider's own key.
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+      expect(requests).toHaveLength(2);
+      // Released when its key was chosen: the free write-up is given back, and
+      // the project's month carries nothing for a run the rider's key paid for.
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('keeps at start the operator’s own consent to their key, so their job still runs on it in Share mode (#3991)', async () => {
+      const { events } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('refuses a rider with no consent of their own, before the key is read, and gives the free write-up back', async () => {
+      const { events, requests, metered } = await hostedJob({
+        consent: false,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses a rider whose free write-ups are used and who holds no entitlement, before it is queued, and sends nothing', async () => {
+      const outcome = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+      });
+      expect(outcome.refused).toEqual({ ok: false, code: 'hosted_quota_used' });
+      expect(outcome.bodies).toStrictEqual([]);
+      expect(outcome.requests).toStrictEqual([]);
+    });
+
+    it('refuses a job queued on the rider’s own key, unmetered, that finds the key gone when it runs: never the operator’s key (ADR 0105 D-6.3, D-6.4)', async () => {
+      const { events, requests, bodies, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+        dropOwnKeyAfterQueue: true,
+      });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(bodies).toStrictEqual([]);
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('never shows a side-camera picture on the shared key, though the rider’s job runs on it under the same consent (the Fable review of #3979)', async () => {
+      const { events, looked, lookSent } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        athleteId: RIDER,
+        allowance: ALLOWANCE,
+        share: true,
+        look: true,
+      });
+      // The job did run on the shared key: the consent and the service are good.
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+      expect(looked).toEqual({ ok: false, code: 'picture_source_unavailable' });
+      expect(lookSent).toStrictEqual([]);
+    });
+
+    it('lets a free rider bring their own key, which is never metered (ADR 0105 D-6.3)', async () => {
+      const { events, metered } = await hostedJob({
+        consent: true,
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+      });
+      expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+  });
+
+  it('never runs a job of a rider who does not hold the operator’s key on it, on a metered instance, and sends nothing (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      athleteId: RIDER,
+      allowance: ALLOWANCE,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
+    // Not on the project's key for this rider: nothing reserved and nothing counted.
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    expect(metered.usage).toMatchObject({ freeWriteUps: 0 });
+  });
+
+  it('never runs a job queued unmetered on a key the operator stored on the project’s key once that key is gone: no reservation, nothing sent (the Fable review of #3976)', async () => {
+    const { events, bodies, requests, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'both',
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+      dropOwnKeyAfterQueue: true,
+    });
+    expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+    expect(bodies).toStrictEqual([]);
+    expect(requests).toStrictEqual([]);
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  it('never shows the operator’s own side-camera picture on the project’s key on a metered instance, though their job runs on it (#3513)', async () => {
+    const { events, looked, lookSent } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      allowance: ALLOWANCE,
+      look: true,
+    });
+    // The job did run on the project's key: the consent and the service are good.
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(looked).toEqual({ ok: false, code: 'picture_source_unavailable' });
+    expect(lookSent).toStrictEqual([]);
+  });
+
+  it('still shows the operator’s side-camera picture on their key where nothing is metered (#1106)', async () => {
+    const { looked, lookSent } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      look: true,
+    });
+    expect(looked).not.toEqual({ ok: false, code: 'picture_source_unavailable' });
+    expect(lookSent).not.toStrictEqual([]);
+  });
+
+  it('never meters a rider’s job on the key THEY stored (#3513)', async () => {
+    const { events, metered } = await hostedJob({
+      consent: true,
+      masking: GUARD_BODY,
+      key: 'own',
+      athleteId: RIDER,
+      allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+    });
+    expect(events.at(-1)?.data).toMatchObject({ status: 'succeeded' });
+    expect(metered.month).toEqual({ reserved: 0, spent: 0 });
   });
 
   it('runs a rider’s job on the key THEY stored, with their own consent, masked (#1199)', async () => {
@@ -1954,6 +3107,419 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       expect(testRequests).toStrictEqual([]);
     },
   );
+
+  it.each([
+    [true, { ok: false, code: 'hosted_unavailable' }],
+    [false, { ok: true }],
+  ])(
+    'OYL_INSTANCE_REFUSE_HOSTED_REPLANS %s reaches the running instance’s re-plan start (#3992)',
+    async (refuseHostedReplans, expected) => {
+      const path = join(await freshDirectory(), 'instance.sqlite');
+      await migrateForDeploy(path);
+      const write = openServingStore(path);
+      try {
+        await write.registerAthlete(registrationFixture(RIDER));
+      } finally {
+        await write.close();
+      }
+      const { instance } = await start(path, {
+        secretKey: new Uint8Array(32).fill(SECRET_FILL),
+        refuseHostedReplans,
+      });
+      await instance.jobsRecovered;
+      const jobs = instance.analysisJobs();
+      if (jobs === undefined) throw new Error('no analysis jobs');
+      const started = await jobs.startReplan({ athleteId: RIDER } as Caller, {
+        ...replanBody(),
+        source: 'instance-hosted',
+      });
+      expect(started).toMatchObject(expected);
+      await jobs.idle();
+    },
+  );
+  /**
+   * #4004: the AI pacer and AI bots on the project's key. An instance holding
+   * the operator's key, `RIDER` registered with their masking list and — unless
+   * `serviceConsent` is false — their consent to the key's service; started
+   * with `allowance` and Share mode as said, on a clock the test moves.
+   */
+  async function hostedRide(options: {
+    readonly allowance?: Config['allowance'];
+    readonly share: boolean;
+    readonly serviceConsent?: boolean;
+    /** The rider stores a key of their own: the project's key is then not the one in play. */
+    readonly ownKey?: boolean;
+    /** The operator turns the hosted model off for riders. */
+    readonly hostedOff?: boolean;
+    /**
+     * #4075: the rider's consent to the service recorded before Share mode
+     * was on, so not to the shared key (`shared` absent), whatever `share` says.
+     */
+    readonly consentBeforeShare?: boolean;
+    /** Make the start's Share-mode sweep fail (#3991): no consent can be deleted. */
+    readonly sweepFails?: boolean;
+    /** Whose ride it is (#4075): `RIDER`'s unless said; the operator holds the key. */
+    readonly athleteId?: string;
+  }) {
+    const who = options.athleteId ?? RIDER;
+    // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
+    const pick = { kind: 'text' as const, text: ATTACK, usage: { prompt: 900, completion: 12 } };
+    const line = {
+      kind: 'text' as const,
+      text: PACER_ANSWER,
+      usage: { prompt: 700, completion: 10 },
+    };
+    const model = await startFakeModelServer([pick, line, pick, pick]);
+    const { bodies, fetch: hostedFetch } = internet(model.baseUrl);
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const write = openServingStore(path);
+    try {
+      await write.registerAthlete(registrationFixture(OPERATOR));
+      await write.registerAthlete(registrationFixture(RIDER));
+      await write.putSyncItem({
+        athleteId: who,
+        kind: 'masking',
+        key: MASKING_ITEM_KEY,
+        body: new TextEncoder().encode(GUARD_BODY),
+        digest: '1'.padStart(64, '0'),
+        now: 1_790_000_000,
+      });
+    } finally {
+      await write.close();
+    }
+    await modelKeySet(
+      { database: path, blobs: join(path, '..', 'blobs') },
+      {
+        url: HOSTED.href,
+        model: 'hosted-model',
+        input: 'sk-hosted-0123456789abcdef\n',
+        secret: secretText(SECRET_FILL),
+        ownerKey: deviceKeyFixture(OPERATOR).publicKey,
+      },
+    );
+    if (options.serviceConsent !== false) {
+      const agree = openServingStore(path);
+      try {
+        // #3991 (with #3999): in Share mode the rider's consent is given to
+        // the shared key, as the app records it there; a start in Share mode
+        // withdraws any that was not.
+        await agree.putHostedConsent({
+          athleteId: who,
+          origin: HOSTED.origin,
+          recordedAt: 1,
+          ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
+            ? { shared: true }
+            : {}),
+        });
+      } finally {
+        await agree.close();
+      }
+    }
+    if (options.sweepFails === true) {
+      const database = openDatabase(path);
+      try {
+        database.exec(
+          `CREATE TRIGGER refuse_consent_delete BEFORE DELETE ON athlete_hosted_consent
+           BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+        );
+      } finally {
+        database.close();
+      }
+    }
+    if (options.ownKey === true || options.hostedOff === true) {
+      const write2 = openServingStore(path);
+      try {
+        if (options.ownKey === true) {
+          const secret = await importSecretKey(new Uint8Array(32).fill(SECRET_FILL));
+          await write2.putAthleteHostedKey(RIDER, {
+            url: HOSTED.href,
+            model: 'own-model',
+            ...(await sealHostedKey(secret, {
+              athleteId: RIDER,
+              url: HOSTED.href,
+              model: 'own-model',
+              key: 'sk-own-0123456789abcdef',
+            })),
+            setAt: 1,
+          });
+        }
+        if (options.hostedOff === true) {
+          await write2.putAnalysisSetting({
+            localUrl: null,
+            localModel: null,
+            reasoningTokens: null,
+            offerLocal: null,
+            offerHosted: false,
+            othersLocal: null,
+            updatedAt: 1,
+            updatedBy: 'cli',
+          });
+        }
+      } finally {
+        await write2.close();
+      }
+    }
+    const clock = { ms: Date.UTC(2026, 11, 9, 12, 0, 5) };
+    const { instance } = await start(
+      path,
+      { secretKey: new Uint8Array(32).fill(SECRET_FILL) },
+      {
+        hosted: { hostedFetch },
+        timing: { now: () => clock.ms },
+        config: {
+          ...(options.allowance === undefined ? {} : { allowance: options.allowance }),
+          ...(options.share ? { shareModelKey: true as const } : {}),
+        },
+      },
+    );
+    await instance.jobsRecovered;
+    const tactics = instance.tactics();
+    if (tactics === undefined) throw new Error('no tactics');
+    const caller = { athleteId: who } as Caller;
+    /** What the store holds of December's spend and the rider's counters. */
+    const metered = async () => {
+      const read = openServingStore(path);
+      try {
+        return {
+          month: await read.hostedAiMonth('2026-12'),
+          usage: await read.hostedAiUsage(who, '2026-12'),
+        };
+      } finally {
+        await read.close();
+      }
+    };
+    return { model, bodies, instance, tactics, caller, clock, metered };
+  }
+
+  describe('the AI pacer and AI bots on the project’s key (#4004)', () => {
+    const MINUTES = { ...ALLOWANCE, rideMinutesPerMonth: 2 };
+
+    it('runs a bot decision and a pacer line on the operator’s key, masked, counting one minute, and the rider reads it back', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true });
+      try {
+        const { tactics, caller } = ride;
+        const status = await tactics.status(caller);
+        expect(status).toMatchObject({
+          offered: true,
+          hosted: true,
+          modelAddress: HOSTED.origin,
+          consented: false,
+        });
+        // No consent to the AI bots and pacer yet: refused before anything is admitted or sent.
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'tactics_consent_required',
+        });
+        const agreed = await tactics.recordConsent(caller, {
+          instance: status.instance,
+          modelAddress: HOSTED.origin,
+        });
+        expect(agreed).toMatchObject({ ok: true, value: { consented: true } });
+        // A start takes no slot and loads nothing: no call goes out for it.
+        expect(await tactics.start(caller)).toEqual({ ok: true, value: { warming: false } });
+        expect(await tactics.warmPacer(caller)).toEqual({ ok: true, value: { warming: false } });
+        expect(ride.model.requests).toHaveLength(0);
+
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: true,
+          value: JSON.parse(ATTACK) as unknown,
+        });
+        ride.clock.ms += 20_000;
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toMatchObject({ ok: true });
+        // Both through the hosted fetch, one turn each, no tools.
+        expect(ride.bodies).toHaveLength(2);
+        expect(ride.model.requests).toHaveLength(2);
+        for (const request of ride.model.requests) {
+          expect(request).not.toHaveProperty('tools');
+          expect(personalDetailFaults(JSON.stringify(request))).toStrictEqual([]);
+        }
+        // Two calls in one minute are one minute; each settled to what it read and wrote.
+        const { month, usage } = await ride.metered();
+        expect(usage.rideMinutes).toBe(1);
+        expect(month.reserved).toBe(0);
+        expect(month.spent).toBe(900 + 12 * 4 + 700 + 10 * 4);
+        // Read back as the app reads it: the allowance on the hosted status.
+        const read = await ride.instance.hostedSettings()?.status(caller);
+        expect(read?.allowance?.rideMinutes).toEqual({ limit: 2, used: 1 });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('refuses the call once the month’s minutes are used, before any key is read, and sends nothing', async () => {
+      const ride = await hostedRide({
+        allowance: { ...MINUTES, rideMinutesPerMonth: 1 },
+        share: true,
+      });
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect((await tactics.decide(caller, { input: TACTICS_INPUT })).ok).toBe(true);
+        ride.clock.ms += 60_000;
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_quota_used',
+        });
+        expect(await tactics.pace(caller, { input: PACER_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_quota_used',
+        });
+        expect(ride.model.requests).toHaveLength(1);
+        expect((await ride.metered()).usage.rideMinutes).toBe(1);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('refuses the call when the month’s ceiling has no room for it, and sends nothing', async () => {
+      // $0.02 for hosted AI: less than one call's worst case at $4 a million tokens.
+      const ride = await hostedRide({
+        allowance: { ...MINUTES, ceiling: 5_370_000 },
+        share: true,
+      });
+      try {
+        const { tactics, caller } = ride;
+        await tactics.recordConsent(caller, { instance: TEST_ORIGIN, modelAddress: HOSTED.origin });
+        expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'hosted_ceiling_reached',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+        expect(await ride.metered()).toMatchObject({
+          month: { reserved: 0, spent: 0 },
+          usage: { rideMinutes: 0 },
+        });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['the start’s sweep withdraws it', false],
+      ['the start’s sweep fails, and only the check at offer refuses it', true],
+    ] as const)(
+      'offers nothing on a consent to the service given before Share mode, then a Share-mode start: %s; agreeing again offers it (#4075)',
+      async (_, sweepFails) => {
+        const ride = await hostedRide({
+          allowance: MINUTES,
+          share: true,
+          consentBeforeShare: true,
+          sweepFails,
+        });
+        try {
+          const { tactics, caller } = ride;
+          // Read back as the app reads it: the ride AI's status, and the hosted settings.
+          expect(await tactics.status(caller)).toMatchObject({
+            offered: false,
+            hosted: false,
+            modelAddress: null,
+          });
+          expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+            ok: false,
+            code: 'local_unavailable',
+          });
+          expect(ride.bodies).toStrictEqual([]);
+          expect(await ride.metered()).toMatchObject({
+            month: { reserved: 0, spent: 0 },
+            usage: { rideMinutes: 0 },
+          });
+          // Agreeing to the shared key, as the app asks the rider to: offered.
+          const agreed = await ride.instance
+            .hostedSettings()
+            ?.recordConsent(caller, { endpoint: HOSTED.origin });
+          expect(agreed?.ok).toBe(true);
+          expect(await tactics.status(caller)).toMatchObject({
+            offered: true,
+            hosted: true,
+            modelAddress: HOSTED.origin,
+          });
+        } finally {
+          await ride.model.close();
+        }
+      },
+    );
+
+    it('offers it to the key’s holder on their own consent to the service, which is never the shared key’s (#4075)', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true, athleteId: OPERATOR });
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: true,
+          hosted: true,
+          modelAddress: HOSTED.origin,
+        });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it('offers nothing to a rider who has not agreed to the service, though Share mode and the minutes are on', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true, serviceConsent: false });
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: false,
+          hosted: false,
+        });
+        expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'local_unavailable',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['a rider with a key of their own', { allowance: MINUTES, share: true, ownKey: true }],
+      ['the hosted model turned off', { allowance: MINUTES, share: true, hostedOff: true }],
+    ] as const)('offers nothing with %s, and counts no minute', async (_, options) => {
+      const ride = await hostedRide(options);
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: false,
+          hosted: false,
+          modelAddress: null,
+        });
+        expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'local_unavailable',
+        });
+        expect(ride.bodies).toStrictEqual([]);
+        expect(await ride.metered()).toMatchObject({
+          month: { reserved: 0, spent: 0 },
+          usage: { rideMinutes: 0 },
+        });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['Share mode off', { allowance: MINUTES, share: false }],
+      ['no minutes set', { allowance: ALLOWANCE, share: true }],
+    ] as const)(
+      'is unchanged with %s: no hosted model plays the bots, and nothing is sent',
+      async (_, options) => {
+        const ride = await hostedRide(options);
+        try {
+          expect(await ride.tactics.status(ride.caller)).toMatchObject({
+            offered: false,
+            hosted: false,
+            modelAddress: null,
+          });
+          expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+            ok: false,
+            code: 'local_unavailable',
+          });
+          expect(ride.bodies).toStrictEqual([]);
+          expect((await ride.metered()).month).toEqual({ reserved: 0, spent: 0 });
+        } finally {
+          await ride.model.close();
+        }
+      },
+    );
+  });
 });
 
 describe('voice on Discord, as the running instance starts it (#874)', () => {

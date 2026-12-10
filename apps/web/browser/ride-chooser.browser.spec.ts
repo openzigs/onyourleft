@@ -183,7 +183,12 @@ test.describe('#1028 — the ride chooser shows a ride’s name on one line', ()
       expect(now.whiteSpace).toBe('nowrap');
       // A name too long for the box is cut at the content box, short of the
       // chevron, which is drawn in a right padding of its own.
-      expect(now.cut, 'the fixture’s name fits, so nothing here is cut').toBe(true);
+      // #4010: since the picker reads at the body size and a label lost its
+      // second date, the fixture's long name fits a landscape tablet's 1112 px
+      // whole; it is still cut upright and on a phone, where this is asserted.
+      if (viewport.width < 1000) {
+        expect(now.cut, 'the fixture’s name fits, so nothing here is cut').toBe(true);
+      }
       expect(now.overflowClipMargin).toBe('content-box');
       expect(now.paddingRight, 'no room for the chevron').toBeGreaterThanOrEqual(32);
       expect(now.backgroundImage, 'the chevron is not drawn').toContain('linear-gradient');
@@ -199,4 +204,294 @@ test.describe('#1028 — the ride chooser shows a ride’s name on one line', ()
       ).toBeLessThan(shipped.sectionWidth - 1);
     });
   }
+});
+
+/**
+ * #3682 — a threshold test offered from a starting point to a rider with no
+ * threshold (`rideview.html?threshold=none&from=150`): the test's *Ride* is
+ * the one in the panel, described by its starting-point line. At the
+ * landscape tablet in the Android shell it clears the fold floor by 50 px
+ * (68.6 on a Mac). At an upright phone and at 200 % text the trainer group
+ * is under the live group, and its place is below the fold; there the margin
+ * is published, and the control is held reachable and uncovered once
+ * scrolled to. Since #3739 it is also kept on the screen there with no
+ * scrolling — the describe after this one. With no `from` there is no *Ride*
+ * in the panel at all.
+ */
+const STARTING_POINT_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] =
+  [
+    {
+      viewport: {
+        name: 'tablet in the shell 1280×800, insets 36/32',
+        width: 1280,
+        height: 800,
+        insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+      },
+      text200: false,
+    },
+    {
+      viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+      text200: false,
+    },
+    {
+      viewport: {
+        name: 'tablet in the shell 1280×800, insets 36/32',
+        width: 1280,
+        height: 800,
+        insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+      },
+      text200: true,
+    },
+  ];
+
+async function openRideView(
+  page: Page,
+  viewport: Viewport,
+  query: string,
+  text200: boolean,
+): Promise<void> {
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await applyInsets(page, viewport.insets);
+  const response = await page.goto(`/rideview.html${query}`);
+  expect(response?.status()).toBe(200);
+  // The harness's own handle (`rideview-harness.tsx` §`Window`), read by shape:
+  // importing the harness's types would bring its page into this file.
+  await page.waitForFunction(
+    () => (window as unknown as { readonly __oylRideView?: unknown }).__oylRideView !== undefined,
+  );
+  const published = await page.evaluate(() => {
+    const handle = (
+      window as unknown as {
+        readonly __oylRideView?: { readonly ready?: boolean; readonly errors?: readonly string[] };
+      }
+    ).__oylRideView;
+    return { ready: handle?.ready, errors: handle?.errors };
+  });
+  expect(published.errors).toEqual([]);
+  expect(published.ready).toBe(true);
+  if (text200) {
+    await page.evaluate(() => {
+      document.documentElement.style.fontSize = '200%';
+    });
+  }
+}
+
+test.describe('a threshold test from a starting point, with no threshold set — #3682', () => {
+  for (const { viewport, text200 } of STARTING_POINT_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    test(`the test’s Ride is in view above the fold floor — ${size}`, async ({
+      page,
+    }, testInfo) => {
+      await openRideView(page, viewport, '?threshold=none&from=150', text200);
+      const panel = page.locator('.oyl-ride__group--trainer');
+      const rides = panel.getByRole('button', { name: /^Ride / });
+      await expect(rides).toHaveCount(1);
+      const ride = rides.first();
+      await expect(ride).toHaveAccessibleName('Ride Ramp test');
+      await expect(ride).toHaveAccessibleDescription(
+        'This test will be ridden from a starting point of 150 W, which you chose. ' +
+          'It sizes the warm-up and the steps. It is not saved as your threshold.',
+      );
+      const box = await ride.boundingBox();
+      if (box === null) throw new Error('the Ride has no box');
+      const floor = viewport.height - (await resolvedInsets(page)).bottom;
+      const margin = floor - (box.y + box.height);
+      const note = `Ride Ramp test ends ${margin.toFixed(1)} px above the fold floor`;
+      testInfo.annotations.push({ type: 'margin to the fold', description: note });
+      console.log(`#3682 — ${size}: ${note}`);
+      expect(box.y).toBeGreaterThanOrEqual(0);
+      if (!text200 && viewport.insets !== NO_INSETS) {
+        // The tablet in the shell: on the screen, clear of the fold floor by
+        // the Ride screen's own margin (`rideview.browser.spec.ts`
+        // §`FOLD_MARGIN_PIXELS`).
+        expect(margin, note).toBeGreaterThanOrEqual(50);
+      }
+      // Everywhere: reachable, and nothing drawn over it once it is on screen.
+      await ride.scrollIntoViewIfNeeded();
+      const onTop = await ride.evaluate((button) => {
+        const rect = button.getBoundingClientRect();
+        const hit = document.elementFromPoint(
+          rect.left + rect.width / 2,
+          rect.top + rect.height / 2,
+        );
+        return hit !== null && (hit === button || button.contains(hit));
+      });
+      expect(onTop, note).toBe(true);
+    });
+
+    test(`with no starting point there is no Ride in the panel — ${size}`, async ({ page }) => {
+      await openRideView(page, viewport, '?threshold=none', text200);
+      const panel = page.locator('.oyl-ride__group--trainer');
+      await expect(panel.getByRole('button', { name: /^Ride / })).toHaveCount(0);
+      await expect(panel.getByRole('link', { name: 'or find it with a test' })).toHaveCount(1);
+    });
+  }
+});
+
+/**
+ * #3739 — a workout's one primary control is on the screen with no
+ * scrolling at an upright phone and at 200 % text (#3714 deferred it, and the
+ * owner widened it on 2026-12-04): the offered threshold test's *Ride*
+ * (`?threshold=none&from=150`), *End workout* in a running workout
+ * (`?workout=running`) and *Stop the test* in a test's effort
+ * (`?workout=ramp-test`). Before it, each was 127 to 3,200 px under the fold
+ * at these sizes (`ride/FoldDock.tsx`).
+ *
+ * - **The fold is where the chrome begins**: the inset, and on a phone the
+ *   navigation bar's top, which is drawn over the page.
+ * - **On the screen, and nothing over it**: a hit test at its centre lands on
+ *   the control, with `scrollY` 0.
+ * - **And back in the page at its place** once that is scrolled to: no
+ *   longer docked, still uncovered.
+ */
+const DOCKED_SIZES: readonly { readonly viewport: Viewport; readonly text200: boolean }[] = [
+  {
+    viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+    text200: false,
+  },
+  {
+    viewport: { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+    text200: true,
+  },
+  {
+    viewport: {
+      name: 'tablet in the shell 1280×800, insets 36/32',
+      width: 1280,
+      height: 800,
+      insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+    },
+    text200: true,
+  },
+];
+
+const PRIMARIES: readonly {
+  readonly state: string;
+  readonly query: string;
+  readonly name: RegExp;
+}[] = [
+  { state: 'an offered test', query: '?threshold=none&from=150', name: /^Ride Ramp test$/ },
+  { state: 'a running workout', query: '?workout=running', name: /^End workout$/ },
+  { state: 'a threshold test’s effort', query: '?workout=ramp-test', name: /^Stop the test$/ },
+];
+
+/** Where the chrome drawn over the page begins: the inset, or a phone's bar above it. */
+async function foldOf(page: Page, viewport: Viewport): Promise<number> {
+  const inset = viewport.height - (await resolvedInsets(page)).bottom;
+  const bar = await page.evaluate(() => {
+    const nav = document.querySelector('.oyl-nav');
+    if (nav === null || getComputedStyle(nav).position !== 'fixed') return null;
+    const box = nav.getBoundingClientRect();
+    // A bar spans the bottom edge; the rail is a column down the left.
+    return box.width > box.height ? box.top : null;
+  });
+  return bar === null ? inset : Math.min(inset, bar);
+}
+
+/** Whether a press at the control's centre lands on it. */
+async function onTop(control: ReturnType<Page['getByRole']>): Promise<boolean> {
+  return control.evaluate((button) => {
+    const rect = button.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2);
+    return hit !== null && (hit === button || button.contains(hit));
+  });
+}
+
+test.describe('a workout’s primary control is on the screen with no scrolling — #3739', () => {
+  for (const { viewport, text200 } of DOCKED_SIZES) {
+    const size = `${viewport.name}${text200 ? ', text 200 %' : ''}`;
+    for (const { state, query, name } of PRIMARIES) {
+      test(`${state} — ${size}`, async ({ page }, testInfo) => {
+        await openRideView(page, viewport, query, text200);
+        const control = page.locator('.oyl-ride__group--trainer').getByRole('button', { name });
+        await expect(control).toHaveCount(1);
+        const fold = await foldOf(page, viewport);
+        // The dock follows a layout change on the next frame, as 200 % text is.
+        await expect
+          .poll(async () => {
+            const box = await control.boundingBox();
+            return box === null ? Number.NaN : box.y + box.height;
+          })
+          .toBeLessThanOrEqual(fold);
+        const box = await control.boundingBox();
+        if (box === null) throw new Error('the control has no box');
+        const note = `${state}: ${name.source} ends ${(fold - box.y - box.height).toFixed(1)} px above the fold at ${size}`;
+        testInfo.annotations.push({ type: 'margin to the fold', description: note });
+        console.log(`#3739 — ${note}`);
+        expect(await page.evaluate(() => window.scrollY), note).toBe(0);
+        expect(box.y, note).toBeGreaterThanOrEqual((await resolvedInsets(page)).top);
+        expect(await onTop(control), note).toBe(true);
+        // Between the dock and the chrome under it, the page's text does not
+        // show through: the dock's canvas runs on behind a phone's bar.
+        const under = await page.locator('[data-oyl-dock="docked"]').evaluate((dock, below) => {
+          const box = dock.getBoundingClientRect();
+          if (below - box.bottom < 2) return true;
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.bottom + 1);
+          return hit !== null && dock.contains(hit);
+        }, fold);
+        expect(under, `${note}: the page shows between the dock and the bar`).toBe(true);
+
+        // Scrolled to its place, it is back in the page there, and uncovered.
+        await page.locator('[data-oyl-dock-place]').scrollIntoViewIfNeeded();
+        await expect(page.locator('[data-oyl-dock="docked"]')).toHaveCount(0);
+        expect(await onTop(control), note).toBe(true);
+      });
+    }
+  }
+
+  /*
+   * WCAG 2.2 SC 2.4.11: a control reached by Tab stops above the dock, as it
+   * stops above the bar (`shell.browser.spec.ts` §"#1472"). Two screens of
+   * probe buttons at the head of the live group, walked with Tab while
+   * *End workout* is docked under them: Chromium scrolls a control near the
+   * edge just far enough to reach it, which is the edge this is about.
+   */
+  test('a control reached by Tab is never under the dock — phone 390×844', async ({ page }) => {
+    const viewport = DOCKED_SIZES[0]?.viewport;
+    if (viewport === undefined) throw new Error('no phone');
+    await openRideView(page, viewport, '?workout=running', false);
+    await expect(page.locator('[data-oyl-dock="docked"]')).toHaveCount(1);
+    const presses = await page.evaluate((height) => {
+      const live = document.querySelector('.oyl-ride__group--live');
+      if (live === null) throw new Error('no live group');
+      const probe = document.createElement('div');
+      probe.dataset['oylProbe'] = 'column';
+      const count = Math.ceil((height * 2) / 60);
+      for (let index = 0; index < count; index += 1) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = `Probe ${String(index)}`;
+        button.style.display = 'block';
+        button.style.marginBlock = '16px';
+        probe.append(button);
+      }
+      live.prepend(probe);
+      window.scrollTo(0, 0);
+      probe.querySelector('button')?.focus({ preventScroll: true });
+      return count - 1;
+    }, viewport.height);
+    const covered: string[] = [];
+    for (let press = 0; press < presses; press += 1) {
+      await page.keyboard.press('Tab');
+      const seen = await page.evaluate(() => {
+        const focused = document.activeElement;
+        if (focused?.closest('[data-oyl-probe="column"]') == null) {
+          throw new Error('Tab left the probe column');
+        }
+        const dock = document.querySelector('[data-oyl-dock="docked"]');
+        return {
+          name: focused.textContent ?? '',
+          bottom: focused.getBoundingClientRect().bottom,
+          dockTop: dock?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
+        };
+      });
+      if (seen.bottom > seen.dockTop + 0.5) {
+        covered.push(
+          `${seen.name}: ends at ${seen.bottom.toFixed(1)}, dock at ${seen.dockTop.toFixed(1)}`,
+        );
+      }
+    }
+    // The dock was there throughout, or this measured nothing.
+    await expect(page.locator('[data-oyl-dock="docked"]')).toHaveCount(1);
+    expect(covered).toEqual([]);
+  });
 });

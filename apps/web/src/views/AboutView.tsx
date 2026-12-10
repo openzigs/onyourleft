@@ -6,6 +6,7 @@ import { FullLogo } from '../brand/Brand';
 import type { InstancePort } from '../instance/instance-port';
 import { PRIVACY_POLICY_URL, SOURCE_CODE_URL } from '../privacy/policy';
 import { MAX_DATA_LOSS_SECONDS } from '../recording/recorder';
+import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 import {
   buildReleaseChannel,
@@ -87,6 +88,24 @@ import { useInstanceKnown, whereRidesAreText } from './where-rides-are';
  * and that switching means an uninstall that deletes the rides on the device.
  * A browser has neither channel, so it is not shown there.
  */
+/**
+ * Where the data lives, where no instance is offered — #1780, the iOS app's
+ * first App Store submission. ⚠️ Draft wording for the owner.
+ */
+export const ABOUT_DATA_WITHOUT_INSTANCE =
+  'On this device. There is no account to create and no server to sign in to, and nothing is ' +
+  'uploaded: rides are recorded, stored and read back locally, and they leave this device only ' +
+  'when you export them yourself. That is a deliberate choice rather than a missing feature.';
+
+/**
+ * What the app sends, where no instance and no camera are offered — #1780.
+ * The map's imagery is the one request it makes, and the paragraph above says
+ * so. ⚠️ Draft wording for the owner.
+ */
+export const ABOUT_PRIVACY_WITHOUT_INSTANCE =
+  'Nothing is sent to us. There are no analytics, and the app sends your rides, your heart rate ' +
+  'or your position nowhere.';
+
 export function AboutView({
   instance,
   nativeShell = false,
@@ -104,6 +123,9 @@ export function AboutView({
   readonly releaseChannel?: ReleaseChannel | undefined;
 }): JSX.Element {
   const instanceKnown = useInstanceKnown(instance);
+  // #1780: the iOS app offers no instance and no camera yet, so it says what
+  // it does there, and links to neither.
+  const offered = useOffered();
   return (
     <>
       <FullLogo />
@@ -116,13 +138,30 @@ export function AboutView({
       <div className="oyl-sections">
         <div>
           <h2>Where your data lives</h2>
-          <p>
-            On this device. There is no account to create and no server to sign in to unless you
-            choose to connect to an instance, and nothing is uploaded unless you sync with one —
-            rides are recorded, stored and read back locally, and they leave this device only when
-            you export them yourself, or sync them with an instance you connected to. That is a
-            deliberate choice rather than a missing feature.
-          </p>
+          {offered.instance ? (
+            <>
+              {/* #4015: it said "there is no account to create and no server to sign
+                in to unless…", which read as if no server existed, and named neither
+                kind there is. ⚠️ Draft wording for the owner; `AboutView.test.tsx`
+                pins it, and the privacy policy's "Who you are sending it to" (#3515)
+                is what it must agree with. */}
+              <p>
+                On this device. You need no account and no server: rides are recorded, stored and
+                read back locally, and nothing is uploaded unless you sync with a server you chose
+                to connect to. Rides leave this device only when you export them yourself, or sync
+                them with that server. That is a deliberate choice rather than a missing feature.
+              </p>
+              <p>
+                If you want a server, to ride with other people or to keep a copy of your rides,
+                there are two kinds. You can run your own, on a computer of yours. Or you can use
+                the one this project runs, on a rented server in the United States: it is in a beta,
+                by invitation only, for adults in the United States, and the project can read what
+                you sync to it.
+              </p>
+            </>
+          ) : (
+            <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
+          )}
           <p>
             Your data is local, and so is the app. The first visit needs a connection, because that
             is when the browser fetches it; after that it keeps its own copy, and opening it in a
@@ -139,7 +178,7 @@ export function AboutView({
         {nativeShell ? (
           <div>
             <h2>Which copy of the app this is</h2>
-            <p>{releaseChannelText(releaseChannel)}</p>
+            <p>{releaseChannelText(releaseChannel, undefined, offered.instance)}</p>
           </div>
         ) : null}
 
@@ -176,34 +215,40 @@ export function AboutView({
 
         <div>
           <h2>Privacy</h2>
-          <p>
-            Nothing is sent to us unless you connect to this project&rsquo;s instance. There are no
-            analytics, and the app sends your rides, your heart rate or your position nowhere unless
-            you connect to an instance, as described below. The one other thing it can send is a
-            picture from the camera, to a computer of your own on your own network — and only if you
-            set that computer up on the Camera page, switch it on, and press the button that sends
-            the picture. A side camera&rsquo;s pictures go there too, as they are taken, only if you
-            also switch that on.
-          </p>
-          {/* #777, #778: an instance is the one other place something goes, and only
-            when the rider connects. ⚠️ Draft wording awaiting the owner's approval
-            (#880). `AboutView.test.tsx` pins it. */}
-          <p>
-            If you <a href={hrefFor(routeById('instance'))}>connect to an instance</a>, it is sent
-            this device&rsquo;s public key, the name other riders will see if you type one, and your
-            internet address and device or browser type, as any server sees them — and nothing else
-            of yours when you connect: no ride, route, position or heart rate.
-          </p>
-          {/* #778, second pass: rooms shipped (#784, #785), and so did sync (#1195),
-            whose disclosure was here before it was. #1327: the sentence no longer
-            says sync is not offered yet. `AboutView.test.tsx` pins it. */}
-          <p>
-            A private room you make or join sends that instance the route of a room you make, your
-            power and cadence while you ride, the weight you declare as you join, and a race&rsquo;s
-            result. Syncing with it sends your rides, whole, with their positions and heart rate (a
-            ride&rsquo;s name and date go with it), and what else goes with them, sealed on this
-            device for that instance alone; they stay on this device too.
-          </p>
+          {offered.instance && offered.sideCamera ? (
+            <>
+              <p>
+                Nothing is sent to us unless you connect to this project&rsquo;s instance. There are
+                no analytics, and the app sends your rides, your heart rate or your position nowhere
+                unless you connect to an instance, as described below. The one other thing it can
+                send is a picture from the camera, to a computer of your own on your own network —
+                and only if you set that computer up on the Camera page, switch it on, and press the
+                button that sends the picture. A side camera&rsquo;s pictures go there too, as they
+                are taken, only if you also switch that on.
+              </p>
+              {/* #777, #778: an instance is the one other place something goes, and only
+                when the rider connects. ⚠️ Draft wording awaiting the owner's approval
+                (#880). `AboutView.test.tsx` pins it. */}
+              <p>
+                If you <a href={hrefFor(routeById('instance'))}>connect to an instance</a>, it is
+                sent this device&rsquo;s public key, the name other riders will see if you type one,
+                and your internet address and device or browser type, as any server sees them — and
+                nothing else of yours when you connect: no ride, route, position or heart rate.
+              </p>
+              {/* #778, second pass: rooms shipped (#784, #785), and so did sync (#1195),
+                whose disclosure was here before it was. #1327: the sentence no longer
+                says sync is not offered yet. `AboutView.test.tsx` pins it. */}
+              <p>
+                A private room you make or join sends that instance the route of a room you make,
+                your power and cadence while you ride, the weight you declare as you join, and a
+                race&rsquo;s result. Syncing with it sends your rides, whole, with their positions
+                and heart rate (a ride&rsquo;s name and date go with it), and what else goes with
+                them, sealed on this device for that instance alone; they stay on this device too.
+              </p>
+            </>
+          ) : (
+            <p>{ABOUT_PRIVACY_WITHOUT_INSTANCE}</p>
+          )}
           <p>
             {/* target="_blank" so that following it inside the Android shell hands
               the URL to the system browser rather than navigating the WebView the

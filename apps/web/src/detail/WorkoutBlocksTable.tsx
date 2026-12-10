@@ -17,7 +17,8 @@
  * ## What is said of a block, in words
  *
  * The row header says what became of it — **Cut short**, **Skipped**,
- * **Eased** — never a colour alone (SC 1.4.1), so a block the rider never
+ * **Eased**, and on the block a workout was started in part way through,
+ * **Started 10:00 in** (#3616) — never a colour alone (SC 1.4.1), so a block the rider never
  * reached or the stall rescue eased does not read as a block ridden badly. A
  * skipped block has a dash for every figure.
  *
@@ -104,17 +105,34 @@ const FIGURE_COLUMNS: readonly FigureColumn[] = [
   },
 ];
 
-/** The block's row header: its number, and in words what became of it. */
+/**
+ * The block's row header: its number, and in words what became of it — and,
+ * on the block the rider started the workout in part way through its plan,
+ * how far in that was (#3616): `3 · Started 10:00 in`.
+ */
 export function blockName(block: WorkoutBlockFact, index: number): string {
   const number = String(index + 1);
   switch (block.outcome) {
     case 'skipped':
       return `${number} · Skipped`;
     case 'cut-short':
-      return block.eased === true ? `${number} · Cut short, eased` : `${number} · Cut short`;
+      return startedIn(
+        block,
+        block.eased === true ? `${number} · Cut short, eased` : `${number} · Cut short`,
+      );
     case 'ridden':
-      return block.eased === true ? `${number} · Eased` : number;
+      return startedIn(block, block.eased === true ? `${number} · Eased` : number);
   }
+}
+
+/** `name`, and where the workout was started when it was started in this block. */
+function startedIn(
+  block: WorkoutBlockFact & { outcome: 'ridden' | 'cut-short' },
+  name: string,
+): string {
+  return block.startOffset === undefined
+    ? name
+    : `${name} · Started ${formatDuration(block.startOffset)} in`;
 }
 
 export interface WorkoutBlocksTableProps {

@@ -51,19 +51,19 @@
     "check:notices": "node scripts/check-third-party-notices.mjs",
     "notices:generate": "node scripts/check-third-party-notices.mjs --write",
     "build": "pnpm --recursive run build",
-    "check:repo": "bash scripts/check-repo-rules.sh && bash scripts/check-repo-rules.test.sh && bash scripts/check-licence-hashes.sh && bash scripts/check-licence-hashes.test.sh && bash scripts/check-env-example.sh && bash scripts/check-env-example.test.sh && bash scripts/check-doc-links.sh && bash scripts/check-doc-links.test.sh"
+    "check:repo": "bash scripts/check-repo-rules.sh && bash scripts/check-repo-rules.test.sh && bash scripts/check-licence-hashes.sh && bash scripts/check-licence-hashes.test.sh && bash scripts/check-env-example.sh && bash scripts/check-env-example.test.sh && bash scripts/check-doc-links.sh && bash scripts/check-doc-links.test.sh && bash scripts/check-pr-text.test.sh"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.6",
     "@vitest/coverage-v8": "4.1.12",
-    "eslint": "10.13.0",
-    "eslint-import-resolver-typescript": "4.4.5",
-    "eslint-plugin-boundaries": "7.2.0",
-    "eslint-plugin-headers": "1.3.4",
-    "prettier": "3.9.10",
+    "eslint": "10.16.0",
+    "eslint-import-resolver-typescript": "4.4.6",
+    "eslint-plugin-boundaries": "7.4.5",
+    "eslint-plugin-headers": "1.3.5",
+    "prettier": "3.10.2",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.71.2",
+    "typescript-eslint": "8.74.0",
     "vitest": "4.1.12"
   }
 }

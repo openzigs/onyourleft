@@ -32,16 +32,48 @@
  *
  * A request with no session is dispatched only to {@link SESSIONLESS_PATHS};
  * any other inner path is `unauthenticated`, sealed.
+ *
+ * ## The X-Wing suite (#3913, ADR 0109 D-5, D-7)
+ *
+ * - **`v` picks the suite.** `v: 2` opens with the instance's X-Wing key and
+ *   `v: 1` with its X25519 key; a `keyId` that is not that suite's key is the
+ *   plaintext `instance_key_unknown` (step 2).
+ * - **The mark**: while the instance holds a hybrid key, every sealed answer's
+ *   frame header says `hybridRequired: true` — sealed errors and every stream
+ *   event included (`sealedReplyWriter`'s `mark`).
+ * - **The probe**, `POST /v1/sealed/probe` ({@link SEALED_PROBE_PATH}): an
+ *   inner path only, never a route of the table. No body, no session, no
+ *   signature, an unsigned `issuedAt` under the same 120 s rule, the same
+ *   replay record and the same per-address limit as every sessionless request
+ *   (step 1 counts it before any decapsulation). It answers, sealed, `{
+ *   hybrid, serial }`: whether a hybrid key is held, and the serial of the key
+ *   it was opened under. The early-refuse setting never refuses it.
+ * - **The early-refuse setting** (`OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`): a `v: 1`
+ *   request that is not a probe is the PLAINTEXT `sealed_version_refused`,
+ *   after it opened (only then is the probe told apart) — and only while the
+ *   instance holds a hybrid key (#3935): until the first maintenance pass has
+ *   made it, `v: 1` is served (D-7, "make the key first").
+ * - **The tripwire**: a `v: 1` request signed by a device key that has
+ *   already sealed `v: 2` here is the SEALED `sealed_downgrade_refused`,
+ *   carrying the mark, after its signature verified (the device is known only
+ *   then, ADR 0047 D-8). A signed `v: 2` request records its key once it has
+ *   passed the freshness and replay checks (#3935).
+ * - **`appVersion`**, in the frame header, is counted for every `v: 1`
+ *   request and, apart, for every probe (`version-counts.ts`); it is never
+ *   refused, and never logged.
  */
 
 import {
   decodeFrame,
   isLowerHex32,
   openSealedRequest,
+  openSealedRequestHybrid,
   parseSealedEnvelope,
   SEALED_END_KIND,
   SEALED_FRESHNESS_SECONDS,
+  SEALED_HYBRID_VERSION,
   SEALED_PATH,
+  SEALED_PROBE_PATH,
   sealedBodySha256,
   sealedEnvelopeLimit,
   sealedReplyWriter,
@@ -90,13 +122,15 @@ interface InnerHeader {
   readonly signer?: string;
   readonly signature?: string;
   readonly lastEventId?: string;
+  /** The app's version, as sent: unauthenticated, only ever counted (ADR 0109 D-7). */
+  readonly appVersion?: unknown;
 }
 
 function innerHeader(
   header: Readonly<Record<string, unknown>>,
   origin: string,
 ): InnerHeader | undefined {
-  const { method, path, issuedAt, signer, signature, lastEventId } = header;
+  const { method, path, issuedAt, signer, signature, lastEventId, appVersion } = header;
   if (typeof method !== 'string' || !METHODS.has(method)) return undefined;
   if (typeof path !== 'string' || !path.startsWith('/') || path.length > MAXIMUM_PATH_LENGTH) {
     return undefined;
@@ -128,6 +162,7 @@ function innerHeader(
     ...(signer === undefined ? {} : { signer }),
     ...(signature === undefined ? {} : { signature }),
     ...(lastEventId === undefined ? {} : { lastEventId }),
+    ...(appVersion === undefined ? {} : { appVersion }),
   };
 }
 
@@ -334,8 +369,11 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   } else if (!identity.allowSessionlessSealedRequest(client.address)) {
     return errorResponse('rate_limited');
   }
-  // 2. The key.
-  const recipient = await instanceKeys.encryptionKey(envelope.keyId);
+  // 2. The key: the suite's own, by `v` (ADR 0109 D-5).
+  const hybrid = envelope.v === SEALED_HYBRID_VERSION;
+  const recipient = hybrid
+    ? await instanceKeys.hybridKey(envelope.keyId)
+    : await instanceKeys.encryptionKey(envelope.keyId);
   if (recipient === undefined) return errorResponse('instance_key_unknown');
   // 3. Open. A refusal before this point is plaintext; after it, sealed.
   const binding: SealedBinding = {
@@ -345,11 +383,28 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   };
   let opened;
   try {
-    opened = await openSealedRequest(sealed.primitives, recipient, envelope, binding);
+    opened = hybrid
+      ? await openSealedRequestHybrid(
+          sealed.primitives,
+          sealed.xwing,
+          recipient.privateKey,
+          envelope,
+          binding,
+        )
+      : await openSealedRequest(
+          sealed.primitives,
+          { publicKey: recipient.publicKey, privateKey: recipient.privateKey },
+          envelope,
+          binding,
+        );
   } catch {
     return errorResponse('sealed_unopened');
   }
-  const writer = await sealedReplyWriter(sealed.primitives, opened.context, binding);
+  // The mark goes in every sealed answer from here on, errors included (D-5).
+  const hybridRequired = await instanceKeys.holdsHybridKey();
+  const writer = await sealedReplyWriter(sealed.primitives, opened.context, binding, {
+    hybridRequired,
+  });
   let header: InnerHeader | undefined;
   let body: Uint8Array;
   try {
@@ -361,12 +416,51 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   }
   if (header === undefined) return sealedError(writer, 'validation_failed');
   const pathname = header.path.split('?')[0] ?? header.path;
+  // The probe (ADR 0109 D-5): admitted here, beside the sessionless routes,
+  // and answered here — it is no route of the table.
+  if (pathname === SEALED_PROBE_PATH) {
+    sealed.versions.countProbe(header.appVersion);
+    if (
+      caller !== undefined ||
+      header.method !== 'POST' ||
+      header.path !== SEALED_PROBE_PATH ||
+      body.length > 0 ||
+      header.signature !== undefined
+    ) {
+      return sealedError(writer, 'validation_failed');
+    }
+    const probeNow = sealed.nowSeconds();
+    if (Math.abs(probeNow - header.issuedAt) > SEALED_FRESHNESS_SECONDS) {
+      return sealedError(writer, 'stale_request', { instanceTime: probeNow });
+    }
+    if ((await sealed.record(envelope.enc)) === 'replayed') {
+      return sealedError(writer, 'replayed');
+    }
+    return sealedAnswer(
+      writer,
+      200,
+      JSON_TYPE,
+      utf8Encode(JSON.stringify({ hybrid: hybridRequired, serial: recipient.serial })),
+    );
+  }
+  if (!hybrid) {
+    // ⚠️ Counted before the signature is checked (#3935): anyone who can seal
+    // can fill the day's 64 distinct versions. `version-counts.ts` says so.
+    sealed.versions.countClassical(header.appVersion);
+    // D-7: the operator refuses `v: 1` early. Plaintext, by the ADR's word —
+    // and only once the hybrid key is held (#3935, "make the key first"):
+    // before the first maintenance pass has made it, refusing `v: 1` would
+    // refuse every sealed request, with no `v: 2` key to send them to.
+    if (sealed.refuseClassical && hybridRequired) return errorResponse('sealed_version_refused');
+  }
   // A request with no session reaches the named sessionless routes and nothing else.
   if (caller === undefined && (header.method !== 'POST' || !SESSIONLESS_PATHS.has(pathname))) {
     return sealedError(writer, 'unauthenticated');
   }
   // 4. The signature, under the SESSION's key, or the inner statement's.
   const unsigned = caller === undefined && pathname === UNSIGNED_PATH;
+  /** The device key whose signature verified: the tripwire's record names it. */
+  let signedBy: string | undefined;
   if (!unsigned) {
     const key = caller !== undefined ? caller.deviceKey : statementKey(body);
     if (
@@ -388,6 +482,11 @@ async function handleSealed(context: RouteContext): Promise<Response> {
     if (!(await verifyEd25519(key, statement, header.signature))) {
       return sealedError(writer, 'bad_signature');
     }
+    // The tripwire (ADR 0109 D-5): this device key sealed `v: 2` here before.
+    if (!hybrid && (await sealed.sealedHybridBefore(key))) {
+      return sealedError(writer, 'sealed_downgrade_refused');
+    }
+    signedBy = key;
   }
   // 5. Freshness, before the replay record: a stale request leaves no record.
   const now = sealed.nowSeconds();
@@ -398,6 +497,9 @@ async function handleSealed(context: RouteContext): Promise<Response> {
   if ((await sealed.record(envelope.enc)) === 'replayed') {
     return sealedError(writer, 'replayed');
   }
+  // The tripwire's record (D-5), only now (#3935): a stale or replayed `v: 2`
+  // leaves none, as it leaves no replay record.
+  if (hybrid && signedBy !== undefined) await sealed.recordHybridDevice(signedBy);
   if (caller !== undefined) await sealed.touch(caller);
   // 7. The inner route, through the same table.
   const headers = new Headers();
@@ -422,13 +524,14 @@ export const SEALED_ROUTES: readonly Route[] = [
     operationId: 'sealedRequest',
     reaches: 'own',
     summary:
-      'A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`), is sealed and sent with 200. An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.',
+      'A request sealed to the instance’s encryption key (ADR 0047 D-9): the inner method, path, body and the device’s signature are inside `ct`, the inner route is dispatched through this same table, and the answer is sealed back. A refusal before the request opens is plaintext — `unauthenticated`, `rate_limited`, `instance_key_unknown`, `sealed_unopened` — and every answer after it, refusals included (`bad_signature`, `stale_request`, `replayed`, `sealed_downgrade_refused`), is sealed and sent with 200, except `sealed_version_refused`, the plaintext answer to a `v: 1` request on an instance whose operator refuses them (ADR 0109 D-7). `v: 2` is sealed to the instance’s X-Wing key (suite `0x647a/0x0001/0x0002`), and while the instance holds one every sealed answer’s frame header carries `hybridRequired: true`. The inner path `/v1/sealed/probe` (no body, no session) answers, sealed, `{ hybrid, serial }` (ADR 0109 D-5). An inner body over the instance’s body limit is refused only after Open, as a sealed `payload_too_large`: the envelope’s own limit allows for the padding (D-9), so the size of what was sealed is not known before.',
     identity: true,
     errors: [
       'validation_failed',
       'unauthenticated',
       'instance_key_unknown',
       'sealed_unopened',
+      'sealed_version_refused',
       'unavailable',
     ],
     bodyLimit: (config) => sealedEnvelopeLimit(config.bodyLimitBytes),

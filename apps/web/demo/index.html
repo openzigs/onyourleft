@@ -4,14 +4,15 @@
   <head>
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; connect-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:"
+      content="default-src 'self'; connect-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'; worker-src 'self' blob:; img-src 'self' blob: data:"
     />
     <meta charset="UTF-8" />
     <!-- #1645. The policy comes before the charset, because a meta policy covers only what
          follows it and the theme script is written in after the charset.
-         No network: connect-src is this origin and blob:, the page's own
-         in-memory objects (GLTFLoader reads a model's embedded textures
-         through them). The inline theme script is allowed by its hash,
+         No network: connect-src is this origin alone. Not blob: either,
+         since three 0.187, whose GLTFLoader hands an embedded KTX2 texture
+         to KTX2Loader as bytes rather than fetching it back through a
+         blob: URL (#3559). The inline theme script is allowed by its hash,
          which tools/demo/content-security.ts adds to script-src at build
          time. 'unsafe-eval' is for the KTX2 transcoder, which builds its
          functions with new Function, on this page only: the owner's ruling

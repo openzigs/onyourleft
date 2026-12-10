@@ -122,6 +122,9 @@ import {
   FRAMING_CHECK_RECORDS,
   GROUP_RIDE_LOG_MOST,
   GROUP_RIDE_PRESSES,
+  GROUP_RIDE_TARGET_PRESSES,
+  GROUP_RIDE_PULL_SECONDS_LEAST,
+  GROUP_RIDE_PULL_SECONDS_MOST,
   isBirthYear,
   parseCalorieSex,
   RIDE_WRITE_UP_SOURCES,
@@ -239,6 +242,8 @@ export interface PersistedRideFacts {
     presses?: unknown[];
     /** #3425. */
     walkthrough?: true;
+    /** #3700. */
+    riderPullSeconds?: unknown;
     /** #3422. */
     level?: unknown;
     fadedAt?: unknown;
@@ -771,8 +776,24 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
       ...(group.logCut === true ? { logCut: true as const } : {}),
       ...(group.presses === undefined
         ? {}
-        : { presses: group.presses.map(({ at, press }) => ({ at, press })) }),
+        : {
+            // #3631: a `pull-length` press is kept with the length chosen.
+            // #3424: a `slower` or `faster` press with the target it set and when it was taken.
+            presses: group.presses.map((each) =>
+              each.press === 'pull-length'
+                ? { at: each.at, press: each.press, seconds: each.seconds }
+                : each.press === 'slower' || each.press === 'faster'
+                  ? {
+                      at: each.at,
+                      press: each.press,
+                      targetSpeed: each.targetSpeed,
+                      takenAt: each.takenAt,
+                    }
+                  : { at: each.at, press: each.press },
+            ),
+          }),
       ...(group.walkthrough === true ? { walkthrough: true as const } : {}),
+      ...(group.riderPullSeconds === undefined ? {} : { riderPullSeconds: group.riderPullSeconds }),
       ...(group.level === undefined ? {} : { level: group.level }),
       ...(group.fadedAt === undefined ? {} : { fadedAt: group.fadedAt }),
       ...(group.corrections === undefined
@@ -939,9 +960,11 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     fadedAt,
     corrections,
     walkthrough,
+    riderPullSeconds,
   } = value as {
     kind?: unknown;
     walkthrough?: unknown;
+    riderPullSeconds?: unknown;
     level?: unknown;
     fadedAt?: unknown;
     presses?: unknown;
@@ -963,6 +986,15 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
   // #3425: the walkthrough is ridden on a line of its own, so a mark that does
   // not read is a ride that would not replay: dropped whole, as a bad press is.
   if (walkthrough !== undefined && walkthrough !== true) return undefined;
+  // #3700: the pull the line was set up with, in a press's range; the line replays from it.
+  if (
+    riderPullSeconds !== undefined &&
+    (typeof riderPullSeconds !== 'number' ||
+      !Number.isFinite(riderPullSeconds) ||
+      riderPullSeconds < GROUP_RIDE_PULL_SECONDS_LEAST ||
+      riderPullSeconds > GROUP_RIDE_PULL_SECONDS_MOST)
+  )
+    return undefined;
   if (typeof seed !== 'number' || !Number.isSafeInteger(seed) || seed < 0) return undefined;
   // Any sign: below nought for a recording begun part-way through the group ride.
   if (typeof startedAt !== 'number' || !Number.isFinite(startedAt)) return undefined;
@@ -1011,12 +1043,49 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     if (!Array.isArray(presses) || presses.length > GROUP_RIDE_LOG_MOST) return undefined;
     for (const each of presses as unknown[]) {
       if (typeof each !== 'object' || each === null) return undefined;
-      const { at, press } = each as { at?: unknown; press?: unknown };
+      const { at, press, seconds, targetSpeed, takenAt } = each as {
+        at?: unknown;
+        press?: unknown;
+        seconds?: unknown;
+        targetSpeed?: unknown;
+        takenAt?: unknown;
+      };
       if (typeof at !== 'number' || !Number.isFinite(at) || at < (pressed.at(-1)?.at ?? 0))
         return undefined;
       const kind = GROUP_RIDE_PRESSES.find((known) => known === press);
       if (kind === undefined) return undefined;
-      pressed.push({ at, press: kind });
+      // #3424: a target press has the target it set, above nought, and when it
+      // was taken, never before it was made; no other press has either.
+      const target = GROUP_RIDE_TARGET_PRESSES.find((known) => known === kind);
+      if (target !== undefined) {
+        if (
+          seconds !== undefined ||
+          typeof targetSpeed !== 'number' ||
+          !Number.isFinite(targetSpeed) ||
+          !(targetSpeed > 0) ||
+          typeof takenAt !== 'number' ||
+          !Number.isFinite(takenAt) ||
+          takenAt < at
+        )
+          return undefined;
+        pressed.push({ at, press: target, targetSpeed, takenAt });
+        continue;
+      }
+      if (targetSpeed !== undefined || takenAt !== undefined) return undefined;
+      // #3631: a pull length has its seconds, in range, and no other press has any.
+      if (kind === 'pull-length') {
+        if (
+          typeof seconds !== 'number' ||
+          !Number.isFinite(seconds) ||
+          seconds < GROUP_RIDE_PULL_SECONDS_LEAST ||
+          seconds > GROUP_RIDE_PULL_SECONDS_MOST
+        )
+          return undefined;
+        pressed.push({ at, press: kind, seconds });
+      } else if (kind === 'pull-off' || kind === 'sit-in' || kind === 'sit-out') {
+        if (seconds !== undefined) return undefined;
+        pressed.push({ at, press: kind });
+      }
     }
   }
   // #3422: the coaching, each part left out on its own where it does not
@@ -1058,6 +1127,7 @@ export function groupRideOf(value: unknown): GroupRideFact | undefined {
     ...(logCut === true ? { logCut: true as const } : {}),
     ...(pressed.length === 0 ? {} : { presses: pressed }),
     ...(walkthrough === true ? { walkthrough: true as const } : {}),
+    ...(typeof riderPullSeconds === 'number' ? { riderPullSeconds } : {}),
     ...(coached === undefined ? {} : { level: coached }),
     ...(faded === undefined ? {} : { fadedAt: faded }),
     ...(corrected === undefined ? {} : { corrections: corrected }),

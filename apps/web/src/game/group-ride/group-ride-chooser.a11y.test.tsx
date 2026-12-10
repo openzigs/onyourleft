@@ -19,10 +19,13 @@
  *   the box when pressed and never by itself.
  * - and in each, the speed box described by what its number is (#3447): the
  *   whole route's average, or each lap's on a loop.
+ * - **while the group's plan is being made** (#3614): a polite live region
+ *   says so, *Ride* is busy, unavailable and described by it, still reached
+ *   by keyboard, and every other control still answers.
  */
 
-import { type JSX } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, type JSX } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { watts } from '@onyourleft/domain';
 
@@ -45,10 +48,13 @@ import { speedFrom } from '../../units/format';
 
 import {
   GROUP_RIDE_AVERAGE_TEXT,
+  GROUP_RIDE_PLANNING_DELAY_MS,
+  GROUP_RIDE_PLANNING_TEXT,
   GROUP_RIDE_STORAGE_KEY,
   GROUP_RIDE_UNAVAILABLE_TEXT,
   GROUP_WALKTHROUGH_OFFER_TEXT,
 } from './choice';
+import { HeldPlanWorker } from './plan-worker-testing';
 
 const ROUTE: RidableRoute = {
   id: 'a',
@@ -96,6 +102,8 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   localStorage.clear();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function pickerTree(workout: boolean, port: GamePort): JSX.Element {
@@ -210,6 +218,42 @@ describe('the group ride on the picker — #3303', () => {
     const reachable = keyboardReachableElements(document);
     expect(reachable).toContain(coaching);
     expect(reachable).toContain(fade);
+    expectClean();
+  });
+
+  it('offers a labelled pull length described by what it is, every length named, reached by keyboard, and audits clean (#3700)', async () => {
+    mounted = await picker();
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    const pull = labelled<HTMLSelectElement>(mounted.container, 'Your pull on the front');
+    expect(pull?.tagName).toBe('SELECT');
+    expect(pull?.value).toBe('30');
+    // The ride's own control's range and step, each named as that control names a length.
+    const options = [...(pull?.options ?? [])];
+    expect(options.map((option) => option.value)).toStrictEqual([
+      '10',
+      '20',
+      '30',
+      '40',
+      '50',
+      '60',
+      '70',
+      '80',
+      '90',
+      '100',
+      '110',
+      '120',
+    ]);
+    expect(options.map((option) => option.textContent)).toContain('120 s');
+    expect(description(pull)).toBe(
+      'How long each of your turns on the front lasts. You can change it while you ride.',
+    );
+    expect(keyboardReachableElements(document)).toContain(pull);
+    await chooseOption(pull as HTMLSelectElement, '90');
+    await settle();
+    expect(labelled<HTMLSelectElement>(mounted.container, 'Your pull on the front')?.value).toBe(
+      '90',
+    );
     expectClean();
   });
 
@@ -387,6 +431,80 @@ describe('the speed suggested from the rider’s own solo rides — #3423', () =
     expect(groupSwitch(mounted.container).checked).toBe(true);
     expect(labelled<HTMLInputElement>(document, 'Group average speed, km/h')?.value).toBe('28');
     expect(useButton(mounted.container)).toBeUndefined();
+    expectClean();
+  });
+});
+
+describe('while the group’s plan is being made — #3614', () => {
+  it('says so in a polite live region, holds Ride busy and described by it, keeps every control answering, and audits clean', async () => {
+    // A worker that answers when told, where jsdom has none: the plan stays in the making.
+    HeldPlanWorker.reset();
+    vi.stubGlobal('Worker', HeldPlanWorker);
+    // A road of its own: the plans for `ROUTE` are known from the cases above.
+    mounted = await picker(false, { ...ROUTE, profile: northRoute(2_000, () => 0) });
+
+    // The region is there, empty, BEFORE the switch is on (the review's medium on PR #3624):
+    // one that arrived with its words would not be announced. Beside Ride, straight after it.
+    const line = queryAll(mounted.container, '[role="status"]').find(
+      (each) => each.id === 'oyl-game-group-planning',
+    );
+    expect(line).toBeDefined();
+    expect(line?.textContent).toBe('');
+    expect(rideButton(mounted.container)?.closest('.oyl-chooser__go')?.nextElementSibling).toBe(
+      line,
+    );
+    expectClean();
+
+    // The sentence waits half a second (the owner's ruling). A fake clock that also moves with
+    // the real one, so this file's `settle` still returns; the wait itself is passed by hand.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+      shouldAdvanceTime: true,
+      advanceTimeDelta: 1,
+    });
+    await activateWithKeyboard(groupSwitch(mounted.container));
+    await settle();
+    // Busy from the press, whatever the words are doing, and clean with the region still empty.
+    expect(rideButton(mounted.container)?.getAttribute('aria-busy')).toBe('true');
+    expectClean();
+    await act(async () => {
+      vi.advanceTimersByTime(GROUP_RIDE_PLANNING_DELAY_MS);
+      await Promise.resolve();
+    });
+    // The same element, now with the words.
+    expect(line?.isConnected).toBe(true);
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+    // Polite, by its role, and never an alert: it must not interrupt.
+    expect(line?.getAttribute('aria-live')).toBeNull();
+    expect(queryAll(mounted.container, '[role="alert"]')).toHaveLength(0);
+
+    const ride = rideButton(mounted.container);
+    expect(ride?.getAttribute('aria-busy')).toBe('true');
+    expect(ride?.getAttribute('aria-disabled')).toBe('true');
+    expect(description(ride)).toBe(GROUP_RIDE_PLANNING_TEXT);
+    // Unavailable, and still in the tab order (#255's rule).
+    expect(ride?.disabled).toBe(false);
+    expect(keyboardReachableElements(document)).toContain(ride);
+    expectClean();
+
+    // The controls answer while the plan is being made: the size changes at once.
+    const size = labelled<HTMLSelectElement>(mounted.container, 'Riders in the group, besides you');
+    await chooseOption(size as HTMLSelectElement, '7');
+    await settle();
+    expect(size?.value).toBe('7');
+    expect(keyboardReachableElements(document)).toContain(size);
+    expect(line?.textContent).toBe(GROUP_RIDE_PLANNING_TEXT);
+
+    // The plan lands: the region stays, empty, and Ride is itself again.
+    await act(async () => {
+      HeldPlanWorker.live()?.answer();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(line?.isConnected).toBe(true);
+    expect(line?.textContent).toBe('');
+    expect(rideButton(mounted.container)?.getAttribute('aria-busy')).toBeNull();
+    expect(rideButton(mounted.container)?.getAttribute('aria-disabled')).toBeNull();
     expectClean();
   });
 });

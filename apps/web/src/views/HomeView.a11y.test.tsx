@@ -41,7 +41,7 @@ import { idleSnapshot, ridingSnapshot, stubRideController } from '../ride/testin
 import { AppShell } from '../shell/AppShell';
 import type { RoutePort } from '../routes/store-port';
 import { routeStub, stubRouteId } from '../routes/testing';
-import { hrefFor, routeById } from '../shell/routes';
+import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
@@ -167,10 +167,13 @@ describe('the home screen — #428', () => {
     // only what holds for every rider.
     expect(text()).toContain('Rides you record are kept on this device.');
     expect(text()).not.toMatch(/everything (here )?stays on this device/i);
-    for (const destination of ['devices', 'ride', 'transfer'] as const) {
-      expect(
-        document.querySelector(`main a[href="${hrefFor(routeById(destination))}"]`),
-      ).not.toBeNull();
+    // #3648: "Bring rides in" opens Files at its Import job.
+    for (const href of [
+      hrefFor(routeById('devices')),
+      hrefFor(routeById('ride')),
+      hrefForFileJob('import'),
+    ]) {
+      expect(document.querySelector(`main a[href="${href}"]`), href).not.toBeNull();
     }
     expect(text()).not.toContain('Last ride');
     expect(text()).not.toContain('The last seven days');
@@ -200,16 +203,14 @@ describe('the home screen — #428', () => {
       ['Pair one on Devices', hrefFor(routeById('devices'))],
       ['Ride a route', hrefFor(routeById('game'))],
       ['Follow a workout', hrefFor(routeById('workouts'))],
-      ['Bring rides in', hrefFor(routeById('transfer'))],
+      ['Bring rides in', hrefForFileJob('import')],
     ]);
     // The words beside each link say where it goes.
     const line = (href: string): string =>
       main?.querySelector(`a[href="${href}"]`)?.closest('li')?.textContent ?? '';
     expect(line(hrefFor(routeById('game')))).toBe('Ride a route in the trainer game.');
     expect(line(hrefFor(routeById('workouts')))).toBe('Follow a workout on a smart trainer.');
-    expect(line(hrefFor(routeById('transfer')))).toBe(
-      'Bring rides in from a FIT, GPX or TCX file.',
-    );
+    expect(line(hrefForFileJob('import'))).toBe('Bring rides in from a FIT, GPX or TCX file.');
     // No picture cards on a first open: they are what pushed the rest down.
     expect(main?.querySelectorAll('.oyl-home__rides')).toHaveLength(0);
     expectClean('home, a first open');

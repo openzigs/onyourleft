@@ -53,7 +53,7 @@ import { BLUETOOTH_WHY, BLUETOOTH_WHY_IOS, LOOK_FOR_DEVICES } from '../support/b
 import type { BluetoothAskPort } from '../support/bluetooth-ask-port';
 import type { SystemSettingsPort } from '../support/system-settings-port';
 
-import { DevicesView, PHONE_RECONNECTS } from './DevicesView';
+import { DevicesView, IOS_FORCE_QUIT, PHONE_RECONNECTS } from './DevicesView';
 
 /**
  * What a WebView reports, which is the wrong answer and is why #284 exists.
@@ -65,6 +65,10 @@ import { DevicesView, PHONE_RECONNECTS } from './DevicesView';
  * pass if the screen read this one, unless it names wording only the plugin
  * produces. They do.
  */
+/** The Android shell's notice — #1762 made the platform an argument. */
+const androidNotice = (availability: TransportAvailability) =>
+  permissionNotice(availability, 'android');
+
 const WEBVIEW: CapabilityProbe = {
   bluetooth: {
     getAvailability: async () => Promise.resolve(false),
@@ -83,7 +87,7 @@ function shellPort(...answers: readonly TransportAvailability[]): {
   }
   availability.mockResolvedValue(answers[answers.length - 1] ?? { kind: 'available' });
   return {
-    port: capacitorShellSupport({ availability, notice: permissionNotice, mayShowDeviceList }),
+    port: capacitorShellSupport({ availability, notice: androidNotice, mayShowDeviceList }),
     availability,
   };
 }
@@ -235,6 +239,7 @@ describe('#659 — inside the shell, Devices pairs through the Capacitor transpo
   } {
     const plugin = scriptedPort(stack);
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [createIndoorBikeDataProfile()],
       now: () => unixSeconds(0),
@@ -244,7 +249,7 @@ describe('#659 — inside the shell, Devices pairs through the Capacitor transpo
       signal: { readSignal: async (id) => readCapacitorSignal(plugin, id) },
       port: capacitorShellSupport({
         availability: async () => transport.availability(),
-        notice: permissionNotice,
+        notice: androidNotice,
         mayShowDeviceList,
       }),
       controller: createRideController({
@@ -370,6 +375,8 @@ describe('#659 — inside the shell, Devices pairs through the Capacitor transpo
     expect(document.body.textContent).not.toContain(
       'Recording does not continue in the background',
     );
+    // #1763: iOS's force-quit limit is the iOS app's alone.
+    expect(document.body.textContent).not.toContain(IOS_FORCE_QUIT);
     controller.dispose();
   });
 
@@ -404,21 +411,22 @@ describe('#2669 — the sensors a phone remembers, on the Devices screen', () =>
     const plugin = scriptedPort(stack);
     const remembered = createRememberedSensors(device);
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [createIndoorBikeDataProfile()],
       now: () => unixSeconds(0),
       remembered: transportSeed(remembered),
     });
+    const service = {
+      start: async () => Promise.resolve(),
+      stop: async () => Promise.resolve(),
+      notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+      requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+    };
     const controller = createShellRideController(
       {
-        capacitorRecordingServicePlugin: () => ({
-          start: async () => Promise.resolve(),
-          stop: async () => Promise.resolve(),
-          notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-          requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
-        }),
-        recordingServiceKeepAlive,
-        recordingServiceNotificationPermission,
+        keepAlive: recordingServiceKeepAlive(service),
+        notificationPermission: recordingServiceNotificationPermission(service),
       },
       {
         transport,
@@ -437,7 +445,7 @@ describe('#2669 — the sensors a phone remembers, on the Devices screen', () =>
     );
     const port = capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: permissionNotice,
+      notice: androidNotice,
       mayShowDeviceList,
     });
     return { plugin, controller, port };
@@ -666,6 +674,7 @@ describe('the plugin is asked and never answers (#322)', () => {
   } {
     const plugin = scriptedPort(stack);
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin,
       profiles: [],
       now: () => unixSeconds(0),
@@ -674,7 +683,7 @@ describe('the plugin is asked and never answers (#322)', () => {
       plugin,
       port: capacitorShellSupport({
         availability: async () => transport.availability(),
-        notice: permissionNotice,
+        notice: androidNotice,
         mayShowDeviceList,
       }),
     };
@@ -773,6 +782,7 @@ describe('the plugin is asked and never answers (#322)', () => {
     let silent = true;
     const plugin = scriptedPort();
     const transport = createCapacitorTransport({
+      platform: 'android',
       plugin: {
         ...plugin,
         initialize: async (): Promise<void> => {
@@ -787,7 +797,7 @@ describe('the plugin is asked and never answers (#322)', () => {
     });
     const port = capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: permissionNotice,
+      notice: androidNotice,
       mayShowDeviceList,
     });
 
@@ -828,15 +838,22 @@ describe('#1436 — Bluetooth is asked for in context, and a denial has a way ou
     readonly settings: SystemSettingsPort;
   } {
     const plugin = scriptedPort(stack);
-    const transport = createCapacitorTransport({ plugin, profiles: [], now: () => unixSeconds(0) });
+    const transport = createCapacitorTransport({
+      platform: 'android',
+      plugin,
+      profiles: [],
+      now: () => unixSeconds(0),
+    });
     return {
       plugin,
       port: capacitorShellSupport({
         availability: async () => transport.availability(),
-        notice: permissionNotice,
+        notice: androidNotice,
         mayShowDeviceList,
       }),
-      settings: { openSystemSettings: async (page) => openCapacitorSettings(plugin, page) },
+      settings: {
+        openSystemSettings: async (page) => openCapacitorSettings(plugin, page, 'android'),
+      },
     };
   }
 
@@ -961,10 +978,15 @@ describe('#3239 — the iOS app’s Devices screen says nothing of Android', () 
 
   function overPlugin(stack: ScriptedStack = {}): ShellSupportPort {
     const plugin = scriptedPort(stack);
-    const transport = createCapacitorTransport({ plugin, profiles: [], now: () => unixSeconds(0) });
+    const transport = createCapacitorTransport({
+      platform: 'ios',
+      plugin,
+      profiles: [],
+      now: () => unixSeconds(0),
+    });
     return capacitorShellSupport({
       availability: async () => transport.availability(),
-      notice: permissionNotice,
+      notice: (availability) => permissionNotice(availability, 'ios'),
       mayShowDeviceList,
     });
   }
@@ -1023,8 +1045,29 @@ describe('#3239 — the iOS app’s Devices screen says nothing of Android', () 
       'Open Settings on this iPhone or iPad, find On Your Left in the app list, and allow Bluetooth. Then check again.',
     );
     expect(text).not.toContain('Nearby devices');
-    // ⚠️ Not "no Android at all": the notice's explanation is `apps/mobile`'s
-    // `permissionNotice`, which #3239 does not list, and which still says it.
+    // #1762 gave `permissionNotice` its iOS wording, so now no Android at all.
+    expect(text).not.toMatch(/Android/);
+  });
+
+  it('says visibly that a swiped-away app is not opened again — #1763', async () => {
+    // Restoration brings a ride back after iOS ends the app, never after the
+    // rider does, and the copy must not claim otherwise.
+    mounted = await mount(
+      <DevicesView
+        capabilities={WEBVIEW}
+        shell={overPlugin()}
+        bluetoothAsk={askedBefore}
+        controller={stubRideController(idleSnapshot()).controller}
+      />,
+    );
+    await settle();
+    expect(document.body.textContent).toContain('Your trainer and sensors');
+    const visible = [...document.querySelectorAll('p')].filter(
+      (p) => p.closest('details') === null,
+    );
+    expect(visible.map((p) => p.textContent)).toEqual(
+      expect.arrayContaining([PHONE_RECONNECTS, IOS_FORCE_QUIT]),
+    );
   });
 
   it('says the device has not answered, in iOS’s words, when the plugin never replies', async () => {
@@ -1043,5 +1086,132 @@ describe('#3239 — the iOS app’s Devices screen says nothing of Android', () 
     expect(text).toContain('This device has not answered about Bluetooth');
     expect(text).toContain('swipe it up and out of the app switcher');
     expect(text).not.toMatch(/Android/);
+  });
+});
+
+/**
+ * #1762 — CoreBluetooth's four authorisation states, each read as the rendered
+ * Devices screen of the iOS app. The chain is the one `main.tsx` builds: the
+ * real transport with `platform: 'ios'`, the real `permissionNotice` and
+ * `openCapacitorSettings` for iOS, over the scripted plugin answering as the
+ * plugin's iOS code does (`DeviceManager.swift` 8.3.0).
+ */
+describe('#1762 — each iOS Bluetooth authorisation state renders its notice', () => {
+  const IOS = { isNativePlatform: () => true, getPlatform: () => 'ios' };
+  /** What the plugin's iOS `initialize()` rejects with for `.unauthorized`. */
+  const UNAUTHORIZED = 'BLE permission denied';
+
+  function overIosPlugin(stack: ScriptedStack = {}): {
+    readonly port: ShellSupportPort;
+    readonly plugin: ScriptedPort;
+    readonly settings: SystemSettingsPort;
+  } {
+    const plugin = scriptedPort(stack);
+    const transport = createCapacitorTransport({
+      platform: 'ios',
+      plugin,
+      profiles: [],
+      now: () => unixSeconds(0),
+    });
+    return {
+      plugin,
+      port: capacitorShellSupport({
+        availability: async () => transport.availability(),
+        notice: (availability) => permissionNotice(availability, 'ios'),
+        mayShowDeviceList,
+      }),
+      settings: { openSystemSettings: async (page) => openCapacitorSettings(plugin, page, 'ios') },
+    };
+  }
+
+  const asking: BluetoothAskPort = { askedBefore: () => false, noteAsked: () => undefined };
+  const askedBefore: BluetoothAskPort = { askedBefore: () => true, noteAsked: () => undefined };
+
+  function button(label: string): HTMLButtonElement {
+    const found = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent?.trim() === label,
+    );
+    if (found === undefined) throw new Error(`no button labelled "${label}"`);
+    return found;
+  }
+
+  async function openWith(
+    built: ReturnType<typeof overIosPlugin>,
+    ask: BluetoothAskPort,
+  ): Promise<string> {
+    mounted = await mount(
+      <DevicesView
+        capabilities={WEBVIEW}
+        shell={built.port}
+        bluetoothAsk={ask}
+        settings={built.settings}
+      />,
+    );
+    await settle();
+    return document.body.textContent ?? '';
+  }
+
+  beforeEach(() => {
+    vi.stubGlobal('Capacitor', IOS);
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('not determined: says why first, and raises no iOS prompt until the rider presses', async () => {
+    const built = overIosPlugin();
+    const text = await openWith(built, asking);
+
+    expect(text).toContain(BLUETOOTH_WHY_IOS);
+    // `initialize()` creates the CBCentralManager, which is what raises the
+    // prompt: not called, not asked.
+    expect(built.plugin.calls).not.toContain('initialize');
+
+    await activateWithKeyboard(button(LOOK_FOR_DEVICES));
+    await settle();
+    expect(built.plugin.calls).toContain('initialize');
+  });
+
+  it('denied: says Bluetooth is off for this app, and its button opens the app’s page in Settings', async () => {
+    const built = overIosPlugin({ initializeRejectsWith: new Error(UNAUTHORIZED) });
+    const text = await openWith(built, askedBefore);
+
+    expect(text).toContain('On Your Left needs Bluetooth permission');
+    expect(text).toContain('Bluetooth is turned off for On Your Left in Settings');
+    expect(text).not.toMatch(/Android|Nearby devices/);
+
+    await activateWithKeyboard(button('Open app settings'));
+    await settle();
+    expect(built.plugin.calls).toContain('openAppSettings');
+    expect(built.plugin.calls).not.toContain('openBluetoothSettings');
+  });
+
+  it('restricted: the same answer from iOS, and the notice names Screen Time', async () => {
+    // iOS reports denied and restricted alike as `.unauthorized`, so the
+    // rendered sentence is what has to cover a restriction the rider cannot
+    // lift from Settings for this app alone.
+    const built = overIosPlugin({ initializeRejectsWith: new Error(UNAUTHORIZED) });
+    const text = await openWith(built, askedBefore);
+
+    expect(text).toContain('Screen Time or a device profile restricts it');
+  });
+
+  it('allowed: no notice, and the screen says it can pair', async () => {
+    const text = await openWith(overIosPlugin(), askedBefore);
+
+    expect(text).toContain('can pair sensors');
+    expect(text).not.toContain('needs Bluetooth permission');
+  });
+
+  it('allowed with the radio off: its button opens Settings, never the Android-only Bluetooth page', async () => {
+    const built = overIosPlugin({ enabled: false });
+    const text = await openWith(built, askedBefore);
+
+    expect(text).toContain('Bluetooth is switched off');
+    await activateWithKeyboard(button('Open Settings'));
+    await settle();
+    expect(built.plugin.calls).toContain('openAppSettings');
+    expect(built.plugin.calls).not.toContain('openBluetoothSettings');
   });
 });

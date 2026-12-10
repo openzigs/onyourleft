@@ -707,19 +707,71 @@ export interface GroupRideLogEntry {
 }
 
 /** Every press a group ride keeps. @see GroupRidePress */
-export const GROUP_RIDE_PRESSES = ['pull-off', 'sit-in', 'sit-out'] as const;
+export const GROUP_RIDE_PRESSES = [
+  'pull-off',
+  'sit-in',
+  'sit-out',
+  'pull-length',
+  'slower',
+  'faster',
+] as const;
+
+/** The presses that change the group's target (#3424), each kept with the target it set. */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
+
+/** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
+export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
+export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
 
 /**
  * One thing the rider told the group (#3307, ADR 0101 D-3.7): a pull-off
  * press that was taken, so one made on the front, or the sit-in choice
  * turned on (`sit-in`) or off (`sit-out`). A word from a closed list and a
  * time, and no text.
+ *
+ * **`pull-length`** (#3631): the rider changed how long their pull is, and
+ * `seconds` is the length they chose, from then on. It is on that press and
+ * on no other. ⚠️ Nothing replays a kept ride yet: the presses are kept so
+ * that a replay could hand the line what it was ridden with, and one would
+ * have to know that a press kept at a ride time is taken by the rotation at
+ * its **next** decision window. The
+ * ride offers 10 s to 2 min in steps of 10 s (`apps/web`
+ * §`group-ride/rider-input.ts`); what is kept is held only to
+ * {@link GROUP_RIDE_PULL_SECONDS_LEAST} – {@link GROUP_RIDE_PULL_SECONDS_MOST},
+ * so a later build may offer other lengths without a fact going unread.
+ *
+ * **`slower` and `faster`** (#3424, rules version 18): the rider changed the
+ * group's target average by a step, and `targetSpeed` is the target it set,
+ * metres a second, the average from `at` on (on a loop, of each lap). The
+ * plan for it is solved off the ride's thread, from the rider's odometer at
+ * `at`, and the group rode it from `takenAt`, the first tick after it was
+ * solved: a replay needs both. Only a press the group took is kept: one
+ * refused at the end of the group's range, or overtaken by a newer press
+ * before it was solved, changed nothing.
  */
-export interface GroupRidePress {
-  /** Seconds of the group ride ridden when it was made, from nought. */
-  readonly at: number;
-  readonly press: (typeof GROUP_RIDE_PRESSES)[number];
-}
+export type GroupRidePress =
+  | {
+      /** Seconds of the group ride ridden when it was made, from nought. */
+      readonly at: number;
+      readonly press: Exclude<
+        (typeof GROUP_RIDE_PRESSES)[number],
+        'pull-length' | (typeof GROUP_RIDE_TARGET_PRESSES)[number]
+      >;
+    }
+  | {
+      readonly at: number;
+      readonly press: (typeof GROUP_RIDE_TARGET_PRESSES)[number];
+      /** The target average it set, metres a second. */
+      readonly targetSpeed: number;
+      /** Seconds of the group ride ridden when the group took the new plan: never before {@link at}. */
+      readonly takenAt: number;
+    }
+  | {
+      readonly at: number;
+      readonly press: 'pull-length';
+      /** The pull length chosen, seconds. */
+      readonly seconds: number;
+    };
 
 /**
  * One correction the rider's cue selector returned (#3383, ADR 0101 D-5.6):
@@ -778,7 +830,11 @@ export interface GroupRideFact {
    * #3449, whose average is read from the whole ride's totals instead.
    */
   readonly riddenDistance?: number;
-  /** The average speed the rider chose for the whole ride, metres a second (ADR 0101 D-2.1). */
+  /**
+   * The average speed the rider chose for the whole ride, metres a second
+   * (ADR 0101 D-2.1): the one at the start. A `slower` or `faster` press in
+   * {@link presses} sets another from its time on (#3424).
+   */
   readonly targetSpeed: number;
   /** How many bots rode in the line beside the rider. */
   readonly bots: number;
@@ -811,6 +867,18 @@ export interface GroupRideFact {
    * {@link targetSpeed}. Absent for every other ride.
    */
   readonly walkthrough?: true;
+  /**
+   * The rider's pull the line was set up with, seconds (#3700, the setup's
+   * *Your pull*): what the rotation asked of the rider's first turn, before
+   * any `pull-length` press in {@link presses}. **Absent, it was the
+   * rotation's own 30 s** (`@onyourleft/domain` §`ROTATION_RIDER_PULL_MS`),
+   * as on every ride kept before it, or the walkthrough's own, which
+   * {@link walkthrough} says. Between {@link GROUP_RIDE_PULL_SECONDS_LEAST}
+   * and {@link GROUP_RIDE_PULL_SECONDS_MOST}: one that is not does not read,
+   * and the fact is dropped whole, as a bad press is, since the line replays
+   * from it.
+   */
+  readonly riderPullSeconds?: number;
   /**
    * Every correction said and every quiet mark kept, oldest first (#3383),
    * so the debrief can count them. At most {@link GROUP_RIDE_LOG_MOST}; past
@@ -897,7 +965,8 @@ export interface DraftSpan {
  * - `cut-short`: the block was begun and not finished — the workout was ended
  *   in it, the recording ended or died in it, or the recording began after it
  *   had started. Its figures are over what was ridden of it.
- * - `skipped`: the workout ended before this block came up.
+ * - `skipped`: the workout ended before this block came up, or the rider
+ *   started the workout after it (#3616).
  */
 export type WorkoutBlockOutcome = 'ridden' | 'cut-short' | 'skipped';
 
@@ -930,6 +999,13 @@ export type WorkoutBlockFact =
        * Present only as `true`: such a block is not a block ridden badly.
        */
       readonly eased?: true;
+      /**
+       * #3616: the rider started the workout in this block, this many seconds
+       * into its plan — a step they picked, *Skip warm-up*, or a time. Present
+       * only on that block, and only for a start after the plan's beginning;
+       * the blocks before it are `skipped`.
+       */
+      readonly startOffset?: Seconds;
       readonly startedAt: UnixSeconds;
       readonly elapsedTime: Seconds;
       readonly movingTime: Seconds;
@@ -2273,3 +2349,83 @@ export interface WorldCorridorRecord {
  * the issue's bound for a 600-tile corridor.
  */
 export const WORLD_CORRIDOR_FEATURES_LIMIT_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The map features of one block an open-world ride read — #2891, ADR 0090
+ * D-6. A block is one z14 tile of the archive's grid, read as its four z15
+ * tiles. One row per **(owner, block)**, keyed by both, so a second ride in
+ * the same place reads it here and asks the archive nothing for it (D-6.7).
+ *
+ * ⚠️ **ODbL 1.0, not Apache-2.0**, exactly as {@link WorldCorridorRecord}
+ * (ADR 0090 D-6.3): the decoded features and never the raw tile bytes, which
+ * carry the addresses and other names the decoder drops. A street's own name
+ * is kept, in {@link RiddenBlockRecord.streets} alone (ADR 0098).
+ *
+ * ⚠️ **It never leaves the device** (D-6.4): no account export, no sync, no
+ * instance call. It is a cache: dropping a row costs a re-read and nothing of
+ * the rider's (D-6.6).
+ *
+ * ⚠️ **Location data**: which blocks a rider has ridden says where they ride.
+ * Every read takes the owner, and no error, log or message may carry a block,
+ * a tile or a coordinate.
+ */
+export interface RiddenBlockRecord {
+  /** Whose. **Every read of this record names it** — it leads the key. */
+  readonly owner: AthleteId;
+  /** The block, as `y × 2^14 + x` on the z14 grid. */
+  readonly block: number;
+  /** The archive URL it was read from, and its identity then. */
+  readonly archive: { readonly url: string; readonly identity: string };
+  /** The reader's `CORRIDOR_READER_VERSION` when it was read: another is read again. */
+  readonly readerVersion: number;
+  /** ISO-8601, the device's clock, when it was read. */
+  readonly readAt: string;
+  /**
+   * ISO-8601, the device's clock, when a ride last held it. The least
+   * recently ridden go first when the owner's blocks pass
+   * {@link RIDDEN_BLOCKS_LIMIT} (D-6.5).
+   */
+  readonly riddenAt: string;
+  /** Its four z15 tiles, and per tile: covered, or why not. */
+  readonly tiles: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly state: WorldCorridorTileState;
+  }[];
+  /**
+   * The decoded features, packed by the app, about the block's own corner
+   * (its frame is fixed to the grid, so a block serves any ride). Opaque
+   * here; with {@link streets}, at most {@link RIDDEN_BLOCK_FEATURES_LIMIT_BYTES}.
+   */
+  readonly features: Blob;
+  /**
+   * Each of its tiles' streets with their road fields and their names, packed
+   * by the app, for the open-world street graph, which is built a tile at a
+   * time, and for the names on the road and in the junction prompt. Opaque
+   * here. ⚠️ **The one store that holds a street's name** (ADR 0098, in part
+   * superseding ADR 0096 D-1.4): it is never logged, sent or exported, and
+   * goes with the athlete.
+   */
+  readonly streets: Blob;
+  /** What the data is licensed under. The only value there is. */
+  readonly licence: 'ODbL-1.0';
+}
+
+/**
+ * The most blocks one owner's cache keeps: **256** (#2891, ADR 0090 D-6.5).
+ *
+ * ⚠️ **Owed to a tablet measurement.** D-6.5 sets the ceiling from a
+ * measurement of a block's decoded size on the tablet, which #2882 and #2910
+ * take and which did not exist when this was written. 256 blocks is about
+ * 30 km × 30 km of riding at 40° N, and at {@link RIDDEN_BLOCK_FEATURES_LIMIT_BYTES}
+ * a block it bounds the store at 1 GiB in the worst case; the measurement
+ * replaces the number, never the rule.
+ */
+export const RIDDEN_BLOCKS_LIMIT = 256;
+
+/**
+ * The most one ridden block's `features` and `streets` blobs may hold
+ * together: **4 MiB**, a quarter of a 600-tile corridor's
+ * {@link WORLD_CORRIDOR_FEATURES_LIMIT_BYTES} for four tiles. ⚠️ Owed to the same measurement as {@link RIDDEN_BLOCKS_LIMIT}.
+ */
+export const RIDDEN_BLOCK_FEATURES_LIMIT_BYTES = 4 * 1024 * 1024;

@@ -132,7 +132,7 @@ describe('what the About page claims about the network — #404, then #408', () 
    * gate landed **first**, in the same pull request. A future edit that
    * strengthens this copy further needs the same order.
    */
-  const DATA_IS_LOCAL = 'they leave this device only when you export them';
+  const DATA_IS_LOCAL = 'Rides leave this device only when you export them';
   const FIRST_VISIT_NEEDS_A_CONNECTION = 'The first visit needs a connection';
   const AFTERWARDS_IT_WORKS_OFFLINE = 'with the network off works';
   const THE_MAP_IS_THE_EXCEPTION = 'background imagery';
@@ -190,7 +190,12 @@ describe('what the About page claims about the network — #404, then #408', () 
     // an instance, so the page says when it is true and what the one
     // exception sends.
     const text = await aboutText();
-    expect(text).toContain('unless you choose to connect to an instance');
+    // #4015: and no longer that there is "no server to sign in to".
+    expect(text).toContain('You need no account and no server');
+    expect(text).toContain(
+      'nothing is uploaded unless you sync with a server you chose to connect to',
+    );
+    expect(text).not.toContain('no server to sign in to');
     expect(text).toContain('Nothing is sent to us unless you connect to this project’s instance');
     expect(text).toContain('public key, the name other riders will see if you type one');
     // #892's review: the browser sends its own headers too, so "nothing else"
@@ -205,6 +210,16 @@ describe('what the About page claims about the network — #404, then #408', () 
     expect(link?.textContent).toBe('connect to an instance');
   });
 
+  it('names both kinds of server, the project’s hosted one truthfully — #4015', async () => {
+    // The hosted beta (#3504) is the project's, on a rented server in the
+    // United States, invite-only: what the privacy policy says (#3515).
+    const text = (await aboutText()).replace(/\s+/g, ' ');
+    expect(text).toContain('You can run your own, on a computer of yours.');
+    expect(text).toContain('Or you can use the one this project runs, on a rented server in the');
+    expect(text).toContain('United States: it is in a beta, by invitation only, for adults in the');
+    expect(text).toContain('the project can read what you sync to it');
+  });
+
   it('names what a private room and a sync send, both of which it offers — #778, #1195, #1327', async () => {
     // Rooms shipped (#784, #785) and so did sync (#1195): the page says what a
     // room and a sync send, so that a rider is surprised by neither.
@@ -216,7 +231,7 @@ describe('what the About page claims about the network — #404, then #408', () 
     expect(text).toContain('Syncing with it sends your rides, whole');
     expect(text).toContain('your rides, whole, with their positions and heart rate');
     expect(text).toContain('sealed on this device for that instance alone');
-    expect(text).toContain('or sync them with an instance you connected to');
+    expect(text).toContain('or sync them with that server');
     // #1215's review: the claims above are about the app as a whole, so they
     // must not say a room's route or a sync's rides are never sent.
     expect(text).not.toContain('transmits your rides, your heart rate or your position anywhere');

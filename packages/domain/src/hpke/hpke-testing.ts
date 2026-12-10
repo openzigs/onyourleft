@@ -28,12 +28,24 @@ import { bytesEqual, fromHex, toHex } from '../identity/hex';
 import { utf8Encode } from '../identity/utf8';
 import { HpkeError, type HpkeRefusal } from './errors';
 import {
+  AeadContext,
   decap,
   encap,
+  exportSecret,
+  HPKE_SUITES,
+  hpkeSuiteId,
+  isWellFormedXWingPublicKey,
   keySchedule,
+  keyScheduleIn,
+  recipientFromSecret,
+  senderFromEncapsulation,
+  setupXWingRecipient,
+  setupXWingSender,
   replyKeys,
   replyOpener,
   replySealer,
+  openReply as openReplyFor,
+  sealReply as sealReplyFor,
   setupBaseRecipient,
   setupBaseSender,
   setupRecipient,
@@ -44,9 +56,31 @@ import {
   type HpkeSenderContext,
 } from './hpke';
 import { RFC_9180_A_1_BASE, RFC_9458_APPENDIX_A } from './hpke-vectors-testing';
-import type { HpkePrimitives, X25519KeyPair } from './primitives';
+import {
+  CONCRETE_HYBRID_XWING_VECTORS,
+  GO_HPKE_XWING_AES256,
+  HPKE_PQ_XWING_CHACHA,
+  RFC_9180_A_6_BASE,
+  XWING_DRAFT_VECTORS,
+  type XWingKemVector,
+} from './hpke-xwing-vectors-testing';
+import type {
+  HpkePrimitives,
+  X25519KeyPair,
+  XWingEncapsulation,
+  XWingEncapsulator,
+  XWingKeyPair,
+  XWingRecipientKem,
+} from './primitives';
 
 export { RFC_9180_A_1_BASE, RFC_9458_APPENDIX_A } from './hpke-vectors-testing';
+export {
+  CONCRETE_HYBRID_XWING_VECTORS,
+  GO_HPKE_XWING_AES256,
+  HPKE_PQ_XWING_CHACHA,
+  RFC_9180_A_6_BASE,
+  XWING_DRAFT_VECTORS,
+} from './hpke-xwing-vectors-testing';
 
 /** Turns a raw 32-byte X25519 private key into the implementation's handle. */
 export type ImportX25519PrivateKey<PrivateKey> = (raw: Uint8Array) => Promise<PrivateKey>;
@@ -345,6 +379,298 @@ export async function assertMessageLimitRaises<PrivateKey>(
     opener.open(aad, ciphertexts[2] ?? new Uint8Array(0)),
     'message-limit',
   );
+}
+
+// --- X-Wing (#3913, ADR 0109 D-3) ---------------------------------------------
+
+/**
+ * One X-Wing implementation as the vectors see it: keygen from a 32-byte
+ * seed, `Decaps`, and — where the implementation takes the randomness, as the
+ * device's library does and Node's WebCrypto does not — deterministic `Encaps`.
+ */
+export interface XWingUnderTest<PrivateKey> {
+  keyPairFromSeed(seed: Uint8Array): Promise<XWingKeyPair<PrivateKey>>;
+  xwingDecapsulate: XWingRecipientKem<PrivateKey>['xwingDecapsulate'];
+  encapsulateDerandomized?(publicKey: Uint8Array, eseed: Uint8Array): Promise<XWingEncapsulation>;
+}
+
+/**
+ * ADR 0109 D-3 item 1: **both** drafts' X-Wing vectors through `kem` — the
+ * public key from the seed, the shared secret from the ciphertext, and, where
+ * the implementation takes a seed, the ciphertext from encapsulation.
+ */
+export async function assertXWingKemVectors<PrivateKey>(kem: XWingUnderTest<PrivateKey>): Promise<{
+  readonly checked: number;
+}> {
+  const sets: readonly (readonly [string, readonly XWingKemVector[]])[] = [
+    ['draft-connolly-cfrg-xwing-kem-11 C', XWING_DRAFT_VECTORS],
+    ['draft-irtf-cfrg-concrete-hybrid-kems-04 B.2', CONCRETE_HYBRID_XWING_VECTORS],
+  ];
+  let checked = 0;
+  for (const [source, vectors] of sets) {
+    for (const [index, v] of vectors.entries()) {
+      const what = `${source} vector ${String(index + 1)}`;
+      const pair = await kem.keyPairFromSeed(fromHex(v.seed, 'seed'));
+      same(`${what} pk`, pair.publicKey, v.pk);
+      same(
+        `${what} Decaps ss`,
+        await kem.xwingDecapsulate(pair.privateKey, fromHex(v.ct, 'ct')),
+        v.ss,
+      );
+      if (kem.encapsulateDerandomized !== undefined) {
+        const sent = await kem.encapsulateDerandomized(
+          fromHex(v.pk, 'pk'),
+          fromHex(v.eseed, 'eseed'),
+        );
+        same(`${what} Encaps ct`, sent.enc, v.ct);
+        same(`${what} Encaps ss`, sent.sharedSecret, v.ss);
+      }
+      checked += 1;
+    }
+  }
+  return { checked };
+}
+
+/**
+ * A 1,216-byte X-Wing public key whose ML-KEM-768 half fails FIPS 203 §7.2:
+ * the first 12-bit coefficient set to 4095, which is not reduced modulo 3329.
+ * Built from the first draft vector, so everything else in it is genuine.
+ */
+export function malformedXWingPublicKey(): Uint8Array {
+  const first = XWING_DRAFT_VECTORS[0];
+  if (first === undefined) throw new HpkeConformanceFailure('no X-Wing vector');
+  const key = fromHex(first.pk, 'pk');
+  key[0] = 0xff;
+  key[1] = (key[1] ?? 0) | 0x0f;
+  return key;
+}
+
+/**
+ * ADR 0109 D-3 item 2: the malformed key is refused by `encapsulator` itself,
+ * by the module's own check, and by `setupXWingSender` as `invalid-public-key`.
+ * The genuine key it was made from is accepted by all three, so the refusal is
+ * the coefficient's and nothing else's.
+ */
+export async function assertMalformedXWingKeyRefused<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  encapsulator: XWingEncapsulator,
+): Promise<void> {
+  const malformed = malformedXWingPublicKey();
+  const genuine = fromHex(XWING_DRAFT_VECTORS[0]?.pk ?? '', 'pk');
+  if (!isWellFormedXWingPublicKey(genuine)) {
+    throw new HpkeConformanceFailure('the genuine X-Wing key was refused by the module');
+  }
+  if (isWellFormedXWingPublicKey(malformed)) {
+    throw new HpkeConformanceFailure('the malformed X-Wing key passed the module’s check');
+  }
+  await encapsulator.xwingEncapsulate(genuine);
+  let thrown = false;
+  try {
+    await encapsulator.xwingEncapsulate(malformed);
+  } catch {
+    thrown = true;
+  }
+  if (!thrown)
+    throw new HpkeConformanceFailure('the implementation encapsulated to a malformed key');
+  await refused(
+    'setupXWingSender to the malformed key',
+    setupXWingSender(port, encapsulator, malformed, utf8Encode('x')),
+    'invalid-public-key',
+  );
+}
+
+/**
+ * ADR 0109 D-3 item 3: the HPKE-PQ vector `0x647a / 0x0001 / 0x0003`'s
+ * `shared_secret` (Decaps through `kem`, and deterministic Encaps where `kem`
+ * has it), and its `key`, `base_nonce`, `exporter_secret` and exports computed
+ * with the vector's OWN `suite_id` and `Nk` 32 — no ChaCha20 anywhere.
+ */
+export async function assertHpkePqXWingKeySchedule<PortKey, KemKey>(
+  port: HpkePrimitives<PortKey>,
+  kem: XWingUnderTest<KemKey>,
+): Promise<void> {
+  const v = HPKE_PQ_XWING_CHACHA;
+  const suiteId = hpkeSuiteId(v.kemId, v.kdfId, v.aeadId);
+  same('the vector’s suite_id', suiteId, v.suiteId);
+  const recipient = await kem.keyPairFromSeed(fromHex(v.skRm, 'skRm'));
+  same('pkRm', recipient.publicKey, v.pkRm);
+  const sharedSecret = await kem.xwingDecapsulate(recipient.privateKey, fromHex(v.enc, 'enc'));
+  same('Decap shared_secret', sharedSecret, v.sharedSecret);
+  if (kem.encapsulateDerandomized !== undefined) {
+    const sent = await kem.encapsulateDerandomized(
+      fromHex(v.pkRm, 'pkRm'),
+      fromHex(v.ikmE, 'ikmE'),
+    );
+    same('Encap enc', sent.enc, v.enc);
+    same('Encap shared_secret', sent.sharedSecret, v.sharedSecret);
+  }
+  const schedule = await keyScheduleIn(
+    port,
+    { suiteId, nk: 32 },
+    sharedSecret,
+    fromHex(v.info, 'info'),
+  );
+  same('key (Nk 32)', schedule.key, v.key);
+  same('base_nonce', schedule.baseNonce, v.baseNonce);
+  same('exporter_secret', schedule.exporterSecret, v.exporterSecret);
+  for (const listed of v.exports) {
+    same(
+      `export of "${listed.exporterContext}"`,
+      await exportSecret(
+        port,
+        { suiteId },
+        schedule.exporterSecret,
+        fromHex(listed.exporterContext, 'exporter_context'),
+        listed.length,
+      ),
+      listed.exportedValue,
+    );
+  }
+}
+
+/**
+ * ADR 0109 D-3 item 4: AES-256-GCM through `port`, by RFC 9180 A.6.1.1's
+ * encryptions from that vector's own `key` and `base_nonce`, sealed and opened
+ * at sequence 0 to 256 through the module's own sequence counter.
+ */
+export async function assertRfc9180A6Aead<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+): Promise<void> {
+  const v = RFC_9180_A_6_BASE;
+  const key = fromHex(v.key, 'key');
+  const baseNonce = fromHex(v.baseNonce, 'base_nonce');
+  const first = v.encryptions[0];
+  if (first === undefined) throw new HpkeConformanceFailure('A.6.1.1 lists no encryption');
+  const pt = fromHex(first.pt, 'pt');
+  const sealer = new AeadContext(port, 32, key, baseNonce, undefined);
+  const opener = new AeadContext(port, 32, key, baseNonce, undefined);
+  const listed = new Map<number, (typeof v.encryptions)[number]>(
+    v.encryptions.map((each) => [each.sequence, each]),
+  );
+  for (let sequence = 0; sequence < A1_MESSAGES; sequence += 1) {
+    const aad = utf8Encode(`Count-${String(sequence)}`);
+    const ct = await sealer.seal(aad, pt);
+    const expected = listed.get(sequence);
+    if (expected !== undefined) same(`A.6 ct at sequence ${String(sequence)}`, ct, expected.ct);
+    same(`A.6 pt opened at sequence ${String(sequence)}`, await opener.open(aad, ct), first.pt);
+  }
+}
+
+/**
+ * ADR 0109 D-3 item 3, the production suite `0x647a / 0x0001 / 0x0002`: its
+ * `suite_id` as the ten literal bytes, and Go's `crypto/hpke` vector opened by
+ * the module — Decaps through `kem`, the key schedule in the `xwing` suite,
+ * every listed encryption at its sequence number, and every export.
+ */
+export async function assertGoXWingAes256<PortKey, KemKey>(
+  port: HpkePrimitives<PortKey>,
+  kem: XWingUnderTest<KemKey>,
+): Promise<void> {
+  same('the xwing suite_id', HPKE_SUITES.xwing.suiteId, '48504b45647a00010002');
+  same('the x25519 suite_id', HPKE_SUITES.x25519.suiteId, '48504b45002000010001');
+  if (HPKE_SUITES.xwing.nk !== 32)
+    throw new HpkeConformanceFailure('the xwing suite’s Nk is not 32');
+  const v = GO_HPKE_XWING_AES256;
+  if (v.kemId !== 0x647a || v.kdfId !== 1 || v.aeadId !== 2) {
+    throw new HpkeConformanceFailure('the Go vector is not 0x647a / 0x0001 / 0x0002');
+  }
+  const recipient = await kem.keyPairFromSeed(fromHex(v.skRm, 'skRm'));
+  same('pkRm', recipient.publicKey, v.pkRm);
+  const enc = fromHex(v.enc, 'enc');
+  const info = fromHex(v.info, 'info');
+  const opener = await setupXWingRecipient(port, kem, recipient.privateKey, enc, info);
+  const sharedSecret = await kem.xwingDecapsulate(recipient.privateKey, enc);
+  const schedule = await keyScheduleIn(port, HPKE_SUITES.xwing, sharedSecret, info);
+  for (const listed of v.encryptions) {
+    const aad = fromHex(listed.aad, 'aad');
+    const ct = fromHex(listed.ct, 'ct');
+    const what = `Go ct at sequence ${String(listed.sequence)}`;
+    if (listed.sequence === 0)
+      same(`${what}, through the context`, await opener.open(aad, ct), v.pt);
+    const nonce = xorNonce(schedule.baseNonce, listed.sequence);
+    same(what, await port.aes256GcmOpen(schedule.key, nonce, aad, ct), v.pt);
+  }
+  for (const listed of v.exports) {
+    same(
+      `Go export of "${listed.exporterContext}" (${String(listed.length)})`,
+      await opener.export(fromHex(listed.exporterContext, 'exporter_context'), listed.length),
+      listed.exportedValue,
+    );
+  }
+}
+
+/**
+ * ADR 0109 D-3 items 5 and 6 over two implementations: a request `device`
+ * seals to `instance`'s fresh key is opened by `instance`, and its reply the
+ * other way, with a 32-byte `response_nonce`; and a flipped byte of `enc`
+ * opens nothing — refused by the AEAD, because ML-KEM does not throw on a bad
+ * ciphertext (implicit rejection), so the decapsulation itself succeeds.
+ */
+export async function assertXWingInterop<DevicePrivate, InstancePrivate>(
+  devicePort: HpkePrimitives<DevicePrivate>,
+  device: XWingEncapsulator,
+  instancePort: HpkePrimitives<InstancePrivate>,
+  instance: XWingRecipientKem<InstancePrivate>,
+): Promise<void> {
+  const pair = await instance.generateXWingKeyPair();
+  const info = utf8Encode('oyl-sealed-v2');
+  const aad = utf8Encode('the envelope');
+  const sender = await setupXWingSender(devicePort, device, pair.publicKey, info);
+  if (sender.suite !== 'xwing' || sender.enc.length !== 1120) {
+    throw new HpkeConformanceFailure('the X-Wing sender is not in the xwing suite');
+  }
+  const ct = await sender.seal(aad, utf8Encode('a ride, sealed'));
+  const opened = await setupXWingRecipient(
+    instancePort,
+    instance,
+    pair.privateKey,
+    sender.enc,
+    info,
+  );
+  same('the request opened', await opened.open(aad, ct), toHex(utf8Encode('a ride, sealed')));
+
+  const reply = await sealReplyFor(instancePort, opened);
+  if (reply.responseNonce.length !== 32) {
+    throw new HpkeConformanceFailure('an X-Wing reply’s response_nonce is not 32 bytes');
+  }
+  const replyCt = await reply.seal(aad, utf8Encode('the answer'));
+  const replyOpener = await openReplyFor(devicePort, sender, reply.responseNonce);
+  same('the reply opened', await replyOpener.open(aad, replyCt), toHex(utf8Encode('the answer')));
+
+  const tampered = flipped(sender.enc, 0);
+  const decapsulated = await instance.xwingDecapsulate(pair.privateKey, tampered);
+  if (decapsulated.length !== 32) throw new HpkeConformanceFailure('Decaps threw or misbehaved');
+  const wrong = await setupXWingRecipient(instancePort, instance, pair.privateKey, tampered, info);
+  await refused('the request under a flipped enc', wrong.open(aad, ct), 'open-failed');
+}
+
+/** `SetupBaseS` in the `xwing` suite from a KEM output a test chose. Tests only. */
+export async function setupXWingSenderWithEncapsulation<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  encapsulation: XWingEncapsulation,
+  info: Uint8Array,
+): Promise<HpkeSenderContext> {
+  return senderFromEncapsulation(port, HPKE_SUITES.xwing, encapsulation, info, {});
+}
+
+/** `SetupBaseR` in the `xwing` suite from a shared secret a test chose. Tests only. */
+export async function setupXWingRecipientWithSecret<PrivateKey>(
+  port: HpkePrimitives<PrivateKey>,
+  sharedSecret: Uint8Array,
+  enc: Uint8Array,
+  info: Uint8Array,
+): Promise<HpkeRecipientContext> {
+  return recipientFromSecret(port, HPKE_SUITES.xwing, sharedSecret, enc, info, {});
+}
+
+function xorNonce(baseNonce: Uint8Array, sequence: number): Uint8Array {
+  const nonce = baseNonce.slice();
+  let remaining = sequence;
+  for (let index = nonce.length - 1; index >= 0 && remaining > 0; index -= 1) {
+    nonce[index] = (nonce[index] ?? 0) ^ (remaining & 0xff);
+    remaining = Math.floor(remaining / 256);
+  }
+  return nonce;
 }
 
 // --- Helpers ------------------------------------------------------------------

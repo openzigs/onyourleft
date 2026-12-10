@@ -47,9 +47,19 @@
  * route writes it but this button. The press keeps the master BEFORE it calls
  * `onChange`, whose `RideCues.begin` resumes the output, and the output sets
  * its buses from the mix as it is stored at that moment.
+ *
+ * ## It says which sounds it mutes — #3012
+ *
+ * Since #3012 a Delivery round plays game sounds, on by default (the owner's
+ * ruling of 2026-11-29 on its pull request), and this button mutes them as it
+ * mutes the ride's cues and tone; the volume beside it is theirs too
+ * (`game-effects.ts`). The button is described by
+ * {@link SOUND_CONTROLS_MUTES_TEXT}, which says what it mutes.
+ * Read by a screen reader with the button's name and state; on the HUD's
+ * narrowest layouts there is no room for a visible line.
  */
 
-import { useState, type JSX } from 'react';
+import { useId, useState, type JSX } from 'react';
 
 import { Button } from '../design/Button';
 
@@ -57,6 +67,13 @@ import { readMusicAndMaster, writeMasterMuted } from './audio-mix';
 import { steppedVolume, type CuePreference } from './cue-preference';
 import { deviceStorage, type PreferenceStorage } from './hud/announce-preference';
 import { HIDES_ATTRIBUTE } from './hud/controls-reveal';
+
+/**
+ * What *Mute sounds* mutes — #3012, the project's own words, for the owner's
+ * approval: the ride's cues and tone, and the game sounds of a Delivery round.
+ */
+export const SOUND_CONTROLS_MUTES_TEXT =
+  'Mutes the ride’s cues and tone, and the game sounds of a Delivery round.';
 
 export interface SoundControlsProps {
   readonly preference: CuePreference;
@@ -70,6 +87,7 @@ export function SoundControls({ preference, onChange, storage }: SoundControlsPr
   const store = (): PreferenceStorage | undefined => storage ?? deviceStorage();
   const [masterMuted, setMasterMuted] = useState(() => readMusicAndMaster(store()).masterMuted);
   const silenced = preference.muted || masterMuted;
+  const mutesId = useId();
   return (
     // #2600: on the ride HUD the sounds hide with Pause and End ride until
     // touched (`hud/controls-reveal.ts`); the attribute does nothing elsewhere.
@@ -84,6 +102,7 @@ export function SoundControls({ preference, onChange, storage }: SoundControlsPr
         pressed={silenced}
         size="ride"
         className="oyl-sound__mute"
+        describedBy={mutesId}
         onClick={() => {
           if (masterMuted) {
             // The output reads the master back from storage, so a clear the
@@ -105,6 +124,9 @@ export function SoundControls({ preference, onChange, storage }: SoundControlsPr
         */}
         Mute<span className="oyl-sound__mute-more"> sounds</span>
       </Button>
+      <span id={mutesId} className="oyl-visually-hidden">
+        {SOUND_CONTROLS_MUTES_TEXT}
+      </span>
       <label className="oyl-sound__volume">
         {/*
           The label's WORDS are clipped inside the ride HUD (theme.css
@@ -113,7 +135,7 @@ export function SoundControls({ preference, onChange, storage }: SoundControlsPr
           In the HUD the group's own name and the Mute sounds button beside
           it say what the slider is, and a second line of controls would cost
           the ride's smallest layouts their room (measured: #400's own gate,
-          `ride.browser.spec.ts` §"a ride with sounds on").
+          `ride-conditions.browser.spec.ts` §"a ride with sounds on").
         */}
         <span className="oyl-sound__label">Sound volume</span>{' '}
         <input

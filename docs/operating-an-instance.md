@@ -41,8 +41,10 @@ it from the box with the token, and keep the token in the box's `.env` beside th
 | `oyl_room_tick_lateness_ms{worker,quantile="0.99"}` | **the first thing to go when a box is full** — spike 0013 §4 measured tick lateness p99 as what failed at saturation. A room ticks once a second; a p99 heading towards hundreds of milliseconds is a box that needs fewer rooms or more cores |
 | `oyl_room_connected_riders{worker}`, `oyl_rooms{worker}` | how many riders and rooms each room worker holds |
 | `oyl_room_worker_resident_bytes{worker}` | memory per worker — see [Sizing](#sizing) for what it should be |
-| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes) |
+| `oyl_room_refusals_total{worker,reason}` | sockets refused or let go: `ticket-refused`, `room-full`, `room-closed`, `instance-full`, `hello-expected`, `replaced`, `too-slow` (a client that stopped reading) … the reasons are [the close codes](#room-close-codes). `worker="router"` counts what the main process refused itself, before any worker: a socket or a room past [its ceiling](#ceilings-on-rooms) |
+| `oyl_instance_room_sockets`, `oyl_instance_rooms_running`, `oyl_instance_riders_seated` | the instance's counts against [its ceilings](#ceilings-on-rooms), and `…_ceiling` beside each one you set |
 | `oyl_http_requests_total{route,status}`, `oyl_http_refusals_total{route,reason}` | requests by route PATTERN and status, and every refusal by its error code. The sync API (#776) is counted here by its routes as it lands |
+| `oyl_mail_sent_total`, `oyl_mail_failed_total`, `oyl_mail_budget_refused_total`, `oyl_mail_queue_dropped_total`, `oyl_mail_recovery_capped_total` | with SMTP configured only (#3734), and with no label at all: mails sent, mails the transport failed, mails the [daily budget](#email-recovery) refused before connecting, mails dropped because the mail queue was full (#3781), and recovery codes not mailed because one account reached its cap while the recovery share was under pressure (#3781). Alert on any failure, budget refusal, drop or cap |
 
 ⚠️ **No label is ever an athlete id, a display name, a room id or a coordinate.** A label value is
 only a route pattern, a status, an error code or close reason, a worker's index or a quantile —
@@ -63,14 +65,100 @@ for the owner's Operate area (`GET /v1/operate/logs`, the app's **Recent problem
 line standard output got, after that one redaction, so it never holds what standard output did not.
 A line is a problem when it is one of a closed list (`log.ts` §`isProblem`): a request answered
 `5xx`, an `unhandled` exception, `room-worker-died`, `room-write-failed`, `rooms-sweep-failed`,
-`history-index-failed`, `voice-failed`, `refusing`, an `analysis-job` that `failed`, the
+`history-index-failed`, `voice-failed`, `refusing`, `hosted-ai-release-failed` (a job on a rider's
+own key whose reservation on the project's key could not be released; its own end settles it at
+zero, #3991), an `analysis-job` that `failed`, the
 `analysis-model`, `picture-model` or `history-index` `off` for a reason other than `not-set` (each is
 optional, so one never set is not a problem, #2859), `instance-keys` not `ready`, a
 `hosted-model-key` that is `no-secret` or `unreadable`, `voice` off for a reason other than
-`not-set`, and a `room-socket-closed` for `room-lost`. Every other line, a `200` request included, is
+`not-set`, a `room-socket-closed` for `room-lost`, and a `mail` that `failed` or was `refused` by the
+daily budget (#3734). Every other line, a `200` request included, is
 not kept. They are **gone when the instance restarts**, and are never written to the database or a
 backup. Only the main process's lines are kept: a room worker writes its own to standard output, and
 `room-worker-died` is the main process's. Reading them is not an operator action and logs nothing.
+
+## Behind Caddy on a VPS: the client's address and the logs
+
+[#3733](https://github.com/openzigs/onyourleft/issues/3733). The VPS deploy
+([`self-hosting/vps.md`](self-hosting/vps.md)) has Caddy end TLS on the box and pass each request
+to the instance. Four things follow from that.
+
+- **The client-address header.** The instance sees every request arrive from Caddy, so it reads the
+  rider's own address from `X-Forwarded-For` (`OYL_INSTANCE_CLIENT_ADDRESS_HEADER=x-forwarded-for`),
+  and believes it **only** from Caddy's two fixed addresses on the compose network
+  (`OYL_INSTANCE_TRUSTED_PROXIES`, which `compose.yaml` sets to exactly Caddy's IPv4 and IPv6
+  address), and only when it holds one address. Caddy trusts no proxy in front of it (the
+  Caddyfile sets no `trusted_proxies`), so it writes the header from the connection itself and
+  throws away any copy a client sent. Do not add `trusted_proxies`, or put a CDN or another proxy in
+  front, without changing both sides: a header Caddy passes through is one any client can write,
+  and with it any client picks its own rate-limit bucket. `smoke.sh` sends a forged header and
+  checks that it is ignored.
+- **The IPv6 note.** The compose network has IPv6 on (`enable_ipv6`), and Caddy publishes 80 and 443
+  on `::` as well as `0.0.0.0`. Without both, Docker would carry an IPv6 rider to Caddy through its
+  userland proxy, from one IPv4 gateway address, and every IPv6 rider would share one rate-limit
+  bucket. The instance counts an IPv6 address by its /64, because one subscriber is usually handed a
+  whole /64 (`auth/rate-limit.ts` §`addressKey`). `smoke.sh` checks that an IPv4 and an IPv6 client
+  land in separate buckets. Keep `/etc/default/ufw` at `IPV6=yes` and Docker's IPv6 on: the bootstrap
+  and `check.sh --inside` hold both.
+- **Caddy's error log.** On every 5xx answer Caddy logs the whole request, the client's address and
+  headers with it, **even with no access log configured**. So the Caddyfile's `log` block throws away
+  Caddy's error and access logs and its handlers' logs (`exclude http.log.error http.log.access
+  http.handlers`), and keeps only Caddy's own start-up and certificate lines. `smoke.sh`'s last test
+  stops the instance, gets 5xx answers through Caddy, and checks that Caddy's output holds neither
+  the client's address nor a marker header. Run it again after any change to the `log` block.
+- **No addresses in logs, and why.** A rider's IP address says roughly where they are, often their
+  home connection, and a log line outlives the request it describes: it is copied into journals,
+  backups and screenshots. The privacy policy says no address is written to a log, so a line that
+  writes one is a defect, not a convenience. The instance logs a request by its route pattern and
+  never its address (`log.ts`), its rate-limit counts live in memory only and are swept at the end of
+  each window, and `check.sh --inside` fails if a public address is in `/var/log`, the journal or
+  any container's logs. That is also why there is no fail2ban, no CrowdSec and no error tracker that
+  captures requests: each of them works by keeping addresses. Abuse is limited in the instance's own
+  code instead.
+
+## security.txt
+
+[#3733](https://github.com/openzigs/onyourleft/issues/3733). `GET /.well-known/security.txt` (RFC 9116)
+tells a researcher where to report a vulnerability in this instance. It is built from three settings,
+and there is **no default**:
+
+| Setting | Field |
+|---|---|
+| `OYL_INSTANCE_SECURITY_CONTACT` | `Contact`: an `https:` URL, such as a private vulnerability-reporting form, or a `mailto:` address |
+| `OYL_INSTANCE_SECURITY_EXPIRES` | `Expires`: an RFC 3339 time, such as `2027-06-01T00:00:00Z` |
+| `OYL_INSTANCE_ORIGIN` | `Canonical`: this file's own address on the origin |
+
+- **Neither set: `404`.** An instance never publishes a contact its operator did not choose.
+- **One without the other, or no origin, is a refusal to start**, naming what is missing.
+- **An `Expires` more than a year ahead is a refusal to start**, naming
+  `OYL_INSTANCE_SECURITY_EXPIRES` (RFC 9116 asks for less than a year).
+- ⚠️ **An `Expires` that has passed is not a refusal to start**
+  ([#3882](https://github.com/openzigs/onyourleft/issues/3882)): an expired file must not be served,
+  so from that moment the instance answers `404` for it, and keeps running. It compares the date with
+  the clock on each request, so an instance started before the date stops serving the file at it. The
+  first time it does, at start or at the first request after, it logs one line, `"event":"security-txt"`
+  with `"state":"expired"` and the variable's name, which the Operate area lists among its problems.
+  Renew it well before: on the VPS deploy, `check.sh --inside` (which the daily check runs) and
+  `check.sh --outside` fail once 30 days or fewer are left, and `deploy.sh` refuses to deploy with a
+  date that close, before it changes anything. Set the new date in `.env`, start the instance again so
+  it reads it (on the VPS deploy, [`self-hosting/vps.md`](self-hosting/vps.md) section 5.1 says how),
+  then run `check.sh --outside`.
+
+## Inside the container: there is no shell
+
+The instance image is moving to a **Docker Hardened Image**
+([#3776](https://github.com/openzigs/onyourleft/issues/3776)), which has no shell and no package
+manager, so `docker compose exec instance sh` (or `bash`) will not work and nothing in this guide
+asks for it. Every operator command is Node, which the image does have:
+`docker compose exec instance node src/operator/cli.ts <command>`, as each section here shows.
+
+To look around inside a running container anyway, use **Docker Debug**
+(`docker debug <container>`), which attaches a toolbox shell to the container without changing the
+image. Where Docker Debug is not available (Docker Engine on a server, without Docker Desktop), start
+a throwaway container that shares the instance's processes, network and volumes, from an image that
+has a shell:
+`docker run --rm -it --pid container:<container> --network container:<container> --volumes-from <container> <an image with a shell> sh`.
+Either one leaves the running instance as it was.
 
 ## Sizing
 
@@ -96,6 +184,69 @@ whatever the box has.
 1 Hz sends about **0.36 Mbit/s** with compression off and **0.18 Mbit/s** with it on (spike 0013
 §5; ADR 0037 D-8.3). At an upload of *U* Mbit/s that is at most about *U* ÷ 0.36 rooms of 50
 uncompressed — ~27 rooms at 10 Mbit/s — before any headroom and before the tunnel's own framing.
+
+## Ceilings on rooms
+
+Three settings bound the instance as a whole, so that a box past what it can carry **refuses the
+next room or rider** instead of slowing every room it already holds (#3749). Each is empty by
+default — **no ceiling**, which is how an instance ran before them — or a whole number; anything
+else stops the instance at start-up, naming the variable.
+
+| Variable | What it counts | Range | What it protects |
+|---|---|---|---|
+| `OYL_INSTANCE_MAX_RIDERS_SEATED` | riders seated across every room: connected, or dropped and holding their seat inside the rejoin window | 1–100000 | **CPU and upload.** Every seated rider is simulated every tick and sent in every frame of their room |
+| `OYL_INSTANCE_MAX_ROOMS_RUNNING` | rooms running on a room worker | 1–10000 | the tick: each room is a timer of its own, and a room is the unit a rider can make. At the ceiling, **making a room** answers `503 instance_full` and stores no route |
+| `OYL_INSTANCE_MAX_ROOM_SOCKETS` | room sockets held, seated or not | 1–100000 | **memory and file descriptors**: every socket holds buffers whether or not its rider is seated. Set it above the riders ceiling, to leave room for riders joining |
+
+At a ceiling the next join is refused **before anything in the room changes**: the app is sent
+`refuse instance-full` and the socket is closed `4007` ([close codes](#room-close-codes)), and it
+tells the rider *"This instance is full. Try again in a few minutes."* and asks nothing more until
+they try again. A rider who already holds a seat in the room is the exception: the app reads the
+refusal as a lost connection and tries again with its backoff, inside the seat's rejoin window. An app from before the ceilings (room protocol 5, still seated until the next store
+release) cannot read that refusal: it is sent the `4007` close alone, reads it as a lost
+connection, and tries again with its backoff until it gives up. **A rider rejoining the seat they hold is not kept out by a ceiling**: their held
+seat is already counted, and a socket past the socket ceiling is still taken, one per held seat,
+on condition that it rejoins one, in a room that is running. The app puts a **rejoin token** on such
+a socket, which the instance sent it beside the ticket: by it the instance knows the rider before
+their hello, lets the oldest stranger's socket in those places go (`4007`) for them at once, and
+never lets theirs go for a stranger. The token is not the ticket and seats nobody; it is in the
+socket's address (`?rejoin=…`), so a proxy's access log may show it, and it is worth nothing once
+its ticket is used or 30 seconds old. An app from before the token, and any socket whose token
+proves no held seat, is treated as a stranger until its hello: when those places are all taken the
+oldest such socket that has not said hello is let go (`4007`) for the newcomer, so a stranger
+keeping quiet cannot keep a rider out of their seat. A socket is known by its token only while its
+rider's seat is still held: once the rider is seated again, any other socket they left open with the
+token is a stranger's. An app from before the token bears one cost: a rider known by their token may
+take its socket's place in its first 2 seconds, before its hello arrives, at most once per held seat
+in any 2 seconds; it reads the `4007` as a lost connection and tries again. A stranger's socket
+in such a place is not let go for another stranger in its first **2 seconds**, so that a burst of new sockets cannot
+push out a rider who is still saying hello (the newcomer is refused instead, and a rider who
+holds a seat tries again), and a socket for a
+room that does not exist or is over, or whose room worker was not ready, lets nobody go. A socket
+that is not seated **10 seconds** after it opens is closed `1008 hello-expected`, so the socket
+ceiling is spent on riders; a socket the room closes whose app does not answer the close within
+**1 second** is cut off, so it stops counting then. `/metrics` shows each count
+and each ceiling you set ([Metrics](#metrics)).
+
+**How to choose them.** Start from [Sizing](#sizing), then measure:
+
+- **From tick lateness.** Run the box with rooms on it — #792's load run is the way to find its
+  knee — and watch `oyl_room_tick_lateness_ms{quantile="0.99"}`. **Alarm when it is above 100 ms
+  for five minutes**: a room ticks once a second, and a p99 that late is a box carrying more than
+  it can. Set `OYL_INSTANCE_MAX_RIDERS_SEATED` below the riders seated (`oyl_instance_riders_seated`)
+  at which that happened, with headroom.
+- **From upload.** At home the upload binds first: one 50-rider room sends about 0.36 Mbit/s with
+  compression off. At an upload of *U* Mbit/s, `OYL_INSTANCE_MAX_RIDERS_SEATED` of about
+  *U* ÷ 0.36 × 50 is the most it can send before headroom — 10 Mbit/s carries ~27 rooms of 50, or
+  ~1 400 riders — and half of that leaves room for everything else on the connection.
+- **Rooms and sockets follow.** `OYL_INSTANCE_MAX_ROOMS_RUNNING` near the riders ceiling ÷ the
+  riders you expect in a room; `OYL_INSTANCE_MAX_ROOM_SOCKETS` the riders ceiling plus a margin
+  for riders joining at once.
+
+The hosted beta's ceilings, set by the owner on 2026-12-05, are **200 room sockets, 150 riders
+seated and 30 rooms running**, with rooms of 50, by estimate until #3516 measures it; #3729 sets
+them on the box, and the defaults above stay empty. These ceilings apply to the Node server only: on the Durable Object
+adapter each room is an object the platform bounds by itself (`room/durable-object/room-object.ts`).
 
 ## The compression dial
 
@@ -240,7 +391,8 @@ is not stopped; re-plans do not wait). They start when the race ends, after 30 s
 request, or 2 hours after the race began, whichever is first.
 
 **An AI pacer (#2712, ADR 0072; #2835, ADR 0083).** The same consent lets your **local** model
-write for a rider's pacer during a solo ride: every few seconds it is told what the pacer is doing
+write for a rider's pacer during a solo ride: at the start and then about once every 30 to 60
+seconds it is told what the pacer is doing
 and writes one short line of encouragement, which the instance screens before it answers. It no
 longer picks how the pacer rides: the rider's app does. It takes the same slot as an AI-bots race,
 so while such a ride runs, post-ride write-ups wait, and an AI-bots race on the instance waits for
@@ -414,6 +566,14 @@ the rider's, runs no tool and keeps nothing, at most six an hour a rider. A re-p
 were measured the same day (`apps/instance/tools/replan-measure.ts`): 4 turns, 3 tool calls,
 45 s, 16 000 tokens and 128 an answer.
 
+**Refusing hosted re-plans: `OYL_INSTANCE_REFUSE_HOSTED_REPLANS`** (`off` by default, #3992). The
+app asks only for a re-plan on this machine's model, but the API also takes `instance-hosted` on a
+rider's own key, so another client could send a re-plan's blocks to the service that rider named.
+On, every re-plan and warm-up that names `instance-hosted` is refused `hosted_unavailable` before
+any setting, consent or key is read, and nothing is queued. Write-ups are not touched. The hosted
+deploy (`deploy/vps/compose.yaml`) sets it on, because its privacy pages say a re-plan never goes
+to a hosted service; turning it off there needs those pages changed in the same step.
+
 **What is kept, and for how long.**
 
 | What | Kept until |
@@ -501,6 +661,58 @@ operator. The job engine does not look the operator up again at job time (#1199 
 is that athlete's own). Erasing your account (`DELETE /v1/account`) erases the key with it. Your
 account export says only `"hostedModelKey": "a hosted model key is held"`; another rider's says
 `null` unless they stored one of their own.
+
+**Metering the operator's key** (#3513, ADR 0105 D-6.4). Leave this off on your own instance: it is
+for the project's hosted instance, whose operator's key the project pays for. Setting
+`OYL_INSTANCE_AI_SPEND_CEILING` turns it on (`.env.example` lists the seven settings). A hosted job on
+the operator's key — never a rider's own key, never a local model — is then admitted only if its
+worst case fits: its token wall (40,000 for a write-up, 16,000 for a re-plan) with every token at the
+higher of `OYL_INSTANCE_AI_INPUT_PRICE` and `OYL_INSTANCE_AI_OUTPUT_PRICE`. In one transaction it is
+reserved against what is left of the month's ceiling after `OYL_INSTANCE_HOSTING_BILL` and counted in
+the rider's quota: a new account's free write-ups (given once), a paying rider's write-ups a month,
+or the month's re-plans. A job that would pass either is refused `hosted_quota_used` or
+`hosted_ceiling_reached` before it is queued and before any key is read. When the job ends, its
+reservation settles to the tokens it reported, and the rest is released; a job that sent nothing
+gives everything back, and one whose spend cannot be known (a re-plan, one a restart interrupted, or
+one the rider cancelled after it started) keeps its whole worst case. **With the ceiling set, an unset
+quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
+in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
+the operator's key is opened only for a job that holds a reservation on it. The reservations and
+counters are in the database (migration 0060), so a restart keeps them.
+`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
+is the monthly minutes of the AI pacer and AI bots on the operator's key, read only with Share mode
+on (below): each of their calls is admitted on its own, reserving its worst case (a 32,888-token
+wall), counting the minute it falls in once (migration 0062), and settled as soon as it answers.
+Unset or `0`, neither runs on the operator's key. A call is never run on it unmetered: on an
+instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
+tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
+anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
+
+**Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
+there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted
+instance, and `OYL_INSTANCE_SHARED_MODEL=on` turns Share mode on. Set anywhere else, or without
+`OYL_INSTANCE_AI_SPEND_CEILING`, the instance refuses to start: whether a self-hoster may share
+their key is ADR 0105 Q3, still open. With it on, a rider with no key of their own reads your key's
+service as `instance-shared`, and their write-up runs on it only once their **own** consent names
+that service, behind their own masking guard, and within the allowance above. Nobody holds the paid
+entitlement while checkout is closed, so that means a new account's free write-ups. A key of their
+own still takes its place, and is never metered. Setting your key at **another origin**, or clearing
+it with `operator model-key clear`, withdraws every consent to the old one of every rider with no key
+of their own and deletes their masking lists; rotating it at the same origin withdraws nothing.
+Setting it **for the first time**, or at a new origin, withdraws the same way every consent to that
+origin of every rider with no key of their own but yours, on any instance, Share mode or not: none
+was given while your key was on offer there. Setting it again at the same origin **for another
+athlete** (the owner key changed) withdraws the former holder's consent, unless they hold a key of
+their own (#3991). Each start with Share mode on withdraws every consent to your key's origin of a
+rider with no key of their own, but yours, that was not given to the shared key, with their masking
+list, so turning Share mode on over a key already set carries none of them over (#3991). That
+withdrawal is tidying: a job runs on your key for anybody but you only on a consent given to the
+shared key at its origin, so a start whose withdrawal fails lets no other consent through. A
+rider who removes a key of their own and falls back to the shared key loses the consent they gave to
+their own key's service, and is asked for the shared consent; one who stores a key of their own
+at the shared key's origin is asked for it again if they later fall back to it. Riders read only the shared key's
+origin and model, never its full URL. The test question never runs on the shared key, and a
+side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 
 **The secret.** The key is encrypted at rest with AES-256-GCM under `OYL_INSTANCE_SECRET_KEY`, 32
 bytes of base64. On the home deployment the instance makes it on its first start
@@ -633,6 +845,63 @@ need the old secret to read their key; the rest of a snapshot needs no secret at
   the source `setup`. **A secret this start made** is a `secret_generated` entry from the source
   `start` (#2784's migration 0048), naming which secret and never its value.
 
+## Where secrets live
+
+[#3724](https://github.com/openzigs/onyourleft/issues/3724). A hosted setup creates many
+credentials: provider API tokens, MCP server keys, the B2 application key, the restic password, the
+instance secret key, the metrics token, ping URLs, the ntfy topic, the Resend key and SSH keys. None
+of them goes in this repository, and a pushed commit is permanent whatever a later commit deletes.
+
+- **On the box**, in its secrets directory (`secrets/` beside `compose.yaml`; for the VPS deploy,
+  `apps/instance/deploy/vps/secrets/`), each in its own owner-only file.
+- **In the owner's password manager**, so losing the box loses no credential.
+- **MCP credentials go in the user-scope Claude config**, outside the repository, never in the
+  project's `.mcp.json`.
+- **Git refuses the rest.** `.gitignore` ignores the MCP configs (`.mcp.json` at any depth,
+  `mcp.json` under `.cursor/` and `.vscode/`, `.claude.json`), `*.pem`, `*.ppk`, SSH keys
+  (`id_rsa*`, `id_dsa*`, `id_ecdsa*`, `id_ed25519*`, `*_ed25519`; a `.pub` only outside the deploy), any `*.env`
+  or `.env.*`, every deploy's `secrets/` and `.deployed`, restic's password file under its usual
+  names, `rclone.conf`, the B2 CLI's account file, `*.tfstate*`, `*.tfvars`, `*.tfvars.json`,
+  `.dev.vars`, `.netrc`; since [#3726](https://github.com/openzigs/onyourleft/issues/3726) also
+  setup, drill and check logs (`setup-log.txt`, `setup-log-*.txt`, `setup-log-*.md`,
+  `*.setup-log`, `drill-*.txt`, `*.check.log`), `*.token`, `grafana-*.json` exports, the deploy's
+  `known_hosts`, `ssh_config` and `*.pub`, Caddy's `caddy_data/` and `caddy_config/`,
+  `tailscaled.state` and exported Tailscale policy files; a `.bak` or `~` backup of any of them;
+  and anything under a directory with one of those names. A committed template holds
+  placeholders only, and only these names are allowed: `*.env.example` (`instance.env.example`),
+  `.mcp.json.example`, `restic-password*.example` and `*.tfstate*.example`. Nothing under a
+  `secrets/` directory is ever a template. The list is `scripts/hosted-secret-paths.txt`.
+- **Three checks hold it, in any letter case.** `scripts/check-repo-rules.sh` rule `REL003` fails
+  the build if any such path is **tracked**, so a `git add -f` past the ignore is still caught. CI
+  also fails if **any commit** of a pull request adds one, even a commit a later one undid, because
+  the history is published too. And the tracked hooks refuse it before it leaves your machine: run
+  `git config core.hooksPath .githooks` once in your clone, and a commit or a push that adds such a
+  path is refused. The hooks refuse a real deployment value (`REL004`, below) the same way. If one reaches a pushed commit anyway, treat the credential as leaked and rotate
+  it.
+- **No value from the real deployment goes in a template.** `apps/instance/deploy/`,
+  `docs/self-hosting/`, this guide, `docs/agents/`, `.github/` and the files directly inside
+  `apps/instance/` are host-neutral: rule `REL004` fails on a public IP address, a healthchecks
+  ping URL, an ntfy.sh topic, a `*.ts.net` or `*.grafana.net` name, a Backblaze or Resend key, or
+  the project's real hostname there, and on that hostname anywhere in source and tests. The one
+  exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
+  the hostname is admitted there on the file's one card line, when that line is a well-formed card,
+  and nowhere else in it (#3965). The rule checks that line's shape and keeps deployment values out
+  of every other line and file, but **it does not check which host the card names** (#3978). What
+  does is the release step in `apps/mobile/RELEASE.md` §8 (#3510), which compares the committed card
+  with the one the live box itself prints before every release build, and the app, which refuses a
+  card whose key does not match the instance's loudly (ADR 0047 D-6). A file
+  there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
+  byte) is refused too, because no pattern can read it. Write a
+  placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
+  through the same patterns with
+  `gh pr view N --json title,body,comments,reviews,commits | bash scripts/check-pr-text.sh`
+  (the title, reviews and commit messages are as public as the body); inline review comments come from
+  `gh api repos/openzigs/onyourleft/pulls/N/comments --jq '.[].body'`, piped the same way
+  (`.body` only: each comment's `diff_hunk` quotes the diff, which `REL004` already reads).
+- **One key-shaped item may be committed: the public release-signing key's fingerprint**, the trust
+  anchor a self-hoster checks a release with (`git verify-tag`). It is public by design, and no
+  `REL004` pattern matches it. The key itself, as a `*.pub` file under the deploy, is still refused.
+
 ## The instance's keys
 
 An instance holds two long-term keys of its own (#1189,
@@ -704,7 +973,12 @@ node src/operator/cli.ts instance-key reset
 - `rotate-identity` makes a new identity key and deletes the old one. Planned, the old key signs an
   endorsement of the new one; `--compromised`, nothing does. **Either way every device pins again
   from the new card** (D-14 Q8).
-- `reset` deletes every key and makes new ones. **Every device pins again.**
+- `reset` deletes every key and makes new ones. **Every device pins again.** It is several writes,
+  not one (#3950): a crash or a kill part-way can leave the identity key alone, or no key at all,
+  and with no X-Wing key where there was one. Run `instance-key show`: with no keys, run
+  `instance-key init` first; then, if the instance held an X-Wing key before ([Post-quantum
+  sealing](#post-quantum-sealing)), run `instance-key rotate --hybrid`. Devices pin from the card `show` prints
+  then, as after any reset.
 
 ⚠️ **A lost operator secret loses the keys.** Without it neither private half can be unwrapped: the
 instance logs `unreadable` and serves no keys. The remedy is a new secret and `instance-key reset`,
@@ -789,15 +1063,157 @@ seal to such an instance, so the features above are not offered on it. Set the s
 a card, from any address — ADR 0047 D-13 lifted the home-network-only rule when phase 1 shipped. No
 plaintext key route exists. `model-key set`, the operator command, is unchanged.
 
+## Post-quantum sealing
+
+Since #3913 ([ADR 0109](adr/0109-a-post-quantum-hybrid-kem-for-sealed-requests.md)) an instance
+can hold a third key, an **X-Wing** (MLKEM768-X25519) key, and an app from that build seals to it
+(`v: 2`, suite `0x647a / 0x0001 / 0x0002`) so that a request recorded through the tunnel stays
+sealed against a future quantum computer. It is made and rotated with the X25519 encryption key,
+under the same serial, and wrapped under `OYL_INSTANCE_SECRET_KEY` as the others are.
+
+- **Making the first one (phase 1).** The instance does not make it by itself yet. Run
+  `node src/operator/cli.ts instance-key rotate --hybrid` (with `docker compose exec instance`
+  in front on a home or VPS deployment). It is a **rotation**: a new X25519 key and the X-Wing key
+  together, at a higher serial. From then on every rotation makes both, a `reset` included, and the
+  card that `instance-key show` prints ends `-hybrid`: a device that pins from it seals post-quantum
+  from its first request. An app older than the build cannot pin a card that ends `-hybrid`; apps
+  already pinned keep working, classically.
+- **The start check.** The instance needs Node's WebCrypto `MLKEM768-X25519` (Node 26.10 or later,
+  OpenSSL 3.5 or later; the image has it). Without it an instance that has never made an X-Wing
+  key starts and seals classically, and logs `instance-keys` `no-hybrid-algorithm`; one that
+  **holds** an X-Wing key **refuses to start**, naming the reason, because devices that hold the
+  key's mark would refuse to seal to it anyway. Restore a Node that has it.
+- **Refusing classical requests early: `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING`** (`off` by default). On,
+  every classical (`v: 1`) sealed request is refused with the plaintext `sealed_version_refused`,
+  except the probe (below). At start, with the setting on and no X-Wing key, the instance makes one
+  first (a rotation), and refuses to start if it cannot; until that key is made it still serves
+  classical requests, so nothing is refused while there is no X-Wing key to send them to. Turn it on only once every rider's app is
+  from the build: an app older than it shows its generic error, and telling those riders to update
+  is yours to do.
+- **What `/metrics` counts for that decision.** `oyl_sealed_classical_requests{app_version}` counts
+  the classical sealed requests of the **current UTC day** by the version the app states
+  (`older` for an app that states none, which is any app older than the build; `other` for a value
+  that is not three numbers of at most four digits, or a new value past the day's 64 distinct
+  ones). `oyl_sealed_probes{app_version}` counts probes, apart, under their own cap of 64.
+  `oyl_sealed_counts_period_start_seconds` says which UTC day the counts are for: **every count
+  starts again at 00:00 UTC.** The version is never logged. ⚠️ A classical request is counted
+  before its signature is checked, so anyone can fill the day's 64 distinct versions with made-up
+  ones: read a day whose `other` count jumps with care, and never as proof of what riders run.
+- **The probe.** A device pinned before your instance had an X-Wing key sends one sealed request
+  first, `POST /v1/sealed/probe`, with no session and no body, and learns from the sealed answer
+  whether to seal post-quantum. It counts against the same per-address limit as signing in, and the
+  app backs off when it gets no answer.
+- **The tripwire.** A device key that has sealed post-quantum once is refused, sealed, with
+  `sealed_downgrade_refused` if it ever seals classically again: an app reinstalled at a version
+  older than the build, on the same device key, is locked out until it is updated. The instance
+  keeps those device public keys in `sealed_hybrid_device`, recorded only for a request that
+  passed the freshness and replay checks. A key no account holds live (revoked, or never
+  registered) is forgotten once a day has passed since it was first recorded — or since it next
+  sealed `v: 2` after that day was up (#3953) — at the next `v: 2`
+  request after that, and not exactly a day on: the instance prunes the record at most once a
+  minute, at a `v: 2` request, so with no such request a key stays until one comes (#3950). An
+  erased account's keys go with the account.
+- **A restore** from a backup older than the X-Wing key leaves an instance without one, and every
+  device that sealed post-quantum refuses to seal to it: rotate at once with
+  `instance-key rotate --hybrid` (phase 1).
+
 ## Email recovery
 
-Email recovery is off unless the operator hands the instance a mailer; `apps/instance/src/instance.ts`
-hands none today, so every email-recovery route answers `not_found` on a running instance. Whoever
-writes one, read this first (#1194, ADR 0047 D-8).
+Email recovery is off unless you configure SMTP; with `OYL_INSTANCE_SMTP_HOST` empty, every
+email-recovery route answers `not_found` (#1194, ADR 0047 D-8).
+
+**Turning it on (#3734).** Set `OYL_INSTANCE_SMTP_HOST`, `OYL_INSTANCE_SMTP_TLS` (`implicit` or
+`starttls`), `OYL_INSTANCE_SMTP_USER` and `OYL_INSTANCE_SMTP_FROM`, and put the SMTP password, alone,
+in the file `smtp-password` in `OYL_INSTANCE_SECRETS_DIR`: never in `.env`. `.env.example` says what
+each one takes. Anything wrong refuses to start, naming the variable and never its value. The mailer
+(`apps/instance/src/mail/smtp-mailer.ts`, over `nodemailer`):
+
+- **always uses TLS with the certificate verified.** There is no plaintext setting; with `starttls`, a
+  server that does not offer STARTTLS is refused before the password or any address is sent. Connecting,
+  the greeting and a stalled send each time out.
+- **keeps a global daily send budget**, `OYL_INSTANCE_MAIL_DAILY_BUDGET` (80 unless set; keep it under
+  your provider's daily limit). Every mail counts, confirmations and recovery codes alike, per UTC
+  day, in the database, so a restart does not reset it. Over it, a send is refused before any
+  connection, nothing is stored for it, and the rider's request answers exactly as an unknown address
+  does. A send that fails still counts: the provider may have counted it. Why the budget sits under
+  the provider's cap, what its refusal alert means and what to do about it are in
+  [vps.md 5.5](self-hosting/vps.md#55-email-recovery-optional) (#3735).
+- **keeps a share of that budget for recovery codes, and a share for notices.** A confirmation mail
+  goes to an address the caller chose, so confirmations stop short of the budget: recovery codes stop
+  a tenth short (72 of 80), which is the notices' alone, and confirmations a further quarter short (52
+  of 80), which is the recovery codes'. However many confirmations go first, a rider who has lost
+  their devices can still be mailed a code, and a rider whose account was recovered is still told. One
+  account may also give at most three addresses a UTC day; over that, or once the confirmations' share
+  is spent, the answer is `rate_limited`, the same as the hourly limit's. And once the day's count
+  has reached half the recovery codes' share (36 of 80), one account is mailed at most three more
+  recovery codes that UTC day, whichever of its addresses was asked for (#3781): a few addresses asked
+  for in turn cannot spend the recovery codes' share. Below that count nobody is capped, because the
+  route needs no sign-in: a stranger who knows a rider's address cannot stop her recovery mail by
+  asking for it a few times. The cap is counted after the request is answered, so a request over it
+  answers as every other does, no mail goes, and it is logged as `refused` `athlete-cap` and counted
+  in `oyl_mail_recovery_capped_total`. Seeing either means somebody was pushing the recovery share.
+- **logs a line per send**, `mail` with `state` `sent`, `failed` (and a fixed `code`: `timeout`,
+  `connection`, `tls` (a certificate refused is `tls`), `auth`, `refused-by-server`, `protocol` or
+  `other`) or `refused` (`budget`, `athlete-cap` above, or `queue-full` below). Never the address, the code, the subject, the body or the server's own words,
+  which quote the address. A recovery request whose mail failed answers as an unknown address does
+  and stores no code.
+
+**Every mail goes out after its request is answered (#3743).** `POST /v1/auth/recover/email`
+answers `204` at once, the same way and in the same time whether or not the address is a rider's:
+looking it up, making the code, talking to the mail server and storing the code all happen afterwards,
+in the instance's mail queue, one mail at a time. A failure there is swallowed and logged without the
+address. At most 100 mails wait; one more is dropped, logged as `refused` `queue-full` and counted in
+`oyl_mail_queue_dropped_total`. Stopping the instance waits up to 3 seconds for the queue to empty
+(#3781), well inside Docker's stop grace, so a mail in hand usually goes and its code is stored; a mail
+still waiting after that is lost with the process.
+
+**A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
+account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), every address that was established at that moment
+gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
+removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
+tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+database as owed, with the moment of the change, and sent when the budget allows (the instance tries
+every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
+what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off
+too: the row holds the address, so a long mail outage, or mail switched off, cannot keep it for good.
+A later change owed to the same address joins the row and restarts its 7 days, so it is not deleted
+with an older one; the notice then gives the moment of the newest change.
+
+**Before the first send, lock down the mail provider account** (#3743). Write down that each step
+is done, but never the values: no key, key ID, account ID or DNS record goes in the repository, an
+issue or a pull request.
+
+1. Make an API key or SMTP credential that **can only send**, restricted to the one sending domain,
+   and use it as `OYL_INSTANCE_SMTP_USER` and `smtp-password`. Never use an account-wide key, and keep
+   none in the account at all, nor any team member you do not need (#3906): such a key, or another
+   member, can read the sent mail the provider keeps, codes still live among them.
+2. Turn on **two-factor authentication or a passkey** on the provider account.
+3. Publish **SPF**, **DKIM** and a **DMARC** policy for the sending domain, and confirm with the
+   provider's own check that all three pass before the first rider's mail.
+4. Check **what the provider keeps of sent mail.** Many keep every message, body included, for weeks
+   (a 30-day retention is common). A recovery code lives 30 minutes and a confirmation code 24 hours,
+   so a kept copy is nearly always expired, but anyone who can read that store inside the window can
+   use the code. Where the provider allows it, turn off or shorten the storage of message content, and
+   make sure the sending credential from step 1 cannot read sent mail.
+
+Email recovery is a way back into an account, **not a way to sign in**: say *recover*, never "sign in
+by email", wherever it is described (NIST SP 800-63B-4 does not count a mailbox as an
+authenticator).
+
+The mailer refuses, before any send, an address that nodemailer's parser would read as a different
+mailbox (a comma, semicolon, quote or angle bracket
+that changes who receives it). It greets the server (EHLO) with the domain of
+`OYL_INSTANCE_SMTP_FROM`, never the machine's host name, which relays copy into a header every
+recipient can read.
+
+Whoever writes another mailer, read the rest of this section first.
 
 **A mailer sends the text the instance gives it, as it is.** `RecoveryMailer.send` and `.confirm`
 (`apps/instance/src/auth/identity.ts`) receive the address, the token, and a subject and a plain-text
-body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`). The token is a **code the rider
+body the instance wrote (`apps/instance/src/auth/recovery-mail.ts`); `.notice` (#3743) receives the
+address and the text alone, with no token, and a mailer whose budget refused it throws an error named
+`MailBudgetSpent`, so the instance keeps the notice owed. The token is a **code the rider
 types into the app**. The mail must hold **no link of any kind**: no `https:` URL on the instance's
 origin or any other, no custom URL scheme, no Android App Link. A link opened in a browser sends the
 code through whatever sits between the rider and the box (Cloudflare's edge, behind the tunnel) in
@@ -805,6 +1221,63 @@ plaintext, and that edge could redeem it in a sealed `recover` signed with a key
 account takeover. Any app on a phone can claim a custom scheme (RFC 8252), and an App Link opens in a
 browser wherever the app is not installed or the link is not verified. So do not add a "click here",
 do not wrap the code in a URL, and do not let a mail template turn the code into a link.
+
+**The one exception is a box where TLS ends** (#3509, ADR 0105 D-2.3). Set
+`OYL_INSTANCE_TLS_ENDS_ON_BOX=true` only where TLS ends on this machine with nothing in front of it
+that terminates it — Caddy on a VPS, never a Cloudflare Tunnel or a proxied DNS record — and only on an
+`https:` origin. Then the recovery and confirmation mails also carry an `https:` link on the
+instance's own origin, `/app/recover#<code>` or `/app/confirm#<code>`: the code is in the link's
+**fragment**, which a browser never sends, so it reaches no access log. The page the link opens shows
+the code and says to type it into the app, sends `Referrer-Policy: no-referrer` and
+`Cache-Control: no-store`, loads nothing from another origin, and redeems nothing. Every mail still
+carries the typed code. If the box is ever put behind an edge that ends TLS, unset it: the links stop
+and the typed code alone remains. The same setting turns on the web account page's billing sign-in
+(`POST /v1/billing/mail`, `POST /v1/billing/session`): a billing code of its own kind, redeemed only by
+a POST, and a session that reaches billing alone.
+
+**Usernames** (#3509, ADR 0105 D-2.2). `OYL_INSTANCE_USERNAMES` is `off` unless you set it. `on` lets
+a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared case-folded, never a
+reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
+which mails a recovery code to each established address of that account and answers the same whether
+or not the name exists. `required` is the project's hosted sign-up: a new rider must give a username, an
+email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
+never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
+rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
+`required` needs mail: an instance with `required` and no `OYL_INSTANCE_SMTP_*` settings refuses to
+start and says so (#3918), since every sign-up would otherwise be refused.
+
+> ⚠️ **Set `required` before the first rider registers.** Under `required` the instance keeps nothing
+> new from an account until it has a confirmed email address and a consent to health data (#3910):
+> syncing, segments, rooms, AI write-ups and coaching, and the side camera all answer
+> `account_unconfirmed`. A moderator needs the consent and not the address. Switching an instance that
+> already has riders to `required` holds each of them that lacks either. A missing address a rider can
+> add and confirm under Recovery addresses. A missing consent there is not yet a way to give after
+> sign-up ([#3974](https://github.com/openzigs/onyourleft/issues/3974)), and an account made under
+> `off` or `on` usually has none, so for most of them the only way forward is to export their data,
+> delete the account and sign up again. Their rides stay on their own devices, and they can still
+> read, export, make private and delete what this instance already holds.
+
+Who can learn that a name is taken depends on the registration mode (#3918). The count of tries is
+kept in memory, so **a restart resets it** ([#3514](https://github.com/openzigs/onyourleft/issues/3514)).
+
+| Registration mode | Who meets `username_taken` |
+| --- | --- |
+| `open`, `approval` | **Anyone on the internet**: whoever can sign up can ask, a few names a minute per client address |
+| `invite` | Only the holder of an invitation that can still be spent |
+| `closed` | Nobody but a moderator's key |
+| Any mode | A signed-in rider choosing a name (`POST /v1/auth/username`), rate-limited per athlete |
+
+**The project's hosted box runs `invite` with `required`**: a stranger with no invitation can never
+ask whether a name is taken.
+
+**Whoever carries the mail can read the code** (ADR 0047 D-8). Mail is outside the instance's
+sealing: the mail provider, every relay on the way and the rider's own mail host hold the code in
+plaintext while it still works, and a provider that keeps sent mail holds it longer. Choose the mail
+provider as you would the box's host, and guard its account as you guard the box
+([vps.md 5.5](self-hosting/vps.md#55-email-recovery-optional)). **A mail service run by the same company as
+the instance's edge undoes the edge protection** (#3508): sealed requests keep the code from the edge,
+but a code that the same company also carries by mail is one its edge can redeem. The same goes for
+the company that runs the instance's DNS, which can point the name at a box of its own.
 
 ⚠️ **Do not route the instance's mail through Cloudflare Email Routing** — on your sending domain or
 any other. Mail is outside the instance's sealing: whoever carries it reads the code, and a code
@@ -818,6 +1291,11 @@ gave it clears it; after that it is established. A recovery code is mailed only 
 address, and a mailed code is refused `address_unbound` at redemption if its address has since been
 cleared. Clearing an established address (`POST /v1/auth/recovery-email/clear`) and the full reset
 (`POST /v1/auth/recovery/reset`) each need a recovery code or a code mailed to an established address.
+
+**A recovery code is twenty-four characters, in six groups of four: 118.9 bits** (#3744). It lives
+until it is used or replaced, and the instance keeps only its SHA-256, which OWASP ASVS 5.0 V6.5.2
+allows for a secret of 112 bits or more. The sixteen-character codes issued before #3744 (79 bits)
+still work as they are; a rider who wants the longer kind replaces their codes with the full reset.
 
 ## Voice on Discord
 
@@ -898,13 +1376,14 @@ the same on the Node server and the Durable Object:
 | Code | Reason | When |
 |--:|---|---|
 | 1001 | `server-stopping` | the instance is shutting down; the race does not resume — reconnect later |
-| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** |
+| 1008 | `hello-expected` | anything but a well-formed hello arrived first, **a hello with no ticket included** — or no hello within 10 seconds |
 | 1011 | `room-lost` | the room worker holding the room died |
 | 4001 / 4002 | `protocol-mismatch` / `physics-mismatch` | a client from another build |
 | 4003 | `ticket-refused` | a ticket that is unknown, expired, for another room, **or already spent** |
 | 4004 | `room-full` | the room holds its capacity |
 | 4005 | `room-closed` | finished or closed — or a race that was interrupted and cannot resume |
 | 4006 | `replaced` | the same athlete connected again; the newer socket is the rider |
+| 4007 | `instance-full` | the instance holds as many riders, rooms or sockets as [its ceilings](#ceilings-on-rooms) allow. A rider rejoining their own seat is not kept out by it: the app tries again inside the seat's rejoin window |
 | 4008 | `too-slow` | the client stopped reading, and its unsent bytes passed the limit (256 KiB) |
 
 On the Node server each such close is also a line in the instance's log (#1400), `room-socket-closed`
@@ -1026,9 +1505,11 @@ snapshot and remove an older one. A run that fails is recorded and the loop carr
   `EPERM`, for example while a scanner holds the folder) is retried a few times.
 - **A snapshot taken for "back up now" does not hold that request as waiting**, so restoring it does
   not ask for another backup.
-- **On a rollback** to an image from before `backup-loop` existed, the service checks whether the
-  image has the command. If it does not, it runs the old shell loop, so backups carry on. That loop
-  now stops on `docker compose stop` between runs.
+- **The service starts no shell** ([#3776](https://github.com/openzigs/onyourleft/issues/3776)):
+  the instance image is moving to a Docker Hardened Image, which has none, so the command is
+  `backup-loop` in exec form. Until #3776 it fell back to a shell loop on an image from before
+  `backup-loop` existed (2026-11-14); a rollback now needs an image from after that date, which every
+  deploy since has been.
 - **The off-box copy has a watchdog** (#2626). The copy runs in a process of its own, and if it has
   not finished in 15 minutes, or in the snapshot's size at 1 MB/s when that is longer, it is killed.
   A share that stops answering during the copy then costs that run's copy: the run's record says
@@ -1086,6 +1567,45 @@ backs up a populated instance while it is open and writing, restores the snapsho
 place, and reads a known activity record back through the store — and does the same with a snapshot
 `backup-loop` made to serve a "back up now" (#2606). Restoring **on a second machine**
 is an owner's step — see [issue #733](https://github.com/openzigs/onyourleft/issues/733).
+
+### After a restore from a compromise: end every rider session and invite
+
+```bash
+docker compose exec instance node src/operator/cli.ts rider-tokens revoke
+docker compose restart instance
+```
+
+The database holds only each session token's and invite code's SHA-256, so a snapshot leaks none of
+them. But a token or code read on the old machine while it served (from a request, or its memory)
+still works on the restored copy until it expires: a session after 30 days, an invite after 7. When
+the old machine may have been compromised, run this before riders reach the restored instance
+([#3886](https://github.com/openzigs/onyourleft/issues/3886)). In one transaction it **revokes every
+rider session** not already revoked, **voids every unused invite** whatever its expiry (its life
+is ended at 0, a moment every clock has passed, so registration refuses it as expired even when the
+new machine's clock ran fast,
+[#3900](https://github.com/openzigs/onyourleft/issues/3900); one voided by an earlier run is not
+counted again) and **every unused link code**, whatever its expiry
+([#3889](https://github.com/openzigs/onyourleft/issues/3889); spent, as revoking a device spends the
+ones it minted, so a fast clock on the new machine cannot leave one to come back to life once it is
+put right, [#3894](https://github.com/openzigs/onyourleft/issues/3894)), and writes `rider_tokens_revoked` to the operator log with two counts
+(`sessions_revoked=…,invites_voided=…`) and nothing else. Its report is the same two counts.
+
+A running instance refuses the old tokens on its next HTTP request. A room socket or an event stream
+opened before the command is not an HTTP request: it stays open until the instance restarts, which
+is why the restart follows the command.
+
+Riders are not locked out: a device signs in again with its own device key, which the restore kept.
+Invites you still want sent are minted again from Moderation.
+
+It does not end an admin page or setup session (each lasts 2 hours at most). Those are
+`owner-claim reset`'s, below, which also clears the claimed owner, so the owner claims the instance
+again afterwards; with `OYL_INSTANCE_OWNER_KEY` set, the reset leaves that key the owner, so change or
+unset it as well (and `OYL_INSTANCE_DEPUTY_KEY` the same way), then `docker compose up -d instance`,
+since a restart does not read `.env` again. Nor does it void an email recovery token: one mailed before
+the snapshot works for 30 minutes from its mailing, so keep riders off the restored instance until 30
+minutes after the snapshot was taken, which is almost always long past. Nor does it touch recovery
+codes: they never expire, and one spent after the snapshot is unspent again in the restore, so riders
+replace theirs with the full reset once they are back in ([the VPS runbooks](self-hosting/vps-runbooks.md#2-incident-the-box-may-be-compromised)).
 
 ## Erasing a rider's account when they email to ask
 
@@ -1150,13 +1670,22 @@ against a database that is **behind** its build and not being migrated, the inst
 start and names this command**. Against one that is **ahead** (a newer build migrated it), it
 refuses too: run the newer build, or restore a snapshot taken before it.
 
+A `migrate` is **all or nothing** (#3942): every migration it applies, and the record of each, is one
+transaction. If one fails, the database is left exactly as `migrate` found it, with nothing
+half-applied and nothing recorded, so once the cause is fixed the same command runs again from the
+start.
+
 On the home machine, `bash deploy.sh` in a release's folder (or
 `bash apps/instance/deploy/home/deploy.sh` in a checkout) does all of it: pulls the release's image by
 its digest (#2786), or builds the checkout, snapshots the data, starts the new build (Compose runs `migrate` first), waits for
 `/ready`, and **rolls itself back** — the previous build, with the snapshot restored — if the new one
 never becomes ready. `deploy.sh --rollback` does the same by hand. Every migration has a tested
 `down` (ADR 0037 D-6), but a rollback restores a snapshot rather than migrating down, because a
-`down` that drops a table drops its rows.
+`down` that drops a table drops its rows. ⚠️ **Migration 0055's `down` destroys consent evidence**
+(#3918): it drops every rider's username and the date each gave the explicit consent to health data,
+which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
+below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
+agreed to (#3515): back up and keep the backup before anything migrates below 0059.
 
 ## Shutting down, sleeping and rebooting
 
@@ -1394,7 +1923,8 @@ so the instance gains no new login. The server half is [#2602](https://github.co
   the CLI is run by whoever can reach the data, not by an account. The commands that change state —
   `migrate`, `backup` (each run of `backup-loop` too), `restore`, `room-open`, `model-key set|clear`,
   `instance-key init|rotate|rotate-identity|reset`, `load-accounts add|erase`, `account-erase
-  --confirm`, `analysis-settings clear|others`, `admin-code` and `owner-claim reset` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
+  --confirm`, `analysis-settings clear|others`, `admin-code`, `owner-claim reset` and `rider-tokens
+  revoke` — are logged; reads are not. From the app, "back up now" is logged as `backup_requested`. A command whose work is files (`migrate`, `backup`, `restore`) logs once the
   work has ended and says `logged` in its report; a restore logs into the database it restored, so a
   snapshot from before migration 0040 is `logged: false` until `migrate`. **The command succeeds when
   its work did**: if its entry cannot be written (a full disk, a lock held too long), it reports
@@ -1707,6 +2237,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
   reset.
+- **Peers.** `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815), when set, is the only list of peers whose
+  connection the listener reads: any other is closed unread. It grants nothing a peer did not have.
+  The home compose file leaves it empty. The VPS compose file sets it to the host's own end of its
+  network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
 - **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its
@@ -1793,6 +2327,8 @@ Running an instance for other people is a set of duties as well as a box:
   | `OYL_INSTANCE_LEGAL_REPRESENTATIVE` | only if you have one: your EU legal representative's name, postal address, email and telephone, on one line (DSA Art. 13(4)) |
   | `OYL_INSTANCE_PRIVACY_POLICY_URL` | your own privacy policy, `https:` |
   | `OYL_INSTANCE_TERMS_FILE` and `OYL_INSTANCE_TERMS_VERSION` | your terms of service, served at `/terms` (#909): the file they are in, and the date that version took effect (`YYYY-MM-DD`). Set both or neither. If the file has a line `<!-- terms -->`, only what follows it is published. The project's draft (`docs/moderation/terms-of-service.md`) is a starting point, never a default. **Change the date for a change that matters to riders**: their app tells them, on the Instance screen, until they have read the new terms |
+  | `OYL_INSTANCE_PROJECT_DOCUMENTS` | leave it empty (`off`). Only the project's own hosted instance sets `on` (#4006): it then serves the project's privacy policy, Consumer Health Data page and deletion page at `/privacy`, `/consumer-health-data` and `/delete-account`, rendered from `docs/` when the image is built, lists them on `/legal`, and with no terms file serves the hosted terms at `/terms` from `OYL_INSTANCE_TERMS_VERSION`. They are the project's documents, never yours |
+  | `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE` | leave it empty (`off`). It stays off on the project's own hosted instance too until the page has had legal review (owner ruling of 2026-12-09, #3515); only then does that instance set `on`, and only with `OYL_INSTANCE_PROJECT_DOCUMENTS=on`: it then serves `/consumer-health-data` and lists it on `/legal`. Off, that path answers `not_found`, and the privacy policy at `/privacy` shows its links to the page as words, not links (#4052) |
   | `OYL_INSTANCE_PUBLIC_ROOMS` | `off` (the default) or `on`. **`on` refuses to start without the contact address and the accountable person.** On, an eligible adult can make a public room (at most 3 a day), and list and join them (#788); off, those routes answer as though they were not there |
 
   The app's *About* links to the page of the instance a rider connected to. The page says plainly

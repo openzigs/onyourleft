@@ -32,6 +32,10 @@
  */
 
 import { TURN_LIMITS_HELP } from '../game/open-world/turn-limits';
+import type { SettingsGroupId } from '../views/settings/group-ids';
+import type { FileJobId } from '../transfer/file-jobs';
+
+import { EVERYTHING_OFFERED, routeOffered, type Offered } from './offered';
 
 /** The identity of a view. Stable; the path is not. */
 export type RouteId =
@@ -46,6 +50,7 @@ export type RouteId =
   | 'route-builder'
   | 'route-editor'
   | 'workouts'
+  | 'find-threshold'
   | 'game'
   | 'open-world'
   | 'games'
@@ -396,7 +401,7 @@ export const ROUTES: readonly RouteDefinition[] = [
     path: '/routes',
     navLabel: 'Routes',
     title: 'Routes',
-    summary: 'Rides you plan to do, drawn on a map or imported from a GPX file.',
+    summary: 'Rides you plan to do, drawn on a map or imported from a file.',
     notes: [
       'A route is private until you say otherwise, and one that starts inside a privacy zone ' +
         'cannot be shared at all.',
@@ -415,7 +420,10 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'transfer',
     group: 'more',
-    layout: 'sections',
+    // #3648: a list of four jobs beside the chosen one, each job a selection
+    // of this same route (`transfer/file-jobs.ts`).
+    layout: 'list-detail',
+    selection: '/transfer/selected/:job',
     path: '/transfer',
     // "Files", not "Import", because the page is both directions and because
     // ADR 0009 R3 forbids naming one of our features after somebody else's
@@ -449,11 +457,14 @@ export const ROUTES: readonly RouteDefinition[] = [
   {
     id: 'settings',
     group: 'more',
-    layout: 'sections',
+    // #3642: a list of groups beside the chosen one, each group a selection of
+    // this same route (`views/settings/groups.ts`).
+    layout: 'list-detail',
+    selection: '/settings/selected/:group',
     path: '/settings',
     navLabel: 'Settings',
     title: 'Settings',
-    summary: 'How this device shows your numbers.',
+    summary: 'Your details, how rides look and sound, and what this device keeps.',
     notes: [
       'Each setting that sends something says so beside it, and nothing here changes what a ride recorded.',
     ],
@@ -572,6 +583,20 @@ export const MORE_ROUTE: RouteDefinition = {
 };
 
 /**
+ * The line under More's title — #1780. It names the camera and an instance, so
+ * where either is not offered it names only what the menu below it has.
+ */
+export function moreSummary(offered: Offered = EVERYTHING_OFFERED): string {
+  const parts = ['devices', 'files'];
+  if (offered.sideCamera) parts.push('the camera');
+  parts.push('settings');
+  if (offered.instance) parts.push('an instance');
+  parts.push('this app');
+  const sentence = `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}.`;
+  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+}
+
+/**
  * A game's course picker — #2292: the Games tab's *Play* leads here, and a
  * course chosen here opens the trainer game's setup on it with the game
  * switched on ({@link hrefForGamePlay}).
@@ -656,6 +681,28 @@ export const INSTANCE_ROUTE: RouteDefinition = {
   summary: 'Sign in to an instance with this device, to ride with other people.',
   help: ['Sign in to an On Your Left instance with this device, to ride with other people.'],
   notes: ['Your rides stay on this device.'],
+};
+
+/**
+ * Find your threshold (#3683, epic #3675): three questions, a suggested
+ * threshold test and the reasons for it, and a starting point from the
+ * rider's own rides. It rides nothing and writes nothing by itself; the
+ * answers are its address (`workouts/find-threshold/answers.ts`).
+ *
+ * **Not in {@link ROUTES}**, for {@link INSTANCE_ROUTE}'s reason: it is reached
+ * from the Workouts screen, the Ride screen's workout panel and the Analysis
+ * screen, beside the threshold it finds. In {@link ALL_ROUTES}, so the
+ * accessibility gate and the reflow walk audit it unasked. ⚠️ Its wording is
+ * DRAFT awaiting the owner's approval.
+ */
+export const FIND_THRESHOLD_ROUTE: RouteDefinition = {
+  id: 'find-threshold',
+  group: 'ride',
+  layout: 'prose',
+  path: '/workouts/find-threshold',
+  navLabel: 'Find your threshold',
+  title: 'Find your threshold',
+  summary: 'Answer three questions and ride a test that estimates your threshold.',
 };
 
 /**
@@ -816,6 +863,7 @@ export const ALL_ROUTES: readonly RouteDefinition[] = [
   ...ROUTES,
   CREDITS_ROUTE,
   INSTANCE_ROUTE,
+  FIND_THRESHOLD_ROUTE,
   MODERATION_ROUTE,
   OPERATE_ROUTE,
   MORE_ROUTE,
@@ -869,12 +917,14 @@ export interface RouteMatch {
    */
   readonly play?: GameMode;
   /**
-   * The hash's query on the Workouts, Ride and Moderation routes, and on no
-   * other. On Workouts (#2304) the built-in list's filter
+   * The hash's query on the Workouts, Ride, Moderation, Find your
+   * threshold and Files routes, and on no other. On Workouts (#2304) the built-in list's filter
    * (`workouts/built-in.ts` §`builtInFilterFromQuery`); on Ride (#2306) a
    * tailored built-in to ride (`workouts/built-in-ride.ts`
    * §`builtInRideFromQuery`); on Moderation (#2605) the section Operate's
-   * Accounts opened it at ({@link moderationSectionFromQuery}). Kept in the
+   * Accounts opened it at ({@link moderationSectionFromQuery}); on Find your
+   * threshold (#3683) the rider's answers (`workouts/find-threshold/answers.ts`); on Files
+   * (#4009) the ride *Export a ride* opens on ({@link hrefForRideExport}). Kept in the
    * address so a reload, a shared link and Back all show the same. Absent
    * where there is no query.
    */
@@ -913,7 +963,9 @@ export function matchHash(hash: string): RouteMatch {
   if (
     match.route.id === 'workouts' ||
     match.route.id === 'ride' ||
-    match.route.id === 'moderation'
+    match.route.id === 'moderation' ||
+    match.route.id === 'find-threshold' ||
+    match.route.id === 'transfer'
   ) {
     const query = hashQuery(hash);
     return query === undefined || query === '' ? match : { ...match, query };
@@ -1077,6 +1129,31 @@ export function hrefForSelection(route: RouteDefinition, id: string): string {
   return hrefFor({ ...route, path: route.selection }, id);
 }
 
+/**
+ * The link to one group of Settings — #3642: `#/settings/selected/<group>`.
+ * A link that points at a setting goes to the group that holds it.
+ */
+export function hrefForSettingsGroup(group: SettingsGroupId): string {
+  return hrefForSelection(routeById('settings'), group);
+}
+
+/**
+ * The link to one of Files' jobs — #3648: `#/transfer/selected/<job>`. A link
+ * that points at Files goes to the job its words name.
+ */
+export function hrefForFileJob(job: FileJobId): string {
+  return hrefForSelection(routeById('transfer'), job);
+}
+
+/**
+ * Files' *Export a ride*, opened on one ride — #4009: the ride's own page's
+ * *Export*. A query on the job's link, read by `transfer/TransferView.tsx`
+ * §`ExportPanel`; a ride that is not on the device leaves the first one chosen.
+ */
+export function hrefForRideExport(id: string): string {
+  return `${hrefForFileJob('export')}?${new URLSearchParams({ ride: id }).toString()}`;
+}
+
 /** The link to one ride's detail view. */
 export function hrefForActivity(id: string): string {
   return hrefFor(ACTIVITY_DETAIL_ROUTE, id);
@@ -1131,6 +1208,15 @@ export function hrefForGameRoute(id: string): string {
  * none of which a level has.
  */
 export const LEVEL_GAME_SUMMARY = 'Ride a built-in Delivery round.';
+
+/**
+ * The trainer game's title and the line under it on Delivery's own setup —
+ * #2579, for the owner's approval: opened from Delivery's course picker, the
+ * page is Delivery's, not the trainer game's (`StageChooser.tsx`
+ * §`DeliverySetup`). A built-in level keeps {@link LEVEL_GAME_SUMMARY}.
+ */
+export const DELIVERY_SETUP_TITLE = 'Delivery';
+export const DELIVERY_SETUP_SUMMARY = 'Ride a Delivery round on your route.';
 
 /**
  * The route {@link hrefForGameRoute} chose, or `undefined`. Total, for
@@ -1203,8 +1289,12 @@ export function hrefForSegment(id: string): string {
 }
 
 /** The navigable routes of one group, in {@link ROUTES} order. */
-export function routesInGroup(group: NavGroupId): readonly RouteDefinition[] {
-  return ROUTES.filter((route) => route.group === group);
+export function routesInGroup(
+  group: NavGroupId,
+  offered: Offered = EVERYTHING_OFFERED,
+): readonly RouteDefinition[] {
+  // #1780: a feature this platform does not offer has no page in the group.
+  return ROUTES.filter((route) => route.group === group && routeOffered(route.id, offered));
 }
 
 /**
@@ -1224,8 +1314,10 @@ export function groupDestination(group: NavGroupId): RouteDefinition {
  * What the More menu lists — #1429: every page in the group's section row,
  * with Instance after Settings, where it is otherwise reached from.
  */
-export function moreMenuRoutes(): readonly RouteDefinition[] {
-  const pages = routesInGroup('more');
+export function moreMenuRoutes(offered: Offered = EVERYTHING_OFFERED): readonly RouteDefinition[] {
+  const pages = routesInGroup('more', offered);
   const settings = pages.findIndex((route) => route.id === 'settings');
-  return [...pages.slice(0, settings + 1), INSTANCE_ROUTE, ...pages.slice(settings + 1)];
+  // #1780: and no Instance where an instance is not offered.
+  const instance = routeOffered(INSTANCE_ROUTE.id, offered) ? [INSTANCE_ROUTE] : [];
+  return [...pages.slice(0, settings + 1), ...instance, ...pages.slice(settings + 1)];
 }

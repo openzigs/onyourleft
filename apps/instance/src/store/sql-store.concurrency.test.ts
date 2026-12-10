@@ -141,6 +141,18 @@ describe('two writers on one database (#769)', () => {
  * broken outcomes, and it is the errors that fire: measured 2026-09-29, 46
  * and 48 "database is locked" errors over 60 revoke and 60 rename races,
  * and no broken outcome in either.
+ *
+ * #3925: whether the two DEFERRED transactions overlapped was the scheduler's
+ * call, and on a loaded runner the rename control once saw no race in sixty
+ * (`expected 0 to be greater than 0`): the thread that left the barrier first
+ * had committed before the other was running. So in the control the threads
+ * meet a second time, inside the transaction, after its reads and before its
+ * first write (`racing-identity-testing.ts` §`connection`): each reads under
+ * its own snapshot before either writes, and every athlete races — 60 errors
+ * in 60 of each, measured 2026-12-07, and the same with one thread held 20 ms
+ * after the first barrier, which leaves the control without the second
+ * barrier at 0. Where the race cannot happen, the second barrier times out
+ * once and the control fails.
  */
 const RACERS = 60;
 const RACER = new URL('./testing/racing-identity-testing.ts', import.meta.url);
@@ -236,6 +248,7 @@ async function racers(operation: RaceJob['operation'], deferred: boolean) {
     operation,
     deferred,
     gate: new SharedArrayBuffer(RACERS * Int32Array.BYTES_PER_ELEMENT),
+    writeGate: new SharedArrayBuffer(RACERS * Int32Array.BYTES_PER_ELEMENT),
   };
   const [left, right] = await Promise.all([racer(job, 0), racer(job, 1)]);
   const fresh = await openSqlStore(path);

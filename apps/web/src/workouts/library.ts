@@ -72,6 +72,44 @@ export {
   workoutPercent as percentOf,
 };
 
+/** One value and its unit, as a `Reading` draws them. */
+export interface DurationReading {
+  readonly value: string;
+  readonly unit: string;
+}
+
+/**
+ * A length as value-unit pairs — #3665, for a card's `Reading`: `3720` →
+ * `1 h` and `2 min`, two pairs, so each number is drawn large beside its own
+ * small unit (#1000). The pairs joined by a space are
+ * {@link durationText}'s words exactly, which is what a screen reader reads.
+ */
+export function durationReadings(totalSeconds: number): readonly DurationReading[] {
+  const whole = Math.max(0, Math.round(totalSeconds));
+  if (whole < 60) {
+    return [{ value: String(whole), unit: 's' }];
+  }
+  const minutes = Math.round(whole / 60);
+  if (minutes < 60) {
+    return [{ value: String(minutes), unit: 'min' }];
+  }
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const inHours = { value: String(hours), unit: 'h' };
+  return rest === 0 ? [inHours] : [inHours, { value: String(rest), unit: 'min' }];
+}
+
+/**
+ * A card's fact for its hardest target — #3665: `"hardest 89% of threshold"`,
+ * opening with `lead` (`"hardest"` mid-line, `"Hardest"` at its start), or
+ * `"No target"` for a workout with none.
+ */
+export function hardestFact(hardestPercent: number | undefined, lead: string): string {
+  return hardestPercent === undefined
+    ? 'No target'
+    : `${lead} ${String(hardestPercent)}% of threshold`;
+}
+
 /** The highest target anywhere in the workout, or `undefined` if there is none. */
 export function hardestShare(workout: Workout): number | undefined {
   let hardest: number | undefined;

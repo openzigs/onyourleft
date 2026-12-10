@@ -258,6 +258,9 @@ export default defineConfig({
         // #2785: the instance card's scanner, from a canvas's stream through
         // the real camera port and QR reader into the Connect form's box.
         cardscan: 'browser/cardscan.html',
+        // #3742: recovering an account, its codes and its addresses, measured
+        // in a real layout. `recovery-harness.tsx` says what it does not prove.
+        recovery: 'browser/recovery.html',
         // #1539: a route's corridor read from a synthetic archive at this
         // origin, through the product's port and reader, into IndexedDB.
         // `corridor-harness.ts` says what it does and does not prove.

@@ -98,7 +98,7 @@ import {
 import { scriptedSidePairing } from '../src/camera/testing';
 import { roomPortOver } from '../src/net/room-port';
 import { frameRider, lapFrameRider, ScriptedRoom, standingsRider } from '../src/net/testing';
-import { FLAG_COASTING, FLAG_PLAUSIBILITY } from '@onyourleft/protocol';
+import { FLAG_COASTING, FLAG_PLAUSIBILITY, FRAME_INTERVAL_MS } from '@onyourleft/protocol';
 import type { GamePort } from '../src/game/GameView';
 import type { ModelTacticsPort, TacticsStatus } from '../src/game/lap-race/model-tactics-port';
 import type { PacerPort, PacerStatus } from '../src/instance/pacer-port';
@@ -380,22 +380,35 @@ declare global {
 
 const errors: string[] = [];
 
-/** A rolling route, so the gradient field and the trainer line carry a sign. */
-function route(): RouteProfile {
+/**
+ * A rolling route, so the gradient field and the trainer line carry a sign:
+ * 40 km, or its first `count` hundred metres.
+ */
+function route(count = 400): RouteProfile {
   const points: RoutePoint[] = [];
   const spacing = 100;
-  const count = 400;
   for (let index = 0; index <= count; index += 1) {
     points.push({
       position: geographicPosition(
         degreesLatitude(51.5 + (index * spacing) / 111_320),
         degreesLongitude(-0.12),
       ),
-      elevation: altitudeMetres(60 + 40 * Math.sin((index / count) * 6 * Math.PI)),
+      elevation: altitudeMetres(60 + 40 * Math.sin((index / 400) * 6 * Math.PI)),
     });
   }
   return routeProfile(points);
 }
+
+/**
+ * `ride.html?picker=chooser&plan=short` — #3614: the chooser's first route is
+ * the first **4 km** of {@link route}, the same road and so the same
+ * gradients, a tenth as long. The group's plan costs what the route is long
+ * (`group-ride/plan-solve.ts`): for the 40 km it is two seconds of one core on
+ * a desk, and on the merge queue's runner, where three browsers share two
+ * cores, it was over fifteen (run 46886737605). A case that only needs *a*
+ * plan to land asks for this one, which is a tenth of that everywhere.
+ */
+const SHORT_PLAN = new URLSearchParams(window.location.search).get('plan') === 'short';
 
 /**
  * `ride.html?climb=ahead` / `?climb=on` — #2593: the same 40 km as
@@ -497,6 +510,15 @@ const TACTICS = AI_BOTS === 'offered' || AI_BOTS_RACING ? tacticsDouble(AI_BOTS_
  */
 const ALL_NOTICES =
   AT_THE_PICKER && new URLSearchParams(window.location.search).get('notices') === 'all';
+
+/**
+ * `ride.html?picker=chooser&world=realistic` — #3647: the realistic world
+ * chosen on this device and no other notice but #503's promise, so the
+ * chooser offers a Delivery round (DL6) beside a saved route, as a rider who
+ * chose the realistic world in Settings sees it.
+ */
+const REALISTIC_ASKED =
+  AT_THE_PICKER && new URLSearchParams(window.location.search).get('world') === 'realistic';
 
 /**
  * `ride.html?picker=chooser&notices=release` — #940's second review: a READY
@@ -621,6 +643,16 @@ const DELIVERY = new URLSearchParams(window.location.search).get('delivery') ===
  */
 const GROUP_RIDE = new URLSearchParams(window.location.search).get('group') === 'ride';
 
+/**
+ * `ride.html?group=ride&recording=paused` — #3621, the owner's ruling of
+ * 2026-12-03: the group ride begun over a recording the rider paused on the
+ * Ride screen (`GameTrainerPort.recordingPausedByRider`). Rider and group
+ * stand, and the HUD's notices carry *Ride paused* with *Resume ride* under
+ * it, which `ride-targets.browser.spec.ts` measures. This double resumes
+ * nothing, so the notice stays for the page to be measured.
+ */
+const RECORDING_PAUSED = new URLSearchParams(window.location.search).get('recording') === 'paused';
+
 /** #2079: `?text=large` or `?text=extra-large`, the HUD's text size. */
 const HUD_TEXT_ASKED = new URLSearchParams(window.location.search).get('text');
 const HUD_TEXT = HUD_TEXT_SIZES.find((size) => size === HUD_TEXT_ASKED);
@@ -727,7 +759,7 @@ const GAME: GamePort = {
                 ? lapCircuit()
                 : CLIMB_AT !== undefined
                   ? climbRoute(CLIMB_AT)
-                  : route(),
+                  : route(SHORT_PLAN ? 40 : 400),
         attempts: 1,
       },
       ...(AT_THE_PICKER ? chooserRoutes() : []),
@@ -1002,7 +1034,7 @@ const RECORD_CAUSE: GameNotRecordedReason | undefined =
 const ROOM_QUERY = new URLSearchParams(window.location.search).get('room');
 /**
  * `ride.html?room=standings` — #1347: the same race RUNNING, its room having
- * named nine riders and sent a frame and its standings, so the HUD carries
+ * named nine riders and sent its standings and a frame a second (#3853), so the HUD carries
  * the race's standings panel at its widest: seven lines, the longest names a
  * room admits beside realistic ones, a flag and a coaster among them.
  * `ride-room.browser.spec.ts` §"#1347" measures it.
@@ -1031,6 +1063,8 @@ const LAP_RACE =
   ROOM_QUERY === 'lap-race-following' ||
   ROOM_QUERY === 'lap-race-report';
 const WITH_STANDINGS = ROOM_QUERY === 'standings' || FOLLOWING || LAP_RACE;
+/** How fast the running race's riders go, in metres a second, frame after frame (#3853). */
+const RACE_FRAME_SPEED = 10;
 /**
  * `ride.html?room=race-voice` — #875: `?room=race`'s race waiting on its line,
  * its welcome carrying the room's Discord voice link, so the notice slot holds
@@ -1254,7 +1288,9 @@ const TRAINER: GameTrainerPort = {
   workoutRescue: () => RESCUE,
   recordingMayStop: () => MAY_STOP,
   // #1360's re-review (R3). @see ROOM_NOTICE
-  recordingPaused: () => ROOM_NOTICE === 'paused',
+  recordingPaused: () => ROOM_NOTICE === 'paused' || RECORDING_PAUSED,
+  // #3621. @see RECORDING_PAUSED
+  recordingPausedByRider: () => RECORDING_PAUSED,
   gameRideEnded: () => undefined,
   // #1221, #2381: the tallest chooser has nothing recording under it, so the
   // line under *Ride* saying the press records is laid out and measured with
@@ -1437,6 +1473,13 @@ function measure(): StageMeasurement {
     // LOOP'S LAP SPLITS"). There it has given way, and is said so.
     const box = control.getBoundingClientRect();
     if (control.classList.contains('oyl-hud__swap') && box.width * box.height === 0) {
+      givenWay.push(`control: ${textOf(control)}`);
+      continue;
+    }
+    // #3631: a group ride's pull length is not displayed on a phone, where a
+    // third row under *Pull off left* does not fit (`theme.css` §"#3631").
+    // There its two buttons have given way, and are said so.
+    if (control.classList.contains('oyl-hud__pull-step') && box.width * box.height === 0) {
       givenWay.push(`control: ${textOf(control)}`);
       continue;
     }
@@ -1768,7 +1811,8 @@ async function run(): Promise<void> {
   // #940's review: the realistic world's notice, only when the tallest stack was asked for.
   // #3523: and the standard world STORED otherwise, as the Settings switch
   // stores it, because nothing stored is the realistic world since then.
-  writeRealisticWorldChoice(localStorage, ALL_NOTICES);
+  // #3647: and `?world=realistic` chooses it alone.
+  writeRealisticWorldChoice(localStorage, ALL_NOTICES || REALISTIC_ASKED);
 
   // #674: the view groups first, so every view renders on the render that asks.
   await viewGroupsLoaded();
@@ -1965,17 +2009,32 @@ async function run(): Promise<void> {
       });
       // In the room's order: this rider (0) fifth.
       const order = [1, 2, 3, 4, 0, 5, 6, 7, 8];
-      RACE_ROOM.frame(
-        1,
-        order.map((riderId, index) =>
-          LAP_RACE
-            ? lapFrameRider(riderId, 400 - index * 15, {
-                held: riderId === 0 ? 'tailwind' : 'none',
-                lapsDone: 1,
-              })
-            : frameRider(riderId, 400 - index * 15),
-        ),
-      );
+      /** Tick `tick`'s frame: every rider where tick 1 put them, carried on at the frame's speed. */
+      const frameAt = (tick: number) =>
+        order.map((riderId, index) => {
+          const metres =
+            400 - index * 15 + (RACE_FRAME_SPEED * (tick - 1) * FRAME_INTERVAL_MS) / 1000;
+          return LAP_RACE
+            ? lapFrameRider(
+                riderId,
+                metres,
+                { held: riderId === 0 ? 'tailwind' : 'none', lapsDone: 1 },
+                RACE_FRAME_SPEED,
+              )
+            : frameRider(riderId, metres, RACE_FRAME_SPEED);
+        });
+      RACE_ROOM.frame(1, frameAt(1));
+      // #3853: and a frame every interval after it, as a running room sends
+      // them. Since #3750 a joined session takes `FRAME_SILENCE_INTERVALS`
+      // intervals without one as a lost link, and a lost room has no
+      // standings: a room that fell silent after its first frame took the
+      // standings, and the lap splits' *Show standings*, off this page 4 s in —
+      // which a loaded runner reached in the middle of a case.
+      let tick = 1;
+      setInterval(() => {
+        tick += 1;
+        RACE_ROOM.frame(tick, frameAt(tick));
+      }, FRAME_INTERVAL_MS);
       RACE_ROOM.standings(
         1,
         order.map((riderId, index) =>

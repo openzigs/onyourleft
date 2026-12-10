@@ -29,8 +29,9 @@ import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 import { StatusMessage } from '../design/StatusMessage';
 import { VisuallyHidden } from '../design/VisuallyHidden';
-import { formatDuration, formatPowerValue, formatStartedAt, POWER_UNIT } from '../format';
-import { hrefFor, routeById } from '../shell/routes';
+import { pluralCount, formatDuration, formatPowerValue, POWER_UNIT } from '../format';
+import { rideChoiceLabels } from '../library/ride-title';
+import { hrefFor, hrefForFileJob, routeById } from '../shell/routes';
 import { ScrollTable } from '../design/ScrollTable';
 
 /**
@@ -218,7 +219,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
     try {
       const outcome = await backfillLoadSummaries(port);
       setBackfillNote(
-        `Measured ${String(outcome.computed)} more ${outcome.computed === 1 ? 'ride' : 'rides'}` +
+        `Measured ${pluralCount(outcome.computed, 'more ride')}` +
           // #1084: these are marked as they are found, so no later pass counts them again.
           (outcome.nothingToWorkOut === 0
             ? ''
@@ -267,7 +268,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
           <a className="oyl-button" href={hrefFor(routeById('activities'))}>
             Your rides
           </a>{' '}
-          <a className="oyl-button oyl-button--secondary" href={hrefFor(routeById('transfer'))}>
+          <a className="oyl-button oyl-button--secondary" href={hrefForFileJob('import')}>
             Import or export files
           </a>
         </p>
@@ -306,7 +307,7 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
           <p>
             <label htmlFor="oyl-zone-ride">Ride</label>{' '}
             <select
-              className="oyl-input oyl-input--block"
+              className="oyl-input oyl-input--block oyl-ride-picker"
               id="oyl-zone-ride"
               value={selected ?? ''}
               onChange={(event) => {
@@ -314,11 +315,16 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
               }}
             >
               {state.kind === 'ready' && state.rides.length > 0 ? (
-                state.rides.map((ride) => (
-                  <option key={ride.id} value={ride.id}>
-                    {ride.name} — {formatStartedAt(ride.startedAt, ride.startedAtTimeZone)}
-                  </option>
-                ))
+                // #4009: named as History names them; #4010: short enough for
+                // a 320 px phone, the time added only where two would match.
+                rideChoiceLabels(state.rides).map((label, index) => {
+                  const ride = state.rides[index];
+                  return ride === undefined ? null : (
+                    <option key={ride.id} value={ride.id}>
+                      {label}
+                    </option>
+                  );
+                })
               ) : (
                 <option value="">
                   {state.kind === 'loading' ? 'Reading your rides…' : 'No rides on this device'}
@@ -429,8 +435,9 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
           </KeptVisible>
 
           <div className="oyl-trainer__form">
-            <p>
-              <label htmlFor="oyl-threshold-power">Threshold power ({POWER_UNIT})</label>{' '}
+            {/* #4010: each field its label over its box, the same for both. */}
+            <p className="oyl-threshold-field">
+              <label htmlFor="oyl-threshold-power">Threshold power ({POWER_UNIT})</label>
               <input
                 className="oyl-input"
                 id="oyl-threshold-power"
@@ -444,8 +451,8 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
                 }}
               />
             </p>
-            <p>
-              <label htmlFor="oyl-threshold-heart-rate">Threshold heart rate (bpm)</label>{' '}
+            <p className="oyl-threshold-field">
+              <label htmlFor="oyl-threshold-heart-rate">Threshold heart rate (bpm)</label>
               <input
                 className="oyl-input"
                 id="oyl-threshold-heart-rate"
@@ -509,10 +516,24 @@ export function AnalysisView({ port }: AnalysisViewProps): JSX.Element {
       <p>
         <a href={hrefFor(routeById('activities'))}>Your rides</a>
         {' · '}
-        <a href={hrefFor(routeById('transfer'))}>Import or export files</a>
+        <a href={hrefForFileJob('import')}>Import or export files</a>
       </p>
     </>
   );
+}
+
+/**
+ * The bests table's caption — #4010: "across 1 of the 1 rides" read as a
+ * counter, not a sentence. Every ride carrying power is said as all of them.
+ */
+export function bestsCaption(withPower: number, read: number): string {
+  const lead = 'Best average power over each duration,';
+  if (withPower === read) {
+    return read === 1
+      ? `${lead} from the one ride on this device.`
+      : `${lead} across all ${pluralCount(read, 'ride')} on this device.`;
+  }
+  return `${lead} across ${pluralCount(withPower, 'ride')} of the ${String(read)} on this device.`;
 }
 
 function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
@@ -521,7 +542,10 @@ function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
       <p className="oyl-muted">
         {bests.activitiesRead === 0
           ? 'Nothing recorded yet. Duration bests appear here once you have ridden with a power meter.'
-          : `None of the ${String(bests.activitiesRead)} rides on this device carries power data, so there are no duration bests to show yet.`}
+          : // #4010: never "None of the 1 rides".
+            bests.activitiesRead === 1
+            ? 'The one ride on this device carries no power data, so there are no duration bests to show yet.'
+            : `None of the ${pluralCount(bests.activitiesRead, 'ride')} on this device carries power data, so there are no duration bests to show yet.`}
       </p>
     );
   }
@@ -529,12 +553,7 @@ function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
     <>
       <ScrollTable
         className="oyl-table"
-        caption={
-          <>
-            Best average power over each duration, across {String(bests.activitiesWithPower)} of the{' '}
-            {String(bests.activitiesRead)} rides on this device.
-          </>
-        }
+        caption={bestsCaption(bests.activitiesWithPower, bests.activitiesRead)}
       >
         <thead>
           <tr>
@@ -556,8 +575,8 @@ function BestsTable({ bests }: { readonly bests: LibraryBests }): JSX.Element {
       </ScrollTable>
       {bests.truncated ? (
         <StatusMessage tone="info">
-          These are your bests across the {String(bests.activitiesRead)} most recent rides on this
-          device, not across every ride you have ever stored here.
+          These are your bests across the {pluralCount(bests.activitiesRead, 'most recent ride')} on
+          this device, not across every ride you have ever stored here.
         </StatusMessage>
       ) : undefined}
     </>
@@ -621,7 +640,10 @@ function FitnessPanel({ history, backfilling, note, onBackfill }: FitnessPanelPr
               ? 'Nothing to chart yet. This fills in as you record or import rides.'
               : // #1084: rides are here, and none of them could ever give a load.
                 `Nothing to chart yet. ${noLoadSentence(history.ridesWithNoLoad)} This fills in as you record or import rides with power or heart rate.`
-            : `None of the ${String(history.ridesWithoutSummary)} rides on this device has been measured for load yet.`}
+            : // #4010: never "None of the 1 rides".
+              history.ridesWithoutSummary === 1
+              ? 'The one ride on this device has not been measured for load yet.'
+              : `None of the ${pluralCount(history.ridesWithoutSummary, 'ride')} on this device has been measured for load yet.`}
         </p>
         {history.ridesWithoutSummary === 0 ? undefined : (
           <BackfillControl
@@ -648,7 +670,7 @@ function FitnessPanel({ history, backfilling, note, onBackfill }: FitnessPanelPr
       </ul>
 
       <ChartSlot
-        caption={`Fitness and fatigue across ${String(history.points.length)} days, from ${String(history.ridesCounted)} measured rides`}
+        caption={`Fitness and fatigue across ${pluralCount(history.points.length, 'day')}, from ${pluralCount(history.ridesCounted, 'measured ride')}`}
         columns={['Day', 'Load', 'Fitness', 'Fatigue', 'Freshness']}
         rows={sampled.map((point) => [
           point.day,
@@ -747,7 +769,7 @@ function noStreamsSentence(count: number): string {
 }
 
 function basisOf(history: FitnessHistory): string {
-  const from = `Built from ${String(history.ridesCounted)} measured ${history.ridesCounted === 1 ? 'ride' : 'rides'}`;
+  const from = `Built from ${pluralCount(history.ridesCounted, 'measured ride')}`;
   if (history.bases.length === 0) {
     return `${from}.`;
   }

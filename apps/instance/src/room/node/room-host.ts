@@ -3,7 +3,13 @@
 import { encodeMessage, MAXIMUM_MESSAGE_BYTES, type ItemEvent } from '@onyourleft/protocol';
 import type { WebSocket } from 'ws';
 
-import { closeFrames, REFUSAL_CLOSE, TOO_SLOW, type CloseFrame } from '../close-codes.ts';
+import {
+  closeFrames,
+  HELLO_EXPECTED,
+  REFUSAL_CLOSE,
+  TOO_SLOW,
+  type CloseFrame,
+} from '../close-codes.ts';
 import {
   createRoom,
   type Admission,
@@ -60,6 +66,19 @@ import type { RaceStarter } from '../room-plan.ts';
  * own ping, beside the client's). A socket that has not answered the previous
  * ping — no pong and no message — for two pings running is terminated as
  * dead: one missed answer is a busy moment, two is a peer that has gone.
+ *
+ * ## An instance's ceilings — #3749
+ *
+ * A socket that is not seated within {@link HostOptions.helloDeadlineMs} is
+ * closed `1008 hello-expected`, so a socket ceiling is spent on riders and
+ * not on connections that never say who they are. The instance's ceiling on
+ * riders seated is asked through {@link HostOptions.seatCeiling} beside the
+ * ticket — the same round trip — and the room core asks the answer only for a
+ * NEW seat (`core/room.ts` §`MayTakeSeat`), so a rider rejoining the seat they
+ * hold is never refused by it. A socket the router took past its socket
+ * ceiling (`probation`) is seated only as such a rejoin. Every change in this
+ * host's seats is told to {@link HostOptions.onSeats}, which is how the router
+ * counts them.
  *
  * ## Results
  *
@@ -127,6 +146,30 @@ export interface HostOptions {
   readonly onItemEvent?: (roomId: string, event: ItemEvent) => void;
   /** A socket this host held has closed, however it closed. */
   readonly onSocketClosed?: (socketId: string) => void;
+  /**
+   * The instance's ceiling on riders seated (#3749), or none. Asked once per
+   * hello, beside its ticket.
+   */
+  readonly seatCeiling?: SeatCeiling;
+  /** This host's seats changed (#3749): how many are on the road, and how many of those are held. */
+  readonly onSeats?: (seats: SeatCounts) => void;
+  /**
+   * A socket taken on probation was welcomed (#3793): the router frees its
+   * probation place. Told AFTER {@link onSeats} has said the seat is no longer
+   * held (#3810's review): told first, the router had a place free and the
+   * old count of held seats, and took one socket too many in between.
+   */
+  readonly onProbationSeated?: (socketId: string) => void;
+  /**
+   * Wall milliseconds a socket has to be seated in before it is closed
+   * `1008 hello-expected` (#3749). {@link DEFAULT_HELLO_DEADLINE_MS}; `0` sets none.
+   */
+  readonly helloDeadlineMs?: number;
+  /**
+   * Wall milliseconds a socket the room closed has to answer the close before
+   * it is terminated (#3749's review). {@link DEFAULT_CLOSE_GRACE_MS}.
+   */
+  readonly closeGraceMs?: number;
   /** Unsent bytes past which a client is terminated. {@link DEFAULT_MAXIMUM_BUFFERED_BYTES}. */
   readonly maxBufferedBytes?: number;
   /** How often each socket is pinged, in wall milliseconds. `0` sends no ping. */
@@ -180,6 +223,31 @@ export interface HostedRoomSummary {
   readonly athleteIds: readonly string[];
 }
 
+/**
+ * An instance's ceiling on riders seated across every room it runs (#3749),
+ * as one host asks it. The router answers for the whole instance
+ * (`router.ts`), counting each host's seats as {@link HostOptions.onSeats}
+ * reports them and every `true` it gave out until it is released, so two
+ * hellos on two workers at once cannot both take the last seat.
+ */
+export interface SeatCeiling {
+  /** Whether a NEW seat may be taken now. A `true` is held for this host until {@link release}. */
+  take(): Promise<boolean>;
+  /**
+   * The hello a `take` answered `true` for has been handled; the seat it took,
+   * if it took one, was in the count {@link HostOptions.onSeats} was told first.
+   */
+  release(): void;
+}
+
+/** A host's seats on the road: connected or held, and how many of them are held (#3749). */
+export interface SeatCounts {
+  readonly seated: number;
+  readonly held: number;
+  /** Whose the held seats are (#3793): a room id and an athlete id each, in room order. */
+  readonly holders: readonly (readonly [roomId: string, athleteId: string])[];
+}
+
 /** Which seat a room's rider is, and the room's tick now (#789): what a report from the room names. */
 export interface RoomSeat {
   readonly athleteId: string;
@@ -224,6 +292,22 @@ export const DEFAULT_MAXIMUM_BUFFERED_BYTES = 256 * 1024;
  */
 export const DEFAULT_PING_INTERVAL_MS = 25_000;
 
+/**
+ * Ten seconds for a socket to be seated (#3749): a client says hello as its
+ * socket opens and the ticket is one local round trip, so a socket still
+ * unseated after this is not a rider. ⚠️ The author's number.
+ */
+export const DEFAULT_HELLO_DEADLINE_MS = 10_000;
+
+/**
+ * One second for a peer to answer a close the room sent (#3749's review), as
+ * the router gives a refused upgrade. ⚠️ `ws` alone waits thirty seconds for
+ * a peer that never answers, and the router counts the socket until then — so
+ * a socket closed at its hello deadline went on holding a place under the
+ * socket ceiling long after it was "let go".
+ */
+export const DEFAULT_CLOSE_GRACE_MS = 1_000;
+
 /** How many tick latenesses a host keeps for its percentiles: ten minutes of one room. */
 const LATENESS_SAMPLES = 600;
 
@@ -241,6 +325,14 @@ interface Connection {
   unanswered: number;
   /** Messages sent to it, closes included: tests compare it with what arrived. */
   sent: number;
+  /** The room has welcomed it (#3749): its hello deadline is met. */
+  seated: boolean;
+  /** Taken past the instance's socket ceiling (#3749): seated only as a rejoin. */
+  readonly probation: boolean;
+  /** The hello deadline's timer, until it is seated or gone. */
+  deadline: TimerHandle | undefined;
+  /** It has sent a hello (#3749's review): it is not evicted while that is answered. */
+  greeting: boolean;
 }
 
 interface HostedRoom {
@@ -265,6 +357,8 @@ interface HostedRoom {
   readonly closes: Map<string, number>;
   /** The owner ended it (#2612): it never ticks again, and is let go already. */
   ended: boolean;
+  /** What the core's `MayTakeSeat` answers for the hello being handled now (#3749). */
+  mayTakeSeat: boolean;
 }
 
 export interface HostMetrics {
@@ -313,6 +407,12 @@ export class RoomHost {
   readonly #lateness: number[] = [];
   readonly #refusals = new Map<string, number>();
   readonly #pinger: TimerHandle | undefined;
+  /** The seats last told to {@link HostOptions.onSeats}: the counts and the holders, as JSON. */
+  #toldSeats = '[0,0,[]]';
+  /** Each room's seats on the road, as `#reportSeats` last counted them. */
+  readonly #roomSeats = new Map<string, SeatCounts>();
+  /** Sockets on probation welcomed since the seats were last counted: told once they are. */
+  readonly #seatedOnProbation: string[] = [];
   #stopping = false;
 
   constructor(options: HostOptions) {
@@ -339,6 +439,10 @@ export class RoomHost {
    * again would open a lobby for a race that has already finished. It is
    * refused `room-closed` instead, as the router refuses a started race no
    * worker holds.
+   *
+   * `probation` is the router's word that it took this socket past the
+   * instance's socket ceiling (#3749): it is seated only if its hello rejoins
+   * a seat its athlete holds, and otherwise refused `instance-full`.
    */
   accept(
     roomId: string,
@@ -348,8 +452,12 @@ export class RoomHost {
     started = false,
     startedBy: RaceStarter = 'any-seated-rider',
     voiceInvite?: string,
+    probation = false,
   ): void {
     if (this.#stopping) {
+      // #3841: an `error` nobody listens for is thrown, and in a worker that
+      // ends it before it hands over its results or sends its other closes.
+      socket.on('error', () => undefined);
       socket.close(1001, 'server-stopping');
       return;
     }
@@ -359,7 +467,7 @@ export class RoomHost {
       socket.on('close', () => this.#options.onSocketClosed?.(socketId));
       socket.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
       const frame = REFUSAL_CLOSE['room-closed'];
-      socket.close(frame.code, frame.reason);
+      this.#closeSocket(socket, frame.code, frame.reason);
       return;
     }
     const hosted = this.#rooms.get(roomId) ?? this.#open(roomId, settings, startedBy);
@@ -375,15 +483,25 @@ export class RoomHost {
       chain: Promise.resolve(),
       unanswered: 0,
       sent: 0,
+      seated: false,
+      probation,
+      deadline: undefined,
+      greeting: false,
     };
     hosted.nextConnection += 1;
     hosted.connections.set(connection.id, connection);
+    const deadlineMs = this.#options.helloDeadlineMs ?? DEFAULT_HELLO_DEADLINE_MS;
+    if (deadlineMs > 0) {
+      connection.deadline = setTimeout(() => this.#missedDeadline(hosted, connection), deadlineMs);
+      connection.deadline.unref();
+    }
     socket.on('message', (data, isBinary) => {
       connection.unanswered = 0;
       // The protocol is text; a binary frame is not a message and is dropped,
       // as a malformed report from a rider is (and as the Durable Object does).
       if (isBinary) return;
       const text = (data as Buffer).toString('utf8');
+      if (!connection.seated && helloTicket(text) !== undefined) connection.greeting = true;
       connection.chain = connection.chain.then(() => this.#receive(hosted, connection, text));
     });
     socket.on('pong', () => {
@@ -492,14 +610,46 @@ export class RoomHost {
       connection.gone = true;
       connection.sent += 2;
       connection.socket.send(encodeMessage({ type: 'refuse', reason: 'room-closed' }));
-      connection.socket.close(frame.code, frame.reason);
+      this.#closeSocket(connection.socket, frame.code, frame.reason);
       this.#count(frame.reason);
       this.#protocolClose(hosted, frame.reason);
     }
     const phase = hosted.room.view().phase;
     this.#rooms.delete(roomId);
     this.#options.onRoomClosed?.(roomId, phase);
+    this.#reportSeats(hosted);
     return true;
+  }
+
+  /** Whether this host holds `roomId`: a socket opened it and it has not been let go. */
+  holds(roomId: string): boolean {
+    return this.#rooms.has(roomId);
+  }
+
+  /**
+   * The router needs `socketId`'s place under the socket ceiling for a rider
+   * who may be rejoining a held seat (#3749's review): it is sent `refuse
+   * instance-full` and closed `4007`, unless it is seated or its hello is
+   * being answered — a rejoin in progress is never evicted. `false` when it
+   * was left alone, or this host does not hold it.
+   */
+  evict(socketId: string): boolean {
+    for (const hosted of this.#rooms.values()) {
+      for (const connection of hosted.connections.values()) {
+        if (connection.socketId !== socketId) continue;
+        if (connection.seated || connection.greeting || connection.gone) return false;
+        const frame = REFUSAL_CLOSE['instance-full'];
+        connection.closedByRoom = true;
+        connection.gone = true;
+        connection.sent += 2;
+        connection.socket.send(encodeMessage({ type: 'refuse', reason: 'instance-full' }));
+        this.#closeSocket(connection.socket, frame.code, frame.reason);
+        this.#count(frame.reason);
+        this.#protocolClose(hosted, frame.reason);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** One tick of `roomId` now — what the timer does, and what a driven test does itself. */
@@ -583,11 +733,16 @@ export class RoomHost {
       startedBy,
       // The core's admission is synchronous; the answer was fetched before the
       // hello reached it (`#receive`), and is spent here.
-      room: createRoom(settings, (ticket) => {
-        const admission = admitted.get(ticket);
-        admitted.delete(ticket);
-        return admission;
-      }),
+      room: createRoom(
+        settings,
+        (ticket) => {
+          const admission = admitted.get(ticket);
+          admitted.delete(ticket);
+          return admission;
+        },
+        // #3749: the answer fetched beside the ticket, for this hello only.
+        () => hosted.mayTakeSeat,
+      ),
       connections: new Map(),
       nextConnection: 1,
       admitted,
@@ -599,6 +754,7 @@ export class RoomHost {
       raceFinished: false,
       closes: new Map(),
       ended: false,
+      mayTakeSeat: true,
     };
     this.#rooms.set(roomId, hosted);
     return hosted;
@@ -607,16 +763,90 @@ export class RoomHost {
   async #receive(hosted: HostedRoom, connection: Connection, text: string): Promise<void> {
     if (connection.gone) return;
     const ticket = helloTicket(text);
+    const ceiling = this.#options.seatCeiling;
+    // #3749: with no ceiling a new seat is the room's to give; with one, only
+    // if the instance said so for this very hello; on probation, never.
+    let granted = false;
     if (ticket !== undefined && !hosted.admitted.has(ticket)) {
-      const admission = await this.#options.admit(hosted.roomId, ticket).catch(() => undefined);
+      const [admission, grant] = await Promise.all([
+        this.#options.admit(hosted.roomId, ticket).catch(() => undefined),
+        ceiling === undefined || connection.probation
+          ? Promise.resolve(false)
+          : ceiling.take().catch(() => false),
+      ]);
       hosted.admitted.set(ticket, admission);
+      granted = grant;
     }
-    if (!connection.gone) {
-      this.#call(hosted, (room) => room.receive(connection.id, text, this.#options.now()));
+    try {
+      if (!connection.gone) {
+        hosted.mayTakeSeat = !connection.probation && (ceiling === undefined || granted);
+        this.#call(hosted, (room) => room.receive(connection.id, text, this.#options.now()));
+      }
+    } finally {
+      hosted.mayTakeSeat = true;
+      connection.greeting = false;
+      // The seat it took is in the count told above; only now is the grant
+      // given back — and given back whatever happened, the socket gone during
+      // the lookup or the call thrown, or the ceiling would shrink for good.
+      if (granted) ceiling?.release();
+      // An admission the room did not spend (the socket was already seated) is dropped.
+      if (ticket !== undefined) hosted.admitted.delete(ticket);
     }
-    // An admission the room did not spend (the socket was already seated) is dropped.
-    if (ticket !== undefined) hosted.admitted.delete(ticket);
     this.#options.onHandled?.(hosted.roomId, connection.id);
+  }
+
+  /** #3749: a socket not seated by its deadline is not a rider, and is closed. */
+  #missedDeadline(hosted: HostedRoom, connection: Connection): void {
+    connection.deadline = undefined;
+    if (connection.seated || connection.gone || this.#stopping) return;
+    connection.closedByRoom = true;
+    connection.gone = true;
+    connection.sent += 1;
+    this.#closeSocket(connection.socket, HELLO_EXPECTED.code, HELLO_EXPECTED.reason);
+    this.#count(HELLO_EXPECTED.reason);
+    this.#protocolClose(hosted, HELLO_EXPECTED.reason);
+  }
+
+  /**
+   * Counts `hosted`'s seats on the road again — only its own, so a tick costs
+   * one room's seats and not the host's — and tells {@link HostOptions.onSeats}
+   * the host's when they changed. A room let go counts none. Then, and only
+   * then, each socket on probation that was welcomed since is told to
+   * {@link HostOptions.onProbationSeated}: the seats first, so the router
+   * never has the place free while it still counts the seat as held.
+   */
+  #reportSeats(hosted: HostedRoom): void {
+    this.#tellSeats(hosted);
+    for (const socketId of this.#seatedOnProbation.splice(0)) {
+      this.#options.onProbationSeated?.(socketId);
+    }
+  }
+
+  #tellSeats(hosted: HostedRoom): void {
+    if (this.#options.onSeats === undefined) return;
+    if (this.#rooms.get(hosted.roomId) === hosted) {
+      let seated = 0;
+      const holders: [string, string][] = [];
+      for (const seat of hosted.room.view().seats) {
+        if (seat.state === 'connected' || seat.state === 'held') seated += 1;
+        if (seat.state === 'held') holders.push([hosted.roomId, seat.athleteId]);
+      }
+      this.#roomSeats.set(hosted.roomId, { seated, held: holders.length, holders });
+    } else {
+      this.#roomSeats.delete(hosted.roomId);
+    }
+    let seated = 0;
+    const holders: (readonly [string, string])[] = [];
+    for (const each of this.#roomSeats.values()) {
+      seated += each.seated;
+      holders.push(...each.holders);
+    }
+    // #3793: the holders are part of what is told, so one rider coming back
+    // as another drops in the same tick — the same counts — is still told.
+    const told = JSON.stringify([seated, holders.length, holders]);
+    if (told === this.#toldSeats) return;
+    this.#toldSeats = told;
+    this.#options.onSeats({ seated, held: holders.length, holders });
   }
 
   #closed(hosted: HostedRoom, connection: Connection): void {
@@ -627,10 +857,13 @@ export class RoomHost {
     if (!connection.closedByRoom && !wasGone) {
       this.#call(hosted, (room) => room.disconnect(connection.id, this.#options.now()));
     }
+    if (connection.deadline !== undefined) clearTimeout(connection.deadline);
+    connection.deadline = undefined;
     hosted.connections.delete(connection.id);
     this.#options.onSocketClosed?.(connection.socketId);
     this.#options.onHandled?.(hosted.roomId, connection.id);
     this.#closeIfDone(hosted);
+    this.#reportSeats(hosted);
   }
 
   /** One call to the core, what it says applied, and the next tick asked for. */
@@ -654,6 +887,7 @@ export class RoomHost {
     if (isTicking(phase)) this.#scheduleTick(hosted);
     else this.#stopTimer(hosted);
     this.#closeIfDone(hosted);
+    this.#reportSeats(hosted);
   }
 
   #apply(hosted: HostedRoom, out: readonly Outbound[]): void {
@@ -665,6 +899,12 @@ export class RoomHost {
       if (connection === undefined || connection.gone) continue;
       if (o.kind === 'send') {
         if (o.message.type === 'refuse') this.#count(o.message.reason);
+        if (o.message.type === 'welcome' && !connection.seated) {
+          connection.seated = true;
+          if (connection.deadline !== undefined) clearTimeout(connection.deadline);
+          connection.deadline = undefined;
+          if (connection.probation) this.#seatedOnProbation.push(connection.socketId);
+        }
         connection.sent += 1;
         connection.socket.send(encodeMessage(o.message));
         if (connection.socket.bufferedAmount > maximum && !dropped.includes(connection)) {
@@ -674,10 +914,13 @@ export class RoomHost {
         const frame = frames.get(o.connection);
         connection.closedByRoom = true;
         connection.sent += 1;
-        connection.socket.close(frame?.code, frame?.reason);
+        this.#closeSocket(connection.socket, frame?.code, frame?.reason);
         if (frame !== undefined) {
-          // A refusal was counted at its `refuse`; the rest are counted here.
-          if (!Object.values(REFUSAL_CLOSE).includes(frame)) this.#count(frame.reason);
+          // A refusal was counted at its `refuse`; the rest — and a refusal
+          // told by its close alone (#3749) — are counted here.
+          if (o.refusal !== undefined || !Object.values(REFUSAL_CLOSE).includes(frame)) {
+            this.#count(frame.reason);
+          }
           this.#protocolClose(hosted, frame.reason);
         }
       }
@@ -691,6 +934,21 @@ export class RoomHost {
       connection.socket.terminate();
       this.#apply(hosted, hosted.room.disconnect(connection.id, this.#options.now()));
     }
+  }
+
+  /**
+   * Starts the close handshake, and terminates the socket if its peer has not
+   * answered within {@link HostOptions.closeGraceMs} (#3749's review): only
+   * its `close` lets the router stop counting it.
+   */
+  #closeSocket(socket: WebSocket, code?: number, reason?: string): void {
+    socket.close(code, reason);
+    const timer = setTimeout(
+      () => socket.terminate(),
+      this.#options.closeGraceMs ?? DEFAULT_CLOSE_GRACE_MS,
+    );
+    timer.unref();
+    socket.once('close', () => clearTimeout(timer));
   }
 
   #protocolClose(hosted: HostedRoom, reason: string): void {

@@ -33,6 +33,7 @@ import type { RemoteRiderInput } from './scene';
 import type { GameSimulation } from './simulation';
 import type { ChosenRider, RoomHud } from './hud/fields';
 import { gapAgainst } from './hud/fields';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 
 /**
  * What the rider is told when the room's connection is lost and coming back —
@@ -56,6 +57,8 @@ export const ROOM_REFUSED_TEXT: Readonly<
 > = {
   'room-full': 'The room is full, so you are riding on your own.',
   'room-closed': 'The room has closed, so you are riding on your own.',
+  // #3749: the instance holds what its operator set; the session asks nothing more.
+  'instance-full': 'This instance is full. Try again in a few minutes.',
   'protocol-mismatch':
     'This app and the room are different versions. Update the app to ride in it.',
   'physics-mismatch': 'This app and the room are different versions. Update the app to ride in it.',
@@ -81,6 +84,8 @@ export const ROOM_REFUSED_TEXT: Readonly<
     'your own. The Instance screen says why.',
   'not-the-rooms-route':
     'The room is not riding the route this device fetched for it, so you are riding on your own.',
+  // #3983: the hosted sign-up holds the ticket until the address is confirmed.
+  'account-unconfirmed': `You are riding on your own. ${ACCOUNT_UNCONFIRMED_TEXT}`,
 };
 
 /** The label the HUD gives the room: never anything but this word. */

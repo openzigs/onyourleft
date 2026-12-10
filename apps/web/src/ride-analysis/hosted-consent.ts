@@ -51,6 +51,9 @@
  *    ruling of 2026-11-03, makes it true where the operator's command also set
  *    a key for the account: removing the rider's key then leaves a key that
  *    serves it, so `clearKey` keeps the list and only withdrawing deletes it.
+ *    Not so where the key left behind is the operator's, shared in Share mode
+ *    (#3512): the consent was to the rider's own key and is not carried over,
+ *    so removing a key withdraws the consent and deletes the list there too.
  *
  * It names no vendor and no model (ADR 0031 D-4): the service is named by the
  * address the rider typed.
@@ -138,6 +141,70 @@ export function hostedInstanceConsent(endpoint: string): HostedInstanceConsent {
   };
 }
 
+/**
+ * **The consent to the service on the instance's OWN key** — #3512, ADR 0105
+ * D-6.2: on the project's hosted instance, a rider with no key of their own
+ * may have write-ups sent on the operator's key, the project's, and only
+ * under a consent naming the service, as ADR 0046 Q10 asks of any hosted
+ * job. ⚠️ **DRAFT until the owner approves it.** It keeps what
+ * {@link hostedInstanceConsent} says is sent, to whom and what masking does,
+ * word for word, and replaces what it says about the rider's own key and the
+ * test question, neither of which applies here. It names no vendor: the
+ * service is named by its address (ADR 0046's 2026-11-14 entry, point 8).
+ *
+ * ## Version 2026-12-09 (#4004)
+ *
+ * The version of 2026-12-08 (#3515) said *"The AI pacer, the AI bots and the
+ * bike-fit check do not use this service; if they ever do, you are asked
+ * again first."* The owner's ruling of 2026-12-08 on #4004 puts the pacer and
+ * the bots on the instance's own key on the hosted instance, so this version
+ * names them, what each sends, and the monthly minutes, and keeps that
+ * promise for the bike-fit check alone. The instance offers them only to a
+ * rider whose consent to the service is recorded, and asks again for each at
+ * the ride's own switch. ⚠️ **No rider has agreed to the earlier version**:
+ * the hosted beta's first invite is not sent, so no rider is asked again for
+ * this one. A later change to these words needs #3982's re-consent first: the
+ * instance does not yet record which version a rider agreed to.
+ * Approved by the owner on 2026-12-09, with the rulings of that day applied.
+ */
+export function hostedSharedConsent(endpoint: string): HostedInstanceConsent {
+  const own = hostedInstanceConsent(endpoint);
+  const [sent, whose, never, masking, , , moved] = own.paragraphs;
+  return {
+    ...own,
+    paragraphs: [
+      sent ?? '',
+      whose ?? '',
+      never ?? '',
+      (masking ?? '').replace(
+        /Your instance deletes them when you withdraw your agreement\..*$/u,
+        'Your instance deletes them when you withdraw your agreement.',
+      ),
+      `This service is reached on your instance's own key, which whoever runs your instance ` +
+        'pays for, not on a key of yours. It is used for you only while your agreement names ' +
+        `${endpoint}, and only for what your instance gives you on it: a new account's free ` +
+        'write-ups, given once, and, where your instance offers them, some minutes a month of ' +
+        'the AI pacer and AI bots. Your instance tells you how much you have left. A key of ' +
+        'your own, if you store one, takes its place for write-ups and is never counted; the AI ' +
+        'pacer and AI bots are then not offered on this service.',
+      'This agreement also covers the AI pacer and the AI bots, each only once you turn it on ' +
+        'for a ride and agree to it there. Your instance then sends this service the ride as it ' +
+        'stands: for the AI pacer at the start of the ride and then about once every 30 to 60 ' +
+        'seconds, for the AI bots about once a second during the race. For the AI pacer: your ' +
+        "gap to it, whether you are in its draft, the grade ahead, the pacer's last few lines " +
+        'and, from the sensors you have paired, your power per kilogram, cadence and heart ' +
+        'rate, with how they are trending and their zones if you set thresholds. For the AI bots: each bot’s place, ' +
+        'gaps, energy and move, and your place in the race, who is just ahead of you, your gaps, ' +
+        'whether you are drafting, and your watts per kilogram. No place, no name, no date and ' +
+        'nothing of your trainer. Each minute of a ride with one of their questions counts ' +
+        'against your monthly minutes; when they are used, or your instance’s AI budget for the ' +
+        'month is, the ride carries on with the app’s own pacer and bots. The bike-fit check ' +
+        'does not use this service; if it ever does, you are asked again first.',
+      moved ?? '',
+    ],
+  };
+}
+
 /** The consent's switch, naming the endpoint. */
 export function hostedAgreeLabel(endpoint: string): string {
   return `I agree to my instance sending my rides to ${endpoint}`;
@@ -189,12 +256,19 @@ export function hostedKeyHeldText(key: {
   readonly host: string;
   readonly model: string;
   readonly reasoningTokens: number | null;
-  readonly setBy: 'app' | 'operator-command';
+  readonly setBy: 'app' | 'operator-command' | 'instance-shared';
 }): string {
   const reasoning =
     key.reasoningTokens === null
       ? ''
       : ` It may spend ${String(key.reasoningTokens)} tokens reasoning.`;
+  if (key.setBy === 'instance-shared') {
+    // #3512: DRAFT until the owner approves it, as every sentence here is.
+    return (
+      `Your instance offers you its own key for ${key.host}, model ${key.model}. ` +
+      'A key of your own, if you store one, takes its place.'
+    );
+  }
   return key.setBy === 'app'
     ? `Your instance holds your key for ${key.host}, model ${key.model}.${reasoning}`
     : `The operator’s command set this account’s key: ${key.host}, model ${key.model}. ` +

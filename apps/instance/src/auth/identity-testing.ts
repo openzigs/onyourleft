@@ -10,7 +10,7 @@
 
 import { webcrypto } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdtemp, readFile, rm, stat, statfs } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, statfs, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -38,8 +38,9 @@ import {
   type AnalysisJobs,
   type AnalysisJobsOptions,
 } from '../analysis/jobs.ts';
-import { importSecretKey, ownHostedKeyState } from '../analysis/hosted-key.ts';
+import { importSecretKey, jobHostedKeyState, ownHostedKeyState } from '../analysis/hosted-key.ts';
 import { createHostedSettings } from '../analysis/hosted-settings.ts';
+import { createHostedAllowance, type HostedAllowanceOptions } from '../analysis/allowance.ts';
 import { hostedBehindMasking, readMaskingGuard } from '../analysis/hosted.ts';
 import { forgetMaskingOnRefusal } from '../analysis/masking-item.ts';
 import { createLocalModel } from '../analysis/model.ts';
@@ -72,10 +73,16 @@ import { createRecentProblems } from '../log.ts';
 import { createOperate, type OperateRoomSources } from '../operate/operate.ts';
 import { diskSpace, keysState, tunnelReadiness, type StatusSources } from '../operate/status.ts';
 import { createSealed, sha256, type Sealed } from '../sealed/sealed.ts';
-import { sealFor } from '../sealed/sealed-testing.ts';
+import { currentHybridKey, sealFor } from '../sealed/sealed-testing.ts';
 import { matchPath } from '../handler.ts';
 import { ROUTES } from '../routes.ts';
-import { createIdentity, DEFAULT_LIMITS, type Identity, type IdentityOptions } from './identity.ts';
+import {
+  createIdentity,
+  DEFAULT_LIMITS,
+  type Identity,
+  type IdentityOptions,
+  type RecoveryMailer,
+} from './identity.ts';
 import type { SecretFromFile } from '../setup/secrets.ts';
 import { createRouting } from '../routing/routing.ts';
 import type { RoutingEngine } from '../routing/valhalla.ts';
@@ -159,6 +166,8 @@ export interface IdentityInstance {
   readonly mail: { address: string; token: string; subject: string; text: string }[];
   /** Mail a code confirming a recovery address would have sent (#865, #1194). */
   readonly confirmations: { address: string; token: string; subject: string; text: string }[];
+  /** Notices of recovery the instance would have sent (#3743). */
+  readonly notices: { address: string; subject: string; text: string }[];
   /**
    * POST or GET a JSON body; answers the status and the parsed body.
    *
@@ -251,10 +260,48 @@ export interface IdentityInstance {
   close(): Promise<void>;
 }
 
+/** The one {@link migratedDatabase} of this test process. */
+let migrated: Promise<Uint8Array> | undefined;
+
+/**
+ * The bytes of a database file migrated to the latest schema ONCE per test
+ * process, which each world's file starts as (#3943). A world used to run
+ * every migration on an empty file, each its own committed transaction, and a
+ * suite that starts a world per case spent more of its time on that than on
+ * the case. The copy is the same schema: the world's own `openSqlStore` still
+ * runs the migrator over it, finds nothing left to apply, and would apply
+ * anything that were. The migrations themselves are `migrations.test.ts`'s,
+ * from an empty file.
+ *
+ * Held in memory, and its file removed at once: a test process is ended
+ * without running its `exit` listeners, so a file kept for the next world
+ * would be left in the temporary directory by every one.
+ */
+export function migratedDatabase(): Promise<Uint8Array> {
+  migrated ??= (async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-migrated-'));
+    try {
+      const path = join(directory, 'migrated.sqlite');
+      await (await openSqlStore(path)).close();
+      // The last connection's close checkpoints the write-ahead log into the
+      // file and removes it; the file alone would miss what the log held.
+      if (existsSync(`${path}-wal`)) throw new Error('the migrated database kept its log');
+      return new Uint8Array(await readFile(path));
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  })();
+  return migrated;
+}
+
 export async function startIdentityInstance(
   options: Partial<Omit<IdentityOptions, 'store' | 'origin' | 'now' | 'emailRecovery'>> & {
-    /** `'failing'`: email recovery on, with a mail transport that rejects every send. */
-    emailRecovery?: boolean | 'failing';
+    /**
+     * `'failing'`: email recovery on, with a mail transport that rejects every
+     * send. A function: on, with the mailer it makes over the world's store —
+     * the real SMTP mailer at a test's fake server (#3734).
+     */
+    emailRecovery?: boolean | 'failing' | ((store: SqlStore) => RecoveryMailer);
     /**
      * What the identity sees in place of the real store — for putting a
      * check-then-write race in a known order, which two concurrent calls in
@@ -269,6 +316,12 @@ export async function startIdentityInstance(
     roomRoutesSeenBy?: (routes: BlobStore) => BlobStore;
     /** The largest request body, in bytes. 16 KiB unless a test needs files. */
     bodyLimitBytes?: number;
+    /**
+     * Run every migration on this world's own empty file, at the wall clock
+     * of its start, rather than copy {@link migratedDatabase} (#3943): for a
+     * test of what migrating writes into the file, the ledger's stamps.
+     */
+    migrateHere?: boolean;
     /** What `/ready`, `/metrics` and a room's start answer (#780). */
     probes?: InstanceProbes;
     /**
@@ -290,6 +343,8 @@ export async function startIdentityInstance(
     roomCode?: () => string;
     /** `/v1/sealed`'s HPKE port: the instance's own unless a test counts its calls (#1191). */
     sealedPrimitives?: Sealed['primitives'];
+    /** `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913): off unless a test turns it on. */
+    refuseClassical?: boolean;
     /** The route table: the production one unless a test adds a route of its own (#1191). */
     routes?: readonly Route[];
     /**
@@ -310,6 +365,17 @@ export async function startIdentityInstance(
      * this function — a test hands the engine and whatever else it sets.
      */
     analysis?: Omit<AnalysisJobsOptions, 'store' | 'now'>;
+    /**
+     * The hosted allowance (#3513), built over the world's own store and clock
+     * as `instance.ts` builds it, and handed to the jobs and the hosted
+     * settings both. Absent, nothing is metered.
+     */
+    allowance?: Omit<HostedAllowanceOptions, 'store' | 'now'>;
+    /**
+     * Share mode (#3512): the operator's key offered to other riders, for the
+     * hosted settings' status and test question, as `instance.ts` builds it.
+     */
+    shareModelKey?: boolean;
     /**
      * The side camera's pictures (#1106): the local picture model, and the
      * `fetch` a hosted one is reached through. The hosted key is the world's
@@ -339,6 +405,8 @@ export async function startIdentityInstance(
         | 'answerWaitMs'
         | 'warmUpWaitMs'
         | 'logCall'
+        | 'hosted'
+        | 'callId'
       >
     >;
     /**
@@ -391,10 +459,11 @@ export async function startIdentityInstance(
 ): Promise<IdentityInstance> {
   const directory = await mkdtemp(join(tmpdir(), 'oyl-instance-identity-'));
   const path = join(directory, 'instance.sqlite');
-  const store = await openSqlStore(path);
   const mail: { address: string; token: string; subject: string; text: string }[] = [];
   const confirmations: { address: string; token: string; subject: string; text: string }[] = [];
+  const notices: { address: string; subject: string; text: string }[] = [];
   const {
+    migrateHere,
     emailRecovery,
     storeSeenBy,
     probes,
@@ -408,10 +477,13 @@ export async function startIdentityInstance(
     roomLimits,
     roomCode,
     sealedPrimitives,
+    refuseClassical,
     routes,
     keyless,
     startsAt,
     analysis,
+    allowance: allowanceOptions,
+    shareModelKey,
     pictures,
     routing: routingOptions,
     tactics: tacticsOptions,
@@ -425,6 +497,8 @@ export async function startIdentityInstance(
     admin: adminOptions,
     ...rest
   } = options;
+  if (migrateHere !== true) await writeFile(path, await migratedDatabase());
+  const store = await openSqlStore(path);
   const clock: TestClock = { ms: startsAt ?? 1_790_000_000_000 };
   /** The problem lines the handler's sink keeps (#2614), stamped by the world's clock. */
   const problems = createRecentProblems(() => clock.ms);
@@ -439,16 +513,21 @@ export async function startIdentityInstance(
       // that limit sets it.
       // And since #1192 every test of a sealed route is a sealed request, so
       // the sealed limits are not what these tests measured either.
+      // And one athlete's daily count of addresses given (the Fable review of
+      // #3769) would be what the hourly confirmation tests measured. A test
+      // of it sets it; a test's own `limits` replaces every one of these.
       limits: {
         ...DEFAULT_LIMITS,
         registrationPerAddress: { limit: 10_000, windowMs: 60_000 },
         sealedPerSession: { limit: 10_000, windowMs: 60_000 },
         sessionlessSealedPerAddress: { limit: 10_000, windowMs: 60_000 },
+        confirmationRequestsPerAthletePerDay: 10_000,
       },
       ...rest,
       store: storeSeenBy === undefined ? store : storeSeenBy(store),
       origin,
       now: () => clock.ms,
+      ...(typeof emailRecovery === 'function' ? { emailRecovery: emailRecovery(store) } : {}),
       ...(emailRecovery === true || emailRecovery === 'failing'
         ? {
             emailRecovery: {
@@ -460,6 +539,11 @@ export async function startIdentityInstance(
               confirm: (address, token, written) => {
                 if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
                 confirmations.push({ address, token, ...written });
+                return Promise.resolve();
+              },
+              notice: (address, written) => {
+                if (emailRecovery === 'failing') return Promise.reject(new Error('no mail'));
+                notices.push({ address, ...written });
                 return Promise.resolve();
               },
             },
@@ -525,6 +609,8 @@ export async function startIdentityInstance(
       secret: keyless === true ? undefined : secretBytes(7),
       origin,
       now: () => Math.floor(clock.ms / 1000),
+      // #3913: the test runtime is Node 26, which has MLKEM768-X25519.
+      xwing: true,
     });
     if (keyless !== true) await keys.maintain();
     return keys;
@@ -550,13 +636,24 @@ export async function startIdentityInstance(
     store,
     now: () => clock.ms,
     ...(sealedPrimitives === undefined ? {} : { primitives: sealedPrimitives }),
+    ...(refuseClassical === true ? { refuseClassical } : {}),
   });
   // #2709: one model slot, shared by the jobs and the tactics, as `instance.ts` shares it.
   const raceHold = tacticsOptions?.hold ?? createRaceHold({ now: () => clock.ms });
+  const allowance =
+    allowanceOptions === undefined
+      ? undefined
+      : createHostedAllowance({ ...allowanceOptions, store, now: () => clock.ms });
   const analysisJobs =
     analysis === undefined
       ? undefined
-      : createAnalysisJobs({ hold: raceHold, ...analysis, store, now: () => clock.ms });
+      : createAnalysisJobs({
+          hold: raceHold,
+          ...(allowance === undefined ? {} : { allowance }),
+          ...analysis,
+          store,
+          now: () => clock.ms,
+        });
   const tactics = createTactics({
     local: () => Promise.resolve({ offered: false, model: undefined }),
     resolve: () => Promise.reject(new Error('a test resolved a name')),
@@ -572,14 +669,37 @@ export async function startIdentityInstance(
     keyless === true ? Promise.resolve(undefined) : importSecretKey(secretBytes(7));
   const ownKey = async (athleteId: string) =>
     ownHostedKeyState(store, await hostedSecret, athleteId);
+  const jobKey = async (athleteId: string, jobId?: string) =>
+    jobHostedKeyState(
+      store,
+      await hostedSecret,
+      athleteId,
+      jobId,
+      allowance === undefined || allowanceOptions?.settings === undefined
+        ? undefined
+        : {
+            hasHostedAiReservation: (who, job) => store.hasHostedAiReservation(who, job),
+            release: (who, job) => allowance.release(who, job),
+          },
+      shareModelKey === true,
+    );
   const hostedSettings = createHostedSettings({
     store,
     secret: () => hostedSecret,
+    ...(shareModelKey === true ? { sharedKey: true } : {}),
     now: () => clock.ms,
     // As `instance.ts` builds them: the store's consent, key and masking item.
     sources: {
       local: undefined,
-      hostedKey: ownKey,
+      hostedKey: jobKey,
+      ...(shareModelKey === true
+        ? {
+            sharedOperatorKey: async (athleteId, jobId) =>
+              jobId !== undefined && (await store.hasHostedAiReservation(athleteId, jobId))
+                ? (await store.getHostedModelKey())?.athleteId
+                : undefined,
+          }
+        : {}),
       recordedConsent: async (athleteId) => (await store.getHostedConsent(athleteId))?.origin,
       guard: (athleteId) => readMaskingGuard(store, athleteId),
       refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, () => clock.ms),
@@ -590,6 +710,7 @@ export async function startIdentityInstance(
           hostedFetch ?? (() => Promise.reject(new Error('a test reached for the internet'))),
         ),
     },
+    ...(allowance === undefined ? {} : { allowance }),
   });
   const sidePose = createSidePose({
     local: pictures?.local,
@@ -685,6 +806,7 @@ export async function startIdentityInstance(
                     secret: keyless === true ? undefined : secretBytes(7),
                     origin: keyOrigin.value ?? TEST_ORIGIN,
                     now: () => Math.floor(clock.ms / 1000),
+                    xwing: true,
                   }),
               },
               ...(operateRooms === undefined ? {} : { rooms: { ...operateRooms, rooms, nameFor } }),
@@ -776,6 +898,11 @@ export async function startIdentityInstance(
       ...(raw === undefined ? {} : { body: raw }),
       ...(callOptions.token === undefined ? {} : { token: callOptions.token }),
       signer: signer?.signingKey ?? null,
+      // #3913: a world that refuses `v: 1` seals its own calls to the hybrid
+      // key — once it holds one; before, it serves `v: 1` (#3935).
+      ...(refuseClassical === true && (await world.instanceKeys.holdsHybridKey())
+        ? { instanceKey: await currentHybridKey(world) }
+        : {}),
     });
     const headers: Record<string, string> = {
       ...callOptions.headers,
@@ -823,6 +950,10 @@ export async function startIdentityInstance(
     const text = await response.text();
     const body = text === '' ? null : (JSON.parse(text) as unknown);
     remember(callOptions.body, body, signers.get(response));
+    // #3743: every mail is sent after its request is answered. A test reads
+    // `mail` straight after `call`, so `call` waits for the queue; a test of
+    // the queue itself uses `request`, which does not.
+    await identity.mailSettled();
     return { status: response.status, body };
   };
 
@@ -855,6 +986,7 @@ export async function startIdentityInstance(
     tactics,
     admin: madeAdmin.value,
     confirmations,
+    notices,
     call,
     request,
     answeringAs: (path, answer) => async (request) => {

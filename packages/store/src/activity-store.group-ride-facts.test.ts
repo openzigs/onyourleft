@@ -15,7 +15,12 @@ import Dexie from 'dexie';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { groupRideOf } from './persisted';
-import { GROUP_RIDE_LOG_MOST, type GroupRideFact } from './records';
+import {
+  GROUP_RIDE_LOG_MOST,
+  GROUP_RIDE_PULL_SECONDS_LEAST,
+  GROUP_RIDE_PULL_SECONDS_MOST,
+  type GroupRideFact,
+} from './records';
 import { SCHEMA_VERSIONS, TABLE } from './schema';
 import {
   ATHLETE_A,
@@ -117,6 +122,29 @@ const BAD: readonly unknown[] = [
     ...FACT,
     presses: Array.from({ length: GROUP_RIDE_LOG_MOST + 1 }, () => ({ at: 1, press: 'pull-off' })),
   },
+  // #3631: a pull length the rider chose, which the line replays from: its seconds, in range.
+  { ...FACT, presses: [{ at: 20, press: 'pull-length' }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: '40' }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: Number.NaN }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 0 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: -40 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 3_601 }] },
+  // And no other press carries any.
+  { ...FACT, presses: [{ at: 20, press: 'pull-off', seconds: 40 }] },
+  // #3424: a change of the target, which the line replays from: the target it
+  // set, above nought, and when it was taken, never before it was pressed.
+  { ...FACT, presses: [{ at: 20, press: 'faster', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: '9', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'slower', targetSpeed: 0, takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'slower', targetSpeed: Number.NaN, takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 19.5 }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: '21' }] },
+  { ...FACT, presses: [{ at: 20, press: 'faster', targetSpeed: 9, takenAt: 21, seconds: 30 }] },
+  // And no other press carries either.
+  { ...FACT, presses: [{ at: 20, press: 'pull-off', targetSpeed: 9 }] },
+  { ...FACT, presses: [{ at: 20, press: 'sit-in', takenAt: 21 }] },
+  { ...FACT, presses: [{ at: 20, press: 'pull-length', seconds: 40, targetSpeed: 9 }] },
   // #3420: a kind of ride from outside the list, or not a word.
   { ...FACT, kind: 'race' },
   { ...FACT, kind: 'Drop' },
@@ -126,6 +154,12 @@ const BAD: readonly unknown[] = [
   { ...FACT, walkthrough: false },
   { ...FACT, walkthrough: 'yes' },
   { ...FACT, walkthrough: 1 },
+  // #3700: the pull the line was set up with, which the line replays from too.
+  { ...FACT, riderPullSeconds: 0 },
+  { ...FACT, riderPullSeconds: 3_601 },
+  { ...FACT, riderPullSeconds: '60' },
+  { ...FACT, riderPullSeconds: null },
+  { ...FACT, riderPullSeconds: Number.NaN },
 ];
 
 /**
@@ -310,6 +344,88 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.none?.rideFacts?.groupRide).toStrictEqual(FACT);
   });
 
+  it('keeps each Slower and Faster press with the target it set and when it was taken, in order among the others, on a fresh connection; a ride with none reads none (#3424)', async () => {
+    const open = await opened();
+    const changed: GroupRideFact = {
+      ...FACT,
+      version: 18,
+      presses: [
+        { at: 12, press: 'faster', targetSpeed: 8.611, takenAt: 12.25 },
+        { at: 12.1, press: 'sit-in' },
+        { at: 40, press: 'faster', targetSpeed: 8.889, takenAt: 41.5 },
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'slower', targetSpeed: 8.611, takenAt: 90 },
+      ],
+    };
+    const plain: GroupRideFact = {
+      ...FACT,
+      version: 18,
+      presses: [
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'pull-length', seconds: 40 },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: changed } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: plain } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        changed: await store.getActivity(ATHLETE_A, ride.id),
+        plain: await store.getActivity(ATHLETE_A, other.id),
+      }),
+    );
+    expect(read.changed?.rideFacts?.groupRide).toStrictEqual(changed);
+    expect(read.plain?.rideFacts?.groupRide).toStrictEqual(plain);
+    expect(
+      read.plain?.rideFacts?.groupRide?.presses?.some(
+        (each) => each.press === 'slower' || each.press === 'faster',
+      ),
+    ).toBe(false);
+  });
+
+  it('keeps each pull length the rider chose with its seconds, among the other presses (#3631)', async () => {
+    const open = await opened();
+    const chosen: GroupRideFact = {
+      ...FACT,
+      version: 16,
+      presses: [
+        { at: 12, press: 'pull-length', seconds: 40 },
+        { at: 12.5, press: 'pull-length', seconds: 50 },
+        { at: 71, press: 'pull-off' },
+        { at: 90, press: 'pull-length', seconds: 10 },
+        { at: 95, press: 'sit-in' },
+        { at: 140, press: 'pull-length', seconds: 120 },
+      ],
+    };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: chosen } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+      },
+      async (store) => store.getActivity(ATHLETE_A, ride.id),
+    );
+    expect(read?.rideFacts?.groupRide).toStrictEqual(chosen);
+    // The bounds themselves are kept: a window's second, and an hour.
+    const edges: GroupRideFact = {
+      ...FACT,
+      presses: [
+        { at: 1, press: 'pull-length', seconds: GROUP_RIDE_PULL_SECONDS_LEAST },
+        { at: 2, press: 'pull-length', seconds: GROUP_RIDE_PULL_SECONDS_MOST },
+      ],
+    };
+    const edge = rideFor(ATHLETE_A, { rideFacts: { groupRide: edges } });
+    const kept = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(edge);
+      },
+      async (store) => store.getActivity(ATHLETE_A, edge.id),
+    );
+    expect(kept?.rideFacts?.groupRide).toStrictEqual(edges);
+  });
+
   it('keeps a drop ride with its kind and its dropped entries, read on a fresh connection (#3420)', async () => {
     const open = await opened();
     const drop: GroupRideFact = {
@@ -361,6 +477,29 @@ describe('the group ride kept with its ride — #3303', () => {
     expect(read.walked?.rideFacts?.groupRide).toStrictEqual(walked);
     expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
     expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('walkthrough');
+    expect(read.theirs).toBeUndefined();
+  });
+
+  it('keeps the pull the line was set up with, on a fresh connection, and reads none as no field (#3700)', async () => {
+    const open = await opened();
+    const set: GroupRideFact = { ...FACT, version: 24, riderPullSeconds: 60 };
+    const ride = rideFor(ATHLETE_A, { rideFacts: { groupRide: set } });
+    const other = rideFor(ATHLETE_A, { rideFacts: { groupRide: FACT } });
+    const read = await open.roundTrip(
+      async (store) => {
+        await store.putActivity(ride);
+        await store.putActivity(other);
+      },
+      async (store) => ({
+        set: await store.getActivity(ATHLETE_A, ride.id),
+        other: await store.getActivity(ATHLETE_A, other.id),
+        theirs: await store.getActivity(ATHLETE_B, ride.id),
+      }),
+    );
+    expect(read.set?.rideFacts?.groupRide).toStrictEqual(set);
+    expect(read.set?.rideFacts?.groupRide?.riderPullSeconds).toBe(60);
+    expect(read.other?.rideFacts?.groupRide).toStrictEqual(FACT);
+    expect(read.other?.rideFacts?.groupRide).not.toHaveProperty('riderPullSeconds');
     expect(read.theirs).toBeUndefined();
   });
 
@@ -488,20 +627,38 @@ describe('the group ride kept with its ride — #3303', () => {
   });
 
   it('drops a planted fact that does not read on the way OUT, never the ride', async () => {
+    // One ride a planted fact, but one connection a step, not three a fact
+    // (#4074): every ride is written, then every fact planted behind the store,
+    // then every ride read back on a fresh connection.
     const open = await opened();
-    for (const planted of BAD) {
-      const ride = rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } });
-      await open.write(async (store) => store.putActivity(ride));
-      await open.discard();
-      await behindTheStore(open.databaseName, async (raw) => {
-        const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
-        const row = await table.get(ride.id);
-        await table.put({ ...row, rideFacts: { drafted: true, groupRide: planted } });
-      });
-      const read = await open.read((store) => store.getActivity(ATHLETE_A, ride.id));
+    const rides = BAD.map((planted) => ({
+      planted,
+      ride: rideFor(ATHLETE_A, { rideFacts: { drafted: true, groupRide: FACT } }),
+    }));
+    await open.write(async (store) => {
+      for (const { ride } of rides) {
+        await store.putActivity(ride);
+      }
+    });
+    await open.discard();
+    await behindTheStore(open.databaseName, async (raw) => {
+      const table = raw.table<Record<string, unknown>, string>(TABLE.activities);
+      const rows = await table.bulkGet(rides.map(({ ride }) => ride.id));
+      await table.bulkPut(
+        rows.map((row, index) => ({
+          ...row,
+          rideFacts: { drafted: true, groupRide: rides[index]?.planted },
+        })),
+      );
+    });
+    const reads = await open.read(async (store) =>
+      Promise.all(rides.map(async ({ ride }) => store.getActivity(ATHLETE_A, ride.id))),
+    );
+    rides.forEach(({ planted, ride }, index) => {
+      const read = reads[index];
       expect(read?.id, said(planted)).toBe(ride.id);
       expect(read?.rideFacts, said(planted)).toStrictEqual({ drafted: true });
-    }
+    });
   });
 
   it('keeps the coaching level chosen and the instant learn faded, on a fresh connection (#3422)', async () => {

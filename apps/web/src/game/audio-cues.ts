@@ -28,6 +28,11 @@
  *   only when the pitch a rider could hear changes.
  * - **the interval sound** and **the distance sound** — short, played by
  *   {@link RideCues.cue}; their notes are `web-audio.ts`'s.
+ * - **the group ride's cue sounds** (#3306, ADR 0101 D-5) — short, one per
+ *   event kind and one shared by every correction
+ *   ({@link GROUP_RIDE_CUE_SOUND}), played by {@link RideCues.cue} like the two
+ *   above, at {@link RIDE_CUE_LEVEL} on the cue bus. The pull's countdown has
+ *   none.
  *
  * ## ⚠️ Silence is the answer to every "I do not know"
  *
@@ -38,6 +43,14 @@
  *   most dangerous confusion available here.
  * - No target, a muted rider, a rider who never turned sounds on, and a ride
  *   that has not started: silence, and zero calls to the port.
+ *
+ * ## Two sounds with a switch of their own — #3663
+ *
+ * Under the master switch, **the tone** sounds only where the rider also
+ * turned `tone` on (off by default: a continuous sound is the one that tires),
+ * and **the interval sound** only where `blockNotes` is on (on by default).
+ * Both are decided here, so no caller can forget one. The distance sound and
+ * the group ride's cue sounds follow the master switch alone, as before.
  *
  * ## ⚠️ A sound is never the only carrier
  *
@@ -56,6 +69,16 @@
  * - **The distance sound plays only on the frame `announce.ts` SAID the
  *   distance-tick sentence** — unchanged by #448, whose finding was about the
  *   interval sound only.
+ * - **A group ride cue's sound plays on the frame the cue is selected**, as
+ *   the interval sound does (#3306, ADR 0101 D-5.5): `GameView` plays it where
+ *   it hands the cue's sentence to the announcer, so a sentence a higher-ranked
+ *   one takes the window from is dropped and its sound is not. The sentence is
+ *   on the HUD's cue line for its shown time either way (#3305). A correction
+ *   past its limit comes back as a quiet mark, which is no cue, so it has
+ *   neither sentence nor sound; and with no power reading no cue is selected.
+ *   A line of the first-ride walkthrough (#3425) is offered the announcer as
+ *   a cue is, and has no sound ({@link groupRideLineSound}). In *Quiet*
+ *   (#3422) there is no cue line, and every cue still offered plays its sound.
  *
  * A rider with the sound off loses nothing.
  *
@@ -68,8 +91,11 @@
  * press left running, and does nothing at all to one that is not.
  */
 
-import type { CueName, CueOutput } from './audio-port';
+import type { CueKind } from '@onyourleft/domain';
+
+import type { CueName, CueOutput, GroupRideCueName } from './audio-port';
 import type { CuePreference } from './cue-preference';
+import type { GroupRideLineShown } from './hud/group-ride-hud';
 
 /** The tone's pitch on target: A4. */
 export const TONE_CENTRE_HZ = 440;
@@ -90,6 +116,48 @@ const TONE_LEVEL = 0.12;
  * is never louder than one a rider needs mid-ride.
  */
 export const RIDE_CUE_LEVEL = 0.3;
+
+/**
+ * The sound each group ride cue kind plays — #3306, ADR 0101 D-5.2: one of
+ * its own for every event (the drop ride's two and the coaching fade's
+ * included), and **one shared by every correction**, so a
+ * rider hears "you are out of the band" and reads which on the cue line. The
+ * record's type makes a kind without a sound a type error, and
+ * `group-ride/cue-sounds.test.ts` walks every kind and every sound's notes.
+ */
+export const GROUP_RIDE_CUE_SOUND: Readonly<Record<CueKind, GroupRideCueName>> = {
+  'next-up': 'group-next-up',
+  'your-pull': 'group-your-pull',
+  'pull-off': 'group-pull-off',
+  'coming-through': 'group-coming-through',
+  ease: 'group-ease',
+  'last-wheel': 'group-last-wheel',
+  'back-in-line': 'group-back-in-line',
+  'hold-place': 'group-hold-place',
+  'line-up': 'group-line-up',
+  climb: 'group-climb',
+  regroup: 'group-regroup',
+  'drop-warning': 'group-drop-warning',
+  dropped: 'group-dropped',
+  'coaching-fades': 'group-coaching-fades',
+  'close-gap': 'group-correction',
+  surging: 'group-correction',
+  'past-front': 'group-correction',
+  'eased-too-much': 'group-correction',
+  'move-up': 'group-correction',
+  'drop-back': 'group-correction',
+  'shorter-pull': 'group-correction',
+};
+
+/**
+ * The sound for what the cue line has just put up (#3306, #3425): a cue's
+ * kind's, and **none for a line of the first-ride walkthrough**, which is no
+ * cue kind (ADR 0101 D-5.2 gives sounds to kinds) and is read at the rider's
+ * own pace, with no event to hear.
+ */
+export function groupRideLineSound(line: GroupRideLineShown): GroupRideCueName | undefined {
+  return 'kind' in line ? GROUP_RIDE_CUE_SOUND[line.kind] : undefined;
+}
 
 /**
  * The tone's pitch for a power against a target, in whole semitones from
@@ -168,14 +236,14 @@ export class RideCues {
    */
   set(preference: CuePreference): void {
     this.#preference = preference;
-    if (!this.#audible()) this.#silence();
+    if (!this.#toneAudible()) this.#silence();
   }
 
   /** Track power against target. Call as often as readings arrive. */
   tone(input: ToneInput): void {
     const { watts, target } = input;
     if (
-      !this.#audible() ||
+      !this.#toneAudible() ||
       watts === undefined ||
       !Number.isFinite(watts) ||
       target === undefined ||
@@ -198,6 +266,8 @@ export class RideCues {
   /** One short sound — only alongside its sentence. @see the module note */
   cue(name: CueName): void {
     if (!this.#audible()) return;
+    // #3663: the block-change notes have their own switch; no other cue does.
+    if (name === 'interval' && !this.#preference.blockNotes) return;
     this.#output.playCue(name, RIDE_CUE_LEVEL);
   }
 
@@ -228,6 +298,11 @@ export class RideCues {
 
   #audible(): boolean {
     return this.#begun && this.#preference.enabled && !this.#preference.muted;
+  }
+
+  /** #3663: the tone also needs its own switch, which is off unless the rider turned it on. */
+  #toneAudible(): boolean {
+    return this.#audible() && this.#preference.tone;
   }
 
   #silence(): void {

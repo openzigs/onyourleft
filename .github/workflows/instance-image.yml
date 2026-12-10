@@ -7,7 +7,8 @@
 #             as ghcr.io/openzigs/onyourleft-instance:sha-<commit>; signs the
 #             digest with cosign, keyless; runs the verify command
 #             docs/self-hosting/home-machine.md gives an operator against that
-#             digest; reads every layer of each platform for an env file or a
+#             digest; reads every layer of each platform for an env file, a
+#             setuid, setgid or capability file (#4112) or a
 #             secret (scripts/check-image-layers.sh); and makes the bundle
 #             (scripts/make-instance-bundle.sh), whose compose.yaml names the
 #             image BY DIGEST.
@@ -31,7 +32,8 @@
 # a commit, and the two images the build tooling itself runs (binfmt, BuildKit)
 # by digest. WF001 holds: no trigger that runs with secrets on a fork's code.
 #
-# ⚠️ A pull request runs publish and pull-only, like mirror-base-image.yml, so
+# ⚠️ A pull request runs publish and pull-only (as mirror-base-image.yml did
+# until #3776 took its pull request trigger away), so
 # the pipeline is proven on the change that alters it; it pushes only a
 # `sha-` candidate tag and promotes nothing. A fork's pull request has a
 # read-only token and no OIDC token, so it is skipped rather than failing.
@@ -158,9 +160,9 @@ jobs:
           echo "reference=${IMAGE}@${digest}" >> "${GITHUB_OUTPUT}"
           echo "Pushed ${IMAGE}@${digest}"
 
-      #   gh api repos/sigstore/cosign-installer/commits/v4.1.3 --jq .sha
+      #   gh api repos/sigstore/cosign-installer/commits/v4.1.4 --jq .sha
       - name: Install cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
         with:
           cosign-release: v3.1.4
 
@@ -508,8 +510,8 @@ jobs:
 
       # The same pinned action release.yml publishes the APK with: it creates
       # the release for this tag, or adds to the one already there.
-      #   gh api repos/softprops/action-gh-release/commits/v3.0.4 --jq .sha
-      - uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
+      #   gh api repos/softprops/action-gh-release/commits/v3.0.5 --jq .sha
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: ${{ runner.temp }}/bundle/onyourleft-instance-${{ needs.publish.outputs.version }}.zip
           fail_on_unmatched_files: true

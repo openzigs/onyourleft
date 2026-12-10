@@ -1635,3 +1635,49 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   as written (the project, as operator, can read what is synced to it), and D-11's web-build rule
   is unchanged. Every other instance keeps D-6 and D-8 as written. This entry only points there.
   The body above is not edited.
+- **2026-12-05** — **Accepted (owner, 2026-12-05): D-8's account-change notice, as #3744 builds
+  it.** (1) D-8 says a device is shown *"every entry made by a key other than its own"*. A key added
+  is the one exception: its entry is shown on **every key but the one it added**, the key whose link
+  code added it included, because the minting key is the entry's actor. Read as written, a rider
+  with one device who linked a second was told on no device. On the minting device the notice reads
+  *"A new key was added to your account on {day}, by a link code from this device."* Every other
+  entry keeps D-8's rule (`apps/instance/src/auth/identity.ts` §`noticedBy`). (2) The notice of a
+  key added **with a link code** carries a one-tap *"Not mine: revoke the key added on {day}"*,
+  draft wording under D-14 Q6, with no confirmation. It is offered only while that key is live, is
+  not the reading device, and **was added after the reading device was**. A device's mark starts at
+  0, so a newly linked device is also shown the earlier additions, the rider's own older devices
+  among them, and those are revoked from the device list behind its confirmation, as is a key added
+  by recovery (`apps/web/src/instance/account-change-notices.ts` §`newKeyToRevoke`). A key added in
+  the same second as the reading device counts as older, so its notice has no one-tap button. A
+  device that recovers holds the newest key, so it offers no one-tap for keys linked before the
+  recovery; those stay behind the two-step revoke. It adds no authority: a live key could already
+  revoke another with a session alone (R1). The body above is not edited. (#3744)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): D-8 gains a retry for a full reset whose answer
+  was lost** (#3753, the owner's ruling of 2026-12-05 on #3789). A `recover` with the reset may be
+  asked again when its answer never reached the device: the instance replaces the codes once more
+  and answers them, rather than `key_in_use`. Only a recovery code qualifies, never a mailed token
+  (#3795). The retry must come from the same device key the reset added, carry the same code that
+  added it, within ten minutes of the key's addition and before that key first signs in, with
+  nothing done on the account by any other key since. It may be repeated inside that window, each
+  retry voiding the set before it. It applies no other option: a retry that also asks for
+  `revokeOtherKeys` is refused `key_in_use`. It sends no mail, because the first reset already told
+  every address. A key alone is still not enough. The body above is not edited. (#3753)
+- **2026-12-05** — **Accepted (owner, 2026-12-05): the D-8 reset retry also takes the mailed token
+  that made the reset** (#3795, from the security review of #3789). The entry above admits a
+  recovery code only, because a reset voids every outstanding mailed token in the same second it
+  spends one, so the time alone cannot say which token added the key. Migration 0054 records it
+  instead: `recover` writes the key it added on the one token it spent
+  (`email_recovery_token.added_key`). A retry with a mailed token must carry that token, and every
+  other condition of the entry above applies unchanged. A token the reset voided, any other token,
+  or a key alone is still refused `key_in_use`, and the column goes with its row when the athlete is
+  erased. The body above is not edited. (#3795)
+- **2026-12-07** — **[ADR 0109](0109-a-post-quantum-hybrid-kem-for-sealed-requests.md), Accepted on
+  2026-12-07, gives D-1 a second suite beside its own: X-Wing (MLKEM768-X25519, KEM `0x647a`),
+  HKDF-SHA256 and AES-256-GCM, `0x647a / 0x0001 / 0x0002`** (#3903, the owner's request of
+  2026-12-07 for quantum-safe encryption, and the owner's answers of that day). D-3's six-member
+  port grows by that KEM, and on the client by one library until the web views have it; D-4 gains a
+  third instance key in an `oyl-instance-key-v2` statement that old devices skip; D-6's card gains a
+  hybrid-required flag; D-8 and D-9's sessionless routes gain a sealed probe; D-9's envelope gains
+  `v: 2` and its errors two codes; and D-5's no-going-back rule extends to the suite. Every other
+  decision above stands as written, and nothing of ADR 0109 is built until #3913. This entry only
+  points there. The body above is not edited. (#3903)

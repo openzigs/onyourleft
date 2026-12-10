@@ -371,6 +371,12 @@ describe('the Operate area over a scripted instance — #2603', () => {
     expect(operatorActionLabel(action)).toBe(label);
   });
 
+  it('names the host’s revocation of every rider session and invite in words (#3886)', () => {
+    expect(operatorActionLabel('rider_tokens_revoked')).toBe(
+      'Rider sessions and invites revoked on the host',
+    );
+  });
+
   it.each([
     ['admin_passkey_enrolled', 'Admin passkey added'],
     ['admin_passkey_revoked', 'Admin passkey revoked'],

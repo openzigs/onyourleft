@@ -846,7 +846,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_FRAME_TRIANGLES - fullest).toBeLessThan(3 * REALISTIC_PARKED_CAR_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
     // One call of their own, and none on the village's frozen frame, which has no car.
     expect(REALISTIC_PARKED_CAR_DRAW_CALLS).toBe(1);
@@ -915,7 +915,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(fullest + REALISTIC_ROAD_SIGN_TRIANGLES).toBeLessThanOrEqual(REALISTIC_FRAME_TRIANGLES);
     // No ceiling was raised to make the room.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -972,7 +972,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBeGreaterThan(1_000);
     // No ceiling was raised to make the room, triangles or calls.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
@@ -1047,7 +1047,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     // No ceiling was raised to make the room, and one call of its own.
     expect(REALISTIC_FRAME_TRIANGLES).toBe(300_000);
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
-    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(50);
+    expect(REALISTIC_VILLAGE_DRAW_CALLS).toBe(46);
     expect(REALISTIC_FIELD_LIFE_DRAW_CALLS).toBe(1);
   });
 
@@ -1673,10 +1673,12 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(sum((each) => each.role === 'downtown-kit')).toBe(
       estimatedTextureBytes({ width: 2048, height: 2048, bytesPerTexel: 0.5, mipmapped: true }),
     );
-    // #618's criterion: it FALLS, from the ~167 MiB the RGBA8 set was estimated at, the
-    // building atlases on neither side.
+    // #618's criterion: it FALLS, from the ~159 MiB the RGBA8 set is estimated at, the
+    // building atlases on neither side; its floor is 155. #3559: three 0.187's environment
+    // map is 8 MiB smaller than 0.185's (a mipmapped cube, not a cube-UV atlas), on both
+    // sides, which is why the "before" is no longer the ~167 MiB #618 measured.
     const atlasBytes = sum(isBuildingAtlas);
-    expect(before).toBeGreaterThan(160 * 2 ** 20);
+    expect(before).toBeGreaterThan(155 * 2 ** 20);
     expect(total - atlasBytes).toBeLessThan(before - 60 * 2 ** 20);
     // ⚠️ Non-vacuity: the set is real, so the estimate is a real fraction of
     // the ceiling rather than a rounding error under it.
@@ -1993,11 +1995,18 @@ describe('the arithmetic the budget rests on', () => {
     ).toBe(2048 * 1024 * 8);
   });
 
-  it('sizes a 2K sky’s environment the way three 0.185.1’s PMREMGenerator allocates it', () => {
-    // A 512 face — the largest power of two not over 2048 / 4 — three faces
-    // wide and four high, half-float RGBA.
-    expect(environmentMapBytes(2048)).toBe(1536 * 2048 * 8);
-    // And a width that is not a power of two rounds the face DOWN.
-    expect(environmentMapBytes(3000)).toBe(3 * 512 * (4 * 512) * 8);
+  it('sizes a 2K sky’s environment the way three 0.187.0’s PMREMGenerator allocates it', () => {
+    // A 512 face — the largest power of two not over 2048 / 4 — six faces at
+    // half-float RGBA, each with its mip levels down to 8 texels (#3559).
+    const levels = (face: number): number =>
+      [512, 256, 128, 64, 32, 16, 8]
+        .filter((size) => size <= face)
+        .reduce((sum, size) => sum + size * size, 0);
+    expect(environmentMapBytes(2048)).toBe(6 * levels(512) * 8);
+    // A width that is not a power of two rounds the face DOWN.
+    expect(environmentMapBytes(3000)).toBe(6 * levels(512) * 8);
+    // And a face is never under 256, however small the sky.
+    expect(environmentMapBytes(512)).toBe(6 * levels(256) * 8);
+    expect(environmentMapBytes(1024)).toBe(environmentMapBytes(512));
   });
 });

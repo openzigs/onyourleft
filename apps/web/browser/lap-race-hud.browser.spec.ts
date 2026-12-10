@@ -61,10 +61,11 @@ import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, type Insets } fr
 
 import type { Box, LapRaceStageMeasurement } from './lap-race-hud-harness';
 
-import { CUE_KINDS, CUE_LEVEL_KINDS } from '@onyourleft/domain';
+import { CUE_CORRECTION_KINDS, CUE_KINDS, CUE_LEVEL_KINDS } from '@onyourleft/domain';
 
 import {
   GROUP_RIDE_CUE_TEXT,
+  GROUP_RIDE_MARK_TEXT,
   GROUP_RIDE_QUIET_CUE_TEXT,
   GROUP_RIDE_ROLE_TEXT,
 } from '../src/game/hud/group-ride-hud';
@@ -519,12 +520,20 @@ for (const { viewport, text } of CORNER_CASES) {
   });
 }
 
+/**
+ * A corner whose list is still short of its eight lines at 1024×768, so that
+ * it scrolls: the largest text, with the AI bots' sentence under the summary.
+ * At the normal text it did until #2868 put *Use item* on *Pause*'s row,
+ * and there it now holds all eight.
+ */
+const SCROLLING = '?corner=race&text=extra-large&note=ai';
+
 test.describe('#2599 the standings scroll at 1024×768', () => {
   const fourByThree = OVERLAY_VIEWPORTS.find((each) => sized(each) === '1024×768');
   if (fourByThree === undefined) throw new Error('no 4:3 tablet');
 
   test('scroll, hold every racer, and open on the rider’s own line', async ({ page }) => {
-    const measured = await open(page, fourByThree, '?corner=race&text=normal');
+    const measured = await open(page, fourByThree, SCROLLING);
     for (const stage of measured) {
       const list = stage.standingsList;
       expect(list?.scrolls, stage.stage).toBe(true);
@@ -573,7 +582,7 @@ test.describe('#2599 the standings scroll at 1024×768', () => {
     }
 
     test('a finger drawn down scrolls the list up', async ({ page }) => {
-      await open(page, fourByThree, '?corner=race&text=normal');
+      await open(page, fourByThree, SCROLLING);
       await page.evaluate(() => {
         window.scrollTo(0, 0);
       });
@@ -587,7 +596,7 @@ test.describe('#2599 the standings scroll at 1024×768', () => {
     });
 
     test('a finger drawn up on a list at its foot never moves the page', async ({ page }) => {
-      await open(page, fourByThree, '?corner=race&text=normal');
+      await open(page, fourByThree, SCROLLING);
       await page.evaluate(() => {
         window.scrollTo(0, 0);
       });
@@ -603,7 +612,7 @@ test.describe('#2599 the standings scroll at 1024×768', () => {
     test('a swipe that starts on the list and lifts over Use item never presses it', async ({
       page,
     }) => {
-      await open(page, fourByThree, '?corner=race&text=normal');
+      await open(page, fourByThree, SCROLLING);
       await page.evaluate(() => {
         window.scrollTo(0, 0);
       });
@@ -649,7 +658,7 @@ test.describe('#2599 the standings scroll at 1024×768', () => {
     }) => {
       await page.emulateMedia({ reducedMotion: motion });
       await page.clock.install();
-      await open(page, fourByThree, '?corner=race&text=normal');
+      await open(page, fourByThree, SCROLLING);
       await page.evaluate(() => {
         window.scrollTo(0, 0);
       });
@@ -678,10 +687,10 @@ test('#2599 the corner measurement can fail: the list at its full height is on t
 }) => {
   const fourByThree = OVERLAY_VIEWPORTS.find((each) => sized(each) === '1024×768');
   if (fourByThree === undefined) throw new Error('no 4:3 tablet to control at');
-  await open(page, fourByThree, '?corner=race&text=normal');
+  await open(page, fourByThree, SCROLLING);
   await page.addStyleTag({ content: LIST_HEIGHT_UNDONE });
   const undone = await remeasure(page);
-  const faults = undone.flatMap((stage) => cornerFaults(stage, fourByThree, 'normal'));
+  const faults = undone.flatMap((stage) => cornerFaults(stage, fourByThree, 'extra-large'));
   console.log(`#2599 control, 1024×768 with the list at its full height: ${faults.join('; ')}`);
   expect(faults.some((each) => each.includes('over the actions panel'))).toBe(true);
 });
@@ -700,7 +709,9 @@ test('#2599 the corner measurement can fail: the list at its full height is on t
  * (`lap-race-hud-harness.tsx` §`CORNER`): `corner-back` holds nothing, so its
  * controls hide; `corner-middle` holds an item, which holds them drawn (ADR
  * 0075 D-5), so it is each case's control on the same page. `&note=ai` adds
- * the AI bots' sentence, as a race against a rider's own model draws it. The
+ * the AI bots' sentence under the summary: since #2868 the one the standings
+ * still carry, that AI bots are not available (a race against a rider's own
+ * model draws none). The
  * controls' wait runs on Playwright's clock, not a real one.
  *
  * Held, on the tablets — the owner's in the shell with its insets (the
@@ -742,8 +753,10 @@ interface GrowCase {
   readonly note: boolean;
   /**
    * Whether the drawn corner is short of the eight lines here on every
-   * machine measured — by two lines or more on a Mac — so that "it grows" is
-   * asserted of a list that had lines to gain.
+   * machine measured — by a line or more on a Mac — so that "it grows" is
+   * asserted of a list that had lines to gain. Since #2868 (*Use item* on
+   * *Pause*'s row on a landscape tablet) the drawn corner holds all eight on a
+   * Mac in every case but the 4:3 tablet's larger texts with the sentence.
    */
   readonly short: boolean;
 }
@@ -774,15 +787,15 @@ const GROW_CASES: readonly GrowCase[] = [
   { viewport: tablet('1280×800'), text: 'normal', insets: NO_INSETS, note: false, short: false },
   // The owner's tablet in the shell, a race against the rider's own model.
   { viewport: tablet('1280×800'), text: 'normal', insets: IN_THE_SHELL, note: true, short: false },
-  { viewport: tablet('1280×800'), text: 'large', insets: IN_THE_SHELL, note: true, short: true },
+  { viewport: tablet('1280×800'), text: 'large', insets: IN_THE_SHELL, note: true, short: false },
   {
     viewport: tablet('1280×800'),
     text: 'extra-large',
     insets: IN_THE_SHELL,
     note: true,
-    short: true,
+    short: false,
   },
-  { viewport: tablet('1024×768'), text: 'normal', insets: NO_INSETS, note: false, short: true },
+  { viewport: tablet('1024×768'), text: 'normal', insets: NO_INSETS, note: false, short: false },
   { viewport: tablet('1024×768'), text: 'large', insets: NO_INSETS, note: true, short: true },
   { viewport: tablet('1024×768'), text: 'extra-large', insets: NO_INSETS, note: true, short: true },
   // Upright there is room for every line already: nothing to gain, nothing lost.
@@ -1027,7 +1040,9 @@ test.describe('#2837 a lap race’s standings take the room the hidden controls 
         (coming[index] ?? 0) + 1,
       );
     });
-    expect(tops.ended - inPlace, `${where}: down by most of the panel`).toBeGreaterThan(100);
+    expect(tops.ended - inPlace, `${where}: down by most of the panel`).toBeGreaterThan(
+      (drawn.actions?.height ?? Number.NaN) / 2,
+    );
   });
 
   test('on a phone, where no standings are drawn, the hidden panel stays where it was', async ({
@@ -1091,6 +1106,10 @@ const GROUP_STAGES = [
   'group-off-back',
   'group-dropped',
   'group-waiting',
+  'group-placed',
+  'group-turn',
+  'group-marked',
+  'group-pacing',
 ] as const;
 /** #3420: dropped, or warned off the back, the strip's first field says so, with the gap to the group in place of a place. */
 const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
@@ -1101,6 +1120,10 @@ const readingsOf = (stage: LapRaceStageMeasurement): readonly string[] =>
       : GROUP_READINGS;
 const LONGEST_CUE = [...CUE_KINDS]
   .map((kind) => GROUP_RIDE_CUE_TEXT[kind])
+  .sort((a, b) => b.length - a.length)[0] as string;
+/** #3446: the quiet mark with the most words, as the harness's `group-marked` stage draws it. */
+const LONGEST_MARK = [...CUE_CORRECTION_KINDS]
+  .map((kind) => GROUP_RIDE_MARK_TEXT[kind])
   .sort((a, b) => b.length - a.length)[0] as string;
 
 /** The strip's fields and the cue line as CSS that undoes #3305's placing: the control. */
@@ -1151,6 +1174,58 @@ function groupFaults(stage: LapRaceStageMeasurement, viewport: Viewport): string
   return faults;
 }
 
+/**
+ * #3446: what is wrong with the quiet mark on `marked`'s *Group* field,
+ * against the same field unmarked on `unmarked`; empty when nothing is. The
+ * mark's outline is a ring from the field's box grown by its offset to that
+ * grown again by its width: the field's label, value and phrase must lie
+ * wholly inside the ring, never under it, and the ring on no other field. And
+ * the mark moves nothing: the field, its label and its value are where they
+ * are unmarked, to a pixel.
+ */
+function markFaults(marked: LapRaceStageMeasurement, unmarked: LapRaceStageMeasurement): string[] {
+  const faults: string[] = [];
+  const on = field(marked, 'Group');
+  const off = field(unmarked, 'Group');
+  if (on.outlineStyle !== 'dashed') faults.push(`the mark's outline is ${on.outlineStyle}`);
+  if (on.outlineWidth < 2) faults.push(`the mark's outline is ${String(on.outlineWidth)} px`);
+  const grow = (box: Box, by: number): Box => ({
+    left: box.left - by,
+    top: box.top - by,
+    right: box.right + by,
+    bottom: box.bottom + by,
+    width: box.width + 2 * by,
+    height: box.height + 2 * by,
+  });
+  const inner = grow(on.box, on.outlineOffset);
+  const outer = grow(on.box, on.outlineOffset + on.outlineWidth);
+  for (const { part, box } of on.content.filter((each) => laidOut(each.box))) {
+    const clear =
+      box.left >= inner.left - 0.5 &&
+      box.right <= inner.right + 0.5 &&
+      box.top >= inner.top - 0.5 &&
+      box.bottom <= inner.bottom + 0.5;
+    if (!clear) faults.push(`the mark's outline is drawn over the field's ${part}`);
+  }
+  for (const other of marked.fields.filter((each) => each.label !== 'Group' && laidOut(each.box))) {
+    if (overlap(outer, other.box)) faults.push(`the mark's outline is on ${other.label}`);
+  }
+  const moved = (a: Box, b: Box): boolean =>
+    Math.abs(a.left - b.left) > 1 || Math.abs(a.top - b.top) > 1;
+  if (moved(on.box, off.box)) faults.push('the marked field is not where it is unmarked');
+  for (const part of ['label', 'value'] as const) {
+    const a = on.content.find((each) => each.part === part);
+    const b = off.content.find((each) => each.part === part);
+    if (a === undefined || b === undefined) faults.push(`no ${part} to compare`);
+    else if (moved(a.box, b.box)) faults.push(`the mark moves the field's ${part}`);
+  }
+  return faults;
+}
+
+/** #3446's control: the quiet mark's outline as #3446 first drew it, inside the field's box. */
+const MARK_DRAWN_INSIDE = `
+  .oyl-hud__field--group-ride.oyl-hud__field--alert { outline-offset: -3px !important; }`;
+
 for (const viewport of OVERLAY_VIEWPORTS) {
   test(`#3305 a group ride's role strip and cue line fit beside the HUD's fields — ${viewport.name}`, async ({
     page,
@@ -1172,7 +1247,22 @@ for (const viewport of OVERLAY_VIEWPORTS) {
     );
     // #3421: the line held for the rider.
     expect(field(stageOf(measured, 'group-waiting'), 'Group').detail).toBe('for you');
+    // #3622: the rules' seat, where it is not the place shown.
+    expect(field(stageOf(measured, 'group-placed'), 'In line').detail).toBe('Your place 8 of 8');
+    // #3632: held for a rider on its wheel, its speed and that it rides at their pace.
+    expect(field(stageOf(measured, 'group-pacing'), 'Group').detail).toBe('Riding at your pace');
+    // #3655: how far off the rider's turn is, at its widest.
+    expect(field(stageOf(measured, 'group-turn'), 'In line').detail).toBe(
+      'Front in 7 riders · ~115 s',
+    );
     expect(field(stageOf(measured, 'group-dropped'), 'Dropped').detail).toBe('behind the group');
+    // #3446: the longest quiet mark, on the strip in place of the average chosen.
+    expect(field(stageOf(measured, 'group-marked'), 'Group').detail).toBe(LONGEST_MARK);
+    // #3446: the mark's outline over no content, and moving nothing.
+    expect(
+      markFaults(stageOf(measured, 'group-marked'), stageOf(measured, 'group-wheel')),
+      viewport.name,
+    ).toEqual([]);
     // On a phone the strip adds no row: the wind and the ghost's gap give way to it.
     if (!isTablet(viewport)) {
       const none = stageOf(await open(page, viewport), 'none');
@@ -1306,6 +1396,18 @@ test('#3420 a drop ride’s countdown and the gap to the group at 1280×800 — 
   }
 });
 
+test('#3655 how far off the rider’s turn is at 1280×800 — photographed for the owner', async ({
+  page,
+}, testInfo) => {
+  const viewport = tablet('1280×800');
+  const measured = await open(page, viewport, '?group=ride');
+  expect(groupFaults(stageOf(measured, 'group-turn'), viewport)).toEqual([]);
+  // Written to the test's output too, so a local run leaves the file.
+  const path = testInfo.outputPath('3655-group-turn-1280x800.png');
+  await page.locator('[data-oyl-lap-race-stage="group-turn"]').screenshot({ path });
+  await testInfo.attach('3655-group-turn-1280x800', { path, contentType: 'image/png' });
+});
+
 test('#3305 the group ride measurement can fail: with the give-way rule undone, the strip adds a row on a phone', async ({
   page,
 }) => {
@@ -1402,6 +1504,215 @@ test.describe('#3371 the pull-off button says whether it can be used', () => {
       const path = testInfo.outputPath(`3371-${stage}-1280x800.png`);
       await page.locator(`[data-oyl-lap-race-stage="${stage}"]`).screenshot({ path });
       await testInfo.attach(`3371-${stage}-1280x800`, { path, contentType: 'image/png' });
+    }
+  });
+});
+
+/**
+ * #3631 — a group ride's pull length on the tablet (`lap-race-hud.html?group=controls`,
+ * the control at *120 s*, its widest, with *Longer pull* at its end): each of
+ * its two buttons the ride-time 48 px each way and 8 px from its neighbours,
+ * the length between them on one line, and the group inside the actions
+ * panel. The owner's photograph is a real ride's
+ * (`ride-hud-group.browser.spec.ts` §"#3631").
+ */
+test('#3631 the pull length is two 48 px buttons either side of the length, at 1280×800', async ({
+  page,
+}) => {
+  await open(page, tablet('1280×800'), '?group=controls');
+  const measured = await page
+    .locator('[data-oyl-lap-race-stage="pull-off-off-front"]')
+    .evaluate((stage) => {
+      const box = (element: Element | null): DOMRect => {
+        if (element === null) throw new Error('the pull length is not drawn');
+        return element.getBoundingClientRect();
+      };
+      const group = stage.querySelector('.oyl-hud__pull-length');
+      const [shorter, longer] = [...(group?.querySelectorAll('button') ?? [])];
+      const now = group?.querySelector('.oyl-hud__pull-length-now') ?? null;
+      const value = group?.querySelector('.oyl-hud__pull-length-value') ?? null;
+      const plain = (
+        rect: DOMRect,
+      ): {
+        left: number;
+        right: number;
+        top: number;
+        bottom: number;
+        width: number;
+        height: number;
+      } => ({
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      });
+      return {
+        shorter: plain(box(shorter ?? null)),
+        longer: plain(box(longer ?? null)),
+        now: plain(box(now)),
+        valueLines: value === null ? 0 : value.getClientRects().length,
+        text: (now?.textContent ?? '').replace(/\s+/g, ' ').trim(),
+        group: plain(box(group)),
+        sitIn: plain(
+          box(
+            [...stage.querySelectorAll('button')].find((b) => b.textContent === 'Sit in') ?? null,
+          ),
+        ),
+        panel: plain(box(stage.querySelector('.oyl-hud__actions'))),
+        stage: plain(stage.getBoundingClientRect()),
+        disabled: [shorter, longer].map((each) => each?.getAttribute('aria-disabled') ?? null),
+        edges: [shorter, longer].map((each) =>
+          each === undefined ? '' : getComputedStyle(each).borderTopStyle,
+        ),
+      };
+    });
+  console.log(`#3631 the pull length at 1280×800: ${JSON.stringify(measured)}`);
+  expect(measured.text).toBe('Pull length 120 s');
+  expect(measured.valueLines).toBe(1);
+  // The ride-time target, 48 px at the least each way.
+  for (const step of [measured.shorter, measured.longer]) {
+    expect(step.width).toBeGreaterThanOrEqual(48);
+    expect(step.height).toBeGreaterThanOrEqual(48);
+  }
+  // Shorter, the length, longer, left to right, none on another, and Android's 8 dp from Sit in.
+  expect(measured.shorter.right).toBeLessThanOrEqual(measured.now.left);
+  expect(measured.now.right).toBeLessThanOrEqual(measured.longer.left);
+  expect(measured.longer.left - measured.shorter.right).toBeGreaterThanOrEqual(8);
+  expect(measured.group.top - measured.sitIn.bottom).toBeGreaterThanOrEqual(8 - 0.5);
+  // Inside the actions panel, which holds it whole.
+  expect(measured.group.left).toBeGreaterThanOrEqual(measured.panel.left);
+  expect(measured.group.right).toBeLessThanOrEqual(measured.panel.right + 0.5);
+  expect(measured.group.bottom).toBeLessThanOrEqual(measured.panel.bottom + 0.5);
+  // And the panel inside the stage: nothing of it is below the screen's edge.
+  expect(measured.panel.bottom).toBeLessThanOrEqual(measured.stage.bottom + 0.5);
+  // At its end of the range the button says so by shape as well as ink.
+  expect(measured.disabled).toEqual([null, 'true']);
+  expect(measured.edges).toEqual(['solid', 'dashed']);
+});
+
+test('#3446 the quiet mark measurement can fail: with the outline drawn inside the field, it is over the content', async ({
+  page,
+}) => {
+  const viewport = tablet('1280×800');
+  await open(page, viewport, '?group=ride');
+  await page.addStyleTag({ content: MARK_DRAWN_INSIDE });
+  const measured = await remeasure(page);
+  expect(
+    markFaults(stageOf(measured, 'group-marked'), stageOf(measured, 'group-wheel')),
+  ).not.toEqual([]);
+});
+
+/*
+ * #2868 — MORE STANDINGS LINES WHILE THE CONTROLS ARE DRAWN.
+ *
+ * The owner's report of 2026-11-18, *"Can only see 3 people"*, was at the
+ * race's start, when the ride controls are drawn. Two things give the
+ * standings room then:
+ *
+ * - on a landscape tablet *Use item* is on *Pause*'s row (`theme.css`
+ *   §"#2868"), so the actions panel is a row shorter;
+ * - the AI bots' sentence that the race is against the rider's own model is
+ *   said on the pre-race screen, not under the standings' summary
+ *   (`ride-race.ts` §`lapRaceStandingsNote`), so a race against AI bots draws
+ *   the corner as `?corner=race` does, with no sentence.
+ *
+ * Held, on the owner's tablet in the shell and on the 4:3 tablet, at every
+ * text size, with the controls drawn: *Use item* on *Pause*'s row, inside the
+ * actions panel, at #94's 72 px floor and 8 px or more from the control
+ * before it (#669); the actions panel over no part of the leaning rider;
+ * #2599's corner whole; and at least {@link DRAWN_LINES_AT_LEAST} of the
+ * eight lines in view — the issue's target, 7 to 8 at 1280×800 at the large
+ * text. A Mac holds all 8 in every one of these cases.
+ *
+ * The control puts the panel's children back in one column, as before
+ * #2868: *Use item* is then under *Pause*, and the standings hold fewer
+ * lines than the target.
+ */
+
+/** The fewest of the eight lines in view with the controls drawn (#2868's target). */
+const DRAWN_LINES_AT_LEAST = 7;
+
+/** `theme.css` §"#2868" undone: the actions panel's children in one column. */
+const ONE_COLUMN = `
+  .oyl-game--riding .oyl-hud .oyl-hud__actions { flex-direction: column !important; }`;
+
+const ROW_CASES = (['normal', 'large', 'extra-large'] as const).flatMap((text) => [
+  { viewport: tablet('1280×800'), insets: IN_THE_SHELL, text },
+  { viewport: tablet('1024×768'), insets: NO_INSETS, text },
+]);
+
+function rowName(each: (typeof ROW_CASES)[number]): string {
+  const shell = each.insets === NO_INSETS ? '' : ', in the shell';
+  return `${each.viewport.name}${shell}, ${each.text} text`;
+}
+
+/** What is wrong with *Use item*'s place on one stage, as sentences. */
+function rowFaults(stage: LapRaceStageMeasurement, viewport: Viewport): string[] {
+  const faults: string[] = [];
+  const named = (label: string): Box | undefined =>
+    stage.controls.find((each) => each.label === label)?.box;
+  const pause = named('Pause');
+  const item = named('Use item');
+  const { actions } = stage;
+  if (pause === undefined || item === undefined || actions === undefined) {
+    return ['no Pause, no Use item or no actions panel'];
+  }
+  if (Math.abs(item.top - pause.top) > 1) {
+    faults.push(`Use item at ${item.top.toFixed(0)}, Pause at ${pause.top.toFixed(0)}`);
+  }
+  if (!within(item, actions)) faults.push('Use item out of the actions panel');
+  if (!inside(item, viewport)) faults.push('Use item off the stage');
+  if (item.width < 72 || item.height < 72) {
+    faults.push(`Use item ${item.width.toFixed(0)}×${item.height.toFixed(0)}`);
+  }
+  // The control just before it on its row, by where each is drawn.
+  const before = stage.controls
+    .map((each) => each.box)
+    .filter((box) => box.bottom > item.top && box.top < item.bottom)
+    .filter((box) => box.right <= item.left + 1)
+    .sort((a, b) => b.right - a.right)[0];
+  if (before !== undefined && item.left - before.right < 8 - 0.5) {
+    faults.push(`Use item ${(item.left - before.right).toFixed(1)} px from the control before it`);
+  }
+  if (overlap(actions, riderBox(viewport))) faults.push('the actions panel over the rider');
+  return faults;
+}
+
+test.describe('#2868 more standings lines while the controls are drawn', () => {
+  for (const each of ROW_CASES) {
+    test(`Use item on Pause’s row, and ${String(DRAWN_LINES_AT_LEAST)} or more lines in view — ${rowName(each)}`, async ({
+      page,
+    }) => {
+      if (each.insets !== NO_INSETS) await applyInsets(page, each.insets);
+      const measured = await open(page, each.viewport, `?corner=race&text=${each.text}`);
+      for (const stage of measured) {
+        const at = `${rowName(each)}, ${stage.stage}`;
+        const inView = linesInView(stage);
+        console.log(`#2868 ${at}: ${String(inView)} of 8 lines in view, the controls drawn`);
+        expect(rowFaults(stage, each.viewport), at).toEqual([]);
+        expect(cornerFaults(stage, each.viewport, each.text, false), at).toEqual([]);
+        expect(inView, at).toBeGreaterThanOrEqual(DRAWN_LINES_AT_LEAST);
+      }
+    });
+  }
+
+  test('the row can fail: in one column, Use item is under Pause and the standings hold fewer lines — a 4:3 tablet', async ({
+    page,
+  }) => {
+    const fourByThree = tablet('1024×768');
+    await open(page, fourByThree, '?corner=race&text=large');
+    await page.addStyleTag({ content: ONE_COLUMN });
+    await expect
+      .poll(async () => Math.min(...(await remeasure(page)).map((stage) => linesInView(stage))), {
+        message: 'the standings measured again for the taller panel',
+      })
+      .toBeLessThan(DRAWN_LINES_AT_LEAST);
+    for (const stage of await remeasure(page)) {
+      const faults = rowFaults(stage, fourByThree);
+      console.log(`#2868 control, ${stage.stage} in one column: ${faults.join('; ')}`);
+      expect(faults.some((fault) => fault.startsWith('Use item at'))).toBe(true);
     }
   });
 });

@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  bluetoothShell,
   isAndroidShell,
   isNativeShell,
   shellKind,
@@ -116,5 +117,12 @@ describe('which native shell this is — #1755', () => {
 
   it('keeps the iOS app native, for the BLE transport and the sealed offer', () => {
     expect(isNativeShell(shell('ios'))).toBe(true);
+  });
+
+  it('gives the BLE transport iOS’s traits in the iOS app only — #1762', () => {
+    expect(bluetoothShell(shell('ios'))).toBe('ios');
+    expect(bluetoothShell(shell('android'))).toBe('android');
+    // Any other native platform keeps Android's, as #3239's wording does.
+    expect(bluetoothShell(shell('electron'))).toBe('android');
   });
 });

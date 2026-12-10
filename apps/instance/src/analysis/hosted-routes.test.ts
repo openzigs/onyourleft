@@ -20,7 +20,11 @@ import {
   type ScriptedReply,
 } from './fake-model-server-testing.ts';
 import { MARKER, MARKER_KEY } from './hosted-key-testing.ts';
-import { HOSTED_KEY_NEEDS_SECRET, type HostedStatus } from './hosted-settings.ts';
+import {
+  DEFAULT_HOSTED_TESTS,
+  HOSTED_KEY_NEEDS_SECRET,
+  type HostedStatus,
+} from './hosted-settings.ts';
 import {
   HOSTED_TEST_ANSWER_TOKENS,
   HOSTED_TEST_QUESTION,
@@ -67,6 +71,7 @@ describe('a rider’s own hosted key (#1199)', () => {
       },
       consent: null,
       offered: OFFERED,
+      allowance: null,
     };
     expect(set.body).toEqual(expected);
     expect(await world.call('GET', '/v1/analysis/hosted', { token })).toEqual({
@@ -132,10 +137,10 @@ describe('a rider’s own hosted key (#1199)', () => {
     await world.call('POST', '/v1/analysis/hosted/key', { token: a!.token, body: KEY_BODY });
     expect(await world.call('GET', '/v1/analysis/hosted', { token: b!.token })).toEqual({
       status: 200,
-      body: { key: null, consent: null, offered: OFFERED },
+      body: { key: null, consent: null, offered: OFFERED, allowance: null },
     });
     const cleared = await world.call('DELETE', '/v1/analysis/hosted/key', { token: b!.token });
-    expect(cleared.body).toEqual({ key: null, consent: null, offered: OFFERED });
+    expect(cleared.body).toEqual({ key: null, consent: null, offered: OFFERED, allowance: null });
     expect(
       ((await world.call('GET', '/v1/analysis/hosted', { token: a!.token })).body as HostedStatus)
         .key,
@@ -226,10 +231,11 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
         key: null,
         consent: { origin: 'https://models.example', recordedAt: 1_790_000_456 },
         offered: OFFERED,
+        allowance: null,
       },
     });
     const withdrawn = await world.call('DELETE', '/v1/analysis/hosted/consent', { token });
-    expect(withdrawn.body).toEqual({ key: null, consent: null, offered: OFFERED });
+    expect(withdrawn.body).toEqual({ key: null, consent: null, offered: OFFERED, allowance: null });
   });
 
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {
@@ -640,5 +646,228 @@ describe('the test question (#1251, #1104 B1 question 2)', () => {
     expect(sent).toHaveLength(1);
     // Once it has finished, the next is let through.
     expect((await ask()).status).toBe(200);
+  });
+});
+
+describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', () => {
+  async function sharedWorld(share: boolean) {
+    const synced = await syncWorld(2, share ? { shareModelKey: true } : {});
+    world = synced.world;
+    const [operator, rider] = synced.riders;
+    await world.freshRead((store) =>
+      store.putHostedModelKey(operator!.athleteId, {
+        url: 'https://operator.example/v1',
+        model: 'operators',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 5,
+      }),
+    );
+    return { w: world, operator: operator!, rider: rider! };
+  }
+
+  it('shows a rider with no key of their own the service it would go to, by name, as instance-shared', async () => {
+    const { w, rider } = await sharedWorld(true);
+    const status = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    // The service's origin only: never the operator's full URL, nor when they set it.
+    expect(status.key).toEqual({
+      url: 'https://operator.example',
+      model: 'operators',
+      setAt: 0,
+      reasoningTokens: null,
+      setBy: 'instance-shared',
+    });
+    // A key of their own takes its place.
+    await w.call('POST', '/v1/analysis/hosted/key', { token: rider.token, body: KEY_BODY });
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .key?.setBy,
+    ).toBe('app');
+  });
+
+  it('records a consent as given to the shared key only where the rider reads the shared key at that origin (#3991)', async () => {
+    const consent = (
+      w: Awaited<ReturnType<typeof sharedWorld>>['w'],
+      token: string,
+      endpoint: string,
+    ) => w.call('POST', '/v1/analysis/hosted/consent', { token, body: { endpoint } });
+    const { w, operator, rider } = await sharedWorld(true);
+    expect((await consent(w, rider.token, 'https://operator.example')).status).toBe(200);
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+      shared: true,
+    });
+    // Another origin than the shared key's is not the shared key.
+    await consent(w, rider.token, 'https://elsewhere.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+    // The key's holder agrees to their own key.
+    await consent(w, operator.token, 'https://operator.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(operator.athleteId)))?.shared,
+    ).toBeUndefined();
+    // A rider with a key of their own agrees to it, at the same service too.
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    await consent(w, rider.token, 'https://operator.example');
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+  });
+
+  it('reports a consent the shared key refuses as not given, so the rider is asked again (#4071, the reviews of #3999)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    const read = async () =>
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .consent;
+    // Agreed to the shared key at its origin: given.
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await read()).toMatchObject({ origin: 'https://operator.example' });
+    // A key of their own at the same origin makes the consent theirs (`shared` reset).
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    expect(await read()).toMatchObject({ origin: 'https://operator.example' });
+    // Removed as Share mode off removes it, which withdraws nothing: the rider
+    // reads the shared key again, under a consent its use refuses.
+    await w.freshRead((store) => store.clearAthleteHostedKey(rider.athleteId));
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+    });
+    const status = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(status.key?.setBy).toBe('instance-shared');
+    expect(status.consent).toBeNull();
+    // Agreeing again, to the shared key's words, is given.
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await read()).toMatchObject({ origin: 'https://operator.example' });
+  });
+
+  it('records no consent as the shared key’s where Share mode is off (#3991)', async () => {
+    const { w, rider } = await sharedWorld(false);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+    });
+    expect(
+      (await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.shared,
+    ).toBeUndefined();
+  });
+
+  it('shows another rider nothing of the operator’s key where Share mode is off', async () => {
+    const { w, rider } = await sharedWorld(false);
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .key,
+    ).toBeNull();
+  });
+
+  it('never carries a consent given to the rider’s own key over to the shared key: removing it withdraws the consent and the list (the Fable review of #3979)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    // The rider's own key at the operator's own service, their consent to it, and their list.
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    const put = await w.call('POST', `/v1/sync/items/masking/${MASKING_ITEM_KEY}`, {
+      token: rider.token,
+      body: { body: JSON.stringify({ words: ['Zennor'], zones: [] }) },
+    });
+    expect(put.status).toBe(200);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    const cleared = (await w.call('DELETE', '/v1/analysis/hosted/key', { token: rider.token }))
+      .body as HostedStatus;
+    expect(cleared.key?.setBy).toBe('instance-shared');
+    expect(cleared.consent).toBeNull();
+    // Read back as a later read and a hosted job read them.
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .consent,
+    ).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
+  });
+
+  it('withdraws nothing when the rider had no key of their own to remove: their consent to the shared key and their list stay (the review of #3979)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    const put = await w.call('POST', `/v1/sync/items/masking/${MASKING_ITEM_KEY}`, {
+      token: rider.token,
+      body: { body: JSON.stringify({ words: ['Zennor'], zones: [] }) },
+    });
+    expect(put.status).toBe(200);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    const cleared = (await w.call('DELETE', '/v1/analysis/hosted/key', { token: rider.token }))
+      .body as HostedStatus;
+    expect(cleared.key?.setBy).toBe('instance-shared');
+    expect(cleared.consent?.origin).toBe('https://operator.example');
+    expect((await w.freshRead((store) => store.getHostedConsent(rider.athleteId)))?.origin).toBe(
+      'https://operator.example',
+    );
+    expect(
+      await w.freshRead((store) => readMaskingGuard(store, rider.athleteId)),
+    ).not.toBeUndefined();
+  });
+
+  it('keeps the consent of a rider whose removed key leaves nothing shared to fall back to (Share mode off)', async () => {
+    const { w, rider } = await sharedWorld(false);
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    const cleared = (await w.call('DELETE', '/v1/analysis/hosted/key', { token: rider.token }))
+      .body as HostedStatus;
+    expect(cleared.key).toBeNull();
+    expect(cleared.consent?.origin).toBe('https://operator.example');
+  });
+
+  it('never sends the test question on the shared key, even with a consent naming it', async () => {
+    const { w, rider } = await sharedWorld(true);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    expect(await w.call('POST', '/v1/analysis/hosted/test', { token: rider.token })).toEqual({
+      status: 200,
+      body: { result: 'not-ready', reasoned: false },
+    });
+  });
+
+  it('turns the test question away on the shared key before it reaches for a key, so it spends none of the rider’s tests (the Fable review of #3979)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://operator.example' },
+    });
+    // More asks than the limit allows: each one stops at the guard, so none is counted.
+    for (let n = 0; n <= DEFAULT_HOSTED_TESTS.limit; n += 1) {
+      expect(await w.call('POST', '/v1/analysis/hosted/test', { token: rider.token })).toEqual({
+        status: 200,
+        body: { result: 'not-ready', reasoned: false },
+      });
+    }
   });
 });

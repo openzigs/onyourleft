@@ -87,6 +87,7 @@ import { ChartSlot } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
 import { StatusMessage } from '../design/StatusMessage';
 import {
+  pluralCount,
   ELAPSED_TIME_LABEL,
   formatDuration,
   formatPowerValue,
@@ -130,6 +131,11 @@ import { RideSnapshotsSection } from '../detail/RideSnapshotsSection';
 import type { RideSnapshotsPort } from '../detail/ride-snapshots-port';
 import { RideWriteUpSection } from '../detail/RideWriteUpSection';
 import { RaceConsentSection } from '../detail/RaceConsentSection';
+import { RideActions } from '../detail/RideActions';
+import { RouteFromRideSection } from '../detail/RouteFromRideSection';
+import type { InstancePort } from '../instance/instance-port';
+import type { LibraryPort } from '../library/store-port';
+import { rideTitle } from '../library/ride-title';
 import { MAXIMUM_RIDE_NOTE_CHARACTERS } from '@onyourleft/store';
 import { RiderTextBox } from '../rider-text/RiderTextBox';
 import type { RiderTextPort } from '../rider-text/rider-text-port';
@@ -157,6 +163,7 @@ import { DRAFTED_RIDE_NOTE, DRAFTED_RIDE_TEXT } from '../game/solo-draft';
 import type { MapPort } from '../map/port';
 import { trackGeometry, type TrackGeometry } from '../map/track';
 import { raceFactTerm, raceFactText } from '../rooms/race-result';
+import { useOffered } from '../shell/offered';
 import { hrefFor, routeById } from '../shell/routes';
 
 /**
@@ -234,6 +241,19 @@ export interface ActivityDetailViewProps {
    * draws neither its own name nor {@link WayOut}.
    */
   readonly embedded?: boolean | undefined;
+  /**
+   * #4009: where the page's *Delete* deletes — the library's port, which
+   * forgets what else was kept about the ride (`library/store-port.ts`
+   * §`forgettingOnDelete`). `undefined` and the page offers *Export* alone.
+   */
+  readonly library?: LibraryPort | undefined;
+  /** #4009: asked only whether this device has an instance, for the delete dialog's words. */
+  readonly instance?: InstancePort | undefined;
+  /**
+   * #4009: after the page's delete — History's pane goes back to its list,
+   * which it reads again. Left out, the page goes to the History list.
+   */
+  readonly onDeleted?: (() => void) | undefined;
 }
 
 /**
@@ -246,6 +266,13 @@ export interface ActivityDetailViewProps {
  * read has begun.
  */
 export const READING_RIDE_TEXT = 'Reading this ride from the store on this device…';
+
+/** #4009: a ride with readings and none of them a chart's, which kept no track. */
+export const NO_CHARTS_TEXT = 'This ride kept no sensor readings, so there is nothing to chart.';
+
+/** #4009: the same, for a ride that kept a track — which is on the map below. */
+export const NO_CHARTS_WITH_TRACK_TEXT =
+  'This ride kept its GPS track and no sensor readings, so there is nothing to chart.';
 
 type OverviewState =
   | { readonly kind: 'loading' }
@@ -334,7 +361,12 @@ export function ActivityDetailView({
   analysis,
   snapshots,
   embedded = false,
+  library,
+  instance,
+  onDeleted,
 }: ActivityDetailViewProps): JSX.Element {
+  // #1780: the write-up and the race consent need an instance, not offered on iOS.
+  const offered = useOffered();
   // Read once, when the screen opens: the switch is on the Settings screen, so
   // it cannot change while this one is showing.
   const [tiles] = useState(() => readMapTilesChoice(preferences ?? deviceStorage()));
@@ -474,12 +506,22 @@ export function ActivityDetailView({
    * `generation.current === asked` check and call `setTraces` on a page that is
    * not there — in a test, after the environment has torn `window` down, which
    * made that an unhandled rejection that dropped a merge-queue entry.
+   *
+   * ⚠️ The reset to `false` is load-bearing (#2375): StrictMode, which
+   * `main.tsx` renders in, runs this cleanup once before the real mount, and
+   * without the reset `revealShared` would never show the shared copy.
+   * The cleanup also forgets which channels were asked for: a read it cuts
+   * short is dropped by its generation, so a page shown again (an `<Activity>`
+   * hidden and shown) must ask for that channel afresh. The `[units]` effect
+   * above clears it too when it runs again on such a show; this one does not
+   * rely on that.
    */
   useEffect(() => {
     gone.current = false;
     return () => {
       gone.current = true;
       generation.current += 1;
+      requested.current.clear();
     };
   }, []);
 
@@ -797,10 +839,21 @@ export function ActivityDetailView({
   const averagePower = shownAveragePower(activity.averagePower);
   // #1070: a stored 0 m says no distance is known (`units/format.ts` §`shownDistance`).
   const distance = shownDistance(activity.distance);
+  // #4009: the ride's title as History, its delete dialog and Analysis say it.
+  const title = rideTitle(activity);
 
   return (
     <>
-      {embedded ? null : <h2>{activity.name}</h2>}
+      {embedded ? null : <h2>{title}</h2>}
+
+      {/* #4009: the ride's own Export and Delete, before its figures. */}
+      <RideActions
+        id={activity.id}
+        title={title}
+        library={library}
+        instance={instance}
+        onDeleted={onDeleted}
+      />
 
       {/*
         #2067: the ride's own page is two columns on a tablet — its figures,
@@ -899,19 +952,14 @@ export function ActivityDetailView({
             </StatusMessage>
           ) : (
             <>
-              <p className="oyl-muted">
-                {/*
-              The reduction, said out loud. #50's fourth criterion is a read
-              budget, and a budget the rider cannot see is one that quietly
-              stops being met.
-            */}
-                {String(streams.sampleCount)} readings a second apart, drawn at up to{' '}
-                {String(CHART_POINTS)} points a trace.
-              </p>
-
+              {/* #4009: the count of readings and points drawn was said here
+                  since #50; it was the read budget said to the rider, and read
+                  as a developer's note. `detail/load.test.ts` still counts it. */}
               {chartable.length === 0 ? (
                 <StatusMessage tone="info">
-                  This ride stored a track and no sensor channels, so there is nothing to chart.
+                  {/* #4009: said for what the ride has, so an indoor ride is
+                      not told it stored a track. */}
+                  {activity.hasPosition ? NO_CHARTS_WITH_TRACK_TEXT : NO_CHARTS_TEXT}
                 </StatusMessage>
               ) : (
                 <>
@@ -1104,21 +1152,26 @@ export function ActivityDetailView({
         It sends nothing until that is pressed. With no instance it is one
         sentence.
       */}
-          <RideWriteUpSection
-            instance={instanceWriteUp}
-            activityId={activity.id}
-            initial={savedWriteUp}
-            reread={async () =>
-              port === undefined ? { kind: 'none' } : readWriteUp(port, activity.id)
-            }
-          />
+          {/* #1780: AI analysis runs only on an instance (ADR 0046 D-1), and
+            where none is offered (the iOS app) the section is not drawn. */}
+          {!offered.instance ? null : (
+            <RideWriteUpSection
+              instance={instanceWriteUp}
+              activityId={activity.id}
+              initial={savedWriteUp}
+              reread={async () =>
+                port === undefined ? { kind: 'none' } : readWriteUp(port, activity.id)
+              }
+            />
+          )}
 
           {/*
         #793. The ride's "may be raced" consent (ADR 0021 D-5.1): off unless
         the rider turns it on here, revocable here, and never the share
         setting. On every ride, because consent is per ride.
       */}
-          <RaceConsentSection port={port} activity={activity} />
+          {/* #1780: another rider races a ghost through an instance only. */}
+          {!offered.instance ? null : <RaceConsentSection port={port} activity={activity} />}
 
           {/*
         #836. The rider's own note on this ride, for the analysis to look back
@@ -1131,6 +1184,8 @@ export function ActivityDetailView({
             maximum={MAXIMUM_RIDE_NOTE_CHARACTERS}
             words={NOTE_WORDS}
             headingLevel={3}
+            // #4009: the lead sentence here, the rest one press away.
+            disclosure="brief"
           />
 
           {activity.hasPosition ? (
@@ -1151,6 +1206,13 @@ export function ActivityDetailView({
                   showShared && shared !== undefined ? trackGeometry(shared.segments) : ownTrack
                 }
               />
+
+              {/*
+            #2741. The ride's line saved as a new private route. Here, under
+            the map, because only a ride with a GPS track has a line to save.
+          */}
+              <h3>Make a route</h3>
+              <RouteFromRideSection port={port} activityId={activity.id} />
 
               <h3>What a shared copy would contain</h3>
               {showShared ? (
@@ -1309,8 +1371,8 @@ function RideCurve({
       ) : null}
       {allTime.kind === 'ready' && allTime.truncated ? (
         <p className="oyl-muted">
-          The all-time line is your best across the {String(allTime.ridesRead)} most recent rides on
-          this device.
+          The all-time line is your best across the{' '}
+          {pluralCount(allTime.ridesRead, 'most recent ride')} on this device.
         </p>
       ) : null}
     </>

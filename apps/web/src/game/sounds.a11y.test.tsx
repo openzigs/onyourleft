@@ -54,6 +54,13 @@ import {
   type RecordingOutput,
 } from './audio-testing';
 import { CUES_STORAGE_KEY, DEFAULT_CUES } from './cue-preference';
+import {
+  BLOCK_NOTES_LABEL,
+  SettingsView,
+  SOUND_SWITCHES_NEED_MASTER,
+  TONE_DESCRIPTION,
+  TONE_LABEL,
+} from '../views/SettingsView';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import {
   ANNOUNCEMENTS_STORAGE_KEY,
@@ -62,10 +69,11 @@ import {
   type PreferenceStorage,
 } from './hud/announce-preference';
 import type { GameRenderer } from './port';
-import { SoundControls } from './SoundControls';
+import { SOUND_CONTROLS_MUTES_TEXT, SoundControls } from './SoundControls';
 import { gameTrainerFrom, type GameTrainerPort, type GradientTrainer } from './trainer-port';
 import { deviceAudioMix, webAudioOutput } from './web-audio';
 import { endRideAnswer } from './end-ride-testing';
+import { drawn } from '../a11y/section-lines';
 
 function flatRoute(): RidableRoute {
   const points: RoutePoint[] = [];
@@ -131,8 +139,16 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/**
+ * Every sound on — since #3663 the tone's own switch too, which is off by
+ * default: the tone's cases below run with it, unedited, and
+ * §"the workout sounds’ own switches" holds what the master alone plays.
+ */
 function chooseSounds(muted = false): void {
-  localStorage.setItem(CUES_STORAGE_KEY, JSON.stringify({ ...DEFAULT_CUES, enabled: true, muted }));
+  localStorage.setItem(
+    CUES_STORAGE_KEY,
+    JSON.stringify({ ...DEFAULT_CUES, enabled: true, muted, tone: true }),
+  );
 }
 
 function chooseDistanceTicks(): void {
@@ -291,6 +307,11 @@ describe('the game — #400', () => {
     const mute = button('Mute sounds');
     expect(mute?.getAttribute('aria-pressed')).toBe('false');
     expect(document.querySelector('.oyl-hud input[type="range"]')).not.toBeNull();
+    // #3012: it says which sounds it mutes: the game sounds of a round too.
+    const says = document.getElementById(mute?.getAttribute('aria-describedby') ?? '');
+    expect(says?.textContent).toBe(SOUND_CONTROLS_MUTES_TEXT);
+    expect(SOUND_CONTROLS_MUTES_TEXT).toContain('cues');
+    expect(SOUND_CONTROLS_MUTES_TEXT).toContain('game sounds of a Delivery round');
 
     await press(mute);
     expect(button('Mute sounds')?.getAttribute('aria-pressed')).toBe('true');
@@ -794,6 +815,47 @@ describe('a workout — #400', () => {
     });
   });
 
+  it('plays the block notes and no tone with only the master on — #3663', async () => {
+    // What an older build stored for a rider who turned sounds on: no tone and
+    // no block-notes field, which read as their defaults.
+    localStorage.setItem(
+      CUES_STORAGE_KEY,
+      JSON.stringify({ enabled: true, volume: 0.5, muted: false }),
+    );
+    await show(undefined, 150);
+    await press(button('Ride Sweet spot'));
+    await show(riding(), 150);
+    await show(riding(), 190);
+    await show(riding({ nowRiding: '5 min at 95%', elapsedSeconds: 600 }), 230);
+    expect(workoutRegion()).toBe('Now: 5 min at 95%');
+    expect(output.calls.filter((call) => call.kind === 'playCue')).toEqual([
+      expect.objectContaining({ cue: 'interval' }),
+    ]);
+    expect(output.count('startTone')).toBe(0);
+    expect(output.count('setTone')).toBe(0);
+    // SC 1.4.2's controls are still on the ride's own screen, and still the only ones.
+    expect(button('Mute sounds')).toBeDefined();
+    expect(document.querySelector('.oyl-sound input[type="range"]')).not.toBeNull();
+    // …and no switch for either new sound is added to it (#3663 §4).
+    expect(document.body.textContent).not.toContain(TONE_LABEL);
+    expect(document.body.textContent).not.toContain(BLOCK_NOTES_LABEL);
+  });
+
+  it('carries the "Now:" sentence with the block notes switched off — #3663', async () => {
+    localStorage.setItem(
+      CUES_STORAGE_KEY,
+      JSON.stringify({ ...DEFAULT_CUES, enabled: true, tone: true, blockNotes: false }),
+    );
+    await show(undefined, 150);
+    await press(button('Ride Sweet spot'));
+    await show(riding(), 150);
+    expect(output.count('startTone')).toBe(1);
+    await show(riding({ nowRiding: '5 min at 95%', elapsedSeconds: 600 }), 230);
+    // A sound is never the only carrier: the sentence is offered without it.
+    expect(workoutRegion()).toBe('Now: 5 min at 95%');
+    expect(output.count('playCue')).toBe(0);
+  });
+
   it('makes no call at all for a rider who did not turn sounds on', async () => {
     await show(undefined, 150);
     await press(button('Ride Sweet spot'));
@@ -826,5 +888,72 @@ describe('the ride’s Mute sounds and the master mute — #2219', () => {
     await press(button('Mute sounds'));
     expect(button('Mute sounds')?.getAttribute('aria-pressed')).toBe('true');
     expect(changes).toEqual([]);
+  });
+});
+
+describe('the workout sounds’ own switches on Settings — #3663', () => {
+  function switchNamed(name: string): HTMLInputElement | undefined {
+    return queryAll<HTMLInputElement>(document.body, 'input[role="switch"]').find(
+      (each) => (each.closest('label')?.textContent ?? '').trim() === name,
+    );
+  }
+
+  function describedBy(input: HTMLInputElement | undefined): string[] {
+    return (input?.getAttribute('aria-describedby') ?? '')
+      .split(/\s+/)
+      .filter((id) => id !== '')
+      .map((id) => document.getElementById(id)?.textContent?.trim() ?? `missing #${id}`);
+  }
+
+  async function settings(): Promise<void> {
+    mounted = await mount(
+      <SettingsView
+        selection="look-and-sound"
+        units="metric"
+        onUnitsChange={() => undefined}
+        onRiderMassChange={() => undefined}
+      />,
+    );
+    await settle();
+  }
+
+  it('draws both, named and operable, the tone’s under Advanced, with the master off, and says when they play', async () => {
+    await settings();
+    expect(switchNamed('Play sounds during a ride')?.checked).toBe(false);
+    const notes = switchNamed(BLOCK_NOTES_LABEL);
+    const tone = switchNamed(TONE_LABEL);
+    expect(notes?.type).toBe('checkbox');
+    expect(tone?.type).toBe('checkbox');
+    // Drawn, not merely mounted: no `hidden` and no closed disclosure above the
+    // notes. The tone's switch is under the group's Advanced disclosure, closed
+    // on a new device, and drawn once the rider opens it.
+    expect(notes !== undefined && drawn(notes)).toBe(true);
+    const advanced = tone?.closest('details');
+    expect(advanced?.getAttribute('data-oyl-advanced')).toBe('settings-look-and-sound');
+    expect(tone !== undefined && drawn(tone)).toBe(false);
+    if (advanced !== null && advanced !== undefined) advanced.open = true;
+    await settle();
+    expect(tone !== undefined && drawn(tone)).toBe(true);
+    expect(notes?.disabled).toBe(false);
+    expect(tone?.disabled).toBe(false);
+    expect(notes?.checked).toBe(true);
+    expect(tone?.checked).toBe(false);
+    expect(describedBy(tone)).toEqual([TONE_DESCRIPTION, SOUND_SWITCHES_NEED_MASTER]);
+    expect(describedBy(notes)).toEqual([SOUND_SWITCHES_NEED_MASTER]);
+
+    await press(tone);
+    expect(switchNamed(TONE_LABEL)?.checked).toBe(true);
+  });
+
+  it('keeps both drawn with the master on, and drops only the sentence about the master', async () => {
+    chooseSounds();
+    await settings();
+    expect(switchNamed('Play sounds during a ride')?.checked).toBe(true);
+    expect(switchNamed(BLOCK_NOTES_LABEL)).toBeDefined();
+    const tone = switchNamed(TONE_LABEL);
+    expect(tone?.checked).toBe(true);
+    expect(describedBy(tone)).toEqual([TONE_DESCRIPTION]);
+    expect(switchNamed(BLOCK_NOTES_LABEL)?.hasAttribute('aria-describedby')).toBe(false);
+    expect(document.body.textContent).not.toContain(SOUND_SWITCHES_NEED_MASTER);
   });
 });

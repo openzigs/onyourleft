@@ -415,20 +415,23 @@ describe('failures are sentences', () => {
     expect(INSTANCE_FAILURE_TEXT.local_unavailable).not.toMatch(/no model of its own/);
   });
 
-  it.each(['analysis_off', 'job_running', 'rate_limited'] as const)(
-    'says a refused start’s %s in its own sentence',
-    async (code) => {
-      const id = await seededRide();
-      const scripted = scriptedJobs();
-      scripted.startAnswer = {
-        status: code === 'analysis_off' ? 503 : 409,
-        body: { error: { code } },
-      };
-      const outcome = await controller(scripted).ask(id, 'instance-local', () => undefined, live());
-      expect(outcome).toStrictEqual({ kind: 'failed', text: INSTANCE_FAILURE_TEXT[code] });
-      expect(scripted.streams()).toBe(0);
-    },
-  );
+  it.each([
+    'analysis_off',
+    'job_running',
+    'rate_limited',
+    'hosted_quota_used',
+    'hosted_ceiling_reached',
+  ] as const)('says a refused start’s %s in its own sentence', async (code) => {
+    const id = await seededRide();
+    const scripted = scriptedJobs();
+    scripted.startAnswer = {
+      status: code === 'analysis_off' ? 503 : 409,
+      body: { error: { code } },
+    };
+    const outcome = await controller(scripted).ask(id, 'instance-local', () => undefined, live());
+    expect(outcome).toStrictEqual({ kind: 'failed', text: INSTANCE_FAILURE_TEXT[code] });
+    expect(scripted.streams()).toBe(0);
+  });
 
   it('reads a code it does not know as the general sentence, never the code', () => {
     expect(instanceFailureText('model-on-fire')).toBe(INSTANCE_ASK_TEXT.failed);

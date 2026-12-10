@@ -181,3 +181,33 @@ export function formatStartedAt(startedAt: UnixSeconds, timeZone: string): strin
     }).format(at);
   }
 }
+
+/**
+ * The day a ride started, as a sentence names it — `14 November` — in the
+ * zone it was ridden in, for {@link formatStartedAt}'s reason (#3680). No year:
+ * a sentence that uses it is about the last few weeks. An invalid zone falls
+ * back to UTC rather than throwing, as there.
+ */
+export function formatRideDay(startedAt: UnixSeconds, timeZone: string): string {
+  const at = new Date(startedAt * 1000);
+  try {
+    return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'long', timeZone }).format(at);
+  } catch {
+    return new Intl.DateTimeFormat('en-GB', {
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    }).format(at);
+  }
+}
+
+/**
+ * A count and its noun, singular for exactly one — #4010: Analysis said
+ * "None of the 1 rides". `pluralCount(1, 'ride')` is `1 ride`, `pluralCount(0,
+ * 'ride')` is `0 rides`; a noun whose plural is not an added `s` names it.
+ * Not `countText`: that name is `@onyourleft/operate-text`'s
+ * (`views/operate-text-moved.test.ts`).
+ */
+export function pluralCount(count: number, one: string, many = `${one}s`): string {
+  return `${String(count)} ${count === 1 ? one : many}`;
+}

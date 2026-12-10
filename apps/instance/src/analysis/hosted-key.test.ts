@@ -6,7 +6,7 @@
  * will not open read as a state rather than thrown.
  */
 
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   hostedKeyFrom,
@@ -15,6 +15,8 @@ import {
   hostedOriginOf,
   hostedUrlFrom,
   importSecretKey,
+  jobHostedKeyState,
+  jobKeyHolder,
   MAXIMUM_HOSTED_KEY_LENGTH,
   MAXIMUM_HOSTED_MODEL_NAME,
   openHostedKey,
@@ -23,6 +25,14 @@ import {
   sealHostedKey,
 } from './hosted-key.ts';
 import { MARKER, MARKER_KEY, secretText } from './hosted-key-testing.ts';
+import type { SqlStore } from '../store/sql-store.ts';
+import {
+  ATHLETE_A,
+  ATHLETE_B,
+  createStoreHarness,
+  registrationFixture,
+  type StoreHarness,
+} from '../store/testing/index.ts';
 
 async function secret(fill: number) {
   const read = readSecretKey(secretText(fill));
@@ -304,5 +314,376 @@ describe('a model name and an origin, as a rider gives them (#1199)', () => {
     expect(hostedOriginOf('http://models.example')).toBeUndefined();
     expect(hostedOriginOf('models.example')).toBeUndefined();
     expect(hostedOriginOf('https://user:pass@models.example')).toBeUndefined();
+  });
+});
+
+describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
+  /**
+   * The operator's one key, held for `op`; no rider has a key of their own,
+   * and `b` agreed to the shared key at its origin (#3991), unless `consent`
+   * says otherwise. With no secret, a key that WOULD be opened reads `no-secret`.
+   * #4071: the key's holder `op` and another rider `c` agreed to the shared key
+   * at its origin whatever `b` did; a read of anyone's row but `b`'s own would
+   * open the key on `b`'s refused consent.
+   */
+  const otherRows: Readonly<Record<string, { readonly origin: string; readonly shared: true }>> = {
+    op: { origin: 'https://models.example', shared: true },
+    c: { origin: 'https://models.example', shared: true },
+  };
+  const storeWith = (
+    consent?: { readonly origin: string; readonly shared?: boolean },
+    others = otherRows,
+  ) => ({
+    getAthleteHostedKey: () => Promise.resolve(undefined),
+    getHostedModelKey: () =>
+      Promise.resolve({
+        athleteId: 'op',
+        url: 'https://models.example/v1',
+        model: 'a-model',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 1,
+      }),
+    getHostedConsent: (athleteId: string) => {
+      const row = athleteId === 'b' ? consent : others[athleteId];
+      return Promise.resolve(row === undefined ? undefined : { athleteId, recordedAt: 1, ...row });
+    },
+  });
+  const store = storeWith({ origin: 'https://models.example', shared: true });
+
+  const reservations = {
+    hasHostedAiReservation: (athleteId: string, jobId: string) =>
+      Promise.resolve(athleteId === 'b' && jobId === 'job-1'),
+    release: () => Promise.resolve(),
+  };
+
+  it('never reaches for the operator’s key on another rider’s behalf while Share mode is off', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', reservations, false)).toEqual({
+      kind: 'none',
+    });
+    expect((await jobHostedKeyState(store, undefined, 'op', 'job-1', undefined, false)).kind).toBe(
+      'no-secret',
+    );
+  });
+
+  it('reaches for it for any rider with no key of their own while Share mode is on, for an admitted job only', async () => {
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', reservations, true)).toEqual({
+      kind: 'no-secret',
+      url: 'https://models.example/v1',
+      model: 'a-model',
+    });
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-2', reservations, true)).toEqual({
+      kind: 'unadmitted',
+    });
+    // Fails closed: a shared key with nothing to check a reservation in is not opened.
+    expect(await jobHostedKeyState(store, undefined, 'b', 'job-1', undefined, true)).toEqual({
+      kind: 'unadmitted',
+    });
+  });
+
+  it('opens it for another rider only on a consent they gave to the shared key, at its origin, whatever the start’s sweep did (#3991, the Fable review of #3999)', async () => {
+    for (const consent of [
+      // Recorded under a key of their own's words, or while Share mode was off:
+      // left behind by a start whose sweep failed, or written after a
+      // withdrawal it raced.
+      { origin: 'https://models.example' },
+      { origin: 'https://models.example', shared: false },
+      // Given to the shared key, at another origin.
+      { origin: 'https://other-models.example', shared: true },
+      undefined,
+    ]) {
+      expect(
+        await jobHostedKeyState(storeWith(consent), undefined, 'b', 'job-1', reservations, true),
+      ).toEqual({ kind: 'unadmitted' });
+    }
+    // The key's holder needs no consent to the shared key: it is their own.
+    expect(
+      (await jobHostedKeyState(storeWith(undefined, {}), undefined, 'op', 'job-1', undefined, true))
+        .kind,
+    ).toBe('no-secret');
+  });
+});
+
+describe('the key a job runs on, where the project’s key is metered (#3513)', () => {
+  const row = (athleteId: string) => ({
+    athleteId,
+    url: 'https://models.example/v1',
+    model: 'a-model',
+    iv: new Uint8Array(12),
+    ciphertext: new Uint8Array([1]),
+    setAt: 1,
+  });
+  /** The operator's one key, held for `op`; with no secret, a key that WOULD be opened reads `no-secret`. */
+  const store = (own: boolean) => ({
+    getAthleteHostedKey: () => Promise.resolve(own ? row('op') : undefined),
+    getHostedModelKey: () => Promise.resolve(row('op')),
+    getHostedConsent: () => Promise.resolve(undefined),
+  });
+  const reserved = (jobIds: readonly string[]) => ({
+    hasHostedAiReservation: vi.fn((athleteId: string, jobId: string) =>
+      Promise.resolve(athleteId === 'op' && jobIds.includes(jobId)),
+    ),
+    release: vi.fn(() => Promise.resolve()),
+  });
+
+  it('decides whose key it is in one place: the rider’s own, else the project’s for its holder, else none', async () => {
+    expect((await jobKeyHolder(store(true), 'op')).on).toBe('own');
+    expect((await jobKeyHolder(store(false), 'op')).on).toBe('project');
+    expect((await jobKeyHolder(store(false), 'b')).on).toBe('none');
+  });
+
+  it('opens the project’s key only for a job holding a reservation on it, and never with no job', async () => {
+    const reservations = reserved(['job-1']);
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'op', 'job-2', reservations)).toEqual({
+      kind: 'unadmitted',
+    });
+    expect(await jobHostedKeyState(store(false), undefined, 'op', undefined, reservations)).toEqual(
+      { kind: 'unadmitted' },
+    );
+  });
+
+  it('checks the reservation before it decrypts the project’s key, and decrypts nothing for a job without one', async () => {
+    const opener = await secret(7);
+    const sealed = {
+      ...row('op'),
+      ...(await sealHostedKey(opener, {
+        athleteId: 'op',
+        url: row('op').url,
+        model: row('op').model,
+        key: KEY,
+      })),
+    };
+    const held = {
+      getAthleteHostedKey: () => Promise.resolve(undefined),
+      getHostedModelKey: () => Promise.resolve(sealed),
+      getHostedConsent: () => Promise.resolve(undefined),
+    };
+    const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+    try {
+      const reservations = { ...reserved(['job-1']), release: vi.fn(() => Promise.resolve()) };
+      expect(await jobHostedKeyState(held, opener, 'op', 'job-2', reservations)).toEqual({
+        kind: 'unadmitted',
+      });
+      expect(await jobHostedKeyState(held, opener, 'op', undefined, reservations)).toEqual({
+        kind: 'unadmitted',
+      });
+      expect(decrypt).not.toHaveBeenCalled();
+      // The same key, for the job that holds the reservation, is opened.
+      expect((await jobHostedKeyState(held, opener, 'op', 'job-1', reservations)).kind).toBe(
+        'held',
+      );
+      expect(decrypt).toHaveBeenCalledTimes(1);
+    } finally {
+      decrypt.mockRestore();
+    }
+  });
+
+  it('asks no reservation of a key the rider stored, nor where nothing is metered', async () => {
+    const reservations = reserved([]);
+    expect(
+      (await jobHostedKeyState(store(true), undefined, 'op', 'job-1', reservations)).kind,
+    ).toBe('no-secret');
+    expect(reservations.hasHostedAiReservation).not.toHaveBeenCalled();
+    expect(reservations.release).toHaveBeenCalledWith('op', 'job-1');
+    expect(
+      (await jobHostedKeyState(store(false), undefined, 'op', undefined, undefined)).kind,
+    ).toBe('no-secret');
+    expect(await jobHostedKeyState(store(false), undefined, 'b', 'job-1', reservations)).toEqual({
+      kind: 'none',
+    });
+  });
+});
+
+/** The store's lookup, and a release as `allowance.ts` §`release` makes it. */
+const releasing = (store: SqlStore) => ({
+  hasHostedAiReservation: (athleteId: string, jobId: string) =>
+    store.hasHostedAiReservation(athleteId, jobId),
+  release: async (athleteId: string, jobId: string) => {
+    await store.settleHostedAi(athleteId, jobId, 'released');
+  },
+});
+
+describe('a job admitted on the project’s key that runs on the rider’s own (#3513)', () => {
+  let harness: StoreHarness | undefined;
+  afterEach(async () => {
+    await harness?.destroy();
+    harness = undefined;
+  });
+  const MONTH = '2026-12';
+
+  it('releases its reservation and gives the free write-up back, read on a fresh connection', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => store.registerAthlete(registrationFixture(ATHLETE_A)));
+    // Admitted on the project's key: one free write-up counted, its worst case reserved.
+    expect(
+      await h.write((store) =>
+        store.reserveHostedAi({
+          jobId: 'job-1',
+          athleteId: ATHLETE_A,
+          month: MONTH,
+          counter: 'free-write-ups',
+          limit: 3,
+          amount: 160_000,
+          budget: 14_650_000,
+          at: Date.UTC(2026, 11, 8),
+        }),
+      ),
+    ).toBe('reserved');
+    // Then, before it runs, the rider stores a key of their own.
+    const opener = await secret(7);
+    await h.write(async (store) =>
+      store.putAthleteHostedKey(ATHLETE_A, {
+        url: URL_TEXT,
+        model: 'a-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_A,
+          url: URL_TEXT,
+          model: 'a-model',
+          key: KEY,
+        })),
+        setAt: 2,
+      }),
+    );
+    const state = await h.write((store) =>
+      jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store)),
+    );
+    // It runs on the rider's own key …
+    expect(state).toMatchObject({ kind: 'held', athleteId: ATHLETE_A, key: KEY });
+    // … and the project's month and the rider's counter carry nothing of it.
+    expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'job-1'))).toBe(false);
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({ reserved: 0, spent: 0 });
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).toMatchObject({
+      freeWriteUps: 0,
+    });
+    // The run's own settlement afterwards finds nothing to count.
+    expect(await h.write((store) => store.settleHostedAi(ATHLETE_A, 'job-1', { spent: 360 }))).toBe(
+      false,
+    );
+    expect(await h.read((store) => store.hostedAiMonth(MONTH))).toEqual({ reserved: 0, spent: 0 });
+  });
+
+  it('never opens the project’s key once released, though both keys are held (#3991, the Fable review of #3976)', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    const opener = await secret(7);
+    const PROJECT_KEY = 'sk-project-key-0123456789abcdef';
+    await h.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_A));
+      await store.registerAthlete(registrationFixture(ATHLETE_B));
+      // The project's key, held for the operator B and shared in Share mode.
+      await store.putHostedModelKey(ATHLETE_B, {
+        url: 'https://project-models.example/v1',
+        model: 'project-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_B,
+          url: 'https://project-models.example/v1',
+          model: 'project-model',
+          key: PROJECT_KEY,
+        })),
+        setAt: 1,
+      });
+      await store.reserveHostedAi({
+        jobId: 'job-1',
+        athleteId: ATHLETE_A,
+        month: MONTH,
+        counter: 'free-write-ups',
+        limit: 3,
+        amount: 160_000,
+        budget: 14_650_000,
+        at: Date.UTC(2026, 11, 8),
+      });
+      // Then the rider stores a key of their own.
+      await store.putAthleteHostedKey(ATHLETE_A, {
+        url: URL_TEXT,
+        model: 'a-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_A,
+          url: URL_TEXT,
+          model: 'a-model',
+          key: KEY,
+        })),
+        setAt: 2,
+      });
+    });
+    const state = await h.write((store) =>
+      jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store), true),
+    );
+    // The rider's own key, its URL and model: never the project's.
+    expect(state).toMatchObject({
+      kind: 'held',
+      athleteId: ATHLETE_A,
+      key: KEY,
+      url: URL_TEXT,
+      model: 'a-model',
+    });
+    expect(JSON.stringify(state)).not.toContain(PROJECT_KEY);
+    expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'job-1'))).toBe(false);
+  });
+
+  it('never opens the shared key on a consent written after the key was set under the own-key words, as a consent racing `operator model-key set` is (#3991, the Fable review of #3999)', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    const opener = await secret(7);
+    const PROJECT_URL = 'https://project-models.example/v1';
+    await h.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_A));
+      await store.registerAthlete(registrationFixture(ATHLETE_B));
+      await store.putHostedModelKey(ATHLETE_B, {
+        url: PROJECT_URL,
+        model: 'project-model',
+        ...(await sealHostedKey(opener, {
+          athleteId: ATHLETE_B,
+          url: PROJECT_URL,
+          model: 'project-model',
+          key: KEY,
+        })),
+        setAt: 1,
+      });
+      await store.reserveHostedAi({
+        jobId: 'job-1',
+        athleteId: ATHLETE_A,
+        month: MONTH,
+        counter: 'free-write-ups',
+        limit: 3,
+        amount: 160_000,
+        budget: 14_650_000,
+        at: Date.UTC(2026, 11, 8),
+      });
+      // Read as not the shared key's, and written after the key's own withdrawal ran.
+      await store.putHostedConsent({
+        athleteId: ATHLETE_A,
+        origin: 'https://project-models.example',
+        recordedAt: 2,
+      });
+    });
+    const decrypt = vi.spyOn(globalThis.crypto.subtle, 'decrypt');
+    try {
+      expect(
+        await h.write((store) =>
+          jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store), true),
+        ),
+      ).toEqual({ kind: 'unadmitted' });
+      expect(decrypt).not.toHaveBeenCalled();
+      // Agreed again under the shared key's words: it opens.
+      await h.write((store) =>
+        store.putHostedConsent({
+          athleteId: ATHLETE_A,
+          origin: 'https://project-models.example',
+          recordedAt: 3,
+          shared: true,
+        }),
+      );
+      expect(
+        await h.write((store) =>
+          jobHostedKeyState(store, opener, ATHLETE_A, 'job-1', releasing(store), true),
+        ),
+      ).toMatchObject({ kind: 'held', athleteId: ATHLETE_B, key: KEY });
+    } finally {
+      decrypt.mockRestore();
+    }
   });
 });

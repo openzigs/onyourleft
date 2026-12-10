@@ -10,6 +10,7 @@ import { CHART_WIDTH } from '../workouts/block-chart';
 import {
   HEART_RATE_LANE_HEIGHT,
   PLAN_LANE_HEIGHT,
+  RAIL_DRAWING_HEIGHT,
   STRIP_PROGRESS_HEIGHT,
   TRACE_LANE_HEIGHT,
   workoutGraphKey,
@@ -41,13 +42,26 @@ export const WORKOUT_GRAPH_PAINTS: readonly {
   readonly token: ColourToken;
   readonly property: 'fill' | 'stroke';
 }[] = [
-  { className: 'oyl-workout-graph__done', token: 'inkMuted', property: 'stroke' },
   { className: 'oyl-workout-graph__replaced', token: 'inkMuted', property: 'stroke' },
   { className: 'oyl-workout-graph__asked', token: 'inkMuted', property: 'stroke' },
   { className: 'oyl-workout-graph__held', token: 'surfaceRaised', property: 'fill' },
   { className: 'oyl-workout-graph__held-edge', token: 'ink', property: 'stroke' },
+  // #3660: the plan's scale — the 100 % rule in ink, the others in border.
+  { className: 'oyl-workout-graph__rule', token: 'border', property: 'stroke' },
+  { className: 'oyl-workout-graph__threshold', token: 'ink', property: 'stroke' },
+  // #3660: now, its cap and the current block's outline, each `ink` over a
+  // wider `surface` casing of the same path, so it touches `surface` on both
+  // sides whatever zone it crosses (`workout-graph.ts`'s module note).
+  { className: 'oyl-workout-graph__current-casing', token: 'surface', property: 'stroke' },
+  { className: 'oyl-workout-graph__current', token: 'ink', property: 'stroke' },
+  { className: 'oyl-workout-graph__now-casing', token: 'surface', property: 'stroke' },
   { className: 'oyl-workout-graph__now', token: 'ink', property: 'stroke' },
+  { className: 'oyl-workout-graph__now-cap-casing', token: 'surface', property: 'stroke' },
   { className: 'oyl-workout-graph__now-cap', token: 'ink', property: 'fill' },
+  // #3660: the rail under the plan — filled to now, an outline after — and its ticks.
+  { className: 'oyl-workout-graph__rail', token: 'border', property: 'stroke' },
+  { className: 'oyl-workout-graph__rail-fill', token: 'ink', property: 'fill' },
+  { className: 'oyl-workout-graph__ticks', token: 'border', property: 'stroke' },
   { className: 'oyl-workout-graph__range', token: 'surfaceRaised', property: 'fill' },
   { className: 'oyl-workout-graph__range-edge', token: 'inkMuted', property: 'stroke' },
   { className: 'oyl-workout-graph__heart-rate', token: 'ink', property: 'stroke' },
@@ -187,7 +201,7 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
             <div className="oyl-workout-graph__well">
               <svg {...laneSvg('plan', PLAN_LANE_HEIGHT)}>
                 {optional('oyl-workout-graph__replaced', plan.replaced)}
-                {plan.toCome.bands.map((d, band) =>
+                {plan.blocks.bands.map((d, band) =>
                   d === '' ? null : (
                     <path
                       key={band}
@@ -196,18 +210,88 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
                     />
                   ),
                 )}
-                {optional('oyl-block-chart__free-ride', plan.toCome.freeRide)}
+                {optional('oyl-block-chart__free-ride', plan.blocks.freeRide)}
+                {plan.rules.map((rule) => (
+                  <path
+                    key={rule.share}
+                    className={
+                      rule.share === 1 ? 'oyl-workout-graph__threshold' : 'oyl-workout-graph__rule'
+                    }
+                    d={rule.d}
+                  />
+                ))}
                 {optional('oyl-workout-graph__held', plan.heldArea)}
                 {optional('oyl-workout-graph__held-edge', plan.heldEdge)}
                 {optional('oyl-workout-graph__asked', plan.asked)}
-                {optional('oyl-workout-graph__done', plan.done)}
+                {/* Each cased mark: the wider `surface` path first, then the `ink` one. */}
+                {optional('oyl-workout-graph__current-casing', plan.current)}
+                {optional('oyl-workout-graph__current', plan.current)}
+                <path className="oyl-workout-graph__now-casing" d={plan.now} />
                 <path
                   className="oyl-workout-graph__now"
                   d={plan.now}
                   data-fraction={plan.nowFraction.toFixed(4)}
                 />
+                <path className="oyl-workout-graph__now-cap-casing" d={plan.nowCap} />
                 <path className="oyl-workout-graph__now-cap" d={plan.nowCap} />
               </svg>
+              {/* The scale's numbers, each beside its rule; 100 % with the rider's watts. */}
+              {plan.rules.map((rule) => (
+                <span
+                  key={rule.share}
+                  className={`oyl-workout-graph__scale oyl-workout-graph__scale--rule${
+                    rule.share === 1 ? '' : ' oyl-workout-graph__scale--minor'
+                  }`}
+                  style={{ top: `${(rule.at * 100).toFixed(2)}%` }}
+                >
+                  {rule.label}
+                  {rule.watts === undefined ? null : (
+                    <span className="oyl-workout-graph__watts">
+                      <span className="oyl-workout-graph__separator"> · </span>
+                      {rule.watts}
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+            {/* Under the drawing: the rail, filled to now, and the time axis. */}
+            <div className="oyl-workout-graph__timeline">
+              <svg
+                className="oyl-workout-graph__rail-drawing"
+                focusable="false"
+                preserveAspectRatio="none"
+                viewBox={`0 0 ${String(CHART_WIDTH)} ${String(RAIL_DRAWING_HEIGHT)}`}
+              >
+                <path className="oyl-workout-graph__rail" d={plan.railTrack} />
+                {optional('oyl-workout-graph__rail-fill', plan.railFill)}
+                {optional('oyl-workout-graph__ticks', plan.ticks)}
+              </svg>
+              <div className="oyl-workout-graph__axis">
+                {plan.axis.map((label) => (
+                  <span
+                    key={label.at}
+                    className={[
+                      'oyl-workout-graph__tick',
+                      ...(label.keep ? ['oyl-workout-graph__tick--keep'] : []),
+                      ...(label.crowded ? ['oyl-workout-graph__tick--crowded'] : []),
+                      ...(label.align === 'middle'
+                        ? []
+                        : [`oyl-workout-graph__tick--${label.align}`]),
+                    ].join(' ')}
+                    style={{ left: `${(label.at * 100).toFixed(2)}%` }}
+                  >
+                    {label.text}
+                  </span>
+                ))}
+                <span
+                  className={`oyl-workout-graph__elapsed${
+                    plan.elapsed.flipped ? ' oyl-workout-graph__elapsed--flipped' : ''
+                  }`}
+                  style={{ left: `${(plan.elapsed.at * 100).toFixed(2)}%` }}
+                >
+                  {plan.elapsed.text}
+                </span>
+              </div>
             </div>
           </div>
           {heartRate === undefined || labels.heartRate === undefined ? null : (
@@ -258,7 +342,7 @@ function Drawn(props: WorkoutGraphProps): JSX.Element {
       <div className="oyl-workout-graph__notes">
         {key === '' ? null : <p className="oyl-muted oyl-workout-graph__key">{key}</p>}
         {/* #2039: every zone the plan paints, by its number and name (SC 1.4.1). */}
-        <ZoneKey zones={zonesPainted(plan.toCome.bands)} />
+        <ZoneKey zones={zonesPainted(plan.blocks.bands)} />
       </div>
     </div>
   );

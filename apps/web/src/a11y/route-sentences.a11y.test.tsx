@@ -276,6 +276,116 @@
  * lines added on each and none dropped. They are the summary strip above the
  * map (`RouteBuilderView.tsx` §"The numbers beside the map"): "Distance" and
  * "Climbing" and their two figures.
+ *
+ * ⚠️ **Re-recorded by #3642, awaiting the owner's approval of the groups'
+ * wording**, when Settings became a list of eight groups beside the chosen
+ * one. Its record is now the list (`settings empty`) and one record per group
+ * (`settings empty/you` and so on), each group read in the detail pane where
+ * it is drawn. Every sentence of every section is recorded in the same words,
+ * in its group. Eight lines are REWORDED, and the test "every sentence of the
+ * one page before #3642" names each: the route's summary, "How this device
+ * shows your numbers.", is "Your details, how rides look and sound, and what
+ * this device keeps." — on Settings, More and the not-found page's list of
+ * routes — and seven card titles are the groups' labels ("You and your bike"
+ * is "You"; "The ride" is split into "Ride screen", "Games and world" and
+ * "Maps"; "Your words", "Your goals" and "Your documents" are "AI analysis";
+ * "Your workout goals" is "Workout goals"; "Connect and keep" is "Server and
+ * storage"). The list adds the groups' labels and lines, its heading
+ * "Settings groups", and each group its "All settings" back link.
+ *
+ * ⚠️ **Re-recorded by #3644, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only. One line added on each, the
+ * Advanced disclosure's summary, "Advanced: how often each announcement is
+ * spoken"; one heading REWORDED, "Sounds" to "Ride sounds", and with it its ⓘ's
+ * hidden name, "Help with Sounds" to "Help with Ride sounds" — both named in
+ * {@link REWORDED_SINCE_3642}; and "Off unless you turn it on, and kept on
+ * this device only." moved up, from after the four interval rows to directly
+ * under the switch. No sentence is dropped.
+ *
+ * ⚠️ **Re-recorded by #3645, awaiting the owner's approval of its wording**,
+ * on Settings → You and → Games and world, both walks. You adds its last
+ * section: "Your thresholds", "Threshold power and threshold heart rate are
+ * set on the Analysis screen." and the link "Set your thresholds on
+ * Analysis". Games and world merges its two draft sections into one: the
+ * heading "Draft on your own" and its ⓘ's name "Help with Draft on your own"
+ * are gone, and "On a ride on your own:" leads in that part of the one Draft
+ * ⓘ, every one of its six paragraphs kept, in their order; "Show my draft"
+ * moves to after them, beside the second switch. Two headings are REWORDED,
+ * "Delivery" to "Help in Delivery" and "Lap race" to "Help in a lap race",
+ * and their ⓘs' names with them ("Help with Help in Delivery", "Help with
+ * Help in a lap race"). The four gone lines are named in
+ * {@link REWORDED_SINCE_3642}.
+ *
+ * ⚠️ **Re-recorded by #3646, awaiting the owner's approval of one line**, on
+ * Settings → AI analysis, both walks. The rider-text disclosure's seven
+ * sentences are drawn once, after Words to mask and above the goals box, where
+ * the goals box and the documents panel each drew them under themselves; the
+ * record lists a sentence once, so they move from after "Save goals" to before
+ * "Goals and notes", none dropped. The empty walk, which has no server connected, adds
+ * "Used by the ride analysis, which runs on a server you connect to." Maps'
+ * paragraph is laid out as a list in the same sentences and the same order,
+ * so its record does not change.
+ *
+ * ⚠️ **Re-recorded by #3647, awaiting the owner's approval of the words**, on
+ * the game route's populated walk only: one line added and none dropped. The
+ * riding position and the wind moved under one *Advanced* row at the end of
+ * *Your ride*, with *Preview without a trainer*, so their five lines ("How
+ * you are riding", its three options, "Ride in a wind") now come after the
+ * lap race's line, and the row's own words are added before them: "Advanced:
+ * riding position, wind and a preview with no trainer". The bot paragraph
+ * under a race's pace chips moved behind the panel's ⓘ, which neither walk
+ * records: `lap-race-chooser.a11y.test.tsx` reads it there.
+ *
+ * ⚠️ **Re-recorded by #3648, awaiting the owner's approval of the jobs'
+ * wording**, when Files became a list of four jobs beside the chosen one. Its
+ * record is now the list (`transfer empty`) and one record per job
+ * (`transfer empty/import` and so on), each read in the detail pane with what
+ * is `hidden` there left out. Every sentence of every section is recorded in
+ * the same words, in its job, and "Why this is a file and not a connection"
+ * is at the end of the Import job. Two lines are REWORDED, and the test
+ * "every sentence of the one page before #3648" names each: the export's
+ * heading "Export" is its job's label "Export a ride", and "Record one, or
+ * import one above, …" is "Record one, or import one, …". The list adds the
+ * jobs' labels and lines and its heading "File jobs", and each job its
+ * "All file jobs" back link.
+ *
+ * ⚠️ **Re-recorded by #3665**, when a workout's card became a name, its length
+ * as a reading, one muted line of facts and a labelled profile. On Workouts'
+ * populated walk ONE line is split, not lost, and the test "#3665's split
+ * line" below names it: the card's "30 min · hardest: 90% of threshold" is
+ * now "30 min" (the reading, a line of its own) and "Hardest 90% of
+ * threshold". The card adds the threshold rule's "100%", read from inside the
+ * drawing's `aria-hidden` wrapper, and the zone key's lines follow the card
+ * now, which reorders them. Nothing else moves.
+ *
+ * ⚠️ **Re-recorded by #4016, awaiting the owner's approval of its wording**,
+ * on the Credits screen's two walks only, when each source became one credit
+ * with its files and changes under *Details*, and the package lists folded.
+ * ONE line is REWORDED, the brand art's credit: "Matthew Cronin — the
+ * original, under CC-BY-4.0." is "Brand illustrations by Matthew Cronin — the
+ * original, under CC-BY-4.0.", the owner's ruling of 2026-12-08 on #4016.
+ * Added: the intro's "Each credit’s details list the files taken from the
+ * work and what was changed in them.", "Made with an AI image tool and edited
+ * by the project.", the credits' "Modified by this app.", "Partly modified by
+ * this app." and "What changed is in the details.", the toggles' "Details",
+ * "List the 80 packages" and "List the 50 native libraries". The colour map's
+ * modification note and file move after the line they now follow. Nothing is
+ * dropped: every file path and modification note still renders, behind its
+ * credit's toggle.
+ *
+ * ⚠️ **Re-recorded by #4013, awaiting the owner's approval of its wording**,
+ * on Settings → Look and sound's two walks only, when the menus' music came
+ * to play on the Home screen alone. Three lines are REWORDED, named in
+ * {@link REWORDED_SINCE_3642}: the Music ⓘ's two sentences and the switch
+ * "Play music in the menus", now "Play music on the Home screen". Nothing is
+ * added or dropped.
+ *
+ * ⚠️ **One record added by #4082, awaiting the owner's approval of its
+ * wording**: {@link FAULTED_IMPORT_KEY}, the Import job after a GPX imported
+ * WITH faults (`transfer/testing.ts` §`faultedGpx`). Its Detail cell says the
+ * faults in plain sentences (`import-batch.ts` §`FAULT_SENTENCE`) and keeps
+ * the parser's own under a Details toggle, both recorded. No other record
+ * changes.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -286,11 +396,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
-import { ALL_ROUTES, type RouteDefinition } from '../shell/routes';
-import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
-import type { Mounted } from '../testing/mount';
+import { ALL_ROUTES, hrefForSelection, routeById, type RouteDefinition } from '../shell/routes';
+import {
+  everySelection,
+  goToHash,
+  openRoute,
+  selectFixtureItem,
+  visitEverySelection,
+} from '../testing/hierarchy-walk';
+import { activateWithKeyboard, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
+import { faultedGpx } from '../transfer/testing';
 
 /** `{ "<route id> <empty|populated>": [sentence, …] }`, in first-seen order. */
 type Record_ = Record<string, readonly string[]>;
@@ -312,6 +429,16 @@ vi.hoisted(() => {
 });
 
 const SNAPSHOT = join(dirname(fileURLToPath(import.meta.url)), 'route-sentences.snapshot.json');
+/** #3642: Settings' two records as they stood on `main` at `a31498e60`, before the move. */
+const BEFORE_3642 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.settings-before-3642.json',
+);
+/** #3648: Files' two records as they stood on `main` at `04bd74f31`, before the move. */
+const BEFORE_3648 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.transfer-before-3648.json',
+);
 const RECORDING = process.env['OYL_RECORD_ROUTE_SENTENCES'] === '1';
 
 let mounted: Mounted | undefined;
@@ -380,6 +507,10 @@ async function sentencesFor(
 ): Promise<string[]> {
   const main = await open(route, data === 'populated');
   const sentences = sentencesIn(main);
+  // #3642, #3648: a route whose list is its own parts — Settings' groups,
+  // Files' jobs — has every part walked by `selectionSentences`, each under its
+  // own key, so the fixture's one selection is not added here.
+  if (everySelection(route) !== undefined) return sentences;
   // #670: on a list–detail route an item's own sentences — its facts, its
   // actions — render on the SAME route once it is selected, where they used
   // to be columns of the list. The union is what the route renders.
@@ -391,40 +522,138 @@ async function sentencesFor(
   return sentences;
 }
 
+/**
+ * The key of one part's record — #3642: `settings empty/you`, and #3648:
+ * `transfer empty/erase`. The list's own sentences stay under the route's key.
+ */
+function selectionKey(route: RouteDefinition, data: 'empty' | 'populated', id: string): string {
+  return `${key(route, data)}/${id}`;
+}
+
+/** Every part key of every route {@link everySelection} walks, both ways. */
+function selectionKeys(data: 'empty' | 'populated'): string[] {
+  return ALL_ROUTES.flatMap((route) =>
+    (everySelection(route) ?? []).map((id) => selectionKey(route, data, id)),
+  );
+}
+
+/**
+ * Every sentence each part of `route` says, in the detail pane where it is
+ * drawn — #3642's Settings groups and #3648's Files jobs. Each became a list
+ * of its parts, each a selection of the same route, so "the list plus the
+ * selected item" (#670) would record one part: every one is opened in turn
+ * instead, over one mount.
+ *
+ * ⚠️ **What is `hidden` in the pane is not read** (#3648). Files keeps an
+ * import and an "export everything" mounted, hidden, once opened, so that a
+ * look at another job does not lose them; reading the pane whole would record
+ * the Import job's sentences under every job opened after it.
+ */
+async function selectionSentences(
+  route: RouteDefinition,
+  data: 'empty' | 'populated',
+): Promise<Record<string, string[]>> {
+  const record: Record<string, string[]> = {};
+  const main = await open(route, data === 'populated');
+  await visitEverySelection(route, (id) => {
+    const detail = main.querySelector('[data-oyl-pane="detail"]');
+    if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
+    const shown = detail.cloneNode(true) as Element;
+    for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+    record[selectionKey(route, data, id)] = sentencesIn(shown);
+  });
+  return record;
+}
+
+/**
+ * #4082: the Import job's record after a file imported with faults. No
+ * fixture's walk imports anything, so the report's Detail cell — its plain
+ * sentences and the parser's words under the toggle — is on no other record.
+ */
+const FAULTED_IMPORT_KEY = 'transfer populated/import, a file imported with faults';
+
+/** Import {@link faultedGpx} on the Import job and read its detail pane. */
+async function faultedImportSentences(): Promise<string[]> {
+  const route = routeById('transfer');
+  const main = await open(route, true);
+  await goToHash(hrefForSelection(route, 'import'));
+  const input = main.querySelector<HTMLInputElement>('#oyl-import-files');
+  if (input === null) throw new Error('the Import job drew no file input');
+  const file = new File([faultedGpx()], 'faulted.gpx');
+  const files: FileList = Object.assign([file], { item: (index: number) => [file][index] ?? null });
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  const start = queryAll<HTMLButtonElement>(main, 'button').find(
+    (button) => button.textContent === 'Import 1 file',
+  );
+  if (start === undefined) throw new Error('no “Import 1 file” button');
+  await activateWithKeyboard(start);
+  const status = (): string => main.querySelector('[role="status"]')?.textContent ?? '';
+  for (let turn = 0; turn < 200 && !status().includes('Finished'); turn += 1) await settle();
+  if (!status().includes('Finished')) throw new Error('the faulted import never finished');
+  const detail = main.querySelector('[data-oyl-pane="detail"]');
+  if (detail === null) throw new Error('transfer → import: no detail pane');
+  const shown = detail.cloneNode(true) as Element;
+  for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+  return sentencesIn(shown);
+}
+
 /** Every route over both fixtures, collected by {@link sentencesFor}. */
 async function recordNow(): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
+  const unmount = async (): Promise<void> => {
+    mounted?.unmount();
+    mounted = undefined;
+    await harness?.destroy();
+    harness = undefined;
+    globalThis.location.hash = '';
+  };
   for (const data of ['empty', 'populated'] as const) {
     for (const route of ALL_ROUTES) {
       record[key(route, data)] = await sentencesFor(route, data);
-      mounted?.unmount();
-      mounted = undefined;
-      await harness?.destroy();
-      harness = undefined;
+      await unmount();
+      if (everySelection(route) !== undefined) {
+        Object.assign(record, await selectionSentences(route, data));
+        await unmount();
+      }
     }
   }
+  record[FAULTED_IMPORT_KEY] = await faultedImportSentences();
+  await unmount();
   return record;
 }
 
 describe('#666 — every sentence a route rendered on main still renders on it', () => {
+  let now: Record<string, string[]> = {};
+
+  // #3709: the recorder walks in the same hook as the reader, so a re-take
+  // has the budget the ordinary run has. It used to walk inside its one test,
+  // half that budget, and timed out unless a timeout flag was passed.
+  beforeAll(async () => {
+    now = await recordNow();
+  });
+
   if (RECORDING) {
-    it('records every route’s sentences', async () => {
-      writeFileSync(SNAPSHOT, `${JSON.stringify(await recordNow(), null, 2)}\n`);
+    it('records every route’s sentences', () => {
+      writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`);
     });
     return;
   }
 
   const record = readRecord();
-  let now: Record<string, string[]> = {};
-
-  beforeAll(async () => {
-    now = await recordNow();
-  });
 
   it('the record covers every route in the table, both ways, and holds sentences', () => {
     // #142: a route added to the table after the record was taken is not
     // silently unchecked — it has to be recorded.
-    const expected = ALL_ROUTES.flatMap((route) => [key(route, 'empty'), key(route, 'populated')]);
+    const expected = [
+      ...ALL_ROUTES.flatMap((route) => [key(route, 'empty'), key(route, 'populated')]),
+      // #3642, #3648: and every Settings group and every Files job, both ways.
+      ...selectionKeys('empty'),
+      ...selectionKeys('populated'),
+      // #4082: and the Import job after a file imported with faults.
+      FAULTED_IMPORT_KEY,
+    ];
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);
     expect(total, 'the record is empty, so this file checks nothing').toBeGreaterThan(200);
@@ -442,6 +671,152 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       });
     }
   }
+
+  // #3642, #3648: each Settings group and each Files job, held to its own
+  // record as a route is.
+  for (const data of ['empty', 'populated'] as const) {
+    for (const part of selectionKeys(data)) {
+      it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
+        const rendered = new Set(now[part]);
+        const lost = (record[part] ?? []).filter((sentence) => !rendered.has(sentence));
+        expect(lost, `sentences ${part} no longer renders`).toEqual([]);
+      });
+    }
+  }
+
+  // #4082: the faulted import's Detail cell, held to its record as a job is.
+  it('transfer → import, a file imported with faults, populated', () => {
+    const rendered = new Set(now[FAULTED_IMPORT_KEY]);
+    const lost = (record[FAULTED_IMPORT_KEY] ?? []).filter((sentence) => !rendered.has(sentence));
+    expect(lost, 'sentences the faulted import no longer renders').toEqual([]);
+  });
+
+  /** Every sentence `route` renders now, in its list or in any of its parts. */
+  function renderedAnywhere(route: RouteDefinition, data: 'empty' | 'populated'): Set<string> {
+    return new Set([
+      ...(now[key(route, data)] ?? []),
+      ...(everySelection(route) ?? []).flatMap((id) => now[selectionKey(route, data, id)] ?? []),
+    ]);
+  }
+
+  /*
+   * #3648's move, held for good, written before the move: every sentence Files
+   * rendered as one page of sections on `main` at `04bd74f31` —
+   * `route-sentences.transfer-before-3648.json`, that commit's two records
+   * copied unchanged — renders on Files now, in its list or in some job.
+   *
+   * The only exceptions are the two lines #3648 reworded, named here: the
+   * export's heading, "Export", is its job's label "Export a ride" (the
+   * button beside a ride still says "Export", but a device with no ride has
+   * none); and the export job's "import one above", which was false once
+   * Import was a job of its own beside it rather than a section above it.
+   */
+  const REWORDED_BY_3648: Readonly<Record<string, string>> = {
+    Export: 'Export a ride',
+    'Record one, or import one above, and it can be exported from here.':
+      'Record one, or import one, and it can be exported from here.',
+  };
+
+  for (const data of ['empty', 'populated'] as const) {
+    it(`transfer, ${data}: every sentence of the one page before #3648 renders in the list or a job`, () => {
+      const route = routeById('transfer');
+      const before = (
+        JSON.parse(readFileSync(BEFORE_3648, 'utf8')) as Record<string, readonly string[]>
+      )[key(route, data)];
+      expect(before?.length, 'the record before #3648 is empty').toBeGreaterThan(70);
+      const rendered = renderedAnywhere(route, data);
+      const lost = (before ?? []).filter(
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3648),
+      );
+      expect(lost, 'sentences Files rendered before #3648 and no longer does').toEqual([]);
+      for (const [old, reworded] of Object.entries(REWORDED_BY_3648)) {
+        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+        expect(rendered.has(reworded), `“${reworded}” does not render`).toBe(true);
+      }
+    });
+  }
+
+  /*
+   * #3642's move, held for good: every sentence Settings rendered as one page
+   * of cards on `main` at `a31498e60` — `route-sentences.settings-before-3642.json`,
+   * that commit's two records copied unchanged — renders on Settings now, in
+   * its list or in some group. Written before the move, and kept.
+   *
+   * The only exceptions are the words #3642 reworded, named one by one: the
+   * route's summary and six of the eight cards' titles, which are the groups'
+   * labels now. "Look and sound" is a group's label in the same words, and
+   * "Your workout goals" is "Workout goals", the words of its section's own
+   * heading.
+   */
+  const REWORDED_BY_3642: Readonly<Record<string, string>> = {
+    'How this device shows your numbers.':
+      'Your details, how rides look and sound, and what this device keeps.',
+    'You and your bike': 'You',
+    'The ride': 'Ride screen, Games and world, Maps',
+    'Your words': 'AI analysis',
+    'Your goals': 'AI analysis',
+    'Your documents': 'AI analysis',
+    'Your workout goals': 'Workout goals',
+    'Connect and keep': 'Server and storage',
+  };
+
+  /** Words reworded on Settings after #3642, each by the issue named beside it. */
+  const REWORDED_SINCE_3642: Readonly<Record<string, string>> = {
+    // #3644: so the ride's sounds are not read as the menus'.
+    Sounds: 'Ride sounds',
+    'Help with Sounds': 'Help with Ride sounds',
+    // #3645: one Draft section, its second part led in where its heading was.
+    'Draft on your own': 'On a ride on your own:',
+    'Help with Draft on your own': 'Help with Draft',
+    // #3645: the two assist sections named as help.
+    Delivery: 'Help in Delivery',
+    'Help with Delivery': 'Help with Help in Delivery',
+    'Lap race': 'Help in a lap race',
+    'Help with Lap race': 'Help with Help in a lap race',
+    // #3663: the ride's sounds' ⓘ says each sound is switched on its own;
+    // #3765: and since the tone moved to Advanced, where each switch is.
+    'Short sounds during a ride, as well as anything your screen reader says: a steady tone during a workout that rises when your power is over the target and falls when it is under, two rising notes when a workout block changes, and one low note as each distance-to-go mark passes in the game.':
+      'Three sounds during a ride, as well as anything your screen reader says.',
+    // #4013: the music plays on the Home screen only (owner ruling 2026-12-08).
+    'A music loop in the menus, from your first press.':
+      'A music loop on the Home screen, from your first press there.',
+    'It never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.':
+      'It fades out when you leave Home and never plays during a ride, and Mute all sound at the top of every menu screen silences it with every other sound.',
+    'Play music in the menus': 'Play music on the Home screen',
+  };
+  const REWORDED: Readonly<Record<string, string>> = {
+    ...REWORDED_BY_3642,
+    ...REWORDED_SINCE_3642,
+  };
+
+  for (const data of ['empty', 'populated'] as const) {
+    it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
+      const before = (
+        JSON.parse(readFileSync(BEFORE_3642, 'utf8')) as Record<string, readonly string[]>
+      )[key(routeById('settings'), data)];
+      expect(before?.length, 'the record before #3642 is empty').toBeGreaterThan(300);
+      const rendered = renderedAnywhere(routeById('settings'), data);
+      const lost = (before ?? []).filter(
+        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
+      );
+      expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
+      // Each rewording names a line that really is gone, or it excuses nothing.
+      for (const old of Object.keys(REWORDED)) {
+        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+      }
+    });
+  }
+
+  /*
+   * #3665: the one line the Workouts card split, held for good — the old
+   * line is gone and each of its two parts renders on the same walk.
+   */
+  it('#3665’s split line: the card’s length and hardest share render as two lines', () => {
+    const rendered = new Set(now[key(routeById('workouts'), 'populated')]);
+    expect(rendered.has('30 min · hardest: 90% of threshold')).toBe(false);
+    expect(rendered.has('30 min')).toBe(true);
+    expect(rendered.has('Hardest 90% of threshold')).toBe(true);
+  });
 
   // #746: the recorder and the reader are one collection, so a re-record
   // on this tree writes exactly the committed file. A sentence ADDED to a

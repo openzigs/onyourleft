@@ -130,7 +130,8 @@ three editing this list on its own branch and conflicting with the other two.
     `src/` alone with `lib: ["ES2024"]` and `types: []`. A `TextDecoder` in `src/` is therefore a
     compile error, which is why the codec carries its own UTF-8 reader **and its own XML reader**.
     ⚠️ **`fit-file-parser` 6.1.2 (MIT) is now a devDependency of `packages/fit`**, imported from
-    one test file (`tools/fixture-corpus/third-party-acceptance.test.ts`) and never from `src/`. It
+    two test files (`tools/fixture-corpus/third-party-acceptance.test.ts`, and since #2738
+    `tools/route-fixtures/fit-course.test.ts`) and never from `src/`. It
     is the independent third-party FIT reader #31's acceptance criterion requires, adopted under
     that issue's revision block, which struck "validate with the SDK's own checker" under
     ADR 0006 R1. `packages/fit/README.md` §1 records the reconciliation; that README's declaration
@@ -224,8 +225,8 @@ open-world picker's map with MapLibre's own touch pan)
 and — also since #63 —
 `@playwright/test` 1.63.0 (Apache-2.0, with `playwright` and `playwright-core`, all three
 Apache-2.0; a devDependency of `apps/web`, and the only dependency in the workspace that pins a
-**browser** as well as a version — see §4f) and — since #91 — `three` **0.185.1** (MIT,
-**zero dependencies**, a runtime dependency of `apps/web`) with `@types/three` 0.185.4 (MIT, a
+**browser** as well as a version — see §4f) and — since #91 — `three` **0.187.0** (MIT,
+**zero dependencies**, a runtime dependency of `apps/web`) with `@types/three` 0.187.0 (MIT, a
 devDependency, because `three` ships no types of its own) and — since #529 — `uqr` 0.1.3 (MIT) and
 `jsqr` 1.4.0 (Apache-2.0), both **zero-dependency** runtime dependencies of `apps/web`, which draw and
 read the side camera's pairing QR codes and are named in exactly one file,
@@ -249,21 +250,17 @@ pinned TOOL like Blender, not a library: one module loads it, `tools/realistic/e
 or anything else in `tools/` imports it — [ADR 0049](../adr/0049-open-asset-sources-for-the-realistic-world.md) D-1), are
 installed;
 
-⚠️ **`three` is pinned at 0.185.1 rather than at the current 0.186.0 deliberately, and since #489
-the reason is the ADRs alone.** This paragraph used to give two reasons and **one of them has
-expired**: 0.186.0 was published on 2026-09-08, the same day it was wanted, and pnpm's
-`minimumReleaseAge` refuses a lockfile entry younger than 24 hours — that release is two weeks old
-now and no longer bites, so a reviewer who remembers the pin resting partly on it is reading the
-old file. (§8's rule stands and is unrelated to this package: pin something older rather than add a
-`minimumReleaseAgeExclude`, which turns the protection off for that package permanently.) What
-holds the pin is that **ADR 0008's engine table names 0.185.x** and **[ADR 0026](../adr/0026-realistic-game-world.md) D-2
-pins it by version** under the heading *"What does NOT change"*, and an ADR is not reversed by a
-dependency bump — [#453](https://github.com/openzigs/onyourleft/pull/453) was declined on exactly
-that ground. Moving it is its own issue and it owes: `test:browser` re-run with the figures the gate
-prints restated; ADR 0026 **D-8**'s 527 333-byte `KTX2Loader`/`basis_transcoder.wasm` measurement
-retaken from the installed tree; and a check that `PMREMGenerator`, the HDR loader, `GLTFLoader` and
-`KTX2Loader` all still resolve out of `examples/jsm/`, which is the least stable part of that
-package's surface. **No router package is installed**: ADR 0005 names none, and the hand-written
+⚠️ **`three` moved from 0.185.1 to 0.187.0 in #3559's lane (owner ruling, 2026-12-09)**, recorded
+as a dated amendment to [ADR 0026](../adr/0026-realistic-game-world.md), whose D-2 named 0.185.1.
+A bump is not a reversal of the ADR, but each one is its own lane and owes: `test:browser` re-run; ADR 0026 **D-8**'s 527 333-byte
+`basis_transcoder.wasm` retaken from the installed tree; a check that `PMREMGenerator`, the HDR
+loader, `GLTFLoader` and `KTX2Loader` still resolve out of `examples/jsm/`; the generated trees'
+digests (`generated-trees.test.ts` lets a later `three` run them only while every digest matches,
+and the trees stay recorded as made on `sources.ts` §`EZ_TREE_THREE`, 0.185.1); and the owner's
+moving-ride tablet frame check before merge. Many comments under `src/game/` still say what was
+read on 0.185.1, and they are dated by that. pnpm's `minimumReleaseAge` (§8) refuses a release
+under a day old: pin an older one, never add a `minimumReleaseAgeExclude`.
+**No router package is installed**: ADR 0005 names none, and the hand-written
 hash router in `apps/web/src/shell/routes.ts` is the recorded decision (`docs/architecture.md`).
 ⚠️ This used to read *"nothing else from ADR 0005's runtime list is, `react-router` included"*, and
 neither half held — ADR 0005 names no router, and the list above is not every runtime dependency

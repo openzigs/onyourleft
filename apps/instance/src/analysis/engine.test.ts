@@ -27,7 +27,7 @@ describe('agentEngine', () => {
     ] as const) {
       expect(
         await engine.run(
-          { athleteId: 'athlete-a', input: RIDE_INPUT, source },
+          { id: 'job-1', athleteId: 'athlete-a', input: RIDE_INPUT, source },
           new AbortController().signal,
           () => undefined,
         ),
@@ -44,7 +44,7 @@ describe('agentEngine', () => {
     });
     const events: AgentEvent[] = [];
     const ended = await engine.run(
-      { athleteId: 'athlete-a', input: RIDE_INPUT, source: 'instance-local' },
+      { id: 'job-1', athleteId: 'athlete-a', input: RIDE_INPUT, source: 'instance-local' },
       new AbortController().signal,
       (event) => events.push(event),
     );
@@ -77,6 +77,7 @@ describe('agentEngine', () => {
       searched.length = 0;
       await engineAsking().run(
         {
+          id: 'job-1',
           athleteId: 'athlete-a',
           input: RIDE_INPUT,
           source: 'instance-local',

@@ -44,6 +44,12 @@ services:
     # The image's healthcheck asks the SERVER, which this does not run.
     healthcheck:
       disable: true
+    # #4112, as deploy/vps/compose.yaml: no capability, and no way to gain a
+    # privilege through a setuid or setgid file or a file capability, on every
+    # service that runs the instance image. It runs as `node` and needs none.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
   instance:
     <<: *instance-image
@@ -59,18 +65,33 @@ services:
       OYL_INSTANCE_NAME: ${OYL_INSTANCE_NAME:-}
       OYL_INSTANCE_SOURCE_URL: ${OYL_INSTANCE_SOURCE_URL:-}
       OYL_INSTANCE_REGISTRATION: ${OYL_INSTANCE_REGISTRATION:-approval}
+      # #3509: usernames (off unless set), and mail links, which a box behind
+      # the tunnel never turns on: TLS does not end on it.
+      OYL_INSTANCE_USERNAMES: ${OYL_INSTANCE_USERNAMES:-}
+      OYL_INSTANCE_TLS_ENDS_ON_BOX: ${OYL_INSTANCE_TLS_ENDS_ON_BOX:-}
       OYL_INSTANCE_ROOM_WORKERS: ${OYL_INSTANCE_ROOM_WORKERS:-}
+      # #3749: the instance's ceilings on rooms. Empty: none.
+      OYL_INSTANCE_MAX_RIDERS_SEATED: ${OYL_INSTANCE_MAX_RIDERS_SEATED:-}
+      OYL_INSTANCE_MAX_ROOMS_RUNNING: ${OYL_INSTANCE_MAX_ROOMS_RUNNING:-}
+      OYL_INSTANCE_MAX_ROOM_SOCKETS: ${OYL_INSTANCE_MAX_ROOM_SOCKETS:-}
       OYL_INSTANCE_WS_COMPRESSION: ${OYL_INSTANCE_WS_COMPRESSION:-off}
       OYL_INSTANCE_METRICS: ${OYL_INSTANCE_METRICS:-off}
       OYL_INSTANCE_METRICS_TOKEN: ${OYL_INSTANCE_METRICS_TOKEN:-}
       # #2641: the instance's own admin pages at /admin, off unless .env says on.
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
+      # #3913: refuse classical sealed requests early, off unless .env says on.
+      OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
+      # #3992: refuse every re-plan on a hosted AI service, off unless .env says on.
+      OYL_INSTANCE_REFUSE_HOSTED_REPLANS: ${OYL_INSTANCE_REFUSE_HOSTED_REPLANS:-off}
       # #2643: the admin pages on the server machine, at http://localhost:8788,
       # on a listener of their own; the `ports:` line below publishes it.
       # #2784 (ADR 0080 D-1): 8788 unless .env says otherwise, the same as that
       # line, because the first-run setup is served there too, at
       # http://localhost:8788/setup, while the admin pages are still off.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: ${OYL_INSTANCE_ADMIN_LOOPBACK_PORT:-8788}
+      # #3815: when not empty, the only peers that listener reads a connection
+      # from. Empty (the default): any peer but the tunnel's.
+      OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: ${OYL_INSTANCE_ADMIN_LOOPBACK_PEERS:-}
       # #2643: the only addresses a sign-in THROUGH THE REMOTE PATH is taken
       # from, read from the client-address header below. Empty (the default):
       # any — the WAF rule, or the tailnet, is what keeps others out. Not asked
@@ -105,11 +126,18 @@ services:
       OYL_INSTANCE_ACCOUNTABLE_PERSON: ${OYL_INSTANCE_ACCOUNTABLE_PERSON:-}
       OYL_INSTANCE_LEGAL_REPRESENTATIVE: ${OYL_INSTANCE_LEGAL_REPRESENTATIVE:-}
       OYL_INSTANCE_PRIVACY_POLICY_URL: ${OYL_INSTANCE_PRIVACY_POLICY_URL:-}
+      # /.well-known/security.txt (#3733): both, or neither and a 404.
+      OYL_INSTANCE_SECURITY_CONTACT: ${OYL_INSTANCE_SECURITY_CONTACT:-}
+      OYL_INSTANCE_SECURITY_EXPIRES: ${OYL_INSTANCE_SECURITY_EXPIRES:-}
       # The terms of service (#909): a path INSIDE the container, so mount the
       # file there; empty publishes none.
       OYL_INSTANCE_TERMS_FILE: ${OYL_INSTANCE_TERMS_FILE:-}
       OYL_INSTANCE_TERMS_VERSION: ${OYL_INSTANCE_TERMS_VERSION:-}
       OYL_INSTANCE_PUBLIC_ROOMS: ${OYL_INSTANCE_PUBLIC_ROOMS:-off}
+      # #4006: only the project's hosted instance (deploy/vps) serves the
+      # project's own documents; a home instance names its own on /legal.
+      OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'
+      OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: 'off'
       # #2805 (ADR 0079): which remote path this is — tailnet, funnel or
       # cloudflare — and the ONE setting that decides it. `funnel` answers
       # every /admin path not_found on the public listener (D-3), and picks
@@ -167,6 +195,30 @@ services:
       # "Voice on Discord").
       OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE: ${OYL_INSTANCE_DISCORD_BOT_TOKEN_FILE:-}
       OYL_INSTANCE_DISCORD_GUILD_ID: ${OYL_INSTANCE_DISCORD_GUILD_ID:-}
+      # Email recovery over SMTP (#3734): all empty is no mailer, and every
+      # email-recovery route is not_found. The password is NOT in the
+      # environment: it is the file `secrets/smtp-password` beside this one,
+      # mounted below (docs/operating-an-instance.md, "Email recovery").
+      OYL_INSTANCE_SMTP_HOST: ${OYL_INSTANCE_SMTP_HOST:-}
+      OYL_INSTANCE_SMTP_PORT: ${OYL_INSTANCE_SMTP_PORT:-}
+      OYL_INSTANCE_SMTP_TLS: ${OYL_INSTANCE_SMTP_TLS:-}
+      OYL_INSTANCE_SMTP_USER: ${OYL_INSTANCE_SMTP_USER:-}
+      OYL_INSTANCE_SMTP_FROM: ${OYL_INSTANCE_SMTP_FROM:-}
+      OYL_INSTANCE_MAIL_DAILY_BUDGET: ${OYL_INSTANCE_MAIL_DAILY_BUDGET:-}
+      # The hosted AI allowance (#3513): all empty meters nothing, which is
+      # what a home instance wants. The project's hosted instance sets them.
+      OYL_INSTANCE_AI_SPEND_CEILING: ${OYL_INSTANCE_AI_SPEND_CEILING:-}
+      OYL_INSTANCE_HOSTING_BILL: ${OYL_INSTANCE_HOSTING_BILL:-}
+      OYL_INSTANCE_AI_INPUT_PRICE: ${OYL_INSTANCE_AI_INPUT_PRICE:-}
+      OYL_INSTANCE_AI_OUTPUT_PRICE: ${OYL_INSTANCE_AI_OUTPUT_PRICE:-}
+      OYL_INSTANCE_AI_FREE_WRITE_UPS: ${OYL_INSTANCE_AI_FREE_WRITE_UPS:-}
+      OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH: ${OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH:-}
+      OYL_INSTANCE_AI_REPLANS_PER_MONTH: ${OYL_INSTANCE_AI_REPLANS_PER_MONTH:-}
+      OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH: ${OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH:-}
+      # #3512: Share mode is the project's hosted instance's only (ADR 0105
+      # D-6.7). A home instance is never that one, so OYL_INSTANCE_HOSTED is
+      # not passed here, and OYL_INSTANCE_SHARED_MODEL=on is a refusal to start.
+      OYL_INSTANCE_SHARED_MODEL: ${OYL_INSTANCE_SHARED_MODEL:-}
     volumes:
       - data:/data
       # #2146: this box's secrets for the instance, on no other service — the
@@ -181,6 +233,10 @@ services:
     # Docker waits this long after SIGTERM before it kills the instance: the
     # rooms are told the server is stopping and final results written first.
     stop_grace_period: 20s
+    # Hardened as migrate above (#4112).
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     # The project's network, and the tunnel's metrics network (#2604), which
     # only the instance and the tunnel are on.
     networks:
@@ -395,13 +451,14 @@ services:
   # is recorded in the database. `docker compose stop backup` lets a run in
   # progress finish, within the grace period.
   #
-  # ⚠️ The command asks the IMAGE whether it has `backup-loop` (#2606
-  # review): `deploy.sh --rollback` starts the previous image with this
-  # file, and an image from before #2606 does not know the command — it
-  # would exit at once, restart, and take no backup again. Such an image
-  # runs the shell loop it always ran, which now stops on SIGTERM between
-  # runs (its sleep is waited on, so the trap is not held up). `exec` makes
-  # Node the container's first process, so `docker compose stop` reaches it.
+  # Exec form, no shell (#3776): the instance image is to run on a Docker
+  # Hardened Image, which has none, so nothing in this file may start `sh`
+  # in it (home-compose.test.ts holds every service to that). Compose fills
+  # in the two settings from .env before the container starts. Until #3776
+  # this was a `sh -c` that ran the old shell loop on an image from before
+  # #2606, for `deploy.sh --rollback`; every deploy since 2026-11-14 has
+  # `backup-loop`, so a rollback starts one that does. Node is the
+  # container's first process, so `docker compose stop` reaches it.
   backup:
     <<: *instance-image
     depends_on:
@@ -411,24 +468,25 @@ services:
     healthcheck:
       disable: true
     stop_grace_period: 120s
-    entrypoint: ['sh', '-c']
     command:
-      - >-
-        if grep -q "'backup-loop'" src/operator/run.ts; then
-        exec node src/operator/cli.ts backup-loop /backups --keep "$${OYL_BACKUP_KEEP}" --copy-to /offbox --interval "$${OYL_BACKUP_INTERVAL_SECONDS}";
-        fi;
-        trap 'exit 0' TERM;
-        while true; do
-        node src/operator/cli.ts backup /backups --keep "$${OYL_BACKUP_KEEP}" --copy-to /offbox;
-        sleep "$${OYL_BACKUP_INTERVAL_SECONDS}" & wait $$!;
-        done
-    environment:
-      OYL_BACKUP_KEEP: ${OYL_BACKUP_KEEP:-14}
-      OYL_BACKUP_INTERVAL_SECONDS: ${OYL_BACKUP_INTERVAL_SECONDS:-21600}
+      - node
+      - src/operator/cli.ts
+      - backup-loop
+      - /backups
+      - --keep
+      - ${OYL_BACKUP_KEEP:-14}
+      - --copy-to
+      - /offbox
+      - --interval
+      - ${OYL_BACKUP_INTERVAL_SECONDS:-21600}
     volumes:
       - data:/data
       - ${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on this machine for the snapshots}:/backups
       - ${OYL_OFFBOX_DIR:?set OYL_OFFBOX_DIR to a drive or share that is NOT this machine}:/offbox
+    # Hardened as migrate above (#4112).
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
 networks:
   # #2918: each network's /24 is the first three numbers of its address, from

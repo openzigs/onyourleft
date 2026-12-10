@@ -53,8 +53,8 @@ green, so a test calling something is not evidence that anything ships it.
 
 ⚠️ **The watched set is the client's own seams** — `apps/web/src/game/`, `apps/web/src/ride/`,
 `apps/web/src/offline/`, `apps/web/src/net/` (since #782's review: the room session, snapshots and
-interest set) and every `*-port.ts` under `apps/` — **plus five named modules in `packages/`, and
-nothing else there.** ⚠️ It reads exports and port methods, **never a class's members**:
+interest set) and every `*-port.ts` under `apps/` — **plus five named modules in `packages/` (the
+trainer-command seam) and, since #3677, one more (`test-player.ts`, below), and nothing else there.** ⚠️ It reads exports and port methods, **never a class's members**:
 `net/room-session.ts` §`RoomSession.finish` has no production reader (#785's) and is green here.
 ⚠️ **This paragraph used to end "not the packages underneath", full stop, and a reviewer who
 remembers that is reading the old file.**
@@ -78,6 +78,17 @@ between this program and that: what decides a setpoint (`domain/src/trainer/simu
 commands are (`protocol/src/fitness-machine-control.ts`), what paces them onto the wire
 (`simulation-writer.ts`, `erg-writer.ts`) and which control point they are addressed to
 (`trainer-control-choice.ts`).
+
+⚠️ **One more module in `packages/` is watched, outside the seam, since
+[#3677](https://github.com/openzigs/onyourleft/issues/3677): `WATCHED_PACKAGE_MODULES`**, which
+holds `domain/src/workout/library/test-player.ts`. It decides when a threshold test lets the trainer
+go (the first stall verdict in its effort, or *Stop the test*) and writes nothing itself, so it is not
+in `TRAINER_COMMAND_SEAM`: the demo bundles the domain's workout code (#1645's forbidden list is the
+seam), and the AI group ride is not sealed from it. It shipped in #2303 and was imported by nothing
+until #3677 while every test rode the ordinary player, which answers a ramp's stall with the full,
+higher target back. Its exports and its interface's methods are checked as a seam's are, and a file
+moved inside a directory that is still there is a hard failure. `check-wiring.test.sh` §"#3677" holds
+it both ways.
 
 ⚠️ **Two numbers, on two trees, and they are easy to conflate — this paragraph did.** On `4bfee83`
 those five report **26** findings (17 `WIRE002`, 9 `WIRE003`), and

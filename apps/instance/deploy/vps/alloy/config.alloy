@@ -1,0 +1,160 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// Grafana Alloy on the hosted box (#3732, epic #3507): it scrapes the
+// instance, Caddy and the host's own numbers inside the box, keeps only the
+// metric names on the allowlist below, and writes them to the owner's
+// Grafana Cloud stack. METRICS ONLY: no log, trace or profile component is
+// here, so no log line ever leaves the box through it.
+//
+// A HOST-NEUTRAL TEMPLATE (apps/instance/CLAUDE.md, "Hosted deploy rules").
+// The stack's push URL and user come from `.env` (compose.yaml passes them
+// in); the two tokens are files in `secrets-alloy/` beside compose.yaml,
+// owned by Alloy's uid 473 and mode 0400, mounted on this service alone.
+// Nothing here names a real deployment.
+//
+// apps/instance/src/vps-alerting.test.ts reads this file: every metric an
+// alert rule in ../../alerting/rules.yaml reads must be on the allowlist, and
+// this file may hold no log, trace, profile or remote-module component.
+
+logging {
+  // Errors only. A remote_write retry at `warn` names the address it dialled,
+  // which check.sh --inside would read as an address in a container's log.
+  level  = "error"
+  format = "logfmt"
+}
+
+// --- the instance ---------------------------------------------------------
+
+// /metrics with the instance's own bearer token (ADR 0080 D-4). Alloy cannot
+// read the instance's secrets folder (uid 1000, 0600, mounted on the instance
+// only), so alerting.sh copies that one file into secrets-alloy/ for uid 473.
+prometheus.scrape "instance" {
+  job_name        = "instance"
+  targets         = [{"__address__" = "instance:8787"}]
+  metrics_path    = "/metrics"
+  scheme          = "http"
+  scrape_interval = "30s"
+  scrape_timeout  = "10s"
+  forward_to      = [prometheus.relabel.allowlist.receiver]
+
+  authorization {
+    type             = "Bearer"
+    credentials_file = "/run/secrets/alloy/metrics-token"
+  }
+}
+
+// Readiness, the way a deploy reads it: /ready answers 200 only once the
+// store is open and migrated. `probe_success` is 0 when it does not.
+prometheus.exporter.blackbox "ready" {
+  config = "{ modules: { ready: { prober: http, timeout: 5s, http: { valid_status_codes: [200], preferred_ip_protocol: ip4 } } } }"
+
+  target {
+    name    = "instance-ready"
+    address = "http://instance:8787/ready"
+    module  = "ready"
+  }
+}
+
+prometheus.scrape "ready" {
+  job_name        = "instance-ready"
+  targets         = prometheus.exporter.blackbox.ready.targets
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.allowlist.receiver]
+}
+
+// --- Caddy ----------------------------------------------------------------
+
+// Caddy's internal metrics listener (the Caddyfile's port 9180 site), which
+// nothing publishes.
+prometheus.scrape "caddy" {
+  job_name        = "caddy"
+  targets         = [{"__address__" = "caddy:9180"}]
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.allowlist.receiver]
+}
+
+// --- the host -------------------------------------------------------------
+
+// What only the host can see -- the disk, the bytes sent, container restarts,
+// image drift, listening sockets, unattended-upgrades -- written by
+// host-metrics.sh on a one-minute timer into a folder mounted here read-only.
+// Only the text-file collector runs: Alloy reads no /proc, /sys or host root.
+prometheus.exporter.unix "host" {
+  set_collectors = ["textfile"]
+
+  textfile {
+    directory = "/host-metrics"
+  }
+}
+
+prometheus.scrape "host" {
+  job_name        = "host"
+  targets         = prometheus.exporter.unix.host.targets
+  scrape_interval = "60s"
+  forward_to      = [prometheus.relabel.allowlist.receiver]
+}
+
+// --- the allowlist --------------------------------------------------------
+
+// Only these metric names leave the box; every other series is dropped here.
+// A new alert rule that reads a metric not on this list fails
+// vps-alerting.test.ts. None of these carries a label that can hold an
+// address: the instance's labels are route patterns, status numbers, codes
+// and worker indexes (src/metrics.ts), and the host's are service names.
+prometheus.relabel "allowlist" {
+  forward_to = [prometheus.remote_write.cloud.receiver]
+
+  rule {
+    source_labels = ["__name__"]
+    action        = "keep"
+    regex         = string.join([
+      "up",
+      "probe_success",
+      "oyl_room_connected_riders",
+      "oyl_rooms",
+      "oyl_room_tick_lateness_ms",
+      "oyl_room_worker_resident_bytes",
+      "oyl_room_refusals_total",
+      "oyl_instance_room_sockets",
+      "oyl_instance_room_sockets_ceiling",
+      "oyl_instance_rooms_running",
+      "oyl_instance_rooms_running_ceiling",
+      "oyl_instance_riders_seated",
+      "oyl_instance_riders_seated_ceiling",
+      "oyl_http_requests_total",
+      "oyl_http_refusals_total",
+      "oyl_mail_sent_total",
+      "oyl_mail_failed_total",
+      "oyl_mail_budget_refused_total",
+      "oyl_mail_queue_dropped_total",
+      "oyl_mail_recovery_capped_total",
+      "oyl_hosted_ai_spend_ceiling_dollars",
+      "oyl_hosted_ai_hosting_bill_dollars",
+      "oyl_hosted_ai_spent_dollars",
+      "oyl_hosted_ai_reserved_dollars",
+      "oyl_hosted_ai_ceiling_reached",
+      "oyl_host_metrics_written_seconds",
+      "oyl_host_disk_used_ratio",
+      "oyl_host_network_transmit_bytes_total",
+      "oyl_host_container_restarts_total",
+      "oyl_host_image_drift",
+      "oyl_host_unexpected_listeners",
+      "oyl_host_unattended_upgrades_failed",
+    ], "|")
+  }
+}
+
+// --- off the box ----------------------------------------------------------
+
+// The owner's Grafana Cloud Prometheus endpoint, with a token that can only
+// write metrics (`metrics:write`).
+prometheus.remote_write "cloud" {
+  endpoint {
+    url = sys.env("OYL_ALLOY_REMOTE_WRITE_URL")
+
+    basic_auth {
+      username      = sys.env("OYL_ALLOY_REMOTE_WRITE_USER")
+      password_file = "/run/secrets/alloy/remote-write-token"
+    }
+  }
+}

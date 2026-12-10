@@ -19,9 +19,10 @@
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
 import { build } from 'rolldown';
@@ -69,28 +70,19 @@ function workerdBinary(): string {
   return (require('workerd') as { readonly default: string }).default;
 }
 
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      server.close(() => {
-        if (address === null || typeof address === 'string') reject(new Error('no port'));
-        else resolve(address.port);
-      });
-    });
-  });
-}
-
-function config(port: number): string {
+/**
+ * The config: one socket on `127.0.0.1:0`, the port the operating system
+ * chooses, which `workerd` reports on its control descriptor. Never a port
+ * picked here and bound there, which another test could take between (#3939).
+ */
+function config(): string {
   return `using Workerd = import "/workerd/workerd.capnp";
 const config :Workerd.Config = (
   services = [
     (name = "main", worker = .worker),
     (name = "storage", disk = (path = "storage", writable = true)),
   ],
-  sockets = [ (name = "http", address = "127.0.0.1:${String(port)}", http = (), service = "main") ],
+  sockets = [ (name = "http", address = "127.0.0.1:0", http = (), service = "main") ],
 );
 const worker :Workerd.Worker = (
   modules = [ (name = "worker.mjs", esModule = embed "worker.mjs") ],
@@ -120,20 +112,29 @@ export async function startWorkerd(): Promise<Workerd> {
     output: { file: join(directory, 'worker.mjs'), format: 'esm' },
   });
   await mkdir(join(directory, 'storage'));
-  const port = await freePort();
-  await writeFile(join(directory, 'config.capnp'), config(port));
-  const child = spawn(workerdBinary(), ['serve', 'config.capnp'], {
+  await writeFile(join(directory, 'config.capnp'), config());
+  // Descriptor 3 is the control descriptor: a `listen` line per socket, with its port.
+  const child = spawn(workerdBinary(), ['serve', 'config.capnp', '--control-fd', '3'], {
     cwd: directory,
-    stdio: ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', 'pipe', 'pipe'],
   });
+  const [, stdout, stderr, control] = child.stdio;
+  if (stdout === null || stderr === null || !(control instanceof Readable)) {
+    throw new Error('workerd was started without its pipes');
+  }
   const output: string[] = [];
-  child.stdout.on('data', (chunk: Buffer) => output.push(chunk.toString()));
-  child.stderr.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  stdout.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  stderr.on('data', (chunk: Buffer) => output.push(chunk.toString()));
+  let port: number | undefined;
+  createInterface({ input: control }).on('line', (line) => {
+    const said = JSON.parse(line) as { event?: string; socket?: string; port?: number };
+    if (said.event === 'listen' && said.socket === 'http') port = said.port;
+  });
   let exited: number | null | undefined;
   child.on('exit', (code) => {
     exited = code;
   });
-  const url = `http://127.0.0.1:${String(port)}`;
+  const url = (): string => `http://127.0.0.1:${String(port)}`;
   const stop = async (): Promise<void> => {
     if (exited === undefined) {
       const gone = new Promise((resolve) => child.once('exit', resolve));
@@ -149,8 +150,9 @@ export async function startWorkerd(): Promise<Workerd> {
       throw new Error(`workerd exited (${String(exited)}):\n${output.join('')}`);
     }
     try {
-      await fetch(`${url}/ready`);
-      return { url, output, stop };
+      if (port === undefined) throw new Error('not listening yet');
+      await fetch(`${url()}/ready`);
+      return { url: url(), output, stop };
     } catch {
       if (Date.now() > deadline) {
         await stop();

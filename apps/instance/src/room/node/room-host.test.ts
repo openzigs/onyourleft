@@ -6,6 +6,7 @@
  * a dead peer, and results handed on as they become final.
  */
 
+import { EventEmitter } from 'node:events';
 import { createServer, Socket, type AddressInfo } from 'node:net';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -15,9 +16,9 @@ import type { Frame } from '@onyourleft/protocol';
 
 import { admitByTable, FLAT_COURSE, helloText, reportText } from '../core/room-testing.ts';
 import { roomSettings, type RoomSettings } from '../core/settings.ts';
-import { serveHost, until } from './node-room-testing.ts';
+import { serveHost, silentPeer, until } from './node-room-testing.ts';
 import type { RaceStarter } from '../room-plan.ts';
-import { RoomHost, type HostOptions, type RoomResult } from './room-host.ts';
+import { RoomHost, type HostOptions, type RoomResult, type SeatCounts } from './room-host.ts';
 
 /**
  * The bound of a wait inside a case that has Vitest's 5 s (#2567). A wait
@@ -35,6 +36,7 @@ async function hosted(
   settings: RoomSettings,
   options: Partial<HostOptions>,
   startedBy: RaceStarter = 'any-seated-rider',
+  probation: () => boolean = () => false,
 ) {
   const host = new RoomHost({
     now: () => Date.now(),
@@ -51,6 +53,7 @@ async function hosted(
       accepted.push(ws);
     },
     startedBy,
+    probation,
   );
   cleanups.push(async () => {
     await host.stop({ code: 1001, reason: 'server-stopping' }, 200);
@@ -501,5 +504,204 @@ describe('the owner’s view of a room, and ending it — #2612', () => {
     // The socket's own close has been handled by the time the client sees it go.
     await new Promise((done) => setTimeout(done, 20));
     expect(closed).toEqual(['lobby']);
+  });
+});
+
+describe('an instance’s ceilings, as one host applies them — #3749', () => {
+  const ride = () =>
+    roomSettings({ kind: 'ride', ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 });
+
+  it('closes a socket that is not seated by its deadline 1008 hello-expected, and lets it go', async () => {
+    const gone: string[] = [];
+    const { host, url } = await hosted(ride(), {
+      helloDeadlineMs: 100,
+      onSocketClosed: (socketId) => gone.push(socketId),
+    });
+    const silent = client(url);
+    const rider = client(url);
+    await Promise.all([silent.open, rider.open]);
+    rider.socket.send(helloText('ticket-ann'));
+    await until(() => silent.closed !== undefined, 'the silent socket to close', WAIT_MS);
+    expect(silent.closed).toEqual({ code: 1008 });
+    await until(() => gone.length === 1, 'the host to let it go', WAIT_MS);
+    expect(host.metrics().refusals['hello-expected']).toBe(1);
+    // The rider who said hello is past the deadline too, and still riding.
+    await new Promise((done) => setTimeout(done, 150));
+    expect(rider.closed).toBeUndefined();
+  });
+
+  it('asks the ceiling beside the ticket, refuses a new seat it says no to, and gives back each yes', async () => {
+    let room = 1;
+    let released = 0;
+    const told: SeatCounts[] = [];
+    const { host, url } = await hosted(ride(), {
+      seatCeiling: {
+        take: () => {
+          const ok = room > 0;
+          if (ok) room -= 1;
+          return Promise.resolve(ok);
+        },
+        release: () => {
+          released += 1;
+        },
+      },
+      onSeats: (seats) => told.push(seats),
+    });
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => host.view('conformance')?.seats.length === 1, 'ann seated', WAIT_MS);
+    const bob = client(url);
+    await bob.open;
+    bob.socket.send(helloText('ticket-bob'));
+    await until(() => bob.closed !== undefined, 'bob refused', WAIT_MS);
+    expect(bob.closed).toEqual({ code: 4007 });
+    expect(host.view('conformance')?.seats.map((s) => s.athleteId)).toEqual(['ann']);
+    expect(released).toBe(1);
+    expect(host.metrics().refusals['instance-full']).toBe(1);
+    // Ann drops: her seat is held, and still counted.
+    ann.socket.terminate();
+    await until(() => told.length === 2, 'the held seat to be told', WAIT_MS);
+    // #3793: and whose it is — the room and the athlete — so the router can
+    // tell her socket from a stranger's when she comes back.
+    expect(told).toEqual([
+      { seated: 1, held: 0, holders: [] },
+      { seated: 1, held: 1, holders: [['conformance', 'ann']] },
+    ]);
+  });
+});
+
+describe('what an instance’s ceilings take, given back — #3749’s review', () => {
+  const ride = () =>
+    roomSettings({ kind: 'ride', ridingPosition: 'hoods', course: FLAT_COURSE, countdownMs: 0 });
+
+  it('says a seat is no longer held before it says its probation socket is seated — #3810’s review', async () => {
+    // What the router is told, in the order it is told it: with the place
+    // freed first it had a free place and the old count of held seats, and
+    // took one socket too many until the seats arrived.
+    const told: string[] = [];
+    let probation = false;
+    const { url } = await hosted(
+      ride(),
+      {
+        onSeats: ({ held }) => told.push(`seats held ${String(held)}`),
+        onProbationSeated: (socketId) => told.push(`probation-seated ${socketId}`),
+      },
+      undefined,
+      () => probation,
+    );
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
+    ann.socket.terminate();
+    await until(() => told.length === 2, 'the held seat told', WAIT_MS);
+    // She comes back on a socket the router took past its ceiling.
+    probation = true;
+    const annAgain = client(url);
+    await annAgain.open;
+    annAgain.socket.send(helloText('ticket-ann'));
+    await until(() => told.length === 4, 'her rejoin told', WAIT_MS);
+    expect(told).toEqual(['seats held 0', 'seats held 1', 'seats held 0', 'probation-seated s2']);
+  });
+
+  it('gives a seat grant back when its socket went away while the ticket was being looked up', async () => {
+    let released = 0;
+    const { url } = await hosted(ride(), {
+      // The deadline passes while the ticket is still being looked up.
+      helloDeadlineMs: 100,
+      admit: (_roomId, ticket) =>
+        new Promise((done) => {
+          setTimeout(() => done(admit(ticket)), 300);
+        }),
+      seatCeiling: {
+        take: () => Promise.resolve(true),
+        release: () => {
+          released += 1;
+        },
+      },
+    });
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => ann.closed !== undefined, 'the deadline’s close', WAIT_MS);
+    expect(ann.closed).toEqual({ code: 1008 });
+    await until(() => released === 1, 'the grant given back', WAIT_MS);
+  });
+
+  it('tells the router none of a room’s seats once the room is let go', async () => {
+    const told: SeatCounts[] = [];
+    const { host, url } = await hosted(ride(), { onSeats: (seats) => told.push(seats) });
+    const ann = client(url);
+    await ann.open;
+    ann.socket.send(helloText('ticket-ann'));
+    await until(() => told.length === 1, 'ann’s seat told', WAIT_MS);
+    expect(told.at(-1)).toEqual({ seated: 1, held: 0, holders: [] });
+    expect(host.end('conformance')).toBe(true);
+    expect(told.at(-1)).toEqual({ seated: 0, held: 0, holders: [] });
+  });
+
+  it('cuts off a socket closed at its hello deadline whose peer never answers the close', async () => {
+    const gone: string[] = [];
+    const { url } = await hosted(ride(), {
+      helloDeadlineMs: 100,
+      closeGraceMs: 100,
+      onSocketClosed: (socketId) => gone.push(socketId),
+    });
+    const peer = silentPeer(url);
+    expect(await peer.upgraded).toBe(true);
+    cleanups.push(() => {
+      peer.socket.destroy();
+    });
+    await until(() => gone.length === 1, 'the silent socket let go', WAIT_MS);
+    await peer.closed;
+  });
+
+  it('evicts a socket that has said nothing, and never one whose hello is being answered', async () => {
+    let answer: (admission: ReturnType<typeof admit>) => void = () => undefined;
+    const { host, url } = await hosted(ride(), {
+      admit: () =>
+        new Promise((done) => {
+          answer = done;
+        }),
+    });
+    const quiet = client(url);
+    const greeting = client(url);
+    await Promise.all([quiet.open, greeting.open]);
+    greeting.socket.send(helloText('ticket-ann'));
+    await new Promise((done) => setTimeout(done, 50));
+    expect(host.evict('s2')).toBe(false);
+    expect(host.evict('s1')).toBe(true);
+    await until(() => quiet.closed !== undefined, 'the quiet socket evicted', WAIT_MS);
+    expect(quiet.closed).toEqual({ code: 4007 });
+    answer(admit('ticket-ann'));
+    await until(() => host.view('conformance')?.seats.length === 1, 'ann seated', WAIT_MS);
+    expect(greeting.closed).toBeUndefined();
+  });
+});
+
+describe('a socket handed to a host that is stopping — #3841', () => {
+  it('is closed 1001 and listens for its errors, so one that fails then does not end the worker', async () => {
+    const host = new RoomHost({
+      now: () => Date.now(),
+      admit: (_roomId, ticket) => Promise.resolve(admit(ticket)),
+      pingIntervalMs: 0,
+    });
+    await host.stop({ code: 1001, reason: 'server-stopping' }, 0);
+    // A socket whose peer resets as it is closed: `ws` emits `error` on it.
+    const closes: [number, string][] = [];
+    const socket = Object.assign(new EventEmitter(), {
+      close: (code: number, reason: string) => void closes.push([code, reason]),
+    });
+    const ride = roomSettings({
+      kind: 'ride',
+      ridingPosition: 'hoods',
+      course: FLAT_COURSE,
+      countdownMs: 0,
+    });
+    host.accept('ride-late', ride, socket as unknown as WebSocket, 'socket-late');
+    expect(closes).toEqual([[1001, 'server-stopping']]);
+    // An `error` nobody listens for is thrown, out of the worker's event loop.
+    expect(() => socket.emit('error', new Error('read ECONNRESET'))).not.toThrow();
   });
 });

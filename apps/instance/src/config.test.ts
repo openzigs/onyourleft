@@ -27,6 +27,8 @@ describe('readConfig', () => {
         sourceUrl: `https://github.com/openzigs/onyourleft/tree/${COMMIT}`,
         bodyLimitBytes: 1024 * 1024,
         registration: 'approval',
+        usernames: 'off',
+        tlsEndsOnBox: false,
         moderators: {},
         publicRooms: { minimumAccountDays: 7, minimumCompletedRides: 3 },
         clientAddressHeader: null,
@@ -60,6 +62,9 @@ describe('readConfig', () => {
         name: null,
         legal: NO_LEGAL_SETTINGS,
         terms: null,
+        projectDocuments: false,
+        consumerHealthDataPage: false,
+        securityTxt: null,
       },
     });
   });

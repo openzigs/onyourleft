@@ -457,3 +457,10 @@ for the model (D-3), a hosted model playing the bots (D-5.1), a model anywhere n
 - **2026-11-19** — **[ADR 0081](0081-ai-bots-asked-one-at-a-time-from-a-menu-and-sit-in-is-no-opinion.md) is Accepted**, on the owner's answers
   to its D-8 (its D-9), so the entry above is in force. This entry only records that; nothing else in
   this ADR changes. (#2836)
+- **2026-12-09** — **D-5.1 is widened on the project's hosted instance only** by the owner's ruling
+  of 2026-12-08 on [#4004](https://github.com/openzigs/onyourleft/issues/4004), recorded in
+  [ADR 0110](0110-the-ai-pacer-and-ai-bots-on-the-hosted-instances-key.md), **Accepted** by the
+  owner on 2026-12-09: there, in Share mode, a rider the instance's own model is not offered to may
+  have this model run on the project's key, metered in monthly minutes, under the same consent
+  naming the service's origin. Every self-hosted instance is unchanged. This entry only points
+  there; nothing else in this ADR changes.

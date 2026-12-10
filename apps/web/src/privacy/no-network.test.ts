@@ -1657,7 +1657,8 @@ describe('the instance is disclosed, class by class — #778', () => {
 
   it('says nothing leaves until the rider connects, and to whom it goes', () => {
     expect(section).toContain(
-      'nothing is sent to any instance until you type its address and press connect',
+      // ADR 0105 D-5.1 (#3515): a named choice may stand in for typing; nothing is still sent before Connect.
+      'nothing is sent to any instance until you choose it — by typing its address, or, where the app offers it, by picking it from a list that names it — and press connect',
     );
     expect(section).toContain('only after you connect');
     expect(section).toContain('an instance you run yourself is yours');
@@ -1824,10 +1825,10 @@ describe('the instance is disclosed, class by class — #778', () => {
     expect(section).toContain("ask the instance's operator");
     expect(section).toContain("for the project's own instance, that is this project's maintainer");
     expect(section).toContain('as described under contact below');
-    // #886/#887: a request about a rider's own data goes to the owner's private
+    // #886/#887: a request about a rider's own data goes to the project's privacy
     // address, never a public issue; the issue tracker is for what is not personal.
     const contact = normalised(policySection(policy, 'Contact'));
-    expect(contact).toContain('matt@openzigs.ai');
+    expect(contact).toContain('privacy@openzigs.com');
     expect(contact).toContain('do not put a request about your own data in a public issue');
     expect(contact).toContain('for anything that is not personal, open an issue');
     expect(section).toContain('ask privately by email');

@@ -164,6 +164,55 @@ describe('the library', () => {
   });
 });
 
+describe('a saved workout’s card — #3665', () => {
+  const hourAndFive = workout({
+    id: workoutId('workout-65'),
+    name: 'An hour and five',
+    workout: {
+      name: 'An hour and five',
+      blocks: [
+        { kind: 'steady', seconds: seconds(3600), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(300), target: thresholdShare(1.8) },
+      ],
+    },
+  });
+
+  function card(view: Mounted, id: string): HTMLElement {
+    const link = view.container.querySelector(`[data-oyl-list="saved"] a[data-oyl-select="${id}"]`);
+    const found = link?.closest<HTMLElement>('li');
+    if (found === null || found === undefined) throw new Error(`no card for ${id}`);
+    return found;
+  }
+
+  it('shows a 65-minute workout’s length as two value-unit pairs, read as “1 h 5 min”', async () => {
+    const view = await render(workoutStub(ATHLETE, [hourAndFive]));
+    const shown = card(view, 'workout-65');
+    const length = shown.querySelector('.oyl-workout-card__length');
+    expect(length?.textContent).toBe('1 h 5 min');
+    expect(
+      queryAll(length as HTMLElement, '.oyl-reading').map((reading) => [
+        reading.querySelector('.oyl-reading__value')?.textContent,
+        reading.querySelector('.oyl-reading__unit')?.textContent,
+      ]),
+    ).toEqual([
+      ['1', 'h'],
+      ['5', 'min'],
+    ]);
+    expect(shown.querySelector('.oyl-workout-card__facts')?.textContent).toBe(
+      'Hardest 180% of threshold',
+    );
+  });
+
+  it('draws every card on one scale, so a 180 % peak does not move its threshold rule', async () => {
+    const view = await render(workoutStub(ATHLETE, [hourAndFive, workout()]));
+    const rules = ['workout-65', 'workout-1'].map(
+      (id) => card(view, id).querySelector('svg .oyl-block-chart__rule')?.getAttribute('d') ?? '',
+    );
+    // 100 % of 150 %: a third of the drawing's height from its top.
+    expect(rules).toEqual(['M0 33.33L1000 33.33', 'M0 33.33L1000 33.33']);
+  });
+});
+
 describe('building a workout', () => {
   it('writes the target a rider typed as a share of threshold, not as the number', async () => {
     // ⚠️ The assertion this screen exists for. `65` on the form is `0.65` in
@@ -548,6 +597,76 @@ describe('a workout can leave as a file and come back — #202, ADR 0017', () =>
     const view = await render(stub);
     await submitForm(formOf(field(view.container, 'workout-file')));
     expect(view.container.textContent ?? '').toContain('Choose a workout file');
+  });
+});
+
+/**
+ * #3649: the import is a rarely used action, so it is a closed native
+ * disclosure under the builder rather than a section always drawn open.
+ * Importing a CHOSEN file is read back in the browser gate
+ * (`controls.browser.spec.ts` §"#3649"), since jsdom cannot put a file in a
+ * picker (`testing/mount.tsx` §`submitForm`).
+ */
+describe('#3649 — the import, behind a closed disclosure', () => {
+  function importDisclosure(root: ParentNode): HTMLDetailsElement {
+    const details = field(root, 'workout-file').closest('details');
+    if (details === null) throw new Error('the workout file picker is not in a disclosure');
+    return details;
+  }
+
+  it('is closed on arrival, holds the picker and Import workout, and holds none of the builder', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const details = importDisclosure(view.container);
+    expect(details.open).toBe(false);
+    expect(details.querySelector(':scope > summary')?.textContent).toBe('Import a workout file');
+    // A heading may not sit in a summary: the outline has no `h2` here now.
+    expect(details.querySelector('summary :is(h1, h2, h3, h4, h5, h6)')).toBeNull();
+    expect(buttonSaying(view.container, 'Import workout')?.closest('details')).toBe(details);
+    for (const id of ['workout-name', 'block-kind', 'block-minutes', 'block-label']) {
+      expect(field(view.container, id).closest('details'), id).toBeNull();
+    }
+    for (const text of ['Save workout', 'Add block']) {
+      expect(buttonSaying(view.container, text)?.closest('details'), text).toBeNull();
+    }
+    // The ⓘ's sentence is a paragraph inside, beside the sentence about the file.
+    const said = queryAll(details, 'p').map((each) => each.textContent ?? '');
+    expect(said).toContain('Files from other training apps are not read yet.');
+    expect(said.join(' ')).toContain('The file is read on this device and never sent anywhere.');
+  });
+
+  it('stays open with a refusal inside it, in a live region, import after import', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const details = importDisclosure(view.container);
+    await activateWithKeyboard(details.querySelector('summary') as HTMLElement);
+    expect(details.open).toBe(true);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await submitForm(formOf(field(view.container, 'workout-file')));
+      expect(details.open, `attempt ${String(attempt + 1)}`).toBe(true);
+      expect(liveRegionsSaying(details, 'Choose a workout file to import.')).toBe(1);
+    }
+  });
+
+  it('opens itself while a result is shown, so a re-drawn closed one cannot hide it', async () => {
+    const view = await render(workoutStub(ATHLETE));
+    const details = importDisclosure(view.container);
+    expect(details.open).toBe(false);
+    await submitForm(formOf(field(view.container, 'workout-file')));
+    expect(details.open).toBe(true);
+    expect(liveRegionsSaying(details, 'Choose a workout file to import.')).toBe(1);
+  });
+
+  it('is closed again on the next visit: its state is not remembered', async () => {
+    const stub = workoutStub(ATHLETE, [workout()]);
+    const view = await render(stub);
+    await activateWithKeyboard(importDisclosure(view.container).querySelector('summary')!);
+    expect(importDisclosure(view.container).open).toBe(true);
+    await view.rerender(
+      <WorkoutsView port={stub} now={() => 1_700_000_500} selected="workout-1" />,
+    );
+    await settle();
+    await view.rerender(<WorkoutsView port={stub} now={() => 1_700_000_500} />);
+    await settle();
+    expect(importDisclosure(view.container).open).toBe(false);
   });
 });
 

@@ -20,8 +20,9 @@
  *   consent is said and can be withdrawn (D-5.4).
  * - A race chosen with AI bots and no consent rides seeded and asks nothing.
  * - A race with AI bots starts the instance's race, asks it as it goes, says
- *   so on the standings, and ends it at *End ride*. Refused at its start, it
- *   says AI bots are not available right now and asks nothing more (D-6.3).
+ *   so before the race (since #2868, not on the standings), and ends it at
+ *   *End ride*. Refused at its start, it says on the standings that AI bots
+ *   are not available right now and asks nothing more (D-6.3).
  */
 
 import { readFileSync } from 'node:fs';
@@ -34,13 +35,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { watts, type ModelTacticsInput } from '@onyourleft/domain';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { ACCOUNT_UNCONFIRMED_TEXT } from '../instance/account-unconfirmed';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 
 import { endRideAnswer } from './end-ride-testing';
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { ModelTacticsReply } from './lap-race/model-race';
 import type { ModelTacticsPort, TacticsStatus } from './lap-race/model-tactics-port';
-import { AI_BOTS_RACE_TEXT } from './lap-race/ride-race';
+import { AI_BOTS_RACE_TEXT } from './lap-race/choice';
 import { RACE_NOTICE_LABEL } from './room-ride';
 import type { GameRenderer } from './port';
 import { circuitRoute } from './route-fixtures-testing';
@@ -222,6 +224,16 @@ async function chooseAiBots(): Promise<void> {
   await activateWithKeyboard(switchNamed(AI_BOTS_TEXT.label) as HTMLElement);
 }
 
+/**
+ * #2868: the chooser's line that the race will be against AI bots, as its
+ * own paragraph inside the AI bots control, or `undefined`.
+ */
+function chooserRacingLine(): string | undefined {
+  return queryAll<HTMLParagraphElement>(document.body, '.oyl-game__ai-bots p')
+    .map((each) => each.textContent ?? '')
+    .find((text) => text === AI_BOTS_RACE_TEXT.racing);
+}
+
 function standingsNote(): string | undefined {
   return document.querySelector('.oyl-hud__standings-note')?.textContent ?? undefined;
 }
@@ -288,6 +300,8 @@ describe('#2710 — AI bots in the lap race’s setup', () => {
     expect(button(AI_BOTS_TEXT.agree)).toBeUndefined();
     expect(formatViolations(auditAccessibility(document))).toBe('');
     await activateWithKeyboard(box);
+    // #2868: chosen and not yet agreed, the race is not against AI bots.
+    expect(chooserRacingLine()).toBeUndefined();
     const group = document.querySelector('[role="group"][aria-labelledby$="ai-consent-title"]');
     expect(group?.textContent).toContain(INSTANCE);
     expect(group?.textContent).toContain(MODEL);
@@ -297,11 +311,14 @@ describe('#2710 — AI bots in the lap race’s setup', () => {
     expect(home.consents).toEqual([{ instance: INSTANCE, modelAddress: MODEL }]);
     expect(button(AI_BOTS_TEXT.agree)).toBeUndefined();
     expect(document.body.textContent).toContain(AI_BOTS_TEXT.consented(INSTANCE, MODEL));
+    // #2868: agreed and chosen, the chooser says the race is against AI bots.
+    expect(chooserRacingLine()).toBe(AI_BOTS_RACE_TEXT.racing);
     expect(formatViolations(auditAccessibility(document))).toBe('');
     // Withdrawn, the consent is asked again.
     await activateWithKeyboard(button(AI_BOTS_TEXT.withdraw) as HTMLElement);
     expect(home.calls.filter((call) => call === 'withdraw')).toHaveLength(1);
     expect(button(AI_BOTS_TEXT.agree)).toBeDefined();
+    expect(chooserRacingLine()).toBeUndefined();
   });
 
   it('turns AI bots off at Not now, and rides a race chosen with them and no consent seeded, asking nothing', async () => {
@@ -320,16 +337,21 @@ describe('#2710 — AI bots in the lap race’s setup', () => {
   it('rides a race with AI bots: starts the instance’s race, asks it, says so, and ends it at End ride', async () => {
     const home = instance({ ...OFFERED, consented: true });
     await game(home.port);
-    await chooseAiBots();
+    // #2868: switched off, the chooser does not say it; on, it does.
+    await activateWithKeyboard(switchNamed(LAP_RACE_CHOICE_TEXT.label) as HTMLElement);
+    expect(chooserRacingLine()).toBeUndefined();
+    await activateWithKeyboard(switchNamed(AI_BOTS_TEXT.label) as HTMLElement);
     expect(document.body.textContent).toContain(AI_BOTS_TEXT.consented(INSTANCE, MODEL));
+    expect(chooserRacingLine()).toBe(AI_BOTS_RACE_TEXT.racing);
     await rideAndEnd();
-    expect(standingsNote()).toBe(AI_BOTS_RACE_TEXT.racing);
-    // Through the countdown and into the race, the notice says it too; past
-    // STANDING_NOTICE_SECONDS of ride it is gone, and the standings keep it.
+    // #2868: the line is said before the race, and the standings do not carry it.
+    expect(standingsNote()).toBeUndefined();
+    // Through the countdown and into the race, the notice says it; past
+    // STANDING_NOTICE_SECONDS of ride it is gone.
     expect(aiBotsNotice()).toBe(`${RACE_NOTICE_LABEL}: ${AI_BOTS_RACE_TEXT.racing}`);
     await pump(10);
     expect(aiBotsNotice()).toBeUndefined();
-    expect(standingsNote()).toBe(AI_BOTS_RACE_TEXT.racing);
+    expect(standingsNote()).toBeUndefined();
     expect(home.calls).toContain('start');
     expect(home.decided.length).toBeGreaterThan(2);
     expect(home.calls).not.toContain('end');
@@ -377,10 +399,89 @@ describe('the consent names what the privacy policy says is sent (D-5.2)', () =>
     expect(policy.split(POLICY_SENT).length - 1, 'the policy’s list, in §AI bots and its row').toBe(
       2,
     );
-    const consent = plain(AI_BOTS_TEXT.consent(INSTANCE, MODEL));
-    for (const words of SENT) {
-      expect(POLICY_SENT, `the policy names ${words}`).toContain(words);
-      expect(consent, `the consent names ${words}`).toContain(words);
+    for (const consent of [
+      plain(AI_BOTS_TEXT.consent(INSTANCE, MODEL)),
+      // #4004: the hosted instance's consent names the same, for the AI service.
+      plain(AI_BOTS_TEXT.hostedConsent(INSTANCE, MODEL)),
+    ]) {
+      for (const words of SENT) {
+        expect(POLICY_SENT, `the policy names ${words}`).toContain(words);
+        expect(consent, `the consent names ${words}`).toContain(words);
+      }
     }
+  });
+});
+
+describe('#4004 — AI bots on the project’s hosted instance, on its own key', () => {
+  const SERVICE = 'https://models.example';
+  const HOSTED: TacticsStatus = { ...OFFERED, modelAddress: SERVICE, hosted: true };
+
+  it('words the option and its consent for the AI service and its minutes, and records the service’s origin', async () => {
+    const home = instance(HOSTED);
+    home.port.recordTacticsConsent = (consent) => {
+      home.consents.push({ instance: consent.instance, modelAddress: consent.modelAddress });
+      home.status = { ...HOSTED, consented: true };
+      return Promise.resolve(home.status);
+    };
+    await game(home.port);
+    await activateWithKeyboard(switchNamed(LAP_RACE_CHOICE_TEXT.label) as HTMLElement);
+    const box = switchNamed(AI_BOTS_TEXT.label) as HTMLInputElement;
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe(
+      AI_BOTS_TEXT.hostedHint,
+    );
+    await activateWithKeyboard(box);
+    const group = document.querySelector('[role="group"][aria-labelledby$="ai-consent-title"]');
+    expect(group?.textContent).toContain(AI_BOTS_TEXT.hostedConsent(INSTANCE, SERVICE));
+    // Nothing of the instance's own model: no write-up waits for a race on the project's key.
+    expect(group?.textContent).not.toContain('write-ups');
+    expect(group?.textContent).toContain('monthly AI minutes');
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    await activateWithKeyboard(button(AI_BOTS_TEXT.agree) as HTMLElement);
+    expect(home.consents).toEqual([{ instance: INSTANCE, modelAddress: SERVICE }]);
+    expect(document.body.textContent).toContain(AI_BOTS_TEXT.hostedConsented(INSTANCE, SERVICE));
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('says the month’s minutes are used, rides the race seeded, and asks nothing more', async () => {
+    const home = instance({ ...HOSTED, consented: true });
+    const decide = home.port.decideTactics.bind(home.port);
+    home.port.decideTactics = async (input) => {
+      await decide(input);
+      return { kind: 'refused', code: 'hosted_quota_used' };
+    };
+    await game(home.port);
+    await chooseAiBots();
+    await activateWithKeyboard(button('Ride ') as HTMLElement);
+    // Past the countdown and into the race, where the first ask is refused.
+    await pump(20 + 24);
+    expect(home.decided).toHaveLength(1);
+    // Said where the standings are drawn, and in the HUD's notice where they are not.
+    expect(standingsNote()).toBe(AI_BOTS_RACE_TEXT.minutesUsed);
+    expect(aiBotsNotice()).toBe(`${RACE_NOTICE_LABEL}: ${AI_BOTS_RACE_TEXT.minutesUsed}`);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+    // The race rides on, seeded, and asks nothing more.
+    await pump(24);
+    expect(home.decided).toHaveLength(1);
+    expect(document.body.textContent).not.toContain('could not be reached');
+  });
+});
+
+describe('#3983 — AI bots on an account the hosted sign-up still holds', () => {
+  it('says to confirm the address beside the option when the consent was held, and keeps the option', async () => {
+    const home = instance(OFFERED);
+    home.port.recordTacticsConsent = () => {
+      home.calls.push('consent');
+      return Promise.resolve({ kind: 'unconfirmed' });
+    };
+    await game(home.port);
+    await chooseAiBots();
+    await activateWithKeyboard(button(AI_BOTS_TEXT.agree) as HTMLElement);
+    await settle();
+    const status = document.querySelector('.oyl-game__ai-bots [role="status"]');
+    expect(status?.textContent).toBe(ACCOUNT_UNCONFIRMED_TEXT);
+    // The option and its consent are still there, to agree to once the address is confirmed.
+    expect(button(AI_BOTS_TEXT.agree)).toBeDefined();
+    expect(document.body.textContent).not.toContain(AI_BOTS_TEXT.problem);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 });

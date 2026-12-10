@@ -344,7 +344,20 @@ describe('the arrangement a route produces — #341', () => {
     // to 0.58 m above the ground at their downhill ends. Each is lowered by
     // that, none by more than its foundation, so none is dropped: the plan
     // digest and the counts are unmoved.
-    expect(digest(placed.map(serialise))).toBe('6f3f03dd');
+    //
+    // ⚠️ **#3319 moved it, deliberately, and it was `6f3f03dd` until then** —
+    // the owner's ruling of 2026-12-01 that a village's pavement is planted
+    // too: 66 street trees in the sweep (`street-trees.ts`), and the natural
+    // scenery ceding them their share of the scatter budget, which binds on
+    // this fixture (29 natural items fewer). The structures did not move, nor
+    // did the first and last items.
+    // ⚠️ **#3319's review moved it, and it was `5adf5ca4` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(placed.map(serialise))).toBe('79a65f46');
   });
 
   it('places the same scenery IN PLAN as it did before the terrain — #458', () => {
@@ -369,7 +382,16 @@ describe('the arrangement a route produces — #341', () => {
     // commercial centre, as above, and the variant this one carries: a
     // village house's shape is its plot's rule now, unlike its neighbours',
     // and a village's rows of shops share one.
-    expect(digest(placed.map(serialisePlan))).toBe('417f2463');
+    //
+    // ⚠️ **#3319 moved it, and it was `417f2463` until then** — the village's
+    // street trees, as above, and only that.
+    // ⚠️ **#3319's review moved it, and it was `3a0335ee` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(placed.map(serialisePlan))).toBe('c973d774');
   });
 
   it('places exactly what it did before #1534 with the settlements’ ground left wooded — #1534’s control', () => {
@@ -403,10 +425,22 @@ describe('the arrangement a route produces — #341', () => {
     // cleared, in eight frames. The sweep above is unmoved.
     // ⚠️ #2761 moved its heights, as above, and nothing else: `53189e8b`
     // until then, the plan digest and the counts unmoved.
-    expect(digest(wooded.map(serialise))).toBe('230001cd');
-    expect(digest(wooded.map(serialisePlan))).toBe('d5ae6e37');
-    expect(natural.length).toBe(6960);
-    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1020);
+    // ⚠️ #3319 moved this control, and it was `230001cd` / `d5ae6e37`, 6 960
+    // natural items in 1 020 places until then: the same 66 street trees as
+    // the sweep above (a street tree is not #1534's to clear, so the control
+    // keeps the same ones), counted among the natural kinds, and 43 natural
+    // items fewer, ceding the budget to them. The structures are unmoved.
+    // ⚠️ **#3319's review moved it, and it was `619bb258` until then**: a
+    // street tree is spaced by the road's odometer, as the lamp posts are,
+    // not by its walk's own length, which this fixture's 400 m arc makes about
+    // 1 % longer or shorter, so a village's trees each side moved along by
+    // under a metre (0.15 m to 0.8 m measured on such an arc). The counts
+    // below did not move.
+    expect(digest(wooded.map(serialise))).toBe('e67fb1ae');
+    // ⚠️ And `ab1429af` until #3319's review, for the same reason.
+    expect(digest(wooded.map(serialisePlan))).toBe('53e25351');
+    expect(natural.length).toBe(6983);
+    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(1029);
     expect(wooded.length - natural.length).toBe(1901);
   });
 
@@ -484,8 +518,12 @@ describe('the arrangement a route produces — #341', () => {
     // whole ground — its plots, front gardens and back gardens — where #460
     // cleared only a ring round each building: 51 places beside the village,
     // seen 291 times over the sweep, and the structures unmoved.
-    expect(natural.length).toBe(6661);
-    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(968);
+    //
+    // ⚠️ **6 661 in 968 places until #3319**: its 66 street trees are a
+    // natural kind (`tree-broadleaf`) and are counted here, and the natural
+    // scenery cedes 29 items of the budget to them.
+    expect(natural.length).toBe(6698);
+    expect(new Set(natural.map((item) => `${item.x},${item.z}`)).size).toBe(977);
     // ⚠️ 1 917 until #1565, whose crossroads takes each village's middle plot.
     expect(placed.length - natural.length).toBe(1901);
   });
@@ -568,8 +606,11 @@ describe('the arrangement a route produces — #341', () => {
     // items shorter. The first and last did not move.
     // ⚠️ And since #1565, 16 structures shorter (the crossroads), so the
     // middle is a different item once more; the first and last did not move.
+    // ⚠️ And since #3319 (`tree-conifer 779.333 23.179 173.764 5.459 0.741`
+    // until then), 37 items longer (its street trees, less what they took of
+    // the budget), so the middle is another again; the first and last did not move.
     expect(middle === undefined ? '' : serialise(middle)).toBe(
-      'tree-conifer 779.333 23.179 173.764 5.459 0.741',
+      'tree-broadleaf 679.466 17.846 266.489 5.600 1.233',
     );
     expect(last === undefined ? '' : serialise(last)).toBe(
       'tree-conifer 696.874 42.979 -291.754 0.240 1.178',

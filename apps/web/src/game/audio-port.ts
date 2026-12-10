@@ -25,8 +25,38 @@
  * Android WebView, and a tone is not a sentence.
  */
 
-/** The ride's two short sounds. Their shapes are `web-audio.ts`'s, and this project's own. */
-export type RideCueName = 'interval' | 'distance';
+/**
+ * The group ride's short sounds — #3306 (ADR 0101 D-5.2): one for each event
+ * kind of `@onyourleft/domain` §`CUE_EVENT_KINDS`, and **one shared by every
+ * correction**. Which kind plays which is `audio-cues.ts`
+ * §`GROUP_RIDE_CUE_SOUND`; their shapes are `web-audio.ts`'s, and this
+ * project's own.
+ */
+export type GroupRideCueName =
+  | 'group-next-up'
+  | 'group-your-pull'
+  | 'group-pull-off'
+  | 'group-coming-through'
+  | 'group-ease'
+  | 'group-last-wheel'
+  | 'group-back-in-line'
+  | 'group-hold-place'
+  | 'group-line-up'
+  | 'group-climb'
+  | 'group-regroup'
+  | 'group-drop-warning'
+  | 'group-dropped'
+  | 'group-coaching-fades'
+  | 'group-correction';
+
+/**
+ * The ride's short sounds: the interval and distance sounds (#400) and the
+ * group ride's (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
+ * A Delivery parcel's landing has none here: it is heard once, as the game
+ * bus's `delivery-delivered` or `delivery-missed` (#3012), the owner's ruling
+ * of 2026-12-09 on #4038.
+ */
+export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
 
 /**
  * The menus' three short sounds — #946: a soft *select*, a *confirm* and a
@@ -35,8 +65,24 @@ export type RideCueName = 'interval' | 'distance';
  */
 export type MenuCueName = 'select' | 'confirm' | 'back';
 
+/**
+ * The games' short sounds — #3012: Delivery's throw, delivery, miss and
+ * crash, each moving hazard's warning, and a car's engine as it pulls out
+ * (#2992). Played by `game-effects.ts` on the **game** bus, during a
+ * round only; their shapes are `web-audio.ts`'s, and this project's own.
+ */
+export type GameEffectName =
+  | 'delivery-throw'
+  | 'delivery-delivered'
+  | 'delivery-missed'
+  | 'delivery-crash'
+  | 'hazard-dog'
+  | 'hazard-car'
+  | 'hazard-rider'
+  | 'car-engine';
+
 /** Every short sound the port can play. */
-export type CueName = RideCueName | MenuCueName;
+export type CueName = RideCueName | MenuCueName | GameEffectName;
 
 export interface CueOutput {
   /**

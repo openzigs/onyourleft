@@ -62,8 +62,10 @@ import { SEALED_PATH } from '@onyourleft/domain';
  *    (`unauthenticated`, with `WWW-Authenticate: Bearer`) — one that is not
  *    awaiting approval unless the route `admitsPending` (#775,
  *    `registration_pending`), and not a suspended athlete's way-out session
- *    unless the route `admitsSuspended` (#898, `account_suspended`) — and a
- *    JSON object body (`validation_failed`).
+ *    unless the route `admitsSuspended` (#898, `account_suspended`), nor, for
+ *    a route `held` `whileUnconfirmed`, an account the hosted sign-up still
+ *    holds unless the request `narrows` (#3910, `account_unconfirmed`) — and
+ *    a JSON object body (`validation_failed`).
  * 4. **Whom the route reaches** (#83) — THE choke point. A route that names
  *    another athlete in its path is called only when `moderation.ts`
  *    §`canSee` says the caller may see them; otherwise the answer is
@@ -261,6 +263,20 @@ function jsonObject(body: Uint8Array | null): Record<string, unknown> | undefine
   }
 }
 
+/**
+ * Whether a held route's body only narrows (#3988): exactly one field, the
+ * one `narrows` names, with a value it says narrows. A second field of any
+ * name is held, so no handler can read a widening field past the hold.
+ */
+function onlyNarrows(
+  narrows: NonNullable<Route['narrows']>,
+  body: Record<string, unknown> | undefined,
+): boolean {
+  if (body === undefined) return false;
+  const fields = Object.keys(body);
+  return fields.length === 1 && fields[0] === narrows.field && narrows.to(body[narrows.field]);
+}
+
 /** Headers every response carries, whatever produced it. */
 const ALWAYS = {
   'cache-control': 'no-store',
@@ -446,6 +462,19 @@ export function createHandler(options: HandlerOptions): Handler {
       if (caller.standing === 'suspended' && matched.admitsSuspended !== true) {
         return errorResponse('account_suspended');
       }
+      // #3910 (ADR 0105 D-7): on the hosted sign-up, nothing a rider sends is
+      // kept, and nothing spent, until their address is confirmed and their
+      // consent given — except a request that only narrows what is out there.
+      // A non-GET route that declares neither is held: a route added without
+      // a choice fails closed, not open (#3910's security review).
+      const held =
+        matched.whileUnconfirmed === 'held' ||
+        (matched.whileUnconfirmed === undefined && matched.method !== 'GET');
+      if (held && (await identity?.writesHeld(caller)) === true) {
+        if (matched.narrows === undefined || !onlyNarrows(matched.narrows, jsonObject(body))) {
+          return errorResponse('account_unconfirmed');
+        }
+      }
     }
     if (!(await reachable(matched, params, caller))) return errorResponse('not_found');
     const parsed = matched.request === undefined ? {} : jsonObject(body);
@@ -462,6 +491,7 @@ export function createHandler(options: HandlerOptions): Handler {
       params,
       client,
       config: options.config,
+      log: options.log,
       version: options.version,
       notices: options.notices,
       specification,

@@ -45,6 +45,7 @@
 
 import { readModelPacerAnswer, type ModelPacerInput } from '@onyourleft/domain';
 
+import { isAccountUnconfirmed } from './account-unconfirmed';
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
@@ -66,9 +67,20 @@ export type PacerStatus =
       readonly modelAddress: string;
       /** Whether this rider's recorded consent names that address. */
       readonly consented: boolean;
+      /**
+       * #4004: the model is the hosted service the project's hosted instance
+       * reaches on its own key, and `modelAddress` is that service's origin.
+       * Absent from an instance that does not say so.
+       */
+      readonly hosted?: true;
     }
   /** The instance offers this rider no local model now. */
   | { readonly kind: 'not-offered' }
+  /**
+   * #3983: the hosted sign-up held the consent (`account_unconfirmed`) until
+   * the rider's address is confirmed. Answered by {@link PacerPort.consentToPacer} only.
+   */
+  | { readonly kind: 'unconfirmed' }
   /** The instance could not be asked, or answered something that is not a status. */
   | { readonly kind: 'unavailable' };
 
@@ -78,8 +90,14 @@ export type PacerReply =
   | { readonly kind: 'answer'; readonly say: string }
   /** The instance or this device read the model's answer as no line. */
   | { readonly kind: 'invalid' }
-  /** Refused before a model was called: no consent, not offered, busy, rate limited. */
-  | { readonly kind: 'refused' }
+  /**
+   * Refused before a model was called: no consent, not offered, busy, rate
+   * limited. `hosted` (#4004): refused on the project's hosted instance for
+   * the rest of the ride, because the rider's monthly AI minutes are used
+   * (`minutes-used`) or the month's AI budget is, or there is no service to
+   * send to (`unavailable`) — which the rider is told. Absent on any other.
+   */
+  | { readonly kind: 'refused'; readonly hosted?: 'minutes-used' | 'unavailable' }
   /** No answer: the model gave none in time, or the instance could not be reached. */
   | { readonly kind: 'failed' };
 
@@ -112,14 +130,20 @@ export type PacerPortDependencies = SealingDependencies;
 /** The status body as a {@link PacerStatus}, or `unavailable` for anything else. */
 export function parsePacerStatus(body: unknown): PacerStatus {
   if (typeof body !== 'object' || body === null) return { kind: 'unavailable' };
-  const { offered, instance, modelAddress, consented } = body as Record<string, unknown>;
+  const { offered, instance, modelAddress, consented, hosted } = body as Record<string, unknown>;
   if (typeof offered !== 'boolean' || typeof consented !== 'boolean')
     return { kind: 'unavailable' };
   if (!offered) return { kind: 'not-offered' };
   if (typeof instance !== 'string' || typeof modelAddress !== 'string') {
     return { kind: 'unavailable' };
   }
-  return { kind: 'offered', instance, modelAddress, consented };
+  return {
+    kind: 'offered',
+    instance,
+    modelAddress,
+    consented,
+    ...(hosted === true ? { hosted } : {}),
+  };
 }
 
 /**
@@ -133,6 +157,12 @@ const REFUSALS: ReadonlySet<unknown> = new Set([
   'tactics_consent_required',
   'tactics_busy',
   'validation_failed',
+  // #4004: on the project's hosted instance, the rider's monthly minutes are
+  // used, the month's ceiling is reached, or there is no service to send to.
+  // The pacer rides the device's own rules for the rest of the ride.
+  'hosted_quota_used',
+  'hosted_ceiling_reached',
+  'hosted_unavailable',
 ]);
 
 /** A decision's answer as a {@link PacerReply}: read again here, whatever the instance checked. */
@@ -143,6 +173,10 @@ export function parsePacerReply(status: number, body: unknown): PacerReply {
   }
   const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
   if (code === 'tactics_invalid') return { kind: 'invalid' };
+  if (code === 'hosted_quota_used') return { kind: 'refused', hosted: 'minutes-used' };
+  if (code === 'hosted_ceiling_reached' || code === 'hosted_unavailable') {
+    return { kind: 'refused', hosted: 'unavailable' };
+  }
   return REFUSALS.has(code) ? { kind: 'refused' } : { kind: 'failed' };
 }
 
@@ -178,6 +212,7 @@ export function createPacerPort(dependencies: PacerPortDependencies): PacerPort 
           token: held.token,
           body: { instance: offered.instance, modelAddress: offered.modelAddress },
         });
+        if (isAccountUnconfirmed(answer)) return { kind: 'unconfirmed' };
         return answer.status === 200 ? parsePacerStatus(answer.body) : { kind: 'unavailable' };
       } catch {
         return { kind: 'unavailable' };

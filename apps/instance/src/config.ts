@@ -42,12 +42,33 @@
  *   from, as exact addresses separated by commas. Loopback is always trusted;
  *   unset means loopback alone (#891's review).
  *
+ * ## Usernames and mail links — #3509, ADR 0105 D-2.2, D-2.3
+ *
+ * - **`OYL_INSTANCE_USERNAMES`**: `off`, `on` or `required`. ⚠️ **Unset is
+ *   `off`**: a self-hosted instance has no usernames unless its operator
+ *   turns them on (D-2.2). `on` lets a rider choose one at sign-up or later,
+ *   and ask for a sign-in mail by it. `required` is the hosted instance's
+ *   sign-up (D-7): a new rider must give a username, an email address, the
+ *   18+ declaration and the explicit consent to health data (D-4.5).
+ * - **`OYL_INSTANCE_TLS_ENDS_ON_BOX`**: `true` only where TLS ends on this
+ *   machine, with no proxy or edge that terminates it in front (D-2.3's first
+ *   condition). Then, and only on an `https:` origin, a mailed code also
+ *   carries an `https:` link on this origin, the code in its fragment. Unset
+ *   is `false`: the typed code alone, as ADR 0047 D-8 has it.
+ *
  * ⚠️ **Neither set is a refusal to start, not a default.** An instance that does
  * not know which source it is would have to offer the repository's `main`,
  * which is not the source of what is running — the one answer §13 does not
  * accept. Failing at start-up is the only place that is cheap.
  */
 
+import {
+  readAllowanceSettings,
+  readShareSettings,
+  type AllowanceSettings,
+  type RawAllowanceSettings,
+  type RawShareSettings,
+} from './analysis/allowance-settings.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
 import { configuredHostProblem, isAddressLiteral } from './history/address.ts';
@@ -62,8 +83,14 @@ import {
   type PublicRoomThresholds,
 } from './moderation/eligibility.ts';
 import type { Moderators } from './moderation/moderation.ts';
+import { BUILT_DOCUMENTS } from './documents/built.ts';
 import { readLegalSettings, type LegalSettings, type RawLegalSettings } from './legal.ts';
 import { readTermsSettings, type RawTermsSettings, type TermsSettings } from './terms.ts';
+import {
+  readSecurityTxtSettings,
+  type RawSecurityTxtSettings,
+  type SecurityTxtSettings,
+} from './security-txt.ts';
 
 /** This repository. The same URL `apps/web/src/privacy/policy.ts` §`REPOSITORY` names. */
 export const REPOSITORY = 'https://github.com/openzigs/onyourleft';
@@ -92,16 +119,39 @@ export const REGISTRATION_MODES: readonly RegistrationMode[] = [
  */
 export const DEFAULT_REGISTRATION: RegistrationMode = 'approval';
 
+/** Whether, and how, an instance takes usernames (#3509, ADR 0105 D-2.2). */
+export type UsernameMode = 'off' | 'on' | 'required';
+
+export const USERNAME_MODES: readonly UsernameMode[] = ['off', 'on', 'required'];
+
+/** Unset: no usernames, as a self-hosted instance has by default (D-2.2). */
+export const DEFAULT_USERNAMES: UsernameMode = 'off';
+
 /** The longest name an operator may give their instance, in characters. */
 export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
 /** The raw values, as the environment gives them. */
-export interface RawConfig extends RawLegalSettings, RawTermsSettings {
+export interface RawConfig
+  extends
+    RawLegalSettings,
+    RawTermsSettings,
+    RawSecurityTxtSettings,
+    RawAllowanceSettings,
+    RawShareSettings {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
   readonly sourceUrl?: string | undefined;
   readonly registration?: string | undefined;
+  readonly usernames?: string | undefined;
+  readonly tlsEndsOnBox?: string | undefined;
+  /** `OYL_INSTANCE_PROJECT_DOCUMENTS`: `on` serves the project's own documents (#4006). */
+  readonly projectDocuments?: string | undefined;
+  /**
+   * `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE`: `on` serves the Consumer Health
+   * Data page too, once the owner has approved its text (#3515).
+   */
+  readonly consumerHealthDataPage?: string | undefined;
   readonly ownerKey?: string | undefined;
   readonly deputyKey?: string | undefined;
   readonly publicRoomMinAccountDays?: string | undefined;
@@ -248,6 +298,14 @@ export interface Config {
   readonly sourceUrl: string;
   readonly bodyLimitBytes: number;
   readonly registration: RegistrationMode;
+  /** Whether riders have usernames here, and must (#3509). */
+  readonly usernames: UsernameMode;
+  /**
+   * The operator declared that TLS ends on this machine (#3509, ADR 0105
+   * D-2.3): a mailed code may also carry a link. Read with the origin, which
+   * must be `https:` too (`identity.ts` §`mailLinkBase`).
+   */
+  readonly tlsEndsOnBox: boolean;
   /** The moderators' device keys (#83, #775). */
   readonly moderators: Moderators;
   readonly publicRooms: PublicRoomThresholds;
@@ -297,6 +355,40 @@ export interface Config {
    * effect (#909, `terms.ts`), or `null` for none: never a default.
    */
   readonly terms: TermsSettings | null;
+  /**
+   * Whether this is the project's own hosted instance, which serves the
+   * project's documents (#4006, `documents/documents.ts`): the privacy
+   * policy, the Consumer Health Data page and the page for deleting an
+   * account, and the hosted terms at `/terms` when no terms file is named.
+   * Absent or `false` on every other instance.
+   */
+  readonly projectDocuments?: boolean;
+  /**
+   * Whether the project's instance also serves the Consumer Health Data page
+   * (#3515, `documents/documents.ts` §`servedDocuments`): off until its
+   * operator turns it on, which waits on the owner's approval of the text,
+   * so a deploy never publishes a draft. Absent or `false` everywhere else.
+   */
+  readonly consumerHealthDataPage?: boolean;
+  /**
+   * What `/.well-known/security.txt` says (#3733, `security-txt.ts`), or
+   * `null` for no file and a `404`: never a default. An `Expires` more than a
+   * year ahead is a refusal to start; one that has passed starts, and the
+   * route answers `404` from it on (#3882).
+   */
+  readonly securityTxt: SecurityTxtSettings | null;
+  /**
+   * The hosted instance's AI allowance (#3513, `analysis/allowance-settings.ts`):
+   * absent on an instance whose operator set no `OYL_INSTANCE_AI_SPEND_CEILING`,
+   * which meters nothing.
+   */
+  readonly allowance?: AllowanceSettings;
+  /**
+   * The operator's key is offered to other riders (#3512, ADR 0105 D-6.1):
+   * only on an instance declared the hosted one, and only under the
+   * allowance. Absent: a hosted job runs on the rider's own key alone.
+   */
+  readonly shareModelKey?: true;
 }
 
 /**
@@ -335,7 +427,7 @@ const present = (value: string | undefined): value is string =>
   value !== undefined && value.trim() !== '';
 
 /** Read and check a configuration. Every problem is reported, not only the first. */
-export function readConfig(raw: RawConfig): ConfigResult {
+export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult {
   const problems: string[] = [];
 
   const host = present(raw.host) ? raw.host.trim() : DEFAULT_HOST;
@@ -381,6 +473,25 @@ export function readConfig(raw: RawConfig): ConfigResult {
         'OYL_INSTANCE_SOURCE_URL to where its source is: AGPL-3.0 §13 requires the ' +
         'instance to offer the source of what is running (ADR 0036 D-6).',
     );
+  }
+
+  let usernames = DEFAULT_USERNAMES;
+  if (present(raw.usernames)) {
+    const value = raw.usernames.trim().toLowerCase();
+    if ((USERNAME_MODES as readonly string[]).includes(value)) {
+      usernames = value as UsernameMode;
+    } else {
+      problems.push('OYL_INSTANCE_USERNAMES must be one of off, on or required.');
+    }
+  }
+  let tlsEndsOnBox = false;
+  if (present(raw.tlsEndsOnBox)) {
+    const value = raw.tlsEndsOnBox.trim().toLowerCase();
+    if (value === 'true' || value === 'false') {
+      tlsEndsOnBox = value === 'true';
+    } else {
+      problems.push('OYL_INSTANCE_TLS_ENDS_ON_BOX must be true or false.');
+    }
   }
 
   let registration = DEFAULT_REGISTRATION;
@@ -484,8 +595,50 @@ export function readConfig(raw: RawConfig): ConfigResult {
     }
   }
 
+  let projectDocuments = false;
+  if (present(raw.projectDocuments)) {
+    const value = raw.projectDocuments.trim().toLowerCase();
+    if (value === 'on' || value === 'off') {
+      projectDocuments = value === 'on';
+    } else {
+      problems.push('OYL_INSTANCE_PROJECT_DOCUMENTS must be on or off.');
+    }
+  }
+  // #3515: the Consumer Health Data page waits on the owner's approval of its
+  // text, so it is off unless the operator says otherwise, and only the
+  // project's instance, which serves the documents, can say it.
+  let consumerHealthDataPage = false;
+  if (present(raw.consumerHealthDataPage)) {
+    const value = raw.consumerHealthDataPage.trim().toLowerCase();
+    if (value !== 'on' && value !== 'off') {
+      problems.push('OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE must be on or off.');
+    } else if (value === 'on' && !projectDocuments) {
+      problems.push(
+        'OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on needs OYL_INSTANCE_PROJECT_DOCUMENTS=on.',
+      );
+    } else {
+      consumerHealthDataPage = value === 'on';
+    }
+  }
+
   const legal = readLegalSettings(raw, problems);
-  const terms = readTermsSettings(raw, problems);
+  // #4006: the project's instance publishes the hosted terms it carries, from
+  // the date its operator gives them, unless a terms file is named. No date,
+  // no terms: the date is how riders are told of a change (`terms.ts`).
+  const builtInTerms =
+    projectDocuments &&
+    !present(raw.termsText) &&
+    raw.termsFileUnreadable !== true &&
+    present(raw.termsVersion);
+  const terms = readTermsSettings(
+    builtInTerms ? { ...raw, termsText: BUILT_DOCUMENTS.hostedTerms } : raw,
+    problems,
+  );
+  const securityTxt = readSecurityTxtSettings(raw, problems, now);
+  // #3513: the hosted instance's AI allowance; unset, nothing is metered.
+  const allowance = readAllowanceSettings(raw, problems);
+  // #3512: Share mode, honoured only on the declared hosted instance.
+  const share = readShareSettings(raw, allowance, problems);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -503,6 +656,8 @@ export function readConfig(raw: RawConfig): ConfigResult {
       sourceUrl,
       bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
       registration,
+      usernames,
+      tlsEndsOnBox,
       moderators,
       publicRooms,
       clientAddressHeader,
@@ -521,6 +676,11 @@ export function readConfig(raw: RawConfig): ConfigResult {
       name: instanceName,
       legal,
       terms,
+      projectDocuments,
+      consumerHealthDataPage,
+      securityTxt,
+      ...(allowance === undefined ? {} : { allowance }),
+      ...(share.shareModelKey ? { shareModelKey: true as const } : {}),
     },
   };
 }
@@ -825,11 +985,15 @@ export function localModelServer(
  */
 export function identitySettings(config: Config): {
   readonly registration: RegistrationMode;
+  readonly usernames: UsernameMode;
+  readonly tlsEndsOnBox: boolean;
   readonly moderators: Moderators;
   readonly publicRooms: PublicRoomThresholds;
 } {
   return {
     registration: config.registration,
+    usernames: config.usernames,
+    tlsEndsOnBox: config.tlsEndsOnBox,
     moderators: config.moderators,
     publicRooms: config.publicRooms,
   };

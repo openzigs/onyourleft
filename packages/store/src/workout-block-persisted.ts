@@ -108,6 +108,19 @@ const FIGURES = [
   'averageCadence',
 ] as const;
 
+/**
+ * Where the rider started the workout, on the block they started it in —
+ * #3616: `{}` when absent, and `false` for one that is there and does not
+ * read, which loses the list as a bad figure does.
+ */
+function startOffsetOf(
+  value: Readonly<Record<string, unknown>>,
+): { startOffset?: Seconds } | false {
+  if (value['startOffset'] === undefined) return {};
+  const offset = quantity(value['startOffset']);
+  return offset === undefined || offset === 0 ? false : { startOffset: offset as Seconds };
+}
+
 /** One saved block, or `undefined` when it does not read. */
 function workoutBlockFactOf(value: unknown): WorkoutBlockFact | undefined {
   if (!isRecord(value)) return undefined;
@@ -128,10 +141,13 @@ function workoutBlockFactOf(value: unknown): WorkoutBlockFact | undefined {
     if (figure === undefined) return undefined;
     figures[name] = figure;
   }
+  const offset = startOffsetOf(value);
+  if (offset === false) return undefined;
   return {
     outcome,
     block,
     ...(value['eased'] === true ? { eased: true as const } : {}),
+    ...offset,
     startedAt: startedAt as UnixSeconds,
     elapsedTime: elapsedTime as Seconds,
     movingTime: movingTime as Seconds,
@@ -175,7 +191,16 @@ function recordedWorkoutBlockOf(value: unknown): RecordedWorkoutBlock | undefine
   const to = markOf(value['to']);
   if (from === undefined || to === undefined) return undefined;
   if (to.at < from.at || to.movingTime < from.movingTime) return undefined;
-  return { outcome, block, from, to, ...(value['eased'] === true ? { eased: true as const } : {}) };
+  const offset = startOffsetOf(value);
+  if (offset === false) return undefined;
+  return {
+    outcome,
+    block,
+    from,
+    to,
+    ...(value['eased'] === true ? { eased: true as const } : {}),
+    ...offset,
+  };
 }
 
 /**

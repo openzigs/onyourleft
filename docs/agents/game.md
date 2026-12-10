@@ -137,13 +137,20 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-four scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
-efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`) over three synthetic 6 km
-courses (flat, hilly, rolling). **Since #3502 it rides the session as the game does**
+efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told`,
+#3446's `sits-in`, #3760's `brief-stop`, whose stop and start again a case rides twice, and
+#3406's `crest-stop`, three minutes just short of a crest)
+over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
+`presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
+for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
+14 km level, at a steady 150 W, 150 W coasting 4 s a minute, and 180 W; `holds-target.ts`) and
+holds what the group's speed does on the level after it: its mean, its time under 19 mph, the
+most it changes in 10 s, and the ride's average. **Since #3502 it rides the session as the game does**
 (`startGroupRideSession`, `stepGroupRideSession`, `pressGroupPullOff`): the rules, the cues and the
 drawing, at the game's 0.05 s tick, with **7 bots**, on one seed fixed in the harness. Before #3502 it
 rode the rules alone at 0.25 s with 5 bots, and passed every mark while the owner's ride never had a
@@ -161,8 +168,14 @@ tick runs past a case's 5 s under coverage. The marks and their reasons are in
 pull request, with the reason. ⚠️ **A ride written red is not yet a gate**: `marks.ts`
 §`WRITTEN_RED` lists each ride below its mark on the day #3502 wrote it, with the issue that fixes it;
 the command prints it `AWAITS #n` and the tests hold it red, so **the pull request that fixes it must
-take its entry off**, and from then it is a gate. A stop just
-before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
+take its entry off**, and from then it is a gate. `steady-efforts.test.ts` (#3498) rides a steady
+180 W and 200 W for 15 minutes of level road and `breaks-away` once: the front had, no bot past them on
+it, never `off-the-front`, and one re-seat for a real break.
+`sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
+3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
+under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
+does, an attack is still counted, and a drop ride leaves with the rider. A stop on a
+climb and one just short of a crest are ridden by `climb-stop` (#3405) and `crest-stop` (#3406).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -1021,7 +1034,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ON, through its course picker (`game/courses.ts`
                         §`coursesFor`, `?play=delivery`), which counts the
                         same way, and offers no course without the realistic
-                        world. **The press**, in `GameView`:
+                        world. Since #2579 a course chosen there opens
+                        Delivery's OWN setup (`StageChooser.tsx`
+                        §`DeliverySetup`, the page titled *Delivery*): the
+                        notices, Ride, the course and its round, no cards,
+                        loadout or rooms, and *All ride options* for the
+                        whole setup. **The press**, in `GameView`:
                         `ride-round.ts` §`startDeliveryRide` reads the week
                         and `assist-preference.ts` (#1813), draws ONE seed,
                         and `targets.ts` picks the houses (#1808, #1856) and
@@ -1074,7 +1092,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         round. Since #1971 a race rides the world Settings
                         chose: in the realistic one its frame is held to
                         `realistic-budget.ts` §`LAP_RACE_VILLAGE_DRAW_CALLS`
-                        (approved 58), never the village's frozen 50, and its
+                        (approved 58, 54 since #3319), never the village's frozen 46, and its
                         bots are split as a room's riders are (#783), and
                         it rides without the pacer a rider chose. Started at
                         the press (assist read from the device, ONE seed
@@ -1147,14 +1165,37 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         speed while the line is paced to the rider; and the
                         phase and the rider's role, for the log. **The
                         rider has stopped** (`riderStopped`) while the
-                        recording under the ride is paused, the recorder's
-                        auto-pause included, or the power reading is not
-                        live. The bots are drawn through the lap race's
+                        power reading is not live, and the line waits.
+                        **A paused ride freezes the whole group** (#3621:
+                        `GroupRideSessionStep.paused`, the recording under
+                        the ride paused by the rider or the recorder's
+                        auto-pause): a paused step steps nothing, so the
+                        group's clock, its bots, the cues and the ledger
+                        stand still and carry on from there, and
+                        `groupRideDrawing` draws each bot where it stands
+                        (`GroupRideSession.held`). **And the rider stands
+                        with it**: on such a frame `GameView` runs no
+                        simulation step (`GameSimulation.skipTo`), and at
+                        the HUD's *Resume* a group ride rides none of the
+                        time the loop was stopped. Held under the rider's own
+                        pause (`GameTrainerPort.recordingPausedByRider`, not
+                        the recorder's automatic one) the HUD says *Ride
+                        paused* with a *Resume ride* button, and while held
+                        it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
-                        `stepPackLayout`'s `singleFile`, a row to each
-                        member, a bike length and the wheel gap apart, in
-                        the middle lane) and the rider is never moved along
-                        the road. The member the rules have aside
+                        `stepPackLayout`'s `singleFile`, in the middle
+                        lane) and the rider is never moved along the road.
+                        **Since #3633 each is drawn at its odometer**: an
+                        odometer is the front wheel, and the rules ride the
+                        line at its real length, a bike and a wheel gap a
+                        rider (`@onyourleft/domain` §`GROUP_LINE_SPACING_METRES`,
+                        1.75 + 0.65 = 2.4 m; open road is
+                        `groupWheelGapM`, and the bike length comes off
+                        only in `groupDraftFactors`, a wrapper over the one
+                        draft call, ADR 0101 D-3.2 as amended 2026-12-09),
+                        so the picture is the line the draft, the seats and
+                        the waits read, and a place counts front wheel to
+                        front wheel. The member the rules have aside
                         (`rotation.aside`) is drawn one lane to the LEFT
                         (`GROUP_PULL_OFF_LANE`), beside the line and no row
                         of it, and comes back across only once the line has
@@ -1163,7 +1204,16 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         by `lanes.ts` §`stepSteer`, out through
                         `steeredLateral`, and the lane follows the role, so
                         a pull-off press (#3307) needs to reach the rules
-                        only. A drawing only: nothing reads it back
+                        only. #3622's move lane to the right is retired by
+                        #3633: with the two lines one length nothing is
+                        drawn through the rider. A bot of the line that
+                        overlaps them along the road in their lane is laid
+                        out a place beside them, and none is for a rider
+                        beside the line. The layout is handed each
+                        member's seat (`PackRacer.seat`), so a pass the
+                        rules have seated is drawn at once, and a row steps
+                        back at `LINE_STEP_BACK_METRES_PER_SECOND`.
+                        A drawing only: nothing reads it back
                         (`line-drawing.test.ts`, every step of a scripted
                         rotation from `line-testing.ts`; the browser case
                         is `lap-race.browser.spec.ts` §"#3304"). ⚠️ **The
@@ -1204,7 +1254,51 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         *Sit in* (the design toggle at the 48 px ride size)
                         in the actions panel, inside the touch lock, held
                         drawn while the rider is on the front
-                        (`controlsHeld`). Three inputs, one press: the lane
+                        (`controlsHeld`). **The pull's length** (#3631):
+                        *Shorter pull* and *Longer pull* either side of
+                        *Pull length 30 s*, under *Sit in*, 10 s to 2 min
+                        by 10 s (`pullSecondsAfter`), and a pad's D-pad
+                        up/down and shoulders, or the shell's numbered 5
+                        and 6 (`readPullLengthPads`, through
+                        `GamepadIntents`). `ride-group.ts`
+                        §`changeGroupPullLength` holds it
+                        (`riderPullSeconds`), hands it to the rotation each
+                        step (`riderPullMs`: the pull RUNNING moves, its
+                        asks with it) and keeps it (`presses`,
+                        `pull-length`); `GameView` says the new length once
+                        through the live region
+                        (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
+                        PHONE, where a third row does not fit (`theme.css`
+                        §"#3631"; a pad still steps it). Since #3700 the
+                        SETUP offers it too (*Your pull on the front*,
+                        `choice.ts` §`GROUP_PULL_SECONDS_CHOICES`, kept on
+                        the device): the ride starts at it, the walkthrough
+                        keeps its 15 s, and the fact keeps it
+                        (`riderPullSeconds`). **The group's
+                        target** (#3424): *Slower* and *Faster* under the
+                        pull length, one km/h or mph a press in the
+                        rider's units (`groupTargetAfter`), no key and no
+                        pad, a held key one press. `ride-group.ts`
+                        §`pressGroupTarget` sets `session.retarget`;
+                        `GameView` wants its plan of the ROAD LEFT from a
+                        planner of its own (`groupRetargetWant`, domain
+                        `fromOdometer`) and, each frame, takes the answer
+                        once the worker has it (`takeGroupRetarget`): the
+                        new plan, the ledger restarted at the press
+                        (domain `retargetGroupRide`), the press kept with
+                        `targetSpeed` and `takenAt` so a replay takes it on
+                        the same frame. ⚠️ A refused target stays as it
+                        was and the HUD says why (`targetLimit`, cleared at
+                        the next press); a press toward the reach from past
+                        it snaps to its edge, once, and quick presses past
+                        it to the last whole step inside it (`edgeOfReach`).
+                        ⚠️ A press still waiting at the finish is dropped.
+                        The route's cells are made once a route (domain
+                        `plan.ts` §`CELLS`), so the take costs no walk of
+                        the route. NOT DRAWN ON A PHONE,
+                        as the pull length is not, NOR ON A TABLET UPRIGHT
+                        (over the rider at 800×1280; `theme.css` §"#3424").
+                        Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1236,6 +1330,50 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `GamepadIntents`, which asks for ONE animation
                         frame at mount: a test that hands out frames one
                         callback at a time loses a ride frame to it
+    src/game/group-ride/plan-solve.ts, plan-worker.ts
+                        the group's plan SOLVED ONCE, IN A WORKER (#3614,
+                        the owner's ruling of 2026-12-01: the app says
+                        when it is working, and never freezes without a
+                        word). One solve of a 48 km route is 1.6 s on a
+                        desk, and the chooser ran up to four on its own
+                        thread on every change. ⚠️ A plan reads **the
+                        route and the speed, nothing else**, and a ride's
+                        re-plan on *Slower* or *Faster* (#3424) also its
+                        odometer and capacity (`GroupPlanRoad`): an answer is
+                        kept under the route's profile object and the
+                        speed (`GROUP_PLANS_KEPT` a route; `keyOf` adds the
+                        road left when there is one), so the size,
+                        the kind and the coaching ask nothing. The chooser
+                        never solves: `choice.ts` §`groupRideSetup` reads
+                        what is KNOWN and lists what it lacks,
+                        `GroupPlanner.want` solves those in
+                        `plan-worker.ts`, one at a time, and a newer want
+                        ENDS a solve no longer wanted. While the asked
+                        group's plan is being made `GroupRideAsked.planning`
+                        is set: *Ride* is `aria-busy`, unavailable,
+                        described by the line beside it, and ignores a
+                        press. ⚠️ That `role="status"` line is straight
+                        after *Ride* (`StageChooser.tsx`
+                        §`GroupPlanningLine`, the owner's ruling on
+                        PR #3624), mounted EMPTY wherever the group's
+                        control is, switch off too, so its words are
+                        announced; and it reads
+                        `GROUP_RIDE_PLANNING_TEXT` only once a plan has
+                        been `GROUP_RIDE_PLANNING_DELAY_MS` (half a
+                        second) in the making, so a test of the words
+                        needs a fake `setTimeout`. The press reads the kept
+                        answer (`groupRidePlan`, through domain
+                        `groupPlanOf`): no solve. ⚠️ jsdom has no `Worker`,
+                        so every other suite solves in `want` itself and
+                        never sees a plan being made:
+                        `plan-worker-testing.ts` §`HeldPlanWorker` stands
+                        where `Worker` does and answers when told. ⚠️ A
+                        route fixture shared by a file's cases is planned
+                        once for the file: a case about planning needs a
+                        route of its own. `group-ride-planning.test.tsx`
+                        counts solves through the real `GameView`;
+                        `browser/ride-hud-group.browser.spec.ts` §#3614
+                        holds the built worker to answering
     src/game/group-ride/walkthrough.ts
                         the FIRST-RIDE WALKTHROUGH (#3425): one slow
                         rotation, each step said on the cue line BEFORE the
@@ -1258,7 +1396,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         press and no rule waits for a step; the ordinary
                         cues are not shown while it runs nor for the shown
                         time of its last sentence. Sitting in ends it with
-                        one sentence. The fact says so
+                        one sentence; a rider brought round by the
+                        hand-over (#3499) ends it at *done* (#3542,
+                        `GROUP_RIDE_CODE_VERSION` **18**). The fact says so
                         (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
                         is handed to it yet (#3423), and after it the ride
                         keeps the walkthrough's speed: changing to the
@@ -1288,6 +1428,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         **The walkthrough** (#3425): started by the setup's
                         *Show me how it works*, held write for write to the
                         same ride at the same factors with no group.
+                        **Slower and Faster** (#3424): five of each and four
+                        more *Faster*, the last refused, pressed on the HUD
+                        through a minute's ride, held write for write to
+                        its twin at the same factors with no press.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
@@ -1396,7 +1540,7 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `game.browser.spec.ts` §`SCENE_DRAW_CALLS`) and the
                         belt's three, only while a frame carries a race;
                         §`stylisedSceneDrawCallCeiling` is the one place that
-                        choice is made. The village's 50 and Delivery's 53
+                        choice is made. The village's 46 and Delivery's 49
                         are unchanged, and `villageDrawCallCeiling` never
                         returns 14. `game.browser.spec.ts` §"#1903" counts the
                         race's frame. Since #1972 the owner's realistic page
@@ -1519,12 +1663,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         whatever the count, the obstacles' three shapes sharing
                         one by a vertex-kind collapse, and a view builds the
                         belt only on the first frame that carries a round, so
-                        an ordinary ride's village frame stays at 50.
+                        an ordinary ride's village frame stays at 46 (50 until #3319).
                         ⚠️ **Since #1815 the village frame has TWO ceilings**
                         (`realistic-budget.ts`, owner ruling DL6b, ADR 0059
-                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 50, for
+                        D-3): `REALISTIC_VILLAGE_DRAW_CALLS`, frozen at 46 (50 until #3319), for
                         every frame with no round, and
-                        `DELIVERY_VILLAGE_DRAW_CALLS`, 53 (the 50 and the
+                        `DELIVERY_VILLAGE_DRAW_CALLS`, 49 (the 46 and the
                         belt's three), only while a frame carries one;
                         `villageDrawCallCeiling` is the one place that choice
                         is made. A second constant and not a raise of the
@@ -1576,6 +1720,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         before, so the wheels never rolled. Its indicator is
                         lit steadily under reduced motion
                         (`DeliveryDrawInput.steadyIndicators`)
+                        Since #2577 a parcel's landing is SHOWN for 1.5 s
+                        (`ride-round.ts` §`DeliveryRide.landed`, with the
+                        points it moved the score by): a `delivered` ring on
+                        the house, a `missed` cross where it fell (two marker
+                        kinds, 28 triangles an instance, no draw call), the
+                        Score field's word under the score and its
+                        sentence. It is heard once, by #3012's game-bus
+                        `delivery-delivered`; #2577's own cue-bus pair was
+                        dropped as a duplicate (owner, 2026-12-09)
     src/game/delivery/steer.ts, src/game/lanes.ts, src/game/steer-port.ts
                         lane steering in a Delivery round (#1820): three
                         lanes, a steady 0.4 s move between them, keys A and
@@ -1746,7 +1899,27 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`setTargetAtTime`, never a step; `music-duck.test.ts`).
                         Since #2219 *Mute sounds* is pressed while the master
                         mute (the header's, menu routes only) is on, and its
-                        unmuting press clears the master before `begin()`
+                        unmuting press clears the master before `begin()`.
+                        #3306: a group ride cue has a sound per kind
+                        (`GROUP_RIDE_CUE_SOUND`: one each for the twelve
+                        events, the drop ride's urgent warning and its drop,
+                        the coaching fade's one soft note and #3499's
+                        coming-through (pull-off's step with a high note in
+                        front) among them, one
+                        shared by every correction; synthesised notes in
+                        `web-audio.ts`, no audio file, cue bus).
+                        `GameView` plays it on the frame it offers the cue's
+                        sentence, so a sentence dropped from the window keeps
+                        its sound; a quiet mark and a ride with no power
+                        reading select no cue and sound nothing; a
+                        walkthrough line (#3425) is no cue kind and sounds
+                        nothing (`groupRideLineSound`); in *Quiet* every cue
+                        offered still sounds.
+                        `group-ride/cue-sounds.test.ts` reads every sound's
+                        notes back off a fake context (`notesOf`) and rides a
+                        scripted rotation; `group-ride-wiring.test.tsx`
+                        §"#3306" the real ride. ⚠️ The shapes are drafts for
+                        the owner's ear on a moving ride
     src/game/hud/climb-ahead.ts
                         a climb or a descent ahead (#399), read off
                         `RouteProfile.grades` with no new engine, from
@@ -1879,15 +2052,31 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         places and under its class (a ride runs one mode):
                         *In line* (place of how many; under it the pull's
                         countdown ONLY while the rider is on the front, else
-                        the gap to the wheel ahead) and *Group* (the group's
-                        speed now; under it the average chosen). With no
+                        the gap to the wheel ahead; **or the rider's seat,
+                        *Your place 4 of 8*, where the rules' seat is not
+                        the place shown**, #3622; **or how far off the
+                        rider's turn is, *Front in 2 riders · ~50 s* and
+                        *You're next · ~20 s***, #3655: domain
+                        `riderTurnAhead` through `GroupRideHud.frontIn`, for
+                        a rider on a wheel inside the 2 m gap band who has
+                        not sat in, heard in words through
+                        `HudReading.detailSaid`, and never live; the
+                        countdown follows a pull length the rider changes,
+                        #3631) and *Group* (the group's
+                        speed now; with the rider on the front, the speed
+                        the line is asked to ride, never their own, #3543;
+                        under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
                         `CUE_KINDS` (`GROUP_RIDE_CUE_TEXT`, a record, so a
                         kind without one is a type error; ⚠️ every sentence
                         is the owner's to approve), a labelled notice drawn
                         as the AI pacer's line, on the HUD for 8 s of the
-                        group's clock. `ride-group.ts` steps domain
+                        group's clock. `line-up` (#3655) is said for one
+                        pull change a turn, the one that makes the rider
+                        third (domain `CUE_LINE_UP_SEAT`), in a line of six
+                        or more (`CUE_LINE_UP_LINE_LEAST`), which keeps the
+                        ride under `CUE_CEILING_PER_MINUTE`. `ride-group.ts` steps domain
                         `stepCues` on each tick's rotation and the view it
                         read (`GroupRideTick.line`) with the rider's power
                         (no reading, no cue) and keeps the last cue;
@@ -1919,7 +2108,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         line: the *In line* field is labelled with the role
                         (`GROUP_RIDE_ROLE_TEXT`) or the cue's word
                         (`GROUP_RIDE_QUIET_CUE_TEXT`), carrying the cue
-                        `GameView` offered the announcer that frame
+                        `GameView` offered the announcer that frame.
+                        **Off the front** (#3493, role `off-the-front`) at
+                        every level: *In line* reads *Ahead*, the cue line
+                        holds `GROUP_RIDE_AHEAD_SENTENCE` (Quiet too), and
+                        *Pull off left* says `PULL_OFF_AHEAD_SENTENCE`
     src/game/hud/standings-room.ts, src/game/hud/standings-follow.ts
                         the room a race's standings have on a tablet (#2599):
                         the list is as tall as the whole lines that fit above
@@ -2010,6 +2203,26 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
                         never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        Since #4065 a mapped lake's water lies under the
+                        road beside each sample (`LakeShores.level`), not
+                        its run's lowest; its far shore reaches the ground's
+                        last column (`MAPPED_LAKE_FAR_METRES`); water that
+                        begins anywhere on the ground is looked for
+                        (`MAPPED_WATER_REACH_METRES`); a run is judged by its
+                        whole length across open water and wetland, each
+                        open-water piece drawn
+                        (`MAPPED_LAKE_MIN_PIECE_METRES`); and a lake's water
+                        is drawn on the ground turned round a turning point
+                        (`TerrainMesh.turned`, `TURNED_ROW`). And the relief
+                        may fall but not rise on the mask's `water` where no
+                        lake is drawn (`landform.ts` §`onMappedWater`).
+                        Since #4072 the land between the road's edge and a
+                        mapped open water's near shore falls straight to
+                        its water (`stripCeiling`), where that strip is at
+                        most `MAPPED_STRIP_METRES` wide, letting go over
+                        `MAPPED_STRIP_RELEASE_METRES` more. ⚠️ Not a bank
+                        as wide as the strip: that broke #2761's lots,
+                        #3122's turnaround seam and #2658's town shore.
                         ⚠️ Since #3105, on an OPEN-WORLD view only, the
                         map's water under the road and on both sides of it
                         is one crossing as wide as that water
@@ -2715,10 +2928,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         wraps, a side of the street in turn (by which way
                         each door faces), nearest the point 14 m up the road
                         from the RIDER (`nearWraps`; never the road's
-                        ranking), asked again every `MAPPED_KIT_STRIDE_METRES`
-                        (10 m) and the belt refilled when the answer changes,
-                        so wraps keep beside the rider through a 100 m chunk
-                        (⚠️ a refill up to every 10 m on a street of wraps);
+                        ranking), so wraps keep beside the rider through a
+                        100 m chunk. Two refill rules (`three-renderer.ts`
+                        §`MappedBuildingBelt.needsRefill`): with the kit
+                        loaded the belt asks every `MAPPED_KIT_STRIDE_METRES`
+                        (10 m), and runs the selection into scratch where the
+                        six candidates, AS A SET, are other plans than the
+                        last refill's, or where the last refill drew fewer
+                        than six (#3356: there the guard's answer moves while
+                        the candidates do not); and it is REWRITTEN only where
+                        the wraps that selection would draw are other plans
+                        (`wrapsWouldChange`). ⚠️ A refill every 18 to 29 m on
+                        a street of wraps, 10 m at the most, where a chunk
+                        is 100 m;
                         `MAPPED_KIT_TRIANGLES` (18 000),
                         out of the pooled 23 040 which is NOT raised, and one
                         wrap fewer wherever a wrap would cost the frame a
@@ -3001,11 +3223,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         two sides end as far out: #3454)
                         and more for as far as the road runs under it,
                         ending in a grass embankment that falls at 1 in 2 —
-                        at a short abutment where one stands clear of the
-                        road (on a short bridge at a skew of about 14 to 40
-                        degrees none is on its seat within the span, and its
-                        face goes down to the ground: #3525), else at a
-                        grass end, or open — none of
+                        at a short abutment where one stands on its seat
+                        clear of the road, else at a grass end (never a
+                        concrete face down to the ground: on a short bridge
+                        at a skew of about 14 to 45 degrees none has room
+                        for its seat within the span, #3525), or open — none of
                         it on the carriageway; a
                         `disused` line rusted and grown over, with no sign at
                         its crossing. ⚠️ **Grounded on

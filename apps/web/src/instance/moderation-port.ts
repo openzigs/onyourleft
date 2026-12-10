@@ -83,6 +83,7 @@ import {
 import type { InstanceAnswer } from './instance-transport';
 import { cardFromPin, codeWithCard, INSTANCE_KEY_TEXT, sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
+import { readHybridState } from './hybrid-sealing';
 
 /** An athlete id as the instance mints and accepts one (`moderation.ts` §`ATHLETE_ID`). */
 const ATHLETE_ID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -1207,7 +1208,13 @@ export function createModerationPort(dependencies: ModerationPortDependencies): 
       // source 3): never from anything the instance answers below.
       const account = readInstanceAccount(dependencies.storage);
       const gate = sealedRouteGate(account, dependencies.loadedFrom);
-      const card = cardFromPin(account);
+      const card =
+        account === undefined
+          ? undefined
+          : cardFromPin(
+              account,
+              readHybridState(dependencies.storage, account.origin).hybridRequired,
+            );
       if (gate.kind !== 'open' || card === undefined) {
         return {
           kind: 'refused',

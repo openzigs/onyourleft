@@ -186,6 +186,25 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   findSession: {
     notAScopedRead: 'authentication: the token is what names the athlete (#772)',
   },
+  accountDetails: {
+    // The fixture's username is the athlete's own id (#3509), so the row
+    // names whose it is.
+    probe: async (store, athleteId) => {
+      const details = await store.accountDetails(athleteId);
+      return details.username === null ? [] : [{ athleteId: details.username }];
+    },
+  },
+  findAthleteByUsername: {
+    notAScopedRead: 'sign-in: the username is what names the athlete (#3509)',
+  },
+  setUsername: { notAScopedRead: 'a write; sql-store.identity.test.ts holds it to its athlete' },
+  putBillingToken: { notAScopedRead: 'a write' },
+  redeemBillingToken: {
+    notAScopedRead: 'billing sign-in: the token is what names the athlete (#3509)',
+  },
+  findBillingSession: {
+    notAScopedRead: 'billing authentication: the token is what names the athlete (#3509)',
+  },
   findDeviceKey: {
     notAScopedRead: 'authentication: the public key is what names the athlete (#772)',
   },
@@ -205,6 +224,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'email recovery: the token is what names the athlete (#773)',
   },
   touchDeviceKey: { notAScopedRead: 'a write; scoping is sql-store.test.ts’s' },
+  recordHybridDevice: {
+    notAScopedRead: 'a write of a device PUBLIC key that sealed v: 2, the tripwire (#3913)',
+  },
+  sealedHybridBefore: {
+    notAScopedRead:
+      'whether a device PUBLIC key sealed v: 2 (#3913): the key is the caller’s own, after its signature verified',
+  },
   recordSealedRequest: {
     notAScopedRead: 'a write over sealed requests’ `enc`s, which name no athlete (#1191)',
   },
@@ -224,7 +250,8 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'a write; scoping is recovery-addresses.test.ts’s (three athletes)',
   },
   recoverAccount: {
-    notAScopedRead: 'recovery: the code or the token is what names the athlete (#773, #1194)',
+    notAScopedRead:
+      'recovery: the code or the token is what names the athlete (#773, #1194); its `noticeTo` is that athlete’s addresses alone, held by recovery-notice.test.ts (#3743)',
   },
   getRoom: { notAScopedRead: 'a room belongs to no athlete' },
   getRoomCourse: { notAScopedRead: 'a room’s course belongs to the room, not to an athlete' },
@@ -391,6 +418,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   resetOwnerClaim: {
     notAScopedRead: 'a write, instance-wide: the operator’s reset of the claim (#2782)',
   },
+  revokeRiderTokens: {
+    notAScopedRead:
+      'a write, instance-wide: every rider’s sessions, invites and link codes, after a restore (#3886)',
+  },
   setupState: {
     notAScopedRead: 'the instance’s ONE setup state (#2784): a step and two moments, no athlete',
   },
@@ -416,6 +447,50 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   anyAthlete: {
     notAScopedRead:
       'whether ANY athlete exists (#2784, ADR 0080 D-3): a yes or no, no row of anybody',
+  },
+  reserveMailSend: {
+    notAScopedRead: 'a write, instance-wide: the day’s count of mail sends (#3734), no athlete',
+  },
+  reserveHostedAi: {
+    notAScopedRead:
+      'a write; scoping is sql-store.hosted-ai.test.ts’s, with three athletes (#3513)',
+  },
+  settleHostedAi: {
+    notAScopedRead:
+      'a write filtered on the athlete AND the job; sql-store.hosted-ai.test.ts settles as the wrong athlete and finds nothing (#3513)',
+  },
+  hasHostedAiReservation: {
+    notAScopedRead:
+      'filtered on the athlete AND the job; sql-store.hosted-ai.test.ts asks as the wrong athlete and finds none (#3513)',
+  },
+  settleOpenHostedAi: {
+    notAScopedRead:
+      'a write, instance-wide at start: every reservation a stopped instance left open (#3513)',
+  },
+  hostedAiMonth: {
+    notAScopedRead: 'instance-wide: the month’s spend, two numbers, no athlete (#3513)',
+  },
+  hostedAiUsage: {
+    notAScopedRead:
+      'one athlete’s counters; read as each of three athletes in sql-store.hosted-ai.test.ts, which the world seeded here holds none of (#3513)',
+  },
+  mailSendsOn: {
+    notAScopedRead: 'instance-wide: the day’s count of mail sends (#3781), a number, no athlete',
+  },
+  oweRecoveryNotice: {
+    notAScopedRead:
+      'a write: the notice the identity could not send for the athlete it names (#3743)',
+  },
+  listOwedRecoveryNotices: {
+    notAScopedRead:
+      'the instance’s own retry of owed notices (#3743): read only by the mail queue, which mails each to its own address; no route returns a row',
+  },
+  settleOwedRecoveryNotice: {
+    notAScopedRead: 'a write, by the athlete and address of the notice that was sent (#3743)',
+  },
+  dropOwedRecoveryNoticesBefore: {
+    notAScopedRead:
+      'a write, instance-wide: the age limit on owed notices (#3781), by their moment alone; it returns a count, no row',
   },
   openAdminSessionWithCode: {
     notAScopedRead:
@@ -542,7 +617,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   eraseAthlete: { notAScopedRead: 'erasure: sql-store.erasure.test.ts' },
   putHostedModelKey: {
     notAScopedRead:
-      'the operator’s write, for the operator’s athlete (sql-store.hosted-key.test.ts)',
+      'the operator’s write, for the operator’s athlete (sql-store.hosted-key.test.ts); since #3512 it also withdraws OTHER athletes’ consents and masking lists to the key’s origin — on a move, a first set and (#3991) a change of holder — by design (sql-store.shared-key.test.ts)',
   },
   getAnalysisSetting: {
     notAScopedRead:
@@ -571,6 +646,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   getHostedConsent: {
     probe: async (store, athleteId) => one(await store.getHostedConsent(athleteId)),
+  },
+  withdrawUnsharedConsents: {
+    notAScopedRead:
+      'the instance’s, at a start in Share mode (#3991): every keyless rider’s consent to the operator’s key not given to the shared key, by design (sql-store.shared-key.test.ts)',
   },
   clearHostedConsent: {
     notAScopedRead: 'a write; scoping is sql-store.rider-hosted-key.test.ts’s (#1199)',

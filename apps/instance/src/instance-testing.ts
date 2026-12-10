@@ -18,7 +18,7 @@ import type { Segments } from './segments/segments.ts';
 import type { InstanceRouting } from './routing/routing.ts';
 import type { Operate } from './operate/operate.ts';
 import type { Sync } from './sync/sync.ts';
-import { createServer } from 'node:net';
+import { connect, createServer, type Socket } from 'node:net';
 
 import { keepProblems, type LogSink, type RecentProblems } from './log.ts';
 import { listen, type Listening } from './node-listener.ts';
@@ -30,28 +30,69 @@ import { listen, type Listening } from './node-listener.ts';
  * Test support, never shipped: nothing under `src/` but a test imports it.
  */
 
+/** A loopback port this test holds, passing each connection on to an instance. */
+export interface HeldLoopbackPort {
+  /** The port, bound by the operating system's choice and held until {@link close}. */
+  readonly port: number;
+  /** Pass each connection from now on to the instance listening at `url`. */
+  forwardTo(url: string): void;
+  /** Let the port go, and every connection through it. */
+  close(): Promise<void>;
+}
+
 /**
- * A free loopback port, chosen by the operating system and let go, for a test
- * that must know its instance's origin before the instance listens (a device
- * signs the origin, so it has to name the port).
+ * A loopback port held for the whole test, for a test that must know its
+ * instance's origin before the instance listens (a device and a browser sign
+ * the origin, so it has to name the port). The instance itself listens on
+ * port 0; this port forwards each connection to it, byte for byte, and keeps
+ * forwarding to the next instance after a restart over the same origin.
  *
- * ⚠️ Never a port drawn at random (#954): one drawn from 30 000–50 000 lands
- * in Linux's ephemeral range (32 768–60 999), where every other test worker's
- * outbound sockets take their ports, and on a busy runner it was taken —
- * `listen EADDRINUSE`. The operating system hands out a port nothing holds.
+ * ⚠️ Never a port picked and let go before the instance binds it (#3939): a
+ * port the operating system chose and this test closed is free for any other
+ * test's port-0 listener until the instance takes it — `listen EADDRINUSE`.
+ * Nor a port drawn at random (#954), which lands in Linux's ephemeral range
+ * where every test worker's outbound sockets take theirs.
  */
-export async function freeLoopbackPort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const server = createServer();
+export async function heldLoopbackPort(): Promise<HeldLoopbackPort> {
+  let target: number | undefined;
+  const open = new Set<Socket>();
+  const held = (socket: Socket): void => {
+    open.add(socket);
+    socket.once('close', () => open.delete(socket));
+  };
+  const server = createServer((socket) => {
+    held(socket);
+    if (target === undefined) {
+      socket.destroy();
+      return;
+    }
+    const upstream = connect({ host: '127.0.0.1', port: target });
+    held(upstream);
+    socket.once('error', () => upstream.destroy());
+    upstream.once('error', () => socket.destroy());
+    socket.pipe(upstream).pipe(socket);
+  });
+  await new Promise<void>((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
-      const address = server.address();
-      const port = typeof address === 'object' && address !== null ? address.port : 0;
-      server.close(() => {
-        resolve(port);
-      });
+      resolve();
     });
   });
+  const address = server.address();
+  if (typeof address !== 'object' || address === null) throw new Error('no port was bound');
+  return {
+    port: address.port,
+    forwardTo: (url) => {
+      target = Number(new URL(url).port);
+    },
+    close: () =>
+      new Promise((resolve) => {
+        for (const socket of open) socket.destroy();
+        server.close(() => {
+          resolve();
+        });
+      }),
+  };
 }
 
 export const TEST_COMMIT = '0123456789abcdef0123456789abcdef01234567';
@@ -64,6 +105,8 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     sourceUrl: `https://github.com/openzigs/onyourleft/tree/${TEST_COMMIT}`,
     bodyLimitBytes: 1024,
     registration: 'approval',
+    usernames: 'off',
+    tlsEndsOnBox: false,
     moderators: {},
     publicRooms: { minimumAccountDays: 7, minimumCompletedRides: 3 },
     clientAddressHeader: null,
@@ -77,6 +120,7 @@ export function testConfig(overrides: Partial<Config> = {}): Config {
     name: null,
     legal: NO_LEGAL_SETTINGS,
     terms: null,
+    securityTxt: null,
     ...overrides,
   };
 }

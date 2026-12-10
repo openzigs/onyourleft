@@ -17,6 +17,7 @@ import {
   bandOf,
   BLOCK_CHART_MAX_BARS,
   blockChartPaths,
+  CARD_TOP_SHARE,
   CHART_HEIGHT,
   CHART_TOP_SHARE,
   CHART_WIDTH,
@@ -264,5 +265,69 @@ describe('a scale handed in — #1307', () => {
   it('draws nothing on an end that is not a length', () => {
     expect(blockChartPaths(segments, { endSeconds: 0 }).rule).toBe('');
     expect(blockChartPaths(segments, { endSeconds: Number.NaN }).rule).toBe('');
+  });
+});
+
+/*
+ * #3665: every card on the Workouts lists is drawn on ONE scale whose top is
+ * 150 % of threshold, handed in, so cards compare; a target above it is
+ * clipped at the top edge rather than raising that card's own top.
+ */
+describe('the cards’ fixed scale — #3665', () => {
+  const card = { topShare: CARD_TOP_SHARE };
+  /** Every y a path's points are drawn at. */
+  const ysOf = (d: string): number[] =>
+    subpaths(d).flatMap((points) => points.map(([, y]) => y ?? Number.NaN));
+
+  it('is 150 % of threshold', () => {
+    expect(CARD_TOP_SHARE).toBe(1.5);
+  });
+
+  it('puts 100 % at two thirds of the height for every workout, however hard', () => {
+    const rule = `M0 ${String(yOf(1, 1.5))}L${String(CHART_WIDTH)} ${String(yOf(1, 1.5))}`;
+    // Two thirds up from the ground: a third of the height from the top.
+    expect(yOf(1, 1.5)).toBe(33.33);
+    for (const share of [0.55, 0.9, 1.2, 1.5, 1.8, 2.5]) {
+      expect(blockChartPaths(segmentsOf(steady(600, share)), card).rule, `${String(share)}`).toBe(
+        rule,
+      );
+    }
+  });
+
+  it('clips a 180 % block at the top edge, still in its own band', () => {
+    const paths = blockChartPaths(segmentsOf(steady(300, 0.6), steady(60, 1.8)), card);
+    const sprint = paths.bands[bandOf(1.8)] ?? '';
+    expect(sprint).not.toBe('');
+    // Its top is the edge, flat, and nothing anywhere is drawn above it.
+    expect(Math.min(...ysOf(sprint))).toBe(0);
+    for (const d of paths.bands) {
+      for (const y of ysOf(d)) expect(y).toBeGreaterThanOrEqual(0);
+    }
+    // The 60 % block keeps its height on the card's scale: not rescaled.
+    expect(Math.min(...ysOf(paths.bands[bandOf(0.6)] ?? ''))).toBe(yOf(0.6, 1.5));
+  });
+
+  it('draws a ramp through the top as a slope up to the edge and flat after it', () => {
+    const ramp: WorkoutBlock = {
+      kind: 'ramp',
+      seconds: seconds(800),
+      from: thresholdShare(1),
+      to: thresholdShare(1.8),
+    };
+    const points = blockChartPaths(segmentsOf(ramp), card)
+      .bands.flatMap((d) => subpaths(d))
+      .flat();
+    for (const [, y] of points) expect(y).toBeGreaterThanOrEqual(0);
+    // The slope reaches 150 % five eighths of the way along (100 → 180 %).
+    expect(points).toContainEqual([625, 0]);
+    expect(points).toContainEqual([CHART_WIDTH, 0]);
+  });
+
+  it('leaves the default scale alone: with none handed in the hardest target sets the top', () => {
+    const d = blockChartPaths(segmentsOf(steady(60, 1.8))).bands.join('');
+    expect(Math.min(...ysOf(d))).toBe(0);
+    expect(blockChartPaths(segmentsOf(steady(60, 1.8))).rule).toBe(
+      `M0 ${String(yOf(1, 1.8))}L${String(CHART_WIDTH)} ${String(yOf(1, 1.8))}`,
+    );
   });
 });

@@ -34,7 +34,7 @@ import {
 } from '@onyourleft/domain';
 import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
-import { activityId, lapId, recordingSessionId } from '@onyourleft/store';
+import { activityId, lapId, levelRouteId, recordingSessionId } from '@onyourleft/store';
 import { ATHLETE_A, createStoreHarness, seedAthletes } from '@onyourleft/store/testing';
 
 import { riderMassFor } from '../athlete/mass';
@@ -44,7 +44,7 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { END_RIDE_TEXT } from '../ride/EndRideQuestion';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/mount';
+import { mount, queryAll, readsSettled, settle, typeInto, type Mounted } from '../testing/mount';
 
 import type { CueOutput } from './audio-port';
 import { CAPTURE_MODE } from './capture-scene';
@@ -56,7 +56,13 @@ import type { GameRenderer, SceneFrame } from './port';
 import { DEFAULT_RIDING_POSITION, rideConditionsFor } from './rider';
 import { NO_SENSORS, type GameSensors } from './sensors';
 import { GameSimulation } from './simulation';
-import { simulatedRideText, type PreviewSpeedup } from './simulated-rider';
+import { PREVIEW_REFUSED, simulatedRideText, type PreviewSpeedup } from './simulated-rider';
+import { SHIPPED_LEVELS } from './shipped-levels';
+import {
+  LEVEL_PROGRESS_STORAGE_KEY,
+  NO_LEVEL_FINISHED,
+  readLevelProgress,
+} from './delivery/level-progress';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from './trainer-port';
 import { endRideAnswer } from './end-ride-testing';
 
@@ -100,6 +106,8 @@ function straightRoute(percent = 1): RidableRoute {
 }
 
 const ROUTE = straightRoute();
+/** #4008: the route a preview's screen finds where {@link ROUTE} was. */
+const OTHER_ROUTE: RidableRoute = { ...ROUTE, id: 'route-other', name: 'My other route' };
 const POWER = 250;
 
 /** The rider's saved routes, and the given sensors — none at all, by default. */
@@ -273,6 +281,21 @@ async function preview(power: string, speedup: PreviewSpeedup): Promise<void> {
   await clickThrough(choice);
   await clickThrough(buttonStarting('Preview '));
   for (let index = 0; index < 5; index += 1) await settle();
+}
+
+/**
+ * #4008: wait until a shipped Delivery level's card is drawn. The level's file
+ * is a dynamic `import()`, which a loaded CI runner may not answer inside any
+ * number of `settle` turns (`readsSettled`'s note): counting 50 of them read
+ * no *Preview* button on a cold import in batch #4033's CI. This waits for the
+ * read itself, then lets React draw what it returned.
+ */
+async function levelCardDrawn(load: Parameters<typeof readsSettled>[0]): Promise<void> {
+  await settle();
+  await readsSettled(load);
+  for (let index = 0; index < 5 && buttonStarting('Preview ') === undefined; index += 1) {
+    await settle();
+  }
 }
 
 /** Open the game with no switch at all, and ride a preview from its picker. */
@@ -625,7 +648,13 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
   it('hands back the picker when the preview cannot start, rather than leaving it starting', async () => {
     // A start that throws before the ride is on the stage: the sounds are on,
     // and the platform's audio refuses to resume inside the press.
-    writeCuePreference(deviceStorage(), { enabled: true, volume: 0.5, muted: false });
+    writeCuePreference(deviceStorage(), {
+      enabled: true,
+      volume: 0.5,
+      muted: false,
+      tone: false,
+      blockNotes: true,
+    });
     const sounds: CueOutput = {
       resume: () => {
         throw new Error('the audio would not resume');
@@ -657,6 +686,131 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
     expect(screen()?.textContent).not.toContain('Starting the preview…');
     expect(buttonStarting('Ride ')?.textContent).toBe(`Ride ${ROUTE.name}`);
     expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${ROUTE.name}`);
+    // #4008: and says why, beside the button that was pressed.
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')?.textContent).toBe(
+      PREVIEW_REFUSED.failed,
+    );
+  });
+
+  // #4008: the owner's walkthrough pressed *Preview Morning Round* and the
+  // page went back to the top of setup with nothing said. A built-in level's
+  // card is read beside the rider's routes, not among them, and the preview's
+  // new screen looked for it among them only.
+  it('rides a built-in Delivery level’s card to the HUD, rather than handing the picker back — #4008', async () => {
+    const first = SHIPPED_LEVELS.list()[0];
+    if (first === undefined) throw new Error('the app ships no level');
+    const loadDeliveryLevel = vi.fn((id: string) => SHIPPED_LEVELS.load(id));
+    globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
+          loadDeliveryLevel,
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    // The level is read with the routes, from the app's own shipped files,
+    // which are imported on demand: waited for until its card is drawn.
+    await levelCardDrawn(loadDeliveryLevel);
+    expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${first.name}`);
+
+    await preview(String(POWER), 8);
+    // The preview's own screen reads the level again: waited for, not counted.
+    await readsSettled(loadDeliveryLevel);
+    await pump(10);
+    await settle();
+
+    expect(screen()?.querySelector('.oyl-chooser__preview')).toBeNull();
+    expect(screen()?.querySelector('.oyl-hud')).not.toBeNull();
+    expect(screen()?.querySelector('.oyl-hud__simulated')).not.toBeNull();
+  });
+
+  // #4008's review of its own fix: a level's round reached to its end opens
+  // the next level (ADR 0065 D-9). A preview rides it at a power typed into a
+  // box, up to 8× — so it reaches the end and finishes nothing.
+  it('finishes no level, though it rides the level’s round to its end — #4008', async () => {
+    const first = SHIPPED_LEVELS.list()[0];
+    if (first === undefined) throw new Error('the app ships no level');
+    const loadDeliveryLevel = vi.fn((id: string) => SHIPPED_LEVELS.load(id));
+    globalThis.localStorage.removeItem(LEVEL_PROGRESS_STORAGE_KEY);
+    globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
+          loadDeliveryLevel,
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await levelCardDrawn(loadDeliveryLevel);
+    await preview('1000', 8);
+    await readsSettled(loadDeliveryLevel);
+    // Ridden until every house is settled, then on past it: a level would be
+    // marked finished at the round's end, so the frames after it are the ones
+    // this case is about. Stopping there, not at a fixed 600 frames, keeps the
+    // case inside the suite's own budget once the batch's other screens load.
+    let frames = 0;
+    while (frames < 600 && !/^0 left/u.test(hudField('Houses'))) {
+      await pump(20);
+      frames += 20;
+    }
+    await pump(60);
+    await settle();
+
+    // Every house settled — the round's own end, which is what opens a level.
+    expect(hudField('Houses')).toMatch(/^0 left/u);
+    expect(readLevelProgress(globalThis.localStorage)).toStrictEqual(NO_LEVEL_FINISHED);
+    expect(globalThis.localStorage.getItem(LEVEL_PROGRESS_STORAGE_KEY)).toBeNull();
+  });
+
+  it('says why beside the button when the route the press named is gone from the device — #4008', async () => {
+    let listed = 0;
+    globalThis.location.hash = '#/game';
+    mounted = await mount(
+      <GameView
+        port={{
+          ...gamePort(),
+          // The picker's read finds the route; the preview's screen, reading
+          // again, finds it gone and another in its place.
+          listRoutes: () => {
+            listed += 1;
+            return Promise.resolve(listed === 1 ? [ROUTE] : [OTHER_ROUTE]);
+          },
+        }}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await settle();
+    await preview(String(POWER), 8);
+    for (let index = 0; index < 5; index += 1) await settle();
+
+    expect(listed).toBeGreaterThan(1);
+    expect(screen()?.textContent).not.toContain('Starting the preview…');
+    expect(screen()?.querySelector('.oyl-hud__simulated')).toBeNull();
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')?.textContent).toBe(
+      PREVIEW_REFUSED.routeGone,
+    );
+  });
+
+  it('says nothing beside the button on a picker no preview was refused on — the control', async () => {
+    globalThis.location.hash = '#/game';
+    mounted = await mount(
+      <GameView
+        port={gamePort()}
+        renderer={() => Promise.resolve(capturingRenderer([]))}
+        now={() => nowMs}
+      />,
+    );
+    await settle();
+    expect(buttonStarting('Preview ')).toBeDefined();
+    expect(screen()?.querySelector('.oyl-chooser__preview [role=alert]')).toBeNull();
   });
 });
 

@@ -20,10 +20,9 @@
  *   sections lie in at least two columns, and Devices' garage (#942) holds at
  *   least three cards in a row — two was all the measure left it.
  * - **Upright, two columns where content allows.** Every `sections` route but
- *   these: Settings, whose broad cards keep one column there so a segmented
- *   choice keeps its one row (`theme.css` §"Broad sections"), Devices,
- *   whose garage was already two cards wide upright, and the screens #2190
- *   made a pair ({@link PAIRED_BY_2190}), one column upright by design.
+ *   these: Devices, whose garage was already two cards wide upright, and the
+ *   screens #2190 made a pair ({@link PAIRED_BY_2190}), one column upright by
+ *   design. (Settings was one until #3642 made it a list–detail route.)
  * - **The line under the title keeps the reading measure** wherever `main`
  *   dropped it, and in landscape so does every paragraph and notice outside
  *   the sections (#2335: a Games course picker's ran 1160 px wide).
@@ -46,11 +45,14 @@
  *   ({@link REALISTIC_WORLD_FOR}), because in the standard world it lists no
  *   course at all: it says a round needs the realistic world.
  *
- * - **No section dwarfs its row** (#1026). On Settings and Files in landscape,
- *   in every row of two or more sections, the tallest is at most
- *   {@link ROW_BALANCE_LIMIT} times the shortest. #1025 measured one card of
+ * - **No section dwarfs its row** (#1026). #1025 measured one card of
  *   Settings at 1959 px beside one of 500 (3.9×) and Files' erase panel at
- *   1822 px beside 421 (4.3×). Every route's rows are published both ways up.
+ *   1822 px beside 421 (4.3×), and #1026 split both and held Files' rows in
+ *   landscape to twice the shortest. Every route's rows are still published
+ *   both ways up, and none is held: the two screens #1026 split are each a
+ *   list beside one chosen part now — Settings' groups since #3642, Files'
+ *   jobs since #3648 — so neither has a row of sections to balance, and the
+ *   limit went with Files, its last route, and so did its control.
  *
  * What is NOT held here, because other gates already hold it unchanged by
  * #1014: the first control above the fold with the 50 px floor both ways up
@@ -71,9 +73,6 @@
  * - `?sections=columns` deletes the grid through the CSSOM and puts back
  *   #1014's first cut, CSS columns. Every route the grid lays in two or more
  *   rows of two or more columns must then fail the rows check.
- * - Files with its erase section's ⓘ opened puts the list of what an erase
- *   removes back in the section, which is what #1026 took out of it, and its
- *   row must then fail the balance check.
  */
 
 import { expect, test, type Page } from '@playwright/test';
@@ -138,7 +137,7 @@ const PAIRED_BY_2190: readonly string[] = ['route-builder', 'activity-detail'];
 const HALVES: readonly string[] = ['analysis', 'credits', 'games', 'segments'];
 
 /** Upright, these keep one column of sections — and why is in the file header. */
-const ONE_COLUMN_UPRIGHT: readonly string[] = ['settings', 'devices', ...PAIRED_BY_2190];
+const ONE_COLUMN_UPRIGHT: readonly string[] = ['devices', ...PAIRED_BY_2190];
 
 /** Within this of the viewport's right edge counts as reaching it: `main`'s own padding. */
 const EDGE_SLACK_PIXELS = 32;
@@ -511,8 +510,6 @@ test.describe('#1014 — a screen of sections uses a tablet’s width', { tag: N
       'more',
       'route-builder',
       'segments',
-      'settings',
-      'transfer',
     ]);
   });
 
@@ -788,17 +785,16 @@ test.describe('#1014 — a detail pane decides its own columns', () => {
 });
 
 /**
- * The most the tallest section of a row may be, as a multiple of the shortest
- * — #1026. Its goal was "about 1.5×"; the rows it leaves on Settings and Files
- * in landscape measure 1.45 and 1.61, and the one above that is Files'
- * *Confirm the erase* beside *Why this is a file and not a connection*, a
- * 166 px note no section here is as short as (1.83). Before #1026 they were
- * 3.9 and 4.3.
+ * #1026's rows, published and no longer held. It held Settings' and Files'
+ * rows in landscape to twice the shortest, with a control that put Files'
+ * erase list back and watched the check fail. Settings left the walk in
+ * #3642 and Files in #3648: Files is a list of four jobs beside the chosen
+ * one (`transfer/file-jobs.ts`), a `list-detail` route this file's `sections`
+ * walk no longer opens, and its erase is one job drawn alone, beside no other
+ * section. A limit held on no route, and a control for it, would be a gate
+ * that cannot fail, so both went with Files; the rows of every route that is
+ * still a screen of sections are still read and published below.
  */
-const ROW_BALANCE_LIMIT = 2;
-
-/** The routes #1026 split sections on, and so holds to {@link ROW_BALANCE_LIMIT}. */
-const BALANCED_ROUTES: readonly string[] = ['settings', 'transfer'];
 
 /** Each row of two or more sections, as its tallest height over its shortest. */
 function rowBalances(seen: SectionsLayout): number[] {
@@ -810,7 +806,7 @@ function rowBalances(seen: SectionsLayout): number[] {
     });
 }
 
-test.describe('#1026 — no section dwarfs its row', () => {
+test.describe('#1026 — the rows of each screen of sections, published', () => {
   for (const viewport of [TABLET_IN_THE_SHELL, TABLET_UPRIGHT]) {
     test(`the rows at ${viewport.name}`, async ({ page }) => {
       await open(page, viewport);
@@ -824,42 +820,10 @@ test.describe('#1026 — no section dwarfs its row', () => {
             seen.boxes.map((box) => String(Math.round(box.bottom - box.top))).join(' / ') +
             `, rows ${balances.map((each) => `${each.toFixed(2)}×`).join(', ') || 'none side by side'}`,
         );
-        // Upright, Settings is one column and Files' last two rows hold a
-        // short note: the rows are published, and held in landscape, where
-        // #1025 measured the two giants.
-        if (viewport === TABLET_IN_THE_SHELL && BALANCED_ROUTES.includes(route.id)) {
-          expect(balances.length, `${route.id}: no row of sections side by side`).toBeGreaterThan(
-            0,
-          );
-          for (const balance of balances) {
-            expect(
-              balance,
-              `${route.id}: a section is ${balance.toFixed(2)}× the shortest in its row`,
-            ).toBeLessThanOrEqual(ROW_BALANCE_LIMIT);
-          }
-        }
       }
       console.log(`[#1026] row balance at ${viewport.name}\n${report.join('\n')}`);
     });
   }
-
-  test('the control — the erase list put back by its ⓘ, Files fails', async ({ page }) => {
-    await open(page, TABLET_IN_THE_SHELL);
-    const closed = await layoutAt(page, '#/transfer', 'main');
-    expect(Math.max(...rowBalances(closed))).toBeLessThanOrEqual(ROW_BALANCE_LIMIT);
-    const help = page.locator('details.oyl-section-help', {
-      hasText: 'Help with Erase this device',
-    });
-    await help.locator('summary').click();
-    await expect(help.getByText('What goes:')).toBeVisible();
-    const opened = await readLayout(page, 'main');
-    const worst = Math.max(...rowBalances(opened));
-    console.log(`[#1026] control: Files with the erase list shown, worst row ${worst.toFixed(2)}×`);
-    expect(
-      worst,
-      'the balance check passed with the erase list back in its section',
-    ).toBeGreaterThan(ROW_BALANCE_LIMIT);
-  });
 });
 
 /**
@@ -918,6 +882,10 @@ const KEEPS_THE_MEASURE: Partial<Record<RouteId, string>> = {
     'one table and its compare: in two columns the table scrolled in half the width beside an ' +
     'almost empty column, which #2067 tried and put back',
   'not-found': 'two sentences and two links',
+  'find-threshold':
+    '#3683’s three questions, answered in order, and then the suggestion they make: read top ' +
+    'to bottom like a form, so the suggestion follows the answers rather than standing beside ' +
+    'them',
   'route-editor':
     '#2007’s editor, one column read in order — the change to a part, its map, the whole-route ' +
     'changes, the save — built beside #2067 rather than after it; whether it becomes a pair as ' +
@@ -1006,6 +974,14 @@ function widened(id: RouteId): RouteDefinition {
 /** Credits' lists of works, by their section's `data-terms` — #3360. */
 const WORK_LISTS = ['attribution', 'licence-copy', 'nothing'] as const;
 
+/**
+ * The tallest Credits may be on a phone, in px — #4016. It measured 8,856 px
+ * locally with every disclosure closed, and about 27,000 px before #4016; the
+ * rest is room for another engine's text metrics and for a few more credits,
+ * since a credit closed costs about 230 px at this width.
+ */
+const CREDITS_PHONE_HEIGHT = 11_000;
+
 /** How many works {@link addedWorksCost} adds to a list. */
 const ADDED_WORKS = 12;
 
@@ -1021,50 +997,40 @@ const ADDED_WORKS = 12;
  */
 const WORK_COST_SHARE = 0.75;
 
-/** A work of this many files or more takes a whole row of its list (`theme.css`, #3360). */
-const MANY_FILES = 6;
-
-/** One list straight inside a section of Credits that spans — #3360. */
+/**
+ * One list straight inside a section of Credits that spans — #3360.
+ *
+ * Since #4016 a credit's files are folded under its own Details toggle, so a
+ * kit of many files is one credit's height like any other until it is opened,
+ * and #3360's whole-row rule for one is gone with the file list it measured.
+ * The packages are folded too, each list in a disclosure of its own, which
+ * this opens so that it has something to measure.
+ */
 interface LongList {
   readonly list: string;
-  /** Where each item is drawn, in DOM order: its works, or its packages. */
+  /** Where each item is drawn, in DOM order: its credits, or its packages. */
   readonly places: { top: number; left: number }[];
-  /** The works of {@link MANY_FILES} files or more. */
-  readonly kits: number;
-  /** The works of {@link MANY_FILES} files or more that are narrower than the list. */
-  readonly narrowKits: number;
 }
 
 async function longLists(page: Page): Promise<LongList[]> {
-  return page.evaluate(
-    (many) =>
-      [...document.querySelectorAll('main .oyl-sections > .oyl-sections__long')].flatMap(
-        (section) =>
-          [...section.querySelectorAll(':scope > ul')].map((list, index) => {
-            const items = [...list.children];
-            // The width its items are given: the list's, less its padding.
-            const style = getComputedStyle(list);
-            const width =
-              list.getBoundingClientRect().width -
-              Number.parseFloat(style.paddingLeft) -
-              Number.parseFloat(style.paddingRight);
-            return {
-              list: `${section.getAttribute('data-terms') ?? '?'} list ${String(index + 1)}`,
-              places: items
-                .map((item) => item.getBoundingClientRect())
-                .map((box) => ({ top: box.top, left: box.left })),
-              kits: items.filter((item) => item.querySelectorAll(':scope > ul > li').length >= many)
-                .length,
-              narrowKits: items.filter(
-                (item) =>
-                  item.querySelectorAll(':scope > ul > li').length >= many &&
-                  item.getBoundingClientRect().width < width - 1,
-              ).length,
-            };
+  return page.evaluate(() => {
+    for (const packages of document.querySelectorAll<HTMLDetailsElement>(
+      'main .oyl-sections__long > details[data-package-list]',
+    )) {
+      packages.open = true;
+    }
+    return [...document.querySelectorAll('main .oyl-sections > .oyl-sections__long')].flatMap(
+      (section) =>
+        [...section.querySelectorAll(':scope > ul, :scope > details[data-package-list] > ul')].map(
+          (list, index) => ({
+            list: `${section.getAttribute('data-terms') ?? '?'} list ${String(index + 1)}`,
+            places: [...list.children]
+              .map((item) => item.getBoundingClientRect())
+              .map((box) => ({ top: box.top, left: box.left })),
           }),
-      ),
-    MANY_FILES,
-  );
+        ),
+    );
+  });
 }
 
 /** The paragraphs of Credits' spanning sections wider than the line under the title. */
@@ -1098,7 +1064,7 @@ async function addedWorksCost(page: Page, terms: string): Promise<number> {
       const works = document.querySelector(`main [data-terms="${list}"] > ul`);
       const work = [...(works?.children ?? [])]
         .reverse()
-        .find((each) => each.querySelectorAll(':scope > ul > li').length === 1);
+        .find((each) => each.getAttribute('data-files') === '1');
       if (works === null || work === undefined) {
         throw new Error(`${list}: no work of one file to copy`);
       }
@@ -1255,26 +1221,55 @@ test.describe('#2067 — the single-column screens use a tablet’s width', () =
         'software list 1',
         'software list 2',
       ]);
-      for (const { list, places, narrowKits } of lists) {
+      for (const { list, places } of lists) {
         const lefts = new Set(places.map((place) => Math.round(place.left))).size;
         if (tracked) {
           expect(lefts, `${list}: its items are not side by side`).toBeGreaterThanOrEqual(2);
           expect(outOfOrder(places), list).toEqual([]);
-          expect(narrowKits, `${list}: a work of many files in one track`).toBe(0);
         } else {
           expect(lefts, `${list}: side by side on the measure`).toBe(1);
         }
       }
-      // The apparatus: the kits this holds are there to hold.
-      expect(
-        lists.reduce((sum, each) => sum + each.kits, 0),
-        `${extra}: no work of many files`,
-      ).toBeGreaterThan(0);
       expect(
         await wideLongProse(page),
         `${extra}: prose in a spanning section left the measure`,
       ).toEqual([]);
     }
+  });
+
+  // #4016: at 390 wide Credits ran to about 27,000 px, most of it repository
+  // file paths and the paragraph each changed file carried. A credit is one
+  // short entry now, with its files and changes folded under Details.
+  test(`Credits is short at ${PHONE.name}, and shows no file path until a credit is opened`, async ({
+    page,
+  }) => {
+    await open(page, PHONE);
+    const layout = await layoutAt(page, await hashOf(page, widened('credits')), 'main');
+    console.log(`[#4016] Credits at ${PHONE.name}: ${layout.pageHeight.toFixed(0)} px`);
+    expect(layout.pageHeight).toBeLessThanOrEqual(CREDITS_PHONE_HEIGHT);
+    const shown = await page.evaluate(() => {
+      const credits = document.querySelectorAll(
+        'main [data-terms]:not([data-terms="software"]) > ul > li',
+      );
+      return [...credits].flatMap((credit) =>
+        [...credit.querySelectorAll('code')]
+          .filter((code) => code.checkVisibility())
+          .map((code) => code.textContent),
+      );
+    });
+    expect(shown, 'a file path is shown before its credit is opened').toEqual([]);
+    // The apparatus: the paths are there, behind a toggle a reader can open.
+    const opened = await page.evaluate(() => {
+      const details = document.querySelector<HTMLDetailsElement>(
+        'main [data-terms="attribution"] > ul > li details',
+      );
+      if (details === null) return [];
+      details.open = true;
+      return [...details.querySelectorAll('code')]
+        .filter((code) => code.checkVisibility())
+        .map((code) => code.textContent);
+    });
+    expect(opened.length, 'an opened credit shows no file').toBeGreaterThan(0);
   });
 
   test(`a pair stays one column upright, at ${TABLET_UPRIGHT.name}`, async ({ page }) => {
@@ -1301,6 +1296,157 @@ test.describe('#2067 — the single-column screens use a tablet’s width', () =
       const span = await spanOf(page);
       console.log(`[#2067] control ${id}: ${(span.share * 100).toFixed(0)} %`);
       expect(span.share, `${id} reached the width on the measure`).toBeLessThan(SPAN_FLOOR);
+    }
+  });
+});
+
+/**
+ * #4010 — Analysis on a phone, measured: its cards apart by the shared gap,
+ * its two threshold fields laid out alike, and a saved ride's picker label
+ * inside the picker at 320 px. jsdom lays nothing out, so these are here.
+ */
+const PHONE_NARROW: Viewport = {
+  name: 'phone 320×700',
+  width: 320,
+  height: 700,
+  insets: NO_INSETS,
+};
+
+/** What Analysis lays out on a phone, read back from the engine. */
+interface AnalysisPhone {
+  /** The space between each card and the next, in pixels. */
+  readonly gaps: readonly number[];
+  /** `--oyl-space-md`, in pixels. */
+  readonly spaceMd: number;
+  /** Each threshold field: its label's bottom and its box's top and left. */
+  readonly fields: readonly { labelBottom: number; boxTop: number; boxLeft: number }[];
+  /** The longest label a saved ride's choice can have, in the picker's font, in pixels. */
+  readonly longestLabel: number;
+  /** The picker's room for its label: its content box less the chevron's padding. */
+  readonly pickerRoom: number;
+}
+
+async function analysisOnAPhone(page: Page, longest: string): Promise<AnalysisPhone> {
+  await page.evaluate(async () => window.__oylReflow?.visit('#/analysis'));
+  return page.evaluate((label) => {
+    const px = (value: string): number => {
+      const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+      return value.trim().endsWith('rem')
+        ? Number.parseFloat(value) * rem
+        : Number.parseFloat(value);
+    };
+    const cards = Array.from(
+      document.querySelectorAll<HTMLElement>('main .oyl-sections > .oyl-panel'),
+    );
+    const gaps = cards.slice(1).map((card, index) => {
+      const before = cards[index]?.getBoundingClientRect();
+      return Math.round(card.getBoundingClientRect().top - (before?.bottom ?? 0));
+    });
+    const fields = ['oyl-threshold-power', 'oyl-threshold-heart-rate'].map((id) => {
+      const box = document.getElementById(id)?.getBoundingClientRect();
+      const label = document.querySelector(`label[for="${id}"]`)?.getBoundingClientRect();
+      return {
+        labelBottom: Math.round(label?.bottom ?? Number.NaN),
+        boxTop: Math.round(box?.top ?? Number.NaN),
+        boxLeft: Math.round(box?.left ?? Number.NaN),
+      };
+    });
+    const picker = document.getElementById('oyl-zone-ride');
+    const style = picker === null ? undefined : getComputedStyle(picker);
+    const context = document.createElement('canvas').getContext('2d');
+    if (context !== null && style !== undefined) context.font = style.font;
+    return {
+      gaps,
+      spaceMd: px(getComputedStyle(document.documentElement).getPropertyValue('--oyl-space-md')),
+      fields,
+      longestLabel: context?.measureText(label).width ?? Number.POSITIVE_INFINITY,
+      pickerRoom:
+        picker === null || style === undefined
+          ? 0
+          : picker.clientWidth - px(style.paddingLeft) - px(style.paddingRight),
+    };
+  }, longest);
+}
+
+/** The gaps between each `.oyl-sections` child card and the next, on every grid the page holds. */
+async function layoutOnPhone(
+  page: Page,
+  hash: string,
+): Promise<{ gaps: number[]; spaceMd: number }> {
+  const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
+  expect(seen?.settledWithinPatience, `${hash} did not settle`).toBe(true);
+  return page.evaluate(() => {
+    const rem = Number.parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const md = getComputedStyle(document.documentElement).getPropertyValue('--oyl-space-md').trim();
+    const gaps: number[] = [];
+    for (const grid of document.querySelectorAll('main .oyl-sections')) {
+      const cards = Array.from(grid.children).filter((child) =>
+        child.classList.contains('oyl-panel'),
+      );
+      cards.slice(1).forEach((card, index) => {
+        const before = cards[index]?.getBoundingClientRect();
+        gaps.push(Math.round(card.getBoundingClientRect().top - (before?.bottom ?? 0)));
+      });
+    }
+    return {
+      gaps,
+      spaceMd: md.endsWith('rem') ? Number.parseFloat(md) * rem : Number.parseFloat(md),
+    };
+  });
+}
+
+test.describe('#4010 — Analysis on a phone', () => {
+  for (const viewport of [PHONE_NARROW, PHONE]) {
+    test(`cards spaced by the shared gap, and one layout for both thresholds — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      const seen = await analysisOnAPhone(page, '');
+      console.log(`#4010 ${viewport.name}: ${JSON.stringify(seen)}`);
+      expect(seen.gaps.length, 'Analysis drew fewer than two cards').toBeGreaterThanOrEqual(3);
+      for (const gap of seen.gaps) expect(gap).toBe(Math.round(seen.spaceMd));
+      for (const field of seen.fields) {
+        expect(field.boxTop, 'a threshold box beside its label').toBeGreaterThanOrEqual(
+          field.labelBottom,
+        );
+      }
+      expect(new Set(seen.fields.map((field) => field.boxLeft)).size).toBe(1);
+    });
+  }
+
+  test(`no screen of sections doubles the gap between its cards — ${PHONE_NARROW.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_NARROW);
+    for (const route of SECTIONS) {
+      const hash = await hashOf(page, route);
+      const seen = await layoutOnPhone(page, hash);
+      for (const gap of seen.gaps) {
+        expect(
+          gap,
+          `${route.id}: cards ${String(gap)} px apart, more than the shared gap`,
+        ).toBeLessThanOrEqual(Math.round(seen.spaceMd));
+      }
+    }
+  });
+
+  test(`a recorded ride's picker labels fit the picker — ${PHONE_NARROW.name}`, async ({
+    page,
+  }) => {
+    await open(page, PHONE_NARROW);
+    // The widest labels the recorder's rides get (`library/ride-title.ts`
+    // §`rideChoiceLabels`; a recorded ride has no track, so it is indoor):
+    // this year's, and another year's. Measured on CI's fonts, a same-day
+    // twin's time (`, 23:59`) and an outdoor ride from another year are the
+    // labels that can still lose their last characters in the closed picker,
+    // whose open list shows them whole — said in #4010's PR.
+    for (const longest of ['Indoor ride · 28 Sep', 'Indoor ride · 28 Sep 2025']) {
+      const seen = await analysisOnAPhone(page, longest);
+      console.log(
+        `#4010 picker "${longest}": ${String(seen.longestLabel)} px of ${String(seen.pickerRoom)} px`,
+      );
+      expect(seen.pickerRoom).toBeGreaterThan(0);
+      expect(seen.longestLabel, longest).toBeLessThanOrEqual(seen.pickerRoom);
     }
   });
 });

@@ -15,6 +15,7 @@ import { expect, test, type Page } from '@playwright/test';
 
 import { applyInsets, PIXEL_TABLET_LANDSCAPE_INSETS } from './insets';
 import { SUBPIXEL_TOLERANCE, openRide } from './ride-stage';
+import { PRODUCT_ORIGIN } from '../playwright.config';
 
 import { AA_LARGE_TEXT_OR_NON_TEXT, AA_TEXT, contrastRatio } from '../src/design/contrast';
 
@@ -1042,7 +1043,8 @@ test.describe('#1970 — the lap race’s switch is on the screen on a loop, on 
     // accepts, this is the loadout #1970 moved the race out from under, with
     // no refusal adding height that loadout did not have. Off, the race last
     // ends 743 px down on a 768 px fold, and this control would measure
-    // nothing.
+    // nothing. #3647: the wind is inside *Advanced*, opened first.
+    await page.locator('details.oyl-advanced > summary').click();
     await page.getByRole('switch', { name: 'Ride in a wind' }).click();
     await page.getByRole('spinbutton', { name: /^Wind speed/ }).fill('12');
     await expect(page.locator('#oyl-game-wind-problem')).toHaveCount(0);
@@ -1051,6 +1053,118 @@ test.describe('#1970 — the lap race’s switch is on the screen on a loop, on 
       `#1970 — the control: the race switch at ${seen.top.toFixed(1)} px, the fold at ${seen.fold.toFixed(1)} px`,
     );
     expect(seen.top).toBeGreaterThan(seen.fold);
+  });
+});
+
+/*
+ * #3647 — *ADVANCED* IN *YOUR RIDE*, ON THE TABLET.
+ *
+ * `ride.html?picker=chooser&world=realistic`: a saved route chosen and the
+ * realistic world chosen on this device, so a Delivery round is offered
+ * (`ride-harness.tsx` §`REALISTIC_ASKED`). On the owner's tablet in the
+ * shell — 1280×800 with the #439 insets — at `scrollY === 0`:
+ *
+ * - the *Advanced* row is a 48 px target, closed on a new device, and the
+ *   panel's LAST part, under the Delivery switch;
+ * - the Delivery switch stands higher by the whole height of the riding
+ *   position and the wind than with those two back where they were before
+ *   #3647, between the group and the light and weather — which is the control,
+ *   taken in the same page after the first reading.
+ *
+ * ⚠️ **Not "on the first screen".** #3647 expected the Delivery switch above
+ * the fold once the position and the wind were tucked; measured, it is not:
+ * the ghost, pacer, draft and group switches and the five light-and-weather
+ * chips with their sentence, which the issue keeps visible, put it about
+ * 230 px under the fold (it was about 380). The margin is printed, so the
+ * day it is above the fold is seen here.
+ */
+interface AdvancedAndDelivery {
+  readonly summaryHeight: number;
+  readonly summaryTop: number;
+  readonly open: boolean;
+  readonly top: number;
+  readonly bottom: number;
+  readonly fold: number;
+  /** The riding position's and the wind's boxes, summed: what the control moves back. */
+  readonly moved: number;
+}
+
+async function readAdvancedAndDelivery(
+  page: Page,
+  positionAndWindOut: boolean,
+): Promise<AdvancedAndDelivery> {
+  return page.evaluate((out) => {
+    const loadout = document.querySelector('.oyl-chooser__loadout');
+    const advanced = loadout?.querySelector<HTMLDetailsElement>(':scope > details.oyl-advanced');
+    if (loadout === null || loadout === undefined || advanced === null || advanced === undefined) {
+      throw new Error('the chooser has no Advanced at the end of Your ride');
+    }
+    const position = loadout.querySelector<HTMLElement>('.oyl-game__position');
+    const wind = loadout.querySelector<HTMLElement>('.oyl-game__wind');
+    if (position === null || wind === null) throw new Error('no riding position or wind');
+    let moved = 0;
+    if (out) {
+      const sky = loadout.querySelector(':scope > .oyl-game__sky');
+      if (sky === null) throw new Error('no light and weather to put them before');
+      sky.before(position, wind);
+      const margins = (each: HTMLElement): number => {
+        const style = getComputedStyle(each);
+        return Number.parseFloat(style.marginTop) + Number.parseFloat(style.marginBottom);
+      };
+      moved =
+        position.getBoundingClientRect().height +
+        margins(position) +
+        wind.getBoundingClientRect().height +
+        margins(wind);
+    }
+    window.scrollTo(0, 0);
+    const summary = advanced.querySelector(':scope > summary')?.getBoundingClientRect();
+    const box = loadout
+      .querySelector('.oyl-game__delivery input[role="switch"]')
+      ?.getBoundingClientRect();
+    if (summary === undefined || box === undefined) {
+      throw new Error('no Advanced summary, or no Delivery switch on the chooser');
+    }
+    const probe = document.createElement('div');
+    probe.style.cssText =
+      'position:fixed;visibility:hidden;bottom:0;height:env(safe-area-inset-bottom,0px)';
+    document.body.append(probe);
+    const inset = probe.getBoundingClientRect().height;
+    probe.remove();
+    return {
+      summaryHeight: summary.height,
+      summaryTop: summary.top,
+      open: advanced.open,
+      top: box.top,
+      bottom: box.bottom,
+      fold: window.innerHeight - inset,
+      moved,
+    };
+  }, positionAndWindOut);
+}
+
+test.describe('#3647 — Advanced in Your ride, on the tablet', () => {
+  test(`the Advanced row is a 48 px target at the panel's end, and the Delivery switch rises by what it holds — ${TABLET_IN_THE_SHELL_CHOOSER.name}`, async ({
+    page,
+  }) => {
+    await openChooser(page, TABLET_IN_THE_SHELL_CHOOSER, 'chooser', 'promise', '&world=realistic');
+    const seen = await readAdvancedAndDelivery(page, false);
+    // The control, in the same page: the position and the wind back in the panel.
+    const before = await readAdvancedAndDelivery(page, true);
+    console.log(
+      `#3647 the Advanced row ${seen.summaryHeight.toFixed(1)} px tall at ${seen.summaryTop.toFixed(1)} px; ` +
+        `the Delivery switch at ${seen.top.toFixed(1)}–${seen.bottom.toFixed(1)} px, ${(seen.bottom - seen.fold).toFixed(1)} px under the fold at ${seen.fold.toFixed(1)}; ` +
+        `with the position and the wind back in the panel (${before.moved.toFixed(1)} px) at ${before.top.toFixed(1)} px, ${(before.bottom - before.fold).toFixed(1)} px under it`,
+    );
+    expect(seen.open, 'closed on a new device').toBe(false);
+    expect(seen.summaryHeight).toBeGreaterThanOrEqual(
+      CHOOSER_RIDE_TARGET_PIXELS - SUBPIXEL_TOLERANCE,
+    );
+    // Last in the panel: under the Delivery switch, not above it.
+    expect(seen.summaryTop).toBeGreaterThan(seen.bottom);
+    // The control moved something, and the switch is higher by all of it.
+    expect(before.moved).toBeGreaterThan(CHOOSER_RIDE_TARGET_PIXELS);
+    expect(before.top - seen.top).toBeGreaterThanOrEqual(before.moved - SUBPIXEL_TOLERANCE);
   });
 });
 
@@ -1405,6 +1519,345 @@ test.describe('#2723 — the AI pacer’s controls on the chooser', () => {
       // The control: one column of the two, as it shipped.
       expect(control.right - control.left).toBeLessThan(width / 2);
       expect(control.consentLines).toBeGreaterThan(shipped.consentLines);
+    });
+  }
+});
+
+/*
+ * #2578 — A LEVEL'S WEATHER, FOUR CHIPS ON ONE ROW ON THE TABLET.
+ *
+ * The owner's ruling of 2026-11-29, from a 1280×800 screenshot: the fourth
+ * chip, *Dusk*, wrapped to a second row under *Level's own*, *Clear* and
+ * *Rain*. On the product build (a level's round is the product's own, not the
+ * ride harness's), Morning Round's setup with its round on, at 1280×800 and
+ * inside the Android shell's insets: the four chips share one row, each is
+ * whole inside the choice, and each keeps #667's 44 px floor.
+ */
+const LEVEL_WEATHER_VIEWPORTS: readonly ChooserViewport[] = [
+  { name: 'a landscape tablet — 1280×800', width: 1280, height: 800, insets: false },
+  TABLET_IN_THE_SHELL_CHOOSER,
+];
+
+/** #667's floor on a radio row, which a chip is (`theme.css` §"CHIPS"). */
+const CHIP_TARGET_PIXELS = 44;
+
+/**
+ * Every shipped level and the first chip its file's weather and light make
+ * (`levels/data/*.json`, `StageChooser.tsx` §`LEVEL_WEATHER_TEXT`). Evening
+ * Round's file says rain at dusk, the longest of them (#2578's re-review).
+ */
+const LEVEL_WEATHER_LEVELS: readonly { readonly id: string; readonly own: string }[] = [
+  { id: 'morning-round', own: 'Level’s own: clear' },
+  { id: 'busy-round', own: 'Level’s own: clear' },
+  { id: 'corner-round', own: 'Level’s own: clear' },
+  { id: 'mailbox-round', own: 'Level’s own: clear' },
+  { id: 'rainy-round', own: 'Level’s own: rain' },
+  { id: 'evening-round', own: 'Level’s own: rain at dusk' },
+];
+
+test.describe('#2578 — a level’s four weather chips are one row on the tablet', () => {
+  for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
+    for (const level of LEVEL_WEATHER_LEVELS) {
+      test(`Level’s own, Clear, Rain and Dusk on one row — ${level.id}, ${viewport.name}`, async ({
+        page,
+      }) => {
+        // Every level but the first is locked until the one before is finished.
+        await page.addInitScript(
+          (finished) =>
+            window.localStorage.setItem(
+              'oyl.game.delivery.levels.v1',
+              JSON.stringify({ version: 1, finished }),
+            ),
+          LEVEL_WEATHER_LEVELS.map((each) => each.id),
+        );
+        if (viewport.insets) {
+          await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+        }
+        await page.setViewportSize({ width: viewport.width, height: viewport.height });
+        await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3A${level.id}&play=delivery`);
+        const chips = page.locator('.oyl-game__weather .oyl-chips__options > label');
+        await expect(chips).toHaveCount(4);
+        const read = await page.evaluate(() => {
+          const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
+          const box = (element: Element) => {
+            const { left, top, right, bottom, height } = element.getBoundingClientRect();
+            return { left, top, right, bottom, height };
+          };
+          return {
+            options: options === null ? undefined : box(options),
+            chips: [
+              ...document.querySelectorAll('.oyl-game__weather .oyl-chips__options > label'),
+            ].map((each) => ({ text: (each.textContent ?? '').trim(), ...box(each) })),
+          };
+        });
+        console.log(
+          `#2578 weather chips — ${viewport.name} options ${read.options?.left}-${read.options?.right}: ${read.chips
+            .map(
+              (each) =>
+                `${each.text} ${(each.right - each.left).toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
+            )
+            .join(', ')}`,
+        );
+        expect(read.chips.map((each) => each.text)).toEqual([level.own, 'Clear', 'Rain', 'Dusk']);
+        const first = read.chips[0];
+        if (first === undefined || read.options === undefined) throw new Error('no weather chips');
+        for (const chip of read.chips) {
+          // One row: every chip's top is the first's.
+          expect(
+            Math.abs(chip.top - first.top),
+            `${chip.text} is on the first row`,
+          ).toBeLessThanOrEqual(SUBPIXEL_TOLERANCE);
+          expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+            CHIP_TARGET_PIXELS,
+          );
+          expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
+            read.options.right + SUBPIXEL_TOLERANCE,
+          );
+          expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
+        }
+      });
+    }
+  }
+});
+
+/*
+ * #2578, the cycle-3 review of #3318 — THE ROW ON ANY FONT, ON A PHONE, AND IN
+ * FORCED COLOURS.
+ *
+ * The body font is the platform's (`--oyl-font-family-body` is `system-ui`),
+ * so the describe above proves the row only on the machine's own font: on a
+ * Mac it held without the wide layout's narrowing chips, on CI's Linux font
+ * *Dusk* wrapped (run 46339794108). Here the font is forced to a wide one on
+ * every platform, Verdana or, where there is none, DejaVu Sans; a check first
+ * says the four one-line chips really are wider than the row, so a narrow
+ * fallback reads as a failed premise rather than a pass.
+ *
+ * The narrowing is the wide layout's alone: with a 0 basis the row never wraps,
+ * so on a phone the chips narrowed and grew tall instead (103 px at 412×915).
+ * On a phone a chip is 44 to 60 px tall, two rows of whole chips, and nothing
+ * scrolls sideways. In forced colours the chosen chip's doubled edge has its
+ * own padding (`theme.css` §"forced-colors"), so there each chip must keep the
+ * size it has out of them, on one row.
+ */
+const WIDE_FONT = "Verdana, 'DejaVu Sans', sans-serif";
+
+/*
+ * A wider face than any installed one, for the tablet's two rows that must
+ * overflow: the wide font, its letters spaced out. Since #4007 a chip draws no
+ * radio dot, so each is about 25 px narrower and the wide font's four chips
+ * fit the loadout's 464 px on one line (376 px on CI): the premise failed, and
+ * the narrowing went unmeasured. Spaced by 0.25 em the four need about 530 px,
+ * so the row is again one the chips must narrow to keep. Only the weather
+ * fieldset is spaced, so the loadout's own width is the product's. The phone
+ * rows keep the plain wide font: there the chips wrap and are not narrowed.
+ */
+const WIDER_LETTER_SPACING = '0.25em';
+
+/** At most a chip's one line and a little: two lines would be about 70 px. */
+const PHONE_CHIP_MAX_PIXELS = 60;
+
+const PHONE_WEATHER_VIEWPORTS: readonly ChooserViewport[] = [
+  { name: 'a phone — 412×915', width: 412, height: 915, insets: false },
+  { name: 'a phone — 360×800', width: 360, height: 800, insets: false },
+];
+
+interface WeatherChipRead {
+  readonly text: string;
+  readonly top: number;
+  readonly right: number;
+  readonly width: number;
+  readonly height: number;
+}
+
+interface WeatherRowRead {
+  readonly optionsWidth: number;
+  readonly optionsRight: number;
+  /** The four chips' one-line widths and the three gaps, as if never narrowed. */
+  readonly oneLineWidth: number;
+  readonly scrollWidth: number;
+  readonly chips: readonly WeatherChipRead[];
+}
+
+async function openEveningRound(
+  page: Page,
+  viewport: ChooserViewport,
+  font: string | undefined,
+  letterSpacing?: string,
+): Promise<void> {
+  await page.addInitScript(
+    (finished) =>
+      window.localStorage.setItem(
+        'oyl.game.delivery.levels.v1',
+        JSON.stringify({ version: 1, finished }),
+      ),
+    LEVEL_WEATHER_LEVELS.map((each) => each.id),
+  );
+  if (viewport.insets) {
+    await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+  }
+  await page.setViewportSize({ width: viewport.width, height: viewport.height });
+  await page.goto(`${PRODUCT_ORIGIN}/#/game?route=level%3Aevening-round&play=delivery`);
+  // #2579: the link opens Delivery's own setup, one wide column where the four
+  // chips fit on any font. The narrowing measured here is the whole setup's
+  // loadout column (`theme.css` §"CHIPS"), so this opens that, as a rider does.
+  await page.getByRole('button', { name: 'All ride options' }).click();
+  if (font !== undefined) {
+    await page.addStyleTag({ content: `:root { --oyl-font-family-body: ${font}; }` });
+  }
+  if (letterSpacing !== undefined) {
+    await page.addStyleTag({ content: `.oyl-game__weather { letter-spacing: ${letterSpacing}; }` });
+  }
+  await expect(page.locator('.oyl-game__weather .oyl-chips__options > label')).toHaveCount(4);
+}
+
+async function readWeatherRow(page: Page): Promise<WeatherRowRead> {
+  return page.evaluate(() => {
+    const options = document.querySelector('.oyl-game__weather .oyl-chips__options');
+    if (options === null) throw new Error('no weather chips');
+    const labels = [...options.querySelectorAll(':scope > label')];
+    const oneLine = labels.map((label) => {
+      const probe = label.cloneNode(true) as HTMLElement;
+      probe.removeAttribute('for');
+      // Off the radio group before it joins the page: a checked clone with the
+      // group's name would uncheck the rider's choice.
+      for (const input of probe.querySelectorAll('input')) {
+        input.removeAttribute('id');
+        input.removeAttribute('name');
+      }
+      probe.style.cssText =
+        'position:absolute;visibility:hidden;flex:none;inline-size:max-content;max-inline-size:none;white-space:nowrap';
+      options.append(probe);
+      const width = probe.getBoundingClientRect().width;
+      probe.remove();
+      return width;
+    });
+    const gap = Number.parseFloat(window.getComputedStyle(options).columnGap) || 0;
+    const box = options.getBoundingClientRect();
+    return {
+      optionsWidth: box.width,
+      optionsRight: box.right,
+      oneLineWidth: oneLine.reduce((sum, each) => sum + each, 0) + gap * (labels.length - 1),
+      scrollWidth: document.documentElement.scrollWidth,
+      chips: labels.map((label) => {
+        const { top, right, width, height } = label.getBoundingClientRect();
+        return { text: (label.textContent ?? '').trim(), top, right, width, height };
+      }),
+    };
+  });
+}
+
+function logWeatherRow(what: string, read: WeatherRowRead): void {
+  console.log(
+    `#2578 ${what}: row ${read.optionsWidth.toFixed(0)} px, one line ${read.oneLineWidth.toFixed(0)} px; ${read.chips
+      .map(
+        (each) =>
+          `${each.text} ${each.width.toFixed(0)}×${each.height.toFixed(0)} at ${each.top.toFixed(0)}`,
+      )
+      .join(', ')}`,
+  );
+}
+
+function expectOneRow(read: WeatherRowRead, width: number): void {
+  const first = read.chips[0];
+  if (first === undefined) throw new Error('no weather chips');
+  for (const chip of read.chips) {
+    expect(Math.abs(chip.top - first.top), `${chip.text} is on the first row`).toBeLessThanOrEqual(
+      SUBPIXEL_TOLERANCE,
+    );
+    expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+      CHIP_TARGET_PIXELS,
+    );
+    expect(chip.right, `${chip.text} is whole inside the choice`).toBeLessThanOrEqual(
+      read.optionsRight + SUBPIXEL_TOLERANCE,
+    );
+    expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(width);
+  }
+}
+
+test.describe('#2578 — a level’s weather chips on a wide font, a phone and in forced colours', () => {
+  for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
+    test(`one row on a wide font — evening-round, ${viewport.name}`, async ({ page }) => {
+      await openEveningRound(page, viewport, WIDE_FONT, WIDER_LETTER_SPACING);
+      const read = await readWeatherRow(page);
+      logWeatherRow(`wide font, ${viewport.name}`, read);
+      // The premise: on this font the four one-line chips do not fit the row.
+      expect(read.oneLineWidth, 'the wide font is wider than the row').toBeGreaterThan(
+        read.optionsWidth,
+      );
+      expectOneRow(read, viewport.width);
+    });
+  }
+
+  for (const viewport of PHONE_WEATHER_VIEWPORTS) {
+    for (const font of [undefined, WIDE_FONT]) {
+      test(`whole chips that wrap the row — ${viewport.name}, ${font === undefined ? 'the platform’s font' : 'a wide font'}`, async ({
+        page,
+      }) => {
+        await openEveningRound(page, viewport, font);
+        const read = await readWeatherRow(page);
+        logWeatherRow(`${viewport.name}, ${font ?? 'system-ui'}`, read);
+        for (const chip of read.chips) {
+          expect(chip.height, `${chip.text} keeps the 44 px floor`).toBeGreaterThanOrEqual(
+            CHIP_TARGET_PIXELS,
+          );
+          expect(chip.height, `${chip.text} is one line, not narrowed`).toBeLessThanOrEqual(
+            PHONE_CHIP_MAX_PIXELS,
+          );
+          expect(chip.right, `${chip.text} is on the screen`).toBeLessThanOrEqual(viewport.width);
+        }
+        expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(viewport.width);
+      });
+    }
+  }
+
+  /*
+   * On CI's font the first chip is two lines (the wide-loadout narrowing), and
+   * forced colours change the row in two ways that are not the chip's width: the
+   * loadout's 1 px border makes the row 2 px narrower, and the chosen chip's
+   * doubled edge makes a two-line chip 4 px taller, which `align-items: stretch`
+   * gives to every chip. A one-line chip (the platform's font on a Mac) has
+   * neither, so it is held to the sub-pixel tolerance; a wrapped row is allowed
+   * exactly those two amounts and no more (the padding the forced rule keeps is
+   * 20 px a chip).
+   */
+  const FORCED_BORDER_PIXELS = 2;
+  const FORCED_DOUBLED_EDGE_PIXELS = 4;
+  for (const font of [undefined, WIDE_FONT]) {
+    test(`forced colours keep the row and its chips — evening-round, 1280×800, ${font === undefined ? 'the platform’s font' : 'a wide font'}`, async ({
+      page,
+    }) => {
+      const viewport = LEVEL_WEATHER_VIEWPORTS[0];
+      if (viewport === undefined) throw new Error('no viewport');
+      // The wide font spaced out, so this row wraps its first chip on every
+      // platform and the wrapped allowances below are exercised (#4007).
+      await openEveningRound(
+        page,
+        viewport,
+        font,
+        font === undefined ? undefined : WIDER_LETTER_SPACING,
+      );
+      const plain = await readWeatherRow(page);
+      await page.emulateMedia({ forcedColors: 'active' });
+      const forced = await readWeatherRow(page);
+      await expect(page.getByLabel('Level’s own: rain at dusk')).toBeChecked();
+      logWeatherRow('plain', plain);
+      logWeatherRow('forced colours', forced);
+      expectOneRow(forced, viewport.width);
+      // A wrapped row is read from the row, not from the font: CI's own font is wide too.
+      const wide = plain.oneLineWidth > plain.optionsWidth;
+      const widthAllowance = SUBPIXEL_TOLERANCE + (wide ? FORCED_BORDER_PIXELS : 0);
+      const heightAllowance = SUBPIXEL_TOLERANCE + (wide ? FORCED_DOUBLED_EDGE_PIXELS : 0);
+      for (const [index, chip] of forced.chips.entries()) {
+        const before = plain.chips[index];
+        if (before === undefined) throw new Error('a chip went missing');
+        expect(Math.abs(chip.width - before.width), `${chip.text} is as wide`).toBeLessThanOrEqual(
+          widthAllowance,
+        );
+        expect(
+          Math.abs(chip.height - before.height),
+          `${chip.text} is as tall`,
+        ).toBeLessThanOrEqual(heightAllowance);
+      }
     });
   }
 });

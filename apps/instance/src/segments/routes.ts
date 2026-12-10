@@ -97,12 +97,13 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/segments',
     operationId: 'publishSegment',
+    whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
       'Publish one of your segments to every rider on this instance: its name, sport, path, endpoint radius and bearing tolerance (#68). Its id is a digest of that definition, so the same one sent again is the same segment. The instance measures the distance itself. Your device publishes only a segment none of your privacy zones touches at either end.',
     ...SESSION,
     request: object({ segment: definitionSchema }),
-    errors: ['unauthenticated', 'validation_failed'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed'],
     response: {
       contentType: 'application/json',
       schema: object({ segmentId: string, createdAt: integer, published: boolean }),
@@ -149,6 +150,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'DELETE',
     path: '/v1/segments/{segmentId}',
     operationId: 'withdrawSegment',
+    whileUnconfirmed: 'open',
     reaches: 'own',
     summary:
       'Withdraw a segment you published, and every effort any rider shared on it. Their own copies stay on their devices. `not_found` for one you did not publish.',
@@ -167,6 +169,9 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/segments/{segmentId}/efforts/{content}',
     operationId: 'shareSegmentEfforts',
+    whileUnconfirmed: 'held',
+    // None withdraws what that ride shared: it keeps nothing new (#3910).
+    narrows: { field: 'efforts', to: (value) => Array.isArray(value) && value.length === 0 },
     reaches: 'own',
     summary:
       'Share your efforts on a published segment from one of your synced rides, by the SHA-256 of its file, replacing what you shared from that ride before; none withdraws them. Each is its start, its elapsed time and its visibility as your device decided it: `private-match` — an end in one of your privacy zones, or any effort on a segment whose path passes through one — is kept for your own board and never ranked on anybody else’s. Each must lie within the ride’s recorded time.',
@@ -181,7 +186,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
         }),
       },
     }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found'],
+    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
     response: { contentType: 'application/json', schema: object({ efforts: integer }) },
     handle: async (context) =>
       answer(
@@ -238,6 +243,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/segments/{segmentId}/efforts/{effortId}/flag',
     operationId: 'flagSegmentEffort',
+    whileUnconfirmed: 'held',
     reaches: {
       exempt:
         'a flag is about another rider’s effort: it must be on this segment, somebody else’s, and by a rider the caller may see — the choke point’s rule, in the same transaction as the flag (`sql-store.ts` §`flagSegment`) — so one the caller may not see is `not_found`, as for none',
@@ -245,7 +251,13 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     summary: `Flag another rider’s effort on a segment you have an effort of your own on (#69), with a reason: ${EFFORT_FLAG_REASONS.join(', ')}. It leaves every shared board at once; its ride is unchanged, and its rider still sees it on their own board, with the reason. At most ${String(FLAG_LIMIT.limit)} flags a day, by any rider. Recorded, with you and the time, in the append-only integrity log the moderators read.`,
     ...SESSION,
     request: object({ reason: { type: 'string', enum: [...EFFORT_FLAG_REASONS] } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found', 'rate_limited'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'validation_failed',
+      'not_found',
+      'rate_limited',
+    ],
     response: { contentType: 'application/json', schema: object({ flagged: boolean }) },
     handle: async (context) =>
       answer(
@@ -261,6 +273,7 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     method: 'POST',
     path: '/v1/segments/{segmentId}/hazard',
     operationId: 'flagSegmentHazard',
+    whileUnconfirmed: 'held',
     reaches: {
       exempt:
         'a hazard flag is about a segment another rider published, and takes every rider’s ranks on it away: the segment must be one the caller may see (the choke point’s rule on its publisher) and one they have an effort of their own on',
@@ -268,7 +281,13 @@ export const SEGMENT_ROUTES: readonly Route[] = [
     summary: `Flag a segment you have an effort of your own on as hazardous (#69): ${HAZARD_REASONS.join(', ')}. Nothing on it is ranked any more and no personal best is awarded on it, for anybody. Counts toward the same ${String(FLAG_LIMIT.limit)} flags a day, and is recorded in the integrity log.`,
     ...SESSION,
     request: object({ reason: { type: 'string', enum: [...HAZARD_REASONS] } }),
-    errors: ['unauthenticated', 'validation_failed', 'not_found', 'rate_limited'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'validation_failed',
+      'not_found',
+      'rate_limited',
+    ],
     response: { contentType: 'application/json', schema: object({ flagged: boolean }) },
     handle: async (context) =>
       answer(

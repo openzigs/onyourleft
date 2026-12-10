@@ -37,7 +37,9 @@ export interface AccountChangeEntry {
     | 'address_cleared'
     | 'link_code_minted'
     | 'key_added'
-    | 'key_revoked';
+    | 'key_revoked'
+    // #3931: a username set or changed. The name itself is in no field.
+    | 'username_set';
   readonly actorKey: string;
   readonly subjectKey: string | null;
   /** Unix seconds: the day {@link subjectKey} was added; `null` with no subject. */
@@ -159,6 +161,8 @@ export function noticeText(
       return by(`cleared a recovery address, ${entry.address ?? 'one this app was not told'}`);
     case 'link_code_minted':
       return by('made a link code');
+    case 'username_set':
+      return by('changed your username');
     case 'key_revoked':
       // A key that revoked itself (#1208): there is nothing left to revoke, so
       // the rider is not asked to revoke it.
@@ -176,6 +180,44 @@ export function noticeText(
           return `A new key was added to your account on ${when}, with a recovery code.`;
       }
   }
+}
+
+/** A device as the notices' revoke needs it: `GET /v1/auth/devices`'s rows. */
+export interface RevocableKey extends ListedKey {
+  readonly revokedAt: number | null;
+  readonly thisDevice: boolean;
+}
+
+/**
+ * The key a notice offers to revoke in one tap (#3744): the key a link code
+ * added, while it is still live, is not this device, and was added AFTER
+ * this device was. `undefined` for any other notice — a key added by
+ * recovery among them, which the list below still offers to revoke, behind
+ * its confirmation.
+ *
+ * The instance tells every existing device of a key added with a link code,
+ * the one that minted the code included (`apps/instance` §`noticedBy`), so
+ * the rider who did not link it can take it off from the notice itself.
+ *
+ * ⚠️ **Only a key newer than this device is news to it** (#3799's review).
+ * A device's mark starts at 0, so a newly linked device is shown every
+ * earlier `key_added` — the rider's own older devices among them. Offering
+ * those a revoke with no confirmation would let one slip on a new phone take
+ * an older device off the account for good. They stay in the list below,
+ * behind its two-step revoke. A key added in the same second as this device
+ * is treated as older: the safe side of a tie.
+ */
+export function newKeyToRevoke<Key extends RevocableKey>(
+  entry: AccountChangeEntry,
+  keys: readonly Key[],
+): Key | undefined {
+  if (entry.kind !== 'key_added' || entry.via !== 'link_code' || entry.subjectKey === null) {
+    return undefined;
+  }
+  const added = keys.find((key) => key.publicKey === entry.subjectKey);
+  if (added === undefined || added.thisDevice || added.revokedAt !== null) return undefined;
+  const self = keys.find((key) => key.thisDevice);
+  return self !== undefined && added.addedAt > self.addedAt ? added : undefined;
 }
 
 /** How a key in the device list is marked after a revoke. */

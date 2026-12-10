@@ -437,3 +437,22 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   listing: read those, not this section, for what a bundle holds today. Raised in the review of
   [#2812](https://github.com/openzigs/onyourleft/pull/2812) and tracked as
   [#2822](https://github.com/openzigs/onyourleft/issues/2822). The entry above is not edited.
+
+- **2026-12-05** — **D-9 gains a row: `nodemailer`, the SMTP mailer behind `RecoveryMailer`**
+  ([#3734](https://github.com/openzigs/onyourleft/issues/3734), piece 1 of
+  [#3508](https://github.com/openzigs/onyourleft/issues/3508); the owner's default on
+  [#3507](https://github.com/openzigs/onyourleft/issues/3507), SMTP through a permissive library). In
+  D-9's shape, read on 2026-12-05 with `npm view nodemailer@10.6.3 license dependencies` and from the
+  installed package's own `LICENSE`:
+
+  | Package | Version read | SPDX, read 2026-12-05 | Lands in | Closure | `DEP001` / `DEP002` prediction | Install script |
+  |---|---|---|---|---|---|---|
+  | `nodemailer` | 10.6.3 | `MIT-0` | `apps/instance` | distributed | weak-permissive, admitted under `apps/`: passes both | none |
+
+  `MIT-0` is the MIT licence without its attribution condition: OSI-approved, and in
+  `check:licences`' `weak` list, which `apps/` admits. It has no dependency and ships its own types.
+  One module imports it, `apps/instance/src/mail/smtp-mailer.ts`, which sends the instance's own text
+  over implicit TLS or required STARTTLS with the certificate verified, and counts a global daily send
+  budget in the database. `check:licences` and `check:notices` passed on the install, and
+  `apps/instance/third-party.txt` carries its licence text. **D-2 is kept**: nothing in the room core
+  or the Durable Object adapter imports it. The body above is not edited.

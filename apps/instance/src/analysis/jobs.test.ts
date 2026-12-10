@@ -558,7 +558,10 @@ describe('cancel', () => {
 });
 
 describe('cancel racing the worker’s claim', () => {
-  async function raceWorld(wrap: (real: SqlStore) => SqlStore) {
+  async function raceWorld(
+    wrap: (real: SqlStore) => SqlStore,
+    allowance?: AnalysisJobsOptions['allowance'],
+  ) {
     const harness = await createStoreHarness();
     await harness.write(async (writer) => {
       await writer.registerAthlete(registrationFixture('athlete-a'));
@@ -571,6 +574,7 @@ describe('cancel racing the worker’s claim', () => {
       available: () => true,
       now: () => 1_790_000_000_000,
       timers: fakeTimers().timers,
+      ...(allowance === undefined ? {} : { allowance }),
     });
     const caller = { athleteId: 'athlete-a' } as Caller;
     return {
@@ -609,6 +613,50 @@ describe('cancel racing the worker’s claim', () => {
     release();
     await w.jobs.idle();
     expect(w.engine.runs).toHaveLength(0);
+    await w.close();
+  });
+
+  it('releases the reservation of a job something other than a cancel ended between the claim and the run (#3513)', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const settled: [string, string, unknown][] = [];
+    const w = await raceWorld(
+      (real) => ({
+        ...real,
+        claimAnalysisJob: async () => {
+          const job = await real.claimAnalysisJob();
+          await held;
+          return job;
+        },
+      }),
+      {
+        admit: () => Promise.resolve(undefined),
+        settle: (athleteId, jobId, spend) => {
+          settled.push([athleteId, jobId, spend]);
+          return Promise.resolve();
+        },
+        recover: () => Promise.resolve(0),
+      },
+    );
+    const started = await w.jobs.start(w.caller, jobBody());
+    const jobId = (started as { value: { jobId: string } }).value.jobId;
+    await vi.waitFor(async () => {
+      expect((await w.real.getAnalysisJob('athlete-a', jobId))?.status).toBe('running');
+    });
+    // Ended in the store, not through the job engine's cancel, which settles on its own.
+    await w.real.endAnalysisJob('athlete-a', jobId, {
+      status: 'failed',
+      failure: 'interrupted',
+      candidate: null,
+      data: JSON.stringify({ status: 'failed', failure: 'interrupted' }),
+      at: 1_790_000_000_001,
+    });
+    release();
+    await w.jobs.idle();
+    expect(w.engine.runs).toHaveLength(0);
+    expect(settled).toEqual([['athlete-a', jobId, 'nothing-sent']]);
     await w.close();
   });
 

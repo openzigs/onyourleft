@@ -103,7 +103,7 @@ import {
 import { terrainHeightAt } from './landform';
 import { routeOf, sceneryAnchor, sceneryGrid, wrappedCell } from './scenery-anchor';
 import { distanceToDrawnRoad } from './road-grid';
-import type { ScenerySetting } from './scenery-plan';
+import { exposureOf, regionalVariant, type ScenerySetting } from './scenery-plan';
 import { mixInto, slotHash, uniformFrom } from './seeded';
 import { inWater, waterways } from './waterways';
 import {
@@ -267,6 +267,15 @@ export interface ScatterItem {
    */
   readonly boundary?: 'timber-fence' | 'noise-barrier';
   /**
+   * A `hedge` that is a clipped garden hedge, square and level — #3320,
+   * `chain-link.ts` §`clippedHedgePieces`: beside a mapped garden, never a
+   * field's. The realistic world draws it folded into the field hedge's own
+   * mesh (`scenery-plan.ts` §`hedgeFoldOf`); the stylised world has one hedge
+   * and draws that. Like the variant it changes what stands somewhere, never
+   * where.
+   */
+  readonly clipped?: true;
+  /**
    * What the ground is where a tree, shrub or rock stands — #3252: the
    * mapped land it grows on, which decides the SPECIES its variant is drawn
    * as and how big it stands there (`scenery-plan.ts` §`SCENERY_PLAN`,
@@ -275,6 +284,15 @@ export interface ScatterItem {
    * like the variant it changes what stands somewhere, never where.
    */
   readonly setting?: ScenerySetting;
+  /**
+   * How exposed the place a planted item grows in is, 0 to 1 — #3321,
+   * `scenery-plan.ts` §`exposureOf`: toward the tree line and the far north,
+   * where `scenery-plan.ts` §`drawnScale` draws a tree smaller and wind-cut.
+   * Only on an item with a {@link setting}, and only where it is more than
+   * nought, so the world with no map data and every lowland place are drawn as
+   * they were. Like the variant it changes what stands somewhere, never where.
+   */
+  readonly exposure?: number;
   /**
    * The setting a mapped town's lot stands in — #3287, `settlements.ts`
    * §`lotsAt`, a `building` only, and only where it is not `rural`: absent is
@@ -1143,7 +1161,7 @@ function smallestOf(values: Float64Array, nth: number): number {
  * draws {@link scatterAt}'s items without that would float them.
  */
 export interface ScatterWay {
-  /** The view that takes this way: the same object for as long as the way is handed on. */
+  /** The view that takes this way: the same object for as long as the way is handed on, until its heights are refilled (#3139). */
   readonly profile: RouteProfile;
   /** The junction's distance on {@link profile}: the way's scenery starts there. */
   readonly fromMetres: number;
@@ -1202,10 +1220,13 @@ export const WAYS_PLACED_A_FRAME = 2;
  *   ride's first frame and not the first frame that has ways.
  *
  * Keyed on the way's view, which `open-world/road.ts` §`waysOut` keeps the
- * same object for as long as the way is handed on.
+ * same object for as long as the way is handed on, until a height tile it
+ * lacked arrives (#3139, {@link WaysOutPlacing.replaced}).
  */
 export class WaysOutPlacing {
   readonly #placed = new WeakSet<RouteProfile>();
+  /** #3139: each refilled way's profile, to the way it was last placed as. @see replaced */
+  readonly #before = new WeakMap<RouteProfile, ScatterWay>();
   #first = true;
   #waiting = 0;
 
@@ -1244,7 +1265,25 @@ export class WaysOutPlacing {
     }
     for (const way of fresh.slice(0, most)) this.#placed.add(way.profile);
     this.#waiting = Math.max(0, fresh.length - most);
-    return this.#waiting === 0 ? ways : ways.filter((way) => this.#placed.has(way.profile));
+    if (this.#waiting === 0) return ways;
+    const handed: ScatterWay[] = [];
+    for (const way of ways) {
+      // #3139: a refilled way still waiting is drawn as it was until it is placed.
+      const shown = this.#placed.has(way.profile) ? way : this.#before.get(way.profile);
+      if (shown !== undefined) handed.push(shown);
+    }
+    return handed;
+  }
+
+  /**
+   * #3139: `now` is the profile of `before`'s way, refilled with heights a
+   * tile has since given (`open-world/road.ts` §`waysOut`). Until a frame
+   * places `now`, the way is handed on as it was last placed, so a tile
+   * arriving takes no way's scenery away while its ways wait their turn.
+   */
+  replaced(before: ScatterWay, now: RouteProfile): void {
+    const shown = this.#placed.has(before.profile) ? before : this.#before.get(before.profile);
+    if (shown !== undefined) this.#before.set(now, shown);
   }
 }
 
@@ -1525,6 +1564,8 @@ function fillCell(
   // stones, so a slot over that is dropped before its place is worked out.
   const ceiling = mapped ? Math.max(density, plain * (1 + CLUTTER_SHARE)) : density;
   const plantings = mapped && countryside.planting ? landPlantings(place, weights) : undefined;
+  // #3321: how exposed this cell's place is, for every planted item in it.
+  const exposure = exposureOf(place);
 
   for (const side of [-1, 1]) {
     for (let band = 0; band < bands; band += 1) {
@@ -1654,6 +1695,14 @@ function fillCell(
         continue;
       }
 
+      // ⚠️ `Math.min` rather than trusting the multiply: `uniform` returns
+      // a value in `[0, 1)` by construction, but a float at the very top of
+      // that range can floor to the slot count on some inputs, and an
+      // out-of-range variant is an item drawn as the wrong kind's shape.
+      const variant = Math.min(
+        SCATTER_VARIANT_SLOTS - 1,
+        Math.floor(uniform(base, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
+      );
       found.push({
         item: {
           kind,
@@ -1672,15 +1721,21 @@ function fillCell(
             (SCATTER_SCALE_LOWEST +
               uniform(base, STREAM_SCALE) * (SCATTER_SCALE_HIGHEST - SCATTER_SCALE_LOWEST)) *
             (stone ? STONE_SCALE : 1),
-          // ⚠️ `Math.min` rather than trusting the multiply: `uniform` returns
-          // a value in `[0, 1)` by construction, but a float at the very top of
-          // that range can floor to the slot count on some inputs, and an
-          // out-of-range variant is an item drawn as the wrong kind's shape.
-          variant: Math.min(
-            SCATTER_VARIANT_SLOTS - 1,
-            Math.floor(uniform(base, STREAM_VARIANT) * SCATTER_VARIANT_SLOTS),
-          ),
-          ...(setting === undefined ? {} : { setting }),
+          // #3321: spruce over fir in the boreal belt, where the setting grows one.
+          variant:
+            kind === 'tree-conifer'
+              ? regionalVariant(kind, setting, variant, place.latitude)
+              : variant,
+          // ⚠️ Always the key, `undefined` where nothing planted it — #3319:
+          // so an item with a setting and one without are ONE shape of object
+          // to the engine, as `street-trees.ts`' street trees are too. A frame
+          // whose scatter met one shape more read every item's numbers boxed
+          // in the per-frame loops over it, allocating every frame
+          // (`mapped-blobs.test.ts` §"allocates nothing filling the casters").
+          setting,
+          // #3321: smaller and wind-cut toward the tree line and the far north.
+          // Always the key too, `undefined` where nought, for `setting`'s reason.
+          exposure: setting === undefined || exposure === 0 ? undefined : exposure,
         },
         rank: uniform(base, STREAM_RANK),
         along,

@@ -24,7 +24,7 @@ import {
   type SigningKey,
 } from '@onyourleft/domain';
 
-import { instanceHpkePrimitives } from '../auth/crypto.ts';
+import { instanceHpkePrimitives, instanceXWing } from '../auth/crypto.ts';
 import { InstanceKeysUnavailable } from '../keys/instance-keys.ts';
 import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { errorResponse } from '../errors.ts';
@@ -42,11 +42,25 @@ export async function currentKey(world: IdentityInstance): Promise<SealedInstanc
     if (!(error instanceof InstanceKeysUnavailable && error.code === 'busy')) throw error;
   });
   const served = await world.instanceKeys.served();
-  const newest = served.statements.at(-1);
+  // The highest serial: the statements are served highest first (#3913 made
+  // that matter, since a rotation now leaves two keys served).
+  const newest = served.statements.find((each) => each.statement.purpose === 'oyl-instance-key-v1');
   if (newest === undefined) throw new Error('the instance serves no encryption key');
   return {
     keyId: newest.statement.keyId,
     publicKey: fromHex(newest.statement.encryptionKey, 'the encryption key', 32),
+  };
+}
+
+/** The instance's current X-Wing key (#3913), from its `oyl-instance-key-v2` statement. */
+export async function currentHybridKey(world: IdentityInstance): Promise<SealedInstanceKey> {
+  const served = await world.instanceKeys.served();
+  const hybrid = served.statements.find((each) => each.statement.purpose === 'oyl-instance-key-v2');
+  if (hybrid === undefined) throw new Error('the instance serves no hybrid key');
+  return {
+    keyId: hybrid.statement.keyId,
+    publicKey: fromHex(hybrid.statement.encryptionKey, 'the hybrid key', 1216),
+    hybrid: true,
   };
 }
 
@@ -65,6 +79,8 @@ export interface SealedCallOptions {
   readonly issuedAt?: number;
   readonly lastEventId?: string;
   readonly minimumPadding?: number;
+  /** The frame header's `appVersion` (#3913, ADR 0109 D-7). */
+  readonly appVersion?: string;
   readonly instanceKey?: SealedInstanceKey;
 }
 
@@ -93,6 +109,9 @@ export async function sealFor(
     ...(options.signer === null || options.signer === undefined ? {} : { signer: options.signer }),
     ...(options.lastEventId === undefined ? {} : { lastEventId: options.lastEventId }),
     minimumPadding: options.minimumPadding ?? PAD_MINIMUM_BYTES,
+    // #3913: Node's X-Wing for a `v: 2` request; the device's is checked against it elsewhere.
+    xwing: instanceXWing,
+    ...(options.appVersion === undefined ? {} : { appVersion: options.appVersion }),
   });
 }
 
@@ -191,9 +210,11 @@ export async function sealedAt(
   },
 ): Promise<{ readonly status: number; readonly text: string }> {
   const served = (await (await fetch(`${url}/v1/instance/keys`)).json()) as {
-    statements: { statement: { keyId: string; encryptionKey: string } }[];
+    statements: { statement: { purpose: string; keyId: string; encryptionKey: string } }[];
   };
-  const newest = served.statements.at(-1)?.statement;
+  const newest = served.statements
+    .filter((each) => each.statement.purpose === 'oyl-instance-key-v1')
+    .at(-1)?.statement;
   if (newest === undefined) throw new Error('the instance serves no encryption key');
   const sealed = await sealRequest({
     primitives: instanceHpkePrimitives,

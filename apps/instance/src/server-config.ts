@@ -14,7 +14,12 @@ import { readSecretKey, SECRET_KEY_MALFORMED } from './analysis/hosted-key.ts';
 import { DEFAULT_HEARTBEAT_MS, MAXIMUM_HEARTBEAT_MS } from './analysis/jobs.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
 import { configuredHostProblem } from './history/address.ts';
-import { DEFAULT_MAXIMUM_BUFFERED_BYTES, DEFAULT_PING_INTERVAL_MS } from './room/node/room-host.ts';
+import {
+  DEFAULT_HELLO_DEADLINE_MS,
+  DEFAULT_MAXIMUM_BUFFERED_BYTES,
+  DEFAULT_PING_INTERVAL_MS,
+} from './room/node/room-host.ts';
+import { readSmtpSettings, type RawSmtpSettings, type SmtpSettings } from './mail/smtp-settings.ts';
 import type { DiscordSettings } from './voice/discord.ts';
 
 export interface RawServerConfig {
@@ -22,6 +27,9 @@ export interface RawServerConfig {
   readonly blobs?: string | undefined;
   readonly origin?: string | undefined;
   readonly roomWorkers?: string | undefined;
+  readonly maxRoomSockets?: string | undefined;
+  readonly maxRoomsRunning?: string | undefined;
+  readonly maxRidersSeated?: string | undefined;
   readonly compression?: string | undefined;
   readonly metrics?: string | undefined;
   readonly pingIntervalMs?: string | undefined;
@@ -33,8 +41,13 @@ export interface RawServerConfig {
   readonly discordGuildId?: string | undefined;
   readonly tunnelReadyUrl?: string | undefined;
   readonly adminPages?: string | undefined;
+  readonly sealedRefuseV1?: string | undefined;
+  readonly refuseHostedReplans?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
+  readonly adminLoopbackPeers?: string | undefined;
   readonly adminAddresses?: string | undefined;
+  /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
+  readonly mail?: RawSmtpSettings | undefined;
 }
 
 /**
@@ -77,12 +90,25 @@ export interface ServerConfig {
    */
   readonly origin: string | null;
   readonly roomWorkers: number;
+  /**
+   * The instance's ceilings on rooms (#3749, `room/node/router.ts`
+   * §`InstanceCeilings`): `OYL_INSTANCE_MAX_ROOM_SOCKETS`,
+   * `OYL_INSTANCE_MAX_ROOMS_RUNNING` and `OYL_INSTANCE_MAX_RIDERS_SEATED`.
+   * Each `undefined` — the default — is no ceiling, today's behaviour.
+   */
+  readonly roomCeilings: {
+    readonly sockets: number | undefined;
+    readonly rooms: number | undefined;
+    readonly seated: number | undefined;
+  };
   /** `permessage-deflate` on room sockets: OFF unless the operator says so (ruling Q16). */
   readonly compression: boolean;
   /** `GET /metrics`: off unless the operator says so (#791). */
   readonly metrics: boolean;
   readonly maxBufferedBytes: number;
   readonly pingIntervalMs: number;
+  /** How long a room socket has to be seated (#3749): not a variable, the default always. */
+  readonly helloDeadlineMs: number;
   /** The bearer token `/metrics` requires. Set whenever `metrics` is on. */
   readonly metricsToken: string | undefined;
   /**
@@ -116,6 +142,22 @@ export interface ServerConfig {
    */
   readonly adminPages: boolean;
   /**
+   * `OYL_INSTANCE_REFUSE_CLASSICAL_SEALING` (#3913, ADR 0109 D-7): OFF unless the
+   * operator says so. On, the instance refuses every classical (`v: 1`)
+   * sealed request but the probe with the plaintext `sealed_version_refused`,
+   * makes its X-Wing key at start if it has none (a rotation), and refuses to
+   * start if it cannot — for an instance whose riders have all updated.
+   */
+  readonly sealedRefuseV1: boolean;
+  /**
+   * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS` (#3992): OFF unless the operator says
+   * so. On, a re-plan or its warm-up naming `instance-hosted` is refused
+   * `hosted_unavailable` at its start, on any key and whichever client asks,
+   * so no re-plan leaves the instance for a hosted service. The hosted deploy
+   * sets it, because its privacy pages say so; a write-up is unchanged.
+   */
+  readonly refuseHostedReplans: boolean;
+  /**
    * `OYL_INSTANCE_ADMIN_LOOPBACK_PORT` (#2643, ADR 0069 D-5): the port of a
    * SECOND listener that serves `/admin` and nothing else, at
    * `http://localhost:<port>` — or `undefined`, and nothing listens. Off
@@ -126,10 +168,26 @@ export interface ServerConfig {
    */
   readonly adminLoopbackPort: number | undefined;
   /**
+   * `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815): when not empty, the ONLY
+   * peers the loopback listener reads a byte from; a connection from any
+   * other is closed unread, as a trusted proxy's always is. It narrows who
+   * reaches the listener and grants nothing: a listed peer is answered as
+   * any peer was before, and what it may do is still the setup code's and
+   * the sign-in's to decide (ADR 0069 D-5, ADR 0080 D-1). The VPS compose
+   * file names the host's own end of its network, so only the operator's
+   * SSH forward reaches it and no other container does. Empty: any peer.
+   */
+  readonly adminLoopbackPeers: readonly string[];
+  /**
    * `OYL_INSTANCE_ADMIN_ADDRESSES` (#2643, ADR 0069 D-5): the only client
    * addresses a tunnel admin sign-in is taken from; empty, any.
    */
   readonly adminAddresses: readonly string[];
+  /**
+   * The SMTP mailer (#3734): `undefined` — email recovery off, every route of
+   * it `not_found` — unless `OYL_INSTANCE_SMTP_HOST` is set.
+   */
+  readonly mail: SmtpSettings | undefined;
 }
 
 export type ServerConfigResult =
@@ -166,6 +224,30 @@ export function isTemplateOrigin(origin: string | null): boolean {
 
 const present = (value: string | undefined): value is string =>
   value !== undefined && value.trim() !== '';
+
+/** The most each room ceiling may be set to (#3749): far past any box, and still a bound. */
+export const MAXIMUM_ROOM_SOCKETS = 100_000;
+export const MAXIMUM_ROOMS_RUNNING = 10_000;
+export const MAXIMUM_RIDERS_SEATED = 100_000;
+
+/** A room ceiling (#3749): unset is none; else a whole number from 1 to `most`. */
+function roomCeiling(
+  value: string | undefined,
+  name: string,
+  most: number,
+  problems: string[],
+): number | undefined {
+  if (!present(value)) return undefined;
+  const text = value.trim();
+  const parsed = /^[0-9]+$/.test(text) ? Number(text) : Number.NaN;
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > most) {
+    problems.push(
+      `${name} must be empty (no ceiling) or a whole number from 1 to ${String(most)}.`,
+    );
+    return undefined;
+  }
+  return parsed;
+}
 
 function onOff(value: string | undefined, name: string, problems: string[]): boolean {
   if (!present(value)) return false;
@@ -216,9 +298,40 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     }
   }
 
+  const roomCeilings = {
+    sockets: roomCeiling(
+      raw.maxRoomSockets,
+      'OYL_INSTANCE_MAX_ROOM_SOCKETS',
+      MAXIMUM_ROOM_SOCKETS,
+      problems,
+    ),
+    rooms: roomCeiling(
+      raw.maxRoomsRunning,
+      'OYL_INSTANCE_MAX_ROOMS_RUNNING',
+      MAXIMUM_ROOMS_RUNNING,
+      problems,
+    ),
+    seated: roomCeiling(
+      raw.maxRidersSeated,
+      'OYL_INSTANCE_MAX_RIDERS_SEATED',
+      MAXIMUM_RIDERS_SEATED,
+      problems,
+    ),
+  };
+
   const compression = onOff(raw.compression, 'OYL_INSTANCE_WS_COMPRESSION', problems);
   const metrics = onOff(raw.metrics, 'OYL_INSTANCE_METRICS', problems);
   const adminPages = onOff(raw.adminPages, 'OYL_INSTANCE_ADMIN_PAGES', problems);
+  const sealedRefuseV1 = onOff(
+    raw.sealedRefuseV1,
+    'OYL_INSTANCE_REFUSE_CLASSICAL_SEALING',
+    problems,
+  );
+  const refuseHostedReplans = onOff(
+    raw.refuseHostedReplans,
+    'OYL_INSTANCE_REFUSE_HOSTED_REPLANS',
+    problems,
+  );
 
   let adminLoopbackPort: number | undefined;
   if (present(raw.adminLoopbackPort)) {
@@ -228,6 +341,20 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       problems.push('OYL_INSTANCE_ADMIN_LOOPBACK_PORT must be a port number from 1 to 65535.');
     } else {
       adminLoopbackPort = value;
+    }
+  }
+
+  const adminLoopbackPeers: string[] = [];
+  if (present(raw.adminLoopbackPeers)) {
+    for (const entry of raw.adminLoopbackPeers.split(',').map((each) => each.trim())) {
+      if (isAddress(entry)) {
+        adminLoopbackPeers.push(normalisedAddress(entry));
+      } else {
+        problems.push(
+          'OYL_INSTANCE_ADMIN_LOOPBACK_PEERS must be IP addresses separated by commas, each written exactly as the connection reports it.',
+        );
+        break;
+      }
     }
   }
 
@@ -356,7 +483,12 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     }
   }
 
-  if (problems.length > 0) return { ok: false, problems };
+  // #3734: no mailer unless the host is set; anything else wrong is a
+  // refusal, naming the variable and never its value.
+  const mail = readSmtpSettings(raw.mail ?? {});
+  if (!mail.ok) problems.push(...mail.problems);
+
+  if (problems.length > 0 || !mail.ok) return { ok: false, problems };
   return {
     ok: true,
     config: {
@@ -364,18 +496,24 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       blobsPath: present(raw.blobs) ? raw.blobs.trim() : DEFAULT_BLOBS_PATH,
       origin,
       roomWorkers,
+      roomCeilings,
       compression,
       metrics,
       maxBufferedBytes: DEFAULT_MAXIMUM_BUFFERED_BYTES,
       pingIntervalMs,
+      helloDeadlineMs: DEFAULT_HELLO_DEADLINE_MS,
       metricsToken,
       secretKey: secret.kind === 'ok' ? secret.bytes : undefined,
       analysisHeartbeatMs,
       discord,
       tunnelReadyUrl,
       adminPages,
+      sealedRefuseV1,
+      refuseHostedReplans,
       adminLoopbackPort,
+      adminLoopbackPeers,
       adminAddresses,
+      mail: mail.settings,
     },
   };
 }

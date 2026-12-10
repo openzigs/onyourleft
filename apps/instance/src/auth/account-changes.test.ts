@@ -276,15 +276,16 @@ describe('acknowledgement is per device (#1193)', () => {
     const y = await linked(w, x);
     await linked(w, x);
 
+    // Y is not told of its own addition (#3744): two mints and the third key added.
     const before = await log(w, y);
-    expect(before.notices.length).toBe(4);
+    expect(before.notices.length).toBe(3);
     expect(before.notices.every((entry) => entry.actorKey === x.device.publicKey)).toBe(true);
 
     const newest = before.changes.at(-1)!.id;
     const xAcknowledged = await acknowledge(w, x, newest);
     expect(xAcknowledged.body).toEqual({ acknowledgedThrough: newest });
     // Y is still shown every entry X made.
-    expect((await log(w, y)).notices.length).toBe(4);
+    expect((await log(w, y)).notices.length).toBe(3);
     expect((await log(w, y)).acknowledgedThrough).toBe(0);
 
     expect((await acknowledge(w, y, newest)).body).toEqual({ acknowledgedThrough: newest });
@@ -334,7 +335,8 @@ describe('acknowledgement is per device (#1193)', () => {
 
     const marks = await w.freshRead((store) => store.listAccountChangeMarks(a.athleteId));
     expect(marks.map((mark) => mark.deviceKey)).toEqual([a.device.publicKey]);
-    expect((await log(w, b)).notices.length).toBe(2);
+    // B's mint notice, and not its own addition (#3744).
+    expect((await log(w, b)).notices.length).toBe(1);
   });
 });
 
@@ -603,8 +605,40 @@ describe('notices on the other devices (#1193)', () => {
   });
 });
 
+describe('a device added with a link code is noticed by the existing devices (#3744)', () => {
+  it('tells a rider’s one device that the code it minted added a key, and does not tell the new key of itself', async () => {
+    const w = await start();
+    const rider = await register(w);
+    const seen = (await log(w, rider)).changes.at(-1)?.id ?? 0;
+    if (seen > 0) await acknowledge(w, rider, seen);
+
+    const added = await linked(w, rider);
+    expect(shape((await log(w, rider)).notices)).toEqual([
+      `key_added ${rider.device.publicKey}→${added.device.publicKey} via link_code`,
+    ]);
+    // The new device is told what the other key did — the mint — and not of its own addition.
+    expect(shape((await log(w, added)).notices)).toEqual([
+      `link_code_minted ${rider.device.publicKey}`,
+    ]);
+  });
+
+  it('tells every existing device, the minter and the others, of a key added with a code', async () => {
+    const w = await start();
+    const rider = await register(w);
+    const second = await linked(w, rider);
+    for (const key of [rider, second]) {
+      await acknowledge(w, key, (await log(w, key)).changes.at(-1)!.id);
+    }
+    const third = await linked(w, second);
+    const addedThird = `key_added ${second.device.publicKey}→${third.device.publicKey} via link_code`;
+    expect(shape((await log(w, rider)).notices)).toContain(addedThird);
+    expect(shape((await log(w, second)).notices)).toEqual([addedThird]);
+    expect(shape((await log(w, third)).notices)).not.toContain(addedThird);
+  });
+});
+
 describe('the log’s smaller rules (#1193)', () => {
-  it('leaves a key’s own entries out of its notices, while its log still carries them', async () => {
+  it('leaves a key’s own entries out of its notices, but a key added with its code, while its log still carries them', async () => {
     const w = await start();
     const rider = await register(w);
     const other = await linked(w, rider);
@@ -614,7 +648,10 @@ describe('the log’s smaller rules (#1193)', () => {
       (each) => each.kind === 'link_code_minted' && each.actorKey === rider.device.publicKey,
     );
     expect(mintedByRider.length).toBeGreaterThan(0);
-    expect(forRider.notices.filter((each) => each.actorKey === rider.device.publicKey)).toEqual([]);
+    // The one entry of its own it is told of: a key added with its code (#3744).
+    expect(
+      shape(forRider.notices.filter((each) => each.actorKey === rider.device.publicKey)),
+    ).toEqual([`key_added ${rider.device.publicKey}→${other.device.publicKey} via link_code`]);
     // The other device is shown the rider's entries, and none of its own.
     const forOther = await log(w, other);
     expect(forOther.notices.some((each) => each.actorKey === rider.device.publicKey)).toBe(true);
@@ -680,5 +717,96 @@ describe('the account export (#1193)', () => {
     expect(
       body.accountChangeMarks.map((mark) => [mark.deviceKey, mark.acknowledgedThrough]),
     ).toEqual([[other.device.publicKey, newest]]);
+  });
+});
+
+describe('a username set or changed is logged (#3931)', () => {
+  async function startWithUsernames(): Promise<IdentityInstance> {
+    world = await startIdentityInstance({ emailRecovery: true, usernames: 'on' });
+    return world;
+  }
+  async function fullLog(w: IdentityInstance, key: Key): Promise<AccountChanges> {
+    const answer = await sealed(w, key, 'GET', '/v1/auth/account-changes?include=username_set');
+    expect(answer.reply?.status, JSON.stringify(answer.body)).toBe(200);
+    return answer.body as AccountChanges;
+  }
+  const setName = (w: IdentityInstance, key: Key, username: string) =>
+    sealed(w, key, 'POST', '/v1/auth/username', { username });
+  const usernameEntries = (entries: readonly AccountChangeView[]) =>
+    entries.filter((entry) => entry.kind === 'username_set');
+
+  it('logs it by the key that set it, tells the other devices, and logs nothing for the same name or a taken one', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    const other = await linked(w, anna);
+    const bea = await register(w);
+    expect((await setName(w, bea, 'bea')).reply?.status).toBe(200);
+
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    const once = await fullLog(w, other);
+    expect(usernameEntries(once.changes)).toEqual([
+      expect.objectContaining({
+        kind: 'username_set',
+        actorKey: anna.device.publicKey,
+        subjectKey: null,
+        subjectAddedAt: null,
+        via: null,
+        address: null,
+      }),
+    ]);
+    // The other device is told; the device that set it is not told of itself.
+    expect(shape(usernameEntries(once.notices))).toEqual([`username_set ${anna.device.publicKey}`]);
+    expect(usernameEntries((await fullLog(w, anna)).notices)).toEqual([]);
+    // The name is in no field of the entry.
+    expect(JSON.stringify(usernameEntries(once.changes))).not.toContain('anna');
+
+    // The same name again changes nothing; a name another holds is refused, unlogged.
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(codeOf(await setName(w, anna, 'bea'))).toBe('username_taken');
+    expect(usernameEntries((await fullLog(w, other)).changes)).toHaveLength(1);
+    // A change, by the other device, is a second entry, by its key.
+    expect((await setName(w, other, 'anna_r')).reply?.status).toBe(200);
+    expect(shape(usernameEntries((await fullLog(w, anna)).notices))).toEqual([
+      `username_set ${other.device.publicKey}`,
+    ]);
+    // Bea's log is her own.
+    expect(shape(usernameEntries((await fullLog(w, bea)).changes))).toEqual([
+      `username_set ${bea.device.publicKey}`,
+    ]);
+  });
+
+  it('is not handed to a device that does not name it — an app from before it — which reads the rest as before', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    const other = await linked(w, anna);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    await linked(w, anna);
+
+    const asBefore = await log(w, other);
+    expect(asBefore.changes.map((entry) => entry.kind)).toEqual([
+      'link_code_minted',
+      'key_added',
+      'link_code_minted',
+      'key_added',
+    ]);
+    expect(usernameEntries(asBefore.notices)).toEqual([]);
+    // It acknowledges the newest entry it was shown, and is then shown no notice.
+    expect((await acknowledge(w, other, asBefore.changes.at(-1)!.id)).reply?.status).toBe(200);
+    expect((await log(w, other)).notices).toEqual([]);
+    // A device that names some other kind is not handed it either.
+    const named = await sealed(w, other, 'GET', '/v1/auth/account-changes?include=other');
+    expect(named.reply?.status).toBe(200);
+    expect(usernameEntries((named.body as AccountChanges).changes)).toEqual([]);
+  });
+
+  it('is carried by the account export, with no field holding the name', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    const exported = await sealed(w, anna, 'GET', '/v1/account/export');
+    expect(exported.reply?.status).toBe(200);
+    const { accountChanges } = exported.body as { accountChanges: AccountChangeView[] };
+    expect(shape(accountChanges)).toEqual([`username_set ${anna.device.publicKey}`]);
+    expect(JSON.stringify(accountChanges)).not.toContain('anna');
   });
 });

@@ -545,7 +545,10 @@ apps/                 AGPL-3.0-or-later, without exception
                         500 ms that is also the keepalive — never a position
                         — and reconnecting by itself with a fresh ticket on a
                         bounded backoff, giving up inside the room's 60 s
-                        rejoin window), `snapshots.ts` (other riders drawn
+                        rejoin window; since #3750 also after four silent
+                        frame intervals, and at once when the app comes
+                        back to the front, through `foreground-port.ts`),
+                        `snapshots.ts` (other riders drawn
                         1.5 frames behind the room's clock, between the two
                         frames that bracket it, never past the newest),
                         `correction.ts` (the rider moved toward the room's
@@ -785,6 +788,8 @@ apps/                 AGPL-3.0-or-later, without exception
                         `tools/audio/encode-menu-music.sh`;
                         `tools/audio/menu-music.test.ts` holds its seam, its
                         3 MB budget and its `ASSETS.toml` row.
+                        Since #4013 the loop is heard on Home only
+                        (`heardHere`): any other route fades it out.
                         ⚠️ Since #2292 the navigation is SIX destinations, the
                         owner's ruling that added Games: `theme.css` §"SIX IN A
                         ROW" keeps them one row at 320 px (no gap, a 2.75rem
@@ -920,5 +925,17 @@ apps/                 AGPL-3.0-or-later, without exception
     src/workouts/       the workout library and builder (#14) — the read
                         budget, the row model that quotes no watts, the one
                         place a typed percentage becomes a share, and since
-                        #202 saving one to a file and reading one back
+                        #202 saving one to a file and reading one back.
+                        Since #3683 `find-threshold/`: Find your threshold,
+                        `#/workouts/find-threshold` (in ALL_ROUTES, not the
+                        navigation), whose three answers ARE the address
+                        (`answers.ts`), so it holds no state and rides
+                        nothing; its every string is `text.ts`. ⚠️ One place
+                        writes an offered threshold: `analysis/set-threshold-
+                        power.ts`, used by its "From your rides" card and the
+                        Ride screen's test offer alike — never a second writer.
+                        Since #3684 its *Before you start* step (`step=ready`,
+                        `views/find-threshold/BeforeYouStart.tsx`) is the only
+                        link to the Ride screen; its times and starting point
+                        are `before-you-start.ts`'s, from the templates
 ```

@@ -8,16 +8,21 @@ import {
   BACKOFF_BASE_MS,
   BACKOFF_CEILING_MS,
   backoffMs,
+  FRAME_SILENCE_INTERVALS,
   KEEPALIVE_INTERVAL_MS,
   REJOIN_GIVE_UP_MS,
+  RETURN_GRACE_MS,
   RoomSession,
+  type RoomLink,
   type RoomSample,
+  type TicketAnswer,
 } from './room-session';
 import {
   flush,
   frameRider,
   lapFrameRider,
   ManualClock,
+  ScriptedForeground,
   ScriptedRoom,
   standingsRider,
 } from './testing';
@@ -273,6 +278,114 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.sockets).toHaveLength(1);
   });
 
+  it('takes instance-full as final, says the sentence, and asks the instance nothing more — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    room.send({ type: 'refuse', reason: 'instance-full' });
+    room.closeFromServer(4007, 'instance-full');
+    // The requests the session sent: one ticket, one socket, and then nothing,
+    // however long the rider waits — no retry loop against a full instance.
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'instance-full' });
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(room.sockets).toHaveLength(1);
+  });
+
+  it('reads a bare 4007 close as instance-full too, when no refusal came before it — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    room.closeFromServer(4007, 'instance-full');
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'instance-full' });
+    expect(room.tickets).toHaveLength(1);
+    expect(room.sockets).toHaveLength(1);
+  });
+
+  it('retries instance-full while it holds a seat, on the backoff, and gets the seat back — #3770', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    room.closeFromServer(1006);
+    // Two rejoins refused instance-full, once in words and once by the close alone.
+    await clock.advance(BACKOFF_BASE_MS);
+    room.accept();
+    room.send({ type: 'refuse', reason: 'instance-full' });
+    room.closeFromServer(4007, 'instance-full');
+    expect(s.status).toMatchObject({ kind: 'lost' });
+    await clock.advance(backoffMs(1, 0));
+    room.accept();
+    room.closeFromServer(4007, 'instance-full');
+    expect(s.status).toMatchObject({ kind: 'lost' });
+    // Not before its backoff, then once more, and the room has the rider back.
+    await clock.advance(backoffMs(2, 0) - 1);
+    expect(room.tickets).toHaveLength(3);
+    await clock.advance(1);
+    expect(room.tickets).toHaveLength(4);
+    room.accept();
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+    expect(s.welcomes).toBe(2);
+  });
+
+  it('stops retrying instance-full past the rejoin window, when the seat is no longer held — #3770', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await joined(room, clock);
+    room.closeFromServer(1006);
+    // Every rejoin is refused instance-full, until the session stops asking.
+    let answered = room.sockets.length;
+    while (s.status.kind === 'lost' && clock.now() < 2 * REJOIN_GIVE_UP_MS) {
+      await clock.advance(BACKOFF_CEILING_MS);
+      if (room.sockets.length === answered) continue;
+      answered = room.sockets.length;
+      room.accept();
+      room.closeFromServer(4007, 'instance-full');
+    }
+    expect(room.sockets.length).toBeGreaterThan(5);
+    expect(s.status.kind).toBe('gone');
+    const asked = room.tickets.length;
+    await clock.advance(10 * 60_000);
+    expect(room.tickets).toHaveLength(asked);
+  });
+
+  it('says hello again as version 5, once, to an instance that refuses version 6 — #3749, owner ruling 2026-12-05', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    await flush();
+    room.accept();
+    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: 6 }]);
+    room.send({ type: 'refuse', reason: 'protocol-mismatch' });
+    room.closeFromServer(4001, 'protocol-mismatch');
+    await flush();
+    expect(room.sockets).toHaveLength(2);
+    room.accept();
+    expect(room.socket.sent).toMatchObject([{ type: 'hello', protocol: 5 }]);
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+  });
+
+  it('takes a second protocol-mismatch, in version 5, as final — #3749', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = session(room, clock);
+    for (let i = 0; i < 2; i += 1) {
+      await flush();
+      room.accept();
+      room.send({ type: 'refuse', reason: 'protocol-mismatch' });
+      room.closeFromServer(4001, 'protocol-mismatch');
+    }
+    await clock.advance(10 * 60_000);
+    expect(s.status).toEqual({ kind: 'refused', reason: 'protocol-mismatch' });
+    expect(room.sockets).toHaveLength(2);
+  });
+
   it('asks again with a fresh ticket when one was spent or expired on the way, a few times', async () => {
     const room = new ScriptedRoom();
     const clock = new ManualClock();
@@ -296,6 +409,340 @@ describe('rejoin — ADR 0037 D-8.2', () => {
     expect(room.socket.closedByClient).toBe(true);
     await clock.advance(60_000);
     expect(room.sockets).toHaveLength(1);
+    expect(s.status.kind).toBe('left');
+  });
+});
+
+describe('the app in the background — #3750', () => {
+  /** The room's frame interval (`net/testing.ts` welcomes at the protocol's 1 Hz). */
+  const FRAME_MS = 1_000;
+  const SILENCE_MS = FRAME_SILENCE_INTERVALS * FRAME_MS;
+
+  /** A session that knows whether the app is in front, and the wall clock. */
+  function backgroundable(
+    room: ScriptedRoom,
+    clock: ManualClock,
+    foreground: ScriptedForeground,
+    link: RoomLink = room.link(),
+  ): RoomSession {
+    const s = new RoomSession({
+      roomId: 'room-1',
+      link,
+      timers: clock,
+      now: clock.now,
+      wallNow: clock.wallNow,
+      visible: foreground.isForeground,
+      physicsVersion: PHYSICS_VERSION,
+      sample: () => ({ powerWatts: 200 }),
+      random: () => 0,
+    });
+    foreground.onForegroundReturn(() => {
+      s.returned();
+    });
+    return s;
+  }
+
+  /** Joined, and riding: `seconds` frames, one a second. */
+  async function riding(
+    room: ScriptedRoom,
+    clock: ManualClock,
+    foreground: ScriptedForeground,
+    seconds = 3,
+  ): Promise<RoomSession> {
+    const s = backgroundable(room, clock, foreground);
+    await flush();
+    room.accept();
+    room.welcome(3);
+    for (let tick = 1; tick <= seconds; tick += 1) {
+      room.frame(tick, [frameRider(3, tick * 10)]);
+      await clock.advance(FRAME_MS);
+    }
+    return s;
+  }
+
+  /** The hellos sent on the newest socket. */
+  function hellos(room: ScriptedRoom): number {
+    return room.socket.sent.filter((m) => m.type === 'hello').length;
+  }
+
+  it('takes frame silence on an open socket as a lost link: closes it, and is back in its seat with a fresh ticket', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await riding(room, clock, new ScriptedForeground());
+    // The room stops sending frames; the socket is left open. The last frame
+    // came one interval ago.
+    await clock.advance(SILENCE_MS - FRAME_MS - 1);
+    expect(room.socket.closedByClient).toBe(false);
+    expect(s.status.kind).toBe('joined');
+    await clock.advance(1);
+    expect(room.socket.closedByClient).toBe(true);
+    expect(s.status.kind).toBe('lost');
+    // Then exactly as after a close: the backoff, a fresh ticket, the same seat.
+    await clock.advance(BACKOFF_BASE_MS);
+    expect(room.tickets).toEqual(['ticket-0', 'ticket-1']);
+    room.accept();
+    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', ticket: 'ticket-1' });
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+    expect(s.welcomes).toBe(2);
+  });
+
+  it('reads no silence before a link’s first frame, nor after a race’s finish: a race’s room sends none then', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = backgroundable(room, clock, foreground);
+    await flush();
+    room.accept();
+    room.welcome(3, 'race');
+    // Waiting on the line, then a countdown: no frames, and the link is fine.
+    await clock.advance(60_000);
+    expect(room.sockets).toHaveLength(1);
+    expect(s.status.kind).toBe('joined');
+    room.frame(1, [frameRider(3, 4)]);
+    room.send({ type: 'finish', order: [3] });
+    await clock.advance(60_000);
+    expect(room.sockets).toHaveLength(1);
+    expect(room.socket.closedByClient).toBe(false);
+    expect(s.race()).toMatchObject({ kind: 'finished', place: 1 });
+    // Nor on a return: the result stands, and nothing is asked for.
+    foreground.hide();
+    clock.suspend(20_000);
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(s.status.kind).toBe('joined');
+    expect(room.socket.closedByClient).toBe(false);
+  });
+
+  it.each([
+    ['lobby', false],
+    ['countdown', true],
+  ])(
+    'a link lost in a race %s, long after the last word, reconnects on return rather than giving up (#3750)',
+    async (_phase, counting) => {
+      const room = new ScriptedRoom();
+      const clock = new ManualClock();
+      const foreground = new ScriptedForeground();
+      const s = backgroundable(room, clock, foreground);
+      await flush();
+      room.accept();
+      room.welcome(3, 'race');
+      if (counting) room.send({ type: 'countdown', startsInMs: 120_000 });
+      await clock.advance(90_000);
+      room.closeFromServer(1006);
+      foreground.show();
+      await clock.advance(RETURN_GRACE_MS);
+      expect(s.status.kind).toBe('lost');
+      expect(room.tickets).toHaveLength(2);
+    },
+  );
+
+  it('keeps an open socket whose frames keep coming, however long the ride', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const s = await riding(room, clock, new ScriptedForeground(), 30);
+    expect(s.status.kind).toBe('joined');
+    expect(room.sockets).toHaveLength(1);
+    expect(room.socket.closedByClient).toBe(false);
+  });
+
+  it('does not close the socket on frame silence while the page is hidden', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    foreground.hide();
+    // A hidden page whose timers still run, throttled: no frames for 20 s.
+    await clock.advance(20_000);
+    expect(room.socket.closedByClient).toBe(false);
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(s.status.kind).toBe('joined');
+  });
+
+  it('hidden 20 s with the socket dead: one fresh ticket and one hello within a second of returning', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    foreground.hide();
+    room.dieSilently();
+    clock.suspend(20_000);
+    const back = clock.now();
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(clock.now() - back).toBeLessThan(1_000);
+    expect(room.tickets).toEqual(['ticket-0', 'ticket-1']);
+    expect(room.sockets).toHaveLength(2);
+    room.accept();
+    expect(hellos(room)).toBe(1);
+    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', ticket: 'ticket-1' });
+    room.welcome(3);
+    expect(s.status).toMatchObject({ kind: 'joined', riderId: 3 });
+    // One of each, and no more.
+    await clock.advance(FRAME_MS / 2);
+    expect(room.tickets).toHaveLength(2);
+    expect(room.sockets).toHaveLength(2);
+  });
+
+  it('hidden 20 s with the socket healthy: no request is sent on return', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    foreground.hide();
+    // A page that ran while hidden: the frames went on arriving.
+    for (let tick = 4; tick < 24; tick += 1) {
+      room.frame(tick, [frameRider(3, tick * 10)]);
+      await clock.advance(FRAME_MS);
+    }
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(room.sockets).toHaveLength(1);
+    expect(room.socket.closedByClient).toBe(false);
+    expect(s.status.kind).toBe('joined');
+  });
+
+  it('a page frozen 20 s with the socket healthy: the frames queued for it arrive, and no request is sent', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    foreground.hide();
+    clock.suspend(20_000);
+    foreground.show();
+    // What the socket held for the frozen page, delivered as it wakes.
+    room.frame(4, [frameRider(3, 40)]);
+    await clock.advance(RETURN_GRACE_MS);
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(room.socket.closedByClient).toBe(false);
+    expect(s.status.kind).toBe('joined');
+  });
+
+  it('hidden past the rejoin window: gone, and no ticket is asked for', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    foreground.hide();
+    room.dieSilently();
+    // Frozen: no timer fired and the monotonic clock stood still — only the
+    // wall clock knows the rider was away 70 s.
+    clock.suspend(70_000);
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(s.status).toEqual({ kind: 'gone' });
+    await clock.advance(120_000);
+    expect(room.tickets).toEqual(['ticket-0']);
+    expect(room.sockets).toHaveLength(1);
+  });
+
+  it('lost before the app went away, and away past the window: gone at once, with no ticket', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground);
+    room.closeFromServer(1006);
+    expect(s.status.kind).toBe('lost');
+    foreground.hide();
+    clock.suspend(70_000);
+    foreground.show();
+    expect(s.status).toEqual({ kind: 'gone' });
+    await clock.advance(120_000);
+    expect(room.tickets).toEqual(['ticket-0']);
+  });
+
+  it('resets the backoff on return: a link lost on an 8 s wait asks for a ticket at once, then waits the base', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground, 1);
+    room.ticketAnswer = () => ({ kind: 'unreachable' });
+    room.closeFromServer(1006);
+    // 0.5 + 1 + 2 + 4 s of failed attempts: the next wait is the 8 s ceiling.
+    await clock.advance(7_500);
+    expect(room.masses).toHaveLength(5);
+    foreground.hide();
+    clock.suspend(5_000);
+    foreground.show();
+    await flush();
+    expect(room.masses).toHaveLength(6);
+    expect(s.status.kind).toBe('lost');
+    await clock.advance(BACKOFF_BASE_MS);
+    expect(room.masses).toHaveLength(7);
+  });
+
+  it('counts the time away toward giving up: a reconnect that keeps failing stops at the rejoin window, from the room’s last word', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = await riding(room, clock, foreground, 1);
+    foreground.hide();
+    room.dieSilently();
+    room.ticketAnswer = () => ({ kind: 'unreachable' });
+    clock.suspend(40_000);
+    foreground.show();
+    await clock.advance(RETURN_GRACE_MS);
+    expect(s.status.kind).toBe('lost');
+    // 40 s were spent away: 15 more, not 55, and the session stops.
+    await clock.advance(16_000);
+    expect(s.status.kind).toBe('gone');
+  });
+
+  it('opens one socket, not two, when a return overtakes a ticket already on its way', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const inner = room.link();
+    let held: ((answer: TicketAnswer) => void) | undefined;
+    let holdNext = false;
+    const link: RoomLink = {
+      ...inner,
+      ticket: (roomId) => {
+        if (!holdNext) return inner.ticket(roomId);
+        holdNext = false;
+        return new Promise((resolve) => {
+          held = resolve;
+        });
+      },
+    };
+    const s = backgroundable(room, clock, foreground, link);
+    await flush();
+    room.accept();
+    room.welcome(3);
+    holdNext = true;
+    room.closeFromServer(1006);
+    await clock.advance(BACKOFF_BASE_MS);
+    expect(held).toBeDefined();
+    // The app went away and came back while that ticket was on its way.
+    foreground.hide();
+    foreground.show();
+    await flush();
+    expect(room.sockets).toHaveLength(2);
+    held?.({ kind: 'ticket', ticket: 'late' });
+    await flush();
+    expect(room.sockets).toHaveLength(2);
+    room.accept();
+    room.welcome(3);
+    expect(s.status.kind).toBe('joined');
+  });
+
+  it('does nothing on a return while the first connection is still being made, nor after leaving', async () => {
+    const room = new ScriptedRoom();
+    const clock = new ManualClock();
+    const foreground = new ScriptedForeground();
+    const s = backgroundable(room, clock, foreground);
+    await flush();
+    foreground.show();
+    await flush();
+    expect(room.tickets).toEqual(['ticket-0']);
+    room.accept();
+    room.welcome(3);
+    s.leave();
+    foreground.show();
+    await clock.advance(10_000);
+    expect(room.tickets).toEqual(['ticket-0']);
     expect(s.status.kind).toBe('left');
   });
 });
@@ -428,8 +875,8 @@ describe('a race’s standings, as the room sends them — #1347', () => {
     session(room, clock);
     await flush();
     room.accept();
-    expect(PROTOCOL_VERSION).toBe(5);
-    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 5 });
+    expect(PROTOCOL_VERSION).toBe(6);
+    expect(room.socket.sent[0]).toMatchObject({ type: 'hello', protocol: 6 });
   });
 });
 

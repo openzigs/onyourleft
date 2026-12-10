@@ -27,6 +27,7 @@
  * | `RideWorkoutSnapshot.carryOn`, when it appears or changes (#2669) | `trainer-lost` | `workout/carry-on-text.ts`, the words `WorkoutPanel` shows |
  * | `RideWorkoutSnapshot.rescue`, when it appears or its reason changes (#585) | `workout-fault` | "Eased: …", the words `WorkoutPanel` shows |
  * | `TrainerSnapshot.ergRescue`, when it appears or its reason changes (#598) | `workout-fault` | "Eased: …", the words `TrainerPanel` shows |
+ * | `RideWorkoutSnapshot.test.over`, when a stall or *Stop the test* ended a test's effort and the trainer confirmed its release (#3677, #3832) | `workout-fault` | `TEST_OVER_REASON`, the words `TrainerPanel` shows in its target sentence's place |
  * | `RideWorkoutSnapshot.nowRiding`, when it changes | `interval-now` | "Now: …" (#394) |
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
@@ -35,6 +36,7 @@
  * | `RideWorkoutSnapshot.hold`, when its sentence changes, announcements ON only, at most once a minute (#1240) | `hold-changed` | "Heart-rate hold: …", `workout/hold-text.ts` |
  * | `RideWorkoutSnapshot.replan.waiting`, once for each accepted re-plan, announcements ON only, never above threshold power (#1244) | `plan-changed` | "Plan change: …", `workout/replan-text.ts` |
  * | {@link RideAnnouncerProps.lap}, once for each lap taken by hand, announcements ON only (#1318) | `lap-ended` | "Lap 2: …", `ride/manual-lap-text.ts` |
+ * | a threshold test's spoken cue, when a new one is on the screen, announcements ON only, at most one a minute, never owed (#3685) | `test-cue` | "Five minutes left.", `workout/test-guidance.ts` §`TEST_CUES` |
  *
  * **When something APPEARS or CHANGES, never when it is first rendered** —
  * #394's rule, kept: a screen a rider navigates back to, with control already
@@ -114,6 +116,8 @@ import { carryOnSentence } from '../workout/carry-on-text';
 
 import { RIDE_MAY_STOP_SPOKEN, type RideWorkoutSnapshot, type TrainerSnapshot } from './controller';
 import { upcomingBlock } from './lookahead';
+import { testGuidanceInputOf } from './test-guidance-input';
+import { shownCue } from '../workout/test-guidance';
 import { sideCameraLost, sideCameraLostEvent } from './side-camera';
 import { HELD_LABEL, heldSentence, LOSS_REASON, rescueSentence } from './TrainerPanel';
 
@@ -216,6 +220,8 @@ interface Seen {
   readonly manualReason: string | undefined;
   readonly manualEased: string | undefined;
   readonly nowRiding: string | undefined;
+  /** #3677: the sentence saying a test's effort is over, once it ended early. */
+  readonly testOver: string | undefined;
   readonly sideCamera: SideControlState | undefined;
   readonly keepAliveFailed: boolean;
   /**
@@ -242,6 +248,7 @@ function seenIn(
     manualReason: trainer.ergRescue?.reason,
     manualEased: trainer.ergRescue === undefined ? undefined : rescueSentence(trainer.ergRescue),
     nowRiding: workout?.nowRiding,
+    testOver: workout?.test?.over,
     sideCamera,
     keepAliveFailed,
     heldPress: trainer.ergHeld?.press,
@@ -250,6 +257,21 @@ function seenIn(
         ? undefined
         : `${HELD_LABEL}: ${heldSentence(trainer.ergHeld.target)}`,
   };
+}
+
+/** A test's spoken cues are offered at most this often, on the workout's clock (#3676 Q3). */
+export const TEST_CUE_SPOKEN_EVERY_SECONDS = 60;
+
+/**
+ * The threshold test's cue on the screen now, when it is one that may be
+ * spoken — #3685. The fast start is shown only (`workout/test-guidance.ts`).
+ */
+function spokenCueOf(
+  workout: RideWorkoutSnapshot | undefined,
+): ReturnType<typeof shownCue> | undefined {
+  const input = testGuidanceInputOf(workout);
+  const shown = input === undefined ? undefined : shownCue(input);
+  return shown?.cue.spoken === true ? shown : undefined;
 }
 
 /** The events one render carries: whatever APPEARED or CHANGED since the last. */
@@ -269,6 +291,12 @@ function changes(before: Seen, now: Seen): AnnouncementEvent[] {
   }
   if (now.fault !== before.fault && now.fault !== undefined) {
     events.push({ kind: 'workout-fault', text: `Heads up: ${now.fault}` });
+  }
+  // #3677: a test's effort ended by a stall or the rider's press — the
+  // trainer has just been released under them, so `workout-fault`'s rank, as
+  // the rescue has, and it wins the window over the cool-down's "Now: …".
+  if (now.testOver !== before.testOver && now.testOver !== undefined) {
+    events.push({ kind: 'workout-fault', text: now.testOver });
   }
   // #585: the stall rescue, as `workout-fault` — rank 2 and spoken with
   // announcements off, because it is the machine under the rider holding a
@@ -378,6 +406,14 @@ export function RideAnnouncer({
    * announced again (#394's rule).
    */
   const planOffered = useRef<number | undefined>(workout?.replan?.waiting?.revision);
+  /**
+   * A threshold test's spoken cue as last seen, by its key — #3685. Seeded
+   * from the first render, so a cue already on the screen when the rider
+   * comes back to it is not announced again (#394's rule).
+   */
+  const cueSeen = useRef<string | undefined>(spokenCueOf(workout)?.key);
+  /** The workout clock at the last cue offered: at most one a minute (#3676 Q3). */
+  const cueOfferedAt = useRef<number | undefined>(undefined);
   /** The discarded re-plan last said to have been discarded — #1244. Seeded the same way. */
   const planDiscardedSaid = useRef<number | undefined>(workout?.replan?.discarded);
 
@@ -452,11 +488,22 @@ export function RideAnnouncer({
   const lead = preference.intervalLeadSeconds;
   const timeline = workout?.timeline;
   const elapsedSeconds = workout?.elapsedSeconds;
+  // #3682: a test ridden from a starting point is never "your threshold".
+  const against = workout?.against ?? 'own';
+  // #3832: the test's stage, so the lookahead says nothing of a ramp step
+  // after the effort ended. Read as numbers, so the effect runs on a change.
+  const testStage = workout?.test?.stage;
+  const effortEndsAt = workout?.test?.effort?.endsAt;
+  const coolDownStartsAt = workout?.test?.coolDownStartsAt;
   const status = workout?.status;
   const holdText = workout?.hold === undefined ? undefined : holdSentence(workout.hold);
   const waitingPlan = workout?.replan?.waiting;
   const lapNumber = lap?.number;
   const lapSentence = lap?.sentence;
+  const spokenCue = spokenCueOf(workout);
+  const cueKey = spokenCue?.key;
+  const cueText = spokenCue?.cue.text;
+  const cueSecondsAgo = spokenCue?.secondsAgo;
   const discardedPlan = workout?.replan?.discarded;
   const {
     lost,
@@ -467,6 +514,7 @@ export function RideAnnouncer({
     manualReason,
     manualEased,
     nowRiding,
+    testOver,
     heldPress,
     heldText,
   } = seenIn(trainer, workout, sideCamera, keepAliveFailed);
@@ -481,6 +529,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      testOver,
       sideCamera,
       keepAliveFailed,
       heldPress,
@@ -536,6 +585,7 @@ export function RideAnnouncer({
       manualReason,
       manualEased,
       nowRiding,
+      testOver,
       sideCamera,
       keepAliveFailed,
       heldPress,
@@ -586,6 +636,28 @@ export function RideAnnouncer({
     if (dropped.event !== undefined) {
       events.push(dropped.event);
     }
+    // #3685: a threshold test's cue, when a new one is on the screen — once,
+    // at most one a minute on the workout's clock, and never owed: a higher
+    // sentence in the same window drops it, not queues it (the ruling on
+    // #3676 Q3). Offered whatever the preference: `test-cue` is not in
+    // `announce.ts` §`ALWAYS_SPOKEN`, so with announcements off the core
+    // drops it.
+    if (cueKey !== cueSeen.current) {
+      cueSeen.current = cueKey;
+      const last = cueOfferedAt.current;
+      // The cue's DUE second on the workout's clock, not the render's
+      // fractional time: ramp half-steps are due exactly a minute apart, and
+      // a 59.99 s gap between two jittered renders must not drop the second.
+      const at = Math.floor(elapsedSeconds ?? 0) - (cueSecondsAgo ?? 0);
+      if (
+        cueKey !== undefined &&
+        cueText !== undefined &&
+        (last === undefined || at < last || at - last >= TEST_CUE_SPOKEN_EVERY_SECONDS)
+      ) {
+        cueOfferedAt.current = at;
+        events.push({ kind: 'test-cue', text: cueText });
+      }
+    }
     if (
       preference.enabled &&
       lead !== 'never' &&
@@ -593,7 +665,19 @@ export function RideAnnouncer({
       timeline !== undefined &&
       elapsedSeconds !== undefined
     ) {
-      const ahead = upcomingBlock(timeline, elapsedSeconds, lead);
+      const ahead = upcomingBlock(
+        timeline,
+        elapsedSeconds,
+        lead,
+        against,
+        testStage === undefined
+          ? undefined
+          : {
+              stage: testStage,
+              effort: effortEndsAt === undefined ? undefined : { endsAt: effortEndsAt },
+              coolDownStartsAt,
+            },
+      );
       if (ahead !== undefined && ahead.boundary !== offered.current) {
         offered.current = ahead.boundary;
         events.push({ kind: 'interval-ahead', text: ahead.sentence });
@@ -609,6 +693,7 @@ export function RideAnnouncer({
     manualReason,
     manualEased,
     nowRiding,
+    testOver,
     sideCamera,
     keepAliveFailed,
     heldPress,
@@ -617,12 +702,19 @@ export function RideAnnouncer({
     lead,
     timeline,
     elapsedSeconds,
+    against,
+    testStage,
+    effortEndsAt,
+    coolDownStartsAt,
     status,
     holdText,
     waitingPlan,
     discardedPlan,
     lapNumber,
     lapSentence,
+    cueKey,
+    cueText,
+    cueSecondsAgo,
   ]);
 
   return (

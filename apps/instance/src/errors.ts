@@ -34,8 +34,10 @@
  * athlete's resource; `sealed_required` (#1192) is a 403 about the request's
  * FORM — this route is reached only sealed (ADR 0047 D-7) — and is sent
  * before anything about an athlete is read; `account_suspended` (#83) is a 403 sent only to the
- * suspended athlete's own devices, about their own account. A block is never
- * a 403: a request about somebody who blocked you is `not_found` (#83).
+ * suspended athlete's own devices, about their own account. `account_unconfirmed`
+ * (#3910) is a 403 sent only to the athlete themselves, about their own account:
+ * on the hosted sign-up, a held write before their address is confirmed. A block
+ * is never a 403: a request about somebody who blocked you is `not_found` (#83).
  */
 
 /** Every code this instance can send, and the HTTP status each one is sent with. */
@@ -59,7 +61,17 @@ export const ERROR_STATUS = {
   claim_refused: 401,
   registration_closed: 403,
   sealed_required: 403,
+  // #3913, ADR 0109 D-7: a `v: 1` request on an instance whose operator refuses
+  // them early. PLAINTEXT, so an edge could write it: an app from the build
+  // refetches the statements and probes rather than telling the rider to update.
+  sealed_version_refused: 403,
+  // #3913, ADR 0109 D-5: the tripwire — a `v: 1` from a device key that has
+  // already sealed `v: 2` here. SEALED, and its reply carries the mark.
+  sealed_downgrade_refused: 403,
   account_suspended: 403,
+  // #3910 (ADR 0105 D-7): on the hosted sign-up, a held write from an account
+  // with no confirmed recovery address, or no consent to health data.
+  account_unconfirmed: 403,
   step_up_required: 403,
   registration_pending: 403,
   registration_refused: 403,
@@ -72,6 +84,7 @@ export const ERROR_STATUS = {
   moderation_not_applicable: 409,
   address_in_use: 409,
   address_limit: 409,
+  username_taken: 409,
   confirmation_superseded: 409,
   not_suspended: 409,
   already_appealed: 409,
@@ -79,6 +92,10 @@ export const ERROR_STATUS = {
   job_running: 409,
   picture_source_unavailable: 409,
   hosted_unavailable: 409,
+  // #3513 (ADR 0105 D-6.4): a job on the project's key refused before it is
+  // queued and before any key is read — the rider's quota, or the month's ceiling.
+  hosted_quota_used: 409,
+  hosted_ceiling_reached: 409,
   local_unavailable: 409,
   tactics_consent_required: 409,
   tactics_busy: 409,
@@ -105,6 +122,7 @@ export const ERROR_STATUS = {
   analysis_off: 503,
   pictures_off: 503,
   routing_off: 503,
+  instance_full: 503,
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_STATUS;
@@ -139,6 +157,10 @@ const MESSAGES: Record<ErrorCode, string> = {
   stale_request:
     'The request was signed too far from this instance’s clock. `instanceTime` says what it reads.',
   replayed: 'This sealed request has already been received.',
+  sealed_version_refused:
+    'This instance accepts only requests sealed with its post-quantum (X-Wing) key. Fetch its keys again.',
+  sealed_downgrade_refused:
+    'This device has sealed to this instance’s post-quantum key before, so a request sealed without it is refused. Seal with the post-quantum key.',
   sealed_required:
     'This request must be sealed to the instance’s key and signed by your device. It was not run.',
   unauthenticated: 'This needs a signed-in device.',
@@ -158,6 +180,9 @@ const MESSAGES: Record<ErrorCode, string> = {
     'That claim code was not accepted. Make a new one on the setup page on the server machine and scan it again.',
   registration_closed: 'This instance is not registering new riders.',
   account_suspended: 'This account has been suspended by the instance’s moderators.',
+  // #3910: one code and one sentence for both holds, as #3918's review asked.
+  account_unconfirmed:
+    'This instance keeps nothing new from this account, and runs nothing for it, until your email address is confirmed and your consent to health data is given. Confirm your address under Recovery addresses. Nothing was kept.',
   step_up_required:
     'This needs one of your recovery codes, or a fresh signature from one of your devices.',
   registration_pending: 'This account is waiting for the instance’s moderators to approve it.',
@@ -172,6 +197,7 @@ const MESSAGES: Record<ErrorCode, string> = {
   address_in_use: 'That address is already the recovery address of another account here.',
   address_limit:
     'This account already has two recovery addresses. Clear one before adding another.',
+  username_taken: 'Another account already has that username. Choose another.',
   confirmation_superseded:
     'Another device’s confirmation of that address was used first, so this code no longer works.',
   address_unbound:
@@ -190,6 +216,10 @@ const MESSAGES: Record<ErrorCode, string> = {
     'This instance does not offer a hosted model service now: its operator has turned it off. Nothing was read or sent.',
   local_unavailable:
     'This instance’s own model is not offered to you now: its operator has turned it off, or has not let riders other than themselves use it. Nothing was queued.',
+  hosted_quota_used:
+    'You have used the hosted write-ups, re-plans or minutes of the AI pacer and AI bots this instance gives you on its own key for now: a new account’s free write-ups are given once, and a monthly allowance starts again next month. Nothing was read or sent. A key of your own still works for write-ups, and a ride carries on with the app’s own pacer and bots.',
+  hosted_ceiling_reached:
+    'This instance’s hosted model has reached its spending limit for this month. Nothing was read or sent. It is offered again next month, and a key of your own still works.',
   tactics_consent_required:
     'You have not agreed to this instance’s own model choosing your bots’ tactics, or the model’s address has changed since you did. Nothing was sent to a model; your bots ride their usual tactics.',
   tactics_busy:
@@ -225,6 +255,8 @@ const MESSAGES: Record<ErrorCode, string> = {
   too_many:
     'A backup is already waiting, or one was made in the last 15 minutes. Nothing was asked for: each extra backup removes an older one.',
   internal: 'The instance could not answer this request.',
+  // #3749: the operator's ceiling on rooms running is reached.
+  instance_full: 'This instance is full. Try again in a few minutes.',
 };
 
 /** The JSON media type every body this instance writes carries. */

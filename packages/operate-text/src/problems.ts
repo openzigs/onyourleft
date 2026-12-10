@@ -43,6 +43,7 @@ const KEYS_STATE_TEXT: Readonly<Record<string, string>> = {
   'no-keys': 'no keys are made yet',
   unreadable: 'the secret key set does not open them',
   busy: 'an operator command holds them',
+  'no-hybrid-algorithm': 'this Node has no MLKEM768-X25519 for the X-Wing key',
 };
 
 /** A value of the line as a word, or `undefined` when it is not a short plain string or a count. */

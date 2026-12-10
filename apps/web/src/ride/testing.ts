@@ -81,6 +81,10 @@ export interface RecordedCalls {
   requestControl: number;
   clearTarget: number;
   endWorkout: number;
+  /** #3619 — the ERG switch, each press as the state it asked for. */
+  setWorkoutErg: boolean[];
+  /** #3677 — *Stop the test* in a threshold test's effort. */
+  finishTestEffort: number;
   /** #1244 — *Keep the plan*. */
   keepThePlan: number;
   /** #1244 — *Switch re-plans off*. */
@@ -137,9 +141,11 @@ export function idleSnapshot(): RideSnapshot {
     savedActivityId: undefined,
     savedRide: undefined,
     resultAnnounced: false,
+    thresholdOffer: undefined,
     leftover: false,
     recoverable: [],
     unreadableRecordings: [],
+    recordingSession: undefined,
     connectionsRemaining: 3,
     notificationNotice: undefined,
     keepAliveFailed: false,
@@ -236,6 +242,8 @@ export function stubRideController(
     requestControl: 0,
     clearTarget: 0,
     endWorkout: 0,
+    setWorkoutErg: [],
+    finishTestEffort: 0,
     keepThePlan: 0,
     switchReplansOff: 0,
     tick: 0,
@@ -295,6 +303,8 @@ export function stubRideController(
       calls.resume += 1;
       return Promise.resolve();
     },
+    // #3621: a stub pauses nothing, so no pause is the rider's.
+    pausedByRider: () => false,
     armStop: () => {
       calls.armStop += 1;
     },
@@ -354,6 +364,12 @@ export function stubRideController(
       snapshot = { ...snapshot, resultAnnounced: true };
       notify();
     },
+    noteThresholdOfferAnswered: (activityId) => {
+      const open = snapshot.thresholdOffer;
+      if (open?.activityId !== activityId) return;
+      snapshot = { ...snapshot, thresholdOffer: { ...open, answered: true } };
+      notify();
+    },
     confirmStop: async () => {
       calls.confirmStop += 1;
       return Promise.resolve();
@@ -395,8 +411,22 @@ export function stubRideController(
       // `startWorkout` exists to enforce.
       return true;
     },
+    // #3616: the rider's press. Recorded as the start it ends in, with what
+    // it was started with; asking for control and starting the recording are
+    // the real controller's, and `controller.test.ts` §"#3616" drives them.
+    rideWorkout: async (record, thresholdPower, heartRateHold, choices) =>
+      Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
+    },
+    // #3619: recorded, and refused like the real one where the stub's
+    // snapshot offers no switch; `controller.test.ts` §"#3619" drives the real one.
+    setWorkoutErg: (on) => {
+      calls.setWorkoutErg.push(on);
+      return on || snapshot.workout?.ergSwitch !== undefined;
+    },
+    finishTestEffort: () => {
+      calls.finishTestEffort += 1;
     },
     // #1244: what the stub was told a screen may offer; `controller.test.ts`
     // §"#1244" drives the real controller's.

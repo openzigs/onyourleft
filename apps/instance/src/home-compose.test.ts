@@ -8,10 +8,7 @@
  * tunnel — one rate-limit bucket for everybody — with every other test green.
  */
 
-import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -438,12 +435,27 @@ describe('deploy/home/compose.yaml — every setting the server reads reaches it
     expect(instance).toContain('environment:');
   });
 
-  it.each([...serverReads].filter((name) => name !== undefined && !imageSets.has(name)))(
-    'passes %s from .env to the instance',
-    (name) => {
-      expect(instance).toMatch(new RegExp(`^ {6}${name}: `, 'm'));
-    },
-  );
+  /** Read by the server, and deliberately not passed here: the project's hosted instance's only. */
+  const hostedOnly = new Set(['OYL_INSTANCE_HOSTED']);
+
+  it.each(
+    [...serverReads].filter(
+      (name) => name !== undefined && !imageSets.has(name) && !hostedOnly.has(name),
+    ),
+  )('passes %s from .env to the instance', (name) => {
+    expect(instance).toMatch(new RegExp(`^ {6}${name}: `, 'm'));
+  });
+
+  it('never passes the hosted declaration, so Share mode here is a refusal to start (ADR 0105 D-6.7, the Fable review of #3979)', () => {
+    expect(serverReads).toContain('OYL_INSTANCE_HOSTED');
+    expect(instance).not.toMatch(/^ {6}OYL_INSTANCE_HOSTED: /m);
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_SHARED_MODEL: \$\{OYL_INSTANCE_SHARED_MODEL:-\}$/m);
+  });
+
+  it('serves neither the project’s documents nor its Consumer Health Data page: both off, not from .env (#4006, #4052)', () => {
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_PROJECT_DOCUMENTS: 'off'\r?$/m);
+    expect(instance).toMatch(/^ {6}OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE: 'off'\r?$/m);
+  });
 });
 
 describe('deploy/home/compose.yaml — the tunnel’s readiness (#2604)', () => {
@@ -582,78 +594,39 @@ describe('deploy/home/compose.yaml — the networks are .env settings, so an upd
   });
 });
 
-/**
- * The longest the backup service's shell may run in a test (#1688): the
- * child's own limit, as `commands.test.ts`'s `CHILD_WAIT_MS` is, not a test
- * case's. Vitest cannot interrupt a synchronous child, so this is what stops
- * a shell that loops; it runs in a few milliseconds.
- */
-const SHELL_WAIT_MS = 4_000;
-
 describe('deploy/home/compose.yaml — the backup service (#2606)', () => {
-  const backup = service('backup');
+  /** The backup service's `command:` list, one item per argument, as compose resolves it. */
+  const command = (text: string): string[] => {
+    const block = /^ {4}command:\n((?: {6}- .*\n)+)/m.exec(service('backup', text))?.[1] ?? '';
+    return [...block.matchAll(/^ {6}- (.*)$/gm)].map((match) => match[1] ?? '');
+  };
 
-  /** The service's shell command as `sh` receives it: the folded lines, `$$` as `$`. */
-  function script(): string {
-    const block = /command:\n\s+- >-\n([\s\S]*?)\n\s{4}environment:/.exec(backup)?.[1] ?? '';
-    return block
-      .split('\n')
-      .map((line) => line.trim())
-      .join(' ')
-      .replaceAll('$$', '$');
-  }
-
-  /**
-   * Runs the command in a stand-in image whose `run.ts` is `runTs`, with a
-   * `node` that writes its arguments and a `sleep` that ends the shell, so
-   * the old shell loop runs once. Answers each `node` call's arguments.
-   */
-  function runIn(runTs: string, status?: { code: number | null }): string[] {
-    const image = mkdtempSync(join(tmpdir(), 'oyl-backup-service-'));
-    try {
-      mkdirSync(join(image, 'src', 'operator'), { recursive: true });
-      writeFileSync(join(image, 'src', 'operator', 'run.ts'), runTs);
-      const bin = join(image, 'bin');
-      mkdirSync(bin);
-      writeFileSync(join(bin, 'node'), `#!/bin/sh\necho "$*" >> "${image}/calls"\n`, {
-        mode: 0o755,
-      });
-      writeFileSync(join(bin, 'sleep'), '#!/bin/sh\nkill -TERM $PPID\n', { mode: 0o755 });
-      const ran = spawnSync('/bin/sh', ['-c', script()], {
-        cwd: image,
-        env: {
-          PATH: `${bin}:/usr/bin:/bin`,
-          OYL_BACKUP_KEEP: '14',
-          OYL_BACKUP_INTERVAL_SECONDS: '21600',
-        },
-        timeout: SHELL_WAIT_MS,
-      });
-      if (status !== undefined) status.code = ran.status;
-      return readFileSync(join(image, 'calls'), 'utf8').trim().split('\n');
-    } finally {
-      rmSync(image, { recursive: true, force: true });
-    }
-  }
-
-  it('runs backup-loop with today’s keep, off-box copy and interval, on an image that has it', () => {
-    expect(runIn("      case 'backup-loop': {\n")).toEqual([
-      'src/operator/cli.ts backup-loop /backups --keep 14 --copy-to /offbox --interval 21600',
+  it('runs backup-loop with today’s keep, off-box copy and interval, in exec form (#3776)', () => {
+    expect(command(RESOLVED)).toEqual([
+      'node',
+      'src/operator/cli.ts',
+      'backup-loop',
+      '/backups',
+      '--keep',
+      '14',
+      '--copy-to',
+      '/offbox',
+      '--interval',
+      '21600',
     ]);
   });
 
-  it('runs the shell loop it always ran on an image from before #2606, which a rollback starts — and stops it on SIGTERM', () => {
-    const status: { code: number | null } = { code: null };
-    expect(runIn("      case 'backup': {\n", status)).toEqual([
-      'src/operator/cli.ts backup /backups --keep 14 --copy-to /offbox',
-    ]);
-    // The stub `sleep` sent the shell SIGTERM: it exited 0 by its trap, not killed by the signal.
-    expect(status.code).toBe(0);
+  it('takes the keep and the interval from .env, as compose fills them in', () => {
+    const env = { OYL_BACKUP_KEEP: '7', OYL_BACKUP_INTERVAL_SECONDS: '3600' };
+    const resolved = command(interpolate(COMPOSE, env));
+    expect(resolved.slice(4, 6)).toEqual(['--keep', '7']);
+    expect(resolved.slice(-2)).toEqual(['--interval', '3600']);
   });
 
-  it('asks the image for the very word this checkout’s run.ts answers to', () => {
+  it('asks for the very word this checkout’s run.ts answers to', () => {
     const run = readFileSync(new URL('./operator/run.ts', import.meta.url), 'utf8');
+    expect(command(COMPOSE)[2]).toBe('backup-loop');
     expect(run).toContain("case 'backup-loop':");
-    expect(script()).toContain(`grep -q "'backup-loop'" src/operator/run.ts`);
   });
 
   it('is the only service that mounts the backup folders: the instance, which holds the secret key, does not', () => {
@@ -665,6 +638,69 @@ describe('deploy/home/compose.yaml — the backup service (#2606)', () => {
     for (const folder of ['OYL_BACKUP_DIR', 'OYL_OFFBOX_DIR']) {
       expect(services.filter((name) => service(name).includes(folder))).toEqual(['backup']);
     }
+  });
+});
+
+/**
+ * #3776: the instance image is to run on a Docker Hardened Image, which has
+ * no shell. A service that starts one in it would start on today's image and
+ * fail on that one, so every deploy's compose file is read here, every
+ * service that uses the instance image, and every `entrypoint:` and
+ * `command:` it sets.
+ */
+describe('deploy/*/compose.yaml — nothing starts a shell in the instance image (#3776)', () => {
+  const deploy = new URL('../deploy/', import.meta.url);
+  const files = readdirSync(deploy, { withFileTypes: true })
+    .filter(
+      (entry) => entry.isDirectory() && existsSync(new URL(`${entry.name}/compose.yaml`, deploy)),
+    )
+    .map((entry) => `${entry.name}/compose.yaml`);
+  /** Every service in `text` that uses the instance image, by the anchor or by the variable. */
+  const instanceServices = (text: string): string[] => {
+    const block = /^services:\n([\s\S]*?)(?=^[a-z])/m.exec(text)?.[1] ?? '';
+    return [...block.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)]
+      .map((match) => match[1] ?? '')
+      .filter((name) =>
+        /^ {4}(<<: \*instance-image|image: \$\{OYL_INSTANCE_IMAGE)/m.test(service(name, text)),
+      );
+  };
+  /**
+   * The first word of each `entrypoint:` and `command:` a service sets, in the
+   * order they appear: flow (`['sh', '-c']`), block (`- sh` on the next line)
+   * or a plain string (`sh -c …`).
+   */
+  const starts = (body: string): string[] =>
+    [...body.matchAll(/^ {4}(?:entrypoint|command):(.*)\n(?: {6}- (.*))?/gm)].map((match) => {
+      const rest = (match[1] ?? '').trim();
+      const first = rest === '' ? (match[2] ?? '') : rest.replace(/^\[\s*/, '');
+      return /^['"]?([^'",\s\]]*)/.exec(first)?.[1] ?? '';
+    });
+  const SHELL = /^(\/(usr\/)?bin\/)?(sh|bash|ash|dash|zsh)$/;
+
+  it('reads at least the home deploy’s file, and in it the three services on the image', () => {
+    expect(files).toContain('home/compose.yaml');
+    expect(instanceServices(COMPOSE)).toEqual(['migrate', 'instance', 'backup']);
+  });
+
+  it.each(files)('%s: every service on the instance image starts node, never a shell', (file) => {
+    const text = readFileSync(new URL(file, deploy), 'utf8');
+    for (const name of instanceServices(text)) {
+      for (const word of starts(service(name, text))) {
+        expect(word, name).toBe('node');
+      }
+    }
+  });
+
+  it.each([
+    ["    entrypoint: ['sh', '-c']\n    command:\n      - echo hi\n", 'sh'],
+    ['    entrypoint: ["/bin/bash", "-c"]\n', '/bin/bash'],
+    ['    command: sh -c "node src/main.ts"\n', 'sh'],
+    ['    command:\n      - /bin/sh\n      - -c\n', '/bin/sh'],
+  ])('finds the shell in %j', (lines, word) => {
+    const text = COMPOSE.replace(/^( {2}backup:\n {4}<<: \*instance-image\n)/m, `$1${lines}`);
+    expect(text).not.toBe(COMPOSE);
+    expect(starts(service('backup', text))[0]).toBe(word);
+    expect(word).toMatch(SHELL);
   });
 });
 
@@ -780,5 +816,33 @@ describe('deploy/home — the contact address is the operator’s own (#2857)', 
     '../../../.env.example',
   ])('names no address at the project’s own domain in %s, a setting or a comment', (path) => {
     expect(file(path)).not.toMatch(/[a-z0-9._%+-]+@([a-z0-9-]+\.)*openzigs\.[a-z]/i);
+  });
+});
+
+describe('deploy/home/compose.yaml — hardening of the instance image’s services (#4112)', () => {
+  /** Every service in the file, by name. */
+  const block = /^services:\n([\s\S]*?)(?=^[a-z])/m.exec(COMPOSE)?.[1] ?? '';
+  const names = [...block.matchAll(/^ {2}([a-z][a-z0-9_-]*):\s*$/gm)].map(
+    (match) => match[1] ?? '',
+  );
+  /** The services that run the instance image, read from the file rather than listed here. */
+  const onImage = names.filter((name) => /^ {4}<<: \*instance-image$/m.test(service(name)));
+
+  it('finds the instance image’s services: migrate, the instance and backup', () => {
+    expect(onImage).toEqual(['migrate', 'instance', 'backup']);
+  });
+
+  it('drops every capability and forbids gaining a privilege on each, as the VPS compose does', () => {
+    for (const name of onImage) {
+      expect(setting('cap_drop', service(name)), name).toBe('[ALL]');
+      expect(service(name), name).toMatch(/^ {4}security_opt:\n {6}- no-new-privileges:true$/m);
+    }
+  });
+
+  it('adds no capability back and runs nothing privileged, anywhere in the file', () => {
+    const code = COMPOSE.split('\n')
+      .filter((line) => !/^\s*#/.test(line))
+      .join('\n');
+    expect(code).not.toMatch(/^\s*(cap_add|privileged):/m);
   });
 });
