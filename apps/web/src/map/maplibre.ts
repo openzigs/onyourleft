@@ -623,10 +623,14 @@ const renderer: MapRenderer = {
     /** The planner's pointer, on an editable map only (#2006). */
     const edit = editable ? editing(map, direct !== undefined) : undefined;
     // #3183: the chevron is made here rather than fetched (`direction-arrows.ts`),
-    // and asked for again by a style handed over later.
+    // and asked for again by a style handed over later. ⚠️ A resolver, not a
+    // `styleimagemissing` listener: in MapLibre 6 that event fires only after
+    // the request has been answered, so an image added from it is too late for
+    // the tile that asked and the chevrons were never drawn (found by
+    // `map.browser.spec.ts` §"direction chevrons").
     if (arrows) {
-      map.on('styleimagemissing', (event) => {
-        if (event.id !== DIRECTION_ARROW_IMAGE || map.hasImage(DIRECTION_ARROW_IMAGE)) return;
+      map.setMissingStyleImageResolver((id) => {
+        if (id !== DIRECTION_ARROW_IMAGE || map.hasImage(DIRECTION_ARROW_IMAGE)) return;
         map.addImage(DIRECTION_ARROW_IMAGE, directionArrowImage(), { sdf: true });
       });
     }

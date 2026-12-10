@@ -1347,6 +1347,39 @@ test.describe('the route planner’s map — #2006', () => {
     await page.mouse.up();
   }
 
+  /** Pixels in the line's colour, once the line has painted and the count has settled. */
+  async function trackInk(page: import('@playwright/test').Page): Promise<number> {
+    let last = -1;
+    await expect
+      .poll(async () => {
+        const now = (await page.evaluate(() => window.__oylMapProbe?.()))?.trackInkPixels ?? -1;
+        const settled = now > 0 && now === last;
+        last = now;
+        return settled;
+      })
+      .toBe(true);
+    return last;
+  }
+
+  test('draws direction chevrons beside the line, which the explorable map does not — #3183', async ({
+    page,
+  }) => {
+    await page.goto(`/?tiles=off&explorable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
+    expect((await mapLoad(page)).trackPainted).toBe(true);
+    const lineOnly = await trackInk(page);
+
+    await page.goto(`/?tiles=off&editable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
+    expect((await mapLoad(page)).trackPainted).toBe(true);
+    const withChevrons = await trackInk(page);
+
+    // The line is 3 px wide and about 420 px long; each chevron adds a stroke
+    // of its own beside it, and several fit along that length at 72 px apart.
+    expect(
+      withChevrons,
+      `the editable map read ${String(withChevrons)} px of line colour, the explorable ${String(lineOnly)}`,
+    ).toBeGreaterThan(lineOnly * 1.15);
+  });
+
   test('a click away from the line is one tap, where it was clicked', async ({ page }) => {
     const box = await editable(page);
     // The upper left, well away from a line that runs lower left to upper right.
