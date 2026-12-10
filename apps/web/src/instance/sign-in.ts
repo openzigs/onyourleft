@@ -270,7 +270,7 @@ export const PIN_DIFFERS = 'pin_differs';
  * device holds for the same origin (#1207, ADR 0047 D-6): the confirm-new-card
  * step is the only way a pin changes. Checked before anything is sent.
  */
-function refuseUnconfirmedPin(dependencies: SignInDependencies): void {
+export function refuseUnconfirmedPin(dependencies: SignInDependencies): void {
   const offered = dependencies.pin?.fingerprint;
   if (offered === undefined) return;
   const held = readInstanceAccount(dependencies.storage);

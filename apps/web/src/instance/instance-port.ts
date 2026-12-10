@@ -113,6 +113,7 @@ import {
   PIN_DIFFERS,
   readInstanceAccount,
   recoverThisDevice,
+  refuseUnconfirmedPin,
   signInToInstance,
   writeInstanceAccount,
   type InstanceAccount,
@@ -1727,12 +1728,15 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
   /**
    * A sessionless sealed transport to `origin`, signed by this device's key
    * (#1192). The key is asked for at the first request, so after sign-in has
-   * made sure the local athlete it belongs to exists.
+   * made sure the local athlete it belongs to exists. With `signed` false the
+   * frame carries no signer and no signature, and the key is never asked for:
+   * `recover/email` is that call (ADR 0047 D-8, ADR 0109 D-5).
    */
   const sealedFor = (
     origin: string,
     instanceKey: SealedInstanceKey,
     hybridKey?: SealedInstanceKey,
+    signed = true,
   ): InstanceTransport => ({
     post: async (path, body) =>
       sealedTransport(
@@ -1740,7 +1744,7 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
           origin,
           {
             instanceKey,
-            signingKey: await dependencies.signingKey(),
+            signingKey: signed ? await dependencies.signingKey() : null,
             primitives: dependencies.primitives ?? webCryptoHpkePrimitives,
             sha256: crypto.sha256,
             clock: kit.clock,
@@ -2167,13 +2171,19 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
       try {
         const reached = await recoveryChannel(card);
         if (reached.kind === 'refused') return reached;
-        // A sealed request is signed by this device's key, which is kept with
-        // its local athlete: the recovery this mail leads to needs both anyway.
-        await dependencies.ensureLocalAthlete();
+        // As a recovery does before it sends: a name or address is not sealed
+        // to a key this device has not confirmed over a different pin (#1207).
+        refuseUnconfirmedPin({
+          ...signIn(reached.origin, reached.http),
+          pin: { fingerprint: reached.checked.fingerprint, keyTrust: reached.checked.keyTrust },
+        });
+        // Sealed but unsigned (ADR 0047 D-8): a lookup by name or address binds
+        // nothing of this device to the instance, and makes no local athlete.
         const answer = await sealedFor(
           reached.origin,
           reached.instanceKey,
           reached.checked.hybridKey,
+          false,
         ).post('/v1/auth/recover/email', body);
         // The same answer whether or not the name or address exists: the
         // instance's, passed on as it is.
@@ -2187,7 +2197,10 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
               ? said[code as keyof typeof said]
               : said['no-answer'],
         };
-      } catch {
+      } catch (error) {
+        if (error instanceof InstanceSignInError && error.code === PIN_DIFFERS) {
+          return { kind: 'refused', text: CONNECT_REFUSAL_TEXT.pin_differs };
+        }
         return { kind: 'refused', text: said['no-answer'] };
       }
     },

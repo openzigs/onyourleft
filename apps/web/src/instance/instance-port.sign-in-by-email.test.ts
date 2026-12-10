@@ -24,6 +24,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 
 import { ensureLocalAthlete, LOCAL_ATHLETE } from '../local-athlete';
 import {
+  CONNECT_REFUSAL_TEXT,
   createInstancePort,
   MAILED_RECOVER_REFUSAL_TEXT,
   SIGN_IN_MAIL_REFUSAL_TEXT,
@@ -32,7 +33,7 @@ import {
   type SignUpDetails,
 } from './instance-port';
 import type { InstanceSend } from './instance-transport';
-import { readInstanceAccount } from './sign-in';
+import { readInstanceAccount, writeInstanceAccount } from './sign-in';
 import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
 
 interface Mailed {
@@ -346,5 +347,47 @@ describe('signing in by email on a new device — #3908, ADR 0105 D-2.3', () => 
     const refused = await website.port.requestSignInMail(card, 'anna_r');
     expect(refused.kind).toBe('refused');
     expect(send.paths.slice(before)).toEqual([]);
+  });
+
+  it('asks unsigned: no device key is asked for and no local athlete is made', async () => {
+    const { world, send, card } = await hosted();
+    await anna(world, send, card);
+    const store = createStoreHarness();
+    harnesses.push(store);
+    const asked = { key: 0, athlete: 0 };
+    const port = createInstancePort({
+      storage: deviceStorage(),
+      loadedFrom: LOADED_LOCALLY,
+      ensureLocalAthlete: () => {
+        asked.athlete += 1;
+        return store.write(async (open) => ensureLocalAthlete(open, NOW));
+      },
+      signingKey: () => {
+        asked.key += 1;
+        return store.write(async (open) => ensureDeviceSigningKey(open, LOCAL_ATHLETE));
+      },
+      send,
+      now: () => world.clock.ms,
+    });
+    expect(await port.requestSignInMail(card, 'anna_r')).toEqual({ kind: 'asked' });
+    expect(asked).toEqual({ key: 0, athlete: 0 });
+    expect((await mailed(world, 1)).length).toBe(1);
+  });
+
+  it('sends nothing when this device holds a different pin for the origin, as a recovery would not (#1207)', async () => {
+    const { world, send, card } = await hosted();
+    await anna(world, send, card);
+    const newPhone = device(send, world);
+    writeInstanceAccount(newPhone.storage, {
+      origin: testing.TEST_ORIGIN,
+      instanceAthleteId: 'held',
+      pin: 'A'.repeat(52),
+    });
+    expect(await newPhone.port.requestSignInMail(card, 'anna_r')).toEqual({
+      kind: 'refused',
+      text: CONNECT_REFUSAL_TEXT.pin_differs,
+    });
+    await queueDrained();
+    expect(world.mail).toEqual([]);
   });
 });
