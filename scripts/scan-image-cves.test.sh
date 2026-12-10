@@ -140,7 +140,58 @@ report CRITICAL HIGH HIGH
 run_scan img:t
 assert_exit 'a critical CVE fails' 1
 assert_says 'counting each' 'img:t: 1 critical, 2 high with a fix'
-if grep -qF 'CVE-0000' <<< "${out}"; then bad 'and names no CVE: counts only'; else ok 'and names no CVE: counts only'; fi
+
+# #4039: a red scan names each finding it counted -- the CVE, the package, the
+# version installed and the version that fixes it -- so the log says what to
+# update or judge. Only what failed the gate: Trivy was asked for nothing else.
+new_fixture
+cat > "${tmp}/fake/report.json" << 'JSON'
+{"Results":[
+  {"Target":"img:t (debian 13.8)","Vulnerabilities":[
+    {"VulnerabilityID":"CVE-2026-0001","PkgName":"libc6","InstalledVersion":"2.41-12+deb13u5+dhi1",
+     "FixedVersion":"2.41-12+deb13u6","Severity":"HIGH"}]},
+  {"Target":"Node.js","Vulnerabilities":[
+    {"VulnerabilityID":"GHSA-xxxx-yyyy-zzzz","PkgName":"ws","InstalledVersion":"8.0.0",
+     "FixedVersion":"8.0.1","Severity":"CRITICAL"},
+    {"VulnerabilityID":"CVE-2026-0003","PkgName":"kysely","InstalledVersion":"1.0.0",
+     "FixedVersion":"1.0.1","Severity":"MEDIUM"}]}]}
+JSON
+run_scan img:t
+assert_exit 'a red scan' 1
+assert_says 'names a CVE in an OS package, with the version that fixes it' \
+  'scan-image-cves: CVE002 img:t: CVE-2026-0001 in libc6 2.41-12+deb13u5+dhi1, fixed in 2.41-12+deb13u6 (HIGH)'
+assert_says 'and one in a library' \
+  'scan-image-cves: CVE002 img:t: GHSA-xxxx-yyyy-zzzz in ws 8.0.0, fixed in 8.0.1 (CRITICAL)'
+if [ "$(grep -c '^scan-image-cves: CVE002 img:t: ' <<< "${out}")" -eq 2 ]; then
+  ok 'one line for each finding it counted, and none for a medium one'
+else
+  bad 'one line for each finding it counted, and none for a medium one'
+fi
+
+# The report is untrusted: a package's name comes from the image, and in a
+# public CI log a line that starts with `::` is a workflow command. A field
+# holding a line break or another control character never starts a line.
+new_fixture
+jq -n '{Results: [{Target: "t", Vulnerabilities: [{VulnerabilityID: "CVE-2026-0002\r::error::x",
+  PkgName: "evil\n::warning::y", InstalledVersion: "1\u001b[2K", FixedVersion: "2", Severity: "HIGH"}]}]}' \
+  > "${tmp}/fake/report.json"
+run_scan img:t
+assert_exit 'a finding with control characters still fails' 1
+if grep -q '^::' <<< "${out}" || [ -n "$(printf '%s' "${out}" | tr -d '\n[:print:]')" ]; then
+  bad 'and no control character reaches the log'
+else
+  ok 'and no control character reaches the log'
+fi
+assert_says 'and it is still named' 'CVE002 img:t: CVE-2026-0002?::error::x in evil?::warning::y 1?[2K, fixed in 2 (HIGH)'
+
+# A green scan names no CVE: there is nothing to name.
+new_fixture
+run_scan img:t
+if [ "$(printf '%s\n' "${out}" | wc -l | tr -d ' ')" -eq 1 ]; then
+  ok 'a green scan prints its one summary line and nothing else'
+else
+  bad 'a green scan prints its one summary line and nothing else'
+fi
 
 new_fixture
 run_scan --vex "${tmp}/node.vex.json" --vex "${tmp}/caddy.vex.json" --report "${tmp}/r.json" img:t
