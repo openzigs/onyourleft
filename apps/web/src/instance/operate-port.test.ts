@@ -28,6 +28,7 @@ import {
   instanceSeconds,
   keylessOwner,
   operatedWorld,
+  type OperateWorld,
   roomMadeBy,
   writeBackups,
   writeInstanceLine,
@@ -35,7 +36,21 @@ import {
 } from '../testing/operate-instance-testing';
 import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
 
+/**
+ * The one operated world a case's answered reads share (#3255), made on its
+ * first read and closed with the case's others. A validation row reads a
+ * well-formed control and then the changed answer, and each read used to
+ * make a world of its own: an instance, a store and three devices signed
+ * in. On a loaded runner those rows took 0.7 to 3.9 s, and two ran past
+ * 5 s (run 45875027635, attempt 2). The route's answer is the stand-in's
+ * on each read, so the two reads share only the owner's session, as two
+ * reads by one owner do.
+ */
+let caseWorld: Promise<OperateWorld> | undefined;
+const worldOfThisCase = (): Promise<OperateWorld> => (caseWorld ??= operatedWorld());
+
 afterEach(async () => {
+  caseWorld = undefined;
   await closeOperateWorlds();
   vi.restoreAllMocks();
 });
@@ -359,7 +374,7 @@ describe('the instance’s status — #2604', () => {
   };
 
   async function answeredWith(body: unknown): Promise<OperateStatusRead> {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     return createOperatePort({
       ...owner.dependencies,
       send: (url, init) =>
@@ -538,7 +553,7 @@ describe('the backups, and “back up now” — #2606, #2607', () => {
     answer: () => Response,
     method: 'backups' | 'backUpNow' = 'backups',
   ): Promise<unknown> {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     const port = createOperatePort({
       ...owner.dependencies,
       send: (url, init) => world.answeringAs('/v1/operate/backups', answer)(new Request(url, init)),
@@ -691,7 +706,7 @@ describe('the AI backend’s reads and writes — #2609, #2610, #2611', () => {
     body: unknown,
     read: (port: ReturnType<typeof createOperatePort>) => Promise<unknown>,
   ) {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     return read(
       createOperatePort({
         ...owner.dependencies,
@@ -845,7 +860,7 @@ describe('the open rooms, and ending one — #2612', () => {
   };
 
   async function roomsAnswered(answer: () => Response): Promise<unknown> {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     return createOperatePort({
       ...owner.dependencies,
       send: (url, init) => world.answeringAs('/v1/operate/rooms', answer)(new Request(url, init)),
@@ -982,7 +997,7 @@ describe('the instance’s keys, and the routine rotation — #2613', () => {
   };
 
   async function keysAnswered(answer: () => Response): Promise<unknown> {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     return createOperatePort({
       ...owner.dependencies,
       send: (url, init) => world.answeringAs('/v1/operate/keys', answer)(new Request(url, init)),
@@ -1025,7 +1040,7 @@ describe('the instance’s recent problems — #2614', () => {
   const LINE = JSON.stringify({ event: 'voice-failed', code: 'channel', status: 500 });
 
   async function problemsAnswered(answer: () => Response): Promise<unknown> {
-    const { owner, world } = await operatedWorld();
+    const { owner, world } = await worldOfThisCase();
     return createOperatePort({
       ...owner.dependencies,
       send: (url, init) => world.answeringAs('/v1/operate/logs', answer)(new Request(url, init)),
