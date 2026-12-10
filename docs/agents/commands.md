@@ -972,7 +972,9 @@ bash scripts/make-instance-bundle.test.sh
 # digest against Docker's DHI key COMMITTED at scripts/dhi/dhi-2.pub (its
 # signature, then its SLSA provenance, SBOM and VEX attestations, each signed)
 # and prints PASS or FAIL per image (DHI001-006; since #3778, DHI006: the
-# signed payload must name dhi/<name> and carry the tag given). mirror-dhi-image.sh verifies
+# signed payload must name dhi/<name> and carry the tag given); --vex-dir keeps
+# the statements of EVERY verified VEX attestation in one <name>.vex.json
+# (#3860: DHI publishes one per vulnerability). mirror-dhi-image.sh verifies
 # on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
 # VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
 # GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,

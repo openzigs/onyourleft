@@ -170,11 +170,37 @@
  *   (`GroupRideFact.riderPullSeconds`, absent for the rotation's own 30 s),
  *   so a replay hands the line the length its first turn was asked. A ride
  *   set up at 30 s is ridden as under 23.
+ * - **25** (#3633, the owner's rulings of 2026-12-09; 24 is #3700's, PR
+ *   #4086): the line at its real length. An odometer is the front wheel and
+ *   a place is a bike and a wheel gap, 1.75 + 0.65 = 2.4 m
+ *   (`spacing.ts` §`GROUP_LINE_SPACING_METRES`): the bots start that far
+ *   apart, the wheel rule and every band read the open road between the
+ *   wheels (`groupWheelGapM`), and the sweep rides one place ahead of the
+ *   rider. The draft reads the same open road through one wrapper over the
+ *   one draft call (`groupDraftFactors`), an overlapped wheel's shelter
+ *   fading with the overlap and a rider aside in the line's draft; the
+ *   model and the physics version are unchanged. A seat is gained front
+ *   wheel to front wheel; off the front is clear of every bot by 3.4 m; the
+ *   front waits for an easing rider to come back past the line's length,
+ *   and no later than 25 s into the change (`rotation.ts`
+ *   §`riderComePastFromMs`), a rider beside the last wheel is seated behind
+ *   it once the change has had its most, rather than held aside for ever;
+ *   the ease cue repeats every 15 s;
+ *   and `hold-place` on the front is said only for a bot whose wheels
+ *   overlap the rider's. A bot seated behind a rider in the line and not on
+ *   its front, inside the wheel gap of its wheel, brakes off what sitting up cannot rather than ride
+ *   through it, on any road, and one more than the reach up the road of its
+ *   wheel on a climb eases back to it as a bot aside drifts back, never
+ *   stopping in the road for it (#4114); off a climb it sits up and rolls on
+ *   at no less than walking pace or its wheel's speed, the lower
+ *   (`step.ts` §`GROUP_LEAST_ROLLING_MPS`), and the line comes to it. Every
+ *   ride is ridden
+ *   differently from 23.
  * - **26** (#3445, the owner's ruling of 2026-11-30; 25 is #3633's, PR
  *   #4116): the cue selector says `regroup` on a climb, as a time-critical
  *   event beside `pull-off` and `last-wheel` (`cues.ts` §`CUE_TIME_CRITICAL`),
  *   so a rider dropped on a climb is told the group is waiting. Raised as 14,
  *   17 and 21 were, so a replay says the cues it was ridden with. Nothing a
- *   bot rides is changed: the line decides what it decided under 24.
+ *   bot rides is changed: the line decides what it decided under 25.
  */
 export const GROUP_RIDE_CODE_VERSION = 26;

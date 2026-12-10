@@ -625,19 +625,23 @@ async function recordNow(): Promise<Record<string, string[]>> {
 }
 
 describe('#666 — every sentence a route rendered on main still renders on it', () => {
+  let now: Record<string, string[]> = {};
+
+  // #3709: the recorder walks in the same hook as the reader, so a re-take
+  // has the budget the ordinary run has. It used to walk inside its one test,
+  // half that budget, and timed out unless a timeout flag was passed.
+  beforeAll(async () => {
+    now = await recordNow();
+  });
+
   if (RECORDING) {
-    it('records every route’s sentences', async () => {
-      writeFileSync(SNAPSHOT, `${JSON.stringify(await recordNow(), null, 2)}\n`);
+    it('records every route’s sentences', () => {
+      writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`);
     });
     return;
   }
 
   const record = readRecord();
-  let now: Record<string, string[]> = {};
-
-  beforeAll(async () => {
-    now = await recordNow();
-  });
 
   it('the record covers every route in the table, both ways, and holds sentences', () => {
     // #142: a route added to the table after the record was taken is not

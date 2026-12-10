@@ -900,6 +900,7 @@ const ACCOUNT_CHANGE_KINDS: readonly AccountChangeEntry['kind'][] = [
   'link_code_minted',
   'key_added',
   'key_revoked',
+  'username_set',
 ];
 const ACCOUNT_CHANGE_VIA: readonly NonNullable<AccountChangeEntry['via']>[] = [
   'link_code',
@@ -2391,8 +2392,11 @@ export function createInstancePort(dependencies: InstancePortDependencies): Inst
         // Sealed-only (#1193, #1208): a copy that may not seal sends nothing.
         const session = await sealedSessionOf(dependencies, kit);
         if (session.kind === 'closed') return { kind: 'unavailable', text: session.text };
+        // #3931: the instance hands a `username_set` entry only to an app
+        // that names it, so an app from before it is never handed one.
         const answer = await session.sealed.call('GET', '/v1/auth/account-changes', {
           token: session.token,
+          query: { include: 'username_set' },
         });
         if (answer.status === 401) return { kind: 'unavailable', text: unavailable['signed-out'] };
         const body = answer.body as Record<string, unknown> | null;

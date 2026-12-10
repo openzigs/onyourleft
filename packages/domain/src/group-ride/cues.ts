@@ -21,7 +21,7 @@
  * | `ease` | the rider's role becomes `drifting-back`, and again every {@link CUE_EASE_REPEAT_MS} while it still is (#3500) |
  * | `last-wheel` | drifting back, the rider is within {@link CUE_LAST_WHEEL_METRES} of level with the last wheel |
  * | `back-in-line` | the rider's role goes from `latching`, or from `dropped` (#3420), to a wheel |
- * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622). Once a pull-off |
+ * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622); on the front, its wheels overlapping theirs (#3633). Once a pull-off |
  * | `line-up` | the front has pulled off and the rider, on a wheel, is now third in the line: one more change and they are next (#3655). Once a turn |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
  * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593). Said on a climb too (#3445) |
@@ -111,6 +111,14 @@
  * next way back in, from `latching`, unclean.
  *
  * ## Corrections: only out of band, for a dwell
+ *
+ * Every distance in a band is **open road between the wheels** (#3633, the
+ * owner's ruling of 2026-12-09, item 5; `spacing.ts` §`groupWheelGapM`):
+ * behind a wheel, from the rider's front wheel to its back wheel; ahead of a
+ * member, from the rider's back wheel to its front wheel. The numbers are the
+ * ones the bands had on the odometer, now on a line at its real length. Who
+ * is up the road of whom ({@link CUE_PLACE_LEVEL_METRES}) is front wheel to
+ * front wheel, as a seat is.
  *
  * | Kind | Band and dwell |
  * |---|---|
@@ -210,6 +218,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES, groupWheelGapM } from './spacing';
 
 /** The events, in the order a rotation meets them. */
 export const CUE_EVENT_KINDS = [
@@ -369,11 +378,14 @@ function levelSays(level: CueLevel, kind: CueEventKind): boolean {
 
 /**
  * How often `ease` is said again while the rider is still drifting back, ms:
- * **6 s** (#3500, "at most every few seconds"). A rider who eases is behind
- * a line of six in about 3 s and hears it once; one who keeps the front's
- * power hears it until the line has come past them.
+ * **15 s** (#3500, "at most every few seconds"; 6 s until #3633). A rider who
+ * eases by the line's 12 % at 30 km/h comes back 1 m a second, and the line
+ * of six at its real length, 2.4 m a rider, is 12 m long: they are behind it
+ * in about 12 s and hear it once, as they did in the 3 s the line took when
+ * it was drawn 0.65 m a rider. One who keeps the front's power hears it until
+ * the line has come past them.
  */
-export const CUE_EASE_REPEAT_MS = 6_000;
+export const CUE_EASE_REPEAT_MS = 15_000;
 
 /**
  * `next-up` is said this long before the pull ahead of the rider ends, ms:
@@ -382,7 +394,11 @@ export const CUE_EASE_REPEAT_MS = 6_000;
  */
 export const CUE_NEXT_UP_AHEAD_MS = 10_000;
 
-/** One bike length, odometer metres: drifting back this close to level with the last wheel, `last-wheel`. **1.8**. */
+/**
+ * Drifting back, the rider's back wheel this close to the last wheel's front
+ * wheel, metres of open road (#3633): `last-wheel`. **1.8**, about a bike
+ * length to come back across in.
+ */
 export const CUE_LAST_WHEEL_METRES = 1.8;
 
 /** `climb` is said this far before a climb, metres: the rotation's hold, **300**. */
@@ -401,8 +417,10 @@ export const CUE_SURGE_MPS = 2 / 3.6;
 export const CUE_SURGE_DWELL_MS = 5_000;
 
 /**
- * `past-front`: more than this ahead of the front, odometer metres: the bots'
- * wheel band, **1 m**, the overlap no-drop lets a rider keep their seat with.
+ * `past-front`: more than this ahead of the front, metres of open road from
+ * the rider's back wheel to its front wheel (#3633): the bots' wheel band,
+ * **1 m**. It was odometer metres, the overlap no-drop let a rider keep their
+ * seat with on a line a wheel gap a rider long.
  */
 export const CUE_PAST_FRONT_METRES = ROTATION_WHEEL_BAND_METRES;
 
@@ -761,7 +779,7 @@ function eventsNow(
   const was = state.role;
   const order = rotation.state.order;
   const last = order[order.length - 1] as string;
-  const levelM = member(line, rider).distanceM - member(line, last).distanceM;
+  const levelM = groupWheelGapM(member(line, rider).distanceM, member(line, last).distanceM);
   const through = rotation.requests.some((each) => each.kind === 'coming-through');
   const warning = view.warningEndsAtMs ?? null;
   const front = order[0] as string;
@@ -835,7 +853,7 @@ function outOfBand(
   // Past the wheel band, as `past-front` is (#3446): a rider who only overlaps the wheel
   // ahead keeps their seat, and a bot coming through one who sits in is that near behind.
   const downTheRoad = (id: string): boolean =>
-    member(line, id).distanceM < me.distanceM - CUE_PAST_FRONT_METRES * scale;
+    groupWheelGapM(me.distanceM, member(line, id).distanceM) > CUE_PAST_FRONT_METRES * scale;
   // #3442: aside after their pull, the change's grace run, and up the road of
   // every bot of the line, which is still meant to come past them. Not off the
   // front, which is a real break (ADR 0101, the amendment of 2026-12-01): their
@@ -847,25 +865,32 @@ function outOfBand(
   const aheadAside =
     pull !== null &&
     line.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
-    order.every((id) => me.distanceM > member(line, id).distanceM + CUE_PAST_FRONT_METRES * scale);
+    order.every(
+      (id) =>
+        groupWheelGapM(me.distanceM, member(line, id).distanceM) > CUE_PAST_FRONT_METRES * scale,
+    );
   return {
     // `off-the-front` is that same fact as no-drop (#3301) names it.
     'past-front':
       role === 'off-the-front' ||
       aheadAside ||
-      (onWheel(role) && me.distanceM > front.distanceM + CUE_PAST_FRONT_METRES * scale),
+      (onWheel(role) &&
+        groupWheelGapM(me.distanceM, front.distanceM) > CUE_PAST_FRONT_METRES * scale),
     surging: role === 'on-front' && me.speedMps > line.groupSpeedMps + CUE_SURGE_MPS * scale,
     'eased-too-much':
-      role === 'latching' && last.distanceM - me.distanceM > CUE_EASED_METRES * scale,
+      role === 'latching' &&
+      groupWheelGapM(last.distanceM, me.distanceM) > CUE_EASED_METRES * scale,
     'close-gap':
-      onWheel(role) && ahead !== null && ahead.distanceM - me.distanceM > CUE_GAP_METRES * scale,
+      onWheel(role) &&
+      ahead !== null &&
+      groupWheelGapM(ahead.distanceM, me.distanceM) > CUE_GAP_METRES * scale,
     // Off their own wheel, moving up is closing the gap, which is `close-gap`'s to say. And
     // never on the front: a rider there with the line coming past them is fading, or has been
     // asked to pull off, and the rotation brings them round; "move up" would say the opposite.
     'move-up':
       seated &&
       ahead !== null &&
-      ahead.distanceM - me.distanceM <= CUE_GAP_METRES &&
+      groupWheelGapM(ahead.distanceM, me.distanceM) <= CUE_GAP_METRES &&
       order.slice(at + 1).some(upTheRoad),
     // Ahead of the whole line this is so too, and `past-front` is weighed before it.
     'drop-back': seated && order.slice(0, at).some(downTheRoad),
@@ -950,7 +975,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
 
   // #3622: a bot that has pulled off, beside the rider or the wheel ahead of
   // them: up the road of the rider, and no further up it than that wheel. On
-  // the front there is no wheel ahead, and it is anywhere up the road.
+  // the front there is no wheel ahead, and it is beside them while its wheels
+  // overlap theirs, a bike length up the road at most (#3633): further, the
+  // new front is still behind its wheel, where a line at its real length
+  // hands it the front 2.4 m back, and a clean rider is told nothing.
   const { order, aside } = view.rotation.state;
   const seat = order.indexOf(rider);
   const pulledOff = aside !== null && aside !== rider;
@@ -960,9 +988,10 @@ export function stepCues(state: CueState, view: CueView): CueStep {
     (onFront || onWheel(role)) &&
     member(view.line, aside).distanceM >
       member(view.line, rider).distanceM + CUE_PLACE_LEVEL_METRES &&
-    (seat === 0 ||
-      member(view.line, aside).distanceM <=
-        member(view.line, order[seat - 1] as string).distanceM + CUE_PLACE_LEVEL_METRES);
+    member(view.line, aside).distanceM <=
+      (seat === 0
+        ? member(view.line, rider).distanceM + GROUP_BIKE_LENGTH_METRES
+        : member(view.line, order[seat - 1] as string).distanceM + CUE_PLACE_LEVEL_METRES);
   const besideSinceMs = beside ? (state.besideSinceMs ?? view.line.atMs) : null;
   const holdDue =
     besideSinceMs !== null &&

@@ -186,9 +186,15 @@ prune_pre_deploy() {
     printf 'FAIL pre-deploy -- pre-deploy/ is a symlink, not a folder: nothing was removed\n'
     return 1
   fi
-  if [ ! -d "${folder}" ]; then
+  if [ ! -e "${folder}" ]; then
     pass 'pre-deploy -- no pre-deploy/ folder yet: nothing to remove'
     return 0
+  fi
+  # A plain file, or anything else that is not a folder (#3998): not "none
+  # yet", since what is there is not the folder meant and nothing was pruned.
+  if [ ! -d "${folder}" ]; then
+    printf 'FAIL pre-deploy -- pre-deploy is not a folder: nothing was removed\n'
+    return 1
   fi
   now="$(date +%s)"
   # NUL-separated, so a name holding a newline is one name. Every name find
@@ -210,11 +216,19 @@ prune_pre_deploy() {
   done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(pwd -P)" = "${folder}" ] &&
     find . -mindepth 1 -maxdepth 1 -print0 2> /dev/null && printf 'listed\0')
   if [ "${#old[@]}" -gt 0 ]; then
-    (cd -P -- "${folder}" && [ "$(pwd -P)" = "${folder}" ] && rm -rf -- "${old[@]}") > /dev/null 2>&1
-    # Read back: what is still there failed, whatever rm said.
-    for name in "${old[@]}"; do
-      [ ! -e "${folder}/${name}" ] || left=$((left + 1))
-    done
+    # Removed, then read back, in one subshell inside the folder checked to
+    # be the one meant (#3998): what is still there failed, whatever rm said.
+    # Never read back through the path, which a symlink swapped in since the
+    # check would send somewhere else. No count (the check failed, so rm was
+    # skipped) is every one left.
+    left="$(cd -P -- "${folder}" 2> /dev/null && [ "$(pwd -P)" = "${folder}" ] || exit 1
+      rm -rf -- "${old[@]}" > /dev/null 2>&1
+      n=0
+      for name in "${old[@]}"; do
+        [ ! -e "${name}" ] && [ ! -L "${name}" ] || n=$((n + 1))
+      done
+      printf '%s\n' "${n}")"
+    [[ "${left}" =~ ^[0-9]+$ ]] || left="${#old[@]}"
     if [ "${left}" -gt 0 ]; then
       printf 'FAIL pre-deploy -- %s of %s snapshot(s) taken %s days ago or more could not be removed\n' \
         "${left}" "${#old[@]}" "${VPS_PRE_DEPLOY_KEEP_DAYS}"

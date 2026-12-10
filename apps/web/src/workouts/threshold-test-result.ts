@@ -39,6 +39,20 @@
  *
  * Since #3687 the offer words each: an estimate with its range, an "at least",
  * and a refusal with a way on (`ride/ThresholdOffer.tsx`).
+ *
+ * ## A test with gaps — Owner decision D3, #3835
+ *
+ * The domain allows an estimate from 55 of 60 seconds and gives a ramp whose
+ * peak minute had a bigger gap a probably-low salvage. What it cannot know is
+ * whose gap it was, so the ride hands in when the app was paused
+ * (`RideOfTest.appPaused`: the page hidden, or a gap between ticks), and a
+ * missing second in the peak window inside one of those is **the app's
+ * pause**; any other is **the sensor gone quiet**. Every screen with no
+ * estimate states the threshold as it stands ({@link staysText}).
+ *
+ * The gap kind is not stored with the ride: nothing reads a saved ride's
+ * estimate today (the saved ride's page shows none until #3834), so it is
+ * worked out once, at the save, from what the controller saw.
  */
 
 import {
@@ -65,10 +79,36 @@ export function thresholdTestOf(workoutId: string): ThresholdTest | undefined {
   return THRESHOLD_TESTS.find((test) => `${BUILT_IN_ID_PREFIX}${test.template.id}` === workoutId);
 }
 
+/**
+ * Which kind of gap refused a test — Owner decision D3, #3835: **the app was
+ * paused** (the page hidden, or the app suspended with no tick) or **the
+ * sensor went quiet** (the app ran and no power arrived). The screen never
+ * blames the sensor for the app's own pause.
+ */
+export type GapKind = 'app-paused' | 'sensor-quiet';
+
+/** A stretch of the ride, in Unix seconds, during which the app was paused. */
+export interface AppPause {
+  readonly from: number;
+  readonly to: number;
+}
+
+/**
+ * How far either side of an app pause a missing second is still put down to
+ * it: a reading is stamped when the app receives it, so the second either
+ * side of a pause can be empty because of the pause.
+ */
+export const APP_PAUSE_MARGIN_SECONDS = 1;
+
 /** A test ridden, and what its estimate came to. */
 export interface TestRideEstimate {
   readonly test: ThresholdTestKind;
   readonly estimate: ThresholdEstimate;
+  /**
+   * D3: for a refusal for a gap (`'power-dropout'`), which kind of gap it was
+   * in the window the effort peaked in. Absent for every other result.
+   */
+  readonly gap?: GapKind | undefined;
   /**
    * The number the test was ridden against — #3687, for a way on from a
    * refusal: the rider's own threshold, or a starting point (#3682), which the
@@ -95,6 +135,12 @@ export interface RideOfTest {
   readonly thresholdWatts?: number | undefined;
   /** What {@link thresholdWatts} is: the rider's own threshold (absent) or a starting point. */
   readonly against?: 'own' | 'starting-point' | undefined;
+  /**
+   * D3: when the app was paused during the ride — the page hidden, or a gap
+   * between ticks — in Unix seconds. A missing second inside one is the app's
+   * pause, never the sensor's. Absent or empty: no pause was seen.
+   */
+  readonly appPaused?: readonly AppPause[] | undefined;
 }
 
 /**
@@ -139,13 +185,43 @@ export function estimateFromRide(test: ThresholdTest, ride: RideOfTest): TestRid
         }
       : {}),
   };
+  const estimate = estimateThreshold(test.kind, recording);
+  const gap =
+    estimate.kind === 'refused' && estimate.peakWindow !== undefined
+      ? gapKindOf(recording.power, estimate.peakWindow, ride)
+      : undefined;
   return {
     test: test.kind,
-    estimate: estimateThreshold(test.kind, recording),
+    estimate,
     ...(ride.thresholdWatts === undefined
       ? {}
       : { against: { watts: ride.thresholdWatts, by: ride.against ?? 'own' } }),
+    ...(gap === undefined ? {} : { gap }),
   };
+}
+
+/**
+ * D3: which kind of gap is in `window` of `power`. The app's pause when any
+ * missing second of it falls in a stretch the app was paused for (within
+ * {@link APP_PAUSE_MARGIN_SECONDS}); otherwise the sensor's.
+ */
+function gapKindOf(
+  power: readonly (Watts | undefined)[],
+  window: { readonly from: number; readonly to: number },
+  ride: RideOfTest,
+): GapKind {
+  const pauses = ride.appPaused ?? [];
+  for (let index = Math.max(0, window.from); index < window.to; index += 1) {
+    if (power[index] !== undefined) continue;
+    const from = ride.startedAt + index * ride.sampleInterval;
+    const to = from + ride.sampleInterval;
+    const paused = pauses.some(
+      (pause) =>
+        from < pause.to + APP_PAUSE_MARGIN_SECONDS && to > pause.from - APP_PAUSE_MARGIN_SECONDS,
+    );
+    if (paused) return 'app-paused';
+  }
+  return 'sensor-quiet';
 }
 
 /**
@@ -206,7 +282,7 @@ export function readingWords(estimate: Made): string {
 export function suggestionText(offer: TestRideEstimate, current: Watts | undefined): string {
   const name = TEST_NAMES[offer.test];
   if (offer.estimate.kind === 'refused') {
-    return noEstimateText(offer);
+    return noEstimateText(offer, current);
   }
   if (offer.estimate.kind === 'at-least') {
     return (
@@ -227,9 +303,19 @@ export function workedOutText(
   rules: ThresholdTestRules = THRESHOLD_TEST_RULES,
 ): string {
   return (
-    `${percent(rules[test].multiplier)} of ${windowWords(test)} (${String(estimate.basis)} W) is ` +
-    `${String(estimate.thresholdPower)} W.`
+    `${percent(rules[test].multiplier)} of ${windowWords(test)} (${String(estimate.basis)} W` +
+    `${presentWords(estimate)}) is ${String(estimate.thresholdPower)} W.`
   );
+}
+
+/**
+ * D3: an estimate made with a short gap says so beside its basis — ", from 57
+ * of 60 seconds" — and one made from every second says nothing more.
+ */
+function presentWords(estimate: Made): string {
+  return estimate.presentSeconds < estimate.windowSeconds
+    ? `, from ${String(estimate.presentSeconds)} of ${String(estimate.windowSeconds)} seconds`
+    : '';
 }
 
 /**
@@ -292,6 +378,9 @@ export const CAVEAT_TEXT: Readonly<Record<EstimateCaveat, string>> = {
     'will tell: if they feel too hard, lower it a little.',
 };
 
+/** D3: the one primary of a salvage, and of a test the app's pause refused. */
+export const RIDE_AGAIN_TEXT = 'Ride the test again';
+
 /** The heading of a test that made no estimate. Never "failed". */
 export const NO_ESTIMATE_HEADING = 'No estimate this time';
 
@@ -301,16 +390,36 @@ function wholeMinutes(riddenSeconds: number): number {
 }
 
 /**
- * What happened, what it means, and that nothing changed: one or two
- * sentences, kind, for a test that made no estimate.
+ * D3: the threshold as it stands, said on every screen that made no estimate
+ * — nothing was written, and this is the number workouts still use.
+ */
+export function staysText(current: Watts | undefined): string {
+  return current === undefined
+    ? 'You have no threshold set, and that has not changed.'
+    : `Your threshold stays ${String(current)} W.`;
+}
+
+/** D3: what each kind of gap was, in the sentence that says no estimate was made. */
+const GAP_WORDS: Readonly<Record<GapKind | 'unknown', string>> = {
+  'app-paused': 'The app was paused during the test, so power was not recorded for part of it',
+  'sensor-quiet': 'Your power sensor went quiet during the test while the app was running',
+  unknown: 'Power was not recorded for part of the test',
+};
+
+/**
+ * What happened, what it means, and the threshold as it stands: one to three
+ * sentences, kind, for a test that made no estimate. Since D3 (#3835) a gap
+ * says which kind it was, and a salvage has its own sentence,
+ * {@link salvageText}.
  */
 export function noEstimateText(
   offer: TestRideEstimate,
+  current: Watts | undefined,
   rules: ThresholdTestRules = THRESHOLD_TEST_RULES,
 ): string {
   const estimate = offer.estimate;
   if (estimate.kind !== 'refused') return '';
-  const unchanged = 'Nothing was changed.';
+  const unchanged = staysText(current);
   const needs = Math.round(rules[offer.test].minimumSeconds / 60);
   switch (estimate.why) {
     case 'effort-not-reached':
@@ -341,14 +450,35 @@ export function noEstimateText(
         `them. ${those} ${unchanged}`
       );
     }
-    case 'power-dropout':
-      return (
-        'Power dropped out during the test, and a gap is never counted as zero, so no estimate ' +
-        `was made. ${unchanged}`
-      );
+    case 'power-dropout': {
+      const what = `${GAP_WORDS[offer.gap ?? 'unknown']}, and a gap is never counted as zero, so no estimate was made.`;
+      // A ramp with no whole minute recorded has no probably-low figure either, and says so.
+      const noSalvage =
+        offer.test === 'ramp' && estimate.salvage === undefined
+          ? ' No whole minute of it was recorded either, so there is no lower figure to give.'
+          : '';
+      return `${what}${noSalvage} ${unchanged}`;
+    }
     case 'no-power':
       return `No power was recorded during the test, so there is nothing to estimate from. ${unchanged}`;
   }
+}
+
+/**
+ * D3 rule 2: the probably-low figure from the best whole minute, for a ramp
+ * whose peak minute had too big a gap — `undefined` with none. Said in a
+ * sentence, never as the headline reading, and never offered to set: a second
+ * ramp gives the figure to set.
+ */
+export function salvageText(offer: TestRideEstimate): string | undefined {
+  const estimate = offer.estimate;
+  if (estimate.kind !== 'refused' || estimate.salvage === undefined) return undefined;
+  const { salvage } = estimate;
+  return (
+    `From your best whole minute (${String(Math.round(salvage.basis))} W), your threshold would ` +
+    `be about ${String(salvage.thresholdPower)} W, but that is probably low: the minute you ` +
+    'peaked in was not all recorded. Ride the test again for a figure to set.'
+  );
 }
 
 /** A way on from a test that made no estimate: always a link, never a start. */
@@ -403,7 +533,11 @@ export function waysOn(offer: TestRideEstimate): readonly WayOn[] {
           ];
     }
     case 'power-dropout':
-      return [again('Check the sensor’s battery and connection, then ride it again')];
+      // D3: only a sensor that went quiet, with nothing salvaged, sends the
+      // rider to the sensor. The app's own pause never does.
+      return offer.gap === 'sensor-quiet' && estimate.salvage === undefined
+        ? [again('Check the sensor’s battery and connection, then ride it again')]
+        : [again(RIDE_AGAIN_TEXT)];
     case 'no-power':
       return [{ text: 'Check your power sensor on the Devices screen', to: { kind: 'devices' } }];
   }

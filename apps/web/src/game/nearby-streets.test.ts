@@ -520,6 +520,48 @@ describe('a street that touches the route runs on from its stub — #2973', () =
 });
 
 describe('the road wins: no building stands on a nearby street — #2973', () => {
+  it('keeps the houses a service road crosses the route among, and its stub stops short of them — #3089', () => {
+    // A row of 8 m houses along a service road square across the route at
+    // 1 500 m, 30 m and 60 m out each side: a junction, whose stub runs 60 m
+    // along it each side, which a route ride draws as an open-world ride does.
+    const outs = [-60, -30, 30, 60];
+    const houses = outs.map((lateral) =>
+      buildingBeside(ROLLING, ORIGIN, [rectangleBeside(1_500, lateral, 8, 8)], 6),
+    );
+    const service = street(
+      [
+        [1_500, -200],
+        [1_500, 200],
+      ],
+      'minor_road',
+      'service',
+    );
+    const corridor = corridorOf([service], houses);
+    const land = landClassMask(corridor);
+    const { plans } = footprintPlans(corridor, land, ROLLING, ORIGIN);
+    const frame = frameAt(corridor, 1_450, { landClass: land });
+    // Control: the junction is drawn, with a service arm either side.
+    const stubs = frame.sideRoads.filter((road) => road.junction.source === 'mapped');
+    expect(stubs).toHaveLength(1);
+    expect(stubs[0]?.junction.arms.map((arm) => arm.widthClass)).toStrictEqual([
+      'service',
+      'service',
+    ]);
+    // Control: every house is kept.
+    expect(plans).toHaveLength(outs.length);
+    const standing = plans.filter((plan) =>
+      onSideRoad(
+        frame.sideRoads,
+        { x: plan.centroid.x, z: plan.centroid.z, rotation: 0 },
+        { x: 4, back: -4, front: 4 },
+        0,
+      ),
+    );
+    expect(standing.map((plan) => distanceToRoad(plan.centroid.x, plan.centroid.z))).toStrictEqual(
+      [],
+    );
+  });
+
   it('drops a footprint a street runs through, and keeps the house at the end of its drive', () => {
     const house = buildingBeside(ROLLING, ORIGIN, [rectangleBeside(700, -50, 10, 10)], 6);
     const crossed = buildingBeside(ROLLING, ORIGIN, [rectangleBeside(800, -50, 10, 10)], 6);

@@ -1453,6 +1453,137 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   lasts.* **on a phone**, where it does not: `theme.css` hides *You can change it while you ride*
   under the same media query that hides that control (§"#3631"), so it is neither shown nor read
   there. (#3700)
+- **2026-12-09** — **D-3.2's *"a wheel gap"* is now the open road between the wheels, on a line
+  at its real length; and the entry of 2026-12-02's move lane is retired.** That entry's
+  **cause** still holds: the rules placed the line 0.65 m of odometer a rider, the screen 2.4 m,
+  and a steady rider gained a seat in the rules 3.7 times faster than the screen could show it
+  (#3633, found by #3622). The owner ruled on 2026-12-09: the real length (option A, a 1.75 m bike
+  and a 0.65 m gap, 2.4 m a rider), and the shelter of an overlapped wheel fades with the overlap
+  (option b).
+  **What is changed:**
+  1. **An odometer is the front wheel, and a place is a bike and a wheel gap**
+     (`packages/domain/src/group-ride/spacing.ts`, `GROUP_LINE_SPACING_METRES` 2.4 m,
+     `GROUP_BIKE_LENGTH_METRES` 1.75 m). Every distance a band, the wheel rule, no-drop or a cue
+     reads from one rider to the next is **open road between the wheels** (`groupWheelGapM`,
+     the odometer difference less a bike length). The cue distances keep their values and are
+     read as open road (item 5). The bots start 2.4 m apart, hold the wheel at the
+     line's spacing, and the sweep rides one place ahead of the rider (item 1).
+  2. **D-3.2's draft is one call of the one model, through one wrapper** (item 3):
+     `groupDraftFactors` hands the model each rider at the open road behind the one ahead. A
+     front wheel that overlaps the wheel ahead has its shelter fade in a straight line, all of it
+     touching and none of it level (option b). A rider aside stays in the line's draft (item 7), in
+     proportion to where their front wheel is between two riders of the line, and changes nobody's
+     shelter. The draft model and the physics version are unchanged; only the group ride
+     subtracts the bike length.
+  3. **A seat is gained front wheel to front wheel** (item 4), as before 0.05 m past
+     (`no-drop.ts` §`NO_DROP_PASS_METRES`). So a steady 180 W rider takes at least as long to
+     gain each place in the rules as on the screen (`group-ride-harness/ride.test.ts`).
+  4. **Off the front is clear of every bot by 3.4 m** (item 6), the line's spacing and the wheel
+     band (`NO_DROP_BREAK_CLEAR_METRES`; it was 2.75 m).
+  5. **The front waits for an easing rider to come back past the line's length**
+     (`rotation.ts` §`riderComePastFromMs`): the grace, or the time a rider who eases as asked
+     takes to come back past the line at half the ease share, whichever is longer, and
+     no later than 25 s into the change (`ROTATION_RIDER_COME_PAST_LATEST_MS`; the rider is
+     counted off at 30 s). A change takes about 25 s with seven bots, not 3 s. A rider beside the
+     last wheel is seated behind it once the change has had its most, not held aside. So the rider's turn on the front runs on through
+     it, and the pull-off is asked in `steady` later than it was. The ease cue repeats every 15 s
+     (`CUE_EASE_REPEAT_MS`; 6 s), so a rider who eases as asked hears it once.
+  6. **`hold-place` on the front is said only for a bot whose wheels overlap the rider's**, a
+     bike length up the road of them at most. Further up the road, the new front is still behind
+     its wheel, and a clean rider is told nothing.
+  7. **The drawing is the road.** The pack layout draws each member at its odometer in single
+     file. No row is stepped back, and the entry of 2026-12-02's item 1, the rider drawn one lane
+     to the right while the line is drawn past them (`GROUP_MOVE_LANE`), is retired: with one
+     length for both lines nothing is drawn through the rider. A bot of the line that overlaps them
+     in their lane is laid out a place beside them, and none for a rider beside the line.
+  **What was measured, and what is still red.** The harness's `pulls-from-the-front` for the
+  150 W rider on the rolling course, written red against #3633, holds: 2 against 3. The marks the
+  real length put below are written red against the issues that own them:
+  - #4113: `follows-12m`'s three courses; a re-seat level with the line on a descent, steady and
+    screen, hilly; and the 200 W rider's hilly `pulls-from-the-front`.
+  - #4114: a waiting line that splits on a descent and stops on the next climb, where the screen
+    rider's rolling ride never reached the front. The entry of 2026-12-10 repairs it on this
+    branch and takes that mark off.
+  - #3610: the 150 W rider's rolling `brought-round`.
+  - #3481: `sweep-wheel-6m` on the flat.
+  - #3536: the 150 W rider's hilly `no-flicker`.
+  On the screen rider's rolling ride, `never-ahead` and `no-pass-through` read green at first only
+  because that rider was stopped behind the split line of #4114, with nobody to pass. With the
+  entry of 2026-12-10 the ride reaches the front: `never-ahead` holds (0), and `no-pass-through`
+  is 1, written red against #4113.
+  `holds-target.flat.test.ts`'s bounds are re-read, each with what it measured, because a
+  150 W rider's turn on the front is longer.
+  Nothing here sets, moves or reads a trainer target (D-6.1):
+  `group-ride-cannot-reach-trainer.test.tsx` rides every stage again at the real length. Built
+  in:
+  - `packages/domain/src/group-ride/spacing.ts`, `step.ts`, `rotation.ts`, `no-drop.ts` and
+    `cues.ts`;
+  - `apps/web/src/game/lap-race/pack-layout.ts` and `apps/web/src/game/group-ride/ride-group.ts`;
+  - `GROUP_RIDE_CODE_VERSION` 25.
+
+  (#3633)
+- **2026-12-10** — **The entry of 2026-11-27 on D-3.2 (a bot sits up and does not brake) and the
+  #3406 brake: a bot seated behind the rider brakes too, on any road, inside its wheel gap; and a
+  bot more than the reach up the road of its wheel eases back to it on a climb, rolls on off
+  one, and does not stop.** *Accepted by the owner on 2026-12-10.* It began as a maintainer decision of an unattended run,
+  and it extends owner Decision 1 (#3347, *"sit up, don't brake"*) and #3406; the owner accepted
+  it on the pull request. Found on the entry of 2026-12-09's branch
+  (#4114): the screen rider, gapped on a descent, braked; the bots seated behind them pedalled
+  nothing, could not brake, and rolled on past them. Seated on the rider's wheel and 100 m up the
+  road of it, they then held back for it on the next climb by the wheel rule alone, which asked
+  for nothing there, and stopped in the road. The rider braked behind a stopped bot to the end of
+  the ride.
+  **What it changes, as built:**
+  1. **Behind the rider, a bot brakes.** A bot seated behind a rider who is in the line and not
+     on its front, behind its wheel and inside the wheel gap (`BOT_TACTIC_WHEEL_GAP_METRES`, 0.65 m of open road), that its wheel
+     rule asks for less than nothing takes what sitting up cannot off its speed, as a held line
+     does down a descent (#3406), on any road and whatever the line holds for. Beside its wheel,
+     a bot the rider has just passed, it does not: braking there seated the rider a tick before
+     the screen drew the place (#3633's acceptance test). Further back than the gap, the wheel
+     rule and sitting up have it, as before: braking there slowed a 150 W rider's whole ride
+     under `holds-target.flat.test.ts`'s bound. Behind a rider on the front, who sets the
+     line's pace, it does not either: there it held the line behind a rider pulling away from
+     rest, and the change after it came late (`group-no-drop.test.ts`, the five-minute stop). It sits up first, as the entry
+     of 2026-11-27 has it; the brake is only the rest. The line ahead of the rider is unchanged:
+     it never brakes for a rider who is riding, so a wait does not fall under the plan (#3593).
+     Q11 is why: a bot may not ride through a rider who holds their place.
+  2. **Up the road of its wheel, a bot eases back to it on a climb and rolls on off one.** A bot more than the reach
+     (`NO_DROP_REACH_METRES`, 30 m of open road) up the road of its wheel, on a climb, rides at
+     least what holds the speed a bot aside drifts back at (the speed asked or the front's speed
+     less the ease share, the lower), and does not stand in the road for a wheel that is behind
+     it. Inside the reach the wheel rule has it, as before: a floor for any bot past its wheel's
+     front wheel slowed the same 150 W ride under that bound. Off a climb it sits up and rolls
+     on at no less than walking pace (`GROUP_LEAST_ROLLING_MPS`, 1 m/s) or its wheel's speed,
+     the lower, and the line comes up to it. Held at the drift speed there, the line closed on
+     it at only the ease share of its speed: in both sweep-wheel riders' hilly rides a bot
+     seated behind the rider rolled 1.3 km up the road down a descent while the rider stood,
+     and was still about 700 m up it at the finish, the nearest member ahead of the rider
+     (694.7 and 713.2 m, against 57.4 and 9.7 m on a climb only). Held at nothing, a bot that
+     had crested ahead of a rider crawling up the climb behind it stood in the road on the
+     level until the rider came: in #4116's cycle 4 review, a rider crawling at 1.5 m/s up a
+     6 % climb, and a bot seated behind them 300 m up the road past the crest, stood still
+     for 49.5 s of the first two minutes on the level and 94 s on a −0.3 % false flat, and was
+     still stopped at the end of them. Held at 2 m/s whatever its wheel rode, it rolled away
+     from a wheel crawling slower than that, and the 12 m sweep-wheel rider finished 679 m
+     behind a bot on the rolling course: hence its wheel's speed bounds it.
+  **What was measured.** The screen rider's rolling ride reaches the front (1 against at least
+  1) and finishes with the group; its `WRITTEN_RED` entry against #4114 is taken off, and its
+  `never-ahead` holds (0). Its `no-pass-through` is 1, a bot level with the rider on a climb a
+  centimetre ahead a tick later, and is written red against #4113 with the other two rides of
+  that defect. No gated mark of the harness is below its pass mark. Bounding the floor to a
+  climb moved, ungated, only the four sweep-wheel rides (#3481, already crawling) and the
+  screen rider's hilly ride: the sweep-wheel riders' hilly crawl is 2342 and 3208 s against
+  2277 and 3208 s before this entry, and the screen rider's hilly `no-pass-through`, written
+  red against #4113, is 2 against 1. The least rolling speed off a climb moved, ungated, only
+  three sweep-wheel rides, all crawling (#3481): their finish-behind is 6.8 m (6 m hilly),
+  40.0 m (12 m hilly) and 122.9 m (12 m rolling), against 57.4, 9.7 and 28.5 m. Those are
+  one moment of a line that stops and sets off again for a rider crawling under 1 m/s: in
+  the last ten minutes of the 12 m hilly ride the nearest member ahead of the rider is
+  anywhere from 4 to 137 m without it, and the 12 m rolling ride's nearest member ahead at
+  its finish is on the wheel rule at 5.3 m/s, not held at the least. Their crawl is 1907, 3440 and
+  2986 s against 2342, 3208 and 3054 s. Nothing here sets, moves or
+  reads a trainer target (D-6.1). Built in `packages/domain/src/group-ride/step.ts`;
+  `GROUP_RIDE_CODE_VERSION` stays 25, the entry of 2026-12-09's. (#4114)
 - **2026-12-10** — **D-5.6's *"nothing is said during a hard effort beyond the cue that started
   it"* is no longer the whole rule: `regroup` is said on a climb.** The owner ruled on
   [#3445](https://github.com/openzigs/onyourleft/issues/3445) on 2026-11-30: **yes**, `regroup`

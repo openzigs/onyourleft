@@ -19,9 +19,10 @@
  * ## Streets, and the footprints only for the driveways
  *
  * It carries no land use, footway, place, river or railway: the rest is not
- * this issue's. It does carry every held block's footprints, for one reader:
- * `nearby-streets.ts`, where a service road stops short of a mapped house
- * (its `FootprintGrid`). Without them the scene drew a driveway through every
+ * this issue's. It does carry every held block's footprints, for one use:
+ * a service road stops short of a mapped house (`footprint-grid.ts`), as a
+ * nearby street's piece (`nearby-streets.ts`) and, since #3089, as a
+ * junction's stub (`cross-streets.ts`). Without them the scene drew a driveway through every
  * house the worker had kept beside it (the review of #3080). The scene plans
  * no building from them: the mapped buildings are the tile worker's
  * (`tile-buildings.ts`, #2902), and `scene.ts` reads a corridor's footprints

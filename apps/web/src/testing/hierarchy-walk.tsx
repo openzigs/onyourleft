@@ -70,7 +70,9 @@ export async function openRoute(
   // them, and one that settled after recorded them — the route-sentences
   // record then depended on which test in the worker loaded it first. Loaded
   // here, before any route renders, every walk sees the chart.
-  await import('../detail/TraceChart');
+  // #3709: the power curve's chart is one too; a re-take that settled before
+  // it arrived dropped its axes and its legend from the ride's record.
+  await Promise.all([import('../detail/TraceChart'), import('../detail/PowerCurveChart')]);
   globalThis.location.hash = hash ?? hashFor(route);
   const mounted = await mount(
     <PopulatedShell
