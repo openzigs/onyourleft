@@ -75,10 +75,10 @@ function edge(id: string, from: string, to: string, stops: [number, number][]): 
   return { id, from, to, points: streetThrough(stops, flat), roadClass: 1 };
 }
 
-/** A crossroads at the origin, ridden north into from 1.5 km south. */
-function crossroads(): RollingRoute {
+/** A crossroads at the origin, ridden north into from `approach` metres (1.5 km) south. */
+function crossroads(approach = APPROACH_METRES): RollingRoute {
   const start = edge('s', 'start', 'j', [
-    [0, -APPROACH_METRES],
+    [0, -approach],
     [0, 0],
   ]);
   return new RollingRoute(
@@ -184,7 +184,11 @@ function denseBlock(): { block: TileBlockFeatures; mainCount: number; armCount: 
 }
 
 /** The plans round the rider, as the worker plans them and the planner indexes them. */
-function plannedRound(road: OpenWorldRoad, rider: number): MappedBuildings {
+function plannedRound(
+  road: OpenWorldRoad,
+  rider: number,
+  approach = APPROACH_METRES,
+): MappedBuildings {
   const { block } = denseBlock();
   const core = tilePlanWorkerCore();
   core.handle({ kind: 'frame', frame: FRAME });
@@ -195,7 +199,7 @@ function plannedRound(road: OpenWorldRoad, rider: number): MappedBuildings {
     );
   }
   const profile = road.view.profile;
-  const here = local(0, rider - APPROACH_METRES);
+  const here = local(0, rider - approach);
   const answer = core.handle({
     kind: 'buildings',
     id: 99,
@@ -327,6 +331,50 @@ describe('an open-world ride fills its belt from its tiles — #2902', () => {
       pitchDegrees: plan.pitchDegrees,
       cladding: plan.cladding,
       paint: plan.paint,
+      garage: plan.garage,
+    });
+    const keyOf = (plan: (typeof first.plans)[number]) =>
+      `${plan.centroid.x.toFixed(2)},${plan.centroid.z.toFixed(2)}`;
+    const was = new Map(first.plans.map((plan) => [keyOf(plan), looks(plan)]));
+    let shared = 0;
+    for (const plan of second.plans) {
+      const then = was.get(keyOf(plan));
+      if (then === undefined) continue;
+      shared += 1;
+      expect(looks(plan), keyOf(plan)).toStrictEqual(then);
+    }
+    expect(shared).toBeGreaterThan(MAPPED_BUILDING_MAX);
+  });
+
+  it('a building looks the same whichever ride in the frame first plans its tile — #3121', () => {
+    // #3121: two rides in the one frame whose first views differ, so the road
+    // keys each view on another ride seed (#3067). A building's looks are
+    // drawn from the frame's seed (#3075, `scatter.ts` §`frameSeed`), so a
+    // tile's buildings look the same whichever ride, view or ride position
+    // planned them. Drawn from the view's seed, they would not: #3067 holds
+    // that seed for one ride, so the test above cannot tell the two apart.
+    const shorter = APPROACH_METRES - 100;
+    const near = new OpenWorldRoad(crossroads(), { frame: FRAME });
+    const far = new OpenWorldRoad(crossroads(shorter), { frame: FRAME });
+    const seedOf = (road: OpenWorldRoad): number | undefined =>
+      sceneryAnchor(road.view.profile)?.seed;
+    // Control: one frame, and two ride seeds.
+    expect(corridorOrigin(far.view.profile)).toBe(corridorOrigin(near.view.profile));
+    expect(seedOf(near)).toBeDefined();
+    expect(seedOf(far)).not.toBe(seedOf(near));
+    // Each rider 200 m short of the junction: the same place, at another ride distance.
+    const first = plannedRound(near, APPROACH_METRES - 200);
+    const second = plannedRound(far, shorter - 200, shorter);
+    // Its paints are not among them, nor its base and eaves: the ground is the
+    // ride's (drawn with the ride's seed), so another ride's relief keeps
+    // another set of footprints (`too-steep`), and a paint is walked away from
+    // its kept neighbours' (`paintTown`). What a plan draws for itself is here.
+    const looks = (plan: (typeof first.plans)[number]) => ({
+      storeys: plan.storeys,
+      roof: plan.roof,
+      roofVariant: plan.roofVariant,
+      pitchDegrees: plan.pitchDegrees,
+      cladding: plan.cladding,
       garage: plan.garage,
     });
     const keyOf = (plan: (typeof first.plans)[number]) =>
