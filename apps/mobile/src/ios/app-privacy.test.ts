@@ -332,6 +332,14 @@ describe('the privacy policy, on an iPhone or iPad', () => {
   it('names every type the label shows as Linked to You, and no other Apple type', () => {
     const { linkedToYou, notLinkedToYou } = appStoreLabel(APP_PRIVACY_LABEL);
     expect(section).toContain('**Data Linked to You**');
+    // Compare the types the list sentence names, not every mention in the section: a sentence that
+    // explains one type would otherwise keep it "named" after it is dropped from the list.
+    const listed = /\*\*Data Linked to You\*\* and for \*\*App Functionality\*\*: ([^.]*)\./.exec(
+      section,
+    );
+    expect(listed, 'the Data Linked to You list sentence').not.toBeNull();
+    const listedTypes = (listed?.[1] ?? '').split(/,\s*(?:and\s+)?|\s+and\s+/).filter(Boolean);
+    expect(new Set(listedTypes)).toEqual(new Set(linkedToYou));
     for (const type of Object.keys(APPLE_DATA_TYPE_KEY) as AppleDataType[]) {
       expect(names(section, type), type).toBe(linkedToYou.includes(type));
     }
