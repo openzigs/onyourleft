@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 
 import { deliverySounds } from './delivery-sounds';
 import type { Obstacle, ObstacleState } from './obstacles';
-import type { DeliveryRide, DeliveryRideStepped } from './ride-round';
+import type { DeliveryRide, DeliveryRideStepped, ParcelLanded } from './ride-round';
 import type { HouseOutcome } from './round';
 import { DELIVERY_TICK_SECONDS } from './throw';
 
@@ -55,6 +55,11 @@ function stepped(
   over: Partial<Omit<DeliveryRideStepped, 'ride'>> = {},
 ): DeliveryRideStepped {
   return { ride: after, crashes: 0, thrown: false, noDeliveries: 0, landed: [], ...over };
+}
+
+/** A parcel come down on `tick`, of `kind`; where it came down is not read. */
+function landed(kind: ParcelLanded['kind'], tick = 11): ParcelLanded {
+  return { kind, tick, points: 0, along: 100, across: 6, side: 'left' };
 }
 
 const WAITING = state(10, [undefined, undefined, undefined, undefined]);
@@ -115,5 +120,49 @@ describe('the game sounds a frame calls for — #3012', () => {
       stepped(ride(EXPECTING, state(goingAt + 40, [undefined, goingAt, undefined, undefined]))),
     );
     expect(late).toStrictEqual(['hazard-car', 'car-engine']);
+  });
+});
+
+describe('a parcel’s landing on no house to deliver to, heard as a miss — #4054, the owner’s ruling of 2026-12-10', () => {
+  const before = ride(EXPECTING, WAITING);
+  const still = ride(EXPECTING, state(12, WAITING.startedAt));
+
+  it('plays the miss on the frame a parcel no house caught comes down', () => {
+    expect(deliverySounds(before, stepped(still, { landed: [landed('missed')] }))).toStrictEqual([
+      'delivery-missed',
+    ]);
+  });
+
+  it('plays the miss on the frame a parcel comes down on a house that gets none', () => {
+    expect(
+      deliverySounds(before, stepped(still, { landed: [landed('no-delivery')], noDeliveries: 1 })),
+    ).toStrictEqual(['delivery-missed']);
+  });
+
+  it('plays it once a frame, however many parcels missed and whether a house was passed too', () => {
+    const passed = ride(['missed', 'expecting', 'expecting'], state(12, WAITING.startedAt));
+    expect(
+      deliverySounds(
+        before,
+        stepped(passed, { landed: [landed('missed'), landed('no-delivery'), landed('missed')] }),
+      ),
+    ).toStrictEqual(['delivery-missed']);
+  });
+
+  it('plays only the hit on a frame a parcel also landed on a house: one landing sound a frame', () => {
+    const hit = ride(['delivered', 'expecting', 'expecting'], state(12, WAITING.startedAt));
+    expect(
+      deliverySounds(
+        before,
+        stepped(hit, { landed: [landed('delivered'), landed('missed'), landed('no-delivery')] }),
+      ),
+    ).toStrictEqual(['delivery-delivered']);
+  });
+
+  it('plays no miss for a parcel that came down on a house to deliver to', () => {
+    const hit = ride(['delivered', 'expecting', 'expecting'], state(12, WAITING.startedAt));
+    expect(
+      deliverySounds(before, stepped(hit, { thrown: true, landed: [landed('delivered')] })),
+    ).toStrictEqual(['delivery-throw', 'delivery-delivered']);
   });
 });

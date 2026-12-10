@@ -24,6 +24,13 @@
  * - `delivery-throw`: a throw was taken.
  * - `delivery-delivered` / `delivery-missed`: a house went from expecting to
  *   delivered or to missed, once a frame whatever the count.
+ * - `delivery-missed` too (#4054, the owner's ruling of 2026-12-10): a parcel
+ *   came down where no house caught it, or on a house that gets none
+ *   (`ParcelLanded`'s `missed` and `no-delivery`), on its landing frame. At
+ *   most one landing sound a frame: a frame a parcel also landed on a house
+ *   plays the hit alone, and the miss is still drawn and said
+ *   (`hud/delivery-announce.ts` §`oweLanded`). Once a frame with a house
+ *   passed unserved, never twice.
  * - `delivery-crash`: a crash was counted.
  * - `hazard-dog`, `hazard-car`, `hazard-rider`: a moving hazard was set going
  *   (#2364), the moment it is said.
@@ -91,8 +98,10 @@ export function deliverySounds(
     if (outcome === 'delivered') delivered = true;
     else if (outcome === 'missed') missed = true;
   });
+  // #4054: a parcel no house to deliver to caught, heard unless a hit was.
+  const landedWide = stepped.landed.some((landed) => landed.kind !== 'delivered');
   if (delivered) sounds.push('delivery-delivered');
-  if (missed) sounds.push('delivery-missed');
+  if (missed || (landedWide && !delivered)) sounds.push('delivery-missed');
   if (stepped.crashes > 0) sounds.push('delivery-crash');
   return sounds;
 }
