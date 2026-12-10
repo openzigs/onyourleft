@@ -40,8 +40,9 @@ export interface RideRestorationPlugin {
   release(): Promise<void>;
   /**
    * Whether iOS relaunched the app to bring back a ride it ended, and the
-   * recording that ride's hold named — answered once, on that launch, and
-   * `{ relaunched: false }` after.
+   * recording that ride's hold named — answered on that launch to every load
+   * of the web view while the hold still names that recording (#3630), and
+   * `{ relaunched: false }` once it is let go of or names another.
    */
   relaunched(): Promise<{ relaunched: boolean; sessionId?: string }>;
 }

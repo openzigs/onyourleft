@@ -904,6 +904,40 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
       controller.dispose();
     });
 
+    it('carries the ride on again when the web view loads again in the relaunched process, keeping every sample (#3630)', async () => {
+      // The owner's device check of 2026-12-02: iOS relaunched the app, and
+      // the rider who opened it found the ride offered back, not recording. A
+      // web view in the background loses its content process, and Capacitor
+      // loads the page again. The central now tells that load the relaunch
+      // too, while its hold names the recording (`RideRestoration.swift`
+      // `relaunch(_:after:)`): here, the hold the first load sent.
+      const phone = aPhone();
+      const ended = await phone.rideLeftMidWay('ended-by-ios', unixSeconds(1_000_000), {
+        holding: true,
+      });
+      const first = await phone.launch(ended, true, unixSeconds(1_000_300));
+      expect(first.controller.getSnapshot().phase).toBe('recording');
+      await first.ride(10);
+      const carriedOn = await samplesOf(ended.id);
+      const heldByFirst = {
+        held: first.restorationPlugin.held(),
+        named: first.restorationPlugin.named(),
+      };
+      expect(heldByFirst).toEqual({ held: [STRAP], named: String(ended.id) });
+      first.controller.dispose();
+
+      const second = await phone.launch(heldByFirst, true, unixSeconds(1_000_400));
+      expect(second.controller.getSnapshot().phase).toBe('recording');
+      expect(second.controller.getSnapshot().recordingSession).toBe(ended.id);
+      expect(second.offered()).toEqual([]);
+      expect(second.restorationPlugin.calls).toEqual([['hold', [STRAP]]]);
+      expect(second.restorationPlugin.named()).toBe(String(ended.id));
+      // One recording, read back from the store: what both loads wrote.
+      await second.ride(10);
+      expect(await samplesOf(ended.id)).toBeGreaterThan(carriedOn);
+      second.controller.dispose();
+    });
+
     it('offers the ride back, and records nothing, on a launch that is not that relaunch', async () => {
       const phone = aPhone();
       const ended = await phone.rideLeftMidWay('ended-by-ios', unixSeconds(1_000_000), {
@@ -976,8 +1010,7 @@ describe('#1763 — the iOS ride holds its sensors for state restoration', () =>
       expect(controller.getSnapshot().phase).toBe('idle');
       expect(restorationPlugin.calls).toEqual(['release']);
       expect(restorationPlugin.held()).toEqual([]);
-      // The central's one answer was asked for, though nothing was on offer,
-      // so a later load of the web view cannot be the one it answers.
+      // The central's answer was asked for, though nothing was on offer.
       expect(restorationPlugin.asked()).toBe(1);
       controller.dispose();
     });
