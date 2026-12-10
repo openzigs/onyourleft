@@ -89,6 +89,9 @@ services:
       # line, because the first-run setup is served there too, at
       # http://localhost:8788/setup, while the admin pages are still off.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: ${OYL_INSTANCE_ADMIN_LOOPBACK_PORT:-8788}
+      # #3815: when not empty, the only peers that listener reads a connection
+      # from. Empty (the default): any peer but the tunnel's.
+      OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: ${OYL_INSTANCE_ADMIN_LOOPBACK_PEERS:-}
       # #2643: the only addresses a sign-in THROUGH THE REMOTE PATH is taken
       # from, read from the client-address header below. Empty (the default):
       # any — the WAF rule, or the tailnet, is what keeps others out. Not asked

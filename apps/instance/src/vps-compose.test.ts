@@ -25,6 +25,7 @@ import {
 } from './mail/smtp-settings.ts';
 import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
 import { UNRIDDEN_ROOM_LIFETIME_MS } from './rooms/rooms.ts';
+import { readServerConfig } from './server-config.ts';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -239,6 +240,29 @@ describe('deploy/vps/compose.yaml — what is published (#3729)', () => {
     expect(instance.get('OYL_INSTANCE_ADMIN_LOOPBACK_PORT')).toMatch(/^\d+$/);
     expect(instance.has('OYL_INSTANCE_ADMIN_ADDRESSES')).toBe(false);
     expect(CODE).not.toContain('OYL_INSTANCE_ADMIN_ADDRESSES');
+  });
+
+  it('reads the admin listener’s connections from the host’s end of the network alone (#3815)', () => {
+    // The host's own address on a bridge network is its gateway: where the
+    // operator's SSH forward arrives from, and no container's address.
+    const gateways = [...topLevel('networks').matchAll(/^ {10}gateway: (\S+)$/gm)].map(
+      (match) => match[1] ?? '',
+    );
+    expect(gateways).toHaveLength(2);
+    gateways.forEach((gateway, index) => {
+      expect(inSubnet(gateway, SUBNETS[index] ?? ''), gateway).toBe(true);
+    });
+    const peers = environment('instance').get('OYL_INSTANCE_ADMIN_LOOPBACK_PEERS');
+    expect(peers?.split(',')).toEqual(gateways);
+    for (const name of SERVICE_NAMES) {
+      const { v4, v6 } = fixedAddresses(name);
+      for (const address of [v4, v6])
+        if (address !== undefined) expect(gateways).not.toContain(address);
+    }
+    const read = readServerConfig({ adminLoopbackPort: '8788', adminLoopbackPeers: peers }, 1);
+    expect(read.ok && read.config.adminLoopbackPeers).toEqual(gateways);
+    // serve.ts reads the variable by name, so the setting is not a dead line.
+    expect(SERVE).toContain('process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PEERS');
   });
 });
 
@@ -712,6 +736,15 @@ describe('deploy/vps/caddy/Caddyfile (#3729)', () => {
     // instance cuts a response off part-way (#3806).
     expect(excluded).toContain('http.handlers');
     expect(GLOBAL).not.toMatch(/^\s*include\b/m);
+  });
+
+  it('deletes every address field from the lines it keeps, the ACME validators’ included (#3815)', () => {
+    const filter = /^\t\tformat filter \{\n([\s\S]*?)^\t\t\}/m.exec(GLOBAL)?.[1] ?? '';
+    expect(filter).toMatch(/^\t\t\twrap json$/m);
+    const deleted = [...filter.matchAll(/^\t{4}(\S+) delete$/gm)].map((match) => match[1]);
+    // certmagic's names for the peer of a challenge it answers or looks up.
+    expect(deleted).toEqual(['remote', 'remote_addr', 'remote_ip', 'remote_port']);
+    expect([...GLOBAL.matchAll(/^\s*format\b/gm)]).toHaveLength(1);
   });
 
   it('keeps the admin API off every network address: a unix socket in Caddy’s own volume', () => {
