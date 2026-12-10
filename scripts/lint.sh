@@ -20,36 +20,78 @@
 # eslint.config.js's own ignores apply to every one of them: naming a directory
 # on the command line does not lift a global ignore.
 #
-# They run ONE AFTER ANOTHER, never side by side: concurrent processes would add
-# their heaps up again. Every one runs even after one fails, so a run reports
-# every problem at once, and the exit status is the highest any of them
-# returned (1 for a problem, 2 for ESLint's own failure), so nothing is
-# swallowed. Each prints a header and, through scripts/lint-memory.mjs, its peak
-# heap beside its heap limit, to stderr — so the margin is in every CI log and
-# `--format json` on stdout stays one array per process.
+# By default they run ONE AFTER ANOTHER. Each process keeps its own heap limit,
+# so the per-process peak never grows, but concurrent processes add up on the
+# machine. LINT_LANES=N runs them in N lanes (#3878): each lane takes the next
+# process nobody has taken yet, so a slow one does not hold up the queue, and
+# at most N run at once. CI's `lint` shard runs two lanes on its four CPUs and
+# 16 GB, where two of the largest processes (about 3.4 GB peak RSS each) fit
+# side by side. Locally, one lane unless you ask for more.
 #
-# Usage: scripts/lint.sh [ESLINT OPTION ...]
+# Every one runs even after one fails, so a run reports every problem at once,
+# and the exit status is the highest any of them returned (1 for a problem, 2
+# for ESLint's own failure), so nothing is swallowed. Each prints a header and,
+# through scripts/lint-memory.mjs, its peak heap beside its heap limit, to
+# stderr — so the margin is in every CI log and `--format json` on stdout stays
+# one array per process. A process's output is held until it ends and then
+# printed whole (the header, its stdout, its stderr), one process at a time, so
+# two lanes never interleave their lines.
+#
+# Usage: [LINT_LANES=N] scripts/lint.sh [ESLINT OPTION ...]
 #        Every argument is passed to each ESLint process, e.g. `--fix`. Run it
 #        from the workspace root; `eslint` must be on PATH, as `pnpm run` puts it.
 
 set -uo pipefail
 
+lanes="${LINT_LANES:-1}"
+if [[ ! $lanes =~ ^[1-9][0-9]*$ ]]; then
+  printf 'lint.sh: LINT_LANES must be a whole number from 1, not "%s"\n' "$lanes" >&2
+  exit 2
+fi
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export NODE_OPTIONS="${NODE_OPTIONS:+${NODE_OPTIONS} }--import=\"${script_dir}/lint-memory.mjs\""
 
-worst=0
+queue="$(mktemp -d)"
+trap 'rm -rf "$queue"' EXIT
+count=0
 
-# lint LABEL ESLINT_ARGUMENT ... — one ESLint process, its header and its
-# status folded into `worst`.
+# lint LABEL ESLINT_ARGUMENT ... — queue one ESLint process: its label, and its
+# arguments NUL-separated, so any argument survives as it was given.
 lint() {
-  local label="$1" start="$SECONDS" status
+  printf '%s' "$1" >"${queue}/${count}.label"
   shift
-  printf 'lint: %s\n' "$label" >&2
-  eslint "$@"
+  printf '%s\0' "$@" >"${queue}/${count}.args"
+  count=$((count + 1))
+}
+
+# run_one N — run queued process N, hold its output, then print it whole under
+# the print lock, and record its status.
+run_one() {
+  local n="$1" label arg start status
+  local -a args=()
+  label="$(cat "${queue}/${n}.label")"
+  while IFS= read -r -d '' arg; do args+=("$arg"); done <"${queue}/${n}.args"
+  start="$SECONDS"
+  eslint ${args[@]+"${args[@]}"} >"${queue}/${n}.out" 2>"${queue}/${n}.err"
   status=$?
-  printf 'lint: %s exit %d, %d s\n' "$label" "$status" "$((SECONDS - start))" >&2
-  ((status > worst)) && worst=$status
-  return 0
+  printf 'lint: %s exit %d, %d s\n' "$label" "$status" "$((SECONDS - start))" >>"${queue}/${n}.err"
+  until mkdir "${queue}/print.lock" 2>/dev/null; do sleep 0.05; done
+  printf 'lint: %s\n' "$label" >&2
+  cat "${queue}/${n}.out"
+  cat "${queue}/${n}.err" >&2
+  rmdir "${queue}/print.lock"
+  printf '%s\n' "$status" >"${queue}/${n}.status"
+}
+
+# lane — take each queued process that no lane has taken yet (mkdir is the
+# claim: it succeeds for exactly one lane), in queue order, and run it.
+lane() {
+  local n
+  for ((n = 0; n < count; n++)); do
+    mkdir "${queue}/${n}.claim" 2>/dev/null || continue
+    run_one "$n"
+  done
 }
 
 # slices_of PROJECT — the slices PROJECT is linted in, one per line, each line the
@@ -119,4 +161,20 @@ for project in ${projects[@]+"${projects[@]}"}; do
 done
 lint 'everything outside apps/* and packages/*' ${rest[@]+"${rest[@]}"} "$@" .
 
+pids=()
+for ((lane_number = 0; lane_number < lanes && lane_number < count; lane_number++)); do
+  lane &
+  pids+=("$!")
+done
+for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
+
+# The highest status any process returned. A process with no status never
+# finished (its lane was killed): that is ESLint's own kind of failure, 2, and
+# never a pass.
+worst=0
+for ((n = 0; n < count; n++)); do
+  status="$(cat "${queue}/${n}.status" 2>/dev/null)"
+  [[ $status =~ ^[0-9]+$ ]] || status=2
+  ((status > worst)) && worst=$status
+done
 exit "$worst"

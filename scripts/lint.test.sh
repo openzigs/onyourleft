@@ -20,6 +20,9 @@
 # each slice, and in the places only the remainder can reach, and require it
 # reported once.
 #
+# #3878 runs the processes in lanes (LINT_LANES), side by side, and the same two
+# failures are worth cases there: the lane cases at the end.
+#
 # Each case lints a fixture workspace with the repository's own ESLint and a
 # config that imports nothing, so no type information and no plugin is needed.
 #
@@ -71,8 +74,11 @@ put() {
   printf '%s\n' "$2" >"$work/ws/$1"
 }
 
+# LANES — LINT_LANES for `run`; one lane unless a case sets it (#3878).
+LANES=1
+
 run() {
-  out="$(cd "$work/ws" && PATH="${BIN}:${PATH}" bash "$LINT" "$@" 2>&1)"
+  out="$(cd "$work/ws" && PATH="${BIN}:${PATH}" LINT_LANES="$LANES" bash "$LINT" "$@" 2>&1)"
   status=$?
 }
 
@@ -300,6 +306,122 @@ status=$?
 expect_status 0 'a run with NODE_OPTIONS already set passes'
 expect_count 4 'of a 2[0-9][0-9] MB limit' \
   'NODE_OPTIONS already set is kept beside the memory reporter, in every process'
+
+# --- lanes (#3878) -----------------------------------------------------------------
+
+# Side by side, the same two failures as one after another are the ones worth
+# cases: a file linted by no lane or by two, and a lane's failure that the run
+# does not report. So the cases above that put a problem everywhere run again
+# in two lanes, as CI runs them, and the rest pin that the lanes really overlap,
+# that their output does not interleave, and that a lane that dies is a failure.
+
+# expect_blocks DESCRIPTION — every process's lines are one block: after a
+# process's `lint: LABEL` header, the next `lint: ` line is that process's own
+# exit line.
+expect_blocks() {
+  if awk '
+    /^lint: / && !/ exit [0-9]+, [0-9]+ s$/ { if (open != "") bad = 1; open = substr($0, 7); next }
+    /^lint: / { label = $0; sub(/^lint: /, "", label); sub(/ exit [0-9]+, [0-9]+ s$/, "", label)
+                if (label != open) bad = 1; open = "" }
+    END { exit (bad || open != "") }' <<<"$out"; then
+    ok "$1"
+  else
+    not_ok "$1"
+  fi
+}
+
+LANES=2
+fresh_web
+run
+expect_status 0 "${LANES} lanes: a clean tree with apps/web exits 0"
+expect_count 11 '^lint-memory: peak heap [0-9]+ MB of a [0-9]+ MB limit, peak RSS [0-9]+ MB$' \
+  "${LANES} lanes: every one of the eleven processes runs and reports its peak heap"
+expect_blocks "${LANES} lanes: each process's output is printed whole, never interleaved with another's"
+
+fresh_web
+for file in "${WEB_FILES[@]}" apps/one/a.js apps/two/b.js packages/three/c.js root.js scripts/tool.mjs apps/loose.js; do
+  put "$file" "$BAD"
+done
+run
+expect_status 1 "${LANES} lanes: problems everywhere fail the run"
+expect_count "$((${#WEB_FILES[@]} + 6))" '^.*/ws/.*\.(ts|tsx|m?js)$' \
+  "${LANES} lanes: every file with a problem is reported, none of them twice"
+expect_blocks "${LANES} lanes: and the output is still one block per process"
+
+fresh_web
+put root.js "$BAD"
+run
+expect_status 1 "${LANES} lanes: a problem in the LAST process queued fails the run"
+
+fresh_web
+put apps/web/src/game/alpha.ts 'console.log(1);'
+run --max-warnings 0
+expect_status 1 "${LANES} lanes: an option reaches every process (--max-warnings 0 fails on a slice's warning)"
+
+fresh
+printf 'export default [ {\n' >"$work/ws/eslint.config.js"
+run
+expect_status 2 "${LANES} lanes: an ESLint config that does not load fails the run with ESLint's own status"
+LANES=1
+
+for bad_lanes in 0 two -1 ''; do
+  fresh
+  out="$(cd "$work/ws" && PATH="${BIN}:${PATH}" LINT_LANES="$bad_lanes" bash "$LINT" 2>&1)"
+  status=$?
+  if [[ -z $bad_lanes ]]; then
+    expect_status 0 'an empty LINT_LANES is one lane'
+  else
+    expect_status 2 "LINT_LANES=${bad_lanes} is refused, not run"
+    expect_output 'LINT_LANES must be a whole number from 1' "LINT_LANES=${bad_lanes} says why"
+  fi
+done
+
+# A fake `eslint` first on PATH, for what the real one cannot show: whether two
+# processes run at the same time, and what a lane that dies leaves behind.
+fake="${work}/fake-bin"
+mkdir -p "$fake"
+cat >"${fake}/eslint" <<'EOF'
+#!/usr/bin/env bash
+last="${!#}"
+case "$FAKE_ESLINT" in
+  # Each process marks itself and waits for a second mark: together they pass,
+  # one after another the first waits for a mark nobody makes.
+  rendezvous)
+    : >"${FAKE_MARKS}/${last//\//_}"
+    for _ in $(seq 60); do
+      [[ $(find "$FAKE_MARKS" -type f | wc -l) -ge 2 ]] && exit 0
+      sleep 0.05
+    done
+    exit 3
+    ;;
+  # The process for apps/two kills the lane that ran it.
+  kill-lane)
+    [[ $last == apps/two ]] && kill -9 "$PPID"
+    exit 0
+    ;;
+esac
+EOF
+chmod +x "${fake}/eslint"
+
+# run_fake MODE LANES — lint.sh with the fake eslint.
+run_fake() {
+  rm -rf "${work}/marks"
+  mkdir -p "${work}/marks"
+  out="$(cd "$work/ws" && PATH="${fake}:${PATH}" FAKE_ESLINT="$1" FAKE_MARKS="${work}/marks" \
+    LINT_LANES="$2" bash "$LINT" 2>&1)"
+  status=$?
+}
+
+fresh
+run_fake rendezvous 2
+expect_status 0 'two lanes run two processes at the same time: the first sees the second'"'"'s mark'
+run_fake rendezvous 1
+expect_status 3 'one lane runs them one after another: the first waits for a mark nobody makes'
+
+fresh
+run_fake kill-lane 2
+expect_status 2 'a lane killed under its process fails the run, with ESLint'"'"'s own status'
+expect_output 'lint: everything outside apps/* and packages/* exit 0' 'and the other lane still runs every process left'
 
 printf '\n%d passed, %d failed\n' "$pass" "$fail"
 ((fail == 0))
