@@ -97,6 +97,37 @@ export const SIDE_OBSERVATION_SENTENCES: Readonly<
 };
 
 /**
+ * **The kinds whose sentences are held — #3030.** A read-only evaluation of
+ * the side camera (2026-11-22) found that two sentences say more than is
+ * measured:
+ *
+ * - `knee`: "at the bottom of the pedal stroke" — the statistic is a quantile
+ *   of the knee's angle over a third (`side-report.ts`
+ *   §`BOTTOM_OF_STROKE_QUANTILE`), not the knee found at the bottom of the
+ *   stroke.
+ * - `saddle`: "sitting further forward on the saddle" — it takes the ankle's
+ *   mean as the crank's centre, leaning twice on the landmark the pose model
+ *   tracks worst (5–9° at the ankle against markers, Bini 2024).
+ *
+ * So the report computes both, keeps their differences in the pose summary
+ * (#801), and SAYS neither, until
+ * [#3027](https://github.com/openzigs/onyourleft/issues/3027) measures the
+ * pipeline against ground truth on a real rider and shows each sentence fires
+ * on its real change and not on a ride with none. A sentence of a held kind is
+ * not in {@link SIDE_OBSERVATION_VOCABULARY} either, so one a report saved
+ * before this was written is withheld on the ride's page
+ * ({@link SIDE_REPORT_WITHHELD}) rather than shown. Torso, elbow and head use
+ * the landmarks the model tracks best, and torso lean is what fatigue changes:
+ * those stay. Returning a kind to the report is taking it out of this list,
+ * with #3027's measurement cited here.
+ */
+export const HELD_OBSERVATION_KINDS: readonly SideObservationKind[] = ['knee', 'saddle'];
+
+/** The kinds the report says: every kind not {@link HELD_OBSERVATION_KINDS held}, in their order. */
+export const REPORTED_OBSERVATION_KINDS: readonly SideObservationKind[] =
+  SIDE_OBSERVATION_KINDS.filter((kind) => !HELD_OBSERVATION_KINDS.includes(kind));
+
+/**
  * Rendered above a list of observations. It names both sides of every
  * comparison and the conditions (R2), and says how rough they are.
  */
@@ -174,8 +205,12 @@ export const SIDE_REPORT_SUMMARIES: readonly string[] = [
   SIDE_REPORT_NO_MODEL,
 ];
 
-/** Every observation sentence, in a fixed order. */
-export const SIDE_OBSERVATION_VOCABULARY: readonly string[] = SIDE_OBSERVATION_KINDS.flatMap(
+/**
+ * Every observation sentence the report may say and the ride's page may show,
+ * in a fixed order — the {@link REPORTED_OBSERVATION_KINDS reported kinds'}
+ * only (#3030).
+ */
+export const SIDE_OBSERVATION_VOCABULARY: readonly string[] = REPORTED_OBSERVATION_KINDS.flatMap(
   (kind) => [
     SIDE_OBSERVATION_SENTENCES[kind].increased,
     SIDE_OBSERVATION_SENTENCES[kind].decreased,

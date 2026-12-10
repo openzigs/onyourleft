@@ -617,7 +617,7 @@ function readyDetailPort(populated: boolean): ReturnType<typeof stubDetail> {
       summary: SIDE_REPORT_OBSERVED,
       observations: [
         SIDE_OBSERVATION_SENTENCES.torso.decreased,
-        SIDE_OBSERVATION_SENTENCES.knee.increased,
+        SIDE_OBSERVATION_SENTENCES.head.increased,
       ],
       pose: null,
     },
