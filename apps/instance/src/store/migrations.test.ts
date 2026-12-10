@@ -744,6 +744,84 @@ describe('the migrations (#769)', () => {
     });
   });
 
+  it('widens 0063’s account-change log to take a username change, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#3931)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0062-hosted-ride-minutes');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active')`);
+      seed.exec(
+        `INSERT INTO device_key (public_key, athlete_id, added_at, revoked_at) VALUES ('key-a', 'a', 2, NULL)`,
+      );
+      seed.exec(`INSERT INTO account_change (id, athlete_id, at, kind, actor_key)
+        VALUES (3, 'a', 21, 'link_code_minted', 'key-a'), (9, 'a', 22, 'codes_replaced', 'key-a')`);
+      // An erased athlete's entry was the newest: its id must not be handed out again.
+      seed.exec(`UPDATE sqlite_sequence SET seq = 12 WHERE name = 'account_change'`);
+      expect(() =>
+        seed.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 23, 'username_set', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      seed.close();
+    }
+    await withKysely(path, (db) => migrateUpOne(db));
+    const widened = openDatabase(path);
+    try {
+      expect(widened.prepare('SELECT id, kind FROM account_change ORDER BY id').all()).toEqual([
+        { id: 3, kind: 'link_code_minted' },
+        { id: 9, kind: 'codes_replaced' },
+      ]);
+      widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+        VALUES ('a', 23, 'username_set', 'key-a')`);
+      expect(
+        widened.prepare(`SELECT id FROM account_change WHERE kind = 'username_set'`).get(),
+      ).toEqual({
+        id: 13,
+      });
+      expect(() =>
+        widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 24, 'username_shown', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      widened.close();
+    }
+    // With a username change logged, `down` is refused and changes nothing.
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /holds a username change/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    await withKysely(path, async (db) => {
+      expect((await appliedMigrations(db)).at(-1)).toBe('0063-account-change-username');
+    });
+    // With none, it undoes: every other entry, its id and the sequence kept.
+    const cleared = openDatabase(path);
+    try {
+      // Only as a test may: the entry is history, which is why `down` refuses.
+      cleared.exec(`DELETE FROM account_change WHERE kind = 'username_set'`);
+    } finally {
+      cleared.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      expect(undone.prepare('SELECT id, kind FROM account_change ORDER BY id').all()).toEqual([
+        { id: 3, kind: 'link_code_minted' },
+        { id: 9, kind: 'codes_replaced' },
+      ]);
+      expect(
+        undone.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'account_change'`).get(),
+      ).toEqual({ seq: 13 });
+      expect(() =>
+        undone.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 25, 'username_set', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      undone.close();
+    }
+  });
+
   it('narrows 0057’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
     const path = await freshPath();
     await migratedThrough(path, '0056-hybrid-instance-key');

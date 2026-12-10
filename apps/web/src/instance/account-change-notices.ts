@@ -37,7 +37,9 @@ export interface AccountChangeEntry {
     | 'address_cleared'
     | 'link_code_minted'
     | 'key_added'
-    | 'key_revoked';
+    | 'key_revoked'
+    // #3931: a username set or changed. The name itself is in no field.
+    | 'username_set';
   readonly actorKey: string;
   readonly subjectKey: string | null;
   /** Unix seconds: the day {@link subjectKey} was added; `null` with no subject. */
@@ -159,6 +161,8 @@ export function noticeText(
       return by(`cleared a recovery address, ${entry.address ?? 'one this app was not told'}`);
     case 'link_code_minted':
       return by('made a link code');
+    case 'username_set':
+      return by('changed your username');
     case 'key_revoked':
       // A key that revoked itself (#1208): there is nothing left to revoke, so
       // the rider is not asked to revoke it.
