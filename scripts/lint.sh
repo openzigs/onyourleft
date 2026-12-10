@@ -33,9 +33,9 @@
 # for ESLint's own failure), so nothing is swallowed. Each prints a header and,
 # through scripts/lint-memory.mjs, its peak heap beside its heap limit, to
 # stderr — so the margin is in every CI log and `--format json` on stdout stays
-# one array per process. A process's output is held until it ends and then
-# printed whole (the header, its stdout, its stderr), one process at a time, so
-# two lanes never interleave their lines.
+# one array per process. A process's output is held in files until it ends;
+# the main shell alone prints it, whole (the header, its stdout, its stderr)
+# and in queue order, so two lanes never interleave their lines.
 #
 # Usage: [LINT_LANES=N] scripts/lint.sh [ESLINT OPTION ...]
 #        Every argument is passed to each ESLint process, e.g. `--fix`. Run it
@@ -65,8 +65,12 @@ lint() {
   count=$((count + 1))
 }
 
-# run_one N — run queued process N, hold its output, then print it whole under
-# the print lock, and record its status.
+# run_one N — run queued process N into files: its stdout, its stderr ending in
+# its exit line, and last its status, written whole by a rename. A lane prints
+# nothing: the main shell is the one writer (print_one), so no two blocks can
+# interleave. A print lock shared by the lanes let two blocks interleave once
+# on CI (#3878, run 48505093638 attempt 2) and was not reproduced locally;
+# with one writer there is nothing to share.
 run_one() {
   local n="$1" label arg start status
   local -a args=()
@@ -76,12 +80,26 @@ run_one() {
   eslint ${args[@]+"${args[@]}"} >"${queue}/${n}.out" 2>"${queue}/${n}.err"
   status=$?
   printf 'lint: %s exit %d, %d s\n' "$label" "$status" "$((SECONDS - start))" >>"${queue}/${n}.err"
-  until mkdir "${queue}/print.lock" 2>/dev/null; do sleep 0.05; done
-  printf 'lint: %s\n' "$label" >&2
-  cat "${queue}/${n}.out"
-  cat "${queue}/${n}.err" >&2
-  rmdir "${queue}/print.lock"
-  printf '%s\n' "$status" >"${queue}/${n}.status"
+  printf '%s\n' "$status" >"${queue}/${n}.status-part"
+  mv "${queue}/${n}.status-part" "${queue}/${n}.status"
+}
+
+# print_one N — print queued process N whole: its header, its stdout, then its
+# stderr, as far as it got (a process whose lane was killed has no exit line).
+print_one() {
+  printf 'lint: %s\n' "$(cat "${queue}/${1}.label")" >&2
+  [[ -e ${queue}/${1}.out ]] && cat "${queue}/${1}.out"
+  [[ -e ${queue}/${1}.err ]] && cat "${queue}/${1}.err" >&2
+  return 0
+}
+
+# a_lane_lives — whether any lane is still running.
+a_lane_lives() {
+  local pid
+  for pid in ${pids[@]+"${pids[@]}"}; do
+    kill -0 "$pid" 2>/dev/null && return 0
+  done
+  return 1
 }
 
 # lane — take each queued process that no lane has taken yet (mkdir is the
@@ -165,6 +183,12 @@ pids=()
 for ((lane_number = 0; lane_number < lanes && lane_number < count; lane_number++)); do
   lane &
   pids+=("$!")
+done
+# Each process's block, in queue order, once its status is written, or once no
+# lane is left to write it (a killed lane's process never has one).
+for ((n = 0; n < count; n++)); do
+  until [[ -e ${queue}/${n}.status ]] || ! a_lane_lives; do sleep 0.1; done
+  print_one "$n"
 done
 for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
 

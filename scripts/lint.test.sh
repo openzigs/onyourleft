@@ -394,6 +394,14 @@ case "$FAKE_ESLINT" in
     done
     exit 3
     ;;
+  # The first process queued is the slowest: a later one, in the other lane,
+  # ends first (#3878).
+  slow-first)
+    [[ $last == apps/one ]] && sleep 1
+    echo "linted ${last}"
+    echo "warned ${last}" >&2
+    exit 0
+    ;;
   # The process for apps/two kills the lane that ran it.
   kill-lane)
     [[ $last == apps/two ]] && kill -9 "$PPID"
@@ -417,6 +425,26 @@ run_fake rendezvous 2
 expect_status 0 'two lanes run two processes at the same time: the first sees the second'"'"'s mark'
 run_fake rendezvous 1
 expect_status 3 'one lane runs them one after another: the first waits for a mark nobody makes'
+
+# #3878: the lanes print nothing; the main shell prints each block whole, in
+# queue order, so a block is never split by another lane's, even when the
+# processes end together or out of order (a print lock shared by the lanes
+# let two blocks interleave once on CI).
+fresh
+run_fake slow-first 2
+expect_status 0 'two lanes, the first process the slowest: the run passes'
+if [[ $(grep -E '^lint: apps/(one|two)$' <<<"$out" | tr '\n' ' ') == 'lint: apps/one lint: apps/two ' ]]; then
+  ok 'and the blocks are printed in queue order, not in the order the processes ended'
+else
+  not_ok 'and the blocks are printed in queue order, not in the order the processes ended'
+fi
+slow_block="$(grep -A3 -E '^lint: apps/one$' <<<"$out" | tr '\n' '|')"
+if [[ $slow_block =~ ^'lint: apps/one|linted apps/one|warned apps/one|lint: apps/one exit 0, '[0-9]+' s|'$ ]]; then
+  ok 'and the slow block is whole: header, stdout, stderr, exit line'
+else
+  not_ok 'and the slow block is whole: header, stdout, stderr, exit line'
+fi
+expect_blocks 'and every block is one block'
 
 fresh
 run_fake kill-lane 2
