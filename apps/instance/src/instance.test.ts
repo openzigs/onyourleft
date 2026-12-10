@@ -1437,13 +1437,20 @@ describe('an upgrade the instance refuses never ends it', () => {
   it('answers a target that is no URL 400 and closes it, stays up with a ride under way, and prints nothing of it', async () => {
     const world = await instanceWithARide();
     const printedBefore = world.printed().length;
-    // Each is a request-target Node's HTTP parser passes on and the URL parser
-    // refuses; the last carries a query, which is no more printed than a path.
-    const targets = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
-    for (const target of targets) {
+    // Each is a request-target Node's HTTP parser passes on and the listener's
+    // `requestUrl` refuses; the last carries a query, which is no more printed
+    // than a path.
+    const refused = ['*', 'http://[', 'http://[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of refused) {
       const { answer, closed } = await rawUpgrade(world.port, target);
       expect(answer.split('\r\n')[0], target).toBe('HTTP/1.1 400 Bad Request');
       expect(closed, target).toBe(true);
+    }
+    // #3841: the same parser reads each of these as a path, as it does for
+    // every other request, and none is a room's socket: closed unanswered.
+    const paths = ['//', '//[', '//x:y/', '/\\', '//[oyl-probe?ticket=oyl-probe-secret'];
+    for (const target of paths) {
+      expect(await rawUpgrade(world.port, target), target).toEqual({ answer: '', closed: true });
     }
     await stillUp(world);
 
@@ -1484,45 +1491,52 @@ describe('an upgrade the instance refuses never ends it', () => {
     await stillUp(world);
   });
 
-  it('stays up when a worker dies holding sockets whose peers have reset, and tells the riders it held', async () => {
-    const world = await instanceWithARide();
-    // Sockets handed to the worker and answered by it, which the router keeps a copy of.
-    const held = await Promise.all(
-      Array.from(
-        { length: 4 },
-        () =>
-          new Promise<Socket>((resolve) => {
-            const socket = connect(world.port, '127.0.0.1');
-            socket.on('error', () => undefined);
-            socket.once('data', () => resolve(socket));
-            socket.write(`GET /v1/rooms/ride-1/socket HTTP/1.1\r\n${UPGRADE_HEADERS}`);
-          }),
-      ),
-    );
-    const found = spawnSync('pgrep', ['-P', String(world.child.pid)], { encoding: 'utf8' });
-    const workers = found.stdout.split('\n').filter((line) => line !== '');
-    expect(workers).toHaveLength(1);
-    const worker = Number(workers[0]);
-    // The worker is stopped, so it never says the sockets closed; then they
-    // are reset, and it is killed: the router writes each copy a close frame.
-    process.kill(worker, 'SIGSTOP');
-    await Promise.all(
-      held.map(
-        (socket) =>
-          new Promise<void>((done) => {
-            socket.once('close', () => done());
-            socket.resetAndDestroy();
-          }),
-      ),
-    );
-    process.kill(worker, 'SIGKILL');
-    expect(await world.annSocket.closed).toEqual(ROOM_LOST);
-    // A moment for an error the writes raised to be thrown, were nobody listening.
-    await new Promise((done) => setTimeout(done, 250));
-    expect(world.child.exitCode, world.printed()).toBeNull();
-    expect(world.child.signalCode).toBeNull();
-    expect((await fetch(`${world.url}/health`)).status).toBe(200);
-  });
+  // #3841: `pgrep` and `SIGSTOP` are POSIX; Windows has neither.
+  it.skipIf(process.platform === 'win32')(
+    'stays up when a worker dies holding sockets whose peers have reset, and tells the riders it held',
+    async () => {
+      const world = await instanceWithARide();
+      // Sockets handed to the worker and answered by it, which the router keeps a copy of.
+      const held = await Promise.all(
+        Array.from(
+          { length: 4 },
+          () =>
+            new Promise<Socket>((resolve) => {
+              const socket = connect(world.port, '127.0.0.1');
+              socket.on('error', () => undefined);
+              socket.once('data', () => resolve(socket));
+              socket.write(`GET /v1/rooms/ride-1/socket HTTP/1.1\r\n${UPGRADE_HEADERS}`);
+            }),
+        ),
+      );
+      // The room worker by its module (#3841), not whichever child there is.
+      const found = spawnSync('pgrep', ['-P', String(world.child.pid), '-f', 'worker-main'], {
+        encoding: 'utf8',
+      });
+      const workers = found.stdout.split('\n').filter((line) => line !== '');
+      expect(workers).toHaveLength(1);
+      const worker = Number(workers[0]);
+      // The worker is stopped, so it never says the sockets closed; then they
+      // are reset, and it is killed: the router writes each copy a close frame.
+      process.kill(worker, 'SIGSTOP');
+      await Promise.all(
+        held.map(
+          (socket) =>
+            new Promise<void>((done) => {
+              socket.once('close', () => done());
+              socket.resetAndDestroy();
+            }),
+        ),
+      );
+      process.kill(worker, 'SIGKILL');
+      expect(await world.annSocket.closed).toEqual(ROOM_LOST);
+      // A moment for an error the writes raised to be thrown, were nobody listening.
+      await new Promise((done) => setTimeout(done, 250));
+      expect(world.child.exitCode, world.printed()).toBeNull();
+      expect(world.child.signalCode).toBeNull();
+      expect((await fetch(`${world.url}/health`)).status).toBe(200);
+    },
+  );
 
   it('closes the socket, and stays up, if the router’s upgrade throws', async () => {
     const path = join(await freshDirectory(), 'instance.sqlite');

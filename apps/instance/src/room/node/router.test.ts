@@ -6,7 +6,7 @@
  */
 
 import { createServer } from 'node:http';
-import type { AddressInfo, Socket } from 'node:net';
+import { connect, type AddressInfo, type Socket } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -1381,5 +1381,48 @@ describe('a peer that pings and never reads — #3785', () => {
     await until(() => pongsRead === pings, 'every pong read', WAIT_MS);
     expect(pinger.socket.readyState).toBe(WebSocket.OPEN);
     expect(harness.router.counts().sockets).toBe(1);
+  });
+});
+
+describe('the upgrade’s target, read by the listener’s own parser — #3841', () => {
+  /** One upgrade on a raw socket: everything answered, once the router or the server closed it. */
+  function rawUpgrade(url: string, target: string): Promise<string> {
+    return new Promise((resolve) => {
+      let answer = '';
+      const socket = connect(Number(new URL(url).port), '127.0.0.1');
+      socket.setEncoding('utf8');
+      socket.on('data', (chunk: string) => {
+        answer += chunk;
+        // A handshake answered is all this needs to read.
+        if (answer.includes('\r\n\r\n')) socket.destroy();
+      });
+      socket.on('error', () => undefined);
+      socket.once('close', () => resolve(answer));
+      socket.write(
+        `GET ${target} HTTP/1.1\r\nHost: instance.test\r\nConnection: Upgrade\r\n` +
+          'Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n' +
+          'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n',
+      );
+    });
+  }
+
+  it('reads `//host/v1/rooms/…` as the path it is, not a room’s socket, as the listener does', async () => {
+    harness = await startRouter({ workers: 1 });
+    // The URL parser with a base reads `//evil.example` as a host, and the
+    // rest as a room's socket path; the listener's reads it all as a path.
+    expect(await rawUpgrade(harness.url, '//evil.example/v1/rooms/smuggled/socket')).toBe('');
+    expect(harness.router.placementOf('smuggled')).toBeUndefined();
+    // The same room asked for plainly is routed.
+    const answer = await rawUpgrade(harness.url, '/v1/rooms/plain/socket');
+    expect(answer.split('\r\n')[0]).toBe('HTTP/1.1 101 Switching Protocols');
+  });
+
+  it('answers a target the listener’s parser refuses 400', async () => {
+    harness = await startRouter({ workers: 1 });
+    for (const target of ['*', 'http://[']) {
+      expect((await rawUpgrade(harness.url, target)).split('\r\n')[0], target).toBe(
+        'HTTP/1.1 400 Bad Request',
+      );
+    }
   });
 });

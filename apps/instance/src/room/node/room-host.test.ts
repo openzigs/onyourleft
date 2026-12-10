@@ -6,6 +6,7 @@
  * a dead peer, and results handed on as they become final.
  */
 
+import { EventEmitter } from 'node:events';
 import { createServer, Socket, type AddressInfo } from 'node:net';
 
 import { afterEach, describe, expect, it } from 'vitest';
@@ -676,5 +677,31 @@ describe('what an instance’s ceilings take, given back — #3749’s review', 
     answer(admit('ticket-ann'));
     await until(() => host.view('conformance')?.seats.length === 1, 'ann seated', WAIT_MS);
     expect(greeting.closed).toBeUndefined();
+  });
+});
+
+describe('a socket handed to a host that is stopping — #3841', () => {
+  it('is closed 1001 and listens for its errors, so one that fails then does not end the worker', async () => {
+    const host = new RoomHost({
+      now: () => Date.now(),
+      admit: (_roomId, ticket) => Promise.resolve(admit(ticket)),
+      pingIntervalMs: 0,
+    });
+    await host.stop({ code: 1001, reason: 'server-stopping' }, 0);
+    // A socket whose peer resets as it is closed: `ws` emits `error` on it.
+    const closes: [number, string][] = [];
+    const socket = Object.assign(new EventEmitter(), {
+      close: (code: number, reason: string) => void closes.push([code, reason]),
+    });
+    const ride = roomSettings({
+      kind: 'ride',
+      ridingPosition: 'hoods',
+      course: FLAT_COURSE,
+      countdownMs: 0,
+    });
+    host.accept('ride-late', ride, socket as unknown as WebSocket, 'socket-late');
+    expect(closes).toEqual([[1001, 'server-stopping']]);
+    // An `error` nobody listens for is thrown, out of the worker's event loop.
+    expect(() => socket.emit('error', new Error('read ECONNRESET'))).not.toThrow();
   });
 });
