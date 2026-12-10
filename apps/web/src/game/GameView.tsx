@@ -7731,8 +7731,15 @@ function GameScreen({
           // what gives way to it: @see notRecordedShown.
           // `ride-notices.browser.spec.ts` §"#2381" measures it at every
           // overlay viewport, over no ride control, in its tallest stack.
+          // #2401: its class is what the totals' give-way on a 4:3 tablet is
+          // keyed on (`theme.css` §"#2381").
           !notRecordedShown || notRecorded === undefined ? undefined : (
-            <StatusMessage key="not-recorded" tone="warning" label={RIDE_NOT_RECORDED_TEXT.label}>
+            <StatusMessage
+              key="not-recorded"
+              tone="warning"
+              label={RIDE_NOT_RECORDED_TEXT.label}
+              className="oyl-hud__not-recorded"
+            >
               {RIDE_NOT_RECORDED_TEXT[notRecorded]}
             </StatusMessage>
           ),
