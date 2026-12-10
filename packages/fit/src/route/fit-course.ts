@@ -31,8 +31,16 @@
  *
  * Capped by `capCoursePoints` (`course.ts`), the rule every course exporter
  * applies. Each point's `distance` is the distance along the route of the grid
- * sample nearest it, which is what a head unit counts down to; the points
- * keep the order they were given, which is route order.
+ * sample nearest it at or after the previous point's, which is what a head
+ * unit counts down to; the points keep the order they were given, which is
+ * route order, so the distances never decrease (#4118).
+ *
+ * What the forward search cannot tell apart: a point whose place the route
+ * passes twice **after** the previous point is given the first of those
+ * passes. A loop whose only points are a Start and a Finish on the same spot
+ * gets 0 m for both, and an out-and-back point with no point between it and
+ * its outbound pass gets the outbound distance. The position alone does not
+ * say which pass a point means; a point between the two passes does.
  *
  * ## Provenance
  *
@@ -121,18 +129,27 @@ function centimetres(metres: number): number {
 }
 
 /**
- * The distance along the route of the grid sample nearest `position`.
+ * The index of the grid sample nearest `position`, from `from` to the end.
  *
  * Nearest by an equirectangular measure, which at route scale orders samples
  * the same way a great-circle one does and needs no trigonometry per sample.
- * On a route that passes the same place twice this picks the first pass,
- * which is the one a rider reaches first.
+ * The search starts at the previous course point's sample (#4118), because the
+ * points are in route order: on a route that passes the same place twice — a
+ * loop's start and finish, the two legs of an out-and-back — a point after
+ * the first pass is matched to the later one, and the distances a head unit
+ * counts down to never go backwards. Of two equally near samples it keeps the
+ * earlier, the one a rider reaches first.
  */
-function distanceAlong(profile: RouteProfile, position: GeographicPosition): number {
+function nearestSampleFrom(
+  profile: RouteProfile,
+  position: GeographicPosition,
+  from: number,
+): number {
   const scale = Math.cos((position.latitude * Math.PI) / 180);
-  let best = 0;
+  let best = from;
   let bestSquared = Number.POSITIVE_INFINITY;
-  profile.positions.forEach((sample, index) => {
+  for (let index = from; index < profile.positions.length; index += 1) {
+    const sample = profile.positions[index] as GeographicPosition;
     const north = sample.latitude - position.latitude;
     const east = (sample.longitude - position.longitude) * scale;
     const squared = north * north + east * east;
@@ -140,8 +157,8 @@ function distanceAlong(profile: RouteProfile, position: GeographicPosition): num
       bestSquared = squared;
       best = index;
     }
-  });
-  return best * profile.resolution;
+  }
+  return best;
 }
 
 /** Write a route as a FIT course file. */
@@ -230,12 +247,14 @@ function writeCoursePoints(
       },
     ],
   };
+  let sample = 0;
   for (const point of points) {
     const [latitude, longitude] = semicircles(point.position);
+    sample = nearestSampleFrom(profile, point.position, sample);
     writer.message(shape, [
       numericValue(latitude),
       numericValue(longitude),
-      numericValue(centimetres(distanceAlong(profile, point.position))),
+      numericValue(centimetres(sample * profile.resolution)),
       numericValue(COURSE_POINT_KINDS.indexOf(point.kind)),
       textValue(point.name ?? ''),
     ]);
