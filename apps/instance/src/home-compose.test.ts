@@ -221,6 +221,17 @@ describe('deploy/home/compose.yaml — the tailscale service (#2805, ADR 0079 D-
     expect(fixedAddresses('tunnel')).not.toContain(address);
   });
 
+  it('runs Tailscale 1.106 or later, whose WireGuard handshake includes ML-KEM-768 (#3914)', () => {
+    const [major = 0, minor = 0] = (
+      /image: tailscale\/tailscale:v(\d+)\.(\d+)\.\d+@/.exec(lines) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(major > 1 || (major === 1 && minor >= 106), `v${String(major)}.${String(minor)}`).toBe(
+      true,
+    );
+  });
+
   it('is a proxy whose connections the admin pages’ loopback listener closes unread (ADR 0069 D-5)', () => {
     // instance.ts passes config.trustedProxies to the loopback listener as `refusePeers`.
     const read = readConfig({
