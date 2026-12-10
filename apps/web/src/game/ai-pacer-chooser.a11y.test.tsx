@@ -225,9 +225,13 @@ describe('the AI pacer refused for the month on the project’s hosted instance 
   /**
    * A consented pacer ride whose every question the hosted instance refuses
    * with `code`, read through the port's own parse of the refusal's body;
-   * the HUD's notice after some seconds of ride, and how many were asked.
+   * the HUD's notice twelve seconds in, and how many were asked in `frames`
+   * frames of half a second of ride.
    */
-  async function refusedRide(code: string): Promise<{ notice: string | undefined; asked: number }> {
+  async function refusedRide(
+    code: string,
+    frames = 24,
+  ): Promise<{ notice: string | undefined; asked: number }> {
     let pending: FrameRequestCallback[] = [];
     let nowMs = 1_000_000;
     vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -271,22 +275,30 @@ describe('the AI pacer refused for the month on the project’s hosted instance 
         (each.textContent ?? '').startsWith('Ride '),
       ) as HTMLElement,
     );
-    for (let frame = 0; frame < 24; frame += 1) {
-      const due = pending;
-      pending = [];
-      nowMs += 500;
-      await act(async () => {
-        for (const callback of due) callback(nowMs);
-        await Promise.resolve();
-        await Promise.resolve();
-      });
-    }
-    await settle();
-    return { notice: aiPacerNotice(), asked };
+    const ride = async (count: number): Promise<void> => {
+      for (let frame = 0; frame < count; frame += 1) {
+        const due = pending;
+        pending = [];
+        nowMs += 500;
+        await act(async () => {
+          for (const callback of due) callback(nowMs);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      }
+      await settle();
+    };
+    // The notice is read while the HUD still shows it; the asks, at the ride's end.
+    await ride(Math.min(frames, 24));
+    const notice = aiPacerNotice();
+    await ride(frames - Math.min(frames, 24));
+    return { notice, asked };
   }
 
   it('says the month’s AI minutes are used, and asks nothing more', async () => {
-    const ride = await refusedRide('hosted_quota_used');
+    // #4075: 75 s of ride, past MODEL_PACER_SAY_MOST_S, when a line is due
+    // again whatever the reason: only the stop after the refusal keeps it at one.
+    const ride = await refusedRide('hosted_quota_used', 150);
     expect(ride.notice).toBe(`${AI_PACER_NOTICE_LABEL}: ${AI_PACER_RIDE_TEXT.minutesUsed}`);
     expect(ride.asked).toBe(1);
     expect(formatViolations(auditAccessibility(document))).toBe('');

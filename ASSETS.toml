@@ -578,6 +578,27 @@ licence = "Apache-2.0"
 read = "2026-09-16"
 sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
+[[asset]]
+path = "packages/fit/src/route/fixtures/course.fit"
+source = "This repository, #2740 — written by `pnpm --filter @onyourleft/fit run route-fixtures:generate` from packages/fit/tools/route-fixtures, deterministically"
+licence = "Apache-2.0"
+read = "2026-12-09"
+sha256 = "7893e710ef7bc9a3b48e5be07910c4aa473a31e9d8cac44f5473f32e61dd54e3"
+
+[[asset]]
+path = "packages/fit/src/route/fixtures/lying-size-header-course.fit"
+source = "This repository, #2740 — written by `pnpm --filter @onyourleft/fit run route-fixtures:generate` from packages/fit/tools/route-fixtures, deterministically"
+licence = "Apache-2.0"
+read = "2026-12-09"
+sha256 = "b5879143f859d78b2a5914701f5c17f4575eddf0b8f3947272d35e1538ecb61f"
+
+[[asset]]
+path = "packages/fit/src/route/fixtures/truncated-record-course.fit"
+source = "This repository, #2740 — written by `pnpm --filter @onyourleft/fit run route-fixtures:generate` from packages/fit/tools/route-fixtures, deterministically"
+licence = "Apache-2.0"
+read = "2026-12-09"
+sha256 = "e7124b5dbced56c761321e6f55e1c0abf588c77d326c149c4524118f825eed6d"
+
 # --- The realistic world (#430, #425, #474, #369; ADR 0026) -------------------
 #
 # Made by `apps/web/tools/realistic/`: the sky is Poly Haven's own bytes; every
