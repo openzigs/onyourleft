@@ -1652,9 +1652,13 @@ jobs:
           'check-pr-text tests' 'bash scripts/check-pr-text.test.sh'
 
   # What `vps` runs, each with fakes on PATH and synthetic fixtures only, no
-  # box, no network and no secret. A NEW suite under apps/instance/deploy/vps/
-  # goes in this step: nightly-split.test.ts fails one that runs anywhere
-  # else, or nowhere.
+  # box and no secret. The suites ask no network; the one fetch in the shard
+  # is with-box-git.sh's, of Ubuntu 24.04's git package from Ubuntu's archive
+  # (signature-checked, no root, three tries), and since #3884 it is skipped
+  # when the cache below holds that package (#3879). A NEW suite under
+  # apps/instance/deploy/vps/ goes in this step: nightly-split.test.ts fails
+  # one that runs anywhere else, or nowhere, and compares this step's command
+  # list to the exact one derived from that directory (#3879).
   #
   #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
   #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
@@ -1719,6 +1723,14 @@ jobs:
       # into it, so a run that wrote none saves nothing; the cache is saved
       # only by a job that succeeded, and a pull request's save is visible to
       # that pull request alone; `main`'s, to every run.
+      #
+      # An accepted risk (#3879, from #3888's security review): actions/cache
+      # unpacks the archive into the directory BEFORE the script verifies the
+      # file in it. What it unpacks is never run unverified, and writing a
+      # cache that `main`'s runs restore needs code running on `main`, which
+      # neither a pull request nor a fork has; the `ios` shard's Swift package
+      # cache carries the same risk. docs/agents/ci.md section 4c "The
+      # bare-clone and VPS shards -- #3874" records it.
       #
       # Pinned to a full commit SHA, not a tag. Provenance as in the `ios`
       # shard's Swift package cache:
