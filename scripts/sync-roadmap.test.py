@@ -139,27 +139,27 @@ class Target(unittest.TestCase):
         self.assertEqual(sr.target_of(e, NOW), "2026-09-30")
 
     def test_no_open_sub_issues_is_today(self):
-        self.assertEqual(sr.target_of(epic(), NOW), "2026-10-14")
-        self.assertEqual(sr.target_of(epic(subs=[sub("CLOSED", closed=ANCIENT)]), NOW), "2026-10-14")
+        self.assertEqual(sr.target_of(epic(), NOW), "2026-10-18")
+        self.assertEqual(sr.target_of(epic(subs=[sub("CLOSED", closed=ANCIENT)]), NOW), "2026-10-18")
 
     def test_pace_from_the_last_28_days(self):
         # 2 closed in 28 days: 0.5 a week. 3 open: ceil(6) = 6 weeks.
         subs = [sub("CLOSED", closed=RECENT)] * 2 + [sub("CLOSED", closed=OLDER)] * 5 + [sub()] * 3
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-25")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-29")
         # 3 closed in 28 days: 0.75 a week. 4 open: ceil(5.33) = 6 weeks.
         subs = [sub("CLOSED", closed=RECENT)] * 3 + [sub()] * 4
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-25")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-29")
         # 8 closed: 2 a week. 4 open: exactly 2 weeks, no rounding up.
         subs = [sub("CLOSED", closed=RECENT)] * 8 + [sub()] * 4
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-10-28")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-01")
         # A reopened sub-issue is open work, not a close, whatever its closedAt says.
         subs = [sub("CLOSED", closed=RECENT)] * 2 + [sub(closed=RECENT)] * 2 + [sub()]
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-25")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-29")
 
     def test_fallback_to_the_last_90_days(self):
         # 9 closed in 90 days, none in 28: 0.7 a week. 2 open: ceil(2.857) = 3 weeks.
         subs = [sub("CLOSED", closed=OLDER)] * 9 + [sub("CLOSED", closed=ANCIENT)] * 20 + [sub()] * 2
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-04")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2026-11-08")
 
     def test_no_progress_in_90_days_clears(self):
         subs = [sub("CLOSED", closed=ANCIENT)] * 5 + [sub()]
@@ -167,7 +167,7 @@ class Target(unittest.TestCase):
 
     def test_capped_at_two_years(self):
         subs = [sub("CLOSED", closed=OLDER)] + [sub()] * 200
-        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2028-10-13")
+        self.assertEqual(sr.target_of(epic(subs=subs), NOW), "2028-10-15")
 
     def test_no_recent_progress_section(self):
         stalled = epic(subs=[sub("CLOSED", closed=ANCIENT), sub()])
@@ -191,6 +191,29 @@ class Target(unittest.TestCase):
         self.assertEqual((desired["Start"], desired["Target"]), ("2026-09-01", None))
 
 
+class WeekEnd(unittest.TestCase):
+    """#4162: a projected date moves once a week, not every night."""
+
+    def test_rounds_up_to_the_sunday(self):
+        sunday = dt.date(2026, 10, 18)
+        for day in range(12, 19):  # Monday 12th to Sunday 18th
+            self.assertEqual(sr.week_end(dt.date(2026, 10, day)), sunday)
+        self.assertEqual(sr.week_end(dt.date(2026, 10, 19)), dt.date(2026, 10, 25))
+
+    def test_an_unchanged_forecast_is_the_same_all_week(self):
+        subs = [sub("CLOSED", closed=RECENT, number=90)] * 2 + [sub(number=3), sub(number=4)]
+        e = epic(subs=subs)
+        lookup = {1: e, 3: issue(3, [], parent=1), 4: issue(4, [], parent=1)}
+        capped = epic(subs=[sub("CLOSED", closed=OLDER, number=90)] + [sub(number=n) for n in range(1, 201)])
+        days = [NOW + dt.timedelta(days=d) for d in range(5)]  # Wednesday to Sunday
+        self.assertEqual({sr.target_of(e, d) for d in days}, {"2026-11-15"})
+        self.assertEqual({sr.target_of(epic(), d) for d in days}, {"2026-10-18"})
+        self.assertEqual({sr.target_of(capped, d) for d in days}, {"2028-10-15"})
+        self.assertEqual(len({str(sr.sub_dates(e, lookup, d)) for d in days}), 1)
+        monday = NOW + dt.timedelta(days=5)
+        self.assertEqual(sr.target_of(e, monday), "2026-11-22")
+
+
 class SubDates(unittest.TestCase):
     def lookup(self, *issues):
         return {i["number"]: i for i in issues}
@@ -212,7 +235,7 @@ class SubDates(unittest.TestCase):
         order = sorted((n for n in got if n != 90), key=lambda n: got[n]["Target"])
         self.assertEqual(order, [12, 11, 10, 13])
         self.assertEqual([got[n]["Target"] for n in order],
-                         ["2026-10-28", "2026-11-11", "2026-11-25", "2026-12-09"])
+                         ["2026-11-01", "2026-11-15", "2026-11-29", "2026-12-13"])
 
     def test_own_tier_beats_a_better_inherited_one(self):
         subs = [sub("CLOSED", closed=RECENT, number=90)] + [sub(number=5), sub(number=6)]
@@ -227,8 +250,8 @@ class SubDates(unittest.TestCase):
             sub(number=3, created="2026-09-01T00:00:00Z"), sub(number=4, created="2026-10-20T00:00:00Z")]
         e = epic(subs=subs)
         got = sr.sub_dates(e, self.lookup(e, issue(3, [], parent=1), issue(4, [], parent=1)), NOW)
-        self.assertEqual(got[3], {"Start": "2026-10-21", "Target": "2026-10-28"})
-        self.assertEqual(got[4], {"Start": "2026-11-04", "Target": "2026-11-11"})
+        self.assertEqual(got[3], {"Start": "2026-10-25", "Target": "2026-11-01"})
+        self.assertEqual(got[4], {"Start": "2026-11-08", "Target": "2026-11-15"})
         subs[2]["createdAt"] = "2026-10-26T00:00:00Z"
         got = sr.sub_dates(e, self.lookup(e, issue(3, [], parent=1), issue(4, [], parent=1)), NOW)
         self.assertEqual(got[3]["Start"], "2026-10-26")
@@ -245,7 +268,7 @@ class SubDates(unittest.TestCase):
         e = epic(subs=[sub("CLOSED", closed=OLDER, number=90)] + [sub(number=n) for n in range(1, 201)])
         got = sr.sub_dates(e, self.lookup(e, *[issue(n, [], parent=1) for n in range(1, 201)]), NOW)
         self.assertEqual(got[200]["Target"], sr.target_of(e, NOW))
-        self.assertEqual(got[200]["Target"], "2028-10-13")
+        self.assertEqual(got[200]["Target"], "2028-10-15")
 
     def test_no_pace_clears_sub_issue_targets(self):
         e = epic(subs=[sub("CLOSED", closed=ANCIENT, number=90), sub(number=3, created="2026-09-05T00:00:00Z")])
@@ -262,7 +285,7 @@ class SubDates(unittest.TestCase):
     def test_fallback_pace_is_exactly_90_over_7(self):
         # 1 closed in 90 days, 2 open: 2 * 90/7 = 25.7 -> 26 weeks, not 24.
         e = epic(subs=[sub("CLOSED", closed=OLDER)] + [sub()] * 2)
-        self.assertEqual(sr.target_of(e, NOW), "2027-04-14")
+        self.assertEqual(sr.target_of(e, NOW), "2027-04-18")
 
     def test_window_boundary_is_inclusive(self):
         edge = "2026-09-16T04:00:00Z"  # exactly 28 days before NOW
@@ -462,13 +485,25 @@ class FakeClient(sr.Client):
                 "parent": {"number": i["parent"]} if i["parent"] else None, "subIssuesSummary": i["summary"]}
 
 
-def run(client, status_update=False):
+def run(client, status_update=False, now=NOW):
     sr.MUTATION_INTERVAL_S = 0
     client.mutations = 0  # each night is a fresh process with a fresh budget
+    client._recent.clear()
     out = io.StringIO()
     with redirect_stdout(out):
-        sr.sync(client, "openzigs", 1, status_update, NOW)
+        sr.sync(client, "openzigs", 1, status_update, now)
     return out.getvalue()
+
+
+def written_fields(client):
+    """(issue number, field name or "add") for each write, in the order made."""
+    names = []
+    for query, variables in client.writes:
+        if query is sr.ADD_ITEM:
+            names.append((int(variables["content"].split("_")[1]), "add"))
+        elif query in (sr.SET_VALUE, sr.CLEAR_VALUE):
+            names.append((int(variables["item"].split("_")[1]), FIELD_NAMES[variables["field"]]))
+    return names
 
 
 def corpus():
@@ -494,10 +529,10 @@ class Sync(unittest.TestCase):
         # 1 open is 0.5 a week, so 2 weeks from 2026-10-14.
         self.assertEqual(items[16]["values"], {"Tier": "Now", "Kind": "Epic", "Area": "racing",
                                                "Progress %": 43.0, "Sub-issues done": "10 of 23",
-                                               "Start": "2026-08-30", "Target": "2026-10-28"})
+                                               "Start": "2026-08-30", "Target": "2026-11-01"})
         # #785 is open and the epic's only open sub-issue: 2 weeks out, Start a week before.
         self.assertEqual(items[785]["values"], {"Tier": "Now", "Kind": "Issue", "Area": "racing",
-                                                "Start": "2026-10-21", "Target": "2026-10-28"})
+                                                "Start": "2026-10-25", "Target": "2026-11-01"})
         self.assertEqual(items[16]["values"]["Target"], items[785]["values"]["Target"])
         self.assertEqual(items[901]["values"], {"Tier": "Unranked", "Kind": "Epic",
                                                 "Start": "2025-11-01", "Target": "2026-01-01"})
@@ -556,7 +591,7 @@ class Sync(unittest.TestCase):
         self.assertIn("would add #16", out)
         self.assertIn("would set #785 Tier -> Now", out)
         self.assertIn("would create date field Start", out)
-        self.assertIn("would set #16 Target -> 2026-10-28", out)
+        self.assertIn("would set #16 Target -> 2026-11-01", out)
         self.assertIn("would post status update", out)
 
     def test_status_and_archived_items_are_left_alone(self):
@@ -595,6 +630,66 @@ class Sync(unittest.TestCase):
         self.assertEqual(client.board[785]["values"].get("Tier"), "Now")
         self.assertEqual(sorted(client.board), [16, 785, 901])
 
+    def test_a_new_issue_is_added_and_tiered_before_any_date_write(self):
+        # #4162: the board holds the old issues with stale dates and lacks a new,
+        # high-numbered one. In number order the old issues' dates spent the budget.
+        issues = corpus()
+        issues[4000] = issue(4000, ["priority: next", "area: racing"], title="Filed today")
+        stale = {"Start": "2026-01-01", "Target": "2026-01-02"}
+        board = {
+            16: {"id": "PVTI_16", "values": dict(stale, **{"Tier": "Now", "Kind": "Epic", "Area": "racing",
+                                                          "Progress %": 43.0, "Sub-issues done": "10 of 23"})},
+            785: {"id": "PVTI_785", "values": dict(stale, **{"Tier": "Now", "Kind": "Issue", "Area": "racing"})},
+            901: {"id": "PVTI_901", "values": dict(stale, **{"Tier": "Unranked", "Kind": "Epic"})},
+        }
+        saved = sr.MAX_MUTATIONS
+        sr.MAX_MUTATIONS = 4
+        try:
+            client = FakeClient(issues, items=board, area_options=["racing"],
+                                date_fields={"Start": "DATE", "Target": "DATE"})
+            out = run(client)
+        finally:
+            sr.MAX_MUTATIONS = saved
+        self.assertEqual(written_fields(client), [(4000, "add"), (4000, "Tier"), (4000, "Kind"), (4000, "Area")])
+        items = sr.read_items(client, "openzigs", 1)
+        self.assertEqual(items[4000]["values"], {"Tier": "Next", "Kind": "Issue", "Area": "racing"})
+        self.assertEqual(items[16]["values"]["Target"], "2026-01-02")
+        self.assertIn("write budget of 4 reached: 6 writes on 3 issues continue on the next run", out)
+        self.assertIn("summary: added 1, changed 1, unchanged 0, skipped 3", out)
+
+    def test_fields_are_written_by_class_across_the_run_newest_first(self):
+        client = FakeClient(corpus(), area_options=["racing"])
+        run(client)
+        writes = written_fields(client)
+        classes = [sr.WRITE_CLASS[None if f == "add" else f] for _, f in writes]
+        self.assertEqual(classes, sorted(classes))
+        self.assertEqual([n for n, f in writes if f == "add"], [901, 785, 16])
+
+    def test_the_next_run_starts_with_the_deferred_add(self):
+        saved = sr.MAX_MUTATIONS
+        sr.MAX_MUTATIONS = 2
+        try:
+            client = FakeClient(corpus(), area_options=["racing"], date_fields={"Start": "DATE", "Target": "DATE"})
+            run(client)
+            self.assertEqual(written_fields(client), [(901, "add"), (785, "add")])
+            client.writes.clear()
+            run(client)
+        finally:
+            sr.MAX_MUTATIONS = saved
+        self.assertEqual(written_fields(client), [(16, "add"), (901, "Tier")])
+
+    def test_two_runs_on_consecutive_days_write_no_dates_on_the_second(self):
+        client = FakeClient(corpus(), area_options=["racing"])
+        run(client)
+        self.assertIn((785, "Target"), written_fields(client))
+        client.writes.clear()
+        out = run(client, now=NOW + dt.timedelta(days=1))
+        self.assertEqual(client.writes, [])
+        self.assertIn("summary: added 0, changed 0, unchanged 3, skipped 0", out)
+        # and the next Monday, a week further on, moves them once
+        run(client, now=NOW + dt.timedelta(days=5))
+        self.assertEqual(sorted(f for _, f in written_fields(client)), ["Start", "Target", "Target"])
+
     def test_status_update_posted_once_a_week(self):
         client = FakeClient(corpus(), area_options=["racing"],
                             updates=[{"createdAt": "2026-10-10T00:00:00Z", "status": "AT_RISK"}])
@@ -611,6 +706,38 @@ class Sync(unittest.TestCase):
         client = FakeClient(corpus(), area_options=["racing"])
         run(client)
         self.assertEqual(client.posted, [])
+
+
+class Order(unittest.TestCase):
+    def test_add_then_placing_fields_then_progress_then_dates(self):
+        planned = [(3, "Target", "x"), (3, "Tier", "Now"), (9, "Start", "x"), (2, sr.ADD, "I_2"),
+                   (9, "Progress %", 5), (9, "Area", "racing"), (2, "Kind", "Bug"), (9, sr.ADD, "I_9")]
+        self.assertEqual([(n, f) for n, f, _ in sr.in_priority_order(planned)],
+                         [(9, None), (2, None), (9, "Area"), (3, "Tier"), (2, "Kind"),
+                          (9, "Progress %"), (9, "Start"), (3, "Target")])
+
+
+class HourlyCap(unittest.TestCase):
+    def test_writes_past_the_hourly_cap_wait_for_the_hour(self):
+        clock = [0.0]
+        client = FakeClient(corpus())
+        client.clock = lambda: clock[0]
+        client.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+        saved = sr.HOURLY_WRITE_CAP, sr.MUTATION_INTERVAL_S
+        sr.HOURLY_WRITE_CAP, sr.MUTATION_INTERVAL_S = 3, 1.0
+        started = []
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                for n in range(5):
+                    client.mutate("status %d" % n, sr.STATUS_UPDATE)
+                    started.append(client._recent[-1])
+        finally:
+            sr.HOURLY_WRITE_CAP, sr.MUTATION_INTERVAL_S = saved
+        self.assertEqual(started[:3], [1.0, 2.0, 3.0])  # one a second
+        self.assertEqual(started[3:], [3601.0, 3602.0])  # then an hour after the first
+        self.assertEqual(len(client.posted), 5)
+        self.assertIn("pausing 3598 s: 3 writes in the last hour", out.getvalue())
 
 
 class Token(unittest.TestCase):
@@ -645,6 +772,71 @@ class Token(unittest.TestCase):
             urllib.request.urlopen = saved
         self.assertIn("401 Bad credentials", str(caught.exception))
         self.assertNotIn(secret, str(caught.exception))
+
+    def test_an_http_error_with_no_body_names_its_reason(self):
+        import urllib.error
+        import urllib.request
+
+        def fail(request, timeout):
+            raise urllib.error.HTTPError(sr.API_URL, 503, "Service Unavailable", {}, io.BytesIO(b""))
+
+        saved = urllib.request.urlopen
+        urllib.request.urlopen = fail
+        try:
+            with self.assertRaises(sr.GraphQLError) as caught:
+                sr.Client("t", False).query("query{viewer{login}}")
+        finally:
+            urllib.request.urlopen = saved
+        self.assertEqual(str(caught.exception), "GitHub API HTTP 503 Service Unavailable")
+
+
+class Failure(unittest.TestCase):
+    """#4162: the 2026-12-08 run ended in exit 1; every failure names itself last."""
+
+    def main_with(self, client, token="ghs_secretvalue123"):
+        from contextlib import redirect_stderr
+        saved_client, saved_env = sr.Client, os.environ.get("GH_TOKEN")
+        sr.Client = lambda _token, _dry_run: client
+        os.environ["GH_TOKEN"] = token
+        err = io.StringIO()
+        try:
+            with redirect_stdout(io.StringIO()), redirect_stderr(err):
+                code = sr.main(["--org", "openzigs", "--project", "1"])
+        finally:
+            sr.Client = saved_client
+            if saved_env is None:
+                os.environ.pop("GH_TOKEN")
+            else:
+                os.environ["GH_TOKEN"] = saved_env
+        return code, err.getvalue()
+
+    def failing_on_writes(self, error):
+        client = FakeClient(corpus(), area_options=["racing"], date_fields={"Start": "DATE", "Target": "DATE"})
+        sr.MUTATION_INTERVAL_S = 0
+        real = client._post
+
+        def post(query, variables):
+            if query is sr.SET_VALUE:
+                raise error
+            return real(query, variables)
+
+        client._post = post
+        return client
+
+    def test_a_graphql_error_is_the_last_line(self):
+        code, err = self.main_with(self.failing_on_writes(
+            sr.GraphQLError("Something went wrong while executing your query.")))
+        self.assertEqual(code, 1)
+        self.assertEqual(err.strip().splitlines()[-1],
+                         "sync-roadmap: failed with 4 writes sent: GraphQLError: "
+                         "Something went wrong while executing your query.")
+
+    def test_any_other_exception_says_its_class_and_never_the_token(self):
+        code, err = self.main_with(self.failing_on_writes(
+            ValueError("Invalid header value b'bearer ghs_secretvalue123\\n'")), token="ghs_secretvalue123\n")
+        self.assertEqual(code, 1)
+        self.assertIn("failed with 4 writes sent: ValueError: Invalid header value b'bearer [token]\\n'", err)
+        self.assertNotIn("ghs_secretvalue123", err)
 
 
 if __name__ == "__main__":

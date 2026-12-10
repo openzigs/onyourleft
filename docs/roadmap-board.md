@@ -30,8 +30,20 @@ the changes are made. `--status-update` also posts the weekly status update (bel
 - Runs twice, changes nothing the second time: values are written only where they differ, and
   adding an issue that is already on the board returns the item that is there (measured
   2026-10-14).
-- At most 399 writes a run, about one a second. The first fill needs more than that (about 960
-  planned changes in the dry run of 2026-10-14) and carries on over the next nights.
+- **Writes in priority order, across the whole run** ([#4162](https://github.com/openzigs/onyourleft/issues/4162)):
+  first every missing issue is added, then Tier, Kind and Area, then Progress % and Sub-issues
+  done, then Start and Target last; the newest issue first within each. So a run that runs out of
+  budget leaves old issues' dates for the next night, never a new issue off the board. Until
+  #4162 it went issue by issue in number order, and from 2026-12-05 the budget ran out on the old
+  issues' nightly re-dating every night: new issues were never added.
+- At most 1350 writes a run, about one a second (37 a minute, measured on run 48373039570) and
+  never more than 450 in any hour: GitHub's secondary limit is 500 content-creating requests an
+  hour, so the run waits out the hour, printing `pausing N s`, when it gets there. A full run is
+  about 2 h 15 min, inside the job's 165-minute `timeout-minutes`. Whatever is left carries on the
+  next night, and the run says how many writes on how many issues that is.
+- A run ends with `writes: N in M min` when it wrote anything, and a failed one with
+  `sync-roadmap: failed with N writes sent: <exception class>: <message>` as its last line (the
+  workflow runs Python unbuffered for that). The token is never in it.
 
 ## The fields
 
@@ -55,15 +67,17 @@ prints that it skipped it.
 Recomputed every night from the epic's direct sub-issues, so the bar moves as work closes:
 
 - **Closed epic:** the date it closed.
-- **Open epic with no open sub-issues** (none at all, or all closed): today.
+- **Open epic with no open sub-issues** (none at all, or all closed): the end of this week.
 - **Otherwise:** today + ⌈open sub-issues ÷ weekly pace⌉ weeks, where the weekly pace is the
   sub-issues closed in the last 28 days ÷ 4. If none closed in 28 days, the last 90 days' closes
   ÷ (90/7). A reopened sub-issue counts as open, not as a close.
 - **No sub-issue closed in 90 days:** Target is **cleared**, so the epic has no bar, and the weekly
   status update lists it under **No recent progress**.
-- Never more than 730 days (two years) ahead.
-- An open epic's Target is today + N weeks, so it moves each night even when nothing closed: "the
-  second run changes nothing" holds within a day, not across days.
+- Never more than 104 weeks (two years) ahead.
+- **Rounded up to the Sunday** that ends its week ([#4162](https://github.com/openzigs/onyourleft/issues/4162)).
+  An unchanged forecast is therefore the same date all week and moves once, on the Monday, so "the
+  second run changes nothing" holds across days too. Before #4162 an open epic's Target was today +
+  N weeks and every open epic and sub-issue was re-dated every night.
 
 ### The issues inside an epic
 
@@ -73,7 +87,7 @@ with no epic is left undated.
 - **Closed sub-issue:** Start = the day it was created, Target = the day it closed.
 - **Open sub-issues**, ordered by own tier (Now, Next, Later) before an inherited one, then the tier
   it resolves to, then issue number: the k-th gets Target = today + ⌈k ÷ the epic's weekly pace⌉
-  weeks (same pace and 730-day cap as above), and Start = Target − 7 days, or its creation day if
+  weeks (same pace, 104-week cap and Sunday rounding as above), and Start = Target − 7 days, or its creation day if
   that is later. The epic's Target is its last open sub-issue's, so the two always agree.
 - **No pace:** the open sub-issues' Targets are cleared (Start is the creation day).
 - A sub-issue that is itself an epic is dated as an epic.

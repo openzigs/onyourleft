@@ -20,15 +20,19 @@
 #   4. SETS Tier, Kind, Area, Progress % and Sub-issues done, only where the
 #      value differs, and on epics and their direct sub-issues the dates Start and Target (#1391),
 #      from the sub-issues' closes, so the Roadmap view draws bars. NEVER touches
-#      Status: GitHub's built-in workflows own it.
+#      Status: GitHub's built-in workflows own it. Steps 3 and 4 are planned for
+#      the whole run and then written in priority order (#4162): adds, then Tier,
+#      Kind and Area, then progress, then dates, newest issue first in each.
 #   5. With --status-update, posts a weekly status update unless one was posted
 #      in the last 6 days. It lists the open issues with no `area:` label, the
 #      Unranked ones (docs/agents/filing-issues.md) and the open epics with no
 #      recent progress, and every run prints the label gaps' count.
 #
-# Writes are throttled to about one a second and capped below 400 a run (GitHub's
-# secondary limit is about 80 content-creating requests a minute and 500 an
-# hour); a first fill that hits the cap carries on the next night. Running it
+# Writes are throttled to about one a second and to 450 in any hour (GitHub's
+# secondary limit is 80 content-creating requests a minute and 500 an hour), and
+# capped at MAX_MUTATIONS a run; whatever the cap leaves carries on the next
+# night. Projected dates are rounded up to a Sunday, so an unchanged forecast is
+# written once a week, not every night (#4162). Running it
 # twice changes nothing the second time: addProjectV2ItemById on an issue that is
 # already on the board returns the SAME item (measured 2026-10-14 on #1348: two
 # calls, one item id, one createdAt), and every field write is skipped when the
@@ -38,6 +42,7 @@
 # line, tested by scripts/sync-roadmap.test.py.
 
 import argparse
+import collections
 import datetime as dt
 import json
 import os
@@ -49,14 +54,20 @@ import urllib.request
 REPO_OWNER = "openzigs"
 REPO_NAME = "onyourleft"
 CLOSED_WINDOW_DAYS = 30
-MAX_MUTATIONS = 399
+# Three hours' worth of HOURLY_WRITE_CAP: about 2 h 10 min of job at the measured
+# pace, inside roadmap.yml's timeout-minutes (#4162).
+MAX_MUTATIONS = 1350
 MUTATION_INTERVAL_S = 1.0
+# GitHub's secondary limit is 500 content-creating requests an hour; at the
+# pause above a run reaches that in about 13 minutes, so it then waits.
+HOURLY_WRITE_CAP = 450
 STATUS_UPDATE_MIN_AGE_DAYS = 6
 STATUS_UPDATE_WINDOW_DAYS = 7
 STATUS_LIST_CAP = 40
 PACE_WINDOW_DAYS = 28
 PACE_FALLBACK_DAYS = 90
-TARGET_CAP_DAYS = 730
+# Two years, in whole weeks so that a capped date moves on the same day as the rest (#4162).
+TARGET_CAP_WEEKS = 104
 
 # Precedence is the field's option order: the first of these an issue carries
 # wins. `priority: high` is the owner's device-check list (#733).
@@ -181,23 +192,33 @@ def _weeks_for(k, subs, now):
     return -(-k * PACE_FALLBACK_DAYS // (7 * slow))
 
 
+def week_end(day):
+    """The Sunday on or after `day`: the ISO week's last day.
+
+    Every projected date is rounded up to one (#4162), so a forecast that has not
+    changed gives the same date on all seven days of a week and the board is
+    written once a week, not every night.
+    """
+    return day + dt.timedelta(days=6 - day.weekday())
+
+
 def _ahead(now, weeks):
-    return now.date() + dt.timedelta(days=min(weeks * 7, TARGET_CAP_DAYS))
+    return week_end(now.date() + dt.timedelta(weeks=min(weeks, TARGET_CAP_WEEKS)))
 
 
 def target_of(epic, now):
     """The projected end, as "YYYY-MM-DD"; None (cleared) when nothing has closed in 90 days.
 
     Closed: the epic's own close. Open: today + ceil(open sub-issues / weekly
-    pace) weeks, capped at TARGET_CAP_DAYS ahead: the same as its last open
-    sub-issue's Target, see sub_dates.
+    pace) weeks, capped at TARGET_CAP_WEEKS ahead, rounded up to the week's end:
+    the same as its last open sub-issue's Target, see sub_dates.
     """
     if epic["state"] == "CLOSED":
         return _date(epic["closedAt"]).isoformat()
     subs = epic.get("subs", [])
     open_count = sum(1 for s in subs if s["state"] == "OPEN")
     if open_count == 0:
-        return now.date().isoformat()
+        return week_end(now.date()).isoformat()
     weeks = _weeks_for(open_count, subs, now)
     return None if weeks is None else _ahead(now, weeks).isoformat()
 
@@ -210,7 +231,8 @@ def sub_dates(epic, lookup, now):
 
     Closed: createdAt to closedAt. Open, in order of own tier (Now, Next, Later)
     before an inherited one, then the resolved tier, then number: the k-th gets
-    Target today + ceil(k / pace) weeks (capped), Start = Target - 7 days or its
+    Target today + ceil(k / pace) weeks (capped, rounded up to the week's end,
+    see week_end), Start = Target - 7 days or its
     createdAt if later. With no pace the Target is None (cleared) and Start is
     createdAt. A sub-issue that is itself an epic counts in the order but is
     written by desired_fields as an epic, so its own dates win.
@@ -281,6 +303,20 @@ def field_changes(desired, current):
         for field in MANAGED_FIELDS
         if field in desired and not _same(field, desired[field], current.get(field))
     ]
+
+
+# The order a run spends its write budget in (#4162), whole run first, not issue
+# by issue: putting a missing issue on the board, then the fields that place it
+# (Tier, Kind, Area), then its progress, then the dates last. Within a class the
+# newest issue goes first, so a budget that runs out leaves the oldest work.
+ADD = None  # the field of a planned write that adds the issue to the board
+WRITE_CLASS = {ADD: 0, TIER: 1, KIND: 1, AREA: 1, PROGRESS: 2, SUBS_DONE: 2, START: 3, TARGET: 3}
+
+
+def in_priority_order(planned):
+    """[(number, field, value)] sorted by WRITE_CLASS, then newest issue, then field order."""
+    return sorted(planned, key=lambda w: (WRITE_CLASS[w[1]], -w[0],
+                                          -1 if w[1] is ADD else MANAGED_FIELDS.index(w[1])))
 
 
 def should_add(issue):
@@ -417,6 +453,9 @@ class Client:
         self.dry_run = dry_run
         self.mutations = 0
         self._last = 0.0
+        self._recent = collections.deque()  # when each write in the last hour started
+        self.clock = time.monotonic
+        self.sleep = time.sleep
 
     def _post(self, query, variables):
         body = json.dumps({"query": query, "variables": variables}).encode()
@@ -439,7 +478,7 @@ class Client:
                 message = json.load(error).get("message", "")
             except (ValueError, AttributeError):
                 message = ""
-            raise GraphQLError("GitHub API HTTP %d %s" % (error.code, message)) from None
+            raise GraphQLError("GitHub API HTTP %d %s" % (error.code, message or error.reason or "")) from None
         except urllib.error.URLError as error:
             raise GraphQLError("GitHub API unreachable: %s" % error.reason) from None
         if payload.get("errors"):
@@ -457,14 +496,21 @@ class Client:
         print(("would " if self.dry_run else "") + description)
         if self.dry_run:
             return None
-        wait = MUTATION_INTERVAL_S - (time.monotonic() - self._last)
+        wait = MUTATION_INTERVAL_S - (self.clock() - self._last)
+        while self._recent and self.clock() - self._recent[0] >= 3600:
+            self._recent.popleft()
+        if len(self._recent) >= HOURLY_WRITE_CAP:
+            hour_wait = self._recent[0] + 3600 - self.clock()
+            print("pausing %d s: %d writes in the last hour, GitHub allows 500" % (hour_wait, len(self._recent)))
+            wait = max(wait, hour_wait)
         if wait > 0:
-            time.sleep(wait)
+            self.sleep(wait)
         self.mutations += 1
+        self._recent.append(self.clock())
         try:
             return self._post(query, variables)
         finally:
-            self._last = time.monotonic()
+            self._last = self.clock()
 
 
 ISSUE_FIELDS = """
@@ -820,7 +866,7 @@ def sync(client, org, project_number, status_update, now):
     ensure_date_fields(client, project_id, fields)
 
     counts = {"added": 0, "changed": 0, "unchanged": 0, "skipped": 0}
-    deferred = 0
+    planned = []  # (number, field or ADD, value)
     for number in sorted(issues):
         issue = issues[number]
         item = items.get(number)
@@ -830,31 +876,37 @@ def sync(client, org, project_number, status_update, now):
         if item is None:
             if not should_add(issue):
                 continue
-            if not client.budget_left():
-                deferred += 1
-                counts["skipped"] += 1
-                continue
-            data = client.mutate("add #%d %s" % (number, issue["title"]), ADD_ITEM,
-                                 project=project_id, content=issue["id"])
-            item = {"id": data and data["addProjectV2ItemById"]["item"]["id"], "values": {}}
-            counts["added"] += 1
+            planned.append((number, ADD, issue["id"]))
         changes = [
             (f, v)
-            for f, v in field_changes(desired_fields(issue, lookup, now, sub_date_map), item["values"])
+            for f, v in field_changes(desired_fields(issue, lookup, now, sub_date_map),
+                                      item["values"] if item else {})
             if f in fields
         ]
         if not changes:
             counts["unchanged"] += 1
-            continue
+        planned.extend((number, f, v) for f, v in changes)
+
+    item_ids = {n: item["id"] for n, item in items.items()}
+    changed, written, deferred, started = set(), set(), [], time.monotonic()
+    for number, field_name, value in in_priority_order(planned):
+        # Every add comes before every field write, so an issue whose add is
+        # deferred has its field writes deferred with it.
         if not client.budget_left():
-            deferred += 1
-            counts["skipped"] += 1
+            deferred.append(number)
             continue
-        for field_name, value in changes:
-            if not client.budget_left():
-                break
-            write_field(client, project_id, item["id"], fields, number, field_name, value)
-        counts["changed"] += 1
+        if field_name is ADD:
+            data = client.mutate("add #%d %s" % (number, issues[number]["title"]), ADD_ITEM,
+                                 project=project_id, content=value)
+            item_ids[number] = data and data["addProjectV2ItemById"]["item"]["id"]
+            counts["added"] += 1
+        else:
+            write_field(client, project_id, item_ids[number], fields, number, field_name, value)
+            changed.add(number)
+        written.add(number)
+    counts["changed"] = len(changed)
+    # Nothing at all written this run, for want of budget.
+    counts["skipped"] += len(set(deferred) - written)
 
     # On the board but outside the read window: left exactly as they are.
     counts["skipped"] += sum(1 for n in items if n not in issues)
@@ -863,7 +915,10 @@ def sync(client, org, project_number, status_update, now):
         maybe_post_status_update(client, project_id, project["statusUpdates"]["nodes"], lookup, now)
 
     if deferred:
-        print("write budget of %d reached: %d issues continue on the next run" % (MAX_MUTATIONS, deferred))
+        print("write budget of %d reached: %d writes on %d issues continue on the next run"
+              % (MAX_MUTATIONS, len(deferred), len(set(deferred))))
+    if client.mutations:
+        print("writes: %d in %.1f min" % (client.mutations, (time.monotonic() - started) / 60))
     print(gaps_line(list(lookup.values())))
     print(summary_line(counts) + (" (dry run)" if client.dry_run else ""))
 
@@ -883,10 +938,24 @@ def main(argv=None):
     client = Client(token, args.dry_run)
     try:
         sync(client, args.org, args.project, args.status_update, dt.datetime.now(dt.timezone.utc))
-    except GraphQLError as error:
-        print("sync-roadmap: %s" % error, file=sys.stderr)
+    except Exception as error:  # every failure says why (#4162), not a GraphQL error alone
+        print(failure_line(error, client.mutations, token), file=sys.stderr)
         return 1
     return 0
+
+
+def failure_line(error, writes, token):
+    """The one line a failed run ends with: its class and message, never the token.
+
+    The token is only ever in a request header, but an exception raised while
+    building one (a token with a stray newline) can quote that header, so it is
+    taken out of the message whatever raised it.
+    """
+    message = str(error)
+    for secret in {token, token.strip()}:
+        if secret:
+            message = message.replace(secret, "[token]")
+    return "sync-roadmap: failed with %d writes sent: %s: %s" % (writes, type(error).__name__, message)
 
 
 if __name__ == "__main__":
