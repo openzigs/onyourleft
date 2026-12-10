@@ -33,7 +33,7 @@ import { SectionHeading } from '../../design/SectionHelp';
 import { StatusMessage } from '../../design/StatusMessage';
 import { Stepper } from '../../design/Stepper';
 import type { StorageManagerLike } from '../../support/persistent-storage';
-import { hrefFor, routeById } from '../../shell/routes';
+import { FIND_THRESHOLD_ROUTE, hrefFor, routeById } from '../../shell/routes';
 import { formatMass, massIn, massUnit, measurementText } from '../../units/format';
 import { KIT_PALETTE } from '../../game/bicycle';
 import { type PanelMessage } from './shared';
@@ -958,7 +958,8 @@ export const THRESHOLDS_LINK_TEXT = 'Set your thresholds on Analysis';
  * for them in *You*, and they are set on Analysis (`AnalysisView.tsx` §"Your
  * thresholds"), whose kept-visible sentence stays there: moving them would
  * move sentences to another route. So this is one sentence and a link, and
- * reads nothing: no port, no store.
+ * reads nothing: no port, no store. Since #3688 a second link follows, to
+ * Find your threshold, for a rider with no number to set.
  */
 function ThresholdsPointer(): JSX.Element {
   return (
@@ -970,6 +971,12 @@ function ThresholdsPointer(): JSX.Element {
       <p className="oyl-muted">{THRESHOLDS_ARE_ON_ANALYSIS}</p>
       <p>
         <a href={hrefFor(routeById('analysis'))}>{THRESHOLDS_LINK_TEXT}</a>
+      </p>
+      {/* #3688: to the screen that finds one, named by that screen's title.
+        ⚠️ A link with no sentence of its own: #1013's one line per section is
+        the sentence above (`a11y/section-lines.a11y.test.tsx`). */}
+      <p>
+        <a href={hrefFor(FIND_THRESHOLD_ROUTE)}>{FIND_THRESHOLD_ROUTE.title}</a>
       </p>
     </section>
   );

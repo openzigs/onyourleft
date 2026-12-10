@@ -167,6 +167,8 @@
     "Asking for a ride analysis sends your threshold power to the model you chose, and a re-plan during the ride sends your instance each block’s power as a share of it, never in watts.",
     "Your threshold heart rate is not sent.",
     "Threshold power (W)",
+    "Don’t know it?",
+    "Find your threshold",
     "Threshold heart rate (bpm)",
     "Leave one blank to go back to the assumed default.",
     "Save thresholds",
@@ -479,7 +481,8 @@
     "You ride in the house kit.",
     "Your thresholds",
     "Threshold power and threshold heart rate are set on the Analysis screen.",
-    "Set your thresholds on Analysis"
+    "Set your thresholds on Analysis",
+    "Find your threshold"
   ],
   "settings empty/look-and-sound": [
     "All settings",
@@ -2289,6 +2292,8 @@
     "Asking for a ride analysis sends your threshold power to the model you chose, and a re-plan during the ride sends your instance each block’s power as a share of it, never in watts.",
     "Your threshold heart rate is not sent.",
     "Threshold power (W)",
+    "Don’t know it?",
+    "Find your threshold",
     "Threshold heart rate (bpm)",
     "Leave one blank to go back to the assumed default.",
     "Save thresholds",
@@ -2664,7 +2669,8 @@
     "You ride in the house kit.",
     "Your thresholds",
     "Threshold power and threshold heart rate are set on the Analysis screen.",
-    "Set your thresholds on Analysis"
+    "Set your thresholds on Analysis",
+    "Find your threshold"
   ],
   "settings populated/look-and-sound": [
     "All settings",
