@@ -12018,6 +12018,15 @@ html:has(.oyl-open-world__go) {
     display: none;
   }
 
+  /* #3700, the owner's ruling of 2026-12-09: so the group ride's setup does
+     not say *You can change it while you ride* where the ride draws no
+     control to change it with. Under this same query, so the two cannot
+     drift apart. Not rendered, so it is not in the select's description
+     either: a screen reader hears the first sentence alone. */
+  .oyl-game__group-pull-ride-note {
+    display: none;
+  }
+
   /* #3424: nor the group's target, a fourth row, for the same reason; and
      it has no pad button to step it instead. ⚠️ For the owner's ruling. */
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
