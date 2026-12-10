@@ -714,6 +714,13 @@ export function WorkoutPanel({
                 {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
               </Button>
             )}
+            {/*
+              D1, #3833: *More*, LAST on the row of the controls that end or
+              change the workout. On a line of its own under the row it
+              pushed *Keep the plan* past #692's fold margin on the tablet in
+              the shell; on the row it costs width, not height.
+            */}
+            {endAndSave === undefined ? null : <KeepRidingWithout onEnd={onEnd} />}
           </div>
         </FoldDock>
         {control?.line === undefined ? null : (
@@ -723,7 +730,6 @@ export function WorkoutPanel({
             {control.line}
           </p>
         )}
-        {endAndSave === undefined ? null : <KeepRidingWithout onEnd={onEnd} />}
         {workout.ergSwitch !== 'off' ? null : (
           // The answer to the rider's own press, so it is `live` (#445).
           <StatusMessage tone="info" live>
