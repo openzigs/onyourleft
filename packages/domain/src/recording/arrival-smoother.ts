@@ -50,10 +50,11 @@
  *
  * ## Why not the notification's own event-time counter
  *
- * The owner's ruling on #4129 allows either. The counter is in Cycling Power's
- * crank and wheel data and nowhere in FTMS Indoor Bike Data, which is what a
- * trainer's power, cadence and speed arrive on, and a heart-rate strap carries
- * none at all — and the strap lost seconds on the same ride. An arrival
+ * The owner's ruling on #4129 allows either. A sub-second counter is in
+ * Cycling Power's optional crank and wheel data only; FTMS Indoor Bike Data,
+ * which a trainer's power, cadence and speed arrive on, carries at most an
+ * optional elapsed time in whole seconds, and a heart-rate strap carries no
+ * time at all — and the strap lost seconds on the same ride. An arrival
  * smoother covers every source the same way and needs nothing from the device.
  */
 
