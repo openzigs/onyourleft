@@ -26,7 +26,10 @@ import {
   CUE_LEVEL_KINDS,
   CUE_LINE_UP_SEAT,
   CUE_NEXT_UP_AHEAD_MS,
+  CUE_PAST_FRONT_METRES,
   CUE_PLACE_GRACE_MS,
+  GROUP_BIKE_LENGTH_METRES,
+  GROUP_LINE_SPACING_METRES,
   RIDER_ROLES,
   ROTATION_RIDER_PULL_MS,
   ROTATION_WINDOW_MS,
@@ -39,6 +42,7 @@ import {
   startCues,
   stepCues,
   type CueKind,
+  type GroupBot,
   type LineMember,
   type RotationView,
   type MemberView,
@@ -684,8 +688,11 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
   /** Where the test puts the rider for a tick, given where a rider who holds their place would be. */
   type Placed = (session: GroupRideSession, held: MemberView, seconds: number) => MemberView;
 
-  /** How far behind a wheel the rider on rails holds, metres: the bots' own gap. */
-  const WHEEL_GAP_METRES = 0.65;
+  /**
+   * How far behind a wheel the rider on rails holds, front wheel to front wheel, metres: the
+   * line's own spacing, a bike and the bots' 0.65 m gap (#3633; the gap alone until then).
+   */
+  const WHEEL_GAP_METRES = GROUP_LINE_SPACING_METRES;
 
   const botAt = (session: GroupRideSession, id: string | undefined): MemberView =>
     session.state.bots[id ?? ''] as MemberView;
@@ -714,7 +721,12 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
    * is read and never written, so a test may place them. Every tick's session,
    * a simulation step apart.
    */
-  function onRails(seconds: number, placed: Placed): readonly GroupRideSession[] {
+  function onRails(
+    seconds: number,
+    placed: Placed,
+    /** The session as the tick begins, for a test that places a bot as well (#3633). */
+    moved: (session: GroupRideSession, seconds: number) => GroupRideSession = (session) => session,
+  ): readonly GroupRideSession[] {
     let session = startGroupRideSession({
       choice: { targetSpeed: SCRIPT_TARGET_MPS, bots: 3, level: 'learn' },
       profile: SCRIPT_FLAT,
@@ -725,6 +737,7 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
     const ridden: GroupRideSession[] = [];
     const ticks = Math.round(seconds / SIMULATION_STEP_SECONDS);
     for (let tick = 0; tick < ticks; tick += 1) {
+      session = moved(session, session.state.atMs / 1_000);
       session = stepGroupRideSession(session, {
         ticks: 1,
         rider: placed(session, held(session), session.state.atMs / 1_000),
@@ -816,22 +829,51 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
   it('behind their seat: the rider the line has behind them is up the road of them, and they are told to move up', async () => {
     // In the line with a bot on their wheel, the rider drops back until that bot is ahead
     // of them on the road, no further off their own wheel than a rider who still has it.
+    // #3633: at the line's real length that bot rides a bike and a gap behind the rider and
+    // never comes up beside them while they still have their own wheel, so the test places
+    // it there as well, as it places the rider.
     let from: number | undefined;
-    const ridden = onRails(120, (session, own, seconds) => {
-      const { order, aside, phase } = session.state.rotation;
-      const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
-      const behind = order[seat + 1];
-      if (from === undefined && !(seat > 0 && behind !== undefined && aside === null)) return own;
-      if (from === undefined && (phase !== 'steady' || seconds < 40)) return own;
-      from ??= seconds;
-      if (seconds - from >= 8 || seat <= 0 || behind === undefined) return own;
-      const wheel = botAt(session, order[seat - 1]);
-      const follower = botAt(session, behind);
-      return {
-        distanceM: Math.max(aheadAt(wheel) - 1.9, aheadAt(follower) - 0.8),
-        speedMps: wheel.speedMps,
-      };
-    });
+    let follower: string | undefined;
+    const dropping = (seconds: number): boolean =>
+      from !== undefined && seconds - from < 8 && follower !== undefined;
+    const ridden = onRails(
+      120,
+      (session, own, seconds) => {
+        const { order, aside, phase } = session.state.rotation;
+        const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+        const behind = order[seat + 1];
+        if (from === undefined && !(seat > 0 && behind !== undefined && aside === null)) return own;
+        if (from === undefined && (phase !== 'steady' || seconds < 40)) return own;
+        from ??= seconds;
+        follower ??= behind;
+        if (!dropping(seconds) || seat <= 0 || behind !== follower) return own;
+        const wheel = botAt(session, order[seat - 1]);
+        return {
+          distanceM: aheadAt(wheel) - GROUP_BIKE_LENGTH_METRES - CUE_GAP_METRES + 0.1,
+          speedMps: wheel.speedMps,
+        };
+      },
+      (session, seconds) => {
+        if (!dropping(seconds) || follower === undefined) return session;
+        const { order } = session.state.rotation;
+        const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
+        if (seat <= 0 || order[seat + 1] !== follower) return session;
+        const wheel = botAt(session, order[seat - 1]);
+        const bot = session.state.bots[follower] as GroupBot;
+        // Up the road of where the rider is placed, and still behind the wheel ahead of them.
+        const placedAt = wheel.distanceM - GROUP_BIKE_LENGTH_METRES - CUE_GAP_METRES + 0.1;
+        return {
+          ...session,
+          state: {
+            ...session.state,
+            bots: {
+              ...session.state.bots,
+              [follower]: { ...bot, distanceM: placedAt + 0.6, speedMps: wheel.speedMps },
+            },
+          },
+        };
+      },
+    );
     const { session } = cued(ridden, 'move-up');
     expect(session.state.atMs / 1_000 - (from as number)).toBeGreaterThanOrEqual(
       CUE_PLACE_GRACE_MS / 1_000,
@@ -855,8 +897,9 @@ describe('where to be, on the real HUD — #3622, the owner’s ruling of 2026-1
       const seat = order.indexOf(GROUP_RIDE_RIDER_ID);
       if (seconds < 20 || seconds >= 30 || seat <= 0) return own;
       const wheel = botAt(session, order[seat - 1]);
-      // Past the wheel band up the road of that wheel, and a little behind the front.
-      const by = seconds < 22 ? -17 : 1.15;
+      // Past the wheel band up the road of that wheel, clear of its front wheel by that band
+      // (#3633: a bike length more than until then), and behind the front.
+      const by = seconds < 22 ? -17 : GROUP_BIKE_LENGTH_METRES + CUE_PAST_FRONT_METRES + 0.4;
       return { distanceM: aheadAt(wheel) + by, speedMps: wheel.speedMps };
     });
     const { session } = cued(ridden, 'drop-back');

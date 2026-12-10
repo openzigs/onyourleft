@@ -1838,20 +1838,34 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
       .map((each) => GROUP_RIDE_CUE_SOUND[each.kind]);
 
   /**
-   * How long a ride that cues rides on once the line has waited and the rider
-   * pedals again, frames: 25 s, in which they are back on the line and have
-   * its front, so the ride selects a second kind of cue.
+   * How long a ride that cues rides on at most once the line has waited and
+   * the rider pedals again, frames: 2 min. It rides until a second kind of cue
+   * is selected, and a frame more so it is owed: a fixed 25 s until #3633, when
+   * the line at its real length took from 35 s to over a minute, from one run
+   * to the next, to the rider's next cue.
    */
-  const CUED_RIDE_FRAMES = 100;
+  const CUED_RIDE_FRAMES_MOST = 480;
 
-  /** A ride that cues: on a wheel, then the rider eases off so the line waits for them, and on. */
-  async function cuedRide(setup: Setup): Promise<void> {
+  /**
+   * A ride that cues: on a wheel, then the rider eases off so the line waits
+   * for them, and on until a second kind of cue. How many frames it rode on.
+   */
+  async function cuedRide(setup: Setup): Promise<number> {
     const rider = easingRider();
     await ride({ group: true, port: ridePort(), read: rider.read, ...setup }, 20);
     rider.ease();
     await untilRegroup();
     rider.pedal();
-    await frames(CUED_RIDE_FRAMES);
+    let ridden = 0;
+    while (
+      new Set(seen.selected.map((each) => each.kind)).size < 2 &&
+      ridden < CUED_RIDE_FRAMES_MOST
+    ) {
+      await frames(1);
+      ridden += 1;
+    }
+    await frames(1);
+    return ridden + 1;
   }
 
   it('plays one sound per selected cue, in order, each its kind’s, with announcements off', async () => {
@@ -1973,7 +1987,7 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
   it('leaves the port’s other calls as they are: the same ride without the group makes the same ones', async () => {
     soundsOn();
     const withGroup = recordingOutput();
-    await cuedRide({ sounds: withGroup });
+    const ridden = await cuedRide({ sounds: withGroup });
     expect(groupSounds(withGroup.calls).length).toBeGreaterThan(0);
     leave();
     pending = [];
@@ -1984,7 +1998,7 @@ describe('the group ride’s cue sounds through the ride — #3306', () => {
     const rider = easingRider();
     await ride({ port: ridePort(), sounds: alone, read: rider.read }, 20);
     rider.ease();
-    await frames(CUED_RIDE_FRAMES);
+    await frames(ridden);
     expect(field('In line'), 'the second ride rode with no group').toBeUndefined();
     // Both rides left, so each one's end is in its calls too.
     leave();
@@ -2064,6 +2078,9 @@ describe('a rider who rides off the front is told why — #3493', () => {
       await frames(1);
     }
     expect(seen.session?.role).not.toBe('off-the-front');
+    // The HUD draws on the frame after the step (#3633: the line at its real
+    // length seats the rider on its last wheel at once, with no latching between).
+    await frames(1);
     // Seated again. *In line* reads the place as it is drawn (#3501), the back
     // once the line is past. The order is not asserted here: a bot pulling off
     // as the rider comes back latches on behind them when they are the line's

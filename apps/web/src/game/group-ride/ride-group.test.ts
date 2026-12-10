@@ -14,7 +14,10 @@ import {
   CUE_CORRECTION_KINDS,
   CUE_SAME_CORRECTION_MOST,
   GROUP_MAKEUP_FACTOR_CEILING,
+  GROUP_BIKE_LENGTH_METRES,
+  GROUP_LINE_SPACING_METRES,
   GROUP_RIDE_CODE_VERSION,
+  groupWheelGapM,
   LINE_PHASES,
   RIDER_ROLES,
   ROTATION_RIDER_GRACE_MS,
@@ -795,7 +798,8 @@ describe("the rider's cue and the role strip — #3305", () => {
       expect(strip.place).toBe(screenPlace(session));
       if (seat > 0) {
         const wheel = session.state.bots[order[seat - 1] as string]?.distanceM ?? Number.NaN;
-        expect(strip.gapMetres).toBeCloseTo(wheel - session.rider.distanceM, 9);
+        // Open road between the wheels (#3633).
+        expect(strip.gapMetres).toBeCloseTo(groupWheelGapM(wheel, session.rider.distanceM), 9);
         expect(strip.gapMetres).toBeGreaterThan(0);
       }
     }
@@ -865,7 +869,8 @@ function hold(
     if (wheel === undefined) {
       speedMps = session.groupSpeedMps;
     } else {
-      const behind = wheel.distanceM - BOT_TACTIC_WHEEL_GAP_METRES - rider.distanceM;
+      // On the wheel at the line's spacing (#3633): a bike length and the wheel gap.
+      const behind = wheel.distanceM - GROUP_LINE_SPACING_METRES - rider.distanceM;
       speedMps = Math.max(0, wheel.speedMps + Math.max(-1.5, Math.min(1.5, behind)));
     }
     rider = { distanceM: rider.distanceM + speedMps * dt, speedMps };
@@ -1271,7 +1276,9 @@ describe('a drop ride — #3420', () => {
       const lastBot = bots.reduce((low, bot) =>
         bot !== undefined && (low === undefined || bot.distanceM < low.distanceM) ? bot : low,
       );
-      const behind = at > 20_000 && at <= 45_000 ? 40 : BOT_TACTIC_WHEEL_GAP_METRES;
+      // Open road, and a bike length: the odometers (#3633).
+      const behind =
+        GROUP_BIKE_LENGTH_METRES + (at > 20_000 && at <= 45_000 ? 40 : BOT_TACTIC_WHEEL_GAP_METRES);
       const speedMps = lastBot?.speedMps ?? THIRTY;
       session = stepGroupRideSession(session, {
         ticks: Math.round(frame / SIMULATION_STEP_SECONDS),
@@ -1404,7 +1411,9 @@ describe('what the rider is told of a wait — #3593, the owner’s ruling of 20
         ahead.length > 1 && nearest === sweep ? (ahead[ahead.length - 2] as string) : nearest
       ] as { readonly distanceM: number; readonly speedMps: number };
       const stopped = stoppedFrom !== undefined && at / 1_000 > stoppedFrom;
-      const riding = tail.distanceM + tail.speedMps * frame - behind(at / 1_000);
+      // `behind` is open road between the wheels (#3633), as the rules read it.
+      const riding =
+        tail.distanceM + tail.speedMps * frame - GROUP_BIKE_LENGTH_METRES - behind(at / 1_000);
       if (stopped) stoodAt ??= session.rider.distanceM;
       session = stepGroupRideSession(session, {
         ticks: Math.round(frame / SIMULATION_STEP_SECONDS),
@@ -1682,7 +1691,7 @@ describe('a paused ride freezes the whole group — #3621, the owner’s ruling 
           ? riding.groupSpeedMps
           : (wheel.distanceM +
               wheel.speedMps * (FRAME_MS / 1_000) -
-              BOT_TACTIC_WHEEL_GAP_METRES -
+              GROUP_LINE_SPACING_METRES -
               riding.rider.distanceM) /
             (FRAME_MS / 1_000);
       riding = framed(riding, Math.max(0, speedMps), {});
