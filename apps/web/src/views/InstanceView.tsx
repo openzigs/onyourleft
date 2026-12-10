@@ -21,8 +21,11 @@ import type { ModerationPort, ModerationStanding } from '../instance/moderation-
 import type { OperatePort, OperateStanding } from '../instance/operate-port';
 import type { SyncPort } from '../instance/sync-port';
 import { HostedServicePanel } from '../ride-analysis/HostedServicePanel';
+import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
 import type { HostedSettingsPort } from '../ride-analysis/hosted-settings-port';
-import { hrefFor, routeById } from '../shell/routes';
+import { ScreenNotes } from '../design/ScreenHelp';
+import { ListDetail, SELECTED_HEADING_ID, useTwoPanes } from '../shell/ListDetail';
+import { hrefFor, hrefForInstanceSection, INSTANCE_ROUTE, routeById } from '../shell/routes';
 import { InstanceDevices } from './InstanceDevices';
 import { CHANGE_NAME_TEXT, InstanceNamePanel } from './InstanceName';
 import { ConnectFlow } from './ConnectFlow';
@@ -32,6 +35,17 @@ import { RecoverAccount } from './RecoverAccount';
 import { RecoveryAddressesPanel, RecoveryNudge } from './RecoveryAddresses';
 import { LOSING_THE_KEY_TEXT, RecoveryCodesPanel } from './RecoveryCodes';
 import { SyncPanel } from './SyncPanel';
+import {
+  ALL_INSTANCE_SECTIONS_TEXT,
+  INSTANCE_SECTIONS,
+  INSTANCE_SECTIONS_LABEL,
+  NO_INSTANCE_SECTION_HEADING,
+  NO_INSTANCE_SECTION_TEXT,
+  UNREAD_ACCOUNT_CHANGES_LINE,
+  type InstanceSection,
+  type InstanceSectionId,
+} from './instance-sections';
+import { instanceLine } from './MoreView';
 
 export { RECOVERY_CODES_LEAD } from './RecoveryCodes';
 
@@ -181,6 +195,30 @@ export const INSTANCE_CONNECTED_KEPT_VISIBLE: readonly string[] = [
   LOSING_THE_KEY_TEXT,
 ];
 
+/**
+ * Each connected section's own sentences that are never tucked away — #3650.
+ * What the instance receives ({@link INSTANCE_RECEIVES_KEPT_VISIBLE}) is on
+ * the screen whatever section is chosen, so it is no section's; these are the
+ * rest of {@link INSTANCE_CONNECTED_KEPT_VISIBLE}, each in the section that
+ * holds its control, and the hosted service's agreement in its own.
+ * `a11y/kept-visible.a11y.test.tsx` opens each section and holds its list there.
+ */
+export function instanceSectionKeptVisible(
+  /** The hosted service's address, which its agreement names. */
+  hostedEndpoint: string,
+): Readonly<Record<InstanceSectionId, readonly string[]>> {
+  return {
+    connection: [DISCONNECT_KEEPS_RIDES],
+    name: [CHANGE_NAME_TEXT.earlierNames],
+    devices: [LOSING_THE_KEY_TEXT],
+    card: [],
+    sync: [],
+    'hosted-model': hostedKeptVisible(hostedEndpoint),
+    blocked: [],
+    account: [],
+  };
+}
+
 /** Said where there is no port: nothing on this platform can connect. */
 export const INSTANCE_NO_PORT =
   'This app cannot connect to an instance here, because this browser has no local store to ' +
@@ -282,7 +320,14 @@ export function InstanceView({
   statements,
   blocks,
   camera,
+  selection,
 }: {
+  /**
+   * The chosen section's id, from `#/settings/instance/selected/<section>`
+   * (#3650), or `undefined` for the list. Read only once connected; an id
+   * that names no listed section says so.
+   */
+  readonly selection?: string | undefined;
   /**
    * The device's camera, to scan the instance's card with (#2785). Without
    * one the card boxes are paste-only.
@@ -329,6 +374,19 @@ export function InstanceView({
   };
   /** This screen deleted the account on the instance (#906): said once the device is disconnected. */
   const [erased, setErased] = useState(false);
+  const two = useTwoPanes();
+  /**
+   * #3650: an action on this screen ended the connection — Disconnect, or a
+   * deleted account — so the list of sections, and the control that was
+   * pressed, are gone. Focus goes to the not-connected screen's heading
+   * rather than falling to the page.
+   */
+  const focusConnect = useRef(false);
+  useEffect(() => {
+    if (!focusConnect.current || state?.kind !== 'not-connected') return;
+    focusConnect.current = false;
+    document.getElementById(CONNECT_HEADING_ID)?.focus();
+  });
 
   /**
    * Whether this screen is still drawn (#2851). A read is four answers from
@@ -378,9 +436,12 @@ export function InstanceView({
 
   if (port === undefined) {
     return (
-      <StatusMessage tone="warning" label="No local store">
-        {INSTANCE_NO_PORT}
-      </StatusMessage>
+      <>
+        <StatusMessage tone="warning" label="No local store" className="oyl-instance-flow">
+          {INSTANCE_NO_PORT}
+        </StatusMessage>
+        <InstanceNotes />
+      </>
     );
   }
 
@@ -394,11 +455,17 @@ export function InstanceView({
     setChanges(undefined);
     setRevoked(undefined);
     setClaimed(false);
+    focusConnect.current = true;
     await read();
   }
 
   if (state === undefined) {
-    return <p className="oyl-muted">Reading this device’s connection…</p>;
+    return (
+      <>
+        <p className="oyl-muted oyl-instance-flow">Reading this device’s connection…</p>
+        <InstanceNotes />
+      </>
+    );
   }
 
   // #3742: the codes stay until the rider has typed one back — never dismissed by a glance.
@@ -415,43 +482,48 @@ export function InstanceView({
 
   if (state.kind === 'not-connected') {
     return (
-      <section className="oyl-panel" aria-labelledby="oyl-instance-connect">
-        <h2 id="oyl-instance-connect">Connect</h2>
-        {erased ? (
-          <StatusMessage tone="success" live>
-            {ERASE_ACCOUNT_TEXT.erased}
-          </StatusMessage>
-        ) : null}
-        {/* #2828: one scan, then one question about where the code came from. */}
-        <ConnectFlow
-          port={port}
-          camera={camera}
-          onConnected={(outcome, byClaim) => {
-            setErased(false);
-            setClaimed(byClaim);
-            setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
-            // ⚠️ What the screen now shows is READ BACK from the instance, not the form.
-            void read();
-          }}
-        />
-        {/* #3742: a rider who lost every device brings this one in with a recovery code. */}
-        <RecoverAccount
-          port={port}
-          onRecovered={(outcome) => {
-            setErased(false);
-            setClaimed(false);
-            // New codes from a full reset are shown even when the sign-in
-            // after it failed: the instance has already replaced the old ones.
-            setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
-            if (outcome.kind === 'connected') void read();
-          }}
-        />
-        {codesPanel}
-        <ReceivesBeforeConnect />
-        {/* #1195: with no instance on this device the panel draws nothing at
+      <>
+        <section className="oyl-panel oyl-instance-flow" aria-labelledby={CONNECT_HEADING_ID}>
+          <h2 id={CONNECT_HEADING_ID} tabIndex={-1}>
+            Connect
+          </h2>
+          {erased ? (
+            <StatusMessage tone="success" live>
+              {ERASE_ACCOUNT_TEXT.erased}
+            </StatusMessage>
+          ) : null}
+          {/* #2828: one scan, then one question about where the code came from. */}
+          <ConnectFlow
+            port={port}
+            camera={camera}
+            onConnected={(outcome, byClaim) => {
+              setErased(false);
+              setClaimed(byClaim);
+              setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
+              // ⚠️ What the screen now shows is READ BACK from the instance, not the form.
+              void read();
+            }}
+          />
+          {/* #3742: a rider who lost every device brings this one in with a recovery code. */}
+          <RecoverAccount
+            port={port}
+            onRecovered={(outcome) => {
+              setErased(false);
+              setClaimed(false);
+              // New codes from a full reset are shown even when the sign-in
+              // after it failed: the instance has already replaced the old ones.
+              setRecoveryCodes(outcome.recoveryCodes ?? port.unkeptRecoveryCodes());
+              if (outcome.kind === 'connected') void read();
+            }}
+          />
+          {codesPanel}
+          <ReceivesBeforeConnect />
+          {/* #1195: with no instance on this device the panel draws nothing at
             all; it is here so that only its own availability decides. */}
-        {sync === undefined ? null : <SyncPanel port={sync} />}
-      </section>
+          {sync === undefined ? null : <SyncPanel port={sync} />}
+        </section>
+        <InstanceNotes />
+      </>
     );
   }
 
@@ -474,170 +546,332 @@ export function InstanceView({
     </>
   );
 
-  // #2067: the panels are a screen of sections (`shell/routes.ts`
-  // §`INSTANCE_ROUTE`), so on a tablet they lie in rows across its width, in
-  // the order they are read.
-  return (
-    <div className="oyl-sections">
-      {state.kind === 'connected' ? (
-        <section className="oyl-panel" aria-labelledby="oyl-instance-connected">
-          <h2 id="oyl-instance-connected">Connected</h2>
-          <dl className="oyl-instance__facts">
-            <dt>Instance</dt>
-            <dd>{state.instanceName ?? 'This instance has no name'}</dd>
-            <dt>Address</dt>
-            <dd>{state.origin}</dd>
-            <dt>Your name there</dt>
-            <dd>{state.displayName}</dd>
-          </dl>
-          {/* #2823: after a claim, whether the server now says this device owns it. */}
-          {claimed && ownership === 'owner' ? (
-            <StatusMessage tone="success" label="Claimed" live>
-              {OWNER_CLAIM_TEXT.owned}
+  if (state.kind !== 'connected') {
+    // Signed out, unreachable or unreadable: one flow, as before #3650.
+    return (
+      <>
+        <div className="oyl-sections oyl-instance-flow">
+          <section className="oyl-panel" aria-labelledby="oyl-instance-not-signed-in">
+            <h2 id="oyl-instance-not-signed-in">Not signed in</h2>
+            <StatusMessage tone="warning" label="Not signed in" live>
+              {state.kind === 'signed-out'
+                ? `The instance at ${state.origin} no longer accepts this device’s sign-in. Disconnect, then connect again.`
+                : state.kind === 'unreadable'
+                  ? state.text
+                  : `The instance at ${state.origin} did not answer. It may be down, or this device may be offline.`}
             </StatusMessage>
-          ) : claimed && ownership === 'not-owner' ? (
-            <StatusMessage tone="warning" label="Not the owner yet" live>
-              {OWNER_CLAIM_TEXT['not-owner']}
-            </StatusMessage>
-          ) : null}
-          {/* Controls first (#666): the one action on this state is here, not
-              under the device list. */}
-          {disconnectControl}
-          {/* #909: terms the rider has not read here — new, or changed since. */}
-          {state.termsUnread && state.termsVersion !== null ? (
-            <TermsChanged
-              origin={state.origin}
-              version={state.termsVersion}
-              onRead={() => {
-                port?.markTermsRead(state.termsVersion ?? '');
+            {disconnectControl}
+          </section>
+
+          {statements === undefined ? null : (
+            <StatementsPanel
+              port={statements}
+              onErased={() => {
                 void read();
               }}
             />
-          ) : null}
-          {/* #955: only the instance's moderator is offered the link. */}
-          {standing === 'moderator' ? (
-            <p>
-              <a href={hrefFor(routeById('moderation'))}>{MODERATE_LINK_TEXT}</a>
-            </p>
-          ) : null}
-          {/* #2603: only the instance's owner is offered the link — never the deputy. */}
-          {ownership === 'owner' ? (
-            <p>
-              <a className="oyl-button oyl-button--secondary" href={hrefFor(routeById('operate'))}>
-                {OPERATE_LINK_TEXT}
-              </a>
-            </p>
-          ) : null}
-          {state.sourceUrl === null ? null : (
-            <p>
-              <a href={state.sourceUrl} target="_blank" rel="noreferrer">
-                Get the source code of this instance
-              </a>{' '}
-              (opens in a new tab).
-            </p>
           )}
-        </section>
-      ) : (
-        <section className="oyl-panel" aria-labelledby="oyl-instance-not-signed-in">
-          <h2 id="oyl-instance-not-signed-in">Not signed in</h2>
-          <StatusMessage tone="warning" label="Not signed in" live>
-            {state.kind === 'signed-out'
-              ? `The instance at ${state.origin} no longer accepts this device’s sign-in. Disconnect, then connect again.`
-              : state.kind === 'unreadable'
-                ? state.text
-                : `The instance at ${state.origin} did not answer. It may be down, or this device may be offline.`}
-          </StatusMessage>
-          {disconnectControl}
-        </section>
-      )}
 
-      {/* #906 item 2: only for a device signed in; the name shown above is read back. */}
-      {state.kind === 'connected' ? (
-        <InstanceNamePanel
-          port={port}
-          onRenamed={() => {
-            void read();
-          }}
-        />
+          {codesPanel}
+
+          {/* #1210: a sign-in this device cannot read is opened again by a card given here. */}
+          {state.kind === 'unreadable' ? (
+            <InstanceKeys port={port} camera={camera} onChange={() => void read()} />
+          ) : null}
+
+          {sync === undefined ? null : <SyncPanel port={sync} />}
+
+          <Receives />
+        </div>
+        <InstanceNotes />
+      </>
+    );
+  }
+
+  /*
+   * #3650: connected, a list of sections beside the chosen one. A section is
+   * listed only where its panel is drawn — the conditions each had on the one
+   * page before. Every listed section is MOUNTED, and `hidden` while another
+   * is chosen, as `ListDetail` keeps its own panes: a name, a hosted key or a
+   * card half typed survives a look at another section, and each panel reads
+   * the instance once, on arrival, as it did on the one page — choosing a
+   * section asks the instance nothing.
+   */
+  const listed = INSTANCE_SECTIONS.filter((section) => {
+    switch (section.id) {
+      case 'sync':
+        return sync !== undefined;
+      case 'hosted-model':
+        return hostedSettings !== undefined;
+      case 'blocked':
+        return blocks !== undefined;
+      case 'account':
+        return statements !== undefined;
+      default:
+        return true;
+    }
+  });
+  // #1208's notices not yet read are a security notice: said in the Your
+  // devices row, and the section shown first at two panes.
+  const unread = changes?.kind === 'read' && changes.notices.length > 0;
+  const shownId: string | undefined =
+    selection ?? (two ? (unread ? 'devices' : 'connection') : undefined);
+  const shown = listed.find((section) => section.id === shownId);
+
+  const rowLine = (section: InstanceSection): string =>
+    section.id === 'connection'
+      ? (instanceLine(state) ?? '')
+      : section.id === 'devices' && unread
+        ? UNREAD_ACCOUNT_CHANGES_LINE
+        : (section.line ?? '');
+
+  const list = (
+    <>
+      <ul className="oyl-pane-list oyl-instance-sections">
+        {listed.map((section) => (
+          <li key={section.id} className="oyl-pane-list__item">
+            <a
+              href={hrefForInstanceSection(section.id)}
+              data-oyl-select={section.id}
+              aria-current={section.id === shown?.id ? 'true' : undefined}
+              aria-describedby={`oyl-instance-section-${section.id}`}
+            >
+              {section.label}
+            </a>
+            <p id={`oyl-instance-section-${section.id}`} className="oyl-muted tw:mb-0">
+              {rowLine(section)}
+            </p>
+          </li>
+        ))}
+      </ul>
+      {/* The route's note, at the end of the list pane at two panes, where
+          `ListDetail` places a list–detail route's own. */}
+      {two ? <InstanceNotes /> : null}
+    </>
+  );
+
+  const body = (id: InstanceSectionId): JSX.Element | null => {
+    switch (id) {
+      case 'connection':
+        return (
+          <section className="oyl-panel" aria-labelledby="oyl-instance-connected">
+            <h2 id="oyl-instance-connected">Connected</h2>
+            <dl className="oyl-instance__facts">
+              <dt>Instance</dt>
+              <dd>{state.instanceName ?? 'This instance has no name'}</dd>
+              <dt>Address</dt>
+              <dd>{state.origin}</dd>
+              <dt>Your name there</dt>
+              <dd>{state.displayName}</dd>
+            </dl>
+            {/* #2823: after a claim, whether the server now says this device owns it. */}
+            {claimed && ownership === 'owner' ? (
+              <StatusMessage tone="success" label="Claimed" live>
+                {OWNER_CLAIM_TEXT.owned}
+              </StatusMessage>
+            ) : claimed && ownership === 'not-owner' ? (
+              <StatusMessage tone="warning" label="Not the owner yet" live>
+                {OWNER_CLAIM_TEXT['not-owner']}
+              </StatusMessage>
+            ) : null}
+            {/* Controls first (#666): the one action on this state is here, not
+                under the device list. */}
+            {disconnectControl}
+            {/* #909: terms the rider has not read here — new, or changed since. */}
+            {state.termsUnread && state.termsVersion !== null ? (
+              <TermsChanged
+                origin={state.origin}
+                version={state.termsVersion}
+                onRead={() => {
+                  port.markTermsRead(state.termsVersion ?? '');
+                  void read();
+                }}
+              />
+            ) : null}
+            {/* #955: only the instance's moderator is offered the link. */}
+            {standing === 'moderator' ? (
+              <p>
+                <a href={hrefFor(routeById('moderation'))}>{MODERATE_LINK_TEXT}</a>
+              </p>
+            ) : null}
+            {/* #2603: only the instance's owner is offered the link — never the deputy. */}
+            {ownership === 'owner' ? (
+              <p>
+                <a
+                  className="oyl-button oyl-button--secondary"
+                  href={hrefFor(routeById('operate'))}
+                >
+                  {OPERATE_LINK_TEXT}
+                </a>
+              </p>
+            ) : null}
+            {state.sourceUrl === null ? null : (
+              <p>
+                <a href={state.sourceUrl} target="_blank" rel="noreferrer">
+                  Get the source code of this instance
+                </a>{' '}
+                (opens in a new tab).
+              </p>
+            )}
+          </section>
+        );
+      case 'name':
+        // #906 item 2: the name shown under Connection is read back.
+        return (
+          <InstanceNamePanel
+            port={port}
+            onRenamed={() => {
+              void read();
+            }}
+          />
+        );
+      case 'devices':
+        return (
+          <section className="oyl-panel" aria-labelledby="oyl-instance-devices">
+            <h2 id="oyl-instance-devices">Your devices on this instance</h2>
+            <InstanceDevices
+              port={port}
+              devices={devices}
+              changes={changes}
+              revoked={revoked}
+              onRevoked={(publicKey) => {
+                setRevoked(publicKey);
+                void read();
+              }}
+              onAcknowledged={() => {
+                void port.accountChanges().then(setChanges);
+              }}
+            />
+            {/* #3742: the other ways back in, beside the devices — give, confirm
+                and clear a recovery address; the list is read back. */}
+            <RecoveryAddressesPanel
+              port={port}
+              devices={devices}
+              onChange={() => {
+                void read();
+              }}
+            />
+          </section>
+        );
+      case 'card':
+        // #1210: the card that seals sync and write-ups for this instance.
+        return <InstanceKeys port={port} camera={camera} onChange={() => void read()} />;
+      case 'sync':
+        return sync === undefined ? null : <SyncPanel port={sync} />;
+      case 'hosted-model':
+        // #1251: only for a device signed in, so it never asks an instance that will not answer.
+        return hostedSettings === undefined ? null : <HostedServicePanel port={hostedSettings} />;
+      case 'blocked':
+        // #1529: only for a device signed in, as the hosted service above.
+        return blocks === undefined ? null : <BlocksPanel port={blocks} />;
+      case 'account':
+        return statements === undefined ? null : (
+          <>
+            <StatementsPanel
+              port={statements}
+              onErased={() => {
+                void read();
+              }}
+            />
+            {/* #906: a suspended rider is offered it with their data, in the
+                statements above (#1517). */}
+            <EraseAccountPanel
+              port={statements}
+              onErased={() => {
+                setErased(true);
+                setRecoveryCodes(undefined);
+                setDevices(undefined);
+                setChanges(undefined);
+                setRevoked(undefined);
+                focusConnect.current = true;
+                void read();
+              }}
+            />
+          </>
+        );
+    }
+  };
+
+  const sections = listed.map((section) => {
+    const chosen = section.id === shown?.id;
+    return (
+      <div key={section.id} data-oyl-instance-section={section.id} hidden={!chosen}>
+        <h2 {...(chosen ? { id: SELECTED_HEADING_ID, tabIndex: -1 } : {})}>{section.label}</h2>
+        {body(section.id)}
+      </div>
+    );
+  });
+
+  const detail = (
+    <>
+      {shownId !== undefined && shown === undefined ? (
+        // The shape of every list–detail route's "not found": a heading that
+        // ends "not found", then what it means.
+        <div className="oyl-selected">
+          <h2 id={SELECTED_HEADING_ID} tabIndex={-1}>
+            {NO_INSTANCE_SECTION_HEADING}
+          </h2>
+          <p>
+            {NO_INSTANCE_SECTION_TEXT}
+            {/* At one pane the layout's own back link above the heading says
+                the same words and goes to the same place. */}
+            {two ? (
+              <>
+                {' '}
+                <a href={hrefFor(INSTANCE_ROUTE)}>{ALL_INSTANCE_SECTIONS_TEXT}</a>
+              </>
+            ) : null}
+          </p>
+        </div>
       ) : null}
+      {sections}
+      {/* #778: what the instance goes on receiving is on the screen whatever
+          section is chosen. At two panes the panes fill the column and scroll
+          on their own, so it ends the detail pane: below them it would take
+          their height. */}
+      {two ? <Receives /> : null}
+    </>
+  );
 
-      {statements === undefined ? null : (
-        <StatementsPanel
-          port={statements}
-          onErased={() => {
-            void read();
-          }}
-        />
-      )}
-
+  return (
+    <>
+      {/* #3742: the codes are shown once, and never behind a section the rider
+          did not open — above the panes, on every section, until put away. */}
       {codesPanel}
-
-      {/* #3742: one device and no address is an account one lost phone away from gone. */}
-      {state.kind === 'connected' ? <RecoveryNudge port={port} devices={devices} /> : null}
-
-      {/* #1210: a sign-in this device cannot read is opened again by a card given here. */}
-      {state.kind === 'connected' || state.kind === 'unreadable' ? (
-        <InstanceKeys port={port} camera={camera} onChange={() => void read()} />
-      ) : null}
-
-      {sync === undefined ? null : <SyncPanel port={sync} />}
-
-      {/* #1251: only for a device signed in, so it never asks an instance that will not answer. */}
-      {state.kind === 'connected' && hostedSettings !== undefined ? (
-        <HostedServicePanel port={hostedSettings} />
-      ) : null}
-
-      {/* #1529: only for a device signed in, as the hosted service above. */}
-      {state.kind === 'connected' && blocks !== undefined ? <BlocksPanel port={blocks} /> : null}
-
-      {state.kind === 'connected' ? (
-        <section className="oyl-panel" aria-labelledby="oyl-instance-devices">
-          <h2 id="oyl-instance-devices">Your devices on this instance</h2>
-          <InstanceDevices
-            port={port}
-            devices={devices}
-            changes={changes}
-            revoked={revoked}
-            onRevoked={(publicKey) => {
-              setRevoked(publicKey);
-              void read();
-            }}
-            onAcknowledged={() => {
-              void port.accountChanges().then(setChanges);
-            }}
-          />
-          {/* #3742: the other ways back in, beside the devices — give, confirm and
-              clear a recovery address; the list is read back. Inside this
-              section rather than a card of its own: on a tablet a card more
-              made a row of the screen's grid taller than one column
-              (`sections.browser.spec.ts`, #2067). */}
-          <RecoveryAddressesPanel
-            port={port}
-            devices={devices}
-            onChange={() => {
-              void read();
-            }}
-          />
-        </section>
-      ) : null}
-
-      {/* #906: only for a device signed in; a suspended rider is offered it
-          with their data, in the statements above (#1517). */}
-      {state.kind === 'connected' && statements !== undefined ? (
-        <EraseAccountPanel
-          port={statements}
-          onErased={() => {
-            setErased(true);
-            setRecoveryCodes(undefined);
-            setDevices(undefined);
-            setChanges(undefined);
-            setRevoked(undefined);
-            void read();
-          }}
-        />
-      ) : null}
-
-      <Receives />
-    </div>
+      {/* #3742: one device and no address is an account one lost phone away
+          from gone — above the panes too, on every section. */}
+      <RecoveryNudge port={port} devices={devices} />
+      <ListDetail
+        route={LIST_ROUTE}
+        selection={selection}
+        listLabel={INSTANCE_SECTIONS_LABEL}
+        detailLabel={shown?.label ?? 'Instance section'}
+        backLabel={ALL_INSTANCE_SECTIONS_TEXT}
+        detailWithoutSelection={false}
+        list={list}
+        detail={detail}
+      />
+      {two ? null : (
+        <>
+          <Receives />
+          <InstanceNotes />
+        </>
+      )}
+    </>
   );
 }
+
+/**
+ * The route's own note (#993), and the route as `ListDetail` is handed it,
+ * without it: the note is drawn here, under what the server receives, as the
+ * shell drew it under the one page before #3650, rather than by the layout
+ * above that list.
+ */
+const { notes: INSTANCE_NOTES, ...LIST_ROUTE } = INSTANCE_ROUTE;
+
+function InstanceNotes(): JSX.Element | null {
+  return INSTANCE_NOTES === undefined ? null : <ScreenNotes notes={INSTANCE_NOTES} />;
+}
+
+/** The not-connected screen's heading, which focus goes to once the list has gone. */
+const CONNECT_HEADING_ID = 'oyl-instance-connect';

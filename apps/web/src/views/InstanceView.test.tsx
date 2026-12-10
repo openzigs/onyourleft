@@ -8,7 +8,10 @@
  * The route is audited, over both walk fixtures, by `a11y/routes.a11y.test.tsx`.
  */
 
-import { act } from 'react';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { act, type JSX } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -71,6 +74,18 @@ import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-
 import type { BlocksPort } from '../instance/blocks-port';
 import { BLOCKS_TEXT } from './BlocksPanel';
 import { RECOVERY_CODES_TEXT } from './RecoveryCodes';
+import type { SyncPort } from '../instance/sync-port';
+import { scriptedHostedSettings } from '../ride-analysis/hosted-settings-testing';
+import { SELECTED_HEADING_ID } from '../shell/ListDetail';
+import { answerTwoPanes } from '../testing/panes';
+import {
+  ALL_INSTANCE_SECTIONS_TEXT,
+  INSTANCE_SECTIONS,
+  NO_INSTANCE_SECTION_HEADING,
+  NO_INSTANCE_SECTION_TEXT,
+  UNREAD_ACCOUNT_CHANGES_LINE,
+} from './instance-sections';
+import { instanceLine } from './MoreView';
 
 const CODE = 'k7mq-x3ra-p9tz-wc4e';
 
@@ -396,7 +411,7 @@ describe('the Connect screen — #777, #778', () => {
 
   it('disconnects, and goes back to the form', async () => {
     const scripted = scriptedInstance({ connected: true });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="connection" />);
     await settle();
     expect(text()).toContain('Connected');
     await activateWithKeyboard(button('Disconnect'));
@@ -633,7 +648,7 @@ describe('terms of service the rider has not read — #909', () => {
   it('says so, links the instance’s terms, and stops saying so once they are marked read', async () => {
     const scripted = scriptedInstance({ connected: true });
     scripted.held.termsVersion = '2026-11-01';
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="connection" />);
     await settle();
     expect(text()).toContain(TERMS_CHANGED_TEXT.lead('2026-11-01'));
     const link = [...(mounted.container.querySelectorAll('a') ?? [])].find(
@@ -722,7 +737,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
 
   it('shows every notice in its sentence, and keeps it until the rider acknowledges', async () => {
     const scripted = scriptedInstance({ connected: true });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     const keys = scripted.held.devices;
     // Another key's changes, and the key this device's own link code added (#3744).
@@ -755,7 +770,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
           text: ACCOUNT_CHANGES_UNAVAILABLE_TEXT['not-acknowledged'],
         }),
     };
-    mounted = await mount(<InstanceView port={port} />);
+    mounted = await mount(<InstanceView port={port} selection="devices" />);
     await settle();
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.acknowledge));
     await settle();
@@ -773,7 +788,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
           text: ACCOUNT_CHANGES_UNAVAILABLE_TEXT['no-answer'],
         }),
     };
-    mounted = await mount(<InstanceView port={port} />);
+    mounted = await mount(<InstanceView port={port} selection="devices" />);
     await settle();
     expect(text()).toContain(ACCOUNT_CHANGES_UNAVAILABLE_TEXT['no-answer']);
     expect(text()).toContain('Another device');
@@ -781,7 +796,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
 
   it('revokes a key only once asked twice, then marks the list and says what a revoke did', async () => {
     const scripted = fiveKeys();
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     expect(text()).not.toContain(AFTER_REVOKE_TEXT);
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.revoke(REVOKED_NAME)));
@@ -814,7 +829,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
 
   it('keeps a key the rider thought better of, and sends nothing', async () => {
     const scripted = fiveKeys();
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.revoke(REVOKED_NAME)));
     await settle();
@@ -826,7 +841,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
 
   it('revokes a key a link code added from its notice, in one tap, and reads the list back (#3744)', async () => {
     const scripted = scriptedInstance({ connected: true });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     const keys = scripted.held.devices;
     const added = SCRIPTED_ACCOUNT_CHANGES.find((entry) => entry.kind === 'key_added');
@@ -892,7 +907,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     scripted.held.devices = scripted.held.devices.map((device) =>
       device.publicKey === REVOKED ? { ...device, revokedAt: 1_790_600_000 } : device,
     );
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     // The recovery and the revoked key's notices are shown; this device's own addition is not.
     expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
@@ -929,7 +944,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
         address: null,
       },
     ];
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     expect(mounted.container.querySelectorAll('.oyl-instance__notices li')).toHaveLength(2);
     const offered = [...mounted.container.querySelectorAll('.oyl-instance__notices button')]
@@ -943,7 +958,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
 
   it('offers no revoke of this device, of a key already revoked, or of the last key', async () => {
     const scripted = scriptedInstance({ connected: true });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     const revokes = (): (string | null)[] =>
       [...(mounted?.container.querySelectorAll('button') ?? [])]
@@ -955,7 +970,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
     mounted.unmount();
     // The other one revoked: this device is the last live key, and nothing is offered.
     await scripted.port.revokeDevice(REVOKED);
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     expect(revokes()).toEqual([]);
   });
@@ -972,7 +987,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
           ? { ...device, addedAt: at(14, 5) }
           : device,
     );
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="devices" />);
     await settle();
     const later = 'the key added on 22 September at 14:05';
     const earlier = 'the key added on 22 September at 09:30';
@@ -1005,7 +1020,7 @@ describe('the account-change notices and a revoke, on the device list — #1208'
           text: ACCOUNT_CHANGES_UNAVAILABLE_TEXT['not-revoked'],
         }),
     };
-    mounted = await mount(<InstanceView port={port} />);
+    mounted = await mount(<InstanceView port={port} selection="devices" />);
     await settle();
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.revoke(REVOKED_NAME)));
     await settle();
@@ -1047,7 +1062,9 @@ describe('deleting the account on the instance from the Instance screen — #906
   it('asks first, says nothing on this device is deleted, and sends nothing until confirmed', async () => {
     const scripted = scriptedInstance({ connected: true });
     const statements = erasing(scripted, { kind: 'erased' });
-    mounted = await mount(<InstanceView port={scripted.port} statements={statements.port} />);
+    mounted = await mount(
+      <InstanceView port={scripted.port} statements={statements.port} selection="account" />,
+    );
     await settle();
     expect(text()).toContain(ERASE_ACCOUNT_TEXT.heading);
     await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
@@ -1066,7 +1083,9 @@ describe('deleting the account on the instance from the Instance screen — #906
   it('deletes it on confirmation, and the screen READ BACK shows this device disconnected', async () => {
     const scripted = scriptedInstance({ connected: true });
     const statements = erasing(scripted, { kind: 'erased' });
-    mounted = await mount(<InstanceView port={scripted.port} statements={statements.port} />);
+    mounted = await mount(
+      <InstanceView port={scripted.port} statements={statements.port} selection="account" />,
+    );
     await settle();
     await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
     await settle();
@@ -1084,7 +1103,9 @@ describe('deleting the account on the instance from the Instance screen — #906
   it('says why when the instance does not delete it, and stays signed in', async () => {
     const scripted = scriptedInstance({ connected: true });
     const statements = erasing(scripted, { kind: 'refused', text: ERASE_REFUSAL_TEXT });
-    mounted = await mount(<InstanceView port={scripted.port} statements={statements.port} />);
+    mounted = await mount(
+      <InstanceView port={scripted.port} statements={statements.port} selection="account" />,
+    );
     await settle();
     await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
     await settle();
@@ -1109,7 +1130,9 @@ describe('deleting the account on the instance from the Instance screen — #906
           };
         }),
     };
-    mounted = await mount(<InstanceView port={scripted.port} statements={port} />);
+    mounted = await mount(
+      <InstanceView port={scripted.port} statements={port} selection="account" />,
+    );
     await settle();
     await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
     await settle();
@@ -1181,7 +1204,7 @@ describe('changing the name other riders see, from the Instance screen — #906 
 
   it('says the earlier names are kept before the press, and sends nothing until it', async () => {
     const scripted = scriptedInstance({ connected: true });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="name" />);
     await settle();
     expect(text()).toContain(CHANGE_NAME_TEXT.heading);
     expect(INSTANCE_CONNECTED_KEPT_VISIBLE).toContain(CHANGE_NAME_TEXT.earlierNames);
@@ -1207,7 +1230,7 @@ describe('changing the name other riders see, from the Instance screen — #906 
         return outcome;
       },
     };
-    mounted = await mount(<InstanceView port={port} />);
+    mounted = await mount(<InstanceView port={port} selection="name" />);
     await settle();
     expect(shownName()).toBe('Rider');
     const reads = scripted.calls.filter((call) => call === 'current').length;
@@ -1224,7 +1247,7 @@ describe('changing the name other riders see, from the Instance screen — #906 
       connected: true,
       renameAnswer: { kind: 'refused', text: RENAME_REFUSAL_TEXT.rate_limited },
     });
-    mounted = await mount(<InstanceView port={scripted.port} />);
+    mounted = await mount(<InstanceView port={scripted.port} selection="name" />);
     await settle();
     await renameTo('Anna B');
     expect(text()).toContain(RENAME_REFUSAL_TEXT.rate_limited);
@@ -1366,3 +1389,245 @@ describe('a rider who leaves the screen while it is being read — #2851', () =>
     },
   );
 });
+
+describe('once connected, a list of sections beside the chosen one — #3650', () => {
+  let restorePanes: (() => void) | undefined;
+  afterEach(() => {
+    restorePanes?.();
+    restorePanes = undefined;
+  });
+
+  /** Two panes, as `theme.css` declares the breakpoint. */
+  function twoPanes(): void {
+    restorePanes = answerTwoPanes(
+      true,
+      readFileSync(join(dirname(fileURLToPath(import.meta.url)), '../design/theme.css'), 'utf8'),
+    );
+  }
+
+  const rows = (): string[] =>
+    [
+      ...(mounted?.container.querySelectorAll('[data-oyl-pane="list"] a[data-oyl-select]') ?? []),
+    ].map((link) => link.getAttribute('data-oyl-select') ?? '');
+
+  /** The row's one line, for the section `id`. */
+  const rowLine = (id: string): string | null | undefined =>
+    mounted?.container.querySelector(`#oyl-instance-section-${id}`)?.textContent;
+
+  /** Whether `element` is drawn: in the document and under nothing `hidden`. */
+  const drawn = (element: Element | null | undefined): boolean =>
+    element !== null && element !== undefined && element.closest('[hidden]') === null;
+
+  /** Every control, in the order a keyboard meets it, named by what it says. */
+  function controlOrder(): string[] {
+    return [
+      ...(mounted?.container.querySelectorAll(
+        'a[href], button, input, textarea, select, summary',
+      ) ?? []),
+    ].map((control) =>
+      control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement
+        ? `${control.tagName} ${control.labels?.[0]?.textContent ?? control.getAttribute('aria-label') ?? ''}`
+        : `${control.tagName} ${(control.textContent ?? '').replace(/\s+/g, ' ').trim()}`,
+    );
+  }
+
+  const blocks: BlocksPort = {
+    read: () => Promise.resolve({ kind: 'blocks', blocks: [] }),
+    unblock: () => Promise.resolve({ kind: 'unblocked' }),
+  };
+  const statements: StatementsPort = {
+    read: () => Promise.resolve({ kind: 'statements', statements: [] }),
+    appeal: () => Promise.reject(new Error('no appeal in this test')),
+    exportAccount: () => Promise.reject(new Error('no export in this test')),
+    eraseAccount: () => Promise.reject(new Error('no erase in this test')),
+  };
+  const sync: SyncPort = {
+    availability: () => ({ kind: 'offered' }),
+    sync: () => Promise.reject(new Error('no sync in this test')),
+    admitKey: () => Promise.resolve({ kind: 'admitted' }),
+  };
+
+  it('is not used before connecting: no list, and the flow’s controls in the order they were', async () => {
+    mounted = await mount(<InstanceView port={scriptedInstance().port} selection="connection" />);
+    await settle();
+    expect(mounted.container.querySelector('[data-oyl-pane]')).toBeNull();
+    expect(mounted.container.querySelector('a[data-oyl-select]')).toBeNull();
+    expect(controlOrder()).toEqual(NOT_CONNECTED_CONTROLS);
+  });
+
+  it('lists only the sections whose panels are drawn, in the table’s order', async () => {
+    mounted = await mount(<InstanceView port={scriptedInstance({ connected: true }).port} />);
+    await settle();
+    expect(rows()).toEqual(['connection', 'name', 'devices', 'card']);
+    mounted.unmount();
+    mounted = await mount(
+      <InstanceView
+        port={scriptedInstance({ connected: true }).port}
+        sync={sync}
+        hostedSettings={scriptedHostedSettings().port}
+        blocks={blocks}
+        statements={statements}
+      />,
+    );
+    await settle();
+    expect(rows()).toEqual(INSTANCE_SECTIONS.map((section) => section.id));
+    for (const section of INSTANCE_SECTIONS) {
+      expect(
+        mounted.container.querySelector(`a[data-oyl-select="${section.id}"]`)?.textContent,
+      ).toBe(section.label);
+    }
+  });
+
+  it('says in the Connection row where it is connected and as whom, in More’s words (#2756)', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(rowLine('connection')).toBe(instanceLine(await scripted.port.current()));
+    expect(rowLine('connection')).toMatch(/^Connected to your server at .+ as .+\.$/);
+  });
+
+  it('says in the Your devices row that there are account changes to read, and shows that section first at two panes', async () => {
+    twoPanes();
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(rowLine('devices')).toBe(UNREAD_ACCOUNT_CHANGES_LINE);
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Your devices');
+    expect(drawn(mounted.container.querySelector('.oyl-instance__notices'))).toBe(true);
+    // Read: the line is the section's own again, and Connection comes first.
+    await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.acknowledge));
+    await settle();
+    expect(rowLine('devices')).toBe(
+      INSTANCE_SECTIONS.find((section) => section.id === 'devices')?.line,
+    );
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Connection');
+  });
+
+  it('shows Connection first at two panes when nothing is unread', async () => {
+    twoPanes();
+    const scripted = scriptedInstance({ connected: true });
+    scripted.held.changes = [];
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(rowLine('devices')).not.toBe(UNREAD_ACCOUNT_CHANGES_LINE);
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Connection');
+  });
+
+  it('shows freshly issued recovery codes above the panes on every section, until they are put away', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    scripted.port.holdRecoveryCodes(['aaaa-bbbb', 'cccc-dddd']);
+    const codes = (): Element | undefined =>
+      [...(mounted?.container.querySelectorAll('h2') ?? [])].find(
+        (heading) => heading.textContent === RECOVERY_CODES_TEXT.heading,
+      );
+    const view = (selection: string | undefined): JSX.Element => (
+      <InstanceView
+        port={scripted.port}
+        sync={sync}
+        hostedSettings={scriptedHostedSettings().port}
+        blocks={blocks}
+        statements={statements}
+        selection={selection}
+      />
+    );
+    mounted = await mount(view(undefined));
+    await settle();
+    for (const selection of [undefined, ...INSTANCE_SECTIONS.map((section) => section.id)]) {
+      await mounted.rerender(view(selection));
+      await settle();
+      expect(drawn(codes()), `codes on ${selection ?? 'the list'}`).toBe(true);
+      expect(codes()?.closest('[data-oyl-pane]'), 'inside a pane').toBeNull();
+    }
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'aaaa-bbbb');
+    await submitForm(button('I have written them down').closest('form')!);
+    await settle();
+    expect(codes()).toBeUndefined();
+  });
+
+  it('keeps a hosted service’s address typed while another section is looked at, and asks nothing more', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    const hosted = scriptedHostedSettings();
+    const view = (selection: string): JSX.Element => (
+      <InstanceView port={scripted.port} hostedSettings={hosted.port} selection={selection} />
+    );
+    mounted = await mount(view('hosted-model'));
+    await settle();
+    await typeInto(
+      fieldLabelled<HTMLInputElement>('The service’s address'),
+      'https://half.example',
+    );
+    await mounted.rerender(view('devices'));
+    await settle();
+    expect(drawn(fieldLabelled<HTMLInputElement>('The service’s address'))).toBe(false);
+    await mounted.rerender(view('hosted-model'));
+    await settle();
+    expect(fieldLabelled<HTMLInputElement>('The service’s address').value).toBe(
+      'https://half.example',
+    );
+    expect(hosted.presses).toEqual(['read']);
+  });
+
+  it('says there is no section at an address it does not list, and links back to all of them', async () => {
+    twoPanes();
+    mounted = await mount(
+      <InstanceView port={scriptedInstance({ connected: true }).port} selection="blocked" />,
+    );
+    await settle();
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+      NO_INSTANCE_SECTION_HEADING,
+    );
+    expect(text()).toContain(NO_INSTANCE_SECTION_TEXT);
+    const back = [...mounted.container.querySelectorAll('a')].find(
+      (link) => link.textContent === ALL_INSTANCE_SECTIONS_TEXT,
+    );
+    expect(back?.getAttribute('href')).toBe('#/settings/instance');
+  });
+
+  it('draws what the server receives once: under the panes at one pane, ending the detail pane at two', async () => {
+    for (const wide of [false, true]) {
+      if (wide) twoPanes();
+      mounted = await mount(
+        <InstanceView port={scriptedInstance({ connected: true }).port} selection="name" />,
+      );
+      await settle();
+      const leads = [...mounted.container.querySelectorAll('h2')].filter(
+        (heading) => heading.textContent === INSTANCE_RECEIVES_LEAD,
+      );
+      expect(leads).toHaveLength(1);
+      expect(drawn(leads[0])).toBe(true);
+      expect(leads[0]?.closest('[data-oyl-pane]')?.getAttribute('data-oyl-pane') ?? null).toBe(
+        wide ? 'detail' : null,
+      );
+      mounted.unmount();
+      mounted = undefined;
+      restorePanes?.();
+      restorePanes = undefined;
+    }
+  });
+
+  it('moves focus to the Connect heading once Disconnect has taken the list away', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    mounted = await mount(<InstanceView port={scripted.port} selection="connection" />);
+    await settle();
+    await activateWithKeyboard(button('Disconnect'));
+    await settle();
+    expect(mounted.container.querySelector('[data-oyl-pane]')).toBeNull();
+    expect(document.activeElement?.tagName).toBe('H2');
+    expect(document.activeElement?.textContent).toBe('Connect');
+  });
+});
+
+/**
+ * The not-connected screen's controls, in order, as `main` drew them before
+ * #3650 — which left that screen as it was.
+ */
+const NOT_CONNECTED_CONTROLS: readonly string[] = [
+  'TEXTAREA The code, or the line under it',
+  'BUTTON Continue',
+  'SUMMARY Enter the address yourself',
+  'INPUT Server address',
+  'INPUT The name other riders will see (optional)',
+  'BUTTON Connect',
+  'SUMMARY Recover my account',
+  'SUMMARY What the server receives from this app',
+];

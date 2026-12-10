@@ -505,7 +505,6 @@ test.describe('#1014 — a screen of sections uses a tablet’s width', { tag: N
       'delivery-courses',
       'devices',
       'games',
-      'instance',
       'lap-race-courses',
       'more',
       'route-builder',
@@ -857,14 +856,14 @@ const WALKED = ALL_ROUTES.filter(
   (route) => !RIDE_ROUTE_IDS.has(route.id) && route.layout !== 'list-detail',
 );
 
-/** The routes #2067 laid out in columns — prose until then. */
-const WIDENED_BY_2067: readonly RouteId[] = [
-  'more',
-  'credits',
-  'instance',
-  'route-builder',
-  'activity-detail',
-];
+/**
+ * The routes #2067 laid out in columns — prose until then. Instance was one of
+ * them until #3650 made it, once connected, a list of sections beside the
+ * chosen one: a `list-detail` route, which `list-detail.browser.spec.ts`
+ * measures, with one section in its detail pane and no row of sections left
+ * to lay across the width.
+ */
+const WIDENED_BY_2067: readonly RouteId[] = ['more', 'credits', 'route-builder', 'activity-detail'];
 
 /** The routes that keep the reading measure on a tablet, and why — held exactly. */
 const KEEPS_THE_MEASURE: Partial<Record<RouteId, string>> = {

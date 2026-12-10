@@ -1706,6 +1706,32 @@ ul.oyl-sections.oyl-game-courses__list {
   max-width: var(--oyl-measure);
 }
 
+/*
+ * The Instance screen is a list–detail route once connected (#3650). Before
+ * that it is one flow, laid out as it was while the route was `sections`: its
+ * view marks the flow `.oyl-instance-flow`, and `main` takes the two rules
+ * above for it.
+ */
+.oyl-main--list-detail:has(> .oyl-instance-flow) {
+  max-width: none;
+  container: oyl-pane / inline-size;
+}
+
+.oyl-main--list-detail:has(> .oyl-instance-flow)
+  > :is(p, details, .oyl-note, [data-oyl-kept-visible]) {
+  max-width: var(--oyl-measure);
+}
+
+/*
+ * A section names addresses — a model service's, a server's — that have no
+ * place to break: at 390 px with the text twice its size the hosted-model
+ * section's consent headline was 423 px wide (#3650, measured in
+ * `list-detail.browser.spec.ts`). Such a word breaks where it must.
+ */
+[data-oyl-instance-section] {
+  overflow-wrap: anywhere;
+}
+
 .oyl-list-detail__detail {
   container: oyl-pane / inline-size;
 }

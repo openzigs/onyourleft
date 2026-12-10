@@ -83,6 +83,7 @@ import { RELEASE_INCOMPLETE } from '../workout/session';
 import {
   ALL_ROUTES,
   hrefForFileJob,
+  hrefForInstanceSection,
   hrefForSettingsGroup,
   routeById,
   type RouteDefinition,
@@ -123,7 +124,14 @@ import { RideView } from '../views/RideView';
 import { ROUTES_KEPT_VISIBLE } from '../views/RoutesView';
 import { DELIVERY_ASSIST_STAYS_HERE, SETTINGS_KEPT_VISIBLE } from '../views/SettingsView';
 import { SETTINGS_GROUPS, settingsGroups } from '../views/settings/groups';
-import { INSTANCE_CONNECTED_KEPT_VISIBLE, INSTANCE_KEPT_VISIBLE } from '../views/InstanceView';
+import {
+  INSTANCE_CONNECTED_KEPT_VISIBLE,
+  INSTANCE_KEPT_VISIBLE,
+  INSTANCE_RECEIVES_KEPT_VISIBLE,
+  instanceSectionKeptVisible,
+} from '../views/InstanceView';
+import { INSTANCE_SECTIONS } from '../views/instance-sections';
+import { POPULATED_INSTANCE_SECTIONS } from '../testing/hierarchy-walk';
 import { hostedKeptVisible } from '../ride-analysis/hosted-consent';
 import { SCRIPTED_HOSTED_KEY } from '../ride-analysis/hosted-settings-testing';
 import { MODERATION_KEPT_VISIBLE } from '../views/ModerationView';
@@ -344,12 +352,19 @@ const KEPT: Record<RouteId, Kept> = {
   // is folded under it, and kept once connected (`INSTANCE_CONNECTED_KEPT_VISIBLE`).
   // #1251: and, signed in with a key held, the hosted service's section —
   // who could read the key, and the whole consent beside its switch.
+  // #3650: connected, the list of sections and what the instance receives are
+  // drawn; every other kept sentence is in the section that holds its
+  // control, mounted and hidden until it is chosen, and is checked in that
+  // section by the per-section case below.
   instance: {
     sentences: INSTANCE_KEPT_VISIBLE,
-    populated: [
+    populated: INSTANCE_RECEIVES_KEPT_VISIBLE,
+    elsewhere: [
       ...INSTANCE_CONNECTED_KEPT_VISIBLE,
       ...hostedKeptVisible(SCRIPTED_HOSTED_KEY.origin),
     ],
+    reason:
+      'once connected each section’s own sentences are checked in that section, opened, by the #3650 case',
   },
   // #955: that every action is logged, and the log outlives an erased account
   // — on the page a moderator acts from (the populated walk; the empty one is
@@ -828,6 +843,51 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
         expect(hidden, 'kept sentences found only where nothing is drawn').toEqual([]);
       });
     }
+  }
+
+  /*
+   * #3650: connected, the Instance screen is a list of sections, each a
+   * selection of the same route, every one mounted and `hidden` until chosen.
+   * On the list and on every section the fixture lists, what the instance
+   * receives is drawn — never only where nothing is drawn — and each
+   * section's own sentences are drawn in THAT section.
+   */
+  it('Instance: the sections’ lists and what it receives are the connected screen’s kept sentences (#3650)', () => {
+    const own = instanceSectionKeptVisible(SCRIPTED_HOSTED_KEY.origin);
+    expect(
+      new Set([
+        ...INSTANCE_RECEIVES_KEPT_VISIBLE,
+        ...INSTANCE_SECTIONS.flatMap((section) =>
+          section.id === 'hosted-model' ? [] : own[section.id],
+        ),
+      ]),
+    ).toEqual(new Set(INSTANCE_CONNECTED_KEPT_VISIBLE));
+  });
+
+  for (const section of [undefined, ...POPULATED_INSTANCE_SECTIONS]) {
+    it(`Instance, connected → ${section ?? 'the list'}: what it receives, and the section’s own, are drawn (#3650)`, async () => {
+      const route = routeById('instance');
+      const main = await open(route, true);
+      if (section !== undefined) {
+        await goToHash(hrefForInstanceSection(section));
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+          INSTANCE_SECTIONS.find((each) => each.id === section)?.label,
+        );
+      }
+      const kept = withNotes(route);
+      const sentences = [
+        ...kept.sentences,
+        ...INSTANCE_RECEIVES_KEPT_VISIBLE,
+        ...(section === undefined
+          ? []
+          : instanceSectionKeptVisible(SCRIPTED_HOSTED_KEY.origin)[section]),
+      ];
+      expect(allFaults(main, sentences, everyListed(kept))).toEqual([]);
+      const hidden = sentences.filter((sentence) =>
+        holders(main, sentence).every((element) => element.closest('[hidden]') !== null),
+      );
+      expect(hidden, 'kept sentences found only where nothing is drawn').toEqual([]);
+    });
   }
 
   it('Routes, with a route chosen: who can see a shared route stays out of its ⓘ (#1442)', async () => {
