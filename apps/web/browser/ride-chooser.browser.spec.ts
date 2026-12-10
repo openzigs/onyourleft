@@ -370,7 +370,7 @@ const PRIMARIES: readonly {
   readonly name: RegExp;
 }[] = [
   { state: 'an offered test', query: '?threshold=none&from=150', name: /^Ride Ramp test$/ },
-  { state: 'a running workout', query: '?workout=running', name: /^End workout$/ },
+  { state: 'a running workout', query: '?workout=running', name: /^End workout and save$/ },
   { state: 'a threshold test’s effort', query: '?workout=ramp-test', name: /^Stop the test$/ },
 ];
 

@@ -119,6 +119,14 @@ const SCENES: readonly Scene[] = [
     query: '?workout=running',
     surfaces: RIDE_SCREEN,
   },
+  // D1, #3833: a threshold test's cool-down, the only state that puts *Finish
+  // and save ride* on the screen; its *More* is open (`rideview-harness.tsx`).
+  {
+    name: 'the Ride screen, a threshold test’s cool-down',
+    page: 'rideview',
+    query: '?workout=ramp-cool-down',
+    surfaces: RIDE_SCREEN,
+  },
   // #1244: an accepted re-plan waiting for the next block, which is the only
   // state that puts *Keep the plan* on the screen.
   {

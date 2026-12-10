@@ -159,15 +159,11 @@ export const TWENTY_MINUTE_TEST: ThresholdTest = {
         { kind: 'free-ride', seconds: seconds(1200), label: 'Twenty minutes, as hard as you can' },
       ],
     },
-    coolDown: [
-      {
-        kind: 'ramp',
-        seconds: seconds(600),
-        from: thresholdShare(0.6),
-        to: thresholdShare(0.45),
-        label: 'Cool-down',
-      },
-    ],
+    // Owner decision D1 (#3833): a free ride, as the ramp's. However the
+    // effort ends, the trainer is released at once and nothing after it asks
+    // the trainer for a target — the cool-down row of #3686, and one rule for
+    // both tests rather than a second one for this.
+    coolDown: [{ kind: 'free-ride', seconds: seconds(600), label: 'Cool-down, at your own pace' }],
     parameters: { intensityPercent: { minimum: 0, maximum: 0 } },
   },
 };

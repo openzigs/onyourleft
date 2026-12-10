@@ -33,7 +33,9 @@ describe('what a rider is told while a workout’s target is eased — #585', ()
   });
 
   it('says how to leave it, in the words of the screen it is on', () => {
-    expect(workoutRescueText(RELIEF, 'ride-screen')).toMatch(/Press End workout to leave it\.$/);
+    expect(workoutRescueText(RELIEF, 'ride-screen')).toMatch(
+      /Press End workout and save to leave it\.$/,
+    );
     expect(workoutRescueText(RELIEF, 'game')).toMatch(
       /End the workout on the Ride screen to leave it\.$/,
     );

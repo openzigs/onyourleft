@@ -113,8 +113,9 @@ async function riding(
   expect(controller.startWorkout(offered.record, watts(THRESHOLD))).toBe(true);
   const done = (): boolean => {
     const ridden = controller.getSnapshot().workout;
+    // D1, #3833: a test ridden to its end stops and saves itself.
     return untilFinished
-      ? ridden?.status === 'finished'
+      ? ridden?.status === 'finished' || controller.getSnapshot().phase === 'stopped'
       : (ridden?.elapsedSeconds ?? 0) >= forSeconds;
   };
   for (let guard = 0; !done();) {
@@ -219,16 +220,16 @@ describe('the Ride screen says what a test asks, while it is ridden — #3681', 
     expect(controller.getSnapshot().workout?.test?.stage).toBe('warm-up');
   });
 
-  it('says the ramp is over once the workout has finished', async () => {
+  it('says nothing more once the ramp has run its course: the ride has saved itself — D1, #3833', async () => {
     const controller = await riding('ramp-test', 0, undefined, true);
-    expect(controller.getSnapshot().workout?.status).toBe('finished');
-    // Ridden to its end, not stopped: no early end, and no "the test is over" notice.
-    expect(controller.getSnapshot().workout?.test).toMatchObject({
-      kind: 'ramp',
-      stage: 'cool-down',
-      endedBy: undefined,
-      over: undefined,
+    // Ridden to its end, not stopped: the cool-down running out is the end
+    // of the ride, so there is no workout left to say anything about.
+    expect(controller.getSnapshot()).toMatchObject({
+      phase: 'stopped',
+      workout: undefined,
+      saveState: 'saved',
     });
+    expect(protocolLines()).toHaveLength(0);
   });
 
   it('says nothing new for a workout that is not a test', async () => {

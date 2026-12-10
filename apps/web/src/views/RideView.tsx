@@ -44,6 +44,15 @@
  * `confirmStop` unless the question was opened and `confirmDiscard` unless the
  * discard was asked, so the guarantee does not rest on this component
  * rendering the buttons in the right order.
+ *
+ * ## A workout ends in one press — Owner decision D1 (#3833)
+ *
+ * With a workout loaded, `WorkoutPanel`'s *End workout and save* (and a
+ * threshold test's *Finish and save ride*) ends the workout, releases the
+ * trainer and saves the ride in one press (`RideController.finishAndSave`):
+ * a save loses nothing, so it does not ask. *Discard* is still the one end
+ * that asks twice. A test's cool-down is one screen: *Stop* is not shown there
+ * and *Resume* steps down, so *Finish and save ride* is its one primary.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
@@ -674,9 +683,23 @@ function LiveRide({
                 : choices,
             );
           }}
+          // D1, #3833: *Keep riding without the workout*, under More.
           onEnd={() => {
             controller.endWorkout();
           }}
+          // D1, #3833: the one end action — *End workout and save*, and a
+          // test's *Finish and save ride*. A save that fails says so on the
+          // stopped screen (`saveState`), as *Save ride*'s does.
+          onEndAndSave={() => {
+            controller.finishAndSave().catch(() => undefined);
+          }}
+          // D1: *Discard ride* on a test's cool-down screen opens the ride's
+          // own discard question, whose second press is the one that deletes.
+          onDiscard={() => {
+            controller.armStop();
+            controller.armDiscard();
+          }}
+          endAsked={snapshot.stopArmed}
           // #3677: *Stop the test* in a threshold test's effort.
           onFinishTestEffort={() => {
             controller.finishTestEffort();
@@ -934,7 +957,7 @@ function RecoveryOffer({
 /** #1432: what the ride screen says while its touch lock is on. ⚠️ Draft wording for the owner. */
 export const TOUCH_LOCK_ON_LABEL = 'Locked';
 export const TOUCH_LOCK_ON_TEXT =
-  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG and End workout still work.';
+  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG and End workout and save still work.';
 
 function RideControls({
   controller,
@@ -1015,6 +1038,11 @@ function RideControls({
   };
   // #2349: Android's back, on this screen while a ride is on, is the
   // question's own key — it opens it, and is Keep riding once it is open.
+  // D1, #3833: a threshold test's cool-down is one screen whose one primary
+  // is the workout panel's *Finish and save ride*, with *Discard ride* beside
+  // it. *Stop* would be a third way to end it, so it is not shown, and a
+  // paused rider's *Resume* steps down. Android's back still asks (below).
+  const coolDownScreen = snapshot.workout?.test?.stage === 'cool-down';
   useRideBack(rideInProgress(snapshot.phase), () => {
     if (snapshot.stopArmed) {
       keepRiding();
@@ -1170,7 +1198,7 @@ function RideControls({
             // paused rider's Resume steps down beside it rather than being a
             // second heaviest control.
             <Button
-              variant={snapshot.stopArmed ? 'secondary' : 'primary'}
+              variant={snapshot.stopArmed || coolDownScreen ? 'secondary' : 'primary'}
               size="ride"
               onClick={() => {
                 void controller.resume();
@@ -1179,7 +1207,7 @@ function RideControls({
               Resume
             </Button>
           )}
-          {snapshot.stopArmed ? null : (
+          {snapshot.stopArmed || coolDownScreen ? null : (
             <Button
               variant="secondary"
               size="ride"

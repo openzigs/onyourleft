@@ -588,9 +588,9 @@ describe('why the target is eased — #585', () => {
     // The floor's way back is two steps, and the way out is the panel's button
     // — both behind the disclosure since #605, so NOT shown until it is opened.
     expect(text).not.toContain('steps up to a lighter target first');
-    expect(text).not.toContain('Press End workout to leave it.');
+    expect(text).not.toContain('Press End workout and save to leave it.');
     expect(disclosed(view.container)).toContain('steps up to a lighter target first');
-    expect(disclosed(view.container)).toContain('Press End workout to leave it.');
+    expect(disclosed(view.container)).toContain('Press End workout and save to leave it.');
     expect(easedNotice(view.container)).toBeDefined();
 
     await view.rerender(
@@ -635,7 +635,7 @@ describe('what a stalled rider sees first — #605', () => {
     const details = view.container.querySelector('section .oyl-status details');
     expect(details).not.toBeNull();
     expect((details as HTMLDetailsElement).open).toBe(false);
-    expect(details?.textContent).toContain('Press End workout to leave it.');
+    expect(details?.textContent).toContain('Press End workout and save to leave it.');
   });
 
   it('puts End workout before the notice, and the reading after both', async () => {

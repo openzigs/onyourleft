@@ -43,10 +43,11 @@
  * the same cadence history, so a rider still stalled is still judged stalled.
  *
  * ⚠️ **That second player starts with no rescue latch**, where the one it
- * replaces had one set. For the ramp it does not matter — its cool-down is a
- * free ride, which writes no target either way — and `test-player.test.ts`
- * asserts that the ramp's cool-down sets no target, so a change that put the
- * ramp's cool-down back in ERG has to answer for this paragraph.
+ * replaces had one set. It does not matter: both tests' cool-downs are a free
+ * ride (the 20-minute test's since Owner decision D1, #3833), which writes no
+ * target either way — and `test-player.test.ts` asserts that neither test's
+ * cool-down sets one, so a change that put either cool-down back in ERG has
+ * to answer for this paragraph.
  */
 
 import { seconds, type Seconds, type Watts } from '../../quantities';
