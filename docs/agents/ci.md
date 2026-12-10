@@ -3302,3 +3302,15 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing
   else moved: `contents: read`, `persist-credentials: false`, no secret, no stop raised.
+- **Ubuntu's archive is a dependency of a required check**
+  ([#3875](https://github.com/openzigs/onyourleft/issues/3875)). `Repository rules` needs `vps`, and
+  `vps` runs the deploy and release suites through the wrapper. A cache hit that matches the pin
+  needs no archive. A miss needs it: a pin change, the first run after the cache entry was evicted
+  (GitHub removes an entry no run has read for 7 days), or a new runner architecture. A miss with the
+  archive down fails both suites, so **no pull request can merge until the archive answers**. What
+  to do: read the `vps` log. `with-box-git: Ubuntu 24.04's git package could not be fetched from
+  Ubuntu's archive` is the outage, not the change; re-run the failed `vps` job once the archive
+  answers again (Canonical posts outages at status.canonical.com). Do not take the suites out of the
+  wrapper or out of `vps` to get a merge through: the box's git 2.43 is what caught #3871. A pull
+  request that changes the pin waits for the archive whatever happens, since nothing else can check a
+  new pin.
