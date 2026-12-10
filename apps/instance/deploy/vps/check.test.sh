@@ -1859,6 +1859,13 @@ printf 'NOTHING_TO_SEE=fixture-restic-password\n' >> "${F}/container-c3.env"
 run_inside
 expect "inside: the restic password's value under another name in the backup's environment" "${BACKUP_ENV_NAME}"
 
+# #3856: Alloy's remote-write token is in Alloy's secrets folder alone, and the
+# scan reads that folder too.
+new_inside
+printf 'NOTHING_TO_SEE=fixture-remote-write-token\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: Alloy's remote-write token under another name in a container's environment" "${STACK_ENV_NAME}"
+
 new_inside
 edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      AWS_SECRET_ACCESS_KEY: fixture-application-key-value#'
 run_inside

@@ -1092,8 +1092,10 @@ holds_secret_of() {
 }
 
 check_stack_environment() {
-  local source id env line name value file found=0
-  source="$(secrets_source)"
+  local sources source id env line name value file found=0
+  # The instance's secrets and Alloy's (#3856): the remote-write token is in
+  # Alloy's folder alone.
+  sources="$(secrets_source; alloy_secrets_source)"
   for id in $(docker ps -aq 2> /dev/null); do
     env="$(docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "${id}" 2> /dev/null)"
     while IFS= read -r line; do
@@ -1104,12 +1106,13 @@ check_stack_environment() {
       grep -qE "${SECRET_NAME}" <<< "${name}" && found=$((found + 1))
     done <<< "${env}"
     # And no secret file's content, under any name.
-    if [ -n "${source}" ]; then
+    while IFS= read -r source; do
+      [ -n "${source}" ] || continue
       while IFS= read -r file; do
         [ -n "${file}" ] || continue
         holds_secret_of "${file}" "${env}" && found=$((found + 1))
       done < <(find "${R}${source}" -type f 2> /dev/null)
-    fi
+    done <<< "${sources}"
   done
   if [ "${found}" -eq 0 ]; then
     vps_pass "inside: no container's environment holds a secret value"
@@ -1260,17 +1263,24 @@ check_alerting_timers() {
   fi
 }
 
+# alloy_secrets_source: the host folder alloy mounts at ALLOY_SECRETS_TARGET.
+alloy_secrets_source() {
+  local id service rest
+  for id in $(stack_ids); do
+    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
+    [ "${service}" = alloy ] || continue
+    docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
+      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1
+    return 0
+  done
+}
+
 # Alloy's secrets (compose.yaml): a folder of uid 473 with 0400 files, mounted
 # on alloy alone, holding the instance's own metrics token (else every scrape
 # is refused and the instance looks down).
 check_alloy_secrets() {
-  local id service rest source="" instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
-  for id in $(stack_ids); do
-    IFS='|' read -r service rest <<< "$(stack_info "${id}")"
-    [ "${service}" = alloy ] || continue
-    source="$(docker inspect --format '{{range .Mounts}}{{.Source}}|{{.Destination}}{{println}}{{end}}' "${id}" 2> /dev/null \
-      | sed -n "s#^\(.*\)|${ALLOY_SECRETS_TARGET}\$#\1#p" | head -n 1)"
-  done
+  local id source instance_source file files=0 bad=0 mounts name="inside: Alloy's secrets are uid 473 with 0400 files, on alloy only, its scrape token the instance's"
+  source="$(alloy_secrets_source)"
   if [ -z "${source}" ] || [ ! -d "${R}${source}" ]; then
     vps_fail "${name}" "alloy or its secrets mount not found"
     return
