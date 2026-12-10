@@ -31,7 +31,8 @@ class FakeCache {
   /** Every URL `addAll` was asked for, in order, including ones that failed. */
   readonly requested: string[] = [];
 
-  constructor(private readonly network: (url: string) => Response | undefined) {}
+  /** The network of the scope that holds this cache now: `adopt` moves it (#2254). */
+  constructor(public network: (url: string) => Response | undefined) {}
 
   async addAll(urls: readonly string[]): Promise<void> {
     // Two-phase, like the real one: fetch everything, and only then write. A
@@ -54,6 +55,15 @@ class FakeCache {
 
   match(url: string): Promise<Response | undefined> {
     return Promise.resolve(this.entries.get(url));
+  }
+
+  keys(): Promise<Request[]> {
+    return Promise.resolve([...this.entries.keys()].map((url) => new Request(url)));
+  }
+
+  /** What Chromium does to an entry whose side-data write did not finish (#2254). */
+  delete(url: string): Promise<boolean> {
+    return Promise.resolve(this.entries.delete(url));
   }
 }
 
@@ -170,9 +180,12 @@ export class FakeWorkerScope implements WorkerScope {
    */
   async dispatchFetch(request: Request): Promise<Response | undefined> {
     let responded: Response | Promise<Response> | undefined;
+    const waited: Promise<unknown>[] = [];
     const event: FetchEventLike = {
       request,
-      waitUntil: () => undefined,
+      waitUntil: (promise) => {
+        waited.push(promise);
+      },
       respondWith: (response) => {
         responded = response;
       },
@@ -180,7 +193,11 @@ export class FakeWorkerScope implements WorkerScope {
     for (const listener of this.listeners.get('fetch') ?? []) {
       (listener as (event: FetchEventLike) => void)(event);
     }
-    return responded === undefined ? undefined : await responded;
+    const response = responded === undefined ? undefined : await responded;
+    // What the handler kept the worker alive for, as a real worker would stay
+    // alive for it: #2254's repair is the only such work.
+    await Promise.all(waited);
+    return response;
   }
 
   dispatchMessage(data: unknown): void {
@@ -190,9 +207,15 @@ export class FakeWorkerScope implements WorkerScope {
     }
   }
 
-  /** What one cache holds, transplanted from another scope. */
+  /**
+   * What one cache holds, transplanted from another scope.
+   *
+   * The caches then fill from THIS scope's network: a worker restarted offline
+   * over a cache filled online must not be able to reach the old network.
+   */
   adopt(from: FakeWorkerScope): void {
     for (const [name, cache] of from.caches_) {
+      cache.network = this.answer;
       this.caches_.set(name, cache);
     }
   }
@@ -205,6 +228,11 @@ export class FakeWorkerScope implements WorkerScope {
   /** What one cache holds, by URL. */
   cached(name: string): string[] {
     return [...(this.caches_.get(name)?.entries.keys() ?? [])];
+  }
+
+  /** Every URL one cache's `addAll` was asked for, including ones that failed. */
+  requested(name: string): string[] {
+    return [...(this.caches_.get(name)?.requested ?? [])];
   }
 }
 

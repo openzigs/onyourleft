@@ -187,6 +187,23 @@ export function precacheUrls(entries: readonly string[], scope: string): readonl
   return entries.map((entry) => new URL(entry, scope).toString());
 }
 
+/**
+ * Whether a lost precache entry may be put back from the network (#2254).
+ *
+ * Only a file under `assets/`, where the build names every chunk and asset
+ * `[name]-[hash]` (`tools/routing/runtime-assets.ts`): its URL names its bytes,
+ * so the server's copy is the one this version installed, or a 404. Anything
+ * else, `index.html` above all, keeps its name from build to build, so the
+ * server's copy may be a newer build's. Put into this version's cache, it would
+ * load chunks this version never precached.
+ *
+ * Every script is under `assets/`, and a script's entry is the one Chromium
+ * drops: it is the only kind Chromium writes code cache into.
+ */
+export function refetchable(url: string, scope: string): boolean {
+  return url.startsWith(new URL('assets/', scope).toString());
+}
+
 export interface WorkerOptions {
   /** The precache, relative to the scope. Injected by the build (#406). */
   readonly precache: readonly string[];
@@ -210,6 +227,36 @@ export function attachWorker(scope: WorkerScope, options: WorkerOptions): void {
   const urls = precacheUrls(options.precache, scope.registration.scope);
   const precached = new Set(urls);
   const shell = shellUrl(scope.registration.scope);
+  const refetchableUrls = urls.filter((url) => refetchable(url, scope.registration.scope));
+
+  /**
+   * #2254: put back what the browser dropped from this precache, once per start.
+   *
+   * The precache is filled once, at install, and nothing here deletes an entry.
+   * Chromium does. It writes V8's code cache for a script served from Cache
+   * Storage back into that script's entry, and when the write does not finish
+   * (the browser closed mid-write, a storage error) it deletes the whole entry
+   * (`content/browser/cache_storage/cache_storage_cache.cc`,
+   * `ScopedWritableEntry`). So a rider's precache can be one script short with
+   * no error anywhere, and an offline start then cannot load that script.
+   *
+   * The first request this worker answers after it starts checks the cache
+   * and refetches what is missing, in one `addAll`: all of it is written or
+   * none of it. Offline that rejects, nothing changes, and the next start tries
+   * again. Same origin, the app's own files: the requests install makes.
+   */
+  let repairing: Promise<void> | undefined;
+  const repair = (): Promise<void> => {
+    repairing ??= (async () => {
+      const cache = await scope.caches.open(cacheName);
+      const held = new Set((await cache.keys()).map((request) => request.url));
+      const lost = refetchableUrls.filter((url) => !held.has(url));
+      if (lost.length > 0) {
+        await cache.addAll(lost);
+      }
+    })().catch(() => undefined);
+    return repairing;
+  };
 
   scope.addEventListener('install', (event) => {
     event.waitUntil(
@@ -273,6 +320,7 @@ export function attachWorker(scope: WorkerScope, options: WorkerOptions): void {
       return;
     }
     const wanted = decision.kind === 'shell' ? shell : decision.url;
+    event.waitUntil(repair());
     event.respondWith(
       (async () => {
         const cache = await scope.caches.open(cacheName);
