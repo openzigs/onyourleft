@@ -68,7 +68,7 @@ import { CONNECT_FLOW_TEXT } from './ConnectFlow';
 import { CARD_MEANS } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-port';
-import type { BlocksPort } from '../instance/blocks-port';
+import type { BlocksPort, HeldBlock } from '../instance/blocks-port';
 import { BLOCKS_TEXT } from './BlocksPanel';
 import { RECOVERY_CODES_TEXT } from './RecoveryCodes';
 
@@ -593,15 +593,16 @@ describe('the link to Operate, for the instance’s owner only — #2603', () =>
 });
 
 describe('the riders this rider blocked — #1529', () => {
-  function blocksPort() {
+  function blocksPort(
+    blocks: readonly HeldBlock[] = [
+      { handle: 'a'.repeat(32), name: 'Ann', blockedAt: 1_790_000_000 },
+    ],
+  ) {
     const calls: string[] = [];
     const port: BlocksPort = {
       read: () => {
         calls.push('read');
-        return Promise.resolve({
-          kind: 'blocks',
-          blocks: [{ handle: 'a'.repeat(32), name: 'Ann', blockedAt: 1_790_000_000 }],
-        });
+        return Promise.resolve({ kind: 'blocks', blocks });
       },
       unblock: () => Promise.resolve({ kind: 'unblocked' }),
     };
@@ -616,6 +617,18 @@ describe('the riders this rider blocked — #1529', () => {
     await settle();
     expect(text()).toContain(BLOCKS_TEXT.heading);
     expect(text()).toContain('Ann, blocked 2026-09-21');
+  });
+
+  it('tells a signed-in rider who has blocked nobody so — #4208', async () => {
+    mounted = await mount(
+      <InstanceView
+        port={scriptedInstance({ connected: true }).port}
+        blocks={blocksPort([]).port}
+      />,
+    );
+    await settle();
+    expect(text()).toContain(BLOCKS_TEXT.heading);
+    expect(text()).toContain(BLOCKS_TEXT.none);
   });
 
   it('is not asked for, or drawn, before this device connects', async () => {
