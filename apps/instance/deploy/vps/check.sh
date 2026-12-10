@@ -1352,7 +1352,7 @@ check_restic_snapshot() {
   if [ "${newest}" -eq 0 ]; then
     vps_fail "${name}" "the repository holds no complete snapshot of this host"
     return
-  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le -300 ]; then
+  elif [ "${age}" -ge "${RESTIC_MAX_AGE_SECONDS}" ] || [ "${age}" -le "-${VPS_CLOCK_SKEW_SECONDS}" ]; then
     vps_fail "${name}" "see the backup timer: systemctl status onyourleft-restic-backup.timer"
     return
   fi
@@ -1365,7 +1365,7 @@ check_restic_snapshot() {
   age=$(($(date +%s) - taken))
   if [ "${taken}" -eq 0 ]; then
     vps_fail "${name}" "no local snapshot in OYL_BACKUP_DIR (.env); see docker compose ps backup"
-  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt -300 ]; then
+  elif [ "${age}" -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] && [ "${age}" -gt "-${VPS_CLOCK_SKEW_SECONDS}" ]; then
     vps_pass "${name}"
   else
     vps_fail "${name}" "the newest local snapshot is old: the backup service has stopped (docker compose ps backup)"

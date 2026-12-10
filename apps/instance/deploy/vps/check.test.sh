@@ -1654,6 +1654,29 @@ snapshot_at 2026-12-06T07:00:00+02:00
 run_inside
 expect "inside: a positive offset moves the time back (05:00:00Z)" "${RESTIC_AGE_NAME}"
 
+# Dated ahead of the clock (#3877, #4120): lib.sh's VPS_CLOCK_SKEW_SECONDS,
+# 5 minutes, is skew and passes; that much ahead or more is not a snapshot
+# taken, for restic's newest and for the local one it copies alike.
+new_inside
+snapshot_at 2026-12-06T12:04:59Z
+run_inside
+expect "inside: a restic snapshot 4 min 59 s ahead of the clock passes"
+
+new_inside
+snapshot_at 2026-12-06T12:05:00Z
+run_inside
+expect "inside: a restic snapshot 5 minutes ahead of the clock fails" "${RESTIC_AGE_NAME}"
+
+new_inside
+mkdir "${ROOT}/srv/backups/snapshot-2026-12-06T12-04-59-000Z"
+run_inside
+expect "inside: a local snapshot 4 min 59 s ahead of the clock passes"
+
+new_inside
+mkdir "${ROOT}/srv/backups/snapshot-2026-12-06T12-05-00-000Z"
+run_inside
+expect "inside: a local snapshot 5 minutes ahead of the clock fails" "${RESTIC_AGE_NAME}"
+
 new_inside
 printf '[]\n' | put restic-snapshots
 run_inside

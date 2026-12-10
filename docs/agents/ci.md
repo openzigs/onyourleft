@@ -147,7 +147,7 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   it, a top-level volume with driver options or another driver, any YAML file in `deploy/vps/` but
   `compose.yaml` and `restic.compose.yaml`, and, reading the files again as written
   (`--no-interpolate --no-env-resolution`), an image that is not a pin or exactly
-  `${OYL_INSTANCE_IMAGE:?…}`, an interpolated volume source but `${OYL_BACKUP_DIR:?…}`, and `env_file`. For the Dockerfile it is the fast check; the authoritative one is
+  `${OYL_INSTANCE_IMAGE:?…}`, an interpolated volume source but `${OYL_BACKUP_DIR:?…}`, and `env_file`. Since #4120 it also fails on a bind source with a `.` or `..` segment (Compose leaves an absolute source as written), the host metrics folder on any service but `alloy` or read-write there, and, as written, any interpolation in a service but an `OYL_` variable with a literal default or message. For the Dockerfile it is the fast check; the authoritative one is
   `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
   fails unless every image BuildKit's provenance says the build resolved is a pin
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to

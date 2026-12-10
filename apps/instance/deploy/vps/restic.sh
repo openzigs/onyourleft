@@ -282,9 +282,9 @@ backup() {
   [ $(($(date +%s) - taken)) -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is over 7 hours old: the backup service has stopped (docker compose ps backup)'
   # And not one named in the future (#3877), which would sort newest for
-  # good: the lower bound check.sh's local-snapshot line has, 5 minutes of
-  # clock skew and no more.
-  [ $(($(date +%s) - taken)) -gt -300 ] ||
+  # good: the lower bound check.sh's local-snapshot line has, lib.sh's
+  # VPS_CLOCK_SKEW_SECONDS of clock skew and no more.
+  [ $(($(date +%s) - taken)) -gt "-${VPS_CLOCK_SKEW_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is dated ahead of the clock, so it is not one the backup service took: docs/self-hosting/vps.md section 8'
   WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
   clear_leftovers
