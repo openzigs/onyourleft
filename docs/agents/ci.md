@@ -370,6 +370,52 @@ before moving a line of `slices_of`, and when a slice's `lint-memory:` line near
 slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
 lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
 
+⚠️ **The `lint` shard runs two processes at once since
+[#3878](https://github.com/openzigs/onyourleft/issues/3878)** (`LINT_LANES: '2'` on its `Lint`
+step). One after another, the 19 processes had grown to fill the shard: `nightly-split.test.ts`
+holds its 720 s stop at least 300 s clear of the slowest run, so the job may take 420 s, and it
+took 431 s on PR #3876's run 47748193988 and up to 452 s on `main`. `scripts/lint.sh`'s main shell
+starts the next queued process whenever fewer than `LINT_LANES` are running and prints each whole,
+in queue order. Each process keeps its own heap limit and its own peak, so the per-process figures
+above do not move; two of the largest (about 3.4 GB peak RSS each) fit in the runner's 16 GB.
+This is lanes and not a second shard because the work is one queue, and a second shard would be a
+second install, a second column in §"Shards — #1285"'s table and a second stop to hold clear.
+
+⚠️ **Nothing in it is claimed or locked with `mkdir`, and that is deliberate.** The first version had
+each lane claim the next process with `mkdir N.claim` and print under a `mkdir` lock. On the
+Ubuntu 26.04 runner, two lanes got through the same `mkdir` twice: two blocks interleaved (run
+48505093638, attempt 2), and one process was run by both lanes (run 48515469429). Neither showed
+in 300 runs on macOS. `scripts/lint.test.sh` holds the queue order with the slowest process first,
+which a version where the lanes print fails.
+
+The `Lint` job (whole job, its `Lint runner tests` step and its `Lint` step, in seconds) on runs of
+`main`, the merge queue and pull requests before, and on #3878's branch after:
+
+| | Run | CPU | Job | Suite | `Lint` step |
+|---|---|---|--:|--:|--:|
+| Before | 48500126689 | EPYC 9V74 | 358 | 54 | 285 |
+| Before | 48498339307 | EPYC 9V74 | 338 | 54 | 263 |
+| Before | 48496264086 | Xeon 8370C | 419 | 61 | 336 |
+| Before | 48494146015 | EPYC 9V45 | 318 | 50 | 249 |
+| Before | 48492503127 | EPYC 9V74 | 362 | 57 | 284 |
+| Before | 48490739940 | Xeon 6975P-C | 331 | 47 | 255 |
+| Before | 48489182957 | EPYC 9V74 | **452** | 70 | 358 |
+| Before | 48487977364 | EPYC 7763 | **425** | 67 | 339 |
+| Before | 47748193988 | EPYC 9V74 | **431** | 70 | 339 |
+| After, the first version | 48505093638 attempt 1 | EPYC 7763 | 336 | 88 | 226 |
+| After | 48517606821 attempt 1 | EPYC 9V45 | 258 | 86 | 157 |
+| After | 48517606821 attempt 2 | EPYC 7763 | 343 | 92 | 233 |
+
+On the same CPU the job fell from 425 to 336 and 343 s (EPYC 7763) and from 318 to 258 s
+(EPYC 9V45), and the `Lint` step from 339 to 226 and 233 s and from 249 to 157 s. The slowest
+after, 343 s, is 77 s inside the 420 s the stop allows; the slowest before was 32 s over it. The
+two processes running at once took 450 to 462 s summed against a `Lint` step of 226 to 233 s on
+the EPYC 7763: two on four CPUs each run slower than one alone, so two lanes take about two thirds
+of the time, not half. The largest process's peak heap was 2 958 MB at most before and 3 058 MB
+(`apps/web` slice 3) at most after. That is a sampled figure, which counts garbage a busier process
+has not yet collected, and it is still under the 3 144 MB at which the paragraph above on
+`apps/web`'s seven processes says to add a slice. The suite grew by about 25 s with the cases for two lanes.
+
 #### The merge queue — #2198
 
 ⚠️ **`main` merges through GitHub's merge queue, and the update-branch-then-merge procedure is
