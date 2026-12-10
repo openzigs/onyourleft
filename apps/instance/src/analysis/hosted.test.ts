@@ -23,6 +23,7 @@ import { existsSync, readFileSync } from 'node:fs';
 
 import {
   MASK_PLACEHOLDER,
+  maskForHosted,
   PATTERNS_ONLY,
   SIDE_CAMERA_FIGURES_LEAD,
   type MaskingGuard,
@@ -583,6 +584,19 @@ describe('maskedConnection records what it sends before it sends it (#1741)', ()
       // The model's own words are kept as they were sent back to it.
       { role: 'assistant', text: figures, calls: [] },
     ]);
+  });
+
+  it('keeps the figures out of the record when the rider lists a word of the lead (ADR 0046 Q2)', () => {
+    const guard: MaskingGuard = { words: ['camera', 'The'], zones: [] };
+    const figures = `${SIDE_CAMERA_FIGURES_LEAD}{"differences":{"torso":4}}`;
+    const asSent = maskForHosted(figures, guard);
+    expect(asSent.startsWith(SIDE_CAMERA_FIGURES_LEAD)).toBe(false);
+    const kept = sentRequestOf({ ...ask(), messages: [{ role: 'user', text: asSent }] }, guard);
+    expect(JSON.stringify(kept)).not.toContain('torso');
+    expect(kept.messages[0]).toStrictEqual({
+      role: 'user',
+      text: `${maskForHosted(SIDE_CAMERA_FIGURES_LEAD, guard)}${SIDE_CAMERA_FIGURES_NOT_KEPT}`,
+    });
   });
 
   it('reads back what it wrote, and refuses a record that is not one', () => {

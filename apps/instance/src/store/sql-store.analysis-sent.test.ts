@@ -71,6 +71,26 @@ describe('what a hosted analysis sent (#1741)', () => {
     expect(await harness.read((store) => store.listAnalysisSent(ATHLETE_A))).toHaveLength(2);
   });
 
+  it('reads one job’s requests only, when the athlete has two jobs that hold write-ups', async () => {
+    harness = await registered();
+    await harness.write(async (store) => {
+      await running(store, ATHLETE_A, 'job-1');
+      await store.appendAnalysisSent(ATHLETE_A, 'job-1', '{"n":"one"}', T0 + 10);
+      await store.endAnalysisJob(ATHLETE_A, 'job-1', {
+        status: 'succeeded',
+        failure: null,
+        candidate: 'A write-up.',
+        data: '{}',
+        at: T0 + 11,
+      });
+      await running(store, ATHLETE_A, 'job-2');
+      await store.appendAnalysisSent(ATHLETE_A, 'job-2', '{"n":"two"}', T0 + 20);
+    });
+    const one = await harness.read((store) => store.listAnalysisSent(ATHLETE_A, 'job-1'));
+    expect(one.map((row) => [row.jobId, row.body])).toEqual([['job-1', '{"n":"one"}']]);
+    expect(await harness.read((store) => store.listAnalysisSent(ATHLETE_A))).toHaveLength(2);
+  });
+
   it('records nothing against a job that is not running, or that is another athlete’s', async () => {
     harness = await registered();
     const answers = await harness.write(async (store) => {

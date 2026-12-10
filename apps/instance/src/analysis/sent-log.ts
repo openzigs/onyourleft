@@ -36,7 +36,7 @@
  * AI pacer and bots, and a re-plan, keep their own rules in the privacy policy.
  */
 
-import { SIDE_CAMERA_FIGURES_LEAD } from '@onyourleft/analysis';
+import { maskForHosted, SIDE_CAMERA_FIGURES_LEAD, type MaskingGuard } from '@onyourleft/analysis';
 
 import type { AgentMessage, ModelTurnRequest } from './model-turn.ts';
 
@@ -51,24 +51,32 @@ export interface SentRequest {
 /** What stands in a record for the side camera's figures (ADR 0046 Q2). */
 export const SIDE_CAMERA_FIGURES_NOT_KEPT = '(sent; not kept in this record)';
 
-/** `text` with the side camera's figures line, where there is one, kept as its lead only. */
-function withoutPoseFigures(text: string): string {
+/**
+ * `text` with the side camera's figures line, where there is one, kept as its
+ * lead only. The request is masked by then, and masking changes the app's own
+ * lead when the rider lists a word in it, so the lead is looked for as it
+ * stands and as it reads once masked under `guard`.
+ */
+function withoutPoseFigures(text: string, guard?: MaskingGuard): string {
+  const leads = [SIDE_CAMERA_FIGURES_LEAD];
+  if (guard !== undefined) leads.push(maskForHosted(SIDE_CAMERA_FIGURES_LEAD, guard));
   return text
     .split('\n')
-    .map((line) =>
-      line.startsWith(SIDE_CAMERA_FIGURES_LEAD)
-        ? `${SIDE_CAMERA_FIGURES_LEAD}${SIDE_CAMERA_FIGURES_NOT_KEPT}`
-        : line,
-    )
+    .map((line) => {
+      const lead = leads.find((each) => line.startsWith(each));
+      return lead === undefined ? line : `${lead}${SIDE_CAMERA_FIGURES_NOT_KEPT}`;
+    })
     .join('\n');
 }
 
 /** The record of `request`, which is the request the service is handed. */
-export function sentRequestOf(request: ModelTurnRequest): SentRequest {
+export function sentRequestOf(request: ModelTurnRequest, guard?: MaskingGuard): SentRequest {
   return {
     system: request.system,
     messages: request.messages.map((message) =>
-      message.role === 'user' ? { role: 'user', text: withoutPoseFigures(message.text) } : message,
+      message.role === 'user'
+        ? { role: 'user', text: withoutPoseFigures(message.text, guard) }
+        : message,
     ),
     tools: request.tools.map((tool) => tool.name),
   };

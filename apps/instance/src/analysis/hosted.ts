@@ -157,7 +157,7 @@ export function maskedConnection(
       if (record !== undefined) {
         let kept: boolean;
         try {
-          kept = await record(sentRequestOf(masked));
+          kept = await record(sentRequestOf(masked, guard));
         } catch {
           return { ok: false, failure: 'unreachable' };
         }
