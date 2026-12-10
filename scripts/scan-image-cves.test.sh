@@ -182,7 +182,30 @@ if grep -q '^::' <<< "${out}" || [ -n "$(printf '%s' "${out}" | tr -d '\n[:print
 else
   ok 'and no control character reaches the log'
 fi
-assert_says 'and it is still named' 'CVE002 img:t: CVE-2026-0002?::error::x in evil?::warning::y 1?[2K, fixed in 2 (HIGH)'
+assert_says 'and it is still named' 'CVE002 img:t: CVE-2026-0002?::error::x in evil?::warning::y 1??2K, fixed in 2 (HIGH)'
+
+# #4112: an allowlist, not a list of control characters. U+2028 and U+2029
+# (which a log viewer may break a line on), U+FEFF and a `##[` command are
+# not control characters, and each is replaced; a scoped package, an epoch, a
+# `~` and a fixed version that names several come through as they are.
+new_fixture
+jq -n '{Results: [{Target: "t", Vulnerabilities: [
+  {VulnerabilityID: "CVE-2026-0004 ##[error]x", PkgName: "p ##[group]y﻿",
+   InstalledVersion: "1\u0085::z", FixedVersion: "2", Severity: "HIGH"},
+  {VulnerabilityID: "GHSA-aaaa-bbbb-cccc", PkgName: "@scope/name", InstalledVersion: "1:2.3~rc1+b2",
+   FixedVersion: "2.0.1, 3.0.0", Severity: "CRITICAL"}]}]}' \
+  > "${tmp}/fake/report.json"
+run_scan img:t
+assert_exit 'a finding with ##[ and U+2028 still fails' 1
+if grep -qF '##[' <<< "${out}" || LC_ALL=C grep -q "$(printf '[\200-\377]')" <<< "${out}"; then
+  bad 'and no ##[ and no character outside ASCII reaches the log'
+else
+  ok 'and no ##[ and no character outside ASCII reaches the log'
+fi
+assert_says 'and it is still named, each one a ?' \
+  'CVE002 img:t: CVE-2026-0004????error?x in p????group?y? 1?::z, fixed in 2 (HIGH)'
+assert_says 'and what an ID, a package and a version are made of comes through' \
+  'CVE002 img:t: GHSA-aaaa-bbbb-cccc in @scope/name 1:2.3~rc1+b2, fixed in 2.0.1, 3.0.0 (CRITICAL)'
 
 # A green scan names no CVE: there is nothing to name.
 new_fixture

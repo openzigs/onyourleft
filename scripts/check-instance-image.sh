@@ -51,8 +51,9 @@
 #   IMG007  /ready is not `ready`: the store did not open, or a room worker is down
 #   IMG008  a base image is not a Docker Hardened Image from the project's GHCR
 #           mirror, ghcr.io/openzigs/dhi/ (#1231, #3778)
-#   IMG009  a layer of the image holds an env file or a secrets folder, or its
-#           configuration sets a secret (scripts/check-image-layers.sh, #2786)
+#   IMG009  a layer of the image holds an env file, a secrets folder, or a
+#           setuid, setgid or capability file (#4112), or its configuration
+#           sets a secret (scripts/check-image-layers.sh, #2786)
 #   IMG010  the final stage has a `RUN`: it is to run on a Docker Hardened
 #           Image, which has no shell to run one with (#3776)
 #   IMG011  the image runs as root: its user must be `node`, uid 1000, the
@@ -220,7 +221,7 @@ esac
 # and `secrets/` before anything runs. The release workflow asks the same of
 # each platform it pushes; this asks it of every pull request's build.
 bash "${ROOT}/scripts/check-image-layers.sh" "${TAG}" >/dev/null ||
-  fail 'IMG009 the image carries an env file, a secrets folder or a secret: check-image-layers says which, above.'
+  fail 'IMG009 the image carries an env file, a secrets folder, a secret, or a setuid, setgid or capability file: check-image-layers says which, above.'
 
 # The deploy's migrate step, in the image, on the volume the server will use:
 # the server never migrates, and refuses a database that is not (#791).
