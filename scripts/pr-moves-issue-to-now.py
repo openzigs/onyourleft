@@ -50,9 +50,13 @@ EPIC = "epic"
 # One page of a pull request's commits. A pull request of more than 100 commits
 # still has its title and body read.
 COMMITS_PER_PAGE = 100
+# The most issues one pull request may move. The most any of 300 recent pull
+# requests named was 15; a body of thousands of references would otherwise cost
+# thousands of writes against the repository's shared token budget.
+MAX_ISSUES = 25
 
-_BODY_REF = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?):?[ \t]+#(\d+)\b", re.IGNORECASE)
-_TAG_REF = re.compile(r"\[Issue #(\d+)\]", re.IGNORECASE)
+_BODY_REF = re.compile(r"\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?):?[ \t]+#([0-9]{1,7})\b", re.IGNORECASE)
+_TAG_REF = re.compile(r"\[Issue #([0-9]{1,7})\]", re.IGNORECASE)
 
 
 # --- Decisions (pure) ---------------------------------------------------------
@@ -123,6 +127,10 @@ def run(event, api, out, dry_run=False):
     if not numbers:
         print("no issue named", file=out)
         return 0
+    if len(numbers) > MAX_ISSUES:
+        print("::warning title=Roadmap: too many issues::this pull request names %d issues; moving the first %d"
+              % (len(numbers), MAX_ISSUES), file=out)
+        numbers = numbers[:MAX_ISSUES]
 
     for n in numbers:
         issue = api("GET", "/repos/%s/issues/%d" % (repo, n), None)
@@ -149,17 +157,26 @@ def run(event, api, out, dry_run=False):
     return 0
 
 
-def github_api(token):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: a moved issue is an error, and the token never goes to a second URL."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def github_api(token, base="https://api.github.com"):
+    opener = urllib.request.build_opener(_NoRedirect)
+
     def call(method, path, payload):
         data = None if payload is None else json.dumps(payload).encode("utf-8")
-        request = urllib.request.Request("https://api.github.com" + path, data=data, method=method)
+        request = urllib.request.Request(base + path, data=data, method=method)
         request.add_header("Authorization", "Bearer " + token)
         request.add_header("Accept", "application/vnd.github+json")
         request.add_header("X-GitHub-Api-Version", "2022-11-28")
         if data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=30) as response:
+            with opener.open(request, timeout=30) as response:
                 body = response.read()
         except urllib.error.HTTPError as error:
             if error.code == 404:

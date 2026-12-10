@@ -69,6 +69,11 @@ class References(unittest.TestCase):
     def test_no_body(self):
         self.assertEqual(mv.referenced_numbers(None, None, [], 1), [])
 
+    def test_a_number_is_ascii_and_at_most_seven_digits(self):
+        self.assertEqual(self.refs(body="Closes #1234567"), [1234567])
+        self.assertEqual(self.refs(body="Closes #12345678 Fixes #" + "9" * 5000), [])
+        self.assertEqual(self.refs(body="Closes #\u0663"), [])  # an Arabic-Indic three
+
 
 def rest_issue(number, labels=(), state="open", is_pr=False):
     issue = {"number": number, "state": state, "labels": [{"name": name} for name in labels]}
@@ -167,6 +172,15 @@ class Run(unittest.TestCase):
         self.assertEqual(sorted(github.labels(1)), ["area: racing", "priority: now"])
         self.assertEqual(github.labels(2), ["priority: now"])
 
+    def test_at_most_max_issues_are_moved_with_a_warning(self):
+        many = mv.MAX_ISSUES + 5
+        github = FakeGitHub([rest_issue(n, ["priority: next"]) for n in range(1, many + 1)])
+        code, out = self.go(github, event(body="\n".join("Refs #%d" % n for n in range(1, many + 1))))
+        self.assertEqual(code, 0)
+        self.assertIn("names %d issues; moving the first %d" % (many, mv.MAX_ISSUES), out)
+        moved = [n for n in range(1, many + 1) if tier(github, n) == "Now"]
+        self.assertEqual(moved, list(range(1, mv.MAX_ISSUES + 1)))
+
     def test_priority_high_survives_beside_now(self):
         github = FakeGitHub([rest_issue(1, ["priority: high", "priority: next"])])
         self.go(github, event(body="Fixes #1"))
@@ -226,6 +240,49 @@ class Run(unittest.TestCase):
         self.assertIn("#1: priority: now in place of priority: next", out)
 
 
+class Redirects(unittest.TestCase):
+    """A redirect is refused, never followed: the token stays on api.github.com and a moved issue is an error."""
+
+    def serve(self, code):
+        import http.server
+        import threading
+
+        seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def handle_one(self):
+                seen.append((self.command, self.path, self.headers.get("Authorization")))
+                if self.path.startswith("/moved"):
+                    self.send_response(code)
+                    self.send_header("Location", "http://127.0.0.1:%d/elsewhere" % self.server.server_port)
+                    self.send_header("Content-Length", "0")
+                else:
+                    self.send_response(200)
+                    self.send_header("Content-Length", "2")
+                self.end_headers()
+                if not self.path.startswith("/moved"):
+                    self.wfile.write(b"{}")
+
+            do_GET = do_POST = do_DELETE = handle_one
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_port, seen
+
+    def test_a_redirect_raises_and_the_token_goes_nowhere_else(self):
+        for code in (301, 302, 307):
+            port, seen = self.serve(code)
+            api = mv.github_api("t0ken", base="http://127.0.0.1:%d" % port)
+            for method in ("GET", "POST"):
+                with self.assertRaises(Exception, msg="%d %s" % (code, method)):
+                    api(method, "/moved", {"labels": ["x"]} if method == "POST" else None)
+            self.assertEqual([path for _, path, _ in seen], ["/moved", "/moved"], code)
+
+
 def run_blocks(lines):
     """Every line of a `run:` value in a workflow, inline or block scalar."""
     found = []
@@ -252,15 +309,18 @@ class Workflow(unittest.TestCase):
             cls.text = handle.read()
         cls.lines = [line for line in cls.text.splitlines() if not line.lstrip().startswith("#")]
         cls.code = "\n".join(cls.lines)
+        # Every line, comments included: GitHub expands ${{ }} inside a shell comment too.
+        cls.all_lines = cls.text.splitlines()
 
     def test_run_blocks_are_found(self):
         self.assertEqual(run_blocks(["  - run: |", "      a", "", "      b", "    env:", "      X: 1"]),
                          ["|", "      a", "", "      b"])
         self.assertEqual(run_blocks(["      - run: echo ${{ x }}", "        name: y"]), ["echo ${{ x }}"])
-        self.assertTrue(run_blocks(self.lines))
+        self.assertTrue(run_blocks(self.all_lines))
+        self.assertEqual(run_blocks(["  - run: |", "      # ${{ x }}", "      a"]), ["|", "      # ${{ x }}", "      a"])
 
     def test_nothing_is_interpolated_into_a_run_line(self):
-        for line in run_blocks(self.lines):
+        for line in run_blocks(self.all_lines):
             self.assertNotIn("${{", line)
 
     def test_plain_pull_request_trigger_with_the_three_types(self):
