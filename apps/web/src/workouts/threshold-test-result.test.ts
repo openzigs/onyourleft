@@ -13,6 +13,16 @@ import {
   type RefusalWhy,
   type WorkoutBlock,
 } from '@onyourleft/domain';
+import {
+  GAP_PATTERN_COOL_DOWN_SECONDS,
+  GAP_PATTERN_EFFORT_ENDS_AT,
+  GAP_PATTERN_EFFORT_STARTS_AT,
+  GAP_PATTERN_LAST_STEP_SECONDS,
+  GAP_PATTERN_LEAD_IN_SECONDS,
+  GAP_PATTERN_WARM_UP_SECONDS,
+  GAP_PATTERN_WHOLE_STEPS,
+  rampGapPattern,
+} from '@onyourleft/domain/threshold-testing';
 import type { WorkoutBlockFact } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
@@ -256,6 +266,61 @@ describe('the estimate from a ride — #2307', () => {
       power: power([480, 150], [120, 250], [60, 100]).map((value) => watts(value)),
     });
     expect(result.estimate.kind).toBe('refused');
+  });
+
+  describe('the ramp refused on 2026-12-06: its saved blocks give the right bounds — #3831', () => {
+    // The refused ride's block shape, with the synthetic power of
+    // `@onyourleft/domain/threshold-testing`: a lead-in, the warm-up, fifteen
+    // steps ridden whole, the sixteenth cut short where the rider stopped, the
+    // rest skipped and the cool-down cut short, every mark off the whole second.
+    const warmUp = RAMP_TEST.template.warmUp[0] as WorkoutBlock;
+    const steps = RAMP_TEST.template.mainSet.blocks as readonly WorkoutBlock[];
+    const cool = RAMP_TEST.template.coolDown[0] as WorkoutBlock;
+    const cutShort = (block: WorkoutBlock, from: number, length: number): WorkoutBlockFact => ({
+      outcome: 'cut-short',
+      block,
+      startedAt: unixSeconds(START + from),
+      elapsedTime: seconds(length),
+      movingTime: seconds(length),
+    });
+    const rows: WorkoutBlockFact[] = [
+      ridden(warmUp, GAP_PATTERN_LEAD_IN_SECONDS, GAP_PATTERN_WARM_UP_SECONDS),
+      ...steps.map((block, index): WorkoutBlockFact => {
+        const from = GAP_PATTERN_EFFORT_STARTS_AT + index * 60;
+        if (index < GAP_PATTERN_WHOLE_STEPS) return ridden(block, from, 60);
+        if (index === GAP_PATTERN_WHOLE_STEPS) {
+          return cutShort(block, from, GAP_PATTERN_LAST_STEP_SECONDS);
+        }
+        return { outcome: 'skipped', block };
+      }),
+      cutShort(cool, GAP_PATTERN_EFFORT_ENDS_AT, GAP_PATTERN_COOL_DOWN_SECONDS),
+    ];
+    const fromRide = (gaps: boolean): TestRideEstimate =>
+      estimateFromRide(RAMP_TEST, {
+        blocks: rows,
+        firstBlock: 0,
+        startedAt: unixSeconds(START),
+        sampleInterval: 1,
+        power: rampGapPattern({ gaps }).power,
+      });
+
+    it('refuses the gap pattern as the tablet did, over every second of the effort ridden', () => {
+      const result = fromRide(true).estimate;
+      // 949 s: from the first whole second of step 1 to the last before the
+      // stop. Bounds cut short or shifted would ride fewer, or other, seconds.
+      expect(result.kind === 'refused' && [result.why, result.riddenSeconds]).toEqual([
+        'power-dropout',
+        949,
+      ]);
+      expect(result).toEqual(estimateThreshold('ramp', rampGapPattern({ gaps: true })));
+    });
+
+    it('estimates from the same bounds when no second is missing', () => {
+      const result = fromRide(false).estimate;
+      expect(result).toEqual(estimateThreshold('ramp', rampGapPattern({ gaps: false })));
+      // The best minute is the effort's last, with the stopped step in it.
+      expect(result.kind === 'estimate' && result.thresholdPower).toBe(279);
+    });
   });
 
   it('refuses a test whose effort was never reached, or a ride with no blocks', () => {

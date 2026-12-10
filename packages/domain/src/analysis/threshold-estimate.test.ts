@@ -7,6 +7,12 @@ import dropoutFixture from '../workout/fixtures/ramp-test-recording-dropout.json
 import rampFixture from '../workout/fixtures/ramp-test-recording.json';
 import { RAMP_TEST } from '../workout/library/test';
 
+import {
+  GAP_PATTERN_EFFORT_ENDS_AT,
+  GAP_PATTERN_EFFORT_STARTS_AT,
+  gapPatternStepWatts,
+  rampGapPattern,
+} from './fixtures/ramp-gap-pattern';
 import type { PowerSeries } from './power-duration';
 import {
   estimateThreshold,
@@ -502,5 +508,65 @@ describe('no claim the estimate cannot make — #3679', () => {
       expect(text).not.toMatch(LONG_MARKS);
       expect(text).not.toMatch(CLAIMS);
     }
+  });
+});
+
+describe('the gap shape of the ramp refused on 2026-12-06 — #3831', () => {
+  // A synthetic ride with the refused ride's shape and none of its values
+  // (`fixtures/ramp-gap-pattern.ts`): one second in about four missing,
+  // through the whole recording, and bounds where the saved blocks put them.
+  const refused = rampGapPattern({ gaps: true });
+  const whole = rampGapPattern({ gaps: false });
+  const first = Math.ceil(GAP_PATTERN_EFFORT_STARTS_AT);
+  const last = Math.floor(GAP_PATTERN_EFFORT_ENDS_AT);
+
+  it('has the shape: single missing seconds, about 15 a minute, never 8 present in a row', () => {
+    const effort = refused.power.slice(first, last);
+    let run = 0;
+    let longest = 0;
+    for (const sample of effort) {
+      run = sample === undefined ? 0 : run + 1;
+      longest = Math.max(longest, run);
+    }
+    expect(longest).toBe(7);
+    for (let minute = 0; minute + 60 <= effort.length; minute += 60) {
+      const missing = effort.slice(minute, minute + 60).filter((sample) => sample === undefined);
+      expect(missing.length).toBeGreaterThanOrEqual(14);
+      expect(missing.length).toBeLessThanOrEqual(17);
+    }
+    // Every hole is one second: no two missing seconds side by side.
+    refused.power.forEach((sample, index) => {
+      if (sample === undefined && index + 1 < refused.power.length) {
+        expect(refused.power[index + 1]).not.toBeUndefined();
+      }
+    });
+    // And the same ride without the holes is otherwise identical.
+    expect(whole.power.length).toBe(refused.power.length);
+    refused.power.forEach((sample, index) => {
+      if (sample !== undefined) expect(whole.power[index]).toBe(sample);
+    });
+  });
+
+  it('gives the refusal the tablet gave: power-dropout, over the whole effort ridden', () => {
+    expect(estimateThreshold('ramp', refused)).toEqual({
+      kind: 'refused',
+      why: 'power-dropout',
+      // From the first whole second of step 1 to the last whole second before the stop.
+      riddenSeconds: 949,
+      reason:
+        'No minute-long stretch of the test has power in every second, so no estimate is made: ' +
+        'a dropout is never counted as zero watts.',
+    });
+    expect(last - first).toBe(949);
+  });
+
+  it('gives an estimate from the same bounds once every second is heard', () => {
+    // The best minute is the effort's last: 10 s of step 15 and 50 s of step 16.
+    expect([gapPatternStepWatts(14), gapPatternStepWatts(15)]).toEqual([360, 375]);
+    // (10 × 360 + 50 × 375) / 60 = 372.5 W; 0.75 × 372.5 = 279.4, so 279 W.
+    const estimate = estimateThreshold('ramp', whole);
+    expect(estimate.kind).toBe('estimate');
+    expect(estimate.kind !== 'refused' && estimate.basis).toBe(372.5);
+    expect(estimate.kind !== 'refused' && estimate.thresholdPower).toBe(279);
   });
 });
