@@ -192,6 +192,36 @@ case "$(basename "$0")" in
   systemctl)
     printf 'systemctl %s\n' "$*" >> "${F}/calls"
     ;;
+  # Linked by a case only (#3998): the real find, then pre-deploy/ swapped
+  # for a symlink to a whole copy of itself, between the prune's listing and
+  # its rm. The listing is printed after the swap, so every name the prune
+  # reads is already there through the symlink.
+  find)
+    PATH="${OYL_FAKE_PATH}" find "$@" > "${F}/find-out"
+    status=$?
+    if [ -e "${F}/find-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      rm -f "${F}/find-swaps"
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      cp -R "${OYL_FAKE_BACKUPS}/pre-deploy.moved" "${F}/pre-deploy.copy"
+      ln -s "${F}/pre-deploy.copy" "${OYL_FAKE_BACKUPS}/pre-deploy"
+    fi
+    cat "${F}/find-out"
+    exit "${status}"
+    ;;
+  # Linked by a case only (#3998): the prune's rm removes nothing, and
+  # pre-deploy/ becomes a symlink to an empty folder, so a read-back that
+  # looks through the path finds every name gone.
+  rm)
+    if [ "${1:-}" = -rf ] && [ "${2:-}" = -- ] && [ -e "${F}/rm-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      mkdir -p "${F}/empty"
+      ln -s "${F}/empty" "${OYL_FAKE_BACKUPS}/pre-deploy"
+      exit 0
+    fi
+    PATH="${OYL_FAKE_PATH}" exec rm "$@"
+    ;;
 esac
 FAKE
   chmod +x "${tmp}/bin/fake"
@@ -509,6 +539,52 @@ if [ -d "${tmp}/target/${P_MONTHS}" ] && grep -q ' restic backup ' <<< "$(calls)
   ok "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
 else
   bad "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
+fi
+
+# A plain file named pre-deploy is not "no folder yet" (#3998): something is
+# there that is not the folder meant, and nothing was pruned.
+new_case
+rm -rf "${B:?}/pre-deploy"
+printf 'not a folder\n' > "${B}/pre-deploy"
+run backup
+expect "backup: a plain file named pre-deploy is a FAIL at the end, and the check is not pinged" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if grep -qxF 'FAIL pre-deploy -- pre-deploy is not a folder: nothing was removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -f "${B}/pre-deploy" ] &&
+  grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: a plain file named pre-deploy is said, left, the backup still runs, nothing is pinged"
+else
+  bad "backup: a plain file named pre-deploy is said, left, the backup still runs, nothing is pinged"
+fi
+
+# The read-back proves what rm did (#3998). pre-deploy/ swapped for a
+# symlink after the listing: rm is skipped (the folder is not the one meant)
+# and that is a FAIL, never a PASS.
+pre_deploy_case
+ln -s fake "${tmp}/bin/find"
+: > "${F}/find-swaps"
+run backup
+expect "backup: pre-deploy/ swapped for a symlink after the listing is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] &&
+  [ -d "${F}/pre-deploy.copy/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: a skipped rm is counted as not removed, and nothing is removed through the symlink"
+else
+  bad "backup: a skipped rm is counted as not removed, and nothing is removed through the symlink"
+fi
+# And swapped after rm ran: the read-back is made inside the folder rm ran
+# in, not through a path that now leads somewhere empty.
+pre_deploy_case
+ln -s fake "${tmp}/bin/rm"
+: > "${F}/rm-swaps"
+run backup
+if [ "${code}" -eq 1 ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the read-back is made in the folder rm ran in, not through a path that now leads elsewhere"
+else
+  bad "backup: the read-back is made in the folder rm ran in, not through a path that now leads elsewhere"
 fi
 
 # A snapshot that cannot be removed: read back, not taken from rm's word.

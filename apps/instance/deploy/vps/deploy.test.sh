@@ -1718,20 +1718,40 @@ else
   bad '--rollback whose pre-deploy snapshot is still there restores it'
 fi
 
-# #3986: one whose name says it is 21 days old or more is refused too, while
-# it is still there and with no folder named at all: the backup timer could
-# remove it mid-restore.
+# #3986: one whose name says it is old is refused too, while it is still
+# there and with no folder named at all: the backup timer could remove it
+# mid-restore. #3998: "old" is a day short of the 21 days restic.sh removes
+# it at, so a restore that starts has a day to finish before the prune.
+AGED_SAYS='rollback -- the pre-deploy snapshot .deployed names was taken 20 days ago or more, within a day of when the backup timer removes it, so it may be removed during the restore; nothing was changed'
 deployed_pair
 aged="${tmp}/aged-$((pass + fail))"
 mkdir -p "${aged}/pre-deploy/snapshot-2026-01-01T00-00-00-000Z"
 backups_env "${aged}"
 set_state snapshot snapshot-2026-01-01T00-00-00-000Z
 expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused, though it is still there' \
-  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more, so the backup timer may remove it during the restore; nothing was changed'
+  "${AGED_SAYS}"
 deployed_pair
 set_state snapshot snapshot-2026-01-01T00-00-00-000Z
 expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused with no folder to look in' \
-  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more'
+  "${AGED_SAYS}"
+
+# snapshot_at <Unix seconds>: the name the backup command gives a snapshot
+# taken then (GNU date, or a Mac's).
+snapshot_at() { date -u -d "@$1" +snapshot-%Y-%m-%dT%H-%M-%S-000Z 2> /dev/null || date -u -r "$1" +snapshot-%Y-%m-%dT%H-%M-%S-000Z; }
+deployed_pair
+set_state snapshot "$(snapshot_at $(($(date +%s) - 20 * 86400)))"
+expect_rollback_refused '--rollback whose pre-deploy snapshot is exactly 20 days old by its name is refused' "${AGED_SAYS}"
+deployed_pair
+edge="$(snapshot_at $(($(date +%s) - 20 * 86400 + 600)))"
+mkdir -p "${tmp}/edge-$((pass + fail))/pre-deploy/${edge}"
+backups_env "${tmp}/edge-$((pass + fail))"
+set_state snapshot "${edge}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && log_has "cli.ts restore /backups/pre-deploy/${edge} --force"; then
+  ok '--rollback whose pre-deploy snapshot is 10 minutes short of 20 days old restores it'
+else
+  bad '--rollback whose pre-deploy snapshot is 10 minutes short of 20 days old restores it'
+fi
 
 deployed_pair
 young="$(date -u +snapshot-%Y-%m-%dT%H-%M-%S-000Z)"
@@ -1754,11 +1774,11 @@ mkdir -p "${tmp}/auto-$((pass + fail))/pre-deploy"
 backups_env "${tmp}/auto-$((pass + fail))"
 FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy hosted-v1.1.0
 if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
-  grep -qxF 'FAIL rollback -- the pre-deploy snapshot .deployed names is gone (one is removed 21 days after the deploy); the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it: docs/self-hosting/vps.md section 6.3' <<< "${out}" &&
-  ! grep -qF 'nothing was changed' <<< "${out}" && ! log_has 'cli.ts restore'; then
-  ok 'a refused automatic rollback does not say that nothing was changed'
+  grep -qxF 'FAIL rollback -- the pre-deploy snapshot this deploy took is gone (one is removed 21 days after the deploy); the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it: docs/self-hosting/vps.md section 6.3' <<< "${out}" &&
+  ! grep -qF 'nothing was changed' <<< "${out}" && ! grep -qF '.deployed names' <<< "${out}" && ! log_has 'cli.ts restore'; then
+  ok 'a refused automatic rollback does not say that nothing was changed, nor name .deployed for the snapshot it just took'
 else
-  bad 'a refused automatic rollback does not say that nothing was changed'
+  bad 'a refused automatic rollback does not say that nothing was changed, nor name .deployed for the snapshot it just took'
 fi
 
 if [ "$(id -u)" != 0 ]; then

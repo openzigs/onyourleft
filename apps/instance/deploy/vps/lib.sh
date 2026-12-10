@@ -437,6 +437,13 @@ VPS_B2_HIDDEN_DAYS=21
 # sum still under 30.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_PRE_DEPLOY_KEEP_DAYS=21
+# deploy.sh --rollback refuses a pre-deploy snapshot a day before the prune
+# can remove it (#3998): the age check and the restore are not one step, and
+# a snapshot the prune removed mid-restore would leave the instance stopped
+# with its data half replaced. A day is far longer than any restore, and
+# needs no lock the uid 1000 user could hold to keep the prune off for good.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_PRE_DEPLOY_ROLLBACK_DAYS=$((VPS_PRE_DEPLOY_KEEP_DAYS - 1))
 
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project
