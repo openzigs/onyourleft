@@ -262,7 +262,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     operationId: 'setRaceConsent',
     whileUnconfirmed: 'held',
     // Withdrawing a consent keeps nothing new (#3910’s owner ruling).
-    narrows: (body) => body.mayBeRaced === false,
+    narrows: { field: 'mayBeRaced', to: (value) => value === false },
     reaches: 'own',
     summary:
       'Say whether another rider may race a ghost of one of your rides, by the SHA-256 of its file. Off unless you set it, and revocable: a ride set back to false is not served as raceable on the next read. Not part of the signed record, and never inferred from how a ride is shared.',
@@ -289,7 +289,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     operationId: 'setActivityVisibility',
     whileUnconfirmed: 'held',
     // Making a ride private keeps nothing new (#3910’s owner ruling).
-    narrows: (body) => body.visibility === 'private',
+    narrows: { field: 'visibility', to: (value) => value === 'private' },
     reaches: 'own',
     summary:
       'Say who may see one of your rides on this instance, by the SHA-256 of its file — its visibility on your device (ADR 0004): private, followers or public. Private unless you set it. Only a public ride’s efforts are ranked on a shared leaderboard (#68); followers is inert until there is a follow. Answers what it is now and what it was before, so a device can put it back. Not part of the signed record, and never the race consent.',
@@ -319,7 +319,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     operationId: 'setRaceRoute',
     whileUnconfirmed: 'held',
     // Withdrawing an offer keeps nothing new (#3910’s owner ruling).
-    narrows: (body) => body.routeSha256 === null,
+    narrows: { field: 'routeSha256', to: (value) => value === null },
     reaches: 'own',
     summary:
       'Offer one of your consented rides to be raced on a route, by the SHA-256 of the route’s canonical GPX, or withdraw the offer with null (#331). Your device sends it only when none of your privacy zones touches the route; a revoked consent withdraws it here.',
