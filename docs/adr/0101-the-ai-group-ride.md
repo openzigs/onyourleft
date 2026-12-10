@@ -1520,24 +1520,33 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 
   (#3633)
 - **2026-12-10** — **The entry of 2026-11-27 on D-3.2 (a bot sits up and does not brake) and the
-  #3406 brake: a bot seated behind the rider brakes too, on any road; and a bot up the road of
-  its wheel eases back to it and does not stop.** Found on the entry of 2026-12-09's branch
+  #3406 brake: a bot seated behind the rider brakes too, on any road, inside its wheel gap; and a
+  bot more than the reach up the road of its wheel eases back to it and does not stop.** Found on the entry of 2026-12-09's branch
   (#4114): the screen rider, gapped on a descent, braked; the bots seated behind them pedalled
   nothing, could not brake, and rolled on past them. Seated on the rider's wheel and 100 m up the
   road of it, they then held back for it on the next climb by the wheel rule alone, which asked
   for nothing there, and stopped in the road. The rider braked behind a stopped bot to the end of
   the ride.
   **What is changed:**
-  1. **Behind the rider, a bot brakes.** A bot seated behind the rider that its wheel rule asks
-     for less than nothing takes what sitting up cannot off its speed, as a held line does down a
-     descent (#3406), on any road and whatever the line holds for. It sits up first, as the entry
+  1. **Behind the rider, a bot brakes.** A bot seated behind a rider who is in the line and not
+     on its front, behind its wheel and inside the wheel gap (`BOT_TACTIC_WHEEL_GAP_METRES`, 0.65 m of open road), that its wheel
+     rule asks for less than nothing takes what sitting up cannot off its speed, as a held line
+     does down a descent (#3406), on any road and whatever the line holds for. Beside its wheel,
+     a bot the rider has just passed, it does not: braking there seated the rider a tick before
+     the screen drew the place (#3633's acceptance test). Further back than the gap, the wheel
+     rule and sitting up have it, as before: braking there slowed a 150 W rider's whole ride
+     under `holds-target.flat.test.ts`'s bound. Behind a rider on the front, who sets the
+     line's pace, it does not either: there it held the line behind a rider pulling away from
+     rest, and the change after it came late (`group-no-drop.test.ts`, the five-minute stop). It sits up first, as the entry
      of 2026-11-27 has it; the brake is only the rest. The line ahead of the rider is unchanged:
      it never brakes for a rider who is riding, so a wait does not fall under the plan (#3593).
      Q11 is why: a bot may not ride through a rider who holds their place.
-  2. **Up the road of its wheel, a bot eases back to it.** A bot whose front wheel is past its
-     wheel's rides at least what holds the speed a bot aside drifts back at (the speed asked or
-     the front's speed less the ease share, the lower), and does not stand in the road for a
-     wheel that is behind it.
+  2. **Up the road of its wheel, a bot eases back to it.** A bot more than the reach
+     (`NO_DROP_REACH_METRES`, 30 m of open road) up the road of its wheel rides at least what
+     holds the speed a bot aside drifts back at (the speed asked or the front's speed less the
+     ease share, the lower), and does not stand in the road for a wheel that is behind it.
+     Inside the reach the wheel rule has it, as before: a floor for any bot past its wheel's
+     front wheel slowed the same 150 W ride under that bound.
   **What was measured.** The screen rider's rolling ride reaches the front (1 against at least
   1) and finishes with the group; its `WRITTEN_RED` entry against #4114 is taken off, and its
   `never-ahead` holds (0). Its `no-pass-through` is 1, a bot level with the rider on a climb a

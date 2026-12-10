@@ -32,7 +32,7 @@
  * | on the front, with anybody ahead of it inside the draft's reach | that, and never more than what holds the speed the rotation asks of it (it eases to nothing for that, and does not sit up) |
  * | on the front of a line that holds for the rider (#3301) | that, and never more than what holds the eased speed; over it, it sits up |
  * | the sweep (#3301) | the wheel rule on a place one place ahead of the rider, at the rider's speed |
- * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider**; up the road of that wheel, never under what holds the drift speed of a bot aside (#4114) |
+ * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider**; more than the reach up the road of that wheel, never under what holds the drift speed of a bot aside (#4114) |
  * | aside, drifting back | what holds the speed the rotation asks of it, or that share under the front's own speed where the line is slower |
  * | aside, latching | the wheel rule on the last wheel |
  *
@@ -87,9 +87,10 @@
  * a rider who is riding (a wait past 15 m, a soft wait, a regroup).
  *
  * **Behind the rider, a bot brakes on any road** (#4114). A bot seated
- * behind the rider that its rule asks for less than nothing takes what
- * sitting up cannot off its speed, as above, wherever the line is and
- * whatever it holds for. Without it, a rider who braked down a descent was
+ * behind a rider who is in the line and not on its front, inside the wheel
+ * gap of its wheel and not beside it,
+ * that its rule asks for less than nothing takes what sitting up cannot off
+ * its speed, as above, wherever the line is and whatever it holds for. Without it, a rider who braked down a descent was
  * ridden through by every bot behind them, which coasted on past them at
  * nothing: 100 m up the road of their wheel, the rider, those bots waited for
  * it on the next climb and stopped in the road. The line ahead of the rider
@@ -1013,12 +1014,13 @@ export function stepGroupRide(
     } else if (seat > 0) {
       const wheelId = order[seat - 1] as string;
       wanted = onWheel(wheelId);
-      // #4114: up the road of the wheel it is seated behind, it eases back to
-      // it as a bot aside drifts back, and never stops in the road for it. On
-      // the wheel rule alone, a bot 100 m up the road of its wheel on a climb
-      // asked what holds the wheel's crawl less half its CP: nothing, and it
-      // stood in the road until the wheel came, which never did.
-      if (own.distanceM > at(wheelId).distanceM) {
+      // #4114: more than the reach up the road of the wheel it is seated
+      // behind, it eases back to it as a bot aside drifts back, and never
+      // stops in the road for it. On the wheel rule alone, a bot 100 m up the
+      // road of its wheel on a climb asked what holds the wheel's crawl less
+      // half its CP: nothing, and it stood in the road until the wheel came,
+      // which never did. Inside the reach the wheel rule has it, as before.
+      if (groupWheelGapM(own.distanceM, at(wheelId).distanceM) > NO_DROP_REACH_METRES) {
         wanted = Math.max(
           wanted,
           held(Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE))),
@@ -1060,11 +1062,20 @@ export function stepGroupRide(
     // Down a descent, in a line that holds for the rider, it brakes too (#3406):
     // at rest the brake holds it against the slope, so only what it pedals
     // moves it; moving, it takes off what sitting up cannot.
-    // And behind the rider, on any road, it brakes off what sitting up cannot
-    // rather than ride into them and through them (#4114): a rider who
-    // brakes, or eases, is a wheel it may not pass (Q11).
+    // And behind a rider seated in the line, on any road, it brakes off what
+    // sitting up cannot once it is inside the wheel gap of the wheel it is
+    // seated behind, rather than ride into it and through it (#4114): a rider
+    // who brakes, or eases, is a wheel it may not pass (Q11). Beside its wheel
+    // (a bot the rider has just passed) it does not: that is the pass, not a
+    // closing. Nor behind a rider on the front, who sets the line's pace: there
+    // it held the line behind a rider pulling away from rest, and the change
+    // after it came late (`group-no-drop.test.ts`, the five-minute stop).
     const heldDown = holding && grade < 0;
-    const braking = heldDown || (riderSeat >= 0 && seat > riderSeat);
+    const behindGapM =
+      riderSeat > 0 && seat > riderSeat
+        ? groupWheelGapM(at(order[seat - 1] as string).distanceM, own.distanceM)
+        : Number.POSITIVE_INFINITY;
+    const braking = heldDown || (behindGapM >= 0 && behindGapM <= BOT_TACTIC_WHEEL_GAP_METRES);
     let next = physics.advance(
       own,
       powerWatts,

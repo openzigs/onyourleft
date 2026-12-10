@@ -700,8 +700,9 @@ describe('the bots behind the rider never ride through them, nor stop in the roa
     'brakes off what sitting up cannot, %s, closing on a rider who is riding slower: the line ahead does not',
     (_road, course) => {
       const physics = standIn();
-      // The rider brakes to 4 m/s in a line riding 8: b3, a place behind them, is closing at 4 m/s.
-      const rider: MemberView = { distanceM: 100, speedMps: GROUP_MPS / 2 };
+      // The rider brakes to 4 m/s in a line riding 8: b3, a place behind them and 10 cm inside its
+      // wheel gap, is closing at 4 m/s.
+      const rider: MemberView = { distanceM: 99.9, speedMps: GROUP_MPS / 2 };
       const tick = stepGroupRide(
         start(),
         { elapsedSeconds: 0.5, rider },
@@ -739,7 +740,7 @@ describe('the bots behind the rider never ride through them, nor stop in the roa
   });
 
   it('eases back to the wheel it has rolled past, up a climb, and never stops in the road for it', () => {
-    // b3 is seated behind the rider and 100 m up the road of them, on a 4 % climb: the split
+    // b3 is seated behind the rider and 100 m up the road of them, past the reach, on a 4 % climb: the split
     // line of #4114. The rider holds b2's wheel. On the wheel rule alone b3 was asked what holds
     // the rider's speed less half its CP, nothing, and stood in the road for a wheel 100 m back.
     const physics = rolling();
