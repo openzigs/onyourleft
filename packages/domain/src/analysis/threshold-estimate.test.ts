@@ -8,14 +8,19 @@ import rampFixture from '../workout/fixtures/ramp-test-recording.json';
 import { RAMP_TEST } from '../workout/library/test';
 
 import {
+  D3_LAST_MINUTE_FROM,
   GAP_PATTERN_EFFORT_ENDS_AT,
   GAP_PATTERN_EFFORT_STARTS_AT,
   gapPatternStepWatts,
   rampGapPattern,
+  rampGapsEveryFiftySeconds,
+  rampLastTwoMinutesMissing,
+  rampMissingInLastMinute,
 } from './fixtures/ramp-gap-pattern';
 import type { PowerSeries } from './power-duration';
 import {
   estimateThreshold,
+  presentSecondsNeeded,
   RAMP_STEP_SHARE_LARGE,
   RAMP_STEP_SHARE_SMALL,
   THRESHOLD_TEST_RULES,
@@ -105,16 +110,22 @@ describe('estimateThreshold, from a ramp test', () => {
       multiplier: 0.75,
       range: { low: 210, high: 240 },
       caveats: [],
+      presentSeconds: 60,
     });
   });
 
-  it('leaves a dropout in the best minute out, and never counts it as zero watts', () => {
-    // One second missing 30 s into the 300 W step. No minute that holds it can
-    // be vouched for, so the best minute anyone can vouch for is the one
-    // ending just before it: 30 s at 285 W and 30 s at 300 W, 292.5 W.
-    // Counted as zero, the step would read 295 W (221 W); bridged, 300 W (225).
+  it('leaves a dropout in the best minute out of its mean, and never counts it as zero watts — D3', () => {
+    // One second missing 30 s into the 300 W step. Since D3 a minute with 59
+    // of its 60 seconds is allowed, and its mean is of the 59 present: 300 W.
+    // Counted as zero, the step would read 295 W (221 W). Before D3 the minute
+    // was left out whole, and the estimate came from 292.5 W (219 W).
     const estimate = estimateThreshold('ramp', recording(dropoutFixture));
-    expect(estimate).toMatchObject({ kind: 'estimate', basis: 292.5, thresholdPower: 219 });
+    expect(estimate).toMatchObject({
+      kind: 'estimate',
+      basis: 300,
+      thresholdPower: 225,
+      presentSeconds: 59,
+    });
   });
 
   it('reads nothing after the effort ended, so a cool-down sprint is not a best minute', () => {
@@ -188,16 +199,21 @@ describe('estimateThreshold, from a ramp test', () => {
     expect(refusal(estimate)).toContain('120 seconds of it were ridden');
   });
 
-  it('refuses a ramp with no gap-free minute in it', () => {
+  it('estimates a ramp whose every minute has a one-second gap, from the seconds present — D3', () => {
+    // Before D3 this was refused: no minute was whole. Every minute has 58.
     const power: (Watts | undefined)[] = [...flat(200, 480 + 600)];
     for (let second = 480; second < power.length; second += 30) {
       power[second] = undefined;
     }
     expect(
-      refusal(estimateThreshold('ramp', { power, effortStartsAt: 480, effortEndsAt: 1080 })),
-    ).toBe(
-      'No minute-long stretch of the test has power in every second, so no estimate is made: ' +
-        'a dropout is never counted as zero watts.',
+      estimateThreshold('ramp', { power, effortStartsAt: 480, effortEndsAt: 1080 }),
+    ).toMatchObject({ kind: 'estimate', basis: 200, thresholdPower: 150, presentSeconds: 58 });
+  });
+
+  it('refuses a ramp whose peak minute has too few seconds, saying where and why', () => {
+    expect(refusal(estimateThreshold('ramp', { ...rampMissingInLastMinute(6) }))).toBe(
+      'The minute-long stretch where the test peaked has power in fewer than 55 of its 60 ' +
+        'seconds, so no estimate is made: a dropout is never counted as zero watts.',
     );
   });
 
@@ -227,6 +243,7 @@ describe('estimateThreshold, from a 20-minute test', () => {
       multiplier: 0.95,
       range: { low: 216, high: 233 },
       caveats: [],
+      presentSeconds: 1200,
     });
   });
 
@@ -237,12 +254,29 @@ describe('estimateThreshold, from a 20-minute test', () => {
     );
   });
 
-  it('refuses an effort with a dropout in it, rather than averaging the rest', () => {
+  it('estimates from the present seconds with up to 100 of 1200 missing, the same 55 of 60 — D3', () => {
+    // 100 missing: 1100 present, at 240 W, so 228 W from 1100 of 1200.
     const power: (Watts | undefined)[] = [...flat(240, 1200)];
-    power[700] = undefined;
-    expect(refusal(estimateThreshold('twenty-minute', twenty(power)))).toContain(
-      'No 20-minute stretch of the test has power in every second',
-    );
+    for (let second = 0; second < 100; second += 1) power[second * 12] = undefined;
+    expect(estimateThreshold('twenty-minute', twenty(power))).toMatchObject({
+      kind: 'estimate',
+      basis: 240,
+      thresholdPower: 228,
+      presentSeconds: 1100,
+    });
+  });
+
+  it('refuses an effort with 101 seconds missing, and has no salvage: its one window is the effort', () => {
+    const power: (Watts | undefined)[] = [...flat(240, 1200)];
+    for (let second = 0; second < 101; second += 1) power[second * 11] = undefined;
+    const estimate = estimateThreshold('twenty-minute', twenty(power));
+    expect(estimate).toMatchObject({
+      kind: 'refused',
+      why: 'power-dropout',
+      peakWindow: { from: START, to: START + 1200 },
+    });
+    expect(estimate.kind === 'refused' && estimate.salvage).toBeUndefined();
+    expect(refusal(estimate)).toContain('fewer than 1100 of its 1200 seconds');
   });
 });
 
@@ -449,14 +483,11 @@ describe('every refusal says why, in a code a screen can branch on — #3679', (
     ).toEqual({ why: 'effort-too-short', riddenSeconds: 700 });
   });
 
-  it('a ramp whose every minute has a one-second gap is power-dropout', () => {
-    const power: (Watts | undefined)[] = [...flat(200, 480 + 600)];
-    for (let second = 480; second < power.length; second += 30) {
-      power[second] = undefined;
-    }
-    expect(
-      why(estimateThreshold('ramp', { power, effortStartsAt: 480, effortEndsAt: 1080 })),
-    ).toEqual({ why: 'power-dropout', riddenSeconds: 600 });
+  it('a ramp with a 10 s gap every 50 s is power-dropout', () => {
+    expect(why(estimateThreshold('ramp', rampGapsEveryFiftySeconds()))).toEqual({
+      why: 'power-dropout',
+      riddenSeconds: 949,
+    });
   });
 
   it('an all-zero series is no-power', () => {
@@ -548,14 +579,17 @@ describe('the gap shape of the ramp refused on 2026-12-06 — #3831', () => {
   });
 
   it('gives the refusal the tablet gave: power-dropout, over the whole effort ridden', () => {
+    // Since D3 (#3835) its sentence names the peak minute, and it would offer a
+    // salvage if any whole minute had been recorded; none was.
     expect(estimateThreshold('ramp', refused)).toEqual({
       kind: 'refused',
       why: 'power-dropout',
       // From the first whole second of step 1 to the last whole second before the stop.
       riddenSeconds: 949,
       reason:
-        'No minute-long stretch of the test has power in every second, so no estimate is made: ' +
-        'a dropout is never counted as zero watts.',
+        'The minute-long stretch where the test peaked has power in fewer than 55 of its 60 ' +
+        'seconds, so no estimate is made: a dropout is never counted as zero watts.',
+      peakWindow: { from: last - 60, to: last },
     });
     expect(last - first).toBe(949);
   });
@@ -568,5 +602,79 @@ describe('the gap shape of the ramp refused on 2026-12-06 — #3831', () => {
     expect(estimate.kind).toBe('estimate');
     expect(estimate.kind !== 'refused' && estimate.basis).toBe(372.5);
     expect(estimate.kind !== 'refused' && estimate.thresholdPower).toBe(279);
+  });
+});
+
+describe('a threshold test with gaps — Owner decision D3, #3835', () => {
+  // The synthetic ramp of `fixtures/ramp-gap-pattern.ts` with every second
+  // heard, then chosen seconds taken out. Its last minute, where it peaked, is
+  // [1410, 1470): 10 s of step 15 at 360 W, then 50 s of step 16 at 375 W.
+  // Step 14 is 345 W and step 13 330 W, a minute each before it.
+
+  it('the fixtures are what they say', () => {
+    expect(D3_LAST_MINUTE_FROM).toBe(1410);
+    expect([12, 13, 14, 15].map(gapPatternStepWatts)).toEqual([330, 345, 360, 375]);
+    const lastMinute = (power: PowerSeries): number =>
+      power.slice(1410, 1470).filter((sample) => sample !== undefined).length;
+    expect(lastMinute(rampMissingInLastMinute(5).power)).toBe(55);
+    expect(lastMinute(rampMissingInLastMinute(6).power)).toBe(54);
+    expect(lastMinute(rampLastTwoMinutesMissing().power)).toBe(0);
+    expect(
+      rampLastTwoMinutesMissing()
+        .power.slice(1350, 1470)
+        .every((s) => s === undefined),
+    ).toBe(true);
+    // Every 60 s window of the 50 s fixture has a whole 10 s gap in it.
+    const fifty = rampGapsEveryFiftySeconds().power;
+    for (let from = 0; from + 60 <= fifty.length; from += 1) {
+      const missing = fifty.slice(from, from + 60).filter((s) => s === undefined).length;
+      expect(missing).toBeGreaterThanOrEqual(10);
+    }
+  });
+
+  it('5 of 60 missing: 0.75 × the mean of the 55 present seconds, never of 60', () => {
+    // Present: 5 s at 360 W and 50 s at 375 W. 20 550 W / 55 = 373.64 W,
+    // × 0.75 = 280.2, so 280 W. Counted as zero, 20 550 / 60 = 342.5 W → 257 W.
+    const estimate = estimateThreshold('ramp', rampMissingInLastMinute(5));
+    expect(estimate.kind).toBe('estimate');
+    if (estimate.kind !== 'estimate') return;
+    expect(estimate.basis).toBeCloseTo(20_550 / 55, 9);
+    expect(estimate.thresholdPower).toBe(280);
+    expect(estimate.presentSeconds).toBe(55);
+    expect(estimate.windowSeconds).toBe(60);
+  });
+
+  it('6 of 60 missing where it peaked: no estimate, and a probably-low salvage from the best whole minute', () => {
+    // The best whole minute is the one before the gap, [1350, 1410): 10 s at
+    // 345 W and 50 s at 360 W, 357.5 W, × 0.75 = 268.1, so 268 W.
+    const estimate = estimateThreshold('ramp', rampMissingInLastMinute(6));
+    expect(estimate).toMatchObject({
+      kind: 'refused',
+      why: 'power-dropout',
+      riddenSeconds: 949,
+      peakWindow: { from: 1410, to: 1470 },
+      salvage: { thresholdPower: 268, basis: 357.5, windowSeconds: 60 },
+    });
+  });
+
+  it('a gap over the last two minutes: no estimate, salvage from the whole minute before it', () => {
+    // [1290, 1350): 10 s at 330 W and 50 s at 345 W, 342.5 W → 256.9, so 257 W.
+    expect(estimateThreshold('ramp', rampLastTwoMinutesMissing())).toMatchObject({
+      kind: 'refused',
+      why: 'power-dropout',
+      peakWindow: { from: 1410, to: 1470 },
+      salvage: { thresholdPower: 257, basis: 342.5 },
+    });
+  });
+
+  it('a 10 s gap every 50 s: no estimate and no salvage, because no minute is whole', () => {
+    const estimate = estimateThreshold('ramp', rampGapsEveryFiftySeconds());
+    expect(estimate).toMatchObject({ kind: 'refused', why: 'power-dropout' });
+    expect(estimate.kind === 'refused' && estimate.salvage).toBeUndefined();
+  });
+
+  it('needs 55 of 60 and 1100 of 1200: the same share for both tests', () => {
+    expect(presentSecondsNeeded(THRESHOLD_TEST_RULES.ramp.windowSeconds)).toBe(55);
+    expect(presentSecondsNeeded(THRESHOLD_TEST_RULES['twenty-minute'].windowSeconds)).toBe(1100);
   });
 });

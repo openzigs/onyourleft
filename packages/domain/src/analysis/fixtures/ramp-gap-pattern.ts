@@ -111,3 +111,49 @@ export function rampGapPattern(options: { readonly gaps: boolean }): ThresholdTe
     effortEndsAt: GAP_PATTERN_EFFORT_ENDS_AT,
   };
 }
+
+// --- Owner decision D3's fixtures (#3835) ------------------------------------
+//
+// The same synthetic ramp with every second heard, and then chosen seconds
+// taken out. Its effort's whole seconds are [521, 1470); its last minute,
+// where the ramp peaked, is [1410, 1470): 10 s of step 15 (360 W) and 50 s of
+// step 16 (375 W). Step 14 (345 W) is [1300, 1360) and step 13 (330 W)
+// [1240, 1300).
+
+/** The first second of the synthetic ramp's last minute, where it peaked. */
+export const D3_LAST_MINUTE_FROM = Math.floor(GAP_PATTERN_EFFORT_ENDS_AT) - RAMP_STEP_SECONDS;
+
+/** The synthetic ramp with every second for which `missing` answers `true` taken out. */
+export function rampWithout(missing: (second: number) => boolean): ThresholdTestRecording & {
+  readonly power: PowerSeries;
+} {
+  const whole = rampGapPattern({ gaps: false });
+  return {
+    ...whole,
+    power: whole.power.map((sample, second) => (missing(second) ? undefined : sample)),
+  };
+}
+
+/** The first `count` seconds of the last minute missing: 5 leaves 55, the least D3 allows. */
+export function rampMissingInLastMinute(count: number): ThresholdTestRecording & {
+  readonly power: PowerSeries;
+} {
+  return rampWithout(
+    (second) => second >= D3_LAST_MINUTE_FROM && second < D3_LAST_MINUTE_FROM + count,
+  );
+}
+
+/** A gap over the ramp's last two minutes, up to where the rider stopped. */
+export function rampLastTwoMinutesMissing(): ThresholdTestRecording & {
+  readonly power: PowerSeries;
+} {
+  const end = Math.floor(GAP_PATTERN_EFFORT_ENDS_AT);
+  return rampWithout((second) => second >= end - 2 * RAMP_STEP_SECONDS && second < end);
+}
+
+/** A 10 s gap every 50 s through the whole recording: no window of 60 s has 55 seconds, or 60. */
+export function rampGapsEveryFiftySeconds(): ThresholdTestRecording & {
+  readonly power: PowerSeries;
+} {
+  return rampWithout((second) => second % 50 < 10);
+}
