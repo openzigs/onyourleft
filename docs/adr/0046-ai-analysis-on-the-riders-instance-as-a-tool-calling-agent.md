@@ -1318,3 +1318,25 @@ Until 2026-10-07 this section was §"Owner questions left open".
   the endpoint, and a change of endpoint withdraws it. On every other instance both entries stand
   as written, and point 8 of the 2026-11-14 entry (the repository names no model) stands
   everywhere. This entry only points there. The body above is not edited.
+- **2026-12-10** — **The *"what was sent"* log of D-10 and D-12 is built, as
+  [#1741](https://github.com/openzigs/onyourleft/issues/1741); point 2 of the 2026-10-26 entry no
+  longer holds.** ⚠️ The wording below, and the policy's and the consent's, are drafts until the
+  owner approves them, as #1741 asks. What is built:
+  1. **What is recorded.** For a write-up job on a hosted service, the instance records each
+     request after `maskForHosted` has run and before it is sent: the instructions, every message,
+     tool results included, the names of the tools offered, and when. The record is made from the
+     very request the connection sends (`apps/instance` §`analysis/sent-log.ts`), and a request the
+     instance cannot record is not sent: the job fails instead. A re-plan, a pacer or bots
+     question, and the test question are not recorded; D-7's other job types are unchanged.
+  2. **The pose summary.** Q2's *"records only that one was sent"* is applied: the line carrying
+     the side camera's figures is kept as its lead and a marker that they were sent, and no figure.
+  3. **Retention.** As D-12 chose, the record is kept with the result: with the job row of a job
+     that holds a write-up until the athlete is erased, and deleted with the row of a job that
+     ended without one after 7 days (the 2026-10-26 entry, point 1). It is erased with the athlete,
+     per athlete in the scoping test, and is in the account export as `analysisSent`.
+  4. **Where a rider reads it.** The ride's page, under a hosted write-up, asks the instance for it
+     only when pressed, over the sealed channel, and keeps none of it. The device keeps the job's id
+     with the write-up so that it can ask; a write-up saved before this has no id, and its page says
+     no record was kept. A write-up by the instance's own model says nothing was sent to a service.
+
+  The body above is not edited. (#1741)

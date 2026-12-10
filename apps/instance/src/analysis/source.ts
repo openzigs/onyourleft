@@ -58,6 +58,7 @@ import type { MaskingGuard } from '@onyourleft/analysis';
 
 import { hostedOriginOf, type HostedKeyState, type UnadmittedKey } from './hosted-key.ts';
 import type { ModelConnection } from './model-turn.ts';
+import type { SentRecorder } from './sent-log.ts';
 
 /** The two sources a job may name. */
 export type AnalysisSource = 'instance-local' | 'instance-hosted';
@@ -126,9 +127,14 @@ export interface SourceOptions {
   readonly guard?: (athleteId: string) => Promise<MaskingGuard | undefined>;
   /**
    * Builds the hosted connection behind the guard's masking: `hosted.ts`
-   * §`hostedBehindMasking`, which a guard is REQUIRED to call.
+   * §`hostedBehindMasking`, which a guard is REQUIRED to call. `record`, a
+   * write-up job's, records every request before it is sent (#1741).
    */
-  readonly behindMasking?: (key: OpenedHostedKey, guard: MaskingGuard) => ModelConnection;
+  readonly behindMasking?: (
+    key: OpenedHostedKey,
+    guard: MaskingGuard,
+    record?: SentRecorder,
+  ) => ModelConnection;
   /**
    * Called, and awaited, when a hosted job is refused because `athleteId` has
    * no recorded consent or no key of their own (#1251). A second device may
@@ -180,6 +186,8 @@ export async function modelForSource(
   athleteId: string,
   options: SourceOptions,
   jobId?: string,
+  /** A write-up job's record of what it sends (#1741): handed to the hosted connection only. */
+  record?: SentRecorder,
 ): Promise<
   | { readonly ok: true; readonly model: ModelConnection }
   | { readonly ok: false; readonly failure: SourceFailure }
@@ -229,5 +237,5 @@ export async function modelForSource(
   // No guard, no request: masking with half a guard, or none, would look masked and not be.
   const guard = await guardFor(options, athleteId);
   if (guard === undefined) return { ok: false, failure: 'hosted_unavailable' };
-  return { ok: true, model: options.behindMasking(held, guard) };
+  return { ok: true, model: options.behindMasking(held, guard, record) };
 }

@@ -15,6 +15,7 @@
 import { runAnalysisAgent, type AgentClock } from './agent.ts';
 import type { AnalysisEngine, ReplanEngine } from './jobs.ts';
 import { runReplanAgent, warmReplanModel } from './replan-agent.ts';
+import type { SentRecorder } from './sent-log.ts';
 import { modelForSource, type SourceOptions } from './source.ts';
 import type { AnalysisHistory, AnalysisReads } from './tools/reads.ts';
 
@@ -29,12 +30,23 @@ export interface AgentEngineOptions {
   readonly history?: AnalysisHistory | undefined;
   readonly sources: SourceOptions;
   readonly clock: AgentClock;
+  /**
+   * A write-up job's record of what its hosted requests send (#1741,
+   * `sent-log.ts` §`sentRecorder`). Absent, nothing is recorded.
+   */
+  readonly sentLog?: (athleteId: string, jobId: string) => SentRecorder;
 }
 
 export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
   return {
     async run(job, signal, emit, report) {
-      const chosen = await modelForSource(job.source, job.athleteId, options.sources, job.id);
+      const chosen = await modelForSource(
+        job.source,
+        job.athleteId,
+        options.sources,
+        job.id,
+        options.sentLog?.(job.athleteId, job.id),
+      );
       if (!chosen.ok) return { kind: 'failed', why: chosen.failure };
       return runAnalysisAgent({
         job: {

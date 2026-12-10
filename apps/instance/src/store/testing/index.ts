@@ -356,6 +356,13 @@ export async function seedAnalysisJob(store: SqlStore, athleteId: string): Promi
   const claimed = await store.claimAnalysisJob();
   if (claimed?.id !== id) throw new Error('another job was queued before this fixture’s');
   await store.appendAnalysisEvent(athleteId, id, 'progress', '{"step":1}', 1_790_000_801_000);
+  // #1741: and one request it sent, as a hosted job's would be recorded.
+  await store.appendAnalysisSent(
+    athleteId,
+    id,
+    `{"system":"","messages":[{"role":"user","text":"Ride of ${athleteId}"}],"tools":[]}`,
+    1_790_000_801_500,
+  );
   await store.endAnalysisJob(athleteId, id, {
     status: 'succeeded',
     failure: null,

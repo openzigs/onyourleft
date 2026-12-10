@@ -1,0 +1,127 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **What a hosted write-up sent, kept with its job** — #1741, ADR 0046 D-10
+ * ("a log of what was actually sent after it") and D-12.
+ *
+ * ## Read through the masking's own path
+ *
+ * A record is made in `hosted.ts` §`maskedConnection`, from the very request
+ * object that connection hands the hosted service, after every message of it
+ * was masked — never rebuilt from the job's input, which would show what the
+ * instance MEANT to send and not what it sent. It is written BEFORE the
+ * request goes: a request that could not be recorded is not sent, so the log
+ * cannot miss one that left.
+ *
+ * ## What a record holds
+ *
+ * The system prompt, every message — the ride's figures, each tool result the
+ * model was shown, the model's own earlier replies and tool calls as they were
+ * sent back to it, each rewrite instruction — and the names of the tools it
+ * was offered (their descriptions are this app's own constants). Never the
+ * key, the address or anything the service answered: what came back is not
+ * what was sent, and an unscreened model reply is never kept (D-11).
+ *
+ * ## Except the side camera's figures (ADR 0046 Q2)
+ *
+ * The owner ruled that the stored log *"records only that one was sent"*: the
+ * line of the first message that carries the pose summary's numbers
+ * (`@onyourleft/analysis` §`SIDE_CAMERA_FIGURES_LEAD`) is kept as its lead and
+ * {@link SIDE_CAMERA_FIGURES_NOT_KEPT}, and nothing more of it.
+ *
+ * ## Only a write-up
+ *
+ * The engine hands a recorder to a write-up job alone (`engine.ts`
+ * §`agentEngine`). The test question carries nothing of the rider's, and the
+ * AI pacer and bots, and a re-plan, keep their own rules in the privacy policy.
+ */
+
+import { SIDE_CAMERA_FIGURES_LEAD } from '@onyourleft/analysis';
+
+import type { AgentMessage, ModelTurnRequest } from './model-turn.ts';
+
+/** One request as it is recorded: what the hosted service was handed. */
+export interface SentRequest {
+  readonly system: string;
+  readonly messages: readonly AgentMessage[];
+  /** The tools it was offered, by name. */
+  readonly tools: readonly string[];
+}
+
+/** What stands in a record for the side camera's figures (ADR 0046 Q2). */
+export const SIDE_CAMERA_FIGURES_NOT_KEPT = '(sent; not kept in this record)';
+
+/** `text` with the side camera's figures line, where there is one, kept as its lead only. */
+function withoutPoseFigures(text: string): string {
+  return text
+    .split('\n')
+    .map((line) =>
+      line.startsWith(SIDE_CAMERA_FIGURES_LEAD)
+        ? `${SIDE_CAMERA_FIGURES_LEAD}${SIDE_CAMERA_FIGURES_NOT_KEPT}`
+        : line,
+    )
+    .join('\n');
+}
+
+/** The record of `request`, which is the request the service is handed. */
+export function sentRequestOf(request: ModelTurnRequest): SentRequest {
+  return {
+    system: request.system,
+    messages: request.messages.map((message) =>
+      message.role === 'user' ? { role: 'user', text: withoutPoseFigures(message.text) } : message,
+    ),
+    tools: request.tools.map((tool) => tool.name),
+  };
+}
+
+/**
+ * Records one request before it is sent: `true` once it is kept, `false` when
+ * it was not (the job is no longer running), and then nothing is sent.
+ */
+export type SentRecorder = (request: SentRequest) => Promise<boolean>;
+
+/** The one write the recorder needs. `SqlStore` satisfies it. */
+export interface SentLogWrites {
+  appendAnalysisSent(
+    athleteId: string,
+    jobId: string,
+    body: string,
+    at: number,
+  ): Promise<number | undefined>;
+}
+
+/** A recorder for `athleteId`'s job `jobId`, writing to `store` at `now()`. */
+export function sentRecorder(
+  store: SentLogWrites,
+  athleteId: string,
+  jobId: string,
+  now: () => number,
+): SentRecorder {
+  return async (request) =>
+    (await store.appendAnalysisSent(athleteId, jobId, JSON.stringify(request), now())) !==
+    undefined;
+}
+
+function isObject(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/** A kept record read back, or `undefined` for one that is not a {@link SentRequest}. */
+export function parseSentRequest(body: string): SentRequest | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+  if (
+    !isObject(parsed) ||
+    typeof parsed.system !== 'string' ||
+    !Array.isArray(parsed.messages) ||
+    !Array.isArray(parsed.tools) ||
+    !parsed.tools.every((name) => typeof name === 'string')
+  ) {
+    return undefined;
+  }
+  return parsed as unknown as SentRequest;
+}

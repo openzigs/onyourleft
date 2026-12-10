@@ -29,6 +29,7 @@ import { agentEngine, replanEngine } from './analysis/engine.ts';
 import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
 import { hostedBehindMasking, readMaskingGuard } from './analysis/hosted.ts';
+import { sentRecorder } from './analysis/sent-log.ts';
 import { forgetMaskingOnRefusal } from './analysis/masking-item.ts';
 import {
   createTactics,
@@ -1136,7 +1137,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         recordedConsent: async (athleteId) => (await reading.getHostedConsent(athleteId))?.origin,
         // #1223: every hosted request masked by the athlete's own guard (#1101).
         guard: (athleteId) => readMaskingGuard(reading, athleteId),
-        behindMasking: (key, guard) => hostedBehindMasking(key, guard, options.hostedFetch),
+        behindMasking: (key, guard, record) =>
+          hostedBehindMasking(key, guard, options.hostedFetch, record),
         // #1251: a hosted job refused for no consent or key, after another device
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
@@ -1256,6 +1258,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           history: indexed,
           sources,
           clock: { now },
+          // #1741: what each hosted write-up sends, recorded before it is sent.
+          sentLog: (athleteId, jobId) => sentRecorder(reading, athleteId, jobId, now),
         }),
         // #1243: a re-plan during the ride, on the same sources and the same reads.
         replan: replanEngine({ reads: store, sources, clock: { now } }),
