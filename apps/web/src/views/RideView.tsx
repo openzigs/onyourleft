@@ -700,6 +700,7 @@ function LiveRide({
             controller.armDiscard();
           }}
           endAsked={snapshot.stopArmed}
+          touchLocked={touchLocked}
           // #3677: *Stop the test* in a threshold test's effort.
           onFinishTestEffort={() => {
             controller.finishTestEffort();
@@ -957,7 +958,7 @@ function RecoveryOffer({
 /** #1432: what the ride screen says while its touch lock is on. ⚠️ Draft wording for the owner. */
 export const TOUCH_LOCK_ON_LABEL = 'Locked';
 export const TOUCH_LOCK_ON_TEXT =
-  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG and End workout and save still work.';
+  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG still works, and End workout and save releases the trainer without saving the ride until you unlock.';
 
 function RideControls({
   controller,

@@ -236,6 +236,12 @@ export interface WorkoutPanelProps {
    */
   readonly onEndAndSave?: (() => void) | undefined;
   /**
+   * #1432: the ride's touch lock is on. A TAP on the end control then only
+   * releases the trainer ({@link onEnd}); it never stops and saves the ride,
+   * which the lock exists to prevent. A key press still saves.
+   */
+  readonly touchLocked?: boolean | undefined;
+  /**
    * D1: *Discard ride* in a threshold test's cool-down — the one end that
    * asks twice: the press opens the ride's own discard question
    * (`EndRideQuestion`'s `discard` step), which deletes only on its second
@@ -368,6 +374,7 @@ export function WorkoutPanel({
   offered,
   onStart,
   onEnd,
+  touchLocked = false,
   onFinishTestEffort = onEnd,
   onEndAndSave,
   onDiscard,
@@ -666,11 +673,19 @@ export function WorkoutPanel({
               // #3677: a threshold test's one control, in this place so #605's
               // order is kept. The SAME element whatever the stage says, so a
               // stage that changes its label never moves focus.
-              onClick={
-                control?.does === 'finish-effort' ? onFinishTestEffort : (endAndSave ?? onEnd)
-              }
+              onClick={(event) => {
+                if (control?.does === 'finish-effort') {
+                  onFinishTestEffort();
+                } else if (endAndSave === undefined || (touchLocked && event.detail > 0)) {
+                  // #1432: under the lock a tap releases the trainer only.
+                  onEnd();
+                } else {
+                  endAndSave();
+                }
+              }}
               describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
-              // #1432: ends the workout's ERG; never stopped by the touch lock.
+              // #1432: releases the workout's ERG; never stopped by the touch lock.
+              // Under the lock a tap does that and no more (see `touchLocked`).
               touchLockExempt
             >
               {endAndSave === undefined
