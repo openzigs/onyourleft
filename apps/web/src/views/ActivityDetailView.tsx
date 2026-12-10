@@ -506,12 +506,22 @@ export function ActivityDetailView({
    * `generation.current === asked` check and call `setTraces` on a page that is
    * not there — in a test, after the environment has torn `window` down, which
    * made that an unhandled rejection that dropped a merge-queue entry.
+   *
+   * ⚠️ The reset to `false` is load-bearing (#2375): StrictMode, which
+   * `main.tsx` renders in, runs this cleanup once before the real mount, and
+   * without the reset `revealShared` would never show the shared copy.
+   * The cleanup also forgets which channels were asked for: a read it cuts
+   * short is dropped by its generation, so a page shown again (an `<Activity>`
+   * hidden and shown) must ask for that channel afresh. The `[units]` effect
+   * above clears it too when it runs again on such a show; this one does not
+   * rely on that.
    */
   useEffect(() => {
     gone.current = false;
     return () => {
       gone.current = true;
       generation.current += 1;
+      requested.current.clear();
     };
   }, []);
 

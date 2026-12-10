@@ -18,6 +18,7 @@ import {
   ATHLETE_A,
   ATHLETE_B,
   createStoreHarness,
+  deviceKeyFixture,
   registrationFixture,
   type StoreHarness,
 } from '../store/testing/index.ts';
@@ -858,7 +859,11 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     const anna = await register(w);
     await establish(w, anna, 'anna@example.org');
     // A name kept from when usernames were on.
-    expect(await w.freshRead((store) => store.setUsername(anna.athleteId, 'anna', 1))).toBe('set');
+    expect(
+      await w.freshRead((store) =>
+        store.setUsername(anna.athleteId, 'anna', 1, anna.device.publicKey),
+      ),
+    ).toBe('set');
     const asked = await w.call('POST', '/v1/billing/mail', {
       body: { username: 'anna' },
       plain: true,
@@ -968,13 +973,18 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
       await store.registerAthlete(registrationFixture(ATHLETE_A));
       await store.registerAthlete(registrationFixture(ATHLETE_B));
     });
-    expect(await harness.write((store) => store.setUsername(ATHLETE_B, ATHLETE_A, 9))).toBe(
+    const bKey = deviceKeyFixture(ATHLETE_B).publicKey;
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, ATHLETE_A, 9, bKey))).toBe(
       'taken',
     );
-    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 9))).toBe('set');
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 9, bKey))).toBe(
+      'set',
+    );
     expect(await harness.read((store) => store.findAthleteByUsername('bea'))).toBe(ATHLETE_B);
     expect(await harness.read((store) => store.findAthleteByUsername(ATHLETE_B))).toBeUndefined();
-    expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9))).toBe('not_found');
+    expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9, bKey))).toBe(
+      'not_found',
+    );
   });
 
   it('refuses, in the schema itself, a name that is not folded or not of the alphabet', async () => {
@@ -983,9 +993,14 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
     // A name starting with - or _ too (#3918, migration 0057).
     for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31), '-abc', '_abc']) {
       await expect(
-        harness.write((store) => store.setUsername(ATHLETE_A, name, 9)),
+        harness.write((store) =>
+          store.setUsername(ATHLETE_A, name, 9, deviceKeyFixture(ATHLETE_A).publicKey),
+        ),
         name,
       ).rejects.toThrow();
     }
+    // #3931: the entry is written in the same transaction, so a refused name logs nothing.
+    const logged = await harness.read((store) => store.listAccountChanges(ATHLETE_A));
+    expect(logged.filter((entry) => entry.kind === 'username_set')).toEqual([]);
   });
 });

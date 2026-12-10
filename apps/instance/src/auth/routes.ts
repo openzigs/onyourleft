@@ -93,6 +93,7 @@ const ACCOUNT_CHANGE_PROPERTIES: Readonly<Record<string, Schema>> = {
       'link_code_minted',
       'key_added',
       'key_revoked',
+      'username_set',
     ],
   },
   actorKey: string,
@@ -431,7 +432,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     reaches: 'own',
     admitsPending: true,
     summary:
-      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). Sealed only.',
+      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.',
     identity: true,
     auth: 'session',
     sealed: 'only',
@@ -444,7 +445,13 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         notices: { type: 'array', items: accountChangeReadSchema },
       }),
     },
-    handle: async (context) => json(await identityOf(context).accountChanges(callerOf(context))),
+    handle: async (context) =>
+      json(
+        await identityOf(context).accountChanges(
+          callerOf(context),
+          context.url.searchParams.getAll('include'),
+        ),
+      ),
   },
   {
     method: 'POST',

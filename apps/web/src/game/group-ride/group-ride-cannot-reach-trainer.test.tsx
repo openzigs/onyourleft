@@ -118,6 +118,7 @@ import {
   CUE_DROP_KINDS,
   CUE_KINDS,
   CUE_LEVEL_KINDS,
+  groupWheelGapM,
   seconds,
   thresholdShare,
   unixSeconds,
@@ -800,7 +801,7 @@ interface PressedRun extends Run {
   readonly replayed: number;
 }
 
-/** The power that holds the wheel, from the line as the newest step left it. */
+/** The power that holds the wheel, open road behind it (#3633), from the line as the newest step left it. */
 function holdingWatts(): number {
   const session = seen.session;
   if (session === undefined) return 150;
@@ -813,7 +814,7 @@ function holdingWatts(): number {
     wheel === undefined
       ? 180 + 400 * (session.groupSpeedMps - speedMps)
       : 110 +
-        60 * (wheel.distanceM - BOT_TACTIC_WHEEL_GAP_METRES - distanceM) +
+        60 * (groupWheelGapM(wheel.distanceM, distanceM) - BOT_TACTIC_WHEEL_GAP_METRES) +
         250 * (wheel.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
@@ -1447,21 +1448,36 @@ describe('a soft drop on a climb, the rider dropped and regrouped for, reaches n
   });
 });
 
-/** Where the worst case's rise starts, metres: 500 m at 2.5 %, short of a climb, for the rider to stop on. */
+/**
+ * Where the worst case's rise starts, metres: 600 m at 2.5 %, short of a climb, for the rider
+ * to stop on. 500 m until #3633: the line at its real length takes longer to come past the
+ * rider, who stopped inside the 300 m before the climb, where no correction is said.
+ */
 const RISE_FROM = 2_200;
-const RISE_TO = RISE_FROM + 500;
+const RISE_TO = RISE_FROM + 600;
 const RISE_GRADE = 0.025;
-/** Where its climb starts and ends: 220 m at 6 %. */
-const CLIMB_FROM = RISE_TO + 60;
+/**
+ * Where its climb starts and ends: 220 m at 6 %. 260 m after the rise since #3633 (60 m
+ * before), so the climb starts where it did on the road's 300 m roll and its crest still
+ * reads as one.
+ */
+const CLIMB_FROM = RISE_TO + 260;
 const CLIMB_TO = CLIMB_FROM + 220;
 const CLIMB_GRADE = 0.06;
 /** How far up the rise the rider, on the front since their second turn came, presses pull off. */
 const PULL_OFF_ON_THE_RISE = 50;
 /** How far behind the line's last wheel the rider ends its wait: inside the latching band, only just. */
 const WAIT_ENDED_METRES = 4.5;
-/** How far before the crest the rider lets the line go, and how far behind its front they ride then. */
+/** How far behind the bot that pulled off the rider holds, front wheel to front wheel: overlapping it. */
+const HOLD_PLACE_BEHIND_METRES = 1;
+/**
+ * How far before the crest the rider lets the line go, and how much open road behind its front
+ * they ride then: 17 m, about 12 m behind its last wheel, gapped and short of the 15 m the line
+ * waits at, so it regroups over the crest rather than waiting on the climb. 22 m until #3633,
+ * when the line was shorter on the road.
+ */
 const GAPPED_BEFORE_CREST = 60;
-const CREST_BEHIND_METRES = 22;
+const CREST_BEHIND_METRES = 17;
 
 /** The worst case's road: half a metre up and down every 300 m, so the grade keeps changing; a rise; a climb. */
 const WORST_ROUTE: RidableRoute = {
@@ -1520,7 +1536,10 @@ type WorstStage =
   | 'regrouped'
   | 'after';
 
-/** The power that rides `gapMetres` behind the wheel the line gives the rider, from the newest step. */
+/**
+ * The power that rides `gapMetres` behind the wheel the line gives the rider, from the newest
+ * step: open road between the wheels (#3633), as the rules read every gap.
+ */
 function wheelWatts(session: GroupRideSession, gapMetres: number): number {
   const { order } = session.state.rotation;
   const seat = order.indexOf('rider');
@@ -1530,7 +1549,40 @@ function wheelWatts(session: GroupRideSession, gapMetres: number): number {
   const asked =
     wheel === undefined
       ? 180 + 400 * (session.groupSpeedMps - speedMps)
-      : 110 + 60 * (wheel.distanceM - gapMetres - distanceM) + 250 * (wheel.speedMps - speedMps);
+      : 110 +
+        60 * (groupWheelGapM(wheel.distanceM, distanceM) - gapMetres) +
+        250 * (wheel.speedMps - speedMps);
+  return Math.max(0, Math.min(500, Math.round(asked)));
+}
+
+/**
+ * Whether the bot aside is between the rider and the wheel ahead of them, front wheel to front
+ * wheel, from the newest step: where `hold-place` reads it, the rider on a wheel.
+ */
+function pulledOffBeside(session: GroupRideSession): boolean {
+  const { aside, order } = session.state.rotation;
+  const seat = order.indexOf('rider');
+  const bot = aside === null ? undefined : session.state.bots[aside];
+  const wheel = seat > 0 ? session.state.bots[order[seat - 1] ?? ''] : undefined;
+  return (
+    bot !== undefined &&
+    wheel !== undefined &&
+    bot.distanceM > session.rider.distanceM &&
+    bot.distanceM <= wheel.distanceM
+  );
+}
+
+/**
+ * The power that rides `behindMetres` behind the front wheel of the bot aside, odometer to
+ * odometer, from the newest step; the group's speed with nobody aside.
+ */
+function asideWatts(session: GroupRideSession, behindMetres: number): number {
+  const { aside } = session.state.rotation;
+  const bot = aside === null ? undefined : session.state.bots[aside];
+  if (bot === undefined) return pullWatts(session, 0);
+  const { distanceM, speedMps } = session.rider;
+  const asked =
+    110 + 60 * (bot.distanceM - distanceM - behindMetres) + 250 * (bot.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
 
@@ -1548,14 +1600,16 @@ function frontAt(session: GroupRideSession): number {
     : (session.state.bots[frontId ?? '']?.distanceM ?? Number.NaN);
 }
 
-/** The power that rides `behindMetres` behind the line's front, from the newest step. */
+/** The power that rides `behindMetres` of open road behind the line's front (#3633), from the newest step. */
 function frontWatts(session: GroupRideSession, behindMetres: number): number {
   const frontId = session.state.rotation.order[0];
   const front = frontId === undefined ? undefined : session.state.bots[frontId];
   const { distanceM, speedMps } = session.rider;
   if (front === undefined) return wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
   const asked =
-    110 + 60 * (front.distanceM - behindMetres - distanceM) + 250 * (front.speedMps - speedMps);
+    110 +
+    60 * (groupWheelGapM(front.distanceM, distanceM) - behindMetres) +
+    250 * (front.speedMps - speedMps);
   return Math.max(0, Math.min(500, Math.round(asked)));
 }
 
@@ -1712,7 +1766,12 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
       } else {
         switch (stage) {
           case 'to-the-front':
-            powerNow = wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
+            // #3633: a bot pulling off passes a seat of the line at its real length in about
+            // 2.4 s, under the 3 s `hold-place` waits; the rider drops back with it until told.
+            powerNow =
+              !cued('hold-place') && pulledOffBeside(session)
+                ? asideWatts(session, HOLD_PLACE_BEHIND_METRES)
+                : wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);
             if (role === 'on-front') next('surge', frame);
             break;
           case 'surge':
@@ -1757,19 +1816,33 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
             if (role === 'on-front') next('second-pull', frame);
             break;
           case 'second-pull':
-            // On the front, past the pull's end, until the rise.
+            // On the front, past the pull's end, until the rise; and until the bot who had
+            // the front before them has its wheel back (#3633: at its real length the line
+            // takes longer to come past it), so the press is taken.
             powerNow = pullWatts(session, 0);
-            if (session.rider.distanceM >= RISE_FROM + PULL_OFF_ON_THE_RISE) {
+            if (
+              session.rider.distanceM >= RISE_FROM + PULL_OFF_ON_THE_RISE &&
+              session.state.rotation.aside === null
+            ) {
               await pullOff();
               next('alongside', frame);
             }
             break;
-          case 'alongside':
-            // Aside and level with the line a frame after the press: the reading is lost here.
-            powerNow = 0;
-            liveNow = false;
-            next('reading-lost', frame);
+          case 'alongside': {
+            // Aside, drifting back beside the line half a metre a second under its speed, the
+            // reading is lost level with its second-last wheel. Until #3633 it was lost a frame
+            // after the press, the line then being 1.3 m long: at its real length that left
+            // the rider stopped on its last wheel, inside the 5 m `eased-too-much` is said past.
+            const { order } = session.state.rotation;
+            const level = session.state.bots[order[order.length - 2] ?? '']?.distanceM;
+            powerNow = pullWatts(session, -0.5);
+            if (level === undefined || session.rider.distanceM <= level) {
+              powerNow = 0;
+              liveNow = false;
+              next('reading-lost', frame);
+            }
             break;
+          }
           case 'reading-lost':
             powerNow = 0;
             if (session.rider.speedMps <= 0.05 && session.groupSpeedMps <= 0.05) {
@@ -1778,16 +1851,23 @@ async function* rideWorst(replayOf?: WorstRun): AsyncGenerator<number, WorstRun>
             }
             break;
           case 'eased':
-            // Back up to the waiting line to end its wait, then let it go.
-            powerNow = phase === 'waiting' ? wheelWatts(session, WAIT_ENDED_METRES) : 0;
+            // Back up to the waiting line to end its wait, then let it go at an easy 150 W.
+            // Not at none since #3633: from a stop, the line at its real length is past the
+            // 15 m it waits at before the 2 s `eased-too-much` takes has run.
+            powerNow = phase === 'waiting' ? wheelWatts(session, WAIT_ENDED_METRES) : 150;
             if (cued('eased-too-much')) next('back-on', frame);
             break;
           case 'back-on':
-            // Chased at full power to a wheel: the line does not ease for a gapped rider.
-            powerNow = ON_A_WHEEL.has(role)
-              ? wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES)
-              : 500;
-            if (ON_A_WHEEL.has(role) && since > 3) next('to-the-climb', frame);
+            // Let go until the line waits and says so, then chased at full power to a wheel:
+            // the line does not ease for a gapped rider. #3633: the line at its real length
+            // begins its wait with the rider inside the 15 m, a soft wait, which is silent
+            // (#3593), until they are past it.
+            powerNow = !cued('regroup')
+              ? 0
+              : ON_A_WHEEL.has(role)
+                ? wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES)
+                : 500;
+            if (cued('regroup') && ON_A_WHEEL.has(role) && since > 3) next('to-the-climb', frame);
             break;
           case 'to-the-climb': {
             powerNow = wheelWatts(session, BOT_TACTIC_WHEEL_GAP_METRES);

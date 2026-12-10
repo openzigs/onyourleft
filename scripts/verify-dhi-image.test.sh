@@ -19,7 +19,9 @@
 # ${tmp}/fake/vex.json, and a case that writes ${tmp}/fake/subject gives every
 # other statement that subject instead. Every other statement's predicateType
 # is the type its listing names (#3861), or ${tmp}/fake/predicate-type when a
-# case writes one.
+# case writes one. A case that writes ${tmp}/fake/statement-<hex>.json serves
+# that file as the statement of the attestation with that digest instead
+# (#3860's second VEX document).
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -112,6 +114,7 @@ case "$1 $2" in
     [ -f "${fake}/list-fails" ] && { printf 'fake regctl: 429 Too Many Requests\n' >&2; exit 1; }
     cat "${fake}/referrers" ;;
   'artifact get')
+    [ -f "${fake}/statement-${3##*@sha256:}.json" ] && { cat "${fake}/statement-${3##*@sha256:}.json"; exit 0; }
     case "$3" in
       *@sha256:cccc*) cat "${fake}/vex.json" ;;
       *)
@@ -200,6 +203,107 @@ if [ "$(jq -c . "${tmp}/vex/node.vex.json" 2>/dev/null)" = '{"@context":"https:/
 else
   bad 'and --vex-dir keeps the OpenVEX predicate, not the statement'
 fi
+
+# #3860: DHI publishes one VEX attestation per vulnerability, and only the
+# first was kept, so the scan reported CVEs the others mark not_affected.
+VEX2='sha256:cccc222222222222222222222222222222222222222222222222222222222222'
+# second_vex <OpenVEX document> [<subject digest>]: a second VEX attestation,
+# signed, listed after the first and served as its own statement.
+second_vex() {
+  local subject="${2:-${PLATFORM_DIGEST}}"
+  printf '%s\n' "dhi.io/node@${VEX2}" >> "${tmp}/fake/signed"
+  att 'https://openvex.dev/ns/v0.2.0' "${VEX}" "${VEX2}"
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://openvex.dev/ns/v0.2.0","subject":[{"name":"pkg:docker/dhi/node","digest":{"sha256":"%s"}}],"predicate":%s}\n' \
+    "${subject#sha256:}" "$1" > "${tmp}/fake/statement-${VEX2#sha256:}.json"
+}
+FIRST_DOC='{"@context":"https://openvex.dev/ns/v0.2.0","@id":"https://example.test/vex/1","timestamp":"2026-12-01T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0001"},"status":"not_affected","justification":"vulnerable_code_not_present"}]}'
+SECOND_DOC='{"@context":"https://openvex.dev/ns/v0.2.0","@id":"https://example.test/vex/2","timestamp":"2026-12-02T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0002"},"status":"not_affected","justification":"vulnerable_code_not_present"}]}'
+
+new_fixture
+vex_statement "${FIRST_DOC}" "${PLATFORM_DIGEST}"
+second_vex "${SECOND_DOC}"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'an image with two VEX attestations passes' 0
+assert_asked 'the second VEX document'"'"'s own signature is verified' "--insecure-ignore-tlog=true dhi.io/node@${VEX2}"
+assert_asked 'and its statement fetched' "regctl artifact get dhi.io/node@${VEX2}"
+if [ "$(ls "${tmp}/vex")" = node.vex.json ] &&
+  [ "$(jq -c '[.statements[] | [.vulnerability.name, .status, .timestamp]]' "${tmp}/vex/node.vex.json" 2>/dev/null)" = \
+    '[["CVE-2026-0001","not_affected","2026-12-01T00:00:00Z"],["CVE-2026-0002","not_affected","2026-12-02T00:00:00Z"]]' ]; then
+  ok '--vex-dir keeps ONE document with the statements of both, each with its own document'"'"'s timestamp'
+else
+  bad '--vex-dir keeps ONE document with the statements of both, each with its own document'"'"'s timestamp'
+fi
+if [ "$(jq -c '[."@context", ."@id", .timestamp]' "${tmp}/vex/node.vex.json" 2>/dev/null)" = \
+  '["https://openvex.dev/ns/v0.2.0","https://example.test/vex/1","2026-12-01T00:00:00Z"]' ]; then
+  ok 'and it is an OpenVEX document, the first one'"'"'s'
+else
+  bad 'and it is an OpenVEX document, the first one'"'"'s'
+fi
+
+# The acceptance case: a CVE marked not_affected in the SECOND of two VEX
+# attestations is not reported by the CVE scan, given what --vex-dir kept the
+# way the workflow gives it (every *.vex.json). The fake trivy drops each
+# finding that a --vex document marks not_affected, as Trivy does.
+mkdir -p "${tmp}/scan-bin"
+cat > "${tmp}/scan-bin/trivy" <<'FAKE'
+#!/usr/bin/env bash
+output=''
+cleared='[]'
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) output="$2" ;;
+    --vex) cleared="$(jq -c --argjson c "${cleared}" '$c + [.statements[] | select(.status == "not_affected") | .vulnerability.name]' "$2")" ;;
+  esac
+  shift
+done
+jq --argjson c "${cleared}" '.Results[].Vulnerabilities |= map(select(.VulnerabilityID | IN($c[]) | not))' \
+  "${OYL_FAKE_DIR}/report.json" > "${output}"
+FAKE
+chmod +x "${tmp}/scan-bin/trivy"
+printf '{"Results":[{"Target":"t","Vulnerabilities":[%s,%s]}]}\n' \
+  '{"VulnerabilityID":"CVE-2026-0001","PkgName":"a","InstalledVersion":"1","FixedVersion":"2","Severity":"HIGH"}' \
+  '{"VulnerabilityID":"CVE-2026-0002","PkgName":"b","InstalledVersion":"1","FixedVersion":"2","Severity":"CRITICAL"}' \
+  > "${tmp}/fake/report.json"
+vex_args=()
+for document in "${tmp}"/vex/*.vex.json; do vex_args+=(--vex "${document}"); done
+out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/scan-bin:${PATH}" bash "${SCRIPT_DIR}/scan-image-cves.sh" "${vex_args[@]}" image:scan 2>&1)"
+code=$?
+assert_exit 'and the CVE scan does not report the CVE the second marks not_affected' 0
+assert_says 'nor the first'"'"'s' 'image:scan: 0 critical, 0 high with a fix'
+
+new_fixture
+vex_statement "${FIRST_DOC}" "${PLATFORM_DIGEST}"
+second_vex '{"@context":"https://openvex.dev/ns/v0.2.0","timestamp":"2026-12-02T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0002"},"status":"not_affected","timestamp":"2026-12-03T00:00:00Z"}]}'
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+if [ "$(jq -r '.statements[1].timestamp' "${tmp}/vex/node.vex.json" 2>/dev/null)" = 2026-12-03T00:00:00Z ]; then
+  ok 'a statement'"'"'s own timestamp is kept'
+else
+  bad 'a statement'"'"'s own timestamp is kept'
+fi
+
+new_fixture
+second_vex "${SECOND_DOC}"
+grep -vxF "dhi.io/node@${VEX2}" "${tmp}/fake/signed" > "${tmp}/fake/s" && mv "${tmp}/fake/s" "${tmp}/fake/signed"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a second VEX document signed by another key fails' 1
+assert_says 'as DHI003, naming it' "DHI003 the VEX attestation ${VEX2} is not signed with the DHI key"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+new_fixture
+second_vex "${SECOND_DOC}" "${D2}"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a second VEX document about another image fails' 1
+assert_says 'as DHI007, naming it' "DHI007 the VEX attestation ${VEX2} is not about this image"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+for broken in 'not json' '{"@context":"https://openvex.dev/ns/v0.2.0","statements":{"vulnerability":{"name":"CVE-2026-0002"}}}' \
+  '{"@context":"https://openvex.dev/ns/v0.2.0","statements":["CVE-2026-0002"]}'; do
+  new_fixture
+  second_vex "${broken}"
+  run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+  assert_exit "a second VEX document that is not OpenVEX fails: ${broken}" 1
+  assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+done
 
 # --- FAIL -------------------------------------------------------------------------
 

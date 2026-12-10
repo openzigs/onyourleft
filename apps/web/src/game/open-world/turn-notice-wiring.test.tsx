@@ -44,6 +44,7 @@ import { ANNOUNCEMENTS_STORAGE_KEY, DEFAULT_ANNOUNCEMENTS } from '../hud/announc
 import { TURN_NOTICE_WORDS } from '../hud/junction-text';
 import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from '../trainer-port';
 import { fixtureStart, START_COLUMN, START_ROW } from './fixture-testing';
+import { JUNCTION_PROMPT_METRES } from './junction-choice';
 import { OPEN_WORLD_ROUTE_ID, type OpenWorldSessions } from './ride';
 import { OpenWorldRoad } from './road';
 
@@ -130,6 +131,22 @@ function capturingRenderer(): GameRenderer {
 /** Streets a kilometre apart, ridden east from the corner along row 0: no junction for 750 m. */
 function wideGrid(): RollingRoute {
   const { graph, edges } = gridGraph([0, 1_000, 2_000], [0, 1_000], roughGround, 0);
+  return new RollingRoute(graph, edges.find((edge) => edge.id === 'h0,0') as RollingEdge);
+}
+
+/** Where {@link nearGrid}'s first junction is along row 0. */
+const NEAR_JUNCTION_EAST = 400;
+
+/**
+ * Streets {@link NEAR_JUNCTION_EAST} apart along row 0, as near as a press at
+ * 50 m can be to a junction and still have none within
+ * `JUNCTION_PROMPT_METRES` (#3120). Riding over {@link wideGrid}'s first
+ * junction, a kilometre on, took 250 frames, and on a loaded CI runner that
+ * one case ran past the 5 s limit (merge-queue run 48142847238); this one
+ * is passed in about 100.
+ */
+function nearGrid(): RollingRoute {
+  const { graph, edges } = gridGraph([0, NEAR_JUNCTION_EAST, 800], [0, 1_000], roughGround, 0);
   return new RollingRoute(graph, edges.find((edge) => edge.id === 'h0,0') as RollingEdge);
 }
 
@@ -287,8 +304,10 @@ describe('an open-world ride says what a turn press did, and what a dead end doe
 
   it('shows and says No junction yet for a left with no junction near, and chooses nothing', async () => {
     const written: number[] = [];
-    await startRide(wideGrid, written);
+    await startRide(nearGrid, written);
     await pumpUntil(() => inputs.length > 0 && ridden() > 50);
+    // The first junction is out of the prompt's reach when the left is pressed.
+    expect(NEAR_JUNCTION_EAST - ridden()).toBeGreaterThan(JUNCTION_PROMPT_METRES);
     expect(
       mounted?.container.querySelector('.oyl-hud__junction-popup button[data-oyl-way]'),
     ).toBeNull();
@@ -301,7 +320,7 @@ describe('an open-world ride says what a turn press did, and what a dead end doe
     });
     await pumpUntil(() => said.includes(TURN_NOTICE_WORDS['no-junction'].said), 14);
     // Nothing was chosen: on along row 0, straight over the first junction.
-    await pumpUntil(() => distanceBetween(riderPlace(), placeAt(1_100, 0)) < 15);
+    await pumpUntil(() => distanceBetween(riderPlace(), placeAt(NEAR_JUNCTION_EAST + 100, 0)) < 15);
   });
 
   it('shows and says Dead end: turning round where the road turns the rider round', async () => {

@@ -172,6 +172,24 @@ const lineHtml = (room: RoomAnswer): string => {
     .join('')}</td></tr>`;
 };
 
+/** The Open rooms table's body rows, as the page drew them (#3120). */
+const roomRows = (html: string): string[] =>
+  /<caption id="rooms-caption">[\s\S]*?<tbody>\n([\s\S]*?)\n<\/tbody>/
+    .exec(html)?.[1]
+    ?.split('\n') ?? [];
+
+/** A room with only the fields `GET /v1/operate/rooms` declares (#3120). */
+const declaredOf = (room: RoomAnswer): RoomAnswer => ({
+  roomId: room.roomId,
+  shortCode: room.shortCode,
+  kind: room.kind,
+  visibility: room.visibility,
+  phase: room.phase,
+  openedAt: room.openedAt,
+  host: room.host,
+  riders: room.riders,
+});
+
 describe('the Rooms page is the route’s answer (#2649)', () => {
   it('draws every open room as GET /v1/operate/rooms answers it, and a code session no End room', async () => {
     const { made, race, ride } = await opened();
@@ -207,13 +225,28 @@ describe('the Rooms page is the route’s answer (#2649)', () => {
     );
     const { made } = await opened({ routes: planted });
     const session = await passkeySession(made);
+    const listed = await rooms(made);
+    // The answer really carried them, so their absence below is the page's.
+    expect(listed.map((room) => (room as unknown as { powerWatts: number }).powerWatts)).toEqual([
+      317, 317,
+    ]);
     for (const html of [
       await page(tunnel(made), session.token),
       await page(tunnel(made), await codeSession(made)),
     ]) {
+      // #3120: the rows, exactly: each is the line drawn from the room's
+      // DECLARED fields alone, so a planted field the page passed on to a
+      // row is a different row, whatever its digits.
+      expect(roomRows(html)).toEqual(listed.map((room) => lineHtml(declaredOf(room))));
       expect(html).toContain('Ann and Bea');
+      // And nowhere else on the page. Each room's id and short code are taken
+      // out first: they are the room's own declared hex, drawn on purpose,
+      // and a short code is six hex digits that hold "317" by chance about
+      // once in a thousand rooms -- what failed this case on CI (#3120).
+      const ownCodes = listed.flatMap((room) => [room.roomId, room.shortCode]);
+      const rest = ownCodes.reduce((text, code) => text.split(code).join(''), html);
       for (const absent of ['317', '48213', '51.5074', '-0.1278', 'powerWatts', 'lat']) {
-        expect(says(html, absent), absent).toBe(false);
+        expect(says(rest, absent), absent).toBe(false);
       }
     }
   });

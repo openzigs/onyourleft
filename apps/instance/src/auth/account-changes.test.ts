@@ -719,3 +719,94 @@ describe('the account export (#1193)', () => {
     ).toEqual([[other.device.publicKey, newest]]);
   });
 });
+
+describe('a username set or changed is logged (#3931)', () => {
+  async function startWithUsernames(): Promise<IdentityInstance> {
+    world = await startIdentityInstance({ emailRecovery: true, usernames: 'on' });
+    return world;
+  }
+  async function fullLog(w: IdentityInstance, key: Key): Promise<AccountChanges> {
+    const answer = await sealed(w, key, 'GET', '/v1/auth/account-changes?include=username_set');
+    expect(answer.reply?.status, JSON.stringify(answer.body)).toBe(200);
+    return answer.body as AccountChanges;
+  }
+  const setName = (w: IdentityInstance, key: Key, username: string) =>
+    sealed(w, key, 'POST', '/v1/auth/username', { username });
+  const usernameEntries = (entries: readonly AccountChangeView[]) =>
+    entries.filter((entry) => entry.kind === 'username_set');
+
+  it('logs it by the key that set it, tells the other devices, and logs nothing for the same name or a taken one', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    const other = await linked(w, anna);
+    const bea = await register(w);
+    expect((await setName(w, bea, 'bea')).reply?.status).toBe(200);
+
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    const once = await fullLog(w, other);
+    expect(usernameEntries(once.changes)).toEqual([
+      expect.objectContaining({
+        kind: 'username_set',
+        actorKey: anna.device.publicKey,
+        subjectKey: null,
+        subjectAddedAt: null,
+        via: null,
+        address: null,
+      }),
+    ]);
+    // The other device is told; the device that set it is not told of itself.
+    expect(shape(usernameEntries(once.notices))).toEqual([`username_set ${anna.device.publicKey}`]);
+    expect(usernameEntries((await fullLog(w, anna)).notices)).toEqual([]);
+    // The name is in no field of the entry.
+    expect(JSON.stringify(usernameEntries(once.changes))).not.toContain('anna');
+
+    // The same name again changes nothing; a name another holds is refused, unlogged.
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(codeOf(await setName(w, anna, 'bea'))).toBe('username_taken');
+    expect(usernameEntries((await fullLog(w, other)).changes)).toHaveLength(1);
+    // A change, by the other device, is a second entry, by its key.
+    expect((await setName(w, other, 'anna_r')).reply?.status).toBe(200);
+    expect(shape(usernameEntries((await fullLog(w, anna)).notices))).toEqual([
+      `username_set ${other.device.publicKey}`,
+    ]);
+    // Bea's log is her own.
+    expect(shape(usernameEntries((await fullLog(w, bea)).changes))).toEqual([
+      `username_set ${bea.device.publicKey}`,
+    ]);
+  });
+
+  it('is not handed to a device that does not name it — an app from before it — which reads the rest as before', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    const other = await linked(w, anna);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    await linked(w, anna);
+
+    const asBefore = await log(w, other);
+    expect(asBefore.changes.map((entry) => entry.kind)).toEqual([
+      'link_code_minted',
+      'key_added',
+      'link_code_minted',
+      'key_added',
+    ]);
+    expect(usernameEntries(asBefore.notices)).toEqual([]);
+    // It acknowledges the newest entry it was shown, and is then shown no notice.
+    expect((await acknowledge(w, other, asBefore.changes.at(-1)!.id)).reply?.status).toBe(200);
+    expect((await log(w, other)).notices).toEqual([]);
+    // A device that names some other kind is not handed it either.
+    const named = await sealed(w, other, 'GET', '/v1/auth/account-changes?include=other');
+    expect(named.reply?.status).toBe(200);
+    expect(usernameEntries((named.body as AccountChanges).changes)).toEqual([]);
+  });
+
+  it('is carried by the account export, with no field holding the name', async () => {
+    const w = await startWithUsernames();
+    const anna = await register(w);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    const exported = await sealed(w, anna, 'GET', '/v1/account/export');
+    expect(exported.reply?.status).toBe(200);
+    const { accountChanges } = exported.body as { accountChanges: AccountChangeView[] };
+    expect(shape(accountChanges)).toEqual([`username_set ${anna.device.publicKey}`]);
+    expect(JSON.stringify(accountChanges)).not.toContain('anna');
+  });
+});

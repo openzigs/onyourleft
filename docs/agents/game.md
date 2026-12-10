@@ -1183,10 +1183,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         paused* with a *Resume ride* button, and while held
                         it reads no speed. The bots are drawn through the lap race's
                         pack layout **in single file** (#3304:
-                        `stepPackLayout`'s `singleFile`, a row to each
-                        member, a bike length and the wheel gap apart, in
-                        the middle lane) and the rider is never moved along
-                        the road. The member the rules have aside
+                        `stepPackLayout`'s `singleFile`, in the middle
+                        lane) and the rider is never moved along the road.
+                        **Since #3633 each is drawn at its odometer**: an
+                        odometer is the front wheel, and the rules ride the
+                        line at its real length, a bike and a wheel gap a
+                        rider (`@onyourleft/domain` §`GROUP_LINE_SPACING_METRES`,
+                        1.75 + 0.65 = 2.4 m; open road is
+                        `groupWheelGapM`, and the bike length comes off
+                        only in `groupDraftFactors`, a wrapper over the one
+                        draft call, ADR 0101 D-3.2 as amended 2026-12-09),
+                        so the picture is the line the draft, the seats and
+                        the waits read, and a place counts front wheel to
+                        front wheel. The member the rules have aside
                         (`rotation.aside`) is drawn one lane to the LEFT
                         (`GROUP_PULL_OFF_LANE`), beside the line and no row
                         of it, and comes back across only once the line has
@@ -1195,14 +1204,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         by `lanes.ts` §`stepSteer`, out through
                         `steeredLateral`, and the lane follows the role, so
                         a pull-off press (#3307) needs to reach the rules
-                        only. **A rider changing places in the line is drawn
-                        one lane to the RIGHT** (#3622: `GROUP_MOVE_LANE`,
-                        `riderOutOfPlace`) while the layout has a bot to
-                        draw past them, and back across once it has drawn
-                        them a bike length of room: the rules' line is a
-                        wheel gap a rider and the drawn one a bicycle and a
-                        wheel gap (#3633), and in the line's lane nothing is
-                        drawn through the rider. The layout is handed each
+                        only. #3622's move lane to the right is retired by
+                        #3633: with the two lines one length nothing is
+                        drawn through the rider. A bot of the line that
+                        overlaps them along the road in their lane is laid
+                        out a place beside them, and none is for a rider
+                        beside the line. The layout is handed each
                         member's seat (`PackRacer.seat`), so a pass the
                         rules have seated is drawn at once, and a row steps
                         back at `LINE_STEP_BACK_METRES_PER_SECOND`.
@@ -2209,6 +2216,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`TerrainMesh.turned`, `TURNED_ROW`). And the relief
                         may fall but not rise on the mask's `water` where no
                         lake is drawn (`landform.ts` §`onMappedWater`).
+                        Since #4072 the land between the road's edge and a
+                        mapped open water's near shore falls straight to
+                        its water (`stripCeiling`), where that strip is at
+                        most `MAPPED_STRIP_METRES` wide, letting go over
+                        `MAPPED_STRIP_RELEASE_METRES` more. ⚠️ Not a bank
+                        as wide as the strip: that broke #2761's lots,
+                        #3122's turnaround seam and #2658's town shore.
                         ⚠️ Since #3105, on an OPEN-WORLD view only, the
                         map's water under the road and on both sides of it
                         is one crossing as wide as that water

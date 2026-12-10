@@ -416,6 +416,11 @@ async function buildPlatform(
     // must not collide on a session id, and a counter in a module is per tab.
     newSessionId: () => recordingSessionId(globalThis.crypto.randomUUID()),
     now: browserClock,
+    // #3835: the page's visibility, so a threshold test refused for a gap in
+    // the app's own pause says so rather than blaming the sensor. ⚠️ An
+    // optional option, as `presence` is: dropping this line is green in
+    // `check:wiring`; `threshold-gap-kind.store.test.tsx` drives it.
+    page: document,
     // ⚠️ Without this a recorded ride is checkpointed and then abandoned: it
     // never becomes an activity, so it is absent from the library, the
     // analysis screens, the matcher and export — which is what `finish.ts`
