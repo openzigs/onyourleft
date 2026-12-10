@@ -1423,7 +1423,9 @@ export function groupRideStrip(
     ...(warningEndsAtMs === null
       ? {}
       : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
-    ...(dropped ? { droppedMetres: Math.max(0, groupWheelGapM(wheelAt, session.rider.distanceM)) } : {}),
+    ...(dropped
+      ? { droppedMetres: Math.max(0, groupWheelGapM(wheelAt, session.rider.distanceM)) }
+      : {}),
     ...(offTheBack
       ? { offBackMetres: Math.max(0, groupWheelGapM(Math.min(...ahead), session.rider.distanceM)) }
       : {}),

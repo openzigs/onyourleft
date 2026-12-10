@@ -508,9 +508,9 @@ function lineDrawnBehind(group: GroupNow, riderM: number): boolean {
  * shows; pull off pressed when the HUD's pull countdown reads nought. Drawn
  * out in the pull-off lane, they ease while the line is still drawn beside
  * and ahead of them, as a rider who watches it go past does. Drawn out on the
- * other side, where a rider changing places in the line is drawn (#3622,
- * `ride-group.ts` §`GROUP_MOVE_LANE`), they ride on as they were, nobody
- * having pulled off; unless the strip reads *Your place* further back than
+ * other side, where #3622 drew a rider changing places in the line until
+ * #3633 retired it, they ride on as they were, nobody having pulled off;
+ * unless the strip reads *Your place* further back than
  * where they are, and then they ease back to it as it says.
  */
 function screenSteerer(moment: RiderMoment): RiderAction {

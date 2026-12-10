@@ -842,7 +842,7 @@ export function stepGroupRide(
   const ids = line.map((member) => member.id);
   const asideId = rotation.state.aside;
   const factors = groupDraftFactors(
-    physics.draftFactors,
+    (distances) => physics.draftFactors(distances),
     ids.map((id) => at(id).distanceM),
     asideId === null ? null : ids.indexOf(asideId),
   );
