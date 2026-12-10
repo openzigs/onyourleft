@@ -9,6 +9,10 @@
 # found REL005's line reader passing, and each must be red HERE whatever
 # REL005 makes of it. Synthetic fixtures only.
 
+# The fixtures write Compose's own ${...} interpolation, which the shell must
+# leave alone: single quotes are the point (#3818).
+# shellcheck disable=SC2016
+
 set -uo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -29,6 +33,18 @@ new_tree() {
 # The fixture text is the format: its \r and \x escapes are the point.
 # shellcheck disable=SC2059
 override() { printf "$1" > "${root}/apps/instance/deploy/vps/${2:-compose.override.yaml}"; }
+# compose_edit <a line of compose.yaml, exactly> <its replacement>: the
+# committed compose.yaml itself changed, for the cases whose point is a form
+# no second file is needed for (#3818). The replacement may hold \n (awk -v
+# reads it as a newline). Fails when the line is not there.
+compose_edit() {
+  local f="${root}/apps/instance/deploy/vps/compose.yaml"
+  awk -v old="$1" -v new="$2" '!done && $0 == old { print new; done = 1; next } { print } END { exit !done }' \
+    "${f}" > "${f}.new" && mv "${f}.new" "${f}"
+}
+CADDY_IMAGE="    image: ${PIN}"
+INSTANCE_IMAGE='  image: ${OYL_INSTANCE_IMAGE:?set OYL_INSTANCE_IMAGE to the instance image built from an owner-signed tag}'
+CADDY_BIND='      - ./caddy:/etc/caddy:ro'
 
 # expect <name> clean|<substring of a FAIL line> [env-prefix...]
 expect() {
@@ -53,8 +69,63 @@ new_tree
 expect "the committed deploy/vps/ is clean" clean env
 
 new_tree
-override "services:\n  extra:\n    image: ${PIN}\n"
+compose_edit 'services:' "services:\n  extra:\n    image: ${PIN}"
 expect "another service on a pinned mirror image is clean" clean env
+
+# #3818: a YAML file beside compose.yaml is one Compose may load as an
+# override (compose.override.yaml is loaded on its own), so the deploy
+# folder holds compose.yaml and restic.compose.yaml and no other. An override
+# holding only ports for the instance passed every other rule.
+new_tree
+override "services:\n  instance:\n    ports: ['0.0.0.0:8787:8787']\n"
+expect "an override holding only ports for the instance fails" \
+  "apps/instance/deploy/vps/compose.override.yaml: a YAML file the deploy does not load"
+new_tree
+override "services: {}\n" notes.yml
+expect "any other YAML file in the deploy folder fails" "apps/instance/deploy/vps/notes.yml: a YAML file the deploy does not load"
+
+# #3818: each image as WRITTEN, read with --no-interpolate, so an image that
+# resolves to the placeholder or a pin only in the check's cleared
+# environment, and to something else in the box's login environment, fails.
+new_tree
+compose_edit "${INSTANCE_IMAGE}" '  image: ${LOGNAME:+registry.example.org/}${OYL_INSTANCE_IMAGE:?set it}'
+expect "an instance image that depends on the environment (condimg) fails" \
+  'as written, image ${LOGNAME:+registry.example.org/}${OYL_INSTANCE_IMAGE:?set it} is not' env
+new_tree
+compose_edit "${CADDY_IMAGE}" "    image: \${USER:-${PIN}}"
+expect "a mirror pin that depends on the environment (conduser) fails" "service caddy: as written, image \${USER:-${PIN}} is not" env
+new_tree
+compose_edit "${INSTANCE_IMAGE}" '  image: ${OYL_INSTANCE_IMAGE:?set it ${HOME}}'
+expect "the instance image's error message may not interpolate either" 'as written, image ${OYL_INSTANCE_IMAGE:?set it ${HOME}} is not' env
+
+# #3818: bind sources are an allow-list: a folder inside the deploy folder
+# (and not through a symlink there), the snapshot folder (OYL_BACKUP_DIR) and
+# host-metrics.sh's folder. Top-level volumes take no driver options.
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - /var/run/docker.sock:/var/run/docker.sock"
+expect "a bind of the Docker socket fails" "service caddy: bind source /var/run/docker.sock is not" env
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ../../../../../etc:/host-etc:ro"
+expect "a bind that climbs out of the deploy folder fails" "service caddy: bind source " env
+new_tree
+ln -s /var/run/docker.sock "${root}/apps/instance/deploy/vps/caddy-sock"
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ./caddy-sock:/run/sock"
+expect "a bind through a symlink in the deploy folder fails" "service caddy: bind source ./caddy-sock goes through a symlink" env
+new_tree
+compose_edit "${CADDY_BIND}" '      - ./caddy:/etc/caddy:ro\n      - ${LOGNAME:+/var/run/docker.sock}${OYL_BACKUP_DIR:?set it}:/b'
+expect "a bind source that depends on the environment fails" 'service caddy: as written, volume source ${LOGNAME:+/var/run/docker.sock}${OYL_BACKUP_DIR:?set it} is not' env
+new_tree
+compose_edit '  data:' '  data:\n    driver_opts: {type: nfs, o: "addr=192.0.2.10", device: ":/share"}'
+expect "a top-level volume with driver options (a network share) fails" "volume data: driver options" env
+new_tree
+compose_edit '  data:' '  data:\n    driver: some-plugin'
+expect "a top-level volume with a driver other than local fails" "volume data: driver some-plugin" env
+
+# #3818: env_file is refused as written (read with --no-env-resolution):
+# Compose folds it into environment, where the key allow-list never sees it.
+new_tree
+compose_edit "${CADDY_IMAGE}" "${CADDY_IMAGE}\n    env_file: instance.env.example"
+expect "env_file is refused as written" "service caddy: as written, key env_file is not in the allow-list" env
 
 # #3731: restic's own build is allowed in the service named restic, and only there.
 new_tree
