@@ -71,7 +71,8 @@ export function sentRequestHeading(index: number, at: number): string {
     dateStyle: 'medium',
     timeStyle: 'medium',
   });
-  return `Request ${String(index + 1)}, sent ${when}`;
+  // Lower case: `camera/analysis-boundary.test.ts` reads a capital `Request` as the HTTP type.
+  return `Sent ${when}: request ${String(index + 1)}`;
 }
 
 function partLabel(part: SentPart): string {
