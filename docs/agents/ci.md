@@ -2630,8 +2630,11 @@ below) and, with `ride-room` moved there instead, `ride-room.browser.spec.ts` §
 [42532792084](https://github.com/openzigs/onyourleft/actions/runs/42532792084) attempt 3). Before
 #2376 `ride-room` and the demo shared `browser-3` on every run read and it did not happen, which is
 what order in a list can hide. `nightly-split.test.ts` holds the constraint from each spec's code
-(`ride.html`, `openRide`, `sharedRide`, `./ride-stage`), so a NEW spec that rides goes red in the
-demo's list. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
+(`ride.html`, `openRide`, `sharedRide`) and, since
+[#2394](https://github.com/openzigs/onyourleft/issues/2394), from the code of every local module it
+imports for its values, followed as far as the imports go, so a NEW spec that rides goes red in the
+demo's list, through a helper such as `ride-stage.ts` or `ride-corridor.ts` too. It cannot see a page
+name built at run time, and a case says so. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
 after its part. The cases are 513 + 458 + 252 + 557 + 617 = 2 397, the whole `chromium` project
 (`playwright test --list` over each script's file filters). ⚠️ **A NEW spec file goes into the list of the shard whose
 newest row below is furthest inside 504 s**, in the same pull request, or `nightly-split.test.ts`
@@ -2698,6 +2701,39 @@ each of `browser-1` to `browser-5` reported that case `✘` and went red, `check
 run's log and draw the lists again the same way, divide the file that is the floor (one file is
 one worker: `ride-room.browser.spec.ts`, 448 s at its slowest, is the largest now), or add a sixth
 shard (a script, a job, a column here, the job in `needs:`). Not a longer stop.
+
+**Re-read on 2026-12-10 for [#2394](https://github.com/openzigs/onyourleft/issues/2394)**, each spec
+file's time in its worker read from the list reporter's lines as above, on three `main` and
+merge-queue runs:
+
+| Run | `ride-room` (`browser-1`) | Next slowest file | `browser-1` part | Slowest part |
+|---|--:|---|--:|---|
+| [48496264086](https://github.com/openzigs/onyourleft/actions/runs/48496264086) (merge queue) | 484 s on the EPYC 7763, 67 % | `controls-first` 362 s | 8.9 m | `browser-1`, 8.9 m |
+| [48494146015](https://github.com/openzigs/onyourleft/actions/runs/48494146015) | 479 s on the EPYC 7763, 67 % | `controls-first` 367 s | 8.9 m | `browser-5`, 9.9 m |
+| [48498339307](https://github.com/openzigs/onyourleft/actions/runs/48498339307) (`main`) | 476 s on an EPYC 9V74, 66 % | `controls-first` 360 s | 8.8 m | `browser-1`, 8.8 m |
+
+- **Every file is under 70 % of its part's 720 s** (504 s). `ride-room.browser.spec.ts` is still the
+  largest, at 66 to 67 %, and it is 36 s from the line. It is not divided here. The parts are another
+  matter: `browser-1` took 8.8 to 8.9 m (73 to 74 %). `ride-room` is the fourth file of its list in
+  path order, so it starts only when one of the three workers frees. `browser-5` took 9.9 m (82 %)
+  once. The 70 % target
+  that #2376 drew the lists to no longer holds for the parts. The 720 s stop does.
+- ⚠️ **What is next for `ride-room`**: when a row puts it past 504 s, divide it by section at
+  §"a race's voice button on its line — #875" (#1414's way, nothing changed inside a case). Its case
+  time on run 48496264086 was 288 s for §"#1347" to §"#1407" and 191 s for §"#875" to §"#2286". Then
+  draw the lists again from per-file times, as above: in `browser-1`'s path order the second file
+  would run after `ride-room`'s first half in the same worker and gain nothing. With
+  `browser-3` closed to it (the demo's constraint), that means a sixth shard if no other part has
+  the room.
+- `motion.browser.spec.ts` §"#945 … while a menu fade is animating", red in the four runs named in
+  the table above, was fixed by #2239 (merged 2026-11-09 as #2250). The cause: the case asked for
+  Ride by setting `location.hash` and left the browser's own `hashchange` to a later task. On a
+  stalled renderer Chromium drew a frame before that task ran, the case's 600 ms window closed on
+  that one frame, and Ride's commit came with nothing watching. The case now fires `hashchange` in
+  the asking task and counts the fade in frames, not milliseconds. All ten of the describe's cases
+  passed on each of the last 31 runs that ran `browser-4` (`main`, merge queue and pull requests,
+  48470109369 to 48501118130, 2026-12-10). `playwright.config.ts` sets `retries: 0`, so a green run
+  is a pass, not a retry.
 
 #### Three Vitest shards — #3019
 

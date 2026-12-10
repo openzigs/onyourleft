@@ -968,7 +968,7 @@ jobs:
   # nightly-split.test.ts holds every spec the `chromium` project reads in
   # exactly one shard's list, and goes red on a spec in none, so a NEW spec
   # file goes into a list in the same pull request (docs/agents/ci.md
-  # section 4c "Three browser shards -- #1720" says which).
+  # section 4c "Five browser shards -- #2376" says which, since #2376).
   #
   # ⚠️ FIVE jobs since #2376, and a reviewer who remembers three is reading the
   # old file. `browser-2` reached its 720 s stop on 2026-11-08 and took a
@@ -977,9 +977,9 @@ jobs:
   # `ride.browser.spec.ts`, was 598 to 637 s of `browser-1` in one worker, so
   # it is two files now (`ride-conditions.browser.spec.ts` is the second
   # half, nothing inside a case changed), and the lists were drawn again from
-  # every file's time in its worker over eleven runs, so that each part is
+  # every file's time in its worker over ten runs, so that each part is
   # under 70 % of its stop at the slowest time measured for every one of its
-  # files. Four parts would have been about 465 s each at those times, 65 %,
+  # files. Four parts would have been 455 to 459 s each at those times, 64 %,
   # with the slowest runner seen still past 70 %; five are about 370 s, and
   # 448 s for the part whose one worker runs `ride-room.browser.spec.ts`.
   # The demo's two specs, which draw the realistic world, share a part with
