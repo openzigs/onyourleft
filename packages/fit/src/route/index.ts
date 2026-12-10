@@ -18,7 +18,11 @@ export type {
   RouteExportResult,
 } from './course';
 
+export type { CappedCoursePoints } from './course';
+
 export {
+  capCoursePoints,
+  COURSE_POINT_LIMIT,
   courseSampleCount,
   GRADIENT_FAULT,
   ODBL_LICENCE_URL,
@@ -29,3 +33,6 @@ export {
 export { encodeGpxRoute } from './gpx-course';
 
 export { encodeTcxRoute, TCX_COURSE_NAME_LIMIT } from './tcx-course';
+
+export type { FitRouteExportResult } from './fit-course';
+export { encodeFitRoute } from './fit-course';

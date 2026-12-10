@@ -49,6 +49,9 @@ declare module 'fit-file-parser' {
     readonly activity?: Record<string, unknown>;
     readonly file_ids?: readonly Record<string, unknown>[];
     readonly device_infos?: readonly Record<string, unknown>[];
+    /** A course file's `course` message (#2738, `tools/route-fixtures/fit-course.test.ts`). */
+    readonly course?: Record<string, unknown>;
+    readonly course_points?: readonly Record<string, unknown>[];
   }
 
   export default class FitParser {

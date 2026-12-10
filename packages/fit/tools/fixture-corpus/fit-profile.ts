@@ -182,6 +182,7 @@ export const FIELD = {
   },
 
   course: {
+    sport: 4,
     name: 5,
   },
 

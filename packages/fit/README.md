@@ -49,9 +49,10 @@ neither distributed nor linked into one. It is severable in one line.
 
 Concretely:
 
-- It is imported from **exactly one file**,
-  [`tools/fixture-corpus/third-party-acceptance.test.ts`](tools/fixture-corpus/third-party-acceptance.test.ts),
-  and never from `src/`. `packages/fit`'s `exports` do not reach it.
+- It is imported from **two test files**,
+  [`tools/fixture-corpus/third-party-acceptance.test.ts`](tools/fixture-corpus/third-party-acceptance.test.ts)
+  and, since #2738, [`tools/route-fixtures/fit-course.test.ts`](tools/route-fixtures/fit-course.test.ts)
+  (a course file), and never from `src/`. `packages/fit`'s `exports` do not reach it.
 - Its dependency closure is `buffer` (MIT) → `base64-js` (MIT), `ieee754` (BSD-3-Clause). All
   permissive, all fine under `packages/` per docs/agents/licence-boundary.md §3. Verified with `pnpm licenses list --json`.
 - It exists to **disagree with this package**. Its own reading of a file is what #31's third-party
@@ -253,7 +254,7 @@ two tables agree. If they ever disagree, that test says so.
 | `pinns.co.uk/osm/fit-for-dummies.html` — an independent write-up | Corroboration of the `record` message field numbers, read from an annotated hex dump | 2026-09-04 |
 | The `blog.studioblueplanet.net` write-up of an independent FIT reader | Corroboration of the header, the definition/data record split and the local message type range | 2026-09-04 |
 | The #29 fixture corpus in [`fixtures/`](fixtures) — files this project generated and lawfully holds, which ADR 0006 R2 names as a permitted source | The field definition numbers of `lap`, `session`, `activity`, `device_info`, `developer_data_id`, `field_description` and `hr`, and the global message numbers 206 and 207 | 2026-09-04 |
-| ExifTool's Garmin FIT tag reference, `exiftool.org/TagNames/Garmin.html` — an independent format reference | #2740: the global message numbers `course` 31 and `course_point` 32; `course.name` 5; `course_point` fields 1–6; `file_id.type` 6 for a course; `course_point.type` 0–25 | 2026-12-09 |
+| ExifTool's Garmin FIT tag reference, `exiftool.org/TagNames/Garmin.html` — an independent format reference | #2740: the global message numbers `course` 31 and `course_point` 32; `course.sport` 4 and `course.name` 5; `course_point` fields 1–6; `file_id.type` 6 for a course; `course_point.type` 0–25 | 2026-12-09 |
 | The published TCX v2 schema, `www8.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd` | #2740: `Course_t`, `CoursePoint_t` and the sixteen values of `CoursePointType_t`, which are FIT's `course_point.type` 0–15 in the same order | 2026-12-09 |
 | The CRC catalogue's published parameters for CRC-16/ARC | The polynomial, and the check value `0xBB3D` over `123456789` that pins this implementation | 2026-09-04 |
 
@@ -345,7 +346,7 @@ across the profile rather than assigned per message.
 | `developer_data_id` | `application_id` 1, `manufacturer_id` 2, `developer_data_index` 3, `application_version` 4 | the #29 corpus |
 | `field_description` | `developer_data_index` 0, `field_definition_number` 1, `fit_base_type_id` 2, `field_name` 3, `units` 8 | the #29 corpus |
 | `hr` | `event_timestamp` 9 | the #29 corpus |
-| `course` | `name` 5 | ExifTool's tag reference (#2740) |
+| `course` | `sport` 4 (#2738), `name` 5 | ExifTool's tag reference (#2740) |
 | `course_point` | `timestamp` 1, `position_lat` 2, `position_long` 3, `distance` 4, `type` 5, `name` 6 | ExifTool's tag reference (#2740) |
 
 ### Scales, offsets and enumerated values
@@ -685,19 +686,30 @@ what you want when you cannot test the device.
 
 ⚠️ **Whether a given head unit prefers `<rte>` is unverified.** See the next heading.
 
-### FIT course export is NOT delivered, and that is #74's own open question
+### FIT course export — #2738
 
-> *"Can this project write a FIT Course file? … Treat FIT course export as unproven."*
+> *"Can this project write a FIT Course file? … Treat FIT course export as unproven."* (#74)
 
-**GPX and TCX are the delivered formats.** FIT course is not attempted, for two reasons that stack:
+**It can, since #2738:** `encodeFitRoute` (`src/route/fit-course.ts`) writes `file_id` (type course),
+`course` (sport cycling, the name), one `record` per grid sample (position, altitude, distance) and
+one `course_point` per course point (position, distance along the route, type, name). The two
+reasons #74 gave for not attempting it are settled:
 
-1. **ADR 0006 and [#58](https://github.com/openzigs/onyourleft/issues/58).** Every FIT number in
-   this package is recorded with its provenance under ADR 0006 R2, read from published protocol
-   documentation. The course message set has not been read that way, and adding it by inference
-   from a third-party library would be exactly the shortcut ADR 0006 exists to forbid.
-2. **It was not checked whether `fit-file-parser` 5.0.2 supports course files**, which is #74's own
-   observation and is still true. That check is the first step for whoever picks this up, and it
-   settles nothing about (1).
+1. **ADR 0006 R2.** The course message set is now read from public sources and recorded in §3
+   (ExifTool's tag reference and the TCX v2 schema, 2026-12-09). No Garmin FIT SDK source was read.
+2. **`fit-file-parser` does read course files.** `tools/route-fixtures/fit-course.test.ts` has the
+   pinned devDependency read an exported course: the type is course, the sport is cycling, every record
+   is there, and the course points come back in order with their kinds.
+
+It writes **no timestamps, no lap and no timer events**. A route happened to nobody, and whether a
+device needs a lap is a hardware question. **Course points are capped at `COURSE_POINT_LIMIT` (200)**
+by `capCoursePoints` in `course.ts`: the first 200 in route order are kept and the rest are dropped
+with a `course-points-truncated` fault. That is the cycling-device figure from Garmin's reported
+behaviour, and the rule every course exporter applies (GPX and TCX write course points from #2739).
+FIT has no free-text field, so the OSM notice cannot travel in the file. That is reported as
+`fit-attribution-has-no-field`. ⚠️ **Loading the file on a real head unit is #138 and the device
+list (#733).** The export screen (`apps/web/src/routes/export.ts`) does not offer FIT yet; that
+wiring is #2739.
 
 ### What is undischarged, and what would settle it
 

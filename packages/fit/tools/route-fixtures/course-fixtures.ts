@@ -332,6 +332,82 @@ export function lyingSizeHeaderCourseFit(): Uint8Array {
   return fitFile(data, data.length + LYING_SIZE_EXCESS_BYTES);
 }
 
+/** The export round trip's route (#2738): its name, length in points and course points. */
+export const SYNTHETIC_COURSE_NAME = 'Synthetic S-bend';
+export const SYNTHETIC_COURSE_POINT_COUNT = 90;
+export const SYNTHETIC_COURSE_POINTS = [
+  { index: 0, name: 'Start', tcxType: 'Generic' },
+  { index: 18, name: 'Bear right', tcxType: 'Right' },
+  { index: 35, name: 'Col', tcxType: '3rd Category' },
+  { index: 52, name: 'Cafe', tcxType: 'Food' },
+  { index: 70, name: 'Bear left', tcxType: 'Left' },
+  { index: 89, name: 'Finish', tcxType: 'Sprint' },
+] as const;
+
+/**
+ * Point `index` of the export round trip's route: an S-bend about 3.6 km long,
+ * so a re-gridded line cannot pass by landing every sample on one straight
+ * line (`course.test.ts`'s reason for its own curve).
+ */
+export function syntheticCoursePosition(index: number): GeographicPosition {
+  return geographicPosition(
+    degreesLatitude(
+      -0.3 + 0.004 * Math.sin((2 * Math.PI * index) / (SYNTHETIC_COURSE_POINT_COUNT - 1)),
+    ),
+    degreesLongitude(-0.4 + 0.00036 * index),
+  );
+}
+
+/** Whole metres: two climbs and two descents. */
+export function syntheticCourseElevation(index: number): number {
+  return 60 + Math.round(25 * Math.sin((4 * Math.PI * index) / (SYNTHETIC_COURSE_POINT_COUNT - 1)));
+}
+
+/**
+ * The export round trip's input — #2738 names it `synthetic-course.*`. A TCX
+ * course, so its course points arrive through `decodeTcxRoute` as a rider's
+ * imported file's would. Both coordinates negative, so a sign error in the
+ * FIT semicircles cannot hide behind a positive pair.
+ */
+export function syntheticCourseTcx(): string {
+  const lines = [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2">',
+    '  <Courses>',
+    '    <Course>',
+    `      <Name>${xmlText(SYNTHETIC_COURSE_NAME)}</Name>`,
+    '      <Track>',
+  ];
+  for (let index = 0; index < SYNTHETIC_COURSE_POINT_COUNT; index += 1) {
+    const position = syntheticCoursePosition(index);
+    lines.push(
+      '        <Trackpoint>',
+      '          <Position>',
+      `            <LatitudeDegrees>${degrees(position.latitude)}</LatitudeDegrees>`,
+      `            <LongitudeDegrees>${degrees(position.longitude)}</LongitudeDegrees>`,
+      '          </Position>',
+      `          <AltitudeMeters>${decimal(syntheticCourseElevation(index), 1)}</AltitudeMeters>`,
+      '        </Trackpoint>',
+    );
+  }
+  lines.push('      </Track>');
+  for (const point of SYNTHETIC_COURSE_POINTS) {
+    const position = syntheticCoursePosition(point.index);
+    lines.push(
+      '      <CoursePoint>',
+      `        <Name>${xmlText(point.name)}</Name>`,
+      '        <Position>',
+      `          <LatitudeDegrees>${degrees(position.latitude)}</LatitudeDegrees>`,
+      `          <LongitudeDegrees>${degrees(position.longitude)}</LongitudeDegrees>`,
+      '        </Position>',
+      `        <PointType>${point.tcxType}</PointType>`,
+      '      </CoursePoint>',
+    );
+  }
+  lines.push('    </Course>', '  </Courses>', '</TrainingCenterDatabase>');
+  return document(lines);
+}
+
 const encoder = new TextEncoder();
 
 /** Every fixture, in a fixed order. */
@@ -366,6 +442,11 @@ export function buildRouteFixtures(): readonly RouteFixture[] {
       name: 'lying-size-header-course.fit',
       bytes: lyingSizeHeaderCourseFit(),
       purpose: 'the FIT course whose header claims 4 KiB more data than it holds',
+    },
+    {
+      name: 'synthetic-course.tcx',
+      bytes: encoder.encode(syntheticCourseTcx()),
+      purpose: 'the FIT export round trip’s input: an S-bend with six course points (#2738)',
     },
   ];
 }
