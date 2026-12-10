@@ -124,6 +124,7 @@ import {
   InviteRefusedError,
   OwnershipConflictError,
   type AccountChange,
+  type AccountChangeKind,
   type DeviceKey,
   isEstablished,
   type KeyAddedVia,
@@ -605,6 +606,16 @@ export interface AccountChanges {
  * A key added by recovery is its own actor and subject, so the rule is the
  * same for it as before.
  */
+/**
+ * Kinds the log took after #1193's six, answered only to a device that names
+ * them in `include` (#3931). An app from before one of them reads the whole
+ * list as unreadable if it meets a kind it does not know (the app's
+ * `instance-port.ts` §`accountChangesFrom`), and would then show the rider no
+ * notice at all — a later key added among them. So such an app is not handed
+ * one; the account export, which no app parses, carries every entry.
+ */
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+
 export function noticedBy(entry: AccountChangeView, deviceKey: string): boolean {
   return entry.kind === 'key_added' ? entry.subjectKey !== deviceKey : entry.actorKey !== deviceKey;
 }
@@ -825,9 +836,11 @@ export interface Identity {
    * The caller's account-change log (#1193, ADR 0047 D-8): every entry, this
    * device's mark, and the NOTICES — each entry since the caller's device
    * last acknowledged that {@link noticedBy} it: one another key made, or a
-   * key added other than the caller's own (#3744).
+   * key added other than the caller's own (#3744). An entry of a kind in
+   * {@link OPT_IN_ACCOUNT_CHANGE_KINDS} is in neither unless `include` names
+   * it (#3931).
    */
-  accountChanges(caller: Caller): Promise<AccountChanges>;
+  accountChanges(caller: Caller, include?: readonly string[]): Promise<AccountChanges>;
   /**
    * Move the CALLER's device's mark to `through` (#1193): the session's key,
    * never a key the request names, so no key can mark a notice seen for
@@ -2171,7 +2184,12 @@ export function createIdentity(options: IdentityOptions): Identity {
       // Per athlete, before the look (#3509): `username_taken` is the one
       // answer that says a name exists, and it is rate-limited here as well.
       if (!usernameChecks.allow(`athlete\n${caller.athleteId}`)) return refuse('rate_limited');
-      const outcome = await store.setUsername(caller.athleteId, given.value, seconds());
+      const outcome = await store.setUsername(
+        caller.athleteId,
+        given.value,
+        seconds(),
+        caller.deviceKey,
+      );
       if (outcome === 'taken') return refuse('username_taken');
       if (outcome === 'not_found') return refuse('not_found');
       return { ok: true, value: { username: given.value } };
@@ -2389,16 +2407,18 @@ export function createIdentity(options: IdentityOptions): Identity {
       return { ok: true, value: { recoveryCodes: fresh.codes } };
     },
 
-    async accountChanges(caller) {
+    async accountChanges(caller, include = []) {
       const added = new Map(
         (await store.listDeviceKeys(caller.athleteId)).map((key) => [key.publicKey, key.addedAt]),
       );
-      const changes = (await store.listAccountChanges(caller.athleteId)).map(
-        (entry): AccountChangeRead => ({
+      const shown = (entry: AccountChange): boolean =>
+        !OPT_IN_ACCOUNT_CHANGE_KINDS.includes(entry.kind) || include.includes(entry.kind);
+      const changes = (await store.listAccountChanges(caller.athleteId))
+        .filter(shown)
+        .map((entry): AccountChangeRead => ({
           ...accountChangeView(entry),
           subjectAddedAt: entry.subjectKey === null ? null : (added.get(entry.subjectKey) ?? null),
-        }),
-      );
+        }));
       const mark =
         (await store.listAccountChangeMarks(caller.athleteId)).find(
           (each) => each.deviceKey === caller.deviceKey,
