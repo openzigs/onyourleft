@@ -70,15 +70,21 @@ transmit_bytes() {
   printf '%s' "${bytes}"
 }
 
-# restarts: `service count` per container of the stack, running or not.
+# restarts: `service count`, ONE line per compose service (#3856): the sum
+# over the stack's containers of that service, running or not. Two lines with
+# one label set are a duplicate series, which fails the whole scrape, so the
+# no-data rules would fire for every host number at once. A `docker compose
+# run` container (oneoff) carries its service's label too and is left out:
+# its restarts are not the service's.
 restarts() {
-  local id service count
+  local id service oneoff count
   for id in $(docker ps -aq --filter "label=com.docker.compose.project=${STACK_PROJECT}" 2> /dev/null); do
-    IFS='|' read -r service count <<< "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}|{{.RestartCount}}' "${id}" 2> /dev/null)"
+    IFS='|' read -r service oneoff count <<< "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.service"}}|{{index .Config.Labels "com.docker.compose.oneoff"}}|{{.RestartCount}}' "${id}" 2> /dev/null)"
     case "${service}" in '' | *[!a-z0-9_-]*) continue ;; esac
+    [ "${oneoff}" = True ] && continue
     case "${count}" in '' | *[!0-9]*) continue ;; esac
     printf '%s %s\n' "${service}" "${count}"
-  done
+  done | awk '{ sum[$1] += $2 } END { for (service in sum) printf "%s %d\n", service, sum[service] }' | sort
 }
 
 unattended_failed() {
@@ -117,7 +123,7 @@ write_metrics() {
   printf '# HELP oyl_host_image_drift 1 when a running image is not the one compose.yaml pins.\n'
   printf '# TYPE oyl_host_image_drift gauge\n'
   printf 'oyl_host_image_drift %s\n' "${drift}"
-  printf '# HELP oyl_host_unexpected_listeners Listening sockets out of place, as check.sh counts them.\n'
+  printf '# HELP oyl_host_unexpected_listeners Public listening sockets out of place, as check.sh counts them.\n'
   printf '# TYPE oyl_host_unexpected_listeners gauge\n'
   printf 'oyl_host_unexpected_listeners %s\n' "$(fail_count check_listeners)"
   printf '# HELP oyl_host_unattended_upgrades_failed 1 when unattended-upgrades is off, stale or failed.\n'

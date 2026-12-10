@@ -885,7 +885,11 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   the project's real hostname there, and on that hostname anywhere in source and tests. The one
   exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
   the hostname is admitted there on the file's one card line, when that line is a well-formed card,
-  and nowhere else in it (#3965). A file
+  and nowhere else in it (#3965). The rule checks that line's shape and keeps deployment values out
+  of every other line and file, but **it does not check which host the card names** (#3978). What
+  does is the release step in `apps/mobile/RELEASE.md` §8 (#3510), which compares the committed card
+  with the one the live box itself prints before every release build, and the app, which refuses a
+  card whose key does not match the instance's loudly (ADR 0047 D-6). A file
   there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
   byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
@@ -2233,6 +2237,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
   reset.
+- **Peers.** `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815), when set, is the only list of peers whose
+  connection the listener reads: any other is closed unread. It grants nothing a peer did not have.
+  The home compose file leaves it empty. The VPS compose file sets it to the host's own end of its
+  network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
 - **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its

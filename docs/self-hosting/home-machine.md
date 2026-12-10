@@ -225,6 +225,14 @@ deploy again. `deploy.sh` then serves `tailscale/serve-funnel.json` in place of
 ⚠️ **The token is a secret.** It goes in `.env` in step 4 and nowhere else — not a commit, not a
 chat, not a screenshot. Anybody holding it can serve your hostname.
 
+**The tunnel's own connection to Cloudflare is post-quantum by default**
+([#3915](https://github.com/openzigs/onyourleft/issues/3915)). The pinned `cloudflared` offers the
+hybrid group `X25519MLKEM768` first, on both of its transports, with no setting. Its log says so:
+`docker compose logs tunnel` shows `Tunnel connection curve preferences: [X25519MLKEM768 …]`. A
+classical group comes after the hybrid ones in that list, and Cloudflare's edge takes the hybrid.
+That covers this leg only. Cloudflare's edge ends the riders' TLS and sees each request,
+which is what the instance's sealed requests are for (ADR 0109).
+
 ### Changing from one to the other later
 
 The address changes, so **every rider's device must scan the instance's new card, and every admin

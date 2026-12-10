@@ -20,7 +20,8 @@
 #   checks   format, typecheck, the build, every checker that needs the
 #            install and its suite, the instance image, the Capacitor
 #            and third-party-notices gates
-#   lint     `pnpm run lint` and its runner's suite, alone since #3019
+#   lint     `pnpm run lint` and its runner's suite, alone since #3019, in
+#            two lanes since #3878
 #   tests-1 to tests-4
 #            the Vitest suite, divided by Vitest project since #2154 and the
 #            `web` project by path since #3019: `web`'s `src/game/` in
@@ -599,7 +600,16 @@ jobs:
       - name: Lint runner tests
         run: bash scripts/lint.test.sh
 
+      # Two lanes since #3878: the job reached 431 and 452 s of the 420 s its
+      # 720 s stop allows (nightly-split.test.ts holds every stop five minutes
+      # clear), and the ESLint processes, one after another, were 248 to 357 s
+      # of it. Each process keeps its own heap limit; two of the largest
+      # (about 3.4 GB peak RSS each) fit the runner's 16 GB side by side. The
+      # stop did NOT move. docs/agents/ci.md section 4c "Lint, a project per
+      # process -- #2272" has the measurements.
       - name: Lint
+        env:
+          LINT_LANES: '2'
         run: pnpm run lint
 
   # --- Shards 3 to 6 of 14: everything that is Vitest, in four parts (#2154, #3019, #3548)
@@ -968,7 +978,7 @@ jobs:
   # nightly-split.test.ts holds every spec the `chromium` project reads in
   # exactly one shard's list, and goes red on a spec in none, so a NEW spec
   # file goes into a list in the same pull request (docs/agents/ci.md
-  # section 4c "Three browser shards -- #1720" says which).
+  # section 4c "Five browser shards -- #2376" says which, since #2376).
   #
   # ⚠️ FIVE jobs since #2376, and a reviewer who remembers three is reading the
   # old file. `browser-2` reached its 720 s stop on 2026-11-08 and took a
@@ -977,9 +987,9 @@ jobs:
   # `ride.browser.spec.ts`, was 598 to 637 s of `browser-1` in one worker, so
   # it is two files now (`ride-conditions.browser.spec.ts` is the second
   # half, nothing inside a case changed), and the lists were drawn again from
-  # every file's time in its worker over eleven runs, so that each part is
+  # every file's time in its worker over ten runs, so that each part is
   # under 70 % of its stop at the slowest time measured for every one of its
-  # files. Four parts would have been about 465 s each at those times, 65 %,
+  # files. Four parts would have been 455 to 459 s each at those times, 64 %,
   # with the slowest runner seen still past 70 %; five are about 370 s, and
   # 448 s for the part whose one worker runs `ride-room.browser.spec.ts`.
   # The demo's two specs, which draw the realistic world, share a part with
@@ -1652,9 +1662,13 @@ jobs:
           'check-pr-text tests' 'bash scripts/check-pr-text.test.sh'
 
   # What `vps` runs, each with fakes on PATH and synthetic fixtures only, no
-  # box, no network and no secret. A NEW suite under apps/instance/deploy/vps/
-  # goes in this step: nightly-split.test.ts fails one that runs anywhere
-  # else, or nowhere.
+  # box and no secret. The suites ask no network; the one fetch in the shard
+  # is with-box-git.sh's, of Ubuntu 24.04's git package from Ubuntu's archive
+  # (signature-checked, no root, three tries), and since #3884 it is skipped
+  # when the cache below holds that package (#3879). A NEW suite under
+  # apps/instance/deploy/vps/ goes in this step: nightly-split.test.ts fails
+  # one that runs anywhere else, or nowhere, and compares this step's command
+  # list to the exact one derived from that directory (#3879).
   #
   #   vps bootstrap and checklist tests -- #3728. The suites of the hosted
   #   box's bootstrap.sh and check.sh: fake `apt-get`, `systemctl`, `ufw`,
@@ -1719,6 +1733,14 @@ jobs:
       # into it, so a run that wrote none saves nothing; the cache is saved
       # only by a job that succeeded, and a pull request's save is visible to
       # that pull request alone; `main`'s, to every run.
+      #
+      # An accepted risk (#3879, from #3888's security review): actions/cache
+      # unpacks the archive into the directory BEFORE the script verifies the
+      # file in it. What it unpacks is never run unverified, and writing a
+      # cache that `main`'s runs restore needs code running on `main`, which
+      # neither a pull request nor a fork has; the `ios` shard's Swift package
+      # cache carries the same risk. docs/agents/ci.md section 4c "The
+      # bare-clone and VPS shards -- #3874" records it.
       #
       # Pinned to a full commit SHA, not a tag. Provenance as in the `ios`
       # shard's Swift package cache:

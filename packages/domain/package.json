@@ -10,7 +10,8 @@
     "./hpke-testing": "./src/hpke/hpke-testing.ts",
     "./rolling-testing": "./src/route/rolling-testing.ts",
     "./group-ride-testing": "./src/group-ride/fixtures/courses.ts",
-    "./group-ride-line-testing": "./src/group-ride/line-testing.ts"
+    "./group-ride-line-testing": "./src/group-ride/line-testing.ts",
+    "./threshold-testing": "./src/analysis/fixtures/ramp-gap-pattern.ts"
   },
   "main": "./src/index.ts",
   "types": "./src/index.ts",

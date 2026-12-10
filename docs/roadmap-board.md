@@ -30,8 +30,22 @@ the changes are made. `--status-update` also posts the weekly status update (bel
 - Runs twice, changes nothing the second time: values are written only where they differ, and
   adding an issue that is already on the board returns the item that is there (measured
   2026-10-14).
-- At most 399 writes a run, about one a second. The first fill needs more than that (about 960
-  planned changes in the dry run of 2026-10-14) and carries on over the next nights.
+- **Writes in priority order, across the whole run** ([#4162](https://github.com/openzigs/onyourleft/issues/4162)):
+  first every missing issue is added, then Tier, Kind and Area, then Progress % and Sub-issues
+  done, then Start and Target last; the newest issue first within each. So a run that runs out of
+  budget leaves old issues' dates for the next night, never a new issue off the board. Until
+  #4162 it went issue by issue in number order, and from 2026-12-05 the budget ran out on the old
+  issues' nightly re-dating every night: new issues were never added.
+- At most 450 writes a run, about one a second (37 a minute, measured on run 48373039570), so a
+  run is about 12 minutes, inside the job's 30-minute `timeout-minutes`. The limit is one hour of
+  GitHub's secondary limit (500 content-creating requests an hour) and, as important, the App
+  token's lifetime: it expires one hour after it is minted, so a run that paused for the hourly
+  cap would write with a dead token. A backlog bigger than that (the first fill after the board
+  was starved) takes a few nights, in the priority order above. Whatever is left carries on the
+  next night, and the run says how many writes on how many issues that is.
+- A run ends with `writes: N in M min` when it wrote anything, and a failed one with
+  `sync-roadmap: failed with N writes sent: <exception class>: <message>` as its last line (the
+  workflow runs Python unbuffered for that). The token is never in it.
 
 ## The fields
 
@@ -55,15 +69,17 @@ prints that it skipped it.
 Recomputed every night from the epic's direct sub-issues, so the bar moves as work closes:
 
 - **Closed epic:** the date it closed.
-- **Open epic with no open sub-issues** (none at all, or all closed): today.
+- **Open epic with no open sub-issues** (none at all, or all closed): the end of this week.
 - **Otherwise:** today + ⌈open sub-issues ÷ weekly pace⌉ weeks, where the weekly pace is the
   sub-issues closed in the last 28 days ÷ 4. If none closed in 28 days, the last 90 days' closes
   ÷ (90/7). A reopened sub-issue counts as open, not as a close.
 - **No sub-issue closed in 90 days:** Target is **cleared**, so the epic has no bar, and the weekly
   status update lists it under **No recent progress**.
-- Never more than 730 days (two years) ahead.
-- An open epic's Target is today + N weeks, so it moves each night even when nothing closed: "the
-  second run changes nothing" holds within a day, not across days.
+- Never more than 104 weeks (two years) ahead.
+- **Rounded up to the Sunday** that ends its week ([#4162](https://github.com/openzigs/onyourleft/issues/4162)).
+  An unchanged forecast is therefore the same date all week and moves once, on the Monday, so "the
+  second run changes nothing" holds across days too. Before #4162 an open epic's Target was today +
+  N weeks and every open epic and sub-issue was re-dated every night.
 
 ### The issues inside an epic
 
@@ -73,7 +89,7 @@ with no epic is left undated.
 - **Closed sub-issue:** Start = the day it was created, Target = the day it closed.
 - **Open sub-issues**, ordered by own tier (Now, Next, Later) before an inherited one, then the tier
   it resolves to, then issue number: the k-th gets Target = today + ⌈k ÷ the epic's weekly pace⌉
-  weeks (same pace and 730-day cap as above), and Start = Target − 7 days, or its creation day if
+  weeks (same pace, 104-week cap and Sunday rounding as above), and Start = Target − 7 days, or its creation day if
   that is later. The epic's Target is its last open sub-issue's, so the two always agree.
 - **No pace:** the open sub-issues' Targets are cleared (Start is the creation day).
 - A sub-issue that is itself an epic is dated as an epic.
@@ -89,6 +105,29 @@ filter**, **grouped by Parent issue**, filtered `is:open` plus the issues closed
 and with the same date fields (**Date fields → Start / Target**). Its bars are the issues inside each
 epic.
 
+## An issue moves to Now when a pull request starts work on it
+
+[#4175](https://github.com/openzigs/onyourleft/issues/4175). When a pull request is opened, reopened
+or marked ready for review, [`.github/workflows/pr-moves-issue-to-now.yml`](../.github/workflows/pr-moves-issue-to-now.yml)
+runs [`scripts/pr-moves-issue-to-now.py`](../scripts/pr-moves-issue-to-now.py). Every open issue the
+pull request names gets `priority: now` in place of its `priority: next` or `priority: later`, so
+the **Now** view shows what is being built:
+
+- **What names an issue:** `Close`/`Closes`/`Closed`, `Fix`/`Fixes`/`Fixed`,
+  `Resolve`/`Resolves`/`Resolved` or `Ref`/`Refs` followed by `#N` in the body, or `[Issue #N]` in
+  the title or a commit's subject line. `Refs #N` counts: to mention an issue a pull request is not
+  working on, write it without a keyword ("see #N").
+- **Left alone:** an epic, a closed issue, a number that is a pull request, and an issue that
+  already has `priority: now` (nothing is written). `priority: high` (the device-check list, #733)
+  stays beside `priority: now`; Now outranks it, so the Tier is Now.
+- **Not undone:** a pull request closed without merging leaves the issue in Now; the owner or a
+  later run relabels it. A merged one closes the issue, which leaves the view as before.
+- **The Tier follows the label** at the nightly sync above: the workflow writes labels only, with the
+  default `GITHUB_TOKEN` (`issues: write`, nothing else), and never the board.
+- A fork's pull request has a read-only token, so it is skipped with a notice and its checks stay
+  green. The workflow is not a required check; its tests (`python3 -I
+  scripts/pr-moves-issue-to-now.test.py`) run in the required check.
+
 ## The weekly status update
 
 With `--status-update` (the workflow always passes it), the script posts a project status update
@@ -102,17 +141,36 @@ says what an issue should carry.
 
 ## The views, set in the web UI
 
-Views are made by hand (or through REST), not by the script:
+Views are made by hand in the web UI, not by the script. They were rebuilt on the owner's say-so on
+2026-12-10 so the board answers one question per view. Tier, not Status, says where an item stands,
+so Status is hidden in most views. In tab order:
 
-- **Board**: board layout, grouped by Status.
-- **Epics**: table filtered `label:epic`, showing Progress % and Sub-issues progress, sorted by Tier.
-- **By tier**: table grouped by Tier, or by Area.
-- **Roadmap**: roadmap layout grouped by Parent issue, with the hierarchy shown; its bars are the
-  epics' Start and Target, once the date fields are chosen as above.
-- **Roadmap — issues**: roadmap layout, no `label:epic` filter, grouped by Parent issue, `is:open`
-  plus closed in the last 14 days, the same date fields; its bars are each epic's issues.
-- **Now**: table filtered to Tier Now.
-- **Device checks** and **Recently done**, added by the owner on 2026-10-14.
+- **Now**: table filtered `label:"priority: now" is:open`, grouped by Parent issue; Title, Area and
+  Linked pull requests.
+- **Waiting on you**: table filtered `is:open label:"awaiting: owner","awaiting: device check"`,
+  grouped by **Waiting for** (Check it works, Your decision or action); Title, Parent issue and
+  Area. Replaces **Device checks** (which filtered the old `priority: high`).
+- **Epics**: table filtered `is:open label:epic`, sorted by Tier; Title, Tier, Area, Sub-issues
+  progress and Target. With the hierarchy shown, an epic inside another opens under its arrow.
+- **Backlog**: table filtered `is:open -label:epic -tier:Now`, grouped by Tier, with an Area slice
+  panel; Title, Linked pull requests, Parent issue and Area. Replaces **By tier**.
+- **Roadmap**: roadmap layout filtered `label:epic`, grouped by Tier and sorted by Progress %; its
+  bars are the epics' Start and Target, once the date fields are chosen as above.
+- **Recently done**: table filtered `is:closed closed:>@today-14d`, grouped by Parent issue; Title,
+  Parent issue, Tier and Kind.
+- **Roadmap — issues**: roadmap layout filtered `is:open -label:epic has:parent-issue`, grouped by
+  Parent issue, the same date fields; its bars are each epic's issues.
+
+**Board** (grouped by Status) and the unfiltered **View 1** were deleted on 2026-12-10: Board
+repeated By tier, and View 1 listed every item ever added, closed ones included. The project's own
+README lists the same views.
+
+### The Waiting for field, set by hand for now
+
+**Waiting for** is a single-select field added on 2026-12-10 for the Waiting on you view:
+`awaiting: device check` → **Check it works**; `awaiting: owner` (and not the first) → **Your
+decision or action**. The script does not write it yet (#4166), so it was filled by hand; an item
+with neither value shows under "No Waiting for" until it is set.
 
 ## The App behind the token, set up once
 

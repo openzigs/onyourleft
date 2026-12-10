@@ -647,7 +647,7 @@ export function HudPanel(props: HudPanelProps): JSX.Element {
               236 px tall on a Mac and landed on the route panel at 736×360 and on
               the rider upright at 360×800 and 360×752; as a 72 px control beside
               the line it was 203 px on a Mac and 230 px on the CI runner's wider
-              fonts, and ran off a 736×360 stage (`ride.browser.spec.ts`
+              fonts, and ran off a 736×360 stage (`ride-conditions.browser.spec.ts`
               §"#551"). 44 px is SC 2.5.5's (AAA) target, which is what the mute
               beside it clears; the 72 px floor stays for *Pause* and *End ride*,
               which a rider presses every ride. Its visible word is "Stop" and its

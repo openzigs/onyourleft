@@ -697,6 +697,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             trustedProxies: [],
             listener: 'loopback',
             refusePeers: options.config.trustedProxies,
+            // #3815: and, when the operator named any, every peer but those.
+            admitPeers: server.adminLoopbackPeers,
           },
         )
       : undefined;

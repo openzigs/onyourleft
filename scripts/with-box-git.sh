@@ -35,8 +35,11 @@
 # file, the run fails closed with the message it always had. A pin the signed
 # index contradicts fails the run, so a wrong pin is red in the pull request
 # that makes it. Only the pinned version is ever cached: a newer one in the
-# archive is used, said, and not kept, since nothing could check it with the
-# archive down.
+# archive is used, said as a `::warning::` annotation, and not kept, since
+# nothing could check it with the archive down. An OLDER one (#3879: only the
+# `noble` release pocket readable) cannot vouch for the pin either, so the
+# cached package is taken first there too, verified against the pin; with no
+# verified cached package the older one is used, said, and not kept.
 #
 # WITH_BOX_GIT_TEST_ROOT is for the suite (with-box-git.test.sh) and empty
 # everywhere else: a directory standing in for `/`, where it finds the keyring.
@@ -143,7 +146,29 @@ refuse_cached() {
 
 deb=''
 source='the archive'
-if index_read; then
+reachable=''
+index_read && reachable=yes
+# #3879: an index whose newest git is OLDER than the pin -- only the `noble`
+# release pocket readable, say -- cannot vouch for the pinned package, and its
+# older git is not the box's. Then the cache, verified against the pin, comes
+# first, as it does with the archive down; dpkg orders the two versions.
+older=''
+if [ -n "${reachable}" ] && [ -n "${pinned_version}" ] && [ "${version}" != "${pinned_version}" ] &&
+  dpkg --compare-versions "${version}" lt "${pinned_version}"; then
+  older="${version}"
+fi
+if [ -n "${older}" ] && [ -n "${cached}" ] && [ -f "${cached}" ]; then
+  if [ "$(sha256_of "${cached}")" = "${pinned_sha256}" ]; then
+    deb="${cached}"
+    version="${pinned_version}"
+    source="the cache, verified against the pinned hash: the archive offers only the older ${older}"
+  else
+    refuse_cached 'with-box-git.pin pins'
+  fi
+fi
+if [ -n "${deb}" ]; then
+  : # the cached package, verified against the pin just above
+elif [ -n "${reachable}" ]; then
   if [ "${version}" = "${pinned_version}" ] && [ -n "${pinned_sha256}" ] && [ "${index_sha256}" != "${pinned_sha256}" ]; then
     printf 'with-box-git: the hash with-box-git.pin pinned for %s is not the one in the archive'"'"'s signed index\n' "${version}" >&2
     exit 1
@@ -169,8 +194,13 @@ if index_read; then
         printf 'with-box-git: could not write the cache; carrying on without it\n' >&2
     fi
   fi
-  [ "${version}" = "${pinned_version}" ] ||
-    printf 'with-box-git: the archive'"'"'s git %s is newer than the pin %s, so it is not cached: update scripts/with-box-git.pin\n' "${version}" "${pinned_version:-(none)}" >&2
+  # A stale pin is a `::warning::` annotation (#3879): a stderr line in a
+  # green job is read by nobody. run-concurrently.sh lets it through.
+  if [ -n "${older}" ]; then
+    printf 'with-box-git: the archive offers only git %s, older than the pin %s, and no verified cached package: using it, not cached\n' "${version}" "${pinned_version}" >&2
+  elif [ "${version}" != "${pinned_version}" ]; then
+    printf '::warning::with-box-git: the archive'"'"'s git %s is newer than the pin %s, so it is not cached: update scripts/with-box-git.pin\n' "${version}" "${pinned_version:-(none)}" >&2
+  fi
 elif [ -n "${cached}" ] && [ -f "${cached}" ]; then
   if [ "$(sha256_of "${cached}")" = "${pinned_sha256}" ]; then
     deb="${cached}"

@@ -89,6 +89,9 @@ services:
       # line, because the first-run setup is served there too, at
       # http://localhost:8788/setup, while the admin pages are still off.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: ${OYL_INSTANCE_ADMIN_LOOPBACK_PORT:-8788}
+      # #3815: when not empty, the only peers that listener reads a connection
+      # from. Empty (the default): any peer but the tunnel's.
+      OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: ${OYL_INSTANCE_ADMIN_LOOPBACK_PEERS:-}
       # #2643: the only addresses a sign-in THROUGH THE REMOTE PATH is taken
       # from, read from the client-address header below. Empty (the default):
       # any — the WAF rule, or the tailnet, is what keeps others out. Not asked
@@ -259,6 +262,13 @@ services:
   # cloudflare/cloudflared:2026.11.2`, read 2026-11-29. Apache-2.0. 2026.10.2 is
   # the first release that no longer trusts the eight weak-keyed eMudhra
   # (emSign) intermediates (Cloudflare's notice of 2026-10-20): stay at or above it.
+  #
+  # Post-quantum to the edge by default (#3915, read 2026-12-10): since
+  # 2026.5.0 (TUN-10413) cloudflared offers X25519MLKEM768 first on both QUIC
+  # and HTTP/2, with no flag. `--post-quantum` would drop the classical group
+  # it offers after them; it is not set, because the default already
+  # negotiates a hybrid with the edge. Spike 0048's follow-up note has the
+  # sources.
   #
   # #2805: only with the `cloudflare` profile (COMPOSE_PROFILES=cloudflare in
   # .env), so the file starts with no token and no domain (ADR 0079 D-1).

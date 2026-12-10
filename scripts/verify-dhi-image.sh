@@ -41,12 +41,18 @@
 #      real, Docker-signed attestation of ANOTHER DHI beside this one; the
 #      signature check alone would pass it, and its VEX would be given to the
 #      scan. Every checked statement is fetched, beside the signatures;
-#   3. that the VEX document can be fetched and is JSON. With --vex-dir DIR it
-#      is kept there as <name>.vex.json for the CVE scan
-#      (scripts/scan-image-cves.sh --vex). DHI serves it as an in-toto
-#      statement whose `predicate` is the OpenVEX document, and Trivy cannot
-#      read the statement (`unable to decode VEX`, Trivy 0.76.2, #3778), so
-#      what is kept is the predicate.
+#   3. that every VEX document can be fetched and is JSON. With --vex-dir DIR
+#      they are kept there as ONE OpenVEX document, <name>.vex.json, for the
+#      CVE scan (scripts/scan-image-cves.sh --vex). DHI serves each as an
+#      in-toto statement whose `predicate` is the OpenVEX document, and Trivy
+#      cannot read the statement (`unable to decode VEX`, Trivy 0.76.2, #3778),
+#      so what is kept is the predicates. DHI publishes one VEX attestation
+#      per vulnerability (373 for one -dev image), and until #3860 only the
+#      first was kept, so the scan reported CVEs DHI had already marked
+#      not_affected. Now the statements of every one, each verified as above,
+#      are merged into the first document; a statement with no timestamp of
+#      its own is given its document's, which OpenVEX says it inherits, so
+#      the merge does not change which statement about a CVE is the latest.
 #
 # It prints `PASS <image>` or `FAIL <image>: <why>` per image, and exits 1 if
 # any failed. It FAILS CLOSED: an image it cannot read, an attestation it
@@ -66,7 +72,8 @@
 #   DHI001  the image is not pinned by digest
 #   DHI002  its signature does not verify against the committed key
 #   DHI003  an attestation is missing or its signature does not verify
-#   DHI004  the VEX document could not be fetched, or is not JSON
+#   DHI004  a VEX document could not be fetched, is not JSON, or its
+#           `statements` is not a list of objects
 #   DHI005  the committed key is not the one recorded here
 #   DHI006  the signature is for another image: its signed repository is not
 #           dhi/<name>, or its signed tags do not include the tag given
@@ -95,6 +102,8 @@ SHAPE='^([a-z0-9.-]+(:[0-9]+)?/[a-z0-9]+([._/-][a-z0-9]+)*)(:[A-Za-z0-9_][A-Za-z
 PROVENANCE='https://slsa.dev/provenance/v0.2 https://slsa.dev/provenance/v1'
 SBOM='https://cyclonedx.org/bom https://cyclonedx.org/bom/v1.6 https://cyclonedx.org/bom/v1.5 https://spdx.dev/Document https://scout.docker.com/sbom/v0.1'
 VEX='https://openvex.dev/ns/v0.2.0 https://openvex.dev/ns'
+# The OpenVEX document in a VEX attestation: its in-toto statement's predicate.
+VEX_DOCUMENT='(if type == "object" and has("predicate") then .predicate else . end)'
 
 vex_dir=''
 if [ "${1:-}" = --vex-dir ]; then
@@ -198,7 +207,7 @@ in_list() {
 #     concurrent cosign processes, with the VEX document fetched beside them;
 #     every one must succeed, and one that did not finish is a failure.
 verify() {
-  local image="$1" repository name tag label types type digest listed pending=() failures='' first_vex='' platform
+  local image="$1" repository name tag label types type digest listed pending=() failures='' platform vex_files=()
   [[ "${image}" =~ ${SHAPE} ]] || { printf 'DHI001 not <registry>/<name>[:tag]@sha256:<digest>'; return 1; }
   repository="${BASH_REMATCH[1]}"
   tag="${BASH_REMATCH[4]#:}"
@@ -232,7 +241,6 @@ verify() {
       in_list "${type:-}" ${types} || continue
       printf '%s %s\n' "${label}" "${digest}" >> "${work}/checked"
       listed=1
-      [ "${label}" != VEX ] || first_vex="${first_vex:-${digest}}"
     done < "${work}/referrers"
     if [ "${listed}" -eq 0 ]; then
       [ "${label}" != provenance ] || label='SLSA provenance'
@@ -257,10 +265,16 @@ verify() {
     failures="${failures:-$(printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}")}"
   done < "${work}/checked"
   [ -z "${failures}" ] || { printf '%s' "${failures}"; return 1; }
-  if ! [ -s "${work}/statement-${first_vex}" ] || ! jq empty "${work}/statement-${first_vex}" >/dev/null 2>&1; then
-    printf 'DHI004 the VEX document %s could not be fetched as JSON' "${first_vex}"
-    return 1
-  fi
+  # Every VEX document, not only the first (#3860).
+  while read -r label digest; do
+    [ "${label}" = VEX ] || continue
+    if ! [ -s "${work}/statement-${digest}" ] ||
+      ! jq -e "${VEX_DOCUMENT}"' | (.statements // []) | type == "array" and all(.[]; type == "object")' "${work}/statement-${digest}" >/dev/null 2>&1; then
+      printf 'DHI004 the VEX document %s could not be fetched as JSON with a list of statements' "${digest}"
+      return 1
+    fi
+    vex_files+=("${work}/statement-${digest}")
+  done < "${work}/checked"
   # Before any statement is kept or believed: each is about this image.
   while read -r label digest; do
     about "${work}/statement-${digest}" "${platform#sha256:}" && continue
@@ -270,8 +284,10 @@ verify() {
     return 1
   done < "${work}/checked"
   [ -z "${vex_dir}" ] ||
-    jq 'if type == "object" and has("predicate") then .predicate else . end' "${work}/statement-${first_vex}" \
-      > "${vex_dir}/${name}.vex.json"
+    jq -s "map(${VEX_DOCUMENT})"'
+      | .[0] + {statements: [.[] | .timestamp as $t | (.statements // [])[]
+          | if $t == null or has("timestamp") then . else . + {timestamp: $t} end]}' \
+      "${vex_files[@]}" > "${vex_dir}/${name}.vex.json"
 }
 
 failed=0
