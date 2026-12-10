@@ -82,14 +82,21 @@ export const RIDE_TIME_CONTROLS: readonly RideTimeControl[] = [
   { surface: 'trainer-panel', name: 'Set target', match: 'exact' },
   // `ride/WorkoutPanel.tsx`.
   { surface: 'workout-panel', name: 'Ride ', match: 'prefix' },
-  { surface: 'workout-panel', name: 'End workout', match: 'exact' },
+  // Owner decision D1 (#3833): the workout's one end action, which saves the
+  // ride; in a threshold test's cool-down *Finish and save ride*, with *Discard
+  // ride* beside it (named as the question's, whose entry above it is).
+  // *Keep riding without the workout*, under More, ends the workout mid-ride
+  // as *End workout* did.
+  { surface: 'workout-panel', name: 'End workout and save', match: 'exact' },
+  { surface: 'workout-panel', name: 'Finish and save ride', match: 'exact' },
+  { surface: 'workout-panel', name: 'Keep riding without the workout', match: 'exact' },
   // #1244, ADR 0048 D-7: the one control over a re-plan, shown while an
   // accepted move waits for the next block. Pressed at the bars, mid-block.
   { surface: 'workout-panel', name: 'Keep the plan', match: 'exact' },
-  // #1244's review, ADR 0048 D-7: the mid-workout switch-off, beside *End
-  // workout* while a workout runs with re-plans on.
+  // #1244's review, ADR 0048 D-7: the mid-workout switch-off, beside the
+  // workout's end action while a workout runs with re-plans on.
   { surface: 'workout-panel', name: 'Switch re-plans off', match: 'exact' },
-  // #3619: the rider's ERG switch, beside *End workout* on a trainer that can
+  // #3619: the rider's ERG switch, beside the end action on a trainer that can
   // ride a flat road — *Switch ERG off* and *Switch ERG back on*. Mid-interval.
   { surface: 'workout-panel', name: 'Switch ERG ', match: 'prefix' },
   // `game/hud/HudPanel.tsx` and `game/SoundControls.tsx`.

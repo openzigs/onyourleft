@@ -1756,8 +1756,24 @@ export interface RideController {
   saveRecovered(id: RecordingSessionId): Promise<RideSaveState>;
   /** Remove one from the device. `false` leaves it on screen rather than lying. */
   discardRecovered(id: RecordingSessionId): Promise<boolean>;
-  /** End the workout and release the trainer. The recording is untouched. */
+  /**
+   * End the workout and release the trainer. The recording is untouched —
+   * since Owner decision D1 (#3833) the press under *More*, *Keep riding
+   * without the workout*.
+   */
   endWorkout(): void;
+  /**
+   * Owner decision D1 (#3833): a workout's one end action — *End workout and
+   * save*, and a threshold test's *Finish and save ride* in its cool-down. One
+   * press ends the workout, releases the trainer and saves the ride, by the
+   * same path as *Save ride* ({@link confirmStop}): the workout, then the
+   * trainer, then the recording, then the save. No question is asked: a save
+   * loses nothing, and *Discard* is still the one end that asks twice.
+   *
+   * Refused (nothing changes) unless a workout is loaded on a ride in
+   * progress. A ride with no workout keeps Stop and its question (#2349).
+   */
+  finishAndSave(): Promise<void>;
   /**
    * The rider's ERG switch in a running workout — #3619. Off, the trainer is
    * put on a flat road and no ERG target is written, while the workout's
@@ -4381,8 +4397,8 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? 'effort'
           : 'warm-up';
     // ⚠️ "The trainer has eased off" is true only where the test's cool-down
-    // is a free ride (the ramp's). The 20-minute test's is an ERG ramp: the
-    // trainer holds a target, so saying it has eased off is false.
+    // is a free ride. Both built-ins' are, since Owner decision D1 (#3833);
+    // a test whose cool-down held a target would make the sentence false.
     const releases = test.template.coolDown[0]?.kind === 'free-ride';
     // #3832: and only once the trainer has confirmed it. Since #3619 the
     // free ride is ridden one of two ways (`session.ts` §"A free ride on a
@@ -4733,6 +4749,75 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
     workout = undefined;
     noteReplans();
+  };
+
+  /**
+   * End the ride and save it: *Save ride* ({@link RideController.confirmStop},
+   * the question's second press) and, since Owner decision D1 (#3833), a
+   * workout's one end action ({@link RideController.finishAndSave}) and a
+   * threshold test's cool-down running out. Every guard is its caller's.
+   */
+  const stopAndSave = async (): Promise<void> => {
+    stopArmed = false;
+    discardArmed = false;
+    // #1432: the lock is for riding. A stopped ride's screen is the result
+    // card and *Start a new ride*, which a rider presses off the bike.
+    touchLocked = false;
+    phase = 'stopped';
+    const at = now();
+    // The workout first, then the trainer, then the recording.
+    //
+    // The trainer before the recording IS observable and is asserted:
+    // ending a recording while the machine still holds an ERG target leaves
+    // a rider pedalling against a resistance nothing on screen is showing
+    // any more.
+    //
+    // ⚠️ The workout before the trainer is **not** observable, and this note
+    // is here rather than a contrived test. Both orders end with the machine
+    // released — `endWorkoutSession` releases it too — and nothing ticks
+    // during the `await`, so no workout write can land in between. It is
+    // written this way because the invariant is "no session is running when
+    // the trainer is released", and the reverse order holds only as long as
+    // that await stays uninterrupted. Mutation-tested: swapping the two
+    // leaves the suite green.
+    // The name is captured BEFORE the session ends, because ending it clears
+    // the workout and a ride named after the session it rode has to read that
+    // name while it still exists.
+    const ridden = workout?.record.name;
+    finishing = true;
+    // Published now, not after the first await: the 1 Hz tick and every
+    // trainer notification re-render the screen during the release and the
+    // flush, and each of those renders must read the ride as still stopping.
+    changed();
+    try {
+      endWorkoutSession();
+      await stopTrainer();
+      await recording().stop(at);
+      // #1318: once *Lap* has been pressed, *Stop* ends the last lap, at the
+      // instant the recording ended on its own clock. The header the
+      // recorder writes for it is a transaction begun before the save's, on
+      // the same store, so it lands first and the save's `savedAs` stands
+      // (`controller.test.ts` §"#1318" asks for nothing offered back).
+      if (manualLapsTaken) {
+        endHandLap(recording(), markOf(recording()));
+      }
+      changed();
+      await saveTheRide(recorder, ridden, gameOutcome, workoutFinishedInRide, replanRecords);
+    } catch (error: unknown) {
+      // Fail closed (#565's second review). Nothing on today's paths throws
+      // here, but if something did before `saveTheRide` set the outcome, the
+      // screen would fall back to the previous ride's save state — "Closing
+      // the tab is safe now" and a new ride offered over an unsaved
+      // recorder. `failed` says neither, and the checkpoint is left for
+      // recovery exactly as a refused save leaves it.
+      if (saveState !== 'saved') {
+        saveState = 'failed';
+      }
+      throw error;
+    } finally {
+      finishing = false;
+      changed();
+    }
   };
 
   const controller: RideController = {
@@ -5385,66 +5470,16 @@ export function createRideController(options: RideControllerOptions): RideContro
         // criterion is that a single click cannot.
         return;
       }
-      stopArmed = false;
-      discardArmed = false;
-      // #1432: the lock is for riding. A stopped ride's screen is the result
-      // card and *Start a new ride*, which a rider presses off the bike.
-      touchLocked = false;
-      phase = 'stopped';
-      const at = now();
-      // The workout first, then the trainer, then the recording.
-      //
-      // The trainer before the recording IS observable and is asserted:
-      // ending a recording while the machine still holds an ERG target leaves
-      // a rider pedalling against a resistance nothing on screen is showing
-      // any more.
-      //
-      // ⚠️ The workout before the trainer is **not** observable, and this note
-      // is here rather than a contrived test. Both orders end with the machine
-      // released — `endWorkoutSession` releases it too — and nothing ticks
-      // during the `await`, so no workout write can land in between. It is
-      // written this way because the invariant is "no session is running when
-      // the trainer is released", and the reverse order holds only as long as
-      // that await stays uninterrupted. Mutation-tested: swapping the two
-      // leaves the suite green.
-      // The name is captured BEFORE the session ends, because ending it clears
-      // the workout and a ride named after the session it rode has to read that
-      // name while it still exists.
-      const ridden = workout?.record.name;
-      finishing = true;
-      // Published now, not after the first await: the 1 Hz tick and every
-      // trainer notification re-render the screen during the release and the
-      // flush, and each of those renders must read the ride as still stopping.
-      changed();
-      try {
-        endWorkoutSession();
-        await stopTrainer();
-        await recording().stop(at);
-        // #1318: once *Lap* has been pressed, *Stop* ends the last lap, at the
-        // instant the recording ended on its own clock. The header the
-        // recorder writes for it is a transaction begun before the save's, on
-        // the same store, so it lands first and the save's `savedAs` stands
-        // (`controller.test.ts` §"#1318" asks for nothing offered back).
-        if (manualLapsTaken) {
-          endHandLap(recording(), markOf(recording()));
-        }
-        changed();
-        await saveTheRide(recorder, ridden, gameOutcome, workoutFinishedInRide, replanRecords);
-      } catch (error: unknown) {
-        // Fail closed (#565's second review). Nothing on today's paths throws
-        // here, but if something did before `saveTheRide` set the outcome, the
-        // screen would fall back to the previous ride's save state — "Closing
-        // the tab is safe now" and a new ride offered over an unsaved
-        // recorder. `failed` says neither, and the checkpoint is left for
-        // recovery exactly as a refused save leaves it.
-        if (saveState !== 'saved') {
-          saveState = 'failed';
-        }
-        throw error;
-      } finally {
-        finishing = false;
-        changed();
+      await stopAndSave();
+    },
+
+    async finishAndSave(): Promise<void> {
+      // D1, #3833: only a workout's end. A ride with no workout keeps #49's
+      // two presses; this one saves, and never discards.
+      if (workout === undefined || (phase !== 'recording' && phase !== 'paused')) {
+        return;
       }
+      await stopAndSave();
     },
 
     async startNewRide(): Promise<boolean> {
@@ -6140,6 +6175,21 @@ export function createRideController(options: RideControllerOptions): RideContro
       // Unconditionally: staleness is a function of the clock, so a channel
       // goes quiet on the tick whether or not anything is recording.
       changed();
+      // Owner decision D1 (#3833): a threshold test's cool-down run out is the
+      // end of the ride, and it saves itself — the same save as *Finish and
+      // save ride*, so a press before this leaves nothing here to save twice
+      // (the workout is gone and the ride stopped). Only while recording: a
+      // paused cool-down's clock is stopped, so it cannot run out.
+      if (
+        phase === 'recording' &&
+        workout !== undefined &&
+        thresholdTestOf(workout.record.id) !== undefined &&
+        workout.session.state().player.status === 'finished'
+      ) {
+        // `stopAndSave` fails closed and says so (`saveState`); a tick never
+        // rejects.
+        await stopAndSave().catch(() => undefined);
+      }
     },
 
     async tickNow(): Promise<void> {

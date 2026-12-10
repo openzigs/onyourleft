@@ -5130,6 +5130,38 @@ select.oyl-ride-picker {
    wrapping to two rows where the column is too narrow for both. #3619: and the
    ERG switch. Not stretched to the row: each control holds its own 48 px, so
    #669's stripped-floor check reads that control and not its neighbour. */
+/*
+ * D1, #3833: the running workout's heading, with *More* on its line
+ * (`ride/WorkoutPanel.tsx` §`KeepRidingWithout`). The line keeps the heading's
+ * own margin under it; *More* goes to the end of the line, and under the
+ * heading only where the line has no room for both.
+ */
+.oyl-workout-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: var(--oyl-space-md);
+  margin-block-end: var(--oyl-space-sm);
+}
+
+.oyl-workout-head > h3 {
+  margin-block: 0;
+}
+
+/*
+ * The summary keeps `.oyl-details`' 44 px floor (SC 2.5.5) and takes no more
+ * of the line than the heading does: the difference between the floor and
+ * the heading's line (1.25rem × 1.2) hangs over, half above and half below.
+ * So the line is as tall as the heading alone, and nothing under it moves —
+ * #692's fold margins are measured with every notice standing. Closed only:
+ * open, *Keep riding without the workout* is under the summary, and the line
+ * takes its full height so the button keeps #669's 8 px from the row below.
+ */
+.oyl-workout-head > .oyl-details:not([open]) {
+  margin-block: calc((1.5rem - 2.75rem) / 2);
+}
+
 .oyl-workout-controls {
   display: flex;
   flex-wrap: wrap;

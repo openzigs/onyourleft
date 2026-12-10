@@ -23,8 +23,11 @@ import {
   degreesLongitude,
   expandWorkout,
   geographicPosition,
+  RAMP_TEST,
   routeProfile,
   seconds,
+  tailorWorkout,
+  TEST_OVER_REASON,
   thresholdShare,
   unixSeconds,
   watts,
@@ -113,7 +116,34 @@ function states(): readonly RideSnapshot[] {
         },
       },
     },
+    // D1, #3833: a threshold test's cool-down, the only state that puts
+    // *Finish and save ride* and the panel's *Discard ride* on the screen.
+    {
+      ...riding,
+      workout: {
+        name: RAMP_TEST.template.name,
+        status: 'running',
+        elapsedSeconds: 480 + 9 * 60 + 30,
+        totalSeconds: 480 + 24 * 60 + 600,
+        holdingWatts: undefined,
+        nowRiding: 'Cool-down, at your own pace',
+        fault: undefined,
+        rescue: undefined,
+        timeline: expandWorkout(tailorWorkout(RAMP_TEST.template, {})),
+        thresholdWatts: 250,
+        test: { kind: 'ramp', stage: 'cool-down', endedBy: 'done', over: TEST_OVER_REASON },
+      },
+    },
   ];
+}
+
+/** D1, #3833: open every *More*, so what is under it is rendered too. */
+async function openMore(): Promise<void> {
+  for (const more of document.querySelectorAll<HTMLDetailsElement>('[data-oyl-workout-more]')) {
+    more.open = true;
+    more.dispatchEvent(new Event('toggle'));
+  }
+  await settle();
 }
 
 interface Rendered {
@@ -150,6 +180,7 @@ describe('#669 — the ride-time size is on the controls the ruling names', () =
         />,
       );
       await settle();
+      await openMore();
       const rendered = buttons();
       expect(rendered.length).toBeGreaterThan(0);
       for (const button of rendered) {

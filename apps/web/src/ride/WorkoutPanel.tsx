@@ -171,6 +171,7 @@ import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
+import { END_RIDE_TEXT } from './EndRideQuestion';
 import { FoldDock } from './FoldDock';
 import { RideAnnouncer } from './RideAnnouncer';
 import { testGuidanceInputOf } from './test-guidance-input';
@@ -224,6 +225,35 @@ export interface WorkoutPanelProps {
    * workout, as *End workout* does.
    */
   readonly onFinishTestEffort?: (() => void) | undefined;
+  /**
+   * Owner decision D1 (#3833): the workout's one end action, which ends it,
+   * releases the trainer and saves the ride in one press
+   * (`RideController.finishAndSave`) — {@link END_AND_SAVE} on an ordinary
+   * workout, and {@link FINISH_AND_SAVE}, the screen's one primary, in a
+   * threshold test's cool-down. With it, {@link onEnd} moves under *More*, on
+   * the heading's line, as {@link KEEP_RIDING_WITHOUT}. Absent, the end
+   * control is *End workout* ({@link onEnd}), as before D1.
+   */
+  readonly onEndAndSave?: (() => void) | undefined;
+  /**
+   * #1432: the ride's touch lock is on. A TAP on the end control then only
+   * releases the trainer ({@link onEnd}); it never stops and saves the ride,
+   * which the lock exists to prevent. A key press still saves.
+   */
+  readonly touchLocked?: boolean | undefined;
+  /**
+   * D1: *Discard ride* in a threshold test's cool-down — the one end that
+   * asks twice: the press opens the ride's own discard question
+   * (`EndRideQuestion`'s `discard` step), which deletes only on its second
+   * press. Absent, not shown.
+   */
+  readonly onDiscard?: (() => void) | undefined;
+  /**
+   * D1: the ride's end question is open (`RideSnapshot.stopArmed`). Its
+   * *Keep riding* is then the screen's one primary (#668), so
+   * {@link FINISH_AND_SAVE} steps down beside it.
+   */
+  readonly endAsked?: boolean | undefined;
   /**
    * *Too hard already? Start again lower* — #3682: in the warm-up of a test
    * ridden from a starting point, end the workout (the one release) and offer
@@ -299,6 +329,18 @@ export interface WorkoutPanelProps {
   readonly lap?: { readonly number: number; readonly sentence: string } | undefined;
 }
 
+/** D1 (#3833): an ordinary workout's one end action. */
+export const END_AND_SAVE = 'End workout and save';
+
+/** D1 (#3833): a threshold test's one end action, in its cool-down. */
+export const FINISH_AND_SAVE = 'Finish and save ride';
+
+/** D1 (#3833): under *More* — end the workout, and the ride records on. */
+export const KEEP_RIDING_WITHOUT = 'Keep riding without the workout';
+
+/** D1 (#3833): the disclosure *Keep riding without the workout* is under. */
+export const MORE = 'More';
+
 /** The label of the control that offers a test again at a lower starting point — #3682 (DRAFT). */
 export const START_AGAIN_LOWER = 'Too hard already? Start again lower';
 
@@ -332,7 +374,11 @@ export function WorkoutPanel({
   offered,
   onStart,
   onEnd,
+  touchLocked = false,
   onFinishTestEffort = onEnd,
+  onEndAndSave,
+  onDiscard,
+  endAsked = false,
   onStartAgainLower,
   replansAvailable,
   onKeepPlan,
@@ -554,6 +600,12 @@ export function WorkoutPanel({
   function riding(workout: RideWorkoutSnapshot): JSX.Element {
     const control =
       workout.test === undefined ? undefined : testControl(workout.test.kind, workout.test.stage);
+    // D1, #3833: the one end action, wherever the control ends the workout —
+    // never *Stop the test* in the effort (that ends the effort and keeps the
+    // cool-down) or in the warm-up (nothing measured, and the ride goes on).
+    const saves = onEndAndSave !== undefined && (control === undefined || control.does === 'end');
+    const endAndSave = saves && workout.test?.stage !== 'warm-up' ? onEndAndSave : undefined;
+    const coolDown = endAndSave !== undefined && workout.test?.stage === 'cool-down';
     // #3682: only in the warm-up of a test ridden from a starting point, and
     // only while a lower one exists (`lowerStartingPoint` returns the same
     // number at its floor).
@@ -574,7 +626,18 @@ export function WorkoutPanel({
     const cue = guidanceInput === undefined ? undefined : shownCue(guidanceInput);
     return (
       <section>
-        <h3>Workout: {workout.name}</h3>
+        {/*
+          D1, #3833: *More* on the heading's line, where every crowded scene
+          has room across. In the trainer column under the controls row it
+          pushed *Keep the plan* past #692's fold margin on the tablet in the
+          shell; on the docked row it made the row tall enough at 200 % text
+          that #3739's place, scrolled to, sat under the header; on the ride's
+          own row it pushed a notice under the dock on a 4:3 tablet.
+        */}
+        <div className="oyl-workout-head">
+          <h3>Workout: {workout.name}</h3>
+          {endAndSave === undefined ? null : <KeepRidingWithout onEnd={onEnd} />}
+        </div>
         {/*
           ⚠️ #605: what to PRESS first, then what is WRONG, then what is merely
           read — where in the workout, what the trainer holds. Measured at
@@ -602,19 +665,42 @@ export function WorkoutPanel({
         <FoldDock>
           <div className="oyl-workout-controls">
             <Button
-              variant="secondary"
+              // D1, #3833: the cool-down screen's one primary — unless the
+              // ride's end question is open, whose *Keep riding* is.
+              variant={coolDown && !endAsked ? 'primary' : 'secondary'}
               size="ride"
               type="button"
               // #3677: a threshold test's one control, in this place so #605's
               // order is kept. The SAME element whatever the stage says, so a
               // stage that changes its label never moves focus.
-              onClick={control?.does === 'finish-effort' ? onFinishTestEffort : onEnd}
+              onClick={(event) => {
+                if (control?.does === 'finish-effort') {
+                  onFinishTestEffort();
+                } else if (endAndSave === undefined || (touchLocked && event.detail > 0)) {
+                  // #1432: under the lock a tap releases the trainer only.
+                  onEnd();
+                } else {
+                  endAndSave();
+                }
+              }}
               describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
-              // #1432: ends the workout's ERG; never stopped by the touch lock.
+              // #1432: releases the workout's ERG; never stopped by the touch lock.
+              // Under the lock a tap does that and no more (see `touchLocked`).
               touchLockExempt
             >
-              {control?.label ?? 'End workout'}
+              {endAndSave === undefined
+                ? (control?.label ?? 'End workout')
+                : coolDown
+                  ? FINISH_AND_SAVE
+                  : END_AND_SAVE}
             </Button>
+            {coolDown && onDiscard !== undefined && !endAsked ? (
+              // D1: secondary, and it only asks — the question's second
+              // *Discard ride* is the one that deletes.
+              <Button variant="secondary" size="ride" type="button" onClick={onDiscard}>
+                {END_RIDE_TEXT.discard}
+              </Button>
+            ) : null}
             {startLower === undefined ? null : (
               // #3682: a secondary control beside the test's own, in the
               // warm-up only. It ends the workout through the same release and
@@ -1137,6 +1223,40 @@ function RideDock({
 }
 
 /** The *Start at* choice that means "a time into it" rather than a step. */
+/**
+ * *More*, with *Keep riding without the workout* under it — Owner decision D1
+ * (#3833): the workout ends, the trainer is released, and the ride records
+ * on, as *End workout* did before D1.
+ *
+ * On the running workout's heading line (`theme.css` §`.oyl-workout-head`):
+ * the one place in the trainer column with room across in every scene the
+ * fold specs measure. Why not elsewhere is said where it is drawn.
+ *
+ * ⚠️ **Rendered only while open**, for {@link StartLater}'s reason: a closed
+ * `<details>` still has its controls in the document, and
+ * `rideview.browser.spec.ts` counts every control in a group as a ride control
+ * that must be on screen.
+ */
+function KeepRidingWithout({ onEnd }: { readonly onEnd: () => void }): JSX.Element {
+  const [open, setOpen] = useState(false);
+  return (
+    <details
+      className="oyl-details"
+      data-oyl-workout-more=""
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>{MORE}</summary>
+      {open ? (
+        <Button variant="secondary" size="ride" type="button" onClick={onEnd}>
+          {KEEP_RIDING_WITHOUT}
+        </Button>
+      ) : null}
+    </details>
+  );
+}
+
 const TIME = 'time';
 
 /**

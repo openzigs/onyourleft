@@ -56,7 +56,7 @@ export type ButtonKind =
 
 interface ButtonCommonProps {
   readonly children: ReactNode;
-  readonly onClick?: () => void;
+  readonly onClick?: (event: MouseEvent<HTMLButtonElement>) => void;
   /**
    * Always `button` unless a form genuinely needs a submit.
    *

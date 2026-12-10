@@ -1476,7 +1476,7 @@ describe('a running workout owns the target — #605', () => {
 
     expect(document.querySelector('#oyl-erg-target')).toBeNull();
     expect(document.body.textContent).toContain(MANUAL_ERG_DURING_WORKOUT);
-    expect(buttonNamed('End workout')).toBeDefined();
+    expect(buttonNamed('End workout and save')).toBeDefined();
     expect(queryAll(document, 'button').map((each) => each.textContent?.trim())).not.toContain(
       'End ERG',
     );
@@ -1814,7 +1814,7 @@ describe('#1307 — the running workout’s graph, in a group of its own', () =>
     expect(after(trainer, group)).toBe(true);
     expect(after(group, document.querySelector('.oyl-ride__group--sensors'))).toBe(true);
     // The workout's own control and sentences are before it, where they were.
-    expect(after(buttonNamed('End workout'), group)).toBe(true);
+    expect(after(buttonNamed('End workout and save'), group)).toBe(true);
     const sentences = queryAll(document, '.oyl-ride__group--trainer p').map(
       (each) => each.textContent ?? '',
     );
