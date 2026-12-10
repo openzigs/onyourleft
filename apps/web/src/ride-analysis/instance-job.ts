@@ -460,12 +460,8 @@ function partsOf(message: unknown): SentPart[] {
             typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
           const tool = text(named.toolName);
           if (tool === undefined) return [];
-          let input = '';
-          try {
-            input = named.input === undefined ? '' : JSON.stringify(named.input);
-          } catch {
-            input = '';
-          }
+          // Parsed from JSON, so it has no cycle and stringifies without throwing.
+          const input = named.input === undefined ? '' : JSON.stringify(named.input);
           return [{ from: 'model', tool, text: input }];
         }),
       ];

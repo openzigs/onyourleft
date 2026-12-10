@@ -148,7 +148,7 @@ describe('a job’s source (#1097)', () => {
       }),
     ).toEqual({ ok: true, model: hosted });
     expect(guard).toHaveBeenCalledWith('a');
-    expect(behindMasking).toHaveBeenCalledWith(HELD, PLANTED_GUARD);
+    expect(behindMasking).toHaveBeenCalledWith(HELD, PLANTED_GUARD, undefined);
   });
 
   describe('the athlete’s own recorded consent, before the key is read (ADR 0046 D-9, Q10)', () => {
@@ -385,7 +385,7 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6.1)',
         sharedOperatorKey: () => Promise.resolve('op'),
       }),
     ).toEqual({ ok: true, model: LOCAL });
-    expect(behindMasking).toHaveBeenCalledWith(OPERATORS, PLANTED_GUARD);
+    expect(behindMasking).toHaveBeenCalledWith(OPERATORS, PLANTED_GUARD, undefined);
     expect(forgot).not.toHaveBeenCalled();
   });
 
