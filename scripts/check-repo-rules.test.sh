@@ -3492,13 +3492,17 @@ for entry in "${DEPLOY_VALUE_RED[@]}"; do
   text="${rest#*|}"
   target="$(template_path "${case_index}")"
   case_index=$((case_index + 1))
-  name="REL004 refuses ${kind} in ${target%%/*}/: ${text:0:40}"
+  name="$(_dv_case_name "${text}")"
+  name="REL004 refuses ${kind} in ${target%%/*}/: ${name:0:40}"
   new_fixture
   mkdir -p "${fixture_root}/$(dirname "${target}")"
   printf '# A template.\n\n%s\n' "${text}" > "${fixture_root}/${target}"
   out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
   status=$?
-  if [ "${status}" -ne 0 ] \
+  if _dv_name_names_host "${name}"; then
+    fail=$((fail + 1))
+    printf 'FAIL a REL004 case name names a host under the project'"'"'s domain (#3978); write it with _dv_case_name\n'
+  elif [ "${status}" -ne 0 ] \
     && grep -qF -- "REL004: ${target}:3: $(deploy_value_describe "${kind}");" <<< "${out}" \
     && ! grep -qF -- "${token}" <<< "${out}"; then
     pass=$((pass + 1))
@@ -3564,7 +3568,11 @@ assert_rel004() {
   local name="$1" needle="$2" token="$3" out status
   out="$(bash "${CHECKER}" "${fixture_root}" 2>&1)"
   status=$?
-  if [ "${status}" -ne 0 ] \
+  # The name is printed in the public CI log (#3978).
+  if _dv_name_names_host "${name}"; then
+    fail=$((fail + 1))
+    printf 'FAIL a REL004 case name names a host under the project'"'"'s domain (#3978); write it with _dv_case_name\n'
+  elif [ "${status}" -ne 0 ] \
     && grep -qF -- "${needle}" <<< "$(grep '^REL004: ' <<< "${out}")" \
     && ! grep -qF -- "${token}" <<< "${out}"; then
     pass=$((pass + 1))
@@ -3766,7 +3774,8 @@ card_malformed=(
 )
 for malformed in "${card_malformed[@]}"; do
   write_card "${malformed}"
-  assert_rel004 "REL004 refuses the hostname in a malformed card: ${malformed:0:60}" \
+  name="$(_dv_case_name "${malformed}")"
+  assert_rel004 "REL004 refuses the hostname in a malformed card: ${name:0:60}" \
     "${card_path}:4: $(deploy_value_describe hostname);" "${card_fp}"
 done
 
@@ -3783,6 +3792,77 @@ assert_rel004 "REL004 admits no card in a ${card_path} holding a NUL byte" \
 write_card '# Box: 203.0.114.7' "${card_line}"
 assert_rel004 "REL004 reads every kind in ${card_path}" \
   "${card_path}:4: $(deploy_value_describe ipv4);" '203.0.114.7'
+
+# #3978: the walk reads a regular file only, so a symbolic link at the card
+# path -- a dangling one naming a host, or one to a file elsewhere -- and a
+# directory there are findings, and the link's target is never printed.
+new_fixture
+write_good_app web
+ln -s "https://${_dv_project_host}" "${fixture_root}/${card_path}"
+assert_rel004 "REL004 reports a dangling symbolic link at ${card_path}" \
+  "${card_path}: not a regular file" "${_dv_host_label}"
+
+new_fixture
+write_good_app web
+mkdir -p "${fixture_root}/docs/notes"
+printf '%s\n' 'oyl-instance:https://hosted.example#PLACEHOLDER' > "${fixture_root}/docs/notes/card.txt"
+ln -s ../../docs/notes/card.txt "${fixture_root}/${card_path}"
+assert_rel004 "REL004 reports a symbolic link at ${card_path} to a card elsewhere" \
+  "${card_path}: not a regular file" 'docs/notes/card.txt'
+
+new_fixture
+write_good_app web
+mkdir -p "${fixture_root}/${card_path}"
+assert_rel004 "REL004 reports a directory at ${card_path}" \
+  "${card_path}: not a regular file" "${_dv_host_label}"
+
+# #3978: every grep runs under LC_ALL=C. macOS's grep in a UTF-8 locale matched
+# nothing on a line holding a byte that is not valid UTF-8, so a local
+# `check:repo` passed what CI refused. Each red case is written after such a
+# byte, one per line, and the checker runs in a UTF-8 locale.
+utf8_locale="$(locale -a 2> /dev/null | grep -m1 -iE '^(C|en_US)\.utf-?8$')"
+if [ -z "${utf8_locale}" ]; then
+  fail=$((fail + 1))
+  printf 'FAIL REL004 under a UTF-8 locale: this machine has no C.UTF-8 or en_US.UTF-8 locale to run it in\n'
+else
+  new_fixture
+  mkdir -p "${fixture_root}/apps/instance/deploy/vps"
+  for entry in "${DEPLOY_VALUE_RED[@]}"; do
+    printf '\377 %s\n' "${entry#*|*|}"
+  done > "${fixture_root}/apps/instance/deploy/vps/notes.txt"
+  out="$(LC_ALL="${utf8_locale}" bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  missed=''
+  case_line=0
+  for entry in "${DEPLOY_VALUE_RED[@]}"; do
+    case_line=$((case_line + 1))
+    grep -qF -- "REL004: apps/instance/deploy/vps/notes.txt:${case_line}: $(deploy_value_describe "${entry%%|*}");" <<< "${out}" ||
+      missed="${missed} ${case_line}:${entry%%|*}"
+  done
+  if [ -z "${missed}" ]; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "REL004 finds every kind on a line holding a byte that is not UTF-8, in ${utf8_locale}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n     missed (line:kind):%s\n' \
+      "REL004 finds every kind on a line holding a byte that is not UTF-8, in ${utf8_locale}" "${missed}"
+  fi
+  cleanup_fixture
+
+  # And in source, where one grep over the walk picks the files to read.
+  new_fixture
+  write_good_package domain
+  printf '// SPDX-License-Identifier: Apache-2.0\n// \377\nexport const origin = "\377 https://%s";\n' \
+    "${_dv_project_host}" > "${fixture_root}/packages/domain/src/origin.ts"
+  out="$(LC_ALL="${utf8_locale}" bash "${CHECKER}" "${fixture_root}" 2>&1)"
+  if grep -qF -- "REL004: packages/domain/src/origin.ts:3: $(deploy_value_describe hostname);" <<< "${out}"; then
+    pass=$((pass + 1))
+    printf 'ok   %s\n' "REL004 finds the hostname in source on a line holding a byte that is not UTF-8, in ${utf8_locale}"
+  else
+    fail=$((fail + 1))
+    printf 'FAIL %s\n' "REL004 finds the hostname in source on a line holding a byte that is not UTF-8, in ${utf8_locale}"
+  fi
+  cleanup_fixture
+fi
 
 # The exception is one path. The hostname in any other file still fails while
 # a card is admitted, and so does the same card under another app.
