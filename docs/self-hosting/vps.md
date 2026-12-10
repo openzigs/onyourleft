@@ -1066,11 +1066,13 @@ addresses. `check.sh --inside` fails if one is installed or running.
   Grafana is off, and its HTTP server (it has no switch that turns it off) listens only on its own
   container's loopback.
 - **`host-metrics.sh`**, every minute on a timer: what only the host can see (the fullest disk, the bytes
-  sent, container restarts, an image that is not the one `compose.yaml` pins, a listening socket out of
-  place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
+  sent, container restarts, an image that is not the one `compose.yaml` pins, a public listening socket
+  out of place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
   listener and upgrade numbers come from `check.sh`'s own checks.
 - **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
-  `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
+  `sudo`. Not `su`, cron or the console (#3856): SSH over the tailnet is the only way onto the box and
+  `sudo` the only way up from the ops user, and both push. `su` to root needs root's password, which
+  Ubuntu's image locks and this guide never sets. The message is one of two fixed sentences: **no username, address, host name or command**. It is
   `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
   It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
   user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
@@ -1087,7 +1089,7 @@ addresses. `check.sh --inside` fails if one is installed or running.
 
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
-listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
+public listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
 stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
 room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
@@ -1098,6 +1100,16 @@ the stack.
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
 notification policy at an email contact point and an ntfy one.
+
+- **The two mail rules need a mailer** (#3856). `oyl-mail-failed` and `oyl-mail-budget-refused` read
+  series that the instance writes only once email is set up (section 5.5). Until then they alert on no
+  data, so import them only once the box sends mail.
+- **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
+  and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
+  counted.
+- **Each host number is one series.** Container restarts are summed per compose service, and a
+  `docker compose run` container is left out (#3856). Two lines with the same labels would fail the
+  whole scrape, and every host rule would alert on no data at once.
 
 ### 7.3 Set it up
 

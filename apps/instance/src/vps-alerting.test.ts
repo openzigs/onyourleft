@@ -49,6 +49,7 @@ interface Rule {
   readonly noDataState: string;
   readonly execErrState: string;
   readonly for: string;
+  readonly annotations: { readonly summary: string };
 }
 interface RuleFile {
   readonly apiVersion: number;
@@ -202,6 +203,12 @@ describe('deploy/alerting/rules.yaml — the rules (#3732)', () => {
     }
     // The host's numbers going stale is an alert of its own.
     expect(ruleFor('oyl_host_metrics_written_seconds').rule).toBeDefined();
+  });
+
+  it('says the listener rule is about public sockets, which is all check.sh counts (#3856)', () => {
+    const listener = ruleFor('oyl_host_unexpected_listeners').rule;
+    expect(listener?.title).toBe('A new public listening socket');
+    expect(listener?.annotations.summary).toMatch(/Public sockets only/);
   });
 
   it('alerts on the month’s committed spend at 50% and 80% of the ceiling, and when the ceiling refuses (#3513)', () => {
