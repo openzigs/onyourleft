@@ -617,7 +617,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
 
   it('deals each bot its racing style from the seed, which decides its legs, so they are not sent (D-5.1, ADR 0076 D-3, D-11)', () => {
     const race = raceAt30();
-    const input = modelTacticsRaceOf(race.race, race.bots, race.conditions, race.seed, true, 2, 0)!;
+    const input = modelTacticsRaceOf(
+      race.race,
+      race.bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     const dealt = modelRacingStyles(SEED, race.bots.length);
     expect(input.bots.map((view) => view.style)).toEqual(input.bots.map((view) => dealt[view.bot]));
     expect(new Set(input.bots.map((view) => view.style)).size).toBe(MODEL_RACING_STYLES.length);
@@ -638,7 +647,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
 
   it('says how each bot compares with the whole field, finished bots included, in plain words (ADR 0076 D-4)', () => {
     const race = raceAt30();
-    const input = modelTacticsRaceOf(race.race, race.bots, race.conditions, race.seed, true, 2, 0)!;
+    const input = modelTacticsRaceOf(
+      race.race,
+      race.bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     const words = modelFieldStrengths(race.bots.map((bot) => bot.plan!.capacity));
     for (const view of input.bots) {
       const { flat, climb, sprint, punch } = view;
@@ -662,7 +680,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
           : { ...entry, racer: { ...entry.racer, finishedAtMs: 1 } };
       }),
     };
-    const after = modelTacticsRaceOf(finished, race.bots, race.conditions, race.seed, true, 2, 0)!;
+    const after = modelTacticsRaceOf(
+      finished,
+      race.bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     expect(after.bots.map((view) => view.bot).sort()).toEqual([...kept].sort());
     for (const view of after.bots) {
       const { flat, climb, sprint, punch } = view;
@@ -710,6 +737,7 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
         race.conditions,
         race.seed,
         true,
+        true,
         wattsPerKilogram,
         0,
       )!.bots.find((view) => view.bot === seat)!;
@@ -727,7 +755,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
     const bots = race.bots.map((bot, seat) =>
       seat === blownSeat ? { ...bot, energy: { wbalJoules: 0, exhausted: true } } : bot,
     );
-    const input = modelTacticsRaceOf(race.race, bots, race.conditions, race.seed, true, 2, 0)!;
+    const input = modelTacticsRaceOf(
+      race.race,
+      bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     const { laps, lapLengthMetres } = race.race.course;
     let misreadSomewhere = false;
     for (const view of input.bots) {
@@ -764,7 +801,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
         ),
       },
     };
-    const input = modelTacticsRaceOf(race.race, race.bots, race.conditions, race.seed, true, 2, 0)!;
+    const input = modelTacticsRaceOf(
+      race.race,
+      race.bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     const order = race.race.racers
       .map((entry) => entry.racer)
       .sort((a, b) => b.effortDistance - a.effortDistance || (a.id < b.id ? -1 : 1));
@@ -793,7 +839,16 @@ describe('what the model is shown under ADR 0073 (D-5)', () => {
 
   it('rounds what it shows: gaps to whole metres, the grade to a whole percent, W′ to a tenth (#2759, ADR 0076 D-11)', () => {
     const race = raceAt30();
-    const input = modelTacticsRaceOf(race.race, race.bots, race.conditions, race.seed, true, 2, 0)!;
+    const input = modelTacticsRaceOf(
+      race.race,
+      race.bots,
+      race.conditions,
+      race.seed,
+      true,
+      true,
+      2,
+      0,
+    )!;
     const distance = new Map(race.race.racers.map((entry) => [entry.racer.id, entry.racer]));
     const rider = distance.get(LAP_RACE_RIDER_ID)!.effortDistance;
     let fractional = false;
@@ -1136,6 +1191,7 @@ describe('the course ahead, once for the race from the leading bot (#2794)', () 
       race.conditions,
       race.seed,
       race.draft,
+      race.riderDrafts,
       null,
       0,
     );
