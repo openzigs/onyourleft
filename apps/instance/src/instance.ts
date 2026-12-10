@@ -20,6 +20,7 @@ import {
   jobHostedKeyState,
   jobKeyHolder,
   hostedOriginOf,
+  sameHostedOrigin,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
@@ -1186,7 +1187,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 // offered, and the rider is asked again.
                 if (
                   address === undefined ||
-                  hostedOriginOf(consent?.origin ?? '') !== address ||
+                  !sameHostedOrigin(consent?.origin ?? '', address) ||
                   (holder.row.athleteId !== athleteId && consent?.shared !== true)
                 ) {
                   return undefined;
