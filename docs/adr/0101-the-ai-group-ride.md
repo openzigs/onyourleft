@@ -1447,3 +1447,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      *10 s* to *120 s*. **Recommended:** as built.
   Built in `apps/web/src/game/group-ride/choice.ts`, `ride-group.ts`, `StageChooser.tsx` and
   `GameView.tsx`, and `packages/store` (`GroupRideFact.riderPullSeconds`). (#3700)
+  **2026-12-09, the owner's ruling:** *Your pull on the front* and the lengths *10 s* to *120 s*
+  are **approved as built**. The description is **two sentences on a tablet or desktop**, where
+  the ride draws its pull-length control, and **only** *How long each of your turns on the front
+  lasts.* **on a phone**, where it does not: `theme.css` hides *You can change it while you ride*
+  under the same media query that hides that control (§"#3631"), so it is neither shown nor read
+  there. (#3700)

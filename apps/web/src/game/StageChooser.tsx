@@ -2688,7 +2688,10 @@ const GROUP_RIDE_CHOICE_TEXT = {
   size: 'Riders in the group, besides you',
   // #3700: the rider's pull, as the ride's own control shows a length (`pullLengthText`).
   pull: 'Your pull on the front',
-  pullHint: 'How long each of your turns on the front lasts. You can change it while you ride.',
+  // The second sentence is said only where the ride draws its pull-length control (the owner's
+  // ruling of 2026-12-09): theme.css hides it under the media query that hides that control.
+  pullHint: 'How long each of your turns on the front lasts.',
+  pullHintRide: 'You can change it while you ride.',
   kind: 'Kind of group ride',
   kinds: {
     'no-drop': 'No drop: the group waits for you',
@@ -2820,7 +2823,10 @@ function GroupRideControl(props: {
           </select>
           <label htmlFor={GROUP_PULL_ID}>{GROUP_RIDE_CHOICE_TEXT.pull}</label>
           <p id={GROUP_PULL_HINT_ID} className="tw:m-0">
-            {GROUP_RIDE_CHOICE_TEXT.pullHint}
+            {GROUP_RIDE_CHOICE_TEXT.pullHint}{' '}
+            <span className="oyl-game__group-pull-ride-note">
+              {GROUP_RIDE_CHOICE_TEXT.pullHintRide}
+            </span>
           </p>
           <select
             id={GROUP_PULL_ID}

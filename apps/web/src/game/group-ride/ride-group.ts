@@ -1623,6 +1623,7 @@ export function groupRideDrawing(
  */
 export function groupRideFact(session: GroupRideSession): GroupRideFact | undefined {
   if (session.startedAt === undefined) return undefined;
+  const pullSeconds = startingPullSeconds(session.choice);
   return {
     version: GROUP_RIDE_CODE_VERSION,
     // #3420: a no-drop ride names no kind, as every ride kept before it.
@@ -1645,10 +1646,9 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     // #3425: a walkthrough is ridden on a line and a pull of its own.
     ...(session.choice.walkthrough === true ? { walkthrough: true as const } : {}),
     // #3700: the pull the line was set up with, where it was not the rotation's own.
-    ...(session.choice.walkthrough === true ||
-    startingPullSeconds(session.choice) * 1_000 === ROTATION_RIDER_PULL_MS
+    ...(session.choice.walkthrough === true || pullSeconds * 1_000 === ROTATION_RIDER_PULL_MS
       ? {}
-      : { riderPullSeconds: startingPullSeconds(session.choice) }),
+      : { riderPullSeconds: pullSeconds }),
     // #3422: the level chosen, and when learn faded, on the group's clock as the log is.
     level: session.choice.level ?? 'learn',
     ...(session.cues.fadedAtMs === null ? {} : { fadedAt: session.cues.fadedAtMs / 1_000 }),

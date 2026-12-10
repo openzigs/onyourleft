@@ -16,6 +16,7 @@ import {
   DEFAULT_GROUP_RIDE,
   GROUP_PULL_SECONDS_CHOICES,
   GROUP_RIDE_DEFAULT_BOTS,
+  GROUP_RIDE_DEFAULT_PULL_SECONDS,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
   GROUP_RIDE_STORAGE_KEY,
@@ -200,6 +201,8 @@ describe('the setup kept on the device', () => {
     expect(GROUP_PULL_SECONDS_CHOICES).toStrictEqual([
       10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120,
     ]);
+    // The length a rider who chose none rides at is one the setup offers, so the select can show it.
+    expect(GROUP_PULL_SECONDS_CHOICES).toContain(GROUP_RIDE_DEFAULT_PULL_SECONDS);
     for (const riderPullSeconds of GROUP_PULL_SECONDS_CHOICES) {
       const storage = memoryStorage();
       const kept = { ...DEFAULT_GROUP_RIDE, on: true, riderPullSeconds };
