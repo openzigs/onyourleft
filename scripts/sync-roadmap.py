@@ -17,12 +17,12 @@
 #   2. Reads every item already on the board, once, into a map.
 #   3. ADDS every open issue and every closed epic that is not on the board.
 #      Never deletes, never archives, never touches an archived item.
-#   4. SETS Tier, Kind, Area, Progress % and Sub-issues done, only where the
-#      value differs, and on epics and their direct sub-issues the dates Start and Target (#1391),
+#   4. SETS Tier, Kind, Area, Waiting for (#4166), Progress % and Sub-issues
+#      done, only where the value differs, and on epics and their direct sub-issues the dates Start and Target (#1391),
 #      from the sub-issues' closes, so the Roadmap view draws bars. NEVER touches
 #      Status: GitHub's built-in workflows own it. Steps 3 and 4 are planned for
 #      the whole run and then written in priority order (#4162): adds, then Tier,
-#      Kind and Area, then progress, then dates, newest issue first in each.
+#      Kind, Area and Waiting for, then progress, then dates, newest issue first in each.
 #   5. With --status-update, posts a weekly status update unless one was posted
 #      in the last 6 days. It lists the open issues with no `area:` label, the
 #      Unranked ones (docs/agents/filing-issues.md) and the open epics with no
@@ -84,15 +84,24 @@ TIER_BY_LABEL = (
 UNRANKED = "Unranked"
 AREA_PREFIX = "area:"
 
+# The Waiting on you view is grouped by Waiting for (#4166). The first of these
+# an issue carries wins: a device check outranks a decision, so an issue with
+# both labels is "Check it works". Neither label: the field is cleared.
+WAITING_FOR_BY_LABEL = (
+    ("awaiting: device check", "Check it works"),
+    ("awaiting: owner", "Your decision or action"),
+)
+
 TIER = "Tier"
 KIND = "Kind"
 AREA = "Area"
+WAITING_FOR = "Waiting for"
 PROGRESS = "Progress %"
 SUBS_DONE = "Sub-issues done"
 START = "Start"
 TARGET = "Target"
 # The order fields are written in, and the only fields this script ever writes.
-MANAGED_FIELDS = (TIER, KIND, AREA, PROGRESS, SUBS_DONE, START, TARGET)
+MANAGED_FIELDS = (TIER, KIND, AREA, WAITING_FOR, PROGRESS, SUBS_DONE, START, TARGET)
 NUMBER_FIELDS = (PROGRESS,)
 TEXT_FIELDS = (SUBS_DONE,)
 # Written on epics and their direct sub-issues only, as "YYYY-MM-DD"; created by the script when missing.
@@ -149,6 +158,15 @@ def area_of(labels):
         if label.startswith(AREA_PREFIX) and label[len(AREA_PREFIX):].strip()
     )
     return areas[0] if areas else None
+
+
+def waiting_for(labels):
+    """The Waiting for option the `awaiting:` labels give, or None, which clears it."""
+    names = set(labels)
+    for label, value in WAITING_FOR_BY_LABEL:
+        if label in names:
+            return value
+    return None
 
 
 def progress_of(summary):
@@ -281,6 +299,7 @@ def desired_fields(issue, issues, now, dates=None):
         TIER: resolve_tier(issue["number"], issues),
         KIND: kind_of(issue),
         AREA: area_of(issue["labels"]),
+        WAITING_FOR: waiting_for(issue["labels"]),
         PROGRESS: progress,
         SUBS_DONE: done,
     }
@@ -311,10 +330,10 @@ def field_changes(desired, current):
 
 # The order a run spends its write budget in (#4162), whole run first, not issue
 # by issue: putting a missing issue on the board, then the fields that place it
-# (Tier, Kind, Area), then its progress, then the dates last. Within a class the
+# (Tier, Kind, Area, Waiting for), then its progress, then the dates last. Within a class the
 # newest issue goes first, so a budget that runs out leaves the oldest work.
 ADD = None  # the field of a planned write that adds the issue to the board
-WRITE_CLASS = {ADD: 0, TIER: 1, KIND: 1, AREA: 1, PROGRESS: 2, SUBS_DONE: 2, START: 3, TARGET: 3}
+WRITE_CLASS = {ADD: 0, TIER: 1, KIND: 1, AREA: 1, WAITING_FOR: 1, PROGRESS: 2, SUBS_DONE: 2, START: 3, TARGET: 3}
 
 
 def in_priority_order(planned):

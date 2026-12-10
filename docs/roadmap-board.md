@@ -31,8 +31,8 @@ the changes are made. `--status-update` also posts the weekly status update (bel
   adding an issue that is already on the board returns the item that is there (measured
   2026-10-14).
 - **Writes in priority order, across the whole run** ([#4162](https://github.com/openzigs/onyourleft/issues/4162)):
-  first every missing issue is added, then Tier, Kind and Area, then Progress % and Sub-issues
-  done, then Start and Target last; the newest issue first within each. So a run that runs out of
+  first every missing issue is added, then Tier, Kind, Area and Waiting for, then Progress % and
+  Sub-issues done, then Start and Target last; the newest issue first within each. So a run that runs out of
   budget leaves old issues' dates for the next night, never a new issue off the board. Until
   #4162 it went issue by issue in number order, and from 2026-12-05 the budget ran out on the old
   issues' nightly re-dating every night: new issues were never added.
@@ -54,6 +54,7 @@ the changes are made. `--status-update` also posts the weekly status update (bel
 | **Tier** | single select | the issue's own `priority:` label, else the nearest ancestor's (parent, its parent, …), else **Unranked**. `priority: now` → Now, `priority: next` → Next, `priority: later` → Later, `priority: high` → Device check (#733). Several on one issue: the first in that order |
 | **Kind** | single select | `epic` label → Epic; title starting "Spike" → Spike; `bug` label → Bug; else Issue, in that order |
 | **Area** | single select | the `area:` label's name (`area: racing` → racing). The script creates the field, and adds an option when a new `area:` label appears, sending the existing options back with their ids so no item loses its value. No label: cleared |
+| **Waiting for** | single select | the `awaiting:` labels ([#4166](https://github.com/openzigs/onyourleft/issues/4166)): `awaiting: device check` → **Check it works**; `awaiting: owner` (and not the first) → **Your decision or action**; neither → cleared, on a closed issue the run still reads too. Made by hand, never by the script: a board without it is not written |
 | **Progress %** | number | the issue's sub-issues, `percentCompleted`; cleared for an issue with none |
 | **Sub-issues done** | text | the same, as "10 of 23"; cleared for an issue with none |
 | **Start** | date | **epics and their direct sub-issues** ([#1391](https://github.com/openzigs/onyourleft/issues/1391)). An epic: the earliest `createdAt` of it and its sub-issues. A sub-issue: below. Created by the script when missing |
@@ -165,12 +166,14 @@ so Status is hidden in most views. In tab order:
 repeated By tier, and View 1 listed every item ever added, closed ones included. The project's own
 README lists the same views.
 
-### The Waiting for field, set by hand for now
+### The Waiting for field
 
-**Waiting for** is a single-select field added on 2026-12-10 for the Waiting on you view:
-`awaiting: device check` → **Check it works**; `awaiting: owner` (and not the first) → **Your
-decision or action**. The script does not write it yet (#4166), so it was filled by hand; an item
-with neither value shows under "No Waiting for" until it is set.
+**Waiting for** is a single-select field added by hand on 2026-12-10 for the Waiting on you view,
+which is grouped by it. Since [#4166](https://github.com/openzigs/onyourleft/issues/4166) the
+nightly sync writes it from the labels (the fields table above) and clears it when neither
+`awaiting:` label is on the issue, so it follows a label change by the next run. Its two options,
+**Check it works** and **Your decision or action**, must keep those names: the script writes an
+option by name and skips, saying so, a value the field has no option for.
 
 ## The App behind the token, set up once
 
