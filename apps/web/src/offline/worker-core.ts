@@ -200,7 +200,7 @@ export function precacheUrls(entries: readonly string[], scope: string): readonl
  * Every script is under `assets/`, and a script's entry is the one Chromium
  * drops: it is the only kind Chromium writes code cache into.
  */
-export function refetchable(url: string, scope: string): boolean {
+function refetchable(url: string, scope: string): boolean {
   return url.startsWith(new URL('assets/', scope).toString());
 }
 

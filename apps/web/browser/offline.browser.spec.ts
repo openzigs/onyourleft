@@ -909,10 +909,11 @@ const SCRIPTLESS_PAGE = 'licences/third-party.txt';
 /**
  * The precached files a page cannot get with the network off — #2254.
  *
- * Each is fetched from the page, the way a rider's offline load reaches it, and
- * counts as served only if the worker answered it with a success. A loss is
- * named by its file. This reads nothing out of Cache Storage directly: a
- * cache that lists an entry the worker cannot serve would still be a failure.
+ * Each is fetched from the page, through the worker's fetch handler as a
+ * rider's offline load is, and counts as served only if the worker answered it
+ * from its precache with a success. A loss is named by its file. This reads
+ * nothing out of Cache Storage directly: a cache that lists an entry the
+ * worker cannot serve would still be a failure.
  */
 async function notServedOffline(opened: Session, files: readonly string[]): Promise<string[]> {
   const byWorker = new Map<string, boolean>();
@@ -926,7 +927,11 @@ async function notServedOffline(opened: Session, files: readonly string[]): Prom
         const out: string[] = [];
         for (const path of paths) {
           try {
-            const response = await fetch(`/${path}`);
+            // `no-store`, measured: with the default mode the worker's network
+            // fallback was answered from Chromium's HTTP cache with the network
+            // off, and a lost entry read as served. The worker matches its
+            // precache whatever the mode, so only a precache hit succeeds here.
+            const response = await fetch(`/${path}`, { cache: 'no-store' });
             await response.arrayBuffer();
             if (!response.ok) out.push(path);
           } catch {
