@@ -3059,7 +3059,8 @@ nine shards and added to the queue that was timing merge-queue runs out.
   `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
   under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
   in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
-  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/` but its `*.test.sh` suites
+  (`nightly-split.test.ts` lists those from the directory, #3879), the rest of `.github/`.
 - **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
   browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
   `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
@@ -3246,7 +3247,11 @@ another: a part of the step that no number of CPUs shortens.
 | **`bare-clone` (`check:repo`) and `vps`, a runner each** | [47750447675](https://github.com/openzigs/onyourleft/actions/runs/47750447675) | the rows below |
 
 Neither new shard installs anything: they run bash, coreutils, git, gpg, jq and shellcheck from the
-runner image, so each is a checkout, the CPU line and its concurrent step. `bare-clone` is
+runner image, so each is a checkout, the CPU line and its concurrent step, and in `vps` the
+box-git cache step (§"The box's git package, cached — #3884"); `nightly-split.test.ts` fails any
+other action in either (#3879). **`vps` is not offline**: since #3871 `with-box-git.sh` fetches
+Ubuntu 24.04's git package from Ubuntu's archive (signature-checked, no root, three tries), and
+since #3884 only on a cache miss. The suites themselves ask no network. `bare-clone` is
 `check:repo` command for command, as a contributor runs it on a bare clone. A command that comes
 to need Node fails there by name. `run-concurrently.test.sh` stays in `checks`, which `Repository
 rules` needs as it needs these two.
@@ -3302,7 +3307,17 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   message it always had.
 - **A pin the signed index contradicts fails the run**, so a wrong pin is red in the pull request
   that makes it. When the archive's git is newer than the pin, the run uses the newer one, says
-  `update scripts/with-box-git.pin`, and caches nothing until the pin is updated.
+  `update scripts/with-box-git.pin` as a `::warning::` annotation on the run (#3879;
+  `run-concurrently.sh` passes a `::warning::` line through, labelled, and no other workflow
+  command), and caches nothing until the pin is updated. When it is OLDER (`dpkg
+  --compare-versions`; only the `noble` release pocket readable, say), the cached package verified
+  against the pin is used first, as with the archive down (#3879).
+- **An accepted risk** (#3879, from #3888's security review): `actions/cache` unpacks the cache
+  archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it. Nothing it
+  unpacks runs unverified, and writing a cache scope that `main`'s runs restore needs code running
+  on `main`, which a pull request or a fork does not have; the `ios` shard's Swift package cache
+  carries the same risk. Restoring into a scratch path first would add a step and protect against
+  nothing a pull request can do.
 - `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing
