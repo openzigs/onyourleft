@@ -1336,6 +1336,9 @@ function soloRideStands(
   rider: GameSensors['rider'],
 ): boolean {
   if (ride.group !== undefined || ride.room !== undefined || !pause.paused) return false;
+  // A known limit (#4084's second review): a resume that never answers leaves
+  // `resuming` true for the rest of the ride, so a later auto-pause holds no
+  // one. That is how every solo ride rode before #3693, so not a regression.
   if (pause.resuming) return pause.byRider;
   return !pause.byRider && !(rider.live && (rider.power as number) > 0);
 }

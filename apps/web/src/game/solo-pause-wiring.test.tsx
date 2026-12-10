@@ -36,7 +36,7 @@ import type { GameRenderer, RiderMarker } from './port';
 import { circuitRoute, northRoute } from './route-fixtures-testing';
 import type { SceneInput } from './scene';
 import type { GameSensors } from './sensors';
-import type { GameSimulation } from './simulation';
+import { SIMULATION_STEP_SECONDS, type GameSimulation } from './simulation';
 import { NO_GAME_TRAINER, type GameTrainerPort } from './trainer-port';
 
 /** What the wrapped seams saw, for one case. Reset before each. */
@@ -151,9 +151,11 @@ type ResumeAnswer = 'answered' | 'rejected' | 'stalled';
 
 /**
  * The recording under the ride as the ride controller's is (#2656): the HUD's
- * *Pause* pauses it as the rider's own pause, and its *Resume* resumes it only
- * once the case lets the controller's `resume()` answer, as its checkpoint
- * write does on a device, frames after the press. `auto` is the recorder's
+ * *Pause* pauses it as the rider's own pause, and its *Resume* leaves the
+ * pause at the call, as the controller's `resume()` sets its `phase` before
+ * its checkpoint write (#4084's second review), but tells its listeners only
+ * once the case lets that write answer, as it does on a device, frames after
+ * the press. `auto` is the recorder's
  * automatic pause, which pedalling ends, and `byRider` the rider's own pause
  * on the Ride screen before the game.
  */
@@ -207,9 +209,9 @@ function recording(resume: ResumeAnswer = 'answered'): Recording {
           pausedBy = undefined;
           return new Promise<void>(() => undefined);
         }
+        pausedBy = undefined;
         return new Promise<void>((resolve) => {
           answer = () => {
-            pausedBy = undefined;
             changed();
             resolve();
           };
@@ -285,13 +287,13 @@ function field(label: string): string | undefined {
   return term === undefined ? undefined : (term.nextElementSibling?.textContent ?? '');
 }
 
-/** Run `count` quarter-second frames of the ride in progress. */
-async function frames(count: number): Promise<void> {
+/** Run `count` frames of the ride in progress, a quarter-second apart unless `everyMs` says otherwise. */
+async function frames(count: number, everyMs = FRAME_MS): Promise<void> {
   for (let frame = 0; frame < count; frame += 1) {
     const due = pending;
     if (due.length === 0) break;
     pending = [];
-    nowMs += FRAME_MS;
+    nowMs += everyMs;
     await act(async () => {
       for (const next of due) next(nowMs);
       await Promise.resolve();
@@ -342,6 +344,14 @@ async function pauseThirtySeconds(): Promise<void> {
   await clickThrough(button('Resume'));
 }
 
+/**
+ * #4084's second review: the first frame after *Resume* is not held, because
+ * the controller has left the pause by then; what holds the rider is the
+ * loop's `skipTo` at its start. So that frame is run one simulation step
+ * after the press, and may ride that step, never the pause.
+ */
+const STEP_MS = SIMULATION_STEP_SECONDS * 1000;
+
 const simulation = () => seen.simulations.at(-1);
 const odometer = () => simulation()?.state.ride.distance as number;
 const speed = () => simulation()?.state.ride.speed as number;
@@ -355,20 +365,27 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
     const speedBefore = speed();
     const riddenBefore = simulation()?.state.ridden as number;
     const elapsedBefore = simulation()?.state.elapsed as number;
-    const speedShownBefore = field('Speed');
     expect(riderBefore).toBeGreaterThan(20);
     expect(speedBefore).toBeGreaterThan(5);
 
     await pauseThirtySeconds();
-    expect(under.paused()).toBe(true);
-    // The first frame after Resume, the recording's own resume not yet answered.
-    await frames(1);
-    expect(odometer()).toBe(riderBefore);
-    expect(speed()).toBe(speedBefore);
-    expect(field('Speed')).toBe(speedShownBefore);
-    expect(simulation()?.state.ridden).toBe(riddenBefore);
-    // The ride's clock is the wall clock, as on every ride: it counts the pause.
-    expect(simulation()?.state.elapsed).toBeCloseTo(elapsedBefore + 30 + FRAME_MS / 1000, 9);
+    // The recording's own resume not yet answered: its snapshot still reads paused.
+    expect(under.port.recordingPaused?.()).toBe(true);
+    // The first frame after Resume, one step on: at most that step ridden, none of the pause.
+    await frames(1, STEP_MS);
+    const ridden = (simulation()?.state.ridden as number) - riddenBefore;
+    expect(ridden).toBeGreaterThanOrEqual(0);
+    expect(ridden).toBeLessThanOrEqual(SIMULATION_STEP_SECONDS + 1e-9);
+    const stepCovered = odometer() - riderBefore;
+    expect(stepCovered).toBeGreaterThanOrEqual(0);
+    expect(stepCovered).toBeLessThan(speedBefore * SIMULATION_STEP_SECONDS * 1.1);
+    expect(Math.abs(speed() - speedBefore)).toBeLessThan(0.5);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+    // The ride's clock is the wall clock, as on every ride: it counts the pause, and at most that step.
+    const clockRan = (simulation()?.state.elapsed as number) - elapsedBefore - 30;
+    expect(clockRan).toBeGreaterThanOrEqual(-1e-9);
+    expect(clockRan).toBeLessThanOrEqual(SIMULATION_STEP_SECONDS + 1e-9);
+    const riderAtResume = odometer();
 
     // The recording resumed: one frame on, the rider has ridden one frame from where they stopped.
     await act(async () => {
@@ -378,7 +395,7 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
     await settle();
     await frames(1);
     expect(under.paused()).toBe(false);
-    const covered = odometer() - riderBefore;
+    const covered = odometer() - riderAtResume;
     expect(covered).toBeGreaterThan(0);
     expect(covered).toBeLessThan(speedBefore * (FRAME_MS / 1000) * 1.1);
   });
@@ -442,6 +459,23 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
     expect(odometer()).toBeGreaterThan(riderBefore + 20);
     expect(field('Speed')).not.toMatch(/^0(\.0)? /);
   });
+
+  it('rides on under a pause the rider made on the Ride screen when they stop pedalling: 0 W is no hold there', async () => {
+    // #4084's second review: at 220 W the power clause alone rode the case above on.
+    const under = recording();
+    let reading = pedalling;
+    await ride({ trainer: under.port, sensors: () => reading() }, 20);
+    const riderBefore = odometer();
+    await act(async () => {
+      reading = stopped;
+      under.pauseOnRideScreen();
+      await Promise.resolve();
+    });
+    await frames(8);
+    // Coasting, not standing: the rider rolls on at no power, and reads a speed.
+    expect(odometer()).toBeGreaterThan(riderBefore + 5);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
 });
 
 describe('what the auto-pause and a resume may not hold — #4084’s review', () => {
@@ -495,13 +529,19 @@ describe('ghosts and race clocks keep their pause semantics — #3693', () => {
     await ride({ trainer: under.port, ownGhost: true }, 40);
     const ghostBefore = seen.ghosts.at(-1);
     const riderBefore = odometer();
+    const speedBefore = speed();
     expect(ghostBefore).toBeDefined();
     await pauseThirtySeconds();
-    await frames(1);
-    expect(odometer()).toBe(riderBefore);
+    await frames(1, STEP_MS);
+    expect(odometer() - riderBefore).toBeLessThan(speedBefore * SIMULATION_STEP_SECONDS * 1.1);
+    // The ghost, about 9.5 m/s here, rides at most the one step the rider does.
     const ghostAfter = seen.ghosts.at(-1);
-    expect(ghostAfter?.x).toBeCloseTo(ghostBefore?.x as number, 9);
-    expect(ghostAfter?.z).toBeCloseTo(ghostBefore?.z as number, 9);
+    expect(
+      Math.hypot(
+        (ghostAfter?.x ?? 0) - (ghostBefore?.x ?? 0),
+        (ghostAfter?.z ?? 0) - (ghostBefore?.z ?? 0),
+      ),
+    ).toBeLessThan(10 * SIMULATION_STEP_SECONDS * 1.5);
     // And both ride on together once the recording resumes.
     await act(async () => {
       under.answerResume();
@@ -525,8 +565,14 @@ describe('ghosts and race clocks keep their pause semantics — #3693', () => {
     expect(before).toHaveLength(RACE.bots);
     expect(Math.min(...before)).toBeGreaterThan(20);
     await pauseThirtySeconds();
-    await frames(1);
-    expect(botsDrawn()).toStrictEqual(before);
+    await frames(1, STEP_MS);
+    botsDrawn().forEach((distance, bot) => {
+      const moved = distance - (before[bot] as number);
+      expect(moved).toBeGreaterThanOrEqual(0);
+      // At most the one step the rider rides, never the pause.
+      expect(moved).toBeLessThan(20 * SIMULATION_STEP_SECONDS);
+    });
+    const atResume = botsDrawn();
     await act(async () => {
       under.answerResume();
       await Promise.resolve();
@@ -534,7 +580,7 @@ describe('ghosts and race clocks keep their pause semantics — #3693', () => {
     await settle();
     await frames(1);
     botsDrawn().forEach((distance, bot) => {
-      const moved = distance - (before[bot] as number);
+      const moved = distance - (atResume[bot] as number);
       expect(moved).toBeGreaterThan(0);
       // One frame of racing, never ten seconds of it.
       expect(moved).toBeLessThan(20 * (FRAME_MS / 1000));
