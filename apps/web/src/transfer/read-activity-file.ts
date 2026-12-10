@@ -54,6 +54,8 @@ import {
   decodeTcx,
   FitDecodeError,
   TCX_CREATOR,
+  type ActivityXmlFaultCode,
+  type FitFaultCode,
   type FitLap,
   type FitRecord,
   type TrackActivity,
@@ -109,6 +111,38 @@ export type ImportFaultCode =
   | 'no-timestamped-samples'
   /** @see MAXIMUM_IMPORTED_SAMPLES */
   | 'too-many-samples';
+
+/**
+ * What was wrong with a file that imported anyway, as a value — #4082.
+ *
+ * The codec's own code where the codec found it, and one of this module's
+ * for the two lap faults it adds itself. The import report says each in plain
+ * words from the code (`import-batch.ts` §`FAULT_SENTENCE`) and keeps the
+ * {@link ImportedFault.message} — the codec's sentence, naming the byte or
+ * the character — behind a Details toggle.
+ */
+export type ImportedFaultCode =
+  | FitFaultCode
+  | ActivityXmlFaultCode
+  /** @see MAXIMUM_IMPORTED_LAPS */
+  | 'laps-past-limit'
+  /** @see BROKEN_FIT_LAP_MARK */
+  | 'broken-lap-mark';
+
+/** One recoverable fault: its code, and the codec's (or this module's) own words. */
+export interface ImportedFault {
+  readonly code: ImportedFaultCode;
+  /**
+   * Never a coordinate's value: the codecs name the field and the constraint
+   * (ADR 0004 decision D), and so do this module's two.
+   */
+  readonly message: string;
+}
+
+/** A codec's collected error as an {@link ImportedFault}. */
+function faultOf(error: FitDecodeError | ActivityXmlError): ImportedFault {
+  return { code: error.code, message: error.message };
+}
 
 /**
  * One file's refusal, carrying the code the import report shows.
@@ -217,12 +251,12 @@ export interface ImportedRide {
    */
   readonly laps: readonly ImportedLap[];
   /**
-   * Recoverable faults the codec reported, one sentence each.
+   * Recoverable faults the codec reported, each a code and a sentence.
    *
    * Non-empty is **not** a failure: the ride imported, and this is what was
    * wrong with the file on the way in.
    */
-  readonly faults: readonly string[];
+  readonly faults: readonly ImportedFault[];
 }
 
 /**
@@ -253,8 +287,8 @@ function readFit(fileName: string, bytes: Uint8Array): ImportedRide {
   // every file from elsewhere and every one this client wrote before.
   const marks = fitLapKindsOf(result.activity);
   const kinds = typeof marks === 'string' ? undefined : marks;
-  const faults = result.faults.map((fault) => fault.message);
-  if (marks === 'broken') faults.push(BROKEN_FIT_LAP_MARK);
+  const faults = result.faults.map(faultOf);
+  if (marks === 'broken') faults.push({ code: 'broken-lap-mark', message: BROKEN_FIT_LAP_MARK });
   return rideOf({
     format: 'fit',
     fileName,
@@ -394,7 +428,7 @@ function readXml(format: 'gpx' | 'tcx', fileName: string, bytes: Uint8Array): Im
         result.activity.creator !== undefined &&
         result.activity.creator !== TCX_CREATOR),
     marked,
-    faults: result.faults.map((fault) => fault.message),
+    faults: result.faults.map(faultOf),
   });
 }
 
@@ -532,7 +566,7 @@ interface RideInput {
   readonly listsLaps: boolean;
   /** Whether it is this client's own file, marking which splits are laps. @see lapsWithin */
   readonly marked: boolean;
-  readonly faults: readonly string[];
+  readonly faults: readonly ImportedFault[];
 }
 
 /**
@@ -775,14 +809,17 @@ function lapsWithin(
   rideStart: UnixSeconds,
   rideEnd: UnixSeconds,
   grid: LapGrid,
-): { readonly laps: readonly ImportedLap[]; readonly fault: string | undefined } {
+): { readonly laps: readonly ImportedLap[]; readonly fault: ImportedFault | undefined } {
   if (stated.length > MAXIMUM_IMPORTED_LAPS) {
     return {
       laps: [],
-      fault:
-        `the file states ${String(stated.length)} laps, past the ` +
-        `${String(MAXIMUM_IMPORTED_LAPS)} this client will list, so the ride was imported ` +
-        'without its laps',
+      fault: {
+        code: 'laps-past-limit',
+        message:
+          `the file states ${String(stated.length)} laps, past the ` +
+          `${String(MAXIMUM_IMPORTED_LAPS)} this client will list, so the ride was imported ` +
+          'without its laps',
+      },
     };
   }
   const within = (value: number, low: number, high: number): number =>

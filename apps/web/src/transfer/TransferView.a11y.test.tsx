@@ -44,7 +44,7 @@ import type {
   TransferStore,
 } from './store-port';
 import type { FileJobId } from './file-jobs';
-import { syntheticGpx } from './testing';
+import { faultedGpx } from './testing';
 
 const NO_BLUETOOTH: CapabilityProbe = { bluetooth: undefined, secureContext: true };
 
@@ -108,7 +108,9 @@ async function openBusyScreen(): Promise<void> {
     throw new Error('the import file input is not on the page');
   }
   const files = [
-    new File([syntheticGpx(1)], 'good.gpx'),
+    // #4082: the ride that imports carries faults, so its Detail cell's
+    // Details toggle is audited too. Still two files, so the batch is no longer.
+    new File([faultedGpx()], 'faulted.gpx'),
     new File(['not a ride at all'], 'notes.txt'),
   ];
   const list: FileList = {
@@ -153,6 +155,8 @@ describe('the transfer screen, mid-work', () => {
     // Since #3648 the report is on the Import job and the choosers on the
     // Export job, each audited where it is drawn.
     expect(document.querySelector('table')).not.toBeNull();
+    // #4082: the faulted file's Details toggle, in its Detail cell, is audited too.
+    expect(document.querySelector('td > details > summary')).not.toBeNull();
     const onImport = auditAccessibility(document);
     expect(onImport, formatViolations(onImport)).toEqual([]);
 

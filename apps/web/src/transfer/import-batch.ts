@@ -58,6 +58,8 @@ import {
   ActivityImportError,
   readActivityFile,
   type ImportFaultCode,
+  type ImportedFault,
+  type ImportedFaultCode,
   type ImportedRide,
 } from './read-activity-file';
 import { loadSummaryToStore } from '../analysis/summary';
@@ -123,9 +125,102 @@ export interface ImportOutcome {
   readonly course: CourseVerdict | undefined;
   /**
    * What was wrong with a file that imported anyway — a truncated tail, a
-   * coordinate out of range. Empty for a clean file.
+   * coordinate out of range. Empty for a clean file. The report says each in
+   * plain words ({@link faultSentences}); the codec's own are its `message`.
    */
-  readonly faults: readonly string[];
+  readonly faults: readonly ImportedFault[];
+}
+
+/** What a rider is told about one kind of fault in a file that imported anyway. */
+export type FaultSentenceKind =
+  | 'cut-short'
+  | 'part-unreadable'
+  | 'not-checked'
+  | 'readings-left-out'
+  | 'times-left-out'
+  | 'device-named-twice'
+  | 'laps-past-limit'
+  | 'lap-marks-damaged';
+
+/**
+ * The plain sentence for each kind of fault in a file that **was** imported —
+ * #4082, draft wording for the owner, as #4017's sentences are for a file
+ * that was not.
+ *
+ * The codec's own sentence names the byte or the character it stopped at, the
+ * FIT field number or the XML element, which helps whoever reports a bug and
+ * nobody else; the report's Detail column says these instead and keeps the
+ * codec's behind a Details toggle. None carries a number of any kind, so none
+ * can carry a coordinate's value (CLAUDE.md §6, ADR 0004 decision D).
+ */
+export const FAULT_SENTENCE: Readonly<Record<FaultSentenceKind, string>> = {
+  'cut-short': 'This file is cut short, so the end of the ride may be missing.',
+  'part-unreadable': 'Part of this file could not be read, so some of the ride may be missing.',
+  'not-checked':
+    'This file is missing the check at its end, so it could not be checked for damage.',
+  'readings-left-out': 'Some readings in this file were not valid, so they were left out.',
+  'times-left-out': 'Some readings in this file had no usable time, so they were left out.',
+  'device-named-twice':
+    'This file names the device that recorded it twice, so the first one was kept.',
+  'laps-past-limit':
+    'This file lists more laps than this app can show, so the ride was imported without its laps.',
+  'lap-marks-damaged':
+    'This file’s lap marks are damaged, so the ride was imported without its laps.',
+};
+
+/**
+ * Which plain sentence a fault is said with — #4082.
+ *
+ * ⚠️ The codes a codec only ever THROWS are here because the type admits them,
+ * and say that part of the file could not be read: a thrown code is a refused
+ * file (`failure` below), never a fault on an imported one.
+ */
+export function faultSentenceKind(code: ImportedFaultCode): FaultSentenceKind {
+  switch (code) {
+    case 'truncated-file':
+    case 'truncated-record':
+      return 'cut-short';
+    case 'missing-file-crc':
+      return 'not-checked';
+    case 'invalid-field-value':
+    case 'invalid-value':
+      return 'readings-left-out';
+    case 'invalid-timestamp':
+    case 'compressed-timestamp-without-reference':
+      return 'times-left-out';
+    case 'duplicate-file-id':
+      return 'device-named-twice';
+    case 'laps-past-limit':
+      return 'laps-past-limit';
+    case 'broken-lap-mark':
+      return 'lap-marks-damaged';
+    case 'undefined-local-message-type':
+    case 'file-too-short':
+    case 'bad-header-size':
+    case 'bad-signature':
+    case 'bad-header-crc':
+    case 'bad-file-crc':
+    case 'doctype-forbidden':
+    case 'unexpected-end':
+    case 'mismatched-end-tag':
+    case 'malformed-markup':
+    case 'unknown-entity':
+    case 'bad-character-reference':
+    case 'depth-limit-exceeded':
+    case 'duplicate-attribute':
+    case 'unbound-namespace-prefix':
+    case 'malformed-document':
+    case 'wrong-root-element':
+      return 'part-unreadable';
+  }
+}
+
+/**
+ * A file's faults said plainly: one sentence per kind, each once, in the order
+ * first found — a GPX with three hundred points out of range is told it once.
+ */
+export function faultSentences(faults: readonly ImportedFault[]): readonly string[] {
+  return [...new Set(faults.map((fault) => FAULT_SENTENCE[faultSentenceKind(fault.code)]))];
 }
 
 /** Where the batch has got to. Emitted after every file. */

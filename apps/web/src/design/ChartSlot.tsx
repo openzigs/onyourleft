@@ -68,7 +68,12 @@ export interface ChartSlotProps {
   /** Names the data. Rendered as the table's `<caption>`. */
   readonly caption: string;
   readonly columns: readonly string[];
-  readonly rows: readonly (readonly string[])[];
+  /**
+   * Each row's cells. Text, nearly always; since #4082 a cell may be an
+   * element, for the import report's Detail cell, whose plain sentence keeps
+   * the codec's own words under a Details toggle in the same cell.
+   */
+  readonly rows: readonly (readonly ReactNode[])[];
   /** Nothing here yet, said in the table's own terms. */
   readonly emptyMessage: string;
   /**

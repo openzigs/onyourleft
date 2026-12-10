@@ -38,7 +38,15 @@
  * `#/transfer/selected/<job>`, and each panel moved into its job unchanged.
  */
 
-import { useCallback, useEffect, useRef, useState, type ChangeEvent, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type JSX,
+  type ReactNode,
+} from 'react';
 
 import {
   riderChoiceOf,
@@ -62,6 +70,7 @@ import { formatDistance, measurementText, shownDistance } from '../units/format'
 import { ActivityExportError, exportActivity, lossyChannelNames } from './export-activity';
 import type { ActivityFileFormat } from './file-format';
 import {
+  faultSentences,
   importActivityFiles,
   type ImportOutcome,
   type ImportProgress,
@@ -831,9 +840,34 @@ function CoursePanel({
 }
 
 /** One row of the report: the filename first, because that is what is looked up. */
-function rowOf(outcome: ImportOutcome): readonly string[] {
-  const detail = outcome.reason ?? (outcome.faults.length === 0 ? '' : outcome.faults.join(' '));
+function rowOf(outcome: ImportOutcome): readonly ReactNode[] {
+  const detail =
+    outcome.reason ?? (outcome.faults.length === 0 ? '' : <ImportFaults faults={outcome.faults} />);
   return [outcome.fileName, OUTCOME_WORD[outcome.kind], detail];
+}
+
+/**
+ * What was wrong with a file that imported anyway, in the Detail column —
+ * #4082. One plain sentence per kind of fault; the codec's own sentences —
+ * the byte or the character, the field number — are under a Details toggle,
+ * as a refused file's are (#4017) and Credits' file paths (#4016). Neither
+ * half names a coordinate's value (`import-batch.ts` §`FAULT_SENTENCE`).
+ */
+function ImportFaults({ faults }: { readonly faults: ImportOutcome['faults'] }): JSX.Element {
+  return (
+    <>
+      {faultSentences(faults).join(' ')}
+      <details className="oyl-notices-more">
+        <summary>Details</summary>
+        <ul>
+          {faults.map((fault, index) => (
+            // By position: two faults may carry the same words.
+            <li key={index}>{fault.message}</li>
+          ))}
+        </ul>
+      </details>
+    </>
+  );
 }
 
 function progressSentence(
