@@ -1051,6 +1051,36 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
     expect(committed).toContain('apps/web/src/game/delivery/levels/data/');
   });
 
+  it.each([
+    [
+      'circuits',
+      'circuits',
+      '../game/circuits/data/LICENCE-ODbL.txt',
+      'Read the circuits’ licence notice',
+    ],
+    [
+      'Delivery levels',
+      'levels',
+      '../game/delivery/levels/data/LICENCE-ODbL.txt',
+      'Read the Delivery levels’ licence notice',
+    ],
+  ])(
+    'reads the %s notice through the screen’s default loader, which is what ships — #2293 #2362 #3120',
+    async (_name, key, file, label) => {
+      const committed = readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), 'utf8');
+      // No loader prop: the default is what a rider gets, so a swapped default must go red.
+      mounted = await mount(<CreditsView />);
+      const summary = queryAll<HTMLElement>(mapData() ?? document, 'details > summary').find(
+        (candidate) => candidate.textContent === label,
+      );
+      if (summary === undefined) throw new Error(`no ${key} notice disclosure`);
+      await activateWithKeyboard(summary);
+      await vi.waitFor(() => {
+        expect(mapData()?.querySelector(`[data-${key}-notice]`)?.textContent).toBe(committed);
+      });
+    },
+  );
+
   it('says so when the circuits’ notice cannot be read — #2293', async () => {
     mounted = await mount(
       <CreditsView circuitsNotice={() => Promise.reject(new Error('chunk failed'))} />,
