@@ -809,6 +809,8 @@ describe('#3647 — Advanced in Your ride', () => {
             speedUnit: 'km/h',
             bots: 4,
             onBots: () => undefined,
+            pull: 30,
+            onPull: () => undefined,
             kind: 'no-drop',
             onKind: () => undefined,
             coaching: 'learn',

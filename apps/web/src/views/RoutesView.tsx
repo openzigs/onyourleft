@@ -468,7 +468,7 @@ export function RoutesView({
             </CreateLink>
           }
         >
-          <p>You have no saved routes yet. Import a GPX file to add one.</p>
+          <p>You have no saved routes yet. Import a GPX, TCX or FIT file to add one.</p>
         </EmptyState>
       </>
     ) : (
@@ -632,16 +632,16 @@ export function RoutesView({
                   Import a route
                 </SectionHeading>
                 <p>
-                  A GPX file from a route planner. The file is read on this device and never sent
-                  anywhere.
+                  A GPX, TCX or FIT file from a route planner. The file is read on this device and
+                  never sent anywhere.
                 </p>
                 {/* Named: #670's audit of a populated screen found two unnamed forms. */}
                 <form aria-label="Import a route" onSubmit={(event) => void onImport(event)}>
                   <p>
                     <label htmlFor="route-file" id="route-file-label">
-                      GPX file
+                      Route file
                     </label>
-                    <FileDrop hint="Or drop a GPX file here" labelId="route-file-label">
+                    <FileDrop hint="Or drop a route file here" labelId="route-file-label">
                       {/* No `accept` but in the iOS app, where it opens Files alone (`support/file-accept.ts`). */}
                       <input
                         id="route-file"

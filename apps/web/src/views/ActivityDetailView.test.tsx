@@ -1103,6 +1103,7 @@ describe('a ride’s snapshots do not carry over to the next ride — #1063’s 
         setActivityMayBeRaced: (owner, id, wanted) =>
           pick(id).setActivityMayBeRaced(owner, id, wanted),
         getRoute: (owner, id) => first.store.getRoute(owner, id),
+        putRoute: (record) => first.store.putRoute(record),
         getStreamSetSummary: (owner, id) => pick(id).getStreamSetSummary(owner, id),
         getStreamChannel: (owner, id, channel) => pick(id).getStreamChannel(owner, id, channel),
         listLaps: (owner, id) => pick(id).listLaps(owner, id),

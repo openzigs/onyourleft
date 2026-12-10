@@ -410,6 +410,7 @@ import {
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
+  groupPullSecondsOffered,
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
@@ -1299,6 +1300,52 @@ function standingStill(state: GameState, standing: boolean): GameState {
 }
 
 /**
+ * Whether a solo ride's rider stands still on this frame — #3693, the owner's
+ * ruling of 2026-12-03: "pause means pause everywhere". The time is passed
+ * with nobody riding it (`simulation.ts` §`skipTo`), as a group ride's is
+ * (#3621), and nothing that steps with the rider — a pacer, a lap race's
+ * bots, a delivery round — steps either.
+ *
+ * Under the recorder's automatic pause, which pedalling ends; and under the
+ * rider's own pause only while a resume pressed on this screen has not
+ * answered (`resuming`), the frames between the HUD's *Resume* and the
+ * recording's, so the first frame after *Resume* is where the *Pause* left
+ * the rider. ⚠️ **Not a pause the rider made on the Ride screen before the
+ * game**: a solo ride offers no notice that resumes one, as a group ride's
+ * does, so a rider held under it could not ride on. That ride rides on as it
+ * did, and its *Moving* stays still.
+ *
+ * #4084's review: ⚠️ **never a rider producing power under the auto-pause.**
+ * The recorder counts only speed and cadence as movement
+ * (`recording/channels.ts` §`isMovingReading`), so a rider whose only sensor
+ * is a power meter is auto-paused ten seconds in and never woken; held, they
+ * would stand for ever at full power. A live reading above nought rides on,
+ * as every ride did before #3693.
+ *
+ * And the resume's hold ends with the rider's own pause, not only when the
+ * resume answers: the controller leaves the pause before its checkpoint
+ * write (`ride/controller.ts` §`resume`), and a write that never answers
+ * must not hold the rider for ever. A resume that fails clears `resuming`,
+ * and the rider rides on under the pause the recording kept, as above.
+ *
+ * Read by the loop from the port and by the HUD from its hooks, with the
+ * room and the group excluded here for both: a group ride stands as #3621
+ * holds it, and a room's clock is the room's (ADR 0038 D-4).
+ */
+function soloRideStands(
+  ride: { readonly group: unknown; readonly room: unknown },
+  pause: { readonly paused: boolean; readonly byRider: boolean; readonly resuming: boolean },
+  rider: GameSensors['rider'],
+): boolean {
+  if (ride.group !== undefined || ride.room !== undefined || !pause.paused) return false;
+  // A known limit (#4084's second review): a resume that never answers leaves
+  // `resuming` true for the rest of the ride, so a later auto-pause holds no
+  // one. That is how every solo ride rode before #3693, so not a regression.
+  if (pause.resuming) return pause.byRider;
+  return !pause.byRider && !(rider.live && (rider.power as number) > 0);
+}
+
+/**
  * Whether that pause is the rider's own, kept current as
  * {@link useRecordingPaused} is — #3621. @see GameTrainerPort.recordingPausedByRider
  */
@@ -1894,6 +1941,8 @@ function GameScreen({
       // #3422: the coaching last chosen; learn, fading, on a device that kept none.
       level: kept.level,
       fade: kept.fade,
+      // #3700: the rider's pull the ride starts at.
+      riderPullSeconds: kept.riderPullSeconds,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1910,6 +1959,7 @@ function GameScreen({
       readonly walkthroughSeen?: true;
       readonly level?: CueLevel;
       readonly fade?: boolean;
+      readonly riderPullSeconds?: number;
     }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
@@ -1922,6 +1972,9 @@ function GameScreen({
         walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
         level: change.level ?? before.level,
         fade: change.fade ?? before.fade,
+        riderPullSeconds: groupPullSecondsOffered(change.riderPullSeconds)
+          ? change.riderPullSeconds
+          : before.riderPullSeconds,
       };
       if (
         next.on === before.on &&
@@ -1930,7 +1983,8 @@ function GameScreen({
         next.kind === before.kind &&
         next.walkthroughSeen === before.walkthroughSeen &&
         next.level === before.level &&
-        next.fade === before.fade
+        next.fade === before.fade &&
+        next.riderPullSeconds === before.riderPullSeconds
       ) {
         return;
       }
@@ -2011,6 +2065,13 @@ function GameScreen({
   const chooseGroupKind = useCallback(
     (kind: GroupRideKind) => {
       changeGroup({ kind });
+    },
+    [changeGroup],
+  );
+  /** #3700: the rider's pull the ride starts at, kept on the device. */
+  const chooseGroupPull = useCallback(
+    (riderPullSeconds: number) => {
+      changeGroup({ riderPullSeconds });
     },
     [changeGroup],
   );
@@ -2561,6 +2622,9 @@ function GameScreen({
    * of a ride the rider has just resumed.
    */
   const [resumingRecording, setResumingRecording] = useState(false);
+  /** {@link resumingRecording}, for the loop — #3693. @see soloRideStands */
+  const resumingRecordingRef = useRef(false);
+  resumingRecordingRef.current = resumingRecording;
   /** Resume the recording after the work before it, and say when it has answered. */
   const resumeRecordingHere = (after: Promise<unknown>, only?: (paused: unknown) => boolean) => {
     const trainer = props.trainer;
@@ -2885,15 +2949,6 @@ function GameScreen({
       setAnnouncement(`${GROUP_RIDE_PAUSED_TEXT.label}: ${GROUP_RIDE_PAUSED_TEXT.sentence}`);
     }
   }, [groupPausedNotice]);
-  /**
-   * Whether the HUD shows the rider standing — #3621's re-review: a rider
-   * standing with a held group reads no speed. The simulation keeps the speed
-   * they had, which the frames after a resume ride on from; shown, it was a
-   * rider standing still at their coasting speed through an auto-pause. Not
-   * through the frames a resume pressed here takes to answer: the speed
-   * would blink. @see standingStill
-   */
-  const shownStanding = groupRideRef.current?.held === true && !resumingRecording;
   /** #3307: counts the sit-in choices, so one is drawn at once and not on the loop's next frame. */
   const [, setGroupChoices] = useState(0);
   /**
@@ -3435,6 +3490,7 @@ function GameScreen({
           level: groupSetup.level,
           fade: groupSetup.fade,
           kind: groupSetup.kind,
+          riderPullSeconds: groupSetup.riderPullSeconds,
           pace: groupSoloPace,
         },
         groupPlans.peek,
@@ -3447,6 +3503,7 @@ function GameScreen({
       groupSetup.level,
       groupSetup.fade,
       groupSetup.kind,
+      groupSetup.riderPullSeconds,
       units,
       groupCourse,
       groupSoloPace,
@@ -4538,8 +4595,13 @@ function GameScreen({
     // up to ten seconds of it at the rider's power in one frame
     // (`simulation.ts` §`MAXIMUM_STEPS_PER_ADVANCE`), and the group, held
     // until the recording has resumed, was left that far behind. Nothing
-    // before a ride's first frame. Every other ride resumes as it did.
-    if (groupRideRef.current !== undefined) simulationRef.current?.skipTo(lastFrameAt);
+    // before a ride's first frame.
+    // #3693, the owner's ruling of 2026-12-03, "pause means pause everywhere":
+    // a solo ride too, whatever its mode. Not a room's, whose clock is the
+    // room's (ADR 0038 D-4), and which resumes as it did.
+    if (groupRideRef.current !== undefined || roomRef.current === undefined) {
+      simulationRef.current?.skipTo(lastFrameAt);
+    }
     loopRunningRef.current = true;
     // #476: which animation frames are drawn under the rung's cap, and what the
     // ladder is told about them. @see FramePacer
@@ -4757,6 +4819,8 @@ function GameScreen({
         roomRaceNow ??
         (counted === undefined ? undefined : countdownRace(counted.ride.countdownLeftMs, at));
       let stepsRun = 0;
+      /** Whether this frame stands the rider still, as a pause does (#3621, #3693). */
+      let standing = false;
       // #3621: a group ride whose recording is paused, by the rider or by the
       // recorder's auto-pause, stands still, and the rider with it: the group
       // is held below, and a rider stepped meanwhile would ride through it.
@@ -4764,13 +4828,26 @@ function GameScreen({
       // are such frames.
       const groupPaused =
         groupRideRef.current !== undefined && trainerPortRef.current?.recordingPaused?.() === true;
+      // #3693: and a solo ride stands as a group ride does, under the
+      // recorder's auto-pause and through the frames between the HUD's
+      // *Resume* and the recording's own. @see soloRideStands
+      const soloPaused = soloRideStands(
+        { group: groupRideRef.current, room: roomRef.current },
+        {
+          paused: trainerPortRef.current?.recordingPaused?.() === true,
+          byRider: trainerPortRef.current?.recordingPausedByRider?.() === true,
+          resuming: resumingRecordingRef.current,
+        },
+        sensors.rider,
+      );
       if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
         heldOnLineMsRef.current += Math.max(0, at - lastFrameAt);
-      } else if (groupPaused) {
+      } else if (groupPaused || soloPaused) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.skipTo(at, sensors.rider);
+        standing = true;
       } else {
         // Go's own frame: held to the instant of Go, and ridden from it.
         if (counted?.heldToMs !== undefined) {
@@ -5533,7 +5610,10 @@ function GameScreen({
           captureLogRef.current?.note({ kind: 'cue', cue: cue.kind, second: cue.second, taken });
         }
       }
-      const crashClock = (crashClockRef.current += Math.max(0, at - lastFrameAt));
+      // #4084's review: and not on a frame that stands the rider, so a crash
+      // stands with them under an auto-pause, as it does under *Pause*.
+      if (!standing) crashClockRef.current += Math.max(0, at - lastFrameAt);
+      const crashClock = crashClockRef.current;
       const delivery = deliveryRef.current;
       if (delivery !== undefined && stepsRun > 0) {
         // The rider's steering is stepped in it, and its offset is where the
@@ -6701,6 +6781,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            pull: groupSetup.riderPullSeconds,
+            onPull: chooseGroupPull,
             kind: groupSetup.kind,
             onKind: chooseGroupKind,
             coaching: groupSetup.level,
@@ -6822,6 +6904,27 @@ function GameScreen({
   }
 
   const sensors = port?.readSensors() ?? NO_SENSORS;
+  /**
+   * Whether the HUD shows the rider standing — #3621's re-review: a rider
+   * standing with a held group reads no speed. The simulation keeps the speed
+   * they had, which the frames after a resume ride on from; shown, it was a
+   * rider standing still at their coasting speed through an auto-pause. Not
+   * through the frames a resume pressed here takes to answer: the speed
+   * would blink. @see standingStill
+   *
+   * #3693: and a solo ride's rider, standing under the recorder's auto-pause
+   * as the loop holds them, from the same {@link soloRideStands} and this
+   * render's `sensors`. Never `resuming` here: that is excluded below.
+   */
+  const shownStanding =
+    (groupRideRef.current?.held === true ||
+      (phase === 'riding' &&
+        soloRideStands(
+          { group: groupRideRef.current, room: roomRef.current },
+          { paused: recordingPaused, byRider: recordingPausedByRider, resuming: false },
+          sensors.rider,
+        ))) &&
+    !resumingRecording;
   // #785: where the race is, read during render like `sensors` — the tick's
   // `setState` is what schedules this render.
   const race = roomRef.current?.race();

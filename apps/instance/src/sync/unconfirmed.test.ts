@@ -195,11 +195,16 @@ describe('which routes the hold covers (#3910)', () => {
       (route) => isSessionWrite(route) && route.whileUnconfirmed === undefined,
     ).map((route) => route.operationId);
     expect(undeclared, 'say `whileUnconfirmed: held` or `open`').toEqual([]);
-    // A route with no session has no account to hold, and a read keeps nothing.
+    // A route with no session has no account to hold, and a read keeps
+    // nothing: only a session GET that spent would declare, and it would say
+    // `held` (#3988). None does today (each session GET handler read for #3988).
     expect(
-      ROUTES.filter((route) => !isSessionWrite(route) && route.whileUnconfirmed !== undefined).map(
-        (route) => route.operationId,
-      ),
+      ROUTES.filter(
+        (route) =>
+          !isSessionWrite(route) &&
+          route.whileUnconfirmed !== undefined &&
+          !(route.auth === 'session' && route.whileUnconfirmed === 'held'),
+      ).map((route) => route.operationId),
     ).toEqual([]);
   });
 
@@ -295,6 +300,65 @@ describe('which routes the hold covers (#3910)', () => {
     await confirmMailed(w, eve);
     const later = await put();
     expect(later.status, await later.clone().text()).toBe(200);
+    expect(reached).toBe(1);
+  });
+
+  it('holds an undeclared DELETE too, and a GET that declares `held` (#3988)', async () => {
+    // `deleteSyncItem` with its declaration taken out, and the manifest read
+    // declaring `held` as a GET that spent would: both handlers stubs.
+    const reached: string[] = [];
+    const changed: Route[] = ROUTES.map((route) => {
+      if (route.operationId !== 'deleteSyncItem' && route.operationId !== 'getSyncManifest') {
+        return route;
+      }
+      const copy: Record<string, unknown> = { ...route };
+      delete copy.sync;
+      if (route.operationId === 'deleteSyncItem') delete copy.whileUnconfirmed;
+      else copy.whileUnconfirmed = 'held';
+      copy.handle = () => {
+        reached.push(route.operationId);
+        return json({});
+      };
+      return copy as unknown as Route;
+    });
+    const w = await start({ routes: changed });
+    const eve = await signUp(w, HOSTED_FIELDS('eve'));
+    const remove = () => authorised(w, eve.token, 'DELETE', '/v1/sync/items/note/note-1', {});
+    const read = () => authorised(w, eve.token, 'GET', '/v1/sync/manifest');
+    expect(await codeOf(await remove())).toBe('account_unconfirmed');
+    expect(await codeOf(await read())).toBe('account_unconfirmed');
+    expect(reached).toEqual([]);
+    await confirmMailed(w, eve);
+    expect((await remove()).status).toBe(200);
+    expect((await read()).status).toBe(200);
+    expect(reached).toEqual(['deleteSyncItem', 'getSyncManifest']);
+  });
+
+  it('lets a narrowing request past only with the one field it names (#3988)', async () => {
+    // `setActivityVisibility` whose narrowing test takes any value, its
+    // handler a stub: what is read here is the shape the handler checks.
+    let reached = 0;
+    const lenient: Route[] = ROUTES.map((route) => {
+      if (route.operationId !== 'setActivityVisibility') return route;
+      const copy: Record<string, unknown> = { ...route };
+      delete copy.sync;
+      copy.narrows = { field: 'visibility', to: () => true };
+      copy.handle = () => {
+        reached += 1;
+        return json({});
+      };
+      return copy as unknown as Route;
+    });
+    const w = await start({ routes: lenient });
+    const eve = await signUp(w, HOSTED_FIELDS('eve'));
+    const post = (body: unknown) =>
+      authorised(w, eve.token, 'POST', `/v1/sync/records/${SOME_CONTENT}/visibility`, body);
+    expect(await codeOf(await post({ mayBeRaced: true })), 'another field').toBe(
+      'account_unconfirmed',
+    );
+    expect(await codeOf(await post({})), 'no field').toBe('account_unconfirmed');
+    expect(reached).toBe(0);
+    expect((await post({ visibility: 'public' })).status).toBe(200);
     expect(reached).toBe(1);
   });
 });
@@ -504,27 +568,41 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
       const answer = await post(path, body);
       expect(answer.status, `${path}: ${await answer.clone().text()}`).toBe(200);
     }
-    // A narrowing value carrying a second, widening field does not widen:
-    // the handler reads only the field the predicate tests (route-kit.ts
-    // §`narrows`). Read back after each, so one cannot hide the other.
-    for (const [path, body] of [
-      ['visibility', { visibility: 'private', mayBeRaced: true }],
-      ['race-consent', { mayBeRaced: false, visibility: 'public' }],
-    ] as const) {
-      // Let through as the narrowing it is; the second field is not read.
-      const answer = await post(path, body);
-      expect(answer.status, `${path}: ${await answer.clone().text()}`).toBe(200);
-      expect(await exportedActivity(), path).toMatchObject({
-        visibility: 'private',
-        mayBeRaced: false,
-      });
-    }
     // Sharing a ride's efforts is held; withdrawing them (none) is not.
     expect(
       await codeOf(await share([{ startedAt: 0, elapsedSeconds: 10, visibility: 'public' }])),
     ).toBe('account_unconfirmed');
     const withdrawn = await share([]);
     expect(withdrawn.status, await withdrawn.clone().text()).toBe(200);
+
+    // A narrowing value carrying a second, widening field is held, on each of
+    // the four narrowing routes (#3988, route-kit.ts §`narrows`): the
+    // handler checks the body's shape, not the route's handler. Read back
+    // after each, so one cannot hide the other.
+    const widening: readonly (readonly [string, () => Promise<Response>])[] = [
+      ['visibility', () => post('visibility', { visibility: 'private', mayBeRaced: true })],
+      ['race-consent', () => post('race-consent', { mayBeRaced: false, visibility: 'public' })],
+      [
+        'race-route',
+        () => post('race-route', { routeSha256: null, mayBeRaced: true, visibility: 'public' }),
+      ],
+      [
+        'efforts',
+        () =>
+          authorised(w, gil.token, 'POST', `/v1/segments/${segmentId}/efforts/${contentSha256}`, {
+            efforts: [],
+            visibility: 'public',
+          }),
+      ],
+    ];
+    for (const [name, call] of widening) {
+      expect(await codeOf(await call()), name).toBe('account_unconfirmed');
+      expect(await exportedActivity(), name).toMatchObject({
+        visibility: 'private',
+        mayBeRaced: false,
+        raceRouteSha256: null,
+      });
+    }
 
     // Read back through the export a device reads.
     expect(await exportedActivity()).toMatchObject({

@@ -75,9 +75,13 @@
  * - **A ride whose times were stripped is flagged by rule 1.** It also cannot
  *   be imported as a ride at all, so the prompt is strictly better than the
  *   nothing this screen used to say.
- * - **Only GPX is judged.** `routeFromGpx` reads GPX and nothing else, so a
- *   verdict on a FIT or TCX file would describe an offer this app cannot make.
- *   `read-activity-file.ts` is where that gate is applied.
+ * - **Every format is judged since #2741**, which made `routes/save.ts` read
+ *   TCX and FIT routes as well as GPX. Until then only GPX was, because a
+ *   verdict on a FIT or TCX file would have described an offer this app could
+ *   not make. ⚠️ A TCX **Course** reaches this as no points at all
+ *   (`decodeTcx` reads only the points inside a lap, and a Course keeps its
+ *   track beside its lap), so it is offered with no sentence; the offer is what
+ *   matters, and the Routes import reads it with `decodeTcxRoute`.
  */
 
 import { distanceBetween, type GeographicPosition, type UnixSeconds } from '@onyourleft/domain';

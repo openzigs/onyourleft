@@ -159,6 +159,9 @@ export function stubDetail(
   // re-read answers with what was written — a fresh read, not the object the
   // test built (docs/agents/quality-gate.md §5, "wrong harness").
   let mayBeRaced = ride.activity.mayBeRaced;
+  // The routes "Make a route from this ride" saves (#2741), read back by
+  // `getRoute` rather than echoed.
+  const routes: RouteRecord[] = [];
   const store: DetailStore = {
     getActivity: (_owner: AthleteId, id: ActivityId) =>
       Promise.resolve(id === ride.activity.id ? { ...ride.activity, mayBeRaced } : undefined),
@@ -168,7 +171,11 @@ export function stubDetail(
       return Promise.resolve(true);
     },
     getRoute: (_owner: AthleteId, id: RouteId) =>
-      Promise.resolve(ride.route?.id === id ? ride.route : undefined),
+      Promise.resolve(ride.route?.id === id ? ride.route : routes.find((route) => route.id === id)),
+    putRoute: (record: RouteRecord) => {
+      routes.push(record);
+      return Promise.resolve(record.id);
+    },
     getStreamSetSummary: (_owner: AthleteId, id: ActivityId) => {
       summaryReads.push(summaryReads.length);
       return Promise.resolve(id === ride.activity.id ? summary : undefined);

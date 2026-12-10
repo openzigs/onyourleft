@@ -130,7 +130,8 @@ export class ActivityImportError extends Error {
    * screen's only answer to the commonest course in the wild would be
    * "no-timestamped-samples", and the rider would never learn that the other
    * importer would have taken it. `undefined` for every refusal with no
-   * decoded track behind it, and for every format but GPX.
+   * decoded track behind it. Every format is judged since #2741, which made
+   * TCX and FIT routes too.
    */
   readonly course: CourseVerdict | undefined;
 
@@ -204,9 +205,9 @@ export interface ImportedRide {
    * Whether this file looked like a **course to ride** rather than the ride it
    * has just been imported as — #232, and `course-shaped.ts` for the rule.
    *
-   * `undefined` for every format but GPX, because `routes/save.ts` reads GPX
-   * and nothing else: a verdict on a FIT file would describe an offer this app
-   * cannot make.
+   * Defined for all three formats since #2741: `routes/save.ts` makes a route
+   * from GPX, TCX and FIT alike, so a verdict on any of them describes an offer
+   * this app can make.
    */
   readonly course: CourseVerdict | undefined;
   /**
@@ -557,9 +558,9 @@ interface TimedPoint {
 
 function rideOf(input: RideInput): ImportedRide {
   // Judged before anything can throw, so a file that is refused still carries
-  // the one thing the screen can usefully say about it. Only GPX is judged —
-  // see `course-shaped.ts`, and the field's own note on {@link ImportedRide}.
-  const course = input.format === 'gpx' ? courseVerdict(input.points) : undefined;
+  // the one thing the screen can usefully say about it. Every format is judged
+  // since #2741 — the field's own note on {@link ImportedRide}.
+  const course = courseVerdict(input.points);
   const timed: TimedPoint[] = [];
   // ⚠️ A loop rather than `Math.min(...timestamps)`. A four-hour ride is about
   // 14,400 points and an ultra-endurance file is well past a hundred thousand,

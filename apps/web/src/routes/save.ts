@@ -31,7 +31,14 @@
  * happens fast.
  */
 
-import { ActivityXmlError, decodeGpxRoute, type DecodedRoute } from '@onyourleft/fit';
+import {
+  ActivityXmlError,
+  decodeFitRoute,
+  decodeGpxRoute,
+  decodeTcxRoute,
+  FitDecodeError,
+  type DecodedRoute,
+} from '@onyourleft/fit';
 import {
   altitudeMetres,
   routeProfile,
@@ -49,6 +56,7 @@ import type {
 } from '@onyourleft/store';
 
 import { unresolvedLegs, type RouteDraft } from '../routing/draft';
+import { detectActivityFileFormat, type ActivityFileFormat } from '../transfer/file-format';
 import { plannedShape, type PlannedElevation } from '../routing/elevation';
 import { draftIsLoop } from '../routing/loop';
 import { routeShare, ROUTE_SHARE_FAULT_TEXT } from './share';
@@ -189,9 +197,74 @@ function notARouteText(fileName: string, code: RouteErrorCode): string {
  * overridden at the point of creation cannot be got wrong by a caller.
  */
 export function routeFromGpx(text: string, options: ImportOptions): SaveOutcome {
+  return routeFromDecoder(
+    () => decodeGpxRoute(text, options.loop === undefined ? {} : { loop: options.loop }),
+    'gpx',
+    options,
+  );
+}
+
+/** How a format is named in a sentence a rider reads. */
+const FORMAT_NAME: Readonly<Record<ActivityFileFormat, string>> = {
+  gpx: 'GPX',
+  tcx: 'TCX',
+  fit: 'FIT',
+};
+
+/** What a rider is told about a file that is none of the three formats. */
+export function notARouteFileText(fileName: string): string {
+  return `${fileName} is not a GPX, TCX or FIT file, so it cannot become a route.`;
+}
+
+/**
+ * Turn a GPX, TCX or FIT file's bytes into a route ready to save — #2741.
+ *
+ * The format is decided from the bytes, with the name as a hint, by the same
+ * sniffer the Files screen uses (`transfer/file-format.ts`), so a `.tcx` saved
+ * as `.xml` imports and an HTML error page saved as `.gpx` is refused for what
+ * it is. Then it is {@link routeFromGpx} for each format: the same refusals,
+ * the same name rule, and private with no way to say otherwise.
+ *
+ * **Never throws** for anything a file can contain.
+ */
+export function routeFromFileBytes(bytes: Uint8Array, options: ImportOptions): SaveOutcome {
+  const format = detectActivityFileFormat(options.fileName, bytes);
+  if (format === undefined) {
+    return refuse('unreadable-file', notARouteFileText(options.fileName));
+  }
+  const profileOptions = options.loop === undefined ? {} : { loop: options.loop };
+  if (format === 'fit') {
+    return routeFromDecoder(() => decodeFitRoute(bytes, profileOptions), format, options);
+  }
+  let text: string;
+  try {
+    // `fatal: true`, like the Files importer's XML arm: bytes that are not
+    // UTF-8 make a document whose text cannot be believed.
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    return refuse(
+      'unreadable-file',
+      `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: it is not UTF-8 text.`,
+    );
+  }
+  return routeFromDecoder(
+    () =>
+      format === 'gpx'
+        ? decodeGpxRoute(text, profileOptions)
+        : decodeTcxRoute(text, profileOptions),
+    format,
+    options,
+  );
+}
+
+function routeFromDecoder(
+  decode: () => DecodedRoute,
+  format: ActivityFileFormat,
+  options: ImportOptions,
+): SaveOutcome {
   let decoded: DecodedRoute;
   try {
-    decoded = decodeGpxRoute(text, options.loop === undefined ? {} : { loop: options.loop });
+    decoded = decode();
   } catch (error: unknown) {
     if (error instanceof RouteError) {
       if (error.code === 'not-a-loop') {
@@ -207,11 +280,15 @@ export function routeFromGpx(text: string, options: ImportOptions): SaveOutcome 
       // plain sentence and the message is kept, word for word, as the detail.
       return refuse('not-a-route', notARouteText(options.fileName, error.code), error.message);
     }
-    if (error instanceof ActivityXmlError) {
+    if (error instanceof ActivityXmlError || error instanceof FitDecodeError) {
+      // Both codecs' messages name the field, the rule and an offset, never a
+      // coordinate (ADR 0004 decision D), so they are safe to pass through.
       return refuse(
         'unreadable-file',
         `${options.fileName} isn’t a route this app can read.`,
-        error.message,
+        // #4017's plain sentence for the rider; #2741's, which names the
+        // format the bytes were read as, is the detail behind the toggle.
+        `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: ${error.message}`,
       );
     }
     throw error;

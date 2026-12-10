@@ -455,6 +455,9 @@ export class RoomHost {
     probation = false,
   ): void {
     if (this.#stopping) {
+      // #3841: an `error` nobody listens for is thrown, and in a worker that
+      // ends it before it hands over its results or sends its other closes.
+      socket.on('error', () => undefined);
       socket.close(1001, 'server-stopping');
       return;
     }

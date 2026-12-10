@@ -590,6 +590,36 @@ else
   bad "backup: nothing copied and nothing pinged when the backup service stopped"
 fi
 
+# A local snapshot named in the future (#3877) is not the newest one taken:
+# restic would copy it, tag it complete and ping. The same bound check.sh's
+# local-snapshot line has: up to 5 minutes ahead of the clock is skew.
+new_case
+mkdir "${B}/snapshot-2026-12-01T08-04-59-000Z"
+run backup
+expect "backup: a local snapshot 4 min 59 s ahead of the clock is copied" 0 '^PASS backup -- its check pinged$'
+new_case
+mkdir "${B}/snapshot-2026-12-01T08-05-00-000Z"
+run backup
+expect "backup: a local snapshot 5 minutes ahead of the clock is a FAIL" 1 '^FAIL backup -- the newest local snapshot is dated ahead of the clock'
+if ! grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: nothing copied and nothing pinged for a future-dated local snapshot"
+else
+  bad "backup: nothing copied and nothing pinged for a future-dated local snapshot"
+fi
+
+# A name holding a newline is not a name the backup service writes (#3877):
+# read a line at a time, its first line posed as the newest snapshot, and
+# restic copied nothing of /backups but still tagged and pinged.
+new_case
+mkdir "${B}/snapshot-2026-12-01T07-00-00-000Z"$'\n'"x"
+run backup
+expect "backup: a name holding a newline is refused, and the newest real snapshot is copied" 0 '^PASS backup -- its check pinged$'
+if grep -qE " --exclude !/backups/${NEW} --exclude /backups/pre-deploy /backups$" <<< "$(calls)"; then
+  ok "backup: the newline name's first line is never let back in"
+else
+  bad "backup: the newline name's first line is never let back in"
+fi
+
 new_case
 run check
 expect "check: checks a subset of the data, then pings its own check" 0 '^PASS check -- its check pinged$'

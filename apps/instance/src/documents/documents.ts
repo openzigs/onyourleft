@@ -114,14 +114,13 @@ export function repositoryUrl(path: string, folder = false): string {
 
 /**
  * `relative` resolved against the folder `from` is in, or `null` outside the
- * repository. A backslash is a separator too, as a browser reads it in an
- * `https:` address, so `..` behind one cannot climb past the check (#4047);
- * and `%2e` is a dot in a segment that is only dots, as a browser reads
- * `%2e%2e`, `.%2E` or `%2e.` as `..` (#4052).
+ * repository. `%2e` is a dot in a segment that is only dots, as a browser
+ * reads `%2e%2e`, `.%2E` or `%2e.` as `..` (#4052). A target holding a
+ * backslash never reaches here ({@link documentLink}).
  */
 function resolvePath(from: string, relative: string): string | null {
   const parts = from.split('/').slice(0, -1);
-  for (const part of relative.split(/[/\\]/)) {
+  for (const part of relative.split('/')) {
     const dots = part.replaceAll(/%2e/gi, '.');
     if (dots === '' || dots === '.') continue;
     if (dots === '..') {
@@ -138,7 +137,9 @@ function resolvePath(from: string, relative: string): string | null {
  * Where a link in `source` goes: a document served here by its path (also
  * when the link is that document's GitHub page), any other file in the
  * repository on GitHub, `https:`, `http:`, `mailto:` and `#` as written, and
- * nothing for any other scheme.
+ * nothing for any other scheme. A relative target holding a backslash is no
+ * link either (#4047): a browser reads `\` as `/` in an `https:` address,
+ * so `..\` would climb where `resolvePath`'s check does not look.
  */
 export function documentLink(source: string, target: string): string | null {
   // A document's GitHub page, written out whole, is this instance's page too.
@@ -150,6 +151,7 @@ export function documentLink(source: string, target: string): string | null {
   }
   if (/^(https?:\/\/|mailto:)/i.test(target) || target.startsWith('#')) return target;
   if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) return null;
+  if (target.includes('\\')) return null;
   const hash = target.indexOf('#');
   const file = hash === -1 ? target : target.slice(0, hash);
   const anchor = hash === -1 ? '' : target.slice(hash);
@@ -158,6 +160,31 @@ export function documentLink(source: string, target: string): string | null {
   const served = PROJECT_DOCUMENTS.find((each) => each.source === path);
   if (served !== undefined) return `${served.path}${anchor}`;
   return `${repositoryUrl(path, file.endsWith('/'))}${anchor}`;
+}
+
+/**
+ * The first attribute value in `html` that holds `<` or `>`, or a NUL
+ * anywhere, or `null` for neither (#4047). The renderer escapes every
+ * character it writes into an attribute, so either one is markup that went
+ * where only a value should: a held piece put back inside an `href`, whose
+ * own `"` would end the attribute. Read as an HTML parser tokenizes a tag,
+ * so a value ends at its own closing quote and not at the first `>`.
+ */
+export function unsafeAttribute(html: string): string | null {
+  if (html.includes('\u0000')) return 'a NUL';
+  const open = /<\/?[a-z][^\s/>]*/gi;
+  const attribute = /[\s/]*[^\s/>][^\s/>=]*\s*(?:=\s*(?:"([^"]*)"?|'([^']*)'?|([^\s>]*)))?/y;
+  for (let tag = open.exec(html); tag !== null; tag = open.exec(html)) {
+    attribute.lastIndex = open.lastIndex;
+    let end = open.lastIndex;
+    for (let found = attribute.exec(html); found !== null; found = attribute.exec(html)) {
+      const value = found[1] ?? found[2] ?? found[3] ?? '';
+      if (/[<>]/.test(value)) return value;
+      end = attribute.lastIndex;
+    }
+    open.lastIndex = end;
+  }
+  return null;
 }
 
 /** Every document rendered, and the hosted terms, from `read` (a file's text by its path). */
@@ -171,6 +198,14 @@ export function buildDocuments(read: (source: string) => string): BuiltDocuments
       const url = documentLink(source, target);
       return url !== null && url.split('#')[0] === CONSUMER_HEALTH_DATA_PATH ? null : url;
     }).html;
+    for (const html of [rendered.html, without]) {
+      const unsafe = unsafeAttribute(html);
+      if (unsafe !== null) {
+        throw new Error(
+          `${source} renders an attribute holding <, > or a NUL (${unsafe}): markup went where only a value should (#4047).`,
+        );
+      }
+    }
     documents[path] = {
       source,
       title: rendered.title,

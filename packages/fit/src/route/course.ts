@@ -52,6 +52,8 @@
 
 import type { RouteProfile } from '@onyourleft/domain';
 
+import type { RouteCoursePoint } from './course-point';
+
 /** A route, as an exporter needs it. The shape `decodeGpxRoute` returns, minus its faults. */
 export interface ExportableRoute {
   /**
@@ -61,6 +63,15 @@ export interface ExportableRoute {
    */
   readonly name: string | undefined;
   readonly profile: RouteProfile;
+  /**
+   * The places a head unit announces along the route, in route order — #2738.
+   *
+   * Optional because a `RouteRecord` stores none yet (#2742 adds them), so
+   * today only a caller holding a decoded course has any. The FIT exporter
+   * writes them, capped by {@link capCoursePoints}; GPX and TCX do not yet
+   * (#2739), and when they do they apply the same cap.
+   */
+  readonly coursePoints?: readonly RouteCoursePoint[] | undefined;
 }
 
 /** How an exporter is told what to claim about where the route came from. */
@@ -126,7 +137,22 @@ export type RouteExportFaultCode =
    * from ours — ours is a 100 m least-squares slope over despiked heights
    * (`packages/domain/src/route/profile.ts`), theirs is whatever they do.
    */
-  | 'gradient-is-not-a-field';
+  | 'gradient-is-not-a-field'
+  /**
+   * More course points than {@link COURSE_POINT_LIMIT}; the first that many
+   * were written and the rest were not. See {@link capCoursePoints}.
+   */
+  | 'course-points-truncated'
+  /**
+   * FIT has no free-text field a course can carry, so the attribution notice
+   * that GPX puts in `<metadata>` and TCX in `Notes` has nowhere to go.
+   */
+  | 'fit-attribution-has-no-field'
+  /**
+   * The FIT exporter writes heights and no gradient, as GPX and TCX do, so the
+   * device works out its own from the heights.
+   */
+  | 'fit-gradient-is-not-written';
 
 export interface RouteExportFault {
   readonly code: RouteExportFaultCode;
@@ -158,3 +184,56 @@ export const GRADIENT_FAULT: RouteExportFault = {
     'Gradient is not written: neither GPX nor TCX has a field for it. Elevation is written, so ' +
     'your device works out its own gradient and may show slightly different numbers from this app.',
 };
+
+/**
+ * The most course points one exported course carries — #2738.
+ *
+ * ⚠️ **A device limit, read from reports rather than from a specification.**
+ * Garmin's Edge cycling computers have been reported to show 200 course points
+ * per course and its watches 50, warning *"course point max exceeded, final N
+ * points will not be shown"*, and Garmin was reported in 2023 to have lifted
+ * the cap on newer firmware. Wahoo publishes none. 200 is the cycling figure:
+ * a course this program writes is meant for a bike, and the warning text says
+ * what such a device does past it — keeps the first ones and drops the end.
+ *
+ * Which devices accept what is checked on hardware under #138 and the device
+ * list (#733), not here; correcting the number is a one-line change.
+ */
+export const COURSE_POINT_LIMIT = 200;
+
+/** What {@link capCoursePoints} kept and how many it left out. */
+export interface CappedCoursePoints {
+  readonly kept: readonly RouteCoursePoint[];
+  readonly dropped: number;
+}
+
+/**
+ * The course points an exporter writes: **the first {@link COURSE_POINT_LIMIT}
+ * in route order**, and the rest dropped with a fault.
+ *
+ * The same rule for every course format, so a route leaves with the same
+ * points whichever file the rider picks. It is the rule the devices apply
+ * themselves, which is the reason for it: a rider who sees the dropped count
+ * in the export screen sees what their device would otherwise have dropped
+ * without a word, and the points they keep are the ones they reach first.
+ * Choosing which to keep by kind (a summit over a water stop) would be a
+ * judgement about the rider's ride this program has no basis for.
+ */
+export function capCoursePoints(
+  points: readonly RouteCoursePoint[] | undefined,
+): CappedCoursePoints {
+  const all = points ?? [];
+  if (all.length <= COURSE_POINT_LIMIT) return { kept: all, dropped: 0 };
+  return { kept: all.slice(0, COURSE_POINT_LIMIT), dropped: all.length - COURSE_POINT_LIMIT };
+}
+
+/** The fault a capped export carries. Names counts, never a place. */
+export function coursePointsTruncatedFault(dropped: number): RouteExportFault {
+  return {
+    code: 'course-points-truncated',
+    message:
+      `This route has ${String(COURSE_POINT_LIMIT + dropped)} course points and a course ` +
+      `carries at most ${String(COURSE_POINT_LIMIT)}, so the last ${String(dropped)} were left ` +
+      'out. The route itself is complete.',
+  };
+}

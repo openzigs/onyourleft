@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # check-image-layers.sh -- the instance's image carries no `.env`, no secrets
-# folder and no secret in its configuration (#2786).
+# folder and no secret in its configuration (#2786), and no setuid or setgid
+# file and no file capability (#4112).
 #
 # A deploy's `.env` holds the tunnel token and the secret key, and `secrets/`
 # beside it the Discord bot token (#2146). Neither may ever be in an image the
@@ -23,7 +24,19 @@
 #   LAYER002  the image's configuration sets a variable whose name says it is a
 #             secret (TOKEN, SECRET, PASSWORD, KEY)
 #   LAYER003  the image could not be read: no archive, no layers, or a layer
-#             that does not list
+#             that does not list, or whose file modes do not read
+#   LAYER004  a layer holds an entry with a setuid or setgid bit, or a file
+#             capability (a `security.capability` extended attribute)
+#
+# LAYER004 is what the project's VEX statement for CVE-2026-136270 (libc6,
+# apps/instance/deploy/instance.vex.json, #4109) rests on: the image has no
+# setuid or setgid program and no file capability. The `-dev` base the install
+# stage uses has the same libc6 and a setgid program, so a final stage moved
+# onto it, or a `COPY --chmod` or `chmod u+s` under /srv, would make the
+# statement false while the CVE scan stayed green (#4112). Modes and extended
+# attributes are read with Python's tarfile, which sees a PAX header's
+# `SCHILY.xattr.*` records on GNU and BSD systems alike; neither tar lists them
+# both.
 #
 # Usage:
 #   bash scripts/check-image-layers.sh IMAGE             # `docker save IMAGE`
@@ -106,5 +119,51 @@ else
   fail "LAYER003 ${label}'s configuration (${config:-not named}) is not in the archive."
 fi
 
-printf 'check-image-layers: %s -- %d layers read; no env file, no secrets folder, no secret in its configuration.\n' \
+# #4112: no setuid or setgid bit and no file capability, in any layer: a file
+# a later layer deletes or re-modes is still in the image, as above. Each
+# finding is a path, with every non-printing character as `?`, and what it
+# carries. A layer that does not read fails as LAYER003, never as a pass.
+#
+# tarfile reads a plain, gzip, bzip2 or xz layer itself, but not zstd until
+# Python 3.14, and the Docker Hardened Image bases ship zstd layers: those are
+# decompressed with `zstd` first, the tool GNU tar's `-tf` above uses for them.
+PRIVILEGE_SCAN='
+import sys
+import tarfile
+
+try:
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as archive:
+        for member in archive:
+            carries = []
+            if member.mode & 0o4000:
+                carries.append("setuid")
+            if member.mode & 0o2000:
+                carries.append("setgid")
+            if any(key.endswith("xattr.security.capability") for key in member.pax_headers):
+                carries.append("a file capability")
+            if carries:
+                name = "".join(c if c.isprintable() else "?" for c in member.name)
+                print("%s (%s)" % (name, ", ".join(carries)))
+except (tarfile.TarError, OSError, EOFError, ValueError):
+    sys.exit(1)
+'
+command -v python3 > /dev/null 2>&1 ||
+  fail 'LAYER003 python3 is needed to read the layers'"'"' file modes and extended attributes.'
+privileged=''
+for layer in "${layers[@]}"; do
+  case "$(head -c 4 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
+    28b52ffd) decompress=(zstd -dcq) ;;
+    *) decompress=(cat) ;;
+  esac
+  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -c "${PRIVILEGE_SCAN}")" ||
+    fail "LAYER003 a layer of ${label} could not be read for its file modes: ${layer}"
+  [ -n "${carried}" ] && privileged+="${carried}"$'\n'
+done
+if [ -n "${privileged}" ]; then
+  printf 'check-image-layers: LAYER004 %s carries a setuid or setgid file, or a file capability:\n' "${label}" >&2
+  printf '%s' "${privileged}" | sort -u | sed 's/^/  /' >&2
+  exit 1
+fi
+
+printf 'check-image-layers: %s -- %d layers read; no env file, no secrets folder, no secret in its configuration, no setuid, setgid or capability.\n' \
   "${label}" "${#layers[@]}"

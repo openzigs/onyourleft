@@ -132,6 +132,7 @@ import type { RideSnapshotsPort } from '../detail/ride-snapshots-port';
 import { RideWriteUpSection } from '../detail/RideWriteUpSection';
 import { RaceConsentSection } from '../detail/RaceConsentSection';
 import { RideActions } from '../detail/RideActions';
+import { RouteFromRideSection } from '../detail/RouteFromRideSection';
 import type { InstancePort } from '../instance/instance-port';
 import type { LibraryPort } from '../library/store-port';
 import { rideTitle } from '../library/ride-title';
@@ -1195,6 +1196,13 @@ export function ActivityDetailView({
                   showShared && shared !== undefined ? trackGeometry(shared.segments) : ownTrack
                 }
               />
+
+              {/*
+            #2741. The ride's line saved as a new private route. Here, under
+            the map, because only a ride with a GPS track has a line to save.
+          */}
+              <h3>Make a route</h3>
+              <RouteFromRideSection port={port} activityId={activity.id} />
 
               <h3>What a shared copy would contain</h3>
               {showShared ? (

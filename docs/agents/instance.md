@@ -610,7 +610,8 @@ do not decide a leak was harmless. **Never repeat the value when reporting it**:
 kind of value ("the PR body, line 12: an ntfy topic"), or the report publishes it a second time.
 
 Once `scripts/check-pr-text.sh` is on `main` (#3737), run it over a PR's title, body, comments and
-commit messages, and over your own review or comment **before** you post it.
+commit messages, and over your own review or comment **before** you post it. The PR body's Hosted
+checklist line for it names **every round's run**, each with what it read, not only the latest (#3988).
 
 ### 8. The security review gate
 

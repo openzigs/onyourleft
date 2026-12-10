@@ -1180,8 +1180,15 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 if (holder.on !== 'project') return undefined;
                 const address = hostedOriginOf(holder.row.url);
                 const consent = await reading.getHostedConsent(athleteId);
-                // Offered only under the rider's consent to the service, naming its origin.
-                if (address === undefined || hostedOriginOf(consent?.origin ?? '') !== address) {
+                // Offered only under the rider's consent to the service, naming its origin,
+                // and (#4075) for anyone but the key's holder, given to the shared key, as
+                // `jobHostedKeyState` checks at use: a consent its use refuses is not
+                // offered, and the rider is asked again.
+                if (
+                  address === undefined ||
+                  hostedOriginOf(consent?.origin ?? '') !== address ||
+                  (holder.row.athleteId !== athleteId && consent?.shared !== true)
+                ) {
                   return undefined;
                 }
                 return { address, model: holder.row.model };

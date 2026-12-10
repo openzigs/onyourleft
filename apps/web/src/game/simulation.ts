@@ -684,7 +684,8 @@ export class GameSimulation {
 
   /**
    * Passes the time up to `nowMs` with nobody riding it — #3621: a group
-   * ride's pause, in which the rider stands as the group does.
+   * ride's pause, in which the rider stands as the group does; and since
+   * #3693 every solo ride's, the owner's "pause means pause everywhere".
    *
    * ⚠️ **Not {@link holdAt}.** A hold moves the origin, so the wait is on no
    * clock. This is a stall as {@link MAXIMUM_STEPS_PER_ADVANCE} makes one,

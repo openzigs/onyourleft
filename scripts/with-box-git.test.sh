@@ -185,6 +185,15 @@ if [ "${code}" -eq 7 ] && [ "$(downloads)" -eq 1 ] && [ ! -e "${cache}" ]; then
 else
   not_ok 'no cache set: the archive package, and the command'"'"'s exit code' "exit ${code}, $(downloads) downloads"
 fi
+# #3875: every apt call refuses an unsigned or downgraded repository itself,
+# whatever the machine's own apt.conf.d says.
+secure=' -o Acquire::AllowInsecureRepositories=false -o Acquire::AllowDowngradeToInsecureRepositories=false '
+calls="$(grep -cE '^apt-(get|cache) ' "${tmp}/log")"
+if [ "${calls}" -ge 3 ] && [ "$(grep -cF -- "${secure}" "${tmp}/log")" -eq "${calls}" ]; then
+  ok 'every apt call refuses an insecure repository on its own command line'
+else
+  not_ok 'every apt call refuses an insecure repository on its own command line' "$(cat "${tmp}/log")"
+fi
 
 reset
 run "${WHICH[@]}"

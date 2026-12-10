@@ -96,7 +96,7 @@ describe('a route file that is not GPX — #4017', () => {
   it('says a file never chosen as an error too, with no empty toggle', async () => {
     const message = await importRefused(undefined);
     expect(message.classList.contains('oyl-status--danger')).toBe(true);
-    expect(message.textContent).toContain('Choose a GPX file to import.');
+    expect(message.textContent).toContain('Choose a GPX, TCX or FIT file to import.');
     expect(message.querySelector('details')).toBeNull();
   });
 });
