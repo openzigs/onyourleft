@@ -16,8 +16,8 @@
  * ## What a record holds
  *
  * The system prompt, every message — the ride's figures, each tool result the
- * model was shown, the model's own earlier replies and tool calls as they were
- * sent back to it, each rewrite instruction — and the names of the tools it
+ * model was shown, the model's own earlier tool calls as they were sent back to
+ * it (the words of its replies are not kept: {@link MODEL_TEXT_NOT_KEPT}), each rewrite instruction — and the names of the tools it
  * was offered (their descriptions are this app's own constants). Never the
  * key, the address or anything the service answered: what came back is not
  * what was sent, and an unscreened model reply is never kept (D-11).
@@ -48,6 +48,13 @@ export interface SentRequest {
   readonly tools: readonly string[];
 }
 
+/**
+ * What stands in a record for the model's own words (ADR 0046 D-11, D-12): a
+ * reply the screen withheld is sent back to the model to be rewritten, and
+ * its text is never kept, so any assistant text is recorded as this.
+ */
+export const MODEL_TEXT_NOT_KEPT = '(sent back to the model; not kept in this record)';
+
 /** What stands in a record for the side camera's figures (ADR 0046 Q2). */
 export const SIDE_CAMERA_FIGURES_NOT_KEPT = '(sent; not kept in this record)';
 
@@ -76,7 +83,9 @@ export function sentRequestOf(request: ModelTurnRequest, guard?: MaskingGuard): 
     messages: request.messages.map((message) =>
       message.role === 'user'
         ? { role: 'user', text: withoutPoseFigures(message.text, guard) }
-        : message,
+        : message.role === 'assistant' && message.text !== ''
+          ? { ...message, text: MODEL_TEXT_NOT_KEPT }
+          : message,
     ),
     tools: request.tools.map((tool) => tool.name),
   };

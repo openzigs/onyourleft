@@ -1330,6 +1330,9 @@ Until 2026-10-07 this section was §"Owner questions left open".
      question, and the test question are not recorded; D-7's other job types are unchanged.
   2. **The pose summary.** Q2's *"records only that one was sent"* is applied: the line carrying
      the side camera's figures is kept as its lead and a marker that they were sent, and no figure.
+     The model's own words are not kept either (D-11, D-12): a draft the screen withheld goes back
+     to the model to be rewritten, and the record of that request holds a marker where its text
+     was. A model's tool calls are kept, as sent.
   3. **Retention.** As D-12 chose, the record is kept with the result: with the job row of a job
      that holds a write-up until the athlete is erased, and deleted with the row of a job that
      ended without one after 7 days (the 2026-10-26 entry, point 1). It is erased with the athlete,

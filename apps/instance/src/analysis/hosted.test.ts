@@ -57,6 +57,7 @@ import {
 import { createHostedModel, createLocalModel } from './model.ts';
 import type { ModelConnection, ModelTurnRequest } from './model-turn.ts';
 import {
+  MODEL_TEXT_NOT_KEPT,
   parseSentRequest,
   sentRequestOf,
   SIDE_CAMERA_FIGURES_NOT_KEPT,
@@ -293,6 +294,45 @@ describe('planted details never leave for a hosted model (#1101)', () => {
     expect(last).toContain('Kestrel notes [masked]');
     // Nothing the job was told carries a planted detail either.
     expect(personalDetailFaults(events)).toStrictEqual([]);
+  });
+
+  it('a job that is rewritten keeps no withheld draft in its record (ADR 0046 D-11, D-12)', async () => {
+    const model = await scriptedServer();
+    const { fetch } = internet(model);
+    const records: SentRequest[] = [];
+    const chosen = await modelForSource(
+      'instance-hosted',
+      A,
+      {
+        local: createLocalModel({
+          settings: { baseUrl: model.baseUrl, model: 'scripted' },
+          resolve: () => Promise.resolve(['127.0.0.1']),
+        }),
+        hostedKey: () => Promise.resolve(HELD),
+        recordedConsent: () => Promise.resolve(HOSTED.origin),
+        guard: (athleteId) => readMaskingGuard(store, athleteId),
+        behindMasking: (key, guard, record) => hostedBehindMasking(key, guard, fetch, record),
+      },
+      undefined,
+      (request) => {
+        records.push(request);
+        return Promise.resolve(true);
+      },
+    );
+    expect(chosen.ok).toBe(true);
+    if (!chosen.ok) return;
+    const { outcome } = await runOn(chosen.model);
+    expect(outcome.kind).toBe('written');
+    expect(records).toHaveLength(3);
+    // The draft did go back to the model to be rewritten ...
+    expect(JSON.stringify(model.requests.at(-1))).toContain('The knee reached 12 degrees');
+    // ... and the record of that request holds a marker, not the draft.
+    const kept = JSON.stringify(records);
+    expect(kept).not.toContain('A steady ride');
+    expect(kept).not.toContain('12 degrees');
+    expect(records[2]?.messages).toContainEqual(
+      expect.objectContaining({ role: 'assistant', text: MODEL_TEXT_NOT_KEPT }),
+    );
   });
 
   it('without the seam the same run leaks every kind — what the masking is for', async () => {
@@ -573,7 +613,12 @@ describe('maskedConnection records what it sends before it sends it (#1741)', ()
       ...ask(),
       messages: [
         { role: 'user', text: `The whole ride: {}\n${figures}\nWrite the write-up.` },
-        { role: 'assistant', text: figures, calls: [] },
+        {
+          role: 'assistant',
+          text: 'Draft words.',
+          calls: [{ callId: 'c1', toolName: 'goals', input: {} }],
+        },
+        { role: 'assistant', text: '', calls: [] },
       ],
     });
     expect(kept.messages).toStrictEqual([
@@ -581,8 +626,13 @@ describe('maskedConnection records what it sends before it sends it (#1741)', ()
         role: 'user',
         text: `The whole ride: {}\n${SIDE_CAMERA_FIGURES_LEAD}${SIDE_CAMERA_FIGURES_NOT_KEPT}\nWrite the write-up.`,
       },
-      // The model's own words are kept as they were sent back to it.
-      { role: 'assistant', text: figures, calls: [] },
+      // The model's own words are not kept (D-11, D-12); its calls are, as sent.
+      {
+        role: 'assistant',
+        text: MODEL_TEXT_NOT_KEPT,
+        calls: [{ callId: 'c1', toolName: 'goals', input: {} }],
+      },
+      { role: 'assistant', text: '', calls: [] },
     ]);
   });
 
