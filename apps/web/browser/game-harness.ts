@@ -207,6 +207,7 @@ import { mappedBuildingsOf, type MappedBuildings } from '../src/game/mapped-buil
 import {
   HORIZON_RADIUS_METRES,
   HORIZON_SEGMENTS,
+  horizonTop,
   terrainCorridor,
   VERGE_DROP_METRES,
 } from '../src/game/landform';
@@ -11980,21 +11981,25 @@ function horizonReading(
   const bearing = (Math.atan2(dz, dx) + 2 * Math.PI) % (2 * Math.PI);
   const at = (bearing / (2 * Math.PI)) * HORIZON_SEGMENTS;
   const lower = Math.floor(at);
-  const tops = frame.terrain.horizon.tops;
-  const from = tops[lower % HORIZON_SEGMENTS] as number;
-  const to = tops[(lower + 1) % HORIZON_SEGMENTS] as number;
-  const lift = lifted
-    ? ridgeLift(tops, skylineCrestFloor(cameraRig(pose).eye.y, HORIZON_RADIUS_METRES))
-    : 0;
+  const horizon = frame.terrain.horizon;
+  const floor = lifted
+    ? skylineCrestFloor(cameraRig(pose).eye.y, HORIZON_RADIUS_METRES)
+    : Number.NEGATIVE_INFINITY;
+  const lift = ridgeLift(horizon.tops, floor);
+  // #4065: each crest as the ring draws it, lowered where the map's sea runs on.
+  const between = (crestLift: number, crestFloor: number): number => {
+    const from = horizonTop(horizon, lower, crestLift, crestFloor);
+    const to = horizonTop(horizon, lower + 1, crestLift, crestFloor);
+    return from + (to - from) * (at - lower);
+  };
   const onTheRing = (y: number): { readonly x: number; readonly y: number } =>
     pixelFor(frame, canvas, {
       x: pose.x + dx * HORIZON_RADIUS_METRES,
       y,
       z: pose.z + dz * HORIZON_RADIUS_METRES,
     });
-  const relief = from + (to - from) * (at - lower);
-  const crest = onTheRing(relief + lift);
-  const reliefCrest = onTheRing(relief);
+  const crest = onTheRing(between(lift, floor));
+  const reliefCrest = onTheRing(between(0, Number.NEGATIVE_INFINITY));
   const [near, far] = CREST_CLEARANCE_PIXELS;
   const band = (rowFrom: number): number => {
     const rows = far - near + 1;

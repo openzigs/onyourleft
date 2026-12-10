@@ -2274,7 +2274,10 @@ describe('the distant hills — #458', () => {
     const flat = northRoute(2_000, () => 0);
     const alpine = northRoute(2_000, (along) => along * 0.1);
     const ridge = (profile: RouteProfile) =>
-      horizonRelief(profile, corridorOrigin(profile), scatterSeed(profile));
+      horizonRelief(profile, corridorOrigin(profile), scatterSeed(profile), NO_LAND_CLASS, {
+        x: 0,
+        z: 0,
+      });
     const low = ridge(flat);
     const high = ridge(alpine);
     expect(low.tops).toHaveLength(HORIZON_SEGMENTS);

@@ -143,6 +143,7 @@ import { routeOf, sceneryAnchor, sceneryGrid, type SceneryAnchor } from './scene
 import { slotHash, uniformFrom } from './seeded';
 import {
   DRY,
+  LAKE_BELOW_ROAD_METRES,
   TURNED_ROW,
   waterNearRoute,
   waterShaping,
@@ -470,6 +471,21 @@ export interface HorizonRelief {
   readonly middle: number;
   /** Far below everything: where the ring's skirt ends. */
   readonly base: number;
+  /**
+   * #4065: how much of each segment's direction past the ground is the map's
+   * open water, from 0 to 1, one per segment ({@link horizonSea}). All zero
+   * on a ride with no mask. {@link horizonTop} lowers a segment toward
+   * {@link seaLevel} by it, and the renderer hazes its ridge toward the foot
+   * by it, so the map's sea runs on to the horizon rather than to a hill.
+   */
+  readonly sea: Float32Array;
+  /**
+   * #4065: where a segment that is all sea stands, in local metres: the
+   * route's lowest point less `waterways.ts` §`LAKE_BELOW_ROAD_METRES`, the
+   * level of the lowest water drawn beside it. The realistic world's crest
+   * floor holds it up to the photograph's skyline (#544).
+   */
+  readonly seaLevel: number;
 }
 
 /** How many tops the ring has. Enough to read as hills rather than as teeth. */
@@ -492,6 +508,14 @@ export const HORIZON_RISE_METRES = [30, 150] as const;
 
 /** The most elevation samples the ring reads to find a route's range. */
 const HORIZON_SAMPLE_LIMIT = 256;
+
+/**
+ * #4065: the step {@link horizonSea} takes along each segment's line from the
+ * camera, in metres: **20**, four mask cells (`land-class.ts`
+ * §`LAND_CLASS_CELL_METRES`). 55 steps to the ring, so 2 640 mask lookups a
+ * frame.
+ */
+export const HORIZON_SEA_STEP_METRES = 20;
 
 /**
  * The ground's height at a point, in local metres — what a thing standing
@@ -2140,6 +2164,8 @@ export function horizonRelief(
   drawn: RouteProfile,
   origin: CorridorOrigin,
   seed: number,
+  land: LandClassMask,
+  camera: { readonly x: number; readonly z: number },
 ): HorizonRelief {
   // #3336: a route drawn past its end stands its horizon on the route's range.
   const profile = routeOf(drawn);
@@ -2171,7 +2197,89 @@ export function horizonRelief(
     const fine = uniformFrom(slotHash(seed, segment, RELIEF_KEY + 9), 0);
     tops[segment] = middle + rise + (most - rise) * (0.8 * coarse + 0.2 * fine);
   }
-  return { tops, foot: low - 20, middle, base: low - 1_000 };
+  return {
+    tops,
+    foot: low - 20,
+    middle,
+    base: low - 1_000,
+    sea: horizonSea(land, camera.x, camera.z),
+    seaLevel: low - LAKE_BELOW_ROAD_METRES,
+  };
+}
+
+/**
+ * #4065: how much of each segment's direction past the ground is the map's
+ * open water — the share of the points from the ground's last column (420 m)
+ * out to the ring ({@link HORIZON_RADIUS_METRES}), every
+ * {@link HORIZON_SEA_STEP_METRES} along the segment's line from the camera,
+ * where the mask says `water` and not wetland.
+ *
+ * Where the mask holds nothing (the corridor's tiles end, often 300 to 600 m
+ * out), a point takes the last point nearer the camera that it does hold: the
+ * sea the map has runs on, and so does land. A line with nothing held on it is
+ * land, so a ride with no mask has the hills it always had.
+ *
+ * ⚠️ **Until #4065 every segment was a hill**, 30 to 150 m over the middle of
+ * the route, and the map's sea ended at the ground's last column against a
+ * hazed hillside. Measured on 2026-12-10 from the owner's coastal route's
+ * kept corridor (the place is not named): 9 km in, the map's open water runs
+ * out to the edge of what was read in about 20 of the 48 directions, where
+ * the minimap draws open sea; the world drew a ridge there.
+ *
+ * A share, not a yes or no, so a hill sinks by steps of 1/35 as the camera
+ * moves rather than standing up whole between two frames.
+ */
+export function horizonSea(land: LandClassMask, x: number, z: number): Float32Array {
+  const sea = new Float32Array(HORIZON_SEGMENTS);
+  if (land.bytes === 0) return sea;
+  const edge = TERRAIN_COLUMN_OFFSETS[COLUMNS - 1] as number;
+  for (let segment = 0; segment < HORIZON_SEGMENTS; segment += 1) {
+    // The renderer's own bearing for this segment (`three-renderer.ts` §`HorizonRing`).
+    const angle = (segment / HORIZON_SEGMENTS) * Math.PI * 2;
+    const dx = Math.cos(angle);
+    const dz = Math.sin(angle);
+    let open = 0;
+    let counted = 0;
+    let last = 0;
+    for (
+      let reach = HORIZON_SEA_STEP_METRES;
+      reach <= HORIZON_RADIUS_METRES;
+      reach += HORIZON_SEA_STEP_METRES
+    ) {
+      const px = x + dx * reach;
+      const pz = z + dz * reach;
+      const kind = land.classAt(px, pz);
+      if (kind !== 'unknown') last = kind === 'water' && !land.wetlandAt(px, pz) ? 1 : 0;
+      if (reach < edge) continue;
+      counted += 1;
+      open += last;
+    }
+    sea[segment] = counted === 0 ? 0 : open / counted;
+  }
+  return sea;
+}
+
+/**
+ * #4065: the height a segment's crest is drawn at, in local metres — its hill
+ * ({@link HorizonRelief.tops}) lifted by `lift` (`realistic-light.ts`
+ * §`ridgeLift`), lowered toward {@link HorizonRelief.seaLevel} by its
+ * {@link HorizonRelief.sea} share, and never under `floor`, the realistic
+ * world's crest floor (`realistic-light.ts` §`skylineCrestFloor`), so the
+ * photograph's own field is never drawn over the sea. `three-renderer.ts`
+ * §`HorizonRing.update` draws with it and the browser gate's probe aims with
+ * it, so the two cannot disagree about where a crest is.
+ */
+export function horizonTop(
+  relief: HorizonRelief,
+  segment: number,
+  lift: number,
+  floor: number,
+): number {
+  const index = segment % HORIZON_SEGMENTS;
+  const hill = (relief.tops[index] as number) + lift;
+  const sea = relief.sea[index] as number;
+  if (!(sea > 0)) return hill;
+  return hill + (Math.max(relief.seaLevel, floor) - hill) * sea;
 }
 
 /** Relief fields that contribute nothing — for the clear band, where there is none. */

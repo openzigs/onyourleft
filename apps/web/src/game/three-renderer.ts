@@ -491,6 +491,7 @@ import {
   HORIZON_RADIUS_METRES,
   HORIZON_SEGMENTS,
   TERRAIN_BANDS,
+  horizonTop,
   terrainMeshIsCurrent,
   type HorizonRelief,
   type TerrainMesh,
@@ -6367,6 +6368,8 @@ export class HorizonRing {
   readonly #positions = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #colours = new Float32Array((HORIZON_SEGMENTS + 1) * 3 * 3);
   readonly #haze = new Color();
+  /** #4065: one segment's ridge, its haze leaned toward the horizon by its sea. */
+  readonly #ridge = new Color();
   readonly #horizon = new Color();
   /** #622: one segment's foot, while its colours are written. */
   readonly #footColour = new Color();
@@ -6514,7 +6517,8 @@ export class HorizonRing {
         const angle = (segment / HORIZON_SEGMENTS) * Math.PI * 2;
         const x = Math.cos(angle) * HORIZON_RADIUS_METRES;
         const z = Math.sin(angle) * HORIZON_RADIUS_METRES;
-        const top = (relief.tops[segment % HORIZON_SEGMENTS] as number) + lift;
+        // #4065: lowered to the sea where the map's open water runs on.
+        const top = horizonTop(relief, segment, lift, crestFloor);
         const heights = [relief.base, relief.foot, top];
         for (let row = 0; row < 3; row += 1) {
           const at = (segment * 3 + row) * 3;
@@ -6529,8 +6533,12 @@ export class HorizonRing {
     if (air === undefined) {
       this.#haze.setHex(ground).lerp(this.#horizon, hazeShare);
       for (let segment = 0; segment <= HORIZON_SEGMENTS; segment += 1) {
+        // #4065: a sea's ridge is the horizon's colour, not a hill's.
+        this.#ridge
+          .copy(this.#haze)
+          .lerp(this.#horizon, relief.sea[segment % HORIZON_SEGMENTS] as number);
         for (let row = 0; row < 3; row += 1) {
-          const colour = row === 2 ? this.#haze : this.#horizon;
+          const colour = row === 2 ? this.#ridge : this.#horizon;
           const at = (segment * 3 + row) * 3;
           this.#colours[at] = colour.r;
           this.#colours[at + 1] = colour.g;
@@ -6551,6 +6559,8 @@ export class HorizonRing {
           this.#foots[foot + 2] as number,
         );
         this.#haze.setHex(ground).lerp(this.#footColour, hazeShare);
+        // #4065: a sea's ridge is the fog's colour in its direction, not a hill's.
+        this.#haze.lerp(this.#footColour, relief.sea[segment % HORIZON_SEGMENTS] as number);
         for (let row = 0; row < 3; row += 1) {
           const colour = row === 2 ? this.#haze : this.#footColour;
           const at = (segment * 3 + row) * 3;
