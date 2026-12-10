@@ -449,6 +449,9 @@ export function MapPanel({
         nudgeWaypoint: (id, direction) => {
           latest.current?.pointer.nudgeWaypoint?.(id, direction);
         },
+        selectWaypoint: (id) => {
+          latest.current?.pointer.selectWaypoint?.(id);
+        },
       });
       latest.current?.onView?.(created);
     }
