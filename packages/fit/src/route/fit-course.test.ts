@@ -215,6 +215,87 @@ describe('course point distances follow route order (#4118)', () => {
     expect(distances[2]).toBeGreaterThan(distances[1] ?? Number.POSITIVE_INFINITY);
   });
 
+  it('keeps every later point on its own pass when one point sits nearer a later pass', () => {
+    // An out-and-back whose return leg runs about 4 m to the side. The first
+    // point sits a hair nearer the return leg than the outbound one; the rest
+    // must not be dragged to the tail of the route after it.
+    const out = Array.from({ length: 30 }, (_, index) => at(index));
+    const back = out
+      .slice(0, -1)
+      .reverse()
+      .map((position) =>
+        geographicPosition(degreesLatitude(position.latitude + 0.000036), position.longitude),
+      );
+    const profile = routeProfile(
+      [...out, ...back].map((position) => ({ position, elevation: altitudeMetres(10) })),
+    );
+    const nearer = geographicPosition(degreesLatitude(0.3 + 0.000022), at(10).longitude);
+    const distances = coursePointDistances(
+      encodeFitRoute({
+        name: undefined,
+        profile,
+        coursePoints: [
+          pointAt('Café', nearer),
+          pointAt('Turn', at(29)),
+          pointAt('Café again', back[back.length - 1 - 10] as GeographicPosition),
+        ],
+      }).bytes,
+    );
+    const [first, turn, last] = distances as [number, number, number];
+    expect(first).toBeLessThan(profile.totalDistance / 2);
+    expect(turn).toBeLessThan(profile.totalDistance * 0.6);
+    expect(last).toBeGreaterThan(turn);
+    expect(last).toBeLessThan(profile.totalDistance);
+  });
+
+  it("keeps a near-closed ring's Start at the start when the end sample is nearer it", () => {
+    // A ring not marked as a loop, whose last sample stops 2 m short of the
+    // first; the Start point sits nearer that last sample than the first.
+    const corners = [
+      [0, 1],
+      [1, 0],
+      [0, -1],
+      [-1, 0],
+    ] as const;
+    const ring: GeographicPosition[] = [];
+    let north = 0;
+    let east = 0;
+    for (const [stepNorth, stepEast] of corners) {
+      for (let step = 0; step < 20; step += 1) {
+        ring.push(
+          geographicPosition(
+            degreesLatitude(0.3 + north * 0.0003),
+            degreesLongitude(0.3 + east * 0.0003),
+          ),
+        );
+        north += stepNorth;
+        east += stepEast;
+      }
+    }
+    ring.push(geographicPosition(degreesLatitude(0.3 + 0.00002), degreesLongitude(0.3)));
+    const profile = routeProfile(
+      ring.map((position) => ({ position, elevation: altitudeMetres(10) })),
+    );
+    const start = geographicPosition(degreesLatitude(0.3 + 0.000015), degreesLongitude(0.3));
+    const distances = coursePointDistances(
+      encodeFitRoute({
+        name: undefined,
+        profile,
+        coursePoints: [
+          pointAt('Start', start),
+          pointAt('Corner', ring[20] as GeographicPosition),
+          pointAt('Corner', ring[40] as GeographicPosition),
+          pointAt('Corner', ring[60] as GeographicPosition),
+          pointAt('Finish', ring[80] as GeographicPosition),
+        ],
+      }).bytes,
+    );
+    expect(distances[0]).toBeLessThan(profile.resolution);
+    expect(distances[1]).toBeGreaterThan(profile.resolution);
+    expect(distances[4]).toBeGreaterThan(distances[3] ?? Number.POSITIVE_INFINITY);
+    expect(distances[4]).toBeGreaterThan(profile.totalDistance - profile.resolution * 2);
+  });
+
   it('never decreases in route order, on out-and-backs, loops and twice-round loops', () => {
     // Property: points taken at increasing distances along any route, of any
     // shape, read back with non-decreasing distances. Seeded so a failure replays.
@@ -255,6 +336,18 @@ describe('course point distances follow route order (#4118)', () => {
         }).bytes,
       );
       distances.forEach((distance, index) => {
+        // Each distance is a grid sample at the point's own place, not merely a
+        // non-decreasing number: collapsing every point to the tail would pass
+        // the ordering check.
+        const sampleAt = profile.positions[Math.round(distance / profile.resolution)];
+        const wanted = profile.positions[samples[index] as number] as GeographicPosition;
+        if (
+          sampleAt === undefined ||
+          Math.abs(sampleAt.latitude - wanted.latitude) > 1e-9 ||
+          Math.abs(sampleAt.longitude - wanted.longitude) > 1e-9
+        ) {
+          failures.push(`seed ${String(seed)}: point ${String(index)} is not at its own place`);
+        }
         if (index > 0 && distance < (distances[index - 1] ?? 0)) {
           failures.push(`seed ${String(seed)}: point ${String(index)} went back along the route`);
         }
