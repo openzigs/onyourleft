@@ -565,6 +565,33 @@ async function selectionSentences(
   return record;
 }
 
+/** Take the walked shell down, and the store behind Files with it. */
+async function unmountWalk(): Promise<void> {
+  mounted?.unmount();
+  mounted = undefined;
+  await harness?.destroy();
+  harness = undefined;
+  globalThis.location.hash = '';
+}
+
+/**
+ * One route over one fixture, collected by {@link sentencesFor}: its own
+ * record and, on a route whose list is its own parts, each part's (#3642,
+ * #3648), in the order the record keeps them.
+ */
+async function recordRoute(
+  route: RouteDefinition,
+  data: 'empty' | 'populated',
+): Promise<Record<string, string[]>> {
+  const record: Record<string, string[]> = { [key(route, data)]: await sentencesFor(route, data) };
+  await unmountWalk();
+  if (everySelection(route) !== undefined) {
+    Object.assign(record, await selectionSentences(route, data));
+    await unmountWalk();
+  }
+  return record;
+}
+
 /**
  * #4082: the Import job's record after a file imported with faults. No
  * fixture's walk imports anything, so the report's Detail cell — its plain
@@ -599,39 +626,79 @@ async function faultedImportSentences(): Promise<string[]> {
   return sentencesIn(shown);
 }
 
-/** Every route over both fixtures, collected by {@link sentencesFor}. */
-async function recordNow(): Promise<Record<string, string[]>> {
-  const record: Record<string, string[]> = {};
-  const unmount = async (): Promise<void> => {
-    mounted?.unmount();
-    mounted = undefined;
-    await harness?.destroy();
-    harness = undefined;
-    globalThis.location.hash = '';
-  };
+describe('#666 — every sentence a route rendered on main still renders on it', () => {
+  const now: Record<string, string[]> = {};
+  const record: Record_ = RECORDING ? {} : readRecord();
+
+  /*
+   * #3636: one hook per route and fixture, each walking only its own. One
+   * hook used to walk every route, about 9 s alone, and under a loaded
+   * parallel run it passed its 10 s and failed with every case skipped. Each
+   * route has a hook's budget to itself now, and no budget is raised.
+   * #3709: the recorder walks in these same hooks, so a re-take has the
+   * budget the ordinary run has. They run in the record's own order, empty
+   * first, so a re-take writes the keys in the order the file holds them.
+   */
   for (const data of ['empty', 'populated'] as const) {
     for (const route of ALL_ROUTES) {
-      record[key(route, data)] = await sentencesFor(route, data);
-      await unmount();
-      if (everySelection(route) !== undefined) {
-        Object.assign(record, await selectionSentences(route, data));
-        await unmount();
-      }
+      describe(`${route.id}, ${data}`, () => {
+        beforeAll(async () => {
+          Object.assign(now, await recordRoute(route, data));
+        });
+
+        if (RECORDING) {
+          // A suite with no case runs no hook, so the walk needs one here.
+          it(`walks ${route.id}, ${data}`, () => {
+            expect(now[key(route, data)]).toBeDefined();
+          });
+          return;
+        }
+
+        it(`${route.id} (${route.path}), ${data}`, () => {
+          const rendered = new Set(now[key(route, data)]);
+          const lost = (record[key(route, data)] ?? []).filter(
+            (sentence) => !rendered.has(sentence),
+          );
+          expect(
+            lost,
+            `sentences ${route.id} rendered on main and no longer does: ${JSON.stringify(lost)}`,
+          ).toEqual([]);
+        });
+
+        // #3642, #3648: each Settings group and each Files job, held to its
+        // own record as a route is.
+        for (const id of everySelection(route) ?? []) {
+          const part = selectionKey(route, data, id);
+          it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
+            const rendered = new Set(now[part]);
+            const lost = (record[part] ?? []).filter((sentence) => !rendered.has(sentence));
+            expect(lost, `sentences ${part} no longer renders`).toEqual([]);
+          });
+        }
+      });
     }
   }
-  record[FAULTED_IMPORT_KEY] = await faultedImportSentences();
-  await unmount();
-  return record;
-}
 
-describe('#666 — every sentence a route rendered on main still renders on it', () => {
-  let now: Record<string, string[]> = {};
+  // #4082: the Import job after a file imported with faults, walked in its
+  // own hook as a route is (#3636).
+  describe('transfer → import, a file imported with faults, populated', () => {
+    beforeAll(async () => {
+      now[FAULTED_IMPORT_KEY] = await faultedImportSentences();
+      await unmountWalk();
+    });
 
-  // #3709: the recorder walks in the same hook as the reader, so a re-take
-  // has the budget the ordinary run has. It used to walk inside its one test,
-  // half that budget, and timed out unless a timeout flag was passed.
-  beforeAll(async () => {
-    now = await recordNow();
+    if (RECORDING) {
+      it('walks the faulted import', () => {
+        expect(now[FAULTED_IMPORT_KEY]).toBeDefined();
+      });
+      return;
+    }
+
+    it('transfer → import, a file imported with faults, populated', () => {
+      const rendered = new Set(now[FAULTED_IMPORT_KEY]);
+      const lost = (record[FAULTED_IMPORT_KEY] ?? []).filter((sentence) => !rendered.has(sentence));
+      expect(lost, 'sentences the faulted import no longer renders').toEqual([]);
+    });
   });
 
   if (RECORDING) {
@@ -640,8 +707,6 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     });
     return;
   }
-
-  const record = readRecord();
 
   it('the record covers every route in the table, both ways, and holds sentences', () => {
     // #142: a route added to the table after the record was taken is not
@@ -657,38 +722,6 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);
     expect(total, 'the record is empty, so this file checks nothing').toBeGreaterThan(200);
-  });
-
-  for (const data of ['empty', 'populated'] as const) {
-    for (const route of ALL_ROUTES) {
-      it(`${route.id} (${route.path}), ${data}`, () => {
-        const rendered = new Set(now[key(route, data)]);
-        const lost = (record[key(route, data)] ?? []).filter((sentence) => !rendered.has(sentence));
-        expect(
-          lost,
-          `sentences ${route.id} rendered on main and no longer does: ${JSON.stringify(lost)}`,
-        ).toEqual([]);
-      });
-    }
-  }
-
-  // #3642, #3648: each Settings group and each Files job, held to its own
-  // record as a route is.
-  for (const data of ['empty', 'populated'] as const) {
-    for (const part of selectionKeys(data)) {
-      it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
-        const rendered = new Set(now[part]);
-        const lost = (record[part] ?? []).filter((sentence) => !rendered.has(sentence));
-        expect(lost, `sentences ${part} no longer renders`).toEqual([]);
-      });
-    }
-  }
-
-  // #4082: the faulted import's Detail cell, held to its record as a job is.
-  it('transfer → import, a file imported with faults, populated', () => {
-    const rendered = new Set(now[FAULTED_IMPORT_KEY]);
-    const lost = (record[FAULTED_IMPORT_KEY] ?? []).filter((sentence) => !rendered.has(sentence));
-    expect(lost, 'sentences the faulted import no longer renders').toEqual([]);
   });
 
   /** Every sentence `route` renders now, in its list or in any of its parts. */
