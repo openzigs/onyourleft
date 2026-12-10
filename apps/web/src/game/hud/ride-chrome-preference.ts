@@ -7,8 +7,9 @@
  *
  * ## Two choices, two places they are made
  *
- * - **The controls' auto-hide** is chosen in Settings (`SettingsView.tsx`
- *   §`RideControlsPanel`) and read as the HUD mounts. On by default: the
+ * - **The controls' auto-hide** is chosen in Settings → Ride screen
+ *   (`views/settings/RideScreenGroup.tsx` §`HudLayoutPanel`, its *Ride
+ *   controls*) and read as the HUD mounts. On by default: the
  *   owner's question was whether *Pause* and *End ride* should appear only
  *   once the screen is touched, so the default is the answer to it, and a
  *   rider who wants them always drawn turns it off.
