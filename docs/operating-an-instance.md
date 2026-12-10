@@ -1239,7 +1239,10 @@ a POST, and a session that reaches billing alone.
 a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared case-folded, never a
 reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
 which mails a recovery code to each established address of that account and answers the same whether
-or not the name exists. `required` is the project's hosted sign-up: a new rider must give a username, an
+or not the name exists. Those requests are limited to three an hour from one client address for one
+name, and ten an hour for the name from every address together, a refused request counting against
+neither (#4190): a stranger who knows the name spends their own three and not the rider's, though
+enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
