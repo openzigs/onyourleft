@@ -68,13 +68,15 @@ import {
 import { ACCOUNT_NOTICES_TEXT } from './InstanceDevices';
 import { ERASE_ACCOUNT_TEXT } from './EraseAccount';
 import { CONNECT_FLOW_TEXT } from './ConnectFlow';
-import { CARD_MEANS } from './InstanceKeys';
+import { CARD_MEANS, INSTANCE_KEY_HEADING } from './InstanceKeys';
 import { OWNER_CLAIM_TEXT } from './OwnerClaim';
 import { ERASE_REFUSAL_TEXT, type StatementsPort } from '../instance/statements-port';
 import type { BlocksPort } from '../instance/blocks-port';
 import { BLOCKS_TEXT } from './BlocksPanel';
 import { RECOVERY_CODES_TEXT } from './RecoveryCodes';
 import type { SyncPort } from '../instance/sync-port';
+import { SYNC_HEADING } from './SyncPanel';
+import { HOSTED_PANEL_HEADING } from '../ride-analysis/hosted-consent';
 import { scriptedHostedSettings } from '../ride-analysis/hosted-settings-testing';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
 import { answerTwoPanes } from '../testing/panes';
@@ -84,6 +86,7 @@ import {
   NO_INSTANCE_SECTION_HEADING,
   NO_INSTANCE_SECTION_TEXT,
   UNREAD_ACCOUNT_CHANGES_LINE,
+  type InstanceSectionId,
 } from './instance-sections';
 import { instanceLine } from './MoreView';
 
@@ -1492,7 +1495,9 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
     expect(rowLine('devices')).toBe(UNREAD_ACCOUNT_CHANGES_LINE);
-    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Your devices');
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+      'Your devices on this instance',
+    );
     expect(drawn(mounted.container.querySelector('.oyl-instance__notices'))).toBe(true);
     // Read: the line is the section's own again, and the rider stays where they are.
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.acknowledge));
@@ -1500,9 +1505,11 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
     expect(rowLine('devices')).toBe(
       INSTANCE_SECTIONS.find((section) => section.id === 'devices')?.line,
     );
-    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Your devices');
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
+      'Your devices on this instance',
+    );
     // Focus is not dropped to the page: the pressed button went with the notices.
-    expect(document.activeElement).toBe(document.getElementById('oyl-instance-devices'));
+    expect(document.activeElement).toBe(document.getElementById(SELECTED_HEADING_ID));
     expect(drawn(document.activeElement)).toBe(true);
   });
 
@@ -1513,7 +1520,65 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
     mounted = await mount(<InstanceView port={scripted.port} />);
     await settle();
     expect(rowLine('devices')).not.toBe(UNREAD_ACCOUNT_CHANGES_LINE);
-    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Connection');
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Connected');
+  });
+
+  /*
+   * Owner ruling 2026-12-10: a section is headed by its panel's own heading,
+   * and its list label is not repeated above it. Only a section whose panel
+   * draws no heading — no riders blocked — is headed by its label.
+   */
+  it('heads each section with its panel’s own heading, never its label repeated above it', async () => {
+    twoPanes();
+    const oneBlocked: BlocksPort = {
+      read: () =>
+        Promise.resolve({
+          kind: 'blocks',
+          blocks: [{ handle: 'a'.repeat(32), name: 'Ann', blockedAt: 1_790_000_000 }],
+        }),
+      unblock: () => Promise.resolve({ kind: 'unblocked' }),
+    };
+    const cases: readonly [InstanceSectionId, string, BlocksPort][] = [
+      ['connection', 'Connected', blocks],
+      ['name', CHANGE_NAME_TEXT.heading, blocks],
+      ['devices', 'Your devices on this instance', blocks],
+      ['card', INSTANCE_KEY_HEADING, blocks],
+      ['sync', SYNC_HEADING, blocks],
+      ['hosted-model', HOSTED_PANEL_HEADING, blocks],
+      ['blocked', BLOCKS_TEXT.heading, oneBlocked],
+      // Nothing blocked: the panel draws nothing, so the label heads the section.
+      ['blocked', 'Blocked riders', blocks],
+      // No decisions about the account: the erase panel's heading is the first.
+      ['account', ERASE_ACCOUNT_TEXT.heading, blocks],
+    ];
+    for (const [id, heading, blocksPort] of cases) {
+      mounted = await mount(
+        <InstanceView
+          port={scriptedInstance({ connected: true }).port}
+          sync={sync}
+          hostedSettings={scriptedHostedSettings().port}
+          blocks={blocksPort}
+          statements={statements}
+          selection={id}
+        />,
+      );
+      await settle();
+      const label = INSTANCE_SECTIONS.find((section) => section.id === id)?.label;
+      const headings = [
+        ...mounted.container.querySelectorAll(`[data-oyl-instance-section="${id}"] h2`),
+      ].filter((each) => drawn(each));
+      expect(headings[0]?.textContent, id).toBe(heading);
+      expect(headings[0]?.id, id).toBe(SELECTED_HEADING_ID);
+      expect(document.querySelectorAll(`#${SELECTED_HEADING_ID}`), id).toHaveLength(1);
+      if (heading !== label) {
+        expect(
+          headings.map((each) => each.textContent),
+          `${id}: its label is repeated`,
+        ).not.toContain(label);
+      }
+      mounted.unmount();
+      mounted = undefined;
+    }
   });
 
   it('shows freshly issued recovery codes above the panes on every section, until they are put away', async () => {

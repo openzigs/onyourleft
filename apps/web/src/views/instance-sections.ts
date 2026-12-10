@@ -38,7 +38,10 @@ export type InstanceSectionId = (typeof INSTANCE_SECTION_IDS)[number];
 /** One section of the connected Instance screen. */
 export interface InstanceSection {
   readonly id: InstanceSectionId;
-  /** The row's name, and the section's `h2`. */
+  /**
+   * The row's name. The section is headed by its panel's own heading, not by
+   * this (owner ruling 2026-12-10), save while its panel draws none.
+   */
   readonly label: string;
   /**
    * The row's one line, which describes its link — `undefined` for the

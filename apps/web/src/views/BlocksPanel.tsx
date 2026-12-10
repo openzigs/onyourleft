@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import type { BlocksPort, HeldBlock } from '../instance/blocks-port';
@@ -60,6 +61,7 @@ export function BlocksPanel({ port }: { readonly port: BlocksPort }): JSX.Elemen
   /** The block whose question was cancelled: its *Unblock*, back in its place, takes focus. */
   const [cancelled, setCancelled] = useState<string | undefined>(undefined);
   const answer = useRef<HTMLParagraphElement>(null);
+  const heading = usePanelHeading('oyl-instance-blocks');
 
   const read = useCallback(async (): Promise<void> => {
     const got = await port.read();
@@ -90,8 +92,8 @@ export function BlocksPanel({ port }: { readonly port: BlocksPort }): JSX.Elemen
   };
 
   return (
-    <section className="oyl-panel" aria-labelledby="oyl-instance-blocks">
-      <h2 id="oyl-instance-blocks">{BLOCKS_TEXT.heading}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{BLOCKS_TEXT.heading}</h2>
       <p>{BLOCKS_TEXT.intro}</p>
       {said === undefined ? null : (
         <p ref={answer} tabIndex={-1} role="status">

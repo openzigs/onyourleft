@@ -2776,7 +2776,7 @@ test.describe('#3650 — the connected Instance screen’s sections', () => {
       expect(read.panes).toBe(panes);
       expect(read.rows).toBe(INSTANCE_SECTIONS_3650.length);
       expect(read.receives, 'what the server receives is not drawn').toBe(true);
-      expect(read.heading).toBe(panes === '2' ? 'Your devices' : null);
+      expect(read.heading).toBe(panes === '2' ? 'Your devices on this instance' : null);
     });
   }
 

@@ -3507,7 +3507,6 @@
   ],
   "instance populated/connection": [
     "All sections",
-    "Connection",
     "Connected",
     "Instance",
     "Lanes by the old quarry",
@@ -3527,7 +3526,6 @@
   ],
   "instance populated/name": [
     "All sections",
-    "Your name",
     "Change your name there",
     "The new name other riders will see",
     "The instance keeps each name you had before, and when you changed it, with your account, for moderation.",
@@ -3536,7 +3534,6 @@
   ],
   "instance populated/devices": [
     "All sections",
-    "Your devices",
     "Your devices on this instance",
     "Changes to your account",
     "A new key was added to your account on 22 September, by a link code from this device.",
@@ -3564,7 +3561,6 @@
   ],
   "instance populated/card": [
     "All sections",
-    "The server’s card",
     "The instance’s key",
     "A server’s card is a line of text, or a code to scan, that tells this device which server it is.",
     "!No card: This needs the instance’s card.",
@@ -3577,7 +3573,6 @@
   ],
   "instance populated/hosted-model": [
     "All sections",
-    "A hosted model service",
     "A hosted model service, on your own key",
     "Your instance can send a ride you ask it to analyse to a hosted model service instead of using a model on its own machine or its own private network — but only on a key of your own, and only after you agree to that service by its address.",
     "This app has no key of its own and suggests no service.",

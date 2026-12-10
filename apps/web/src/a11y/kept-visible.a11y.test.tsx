@@ -870,9 +870,12 @@ describe('#666 — safety and privacy sentences are never in a closed disclosure
       const main = await open(route, true);
       if (section !== undefined) {
         await goToHash(hrefForInstanceSection(section));
-        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(
-          INSTANCE_SECTIONS.find((each) => each.id === section)?.label,
-        );
+        expect(
+          document
+            .getElementById(SELECTED_HEADING_ID)
+            ?.closest('[data-oyl-instance-section]')
+            ?.getAttribute('data-oyl-instance-section'),
+        ).toBe(section);
       }
       const kept = withNotes(route);
       const sentences = [

@@ -5,7 +5,23 @@ import { StatementsPanel } from './StatementsPanel';
 import { ERASE_ACCOUNT_TEXT, EraseAccountPanel } from './EraseAccount';
 import type { BlocksPort } from '../instance/blocks-port';
 import { BlocksPanel } from './BlocksPanel';
-import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type JSX,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
+  PANEL_HEADING_ATTRIBUTE,
+  PanelSectionContext,
+  usePanelHeading,
+  type PanelSection,
+} from '../design/panel-heading';
 
 import type { CameraController } from '../camera/session';
 import { Button } from '../design/Button';
@@ -383,6 +399,7 @@ export function InstanceView({
    */
   const focusConnect = useRef(false);
   const firstSection = useRef<'devices' | 'connection' | undefined>(undefined);
+  const devicesHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!focusConnect.current || state?.kind !== 'not-connected') return;
     focusConnect.current = false;
@@ -660,8 +677,7 @@ export function InstanceView({
     switch (id) {
       case 'connection':
         return (
-          <section className="oyl-panel" aria-labelledby="oyl-instance-connected">
-            <h2 id="oyl-instance-connected">Connected</h2>
+          <HeadedPanel ownId="oyl-instance-connected" heading="Connected">
             <dl className="oyl-instance__facts">
               <dt>Instance</dt>
               <dd>{state.instanceName ?? 'This instance has no name'}</dd>
@@ -719,7 +735,7 @@ export function InstanceView({
                 (opens in a new tab).
               </p>
             )}
-          </section>
+          </HeadedPanel>
         );
       case 'name':
         // #906 item 2: the name shown under Connection is read back.
@@ -733,10 +749,11 @@ export function InstanceView({
         );
       case 'devices':
         return (
-          <section className="oyl-panel" aria-labelledby="oyl-instance-devices">
-            <h2 id="oyl-instance-devices" tabIndex={-1}>
-              Your devices on this instance
-            </h2>
+          <HeadedPanel
+            ownId="oyl-instance-devices"
+            heading="Your devices on this instance"
+            headingRef={devicesHeading}
+          >
             <InstanceDevices
               port={port}
               devices={devices}
@@ -751,7 +768,7 @@ export function InstanceView({
                 // the section's heading on purpose, not to the page.
                 void port.accountChanges().then((outcome) => {
                   setChanges(outcome);
-                  document.getElementById('oyl-instance-devices')?.focus();
+                  devicesHeading.current?.focus();
                 });
               }}
             />
@@ -764,7 +781,7 @@ export function InstanceView({
                 void read();
               }}
             />
-          </section>
+          </HeadedPanel>
         );
       case 'card':
         // #1210: the card that seals sync and write-ups for this instance.
@@ -805,15 +822,11 @@ export function InstanceView({
     }
   };
 
-  const sections = listed.map((section) => {
-    const chosen = section.id === shown?.id;
-    return (
-      <div key={section.id} data-oyl-instance-section={section.id} hidden={!chosen}>
-        <h2 {...(chosen ? { id: SELECTED_HEADING_ID, tabIndex: -1 } : {})}>{section.label}</h2>
-        {body(section.id)}
-      </div>
-    );
-  });
+  const sections = listed.map((section) => (
+    <InstanceSectionBox key={section.id} section={section} chosen={section.id === shown?.id}>
+      {body(section.id)}
+    </InstanceSectionBox>
+  ));
 
   const detail = (
     <>
@@ -884,6 +897,80 @@ const { notes: INSTANCE_NOTES, ...LIST_ROUTE } = INSTANCE_ROUTE;
 
 function InstanceNotes(): JSX.Element | null {
   return INSTANCE_NOTES === undefined ? null : <ScreenNotes notes={INSTANCE_NOTES} />;
+}
+
+/**
+ * One section of the connected screen (#3650). Owner ruling 2026-12-10: the
+ * section is headed by its panel's own heading — the first panel heading
+ * drawn in it, which takes the selected-heading id while the section is
+ * chosen — and its list label is not repeated above that. Only while no panel
+ * in it has drawn a heading (a panel still reading, or one with nothing to
+ * show, such as no riders blocked) is the label its heading, so that the pane
+ * is never headless.
+ */
+function InstanceSectionBox({
+  section,
+  chosen,
+  children,
+}: {
+  readonly section: InstanceSection;
+  readonly chosen: boolean;
+  readonly children: ReactNode;
+}): JSX.Element {
+  const box = useRef<HTMLDivElement>(null);
+  const [owner, setOwner] = useState<string | undefined>(undefined);
+  // The first panel heading drawn, read from the page: on arrival, and each
+  // time a panel draws or takes away its heading (its `ref`).
+  const headingsChanged = useCallback((): void => {
+    const first = box.current?.querySelector(`h2[${PANEL_HEADING_ATTRIBUTE}]`);
+    setOwner(first?.getAttribute(PANEL_HEADING_ATTRIBUTE) ?? undefined);
+  }, []);
+  useLayoutEffect(headingsChanged, [headingsChanged]);
+  const panelSection = useMemo(
+    (): PanelSection => ({
+      owner,
+      focus: chosen ? { id: SELECTED_HEADING_ID, tabIndex: -1 } : undefined,
+      headingsChanged,
+    }),
+    [owner, chosen, headingsChanged],
+  );
+  return (
+    <div ref={box} data-oyl-instance-section={section.id} hidden={!chosen}>
+      {owner === undefined ? <h2 {...(panelSection.focus ?? {})}>{section.label}</h2> : null}
+      <PanelSectionContext.Provider value={panelSection}>{children}</PanelSectionContext.Provider>
+    </div>
+  );
+}
+
+/** A panel drawn by this screen itself, opening with its heading (`usePanelHeading`). */
+function HeadedPanel({
+  ownId,
+  heading,
+  headingRef,
+  children,
+}: {
+  readonly ownId: string;
+  readonly heading: string;
+  /** Given, the heading can take focus however it is placed. */
+  readonly headingRef?: RefObject<HTMLHeadingElement | null>;
+  readonly children: ReactNode;
+}): JSX.Element {
+  const { ref: drawnRef, ...props } = usePanelHeading(ownId);
+  const ref = useCallback(
+    (element: HTMLHeadingElement | null): void => {
+      if (headingRef !== undefined) headingRef.current = element;
+      drawnRef?.();
+    },
+    [headingRef, drawnRef],
+  );
+  return (
+    <section className="oyl-panel" aria-labelledby={props.id}>
+      <h2 {...props} ref={ref} {...(headingRef === undefined ? {} : { tabIndex: -1 })}>
+        {heading}
+      </h2>
+      {children}
+    </section>
+  );
 }
 
 /** The not-connected screen's heading, which focus goes to once the list has gone. */

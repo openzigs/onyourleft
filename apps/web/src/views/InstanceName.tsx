@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useId, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { KeptVisible } from '../design/KeptVisible';
@@ -40,6 +41,7 @@ export function InstanceNamePanel({
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const [changed, setChanged] = useState(false);
   const nameId = useId();
+  const heading = usePanelHeading('oyl-instance-name');
 
   async function rename(): Promise<void> {
     if (busy) return;
@@ -58,8 +60,8 @@ export function InstanceNamePanel({
   }
 
   return (
-    <section className="oyl-panel" aria-labelledby="oyl-instance-name">
-      <h2 id="oyl-instance-name">{CHANGE_NAME_TEXT.heading}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{CHANGE_NAME_TEXT.heading}</h2>
       <form
         className="oyl-trainer__form"
         aria-label={CHANGE_NAME_TEXT.change}
