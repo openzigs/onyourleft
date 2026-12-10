@@ -57,19 +57,22 @@ async function scan(page: Page): Promise<void> {
   await expect(page.locator('video')).toHaveCount(0);
 }
 
-/** No sideways scroll, and what the instance receives open on the screen. */
+/**
+ * No sideways scroll, and what the instance receives on the screen: since
+ * #4015 its one-line summary, with the whole list folded under it.
+ */
 async function expectFits(page: Page, where: string): Promise<void> {
   const widths = await page.evaluate(() => ({
     inner: window.innerWidth,
     scrollWidth: document.documentElement.scrollWidth,
   }));
   expect(widths.scrollWidth, where).toBeLessThanOrEqual(widths.inner);
-  const receives = page.locator('details[open] > summary', {
+  const receives = page.locator('details:not([open]) > summary', {
     hasText: 'What the server receives from this app',
   });
   await expect(receives, where).toHaveCount(1);
   await expect(
-    page.getByText('Connecting itself sends no ride, route, position or heart rate of yours.'),
+    page.getByText('Connecting sends this device’s public key', { exact: false }),
     where,
   ).toBeVisible();
 }

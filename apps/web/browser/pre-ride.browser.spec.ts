@@ -1641,6 +1641,18 @@ test.describe('#2578 — a level’s four weather chips are one row on the table
  */
 const WIDE_FONT = "Verdana, 'DejaVu Sans', sans-serif";
 
+/*
+ * A wider face than any installed one, for the tablet's two rows that must
+ * overflow: the wide font, its letters spaced out. Since #4007 a chip draws no
+ * radio dot, so each is about 25 px narrower and the wide font's four chips
+ * fit the loadout's 464 px on one line (376 px on CI): the premise failed, and
+ * the narrowing went unmeasured. Spaced by 0.25 em the four need about 530 px,
+ * so the row is again one the chips must narrow to keep. Only the weather
+ * fieldset is spaced, so the loadout's own width is the product's. The phone
+ * rows keep the plain wide font: there the chips wrap and are not narrowed.
+ */
+const WIDER_LETTER_SPACING = '0.25em';
+
 /** At most a chip's one line and a little: two lines would be about 70 px. */
 const PHONE_CHIP_MAX_PIXELS = 60;
 
@@ -1670,6 +1682,7 @@ async function openEveningRound(
   page: Page,
   viewport: ChooserViewport,
   font: string | undefined,
+  letterSpacing?: string,
 ): Promise<void> {
   await page.addInitScript(
     (finished) =>
@@ -1690,6 +1703,9 @@ async function openEveningRound(
   await page.getByRole('button', { name: 'All ride options' }).click();
   if (font !== undefined) {
     await page.addStyleTag({ content: `:root { --oyl-font-family-body: ${font}; }` });
+  }
+  if (letterSpacing !== undefined) {
+    await page.addStyleTag({ content: `.oyl-game__weather { letter-spacing: ${letterSpacing}; }` });
   }
   await expect(page.locator('.oyl-game__weather .oyl-chips__options > label')).toHaveCount(4);
 }
@@ -1761,7 +1777,7 @@ function expectOneRow(read: WeatherRowRead, width: number): void {
 test.describe('#2578 — a level’s weather chips on a wide font, a phone and in forced colours', () => {
   for (const viewport of LEVEL_WEATHER_VIEWPORTS) {
     test(`one row on a wide font — evening-round, ${viewport.name}`, async ({ page }) => {
-      await openEveningRound(page, viewport, WIDE_FONT);
+      await openEveningRound(page, viewport, WIDE_FONT, WIDER_LETTER_SPACING);
       const read = await readWeatherRow(page);
       logWeatherRow(`wide font, ${viewport.name}`, read);
       // The premise: on this font the four one-line chips do not fit the row.
@@ -1812,7 +1828,14 @@ test.describe('#2578 — a level’s weather chips on a wide font, a phone and i
     }) => {
       const viewport = LEVEL_WEATHER_VIEWPORTS[0];
       if (viewport === undefined) throw new Error('no viewport');
-      await openEveningRound(page, viewport, font);
+      // The wide font spaced out, so this row wraps its first chip on every
+      // platform and the wrapped allowances below are exercised (#4007).
+      await openEveningRound(
+        page,
+        viewport,
+        font,
+        font === undefined ? undefined : WIDER_LETTER_SPACING,
+      );
       const plain = await readWeatherRow(page);
       await page.emulateMedia({ forcedColors: 'active' });
       const forced = await readWeatherRow(page);

@@ -116,7 +116,7 @@ import {
 } from '../detail/write-up';
 import { ACTIVITY_DETAIL_KEPT_VISIBLE } from '../views/ActivityDetailView';
 import { RACE_CONSENT_SENTENCE } from '../detail/RaceConsentSection';
-import { RIDER_TEXT_KEPT_VISIBLE } from '../rider-text/disclosure';
+import { RIDER_TEXT_DISCLOSURE_LEAD } from '../rider-text/disclosure';
 import { ACTIVITIES_KEPT_VISIBLE } from '../views/ActivitiesView';
 import { ANALYSIS_KEPT_VISIBLE } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
@@ -340,6 +340,8 @@ const KEPT: Record<RouteId, Kept> = {
   'lap-race-courses': { sentences: [], reason: `${NOTHING_TUCKED}: it is a list of courses` },
   // #778: what an instance receives, before sign-in and after; and, once
   // connected (the populated walk), what disconnecting does and does not do.
+  // #4015: before sign-in only its one-line summary is kept; the whole list
+  // is folded under it, and kept once connected (`INSTANCE_CONNECTED_KEPT_VISIBLE`).
   // #1251: and, signed in with a key held, the hosted service's section —
   // who could read the key, and the whole consent beside its switch.
   instance: {
@@ -380,9 +382,10 @@ const KEPT: Record<RouteId, Kept> = {
       // The populated fixture is signed in to an instance.
       `${INSTANCE_SENDS_LEAD} ${INSTANCE_SENDS}`,
       RACE_CONSENT_SENTENCE,
-      // #836: the note box's disclosure (ADR 0040 D-11) — where the note goes and
-      // that a model reads it.
-      ...RIDER_TEXT_KEPT_VISIBLE,
+      // #836: the note box's disclosure (ADR 0040 D-11) — where the note goes.
+      // #4009: its lead only; the rest is behind *How notes are used* on a
+      // ride's page, and whole on Settings → AI analysis, where it is kept.
+      RIDER_TEXT_DISCLOSURE_LEAD,
       // #1013: the write-up's framing (ADR 0035 D-9 A), and what a shared copy
       // would hide.
       WRITE_UP_FRAMING_LEAD,

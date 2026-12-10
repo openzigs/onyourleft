@@ -117,10 +117,14 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
 
     expect(outcome.status).toBe('refused');
     const message = outcome.status === 'refused' ? outcome.refusal.message : '';
-    expect(message).toContain('is not a FIT file this app can read');
+    // #4017's plain sentence for the rider; the format is named in the detail.
+    expect(message).toBe('truncated-record-course.fit isn’t a route this app can read.');
+    const detail = outcome.status === 'refused' ? (outcome.refusal.detail ?? '') : '';
+    expect(detail).toContain('is not a FIT file this app can read');
     // ADR 0004 decision D: the fixtures sit within one degree of 0, 0, so a
     // coordinate would be spelled "0." or "-0." followed by its decimals.
     expect(message).not.toMatch(/-?0\.\d{3,}/);
+    expect(detail).not.toMatch(/-?0\.\d{3,}/);
   });
 
   it('refuses a TCX with an external entity, naming TCX', async () => {
@@ -128,7 +132,10 @@ describe('the Routes screen’s form takes TCX and FIT', () => {
       'xxe-external-entity-course.tcx',
       fixture('xxe-external-entity-course.tcx'),
     );
-    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toContain(
+    expect(outcome.status === 'refused' ? outcome.refusal.message : '').toBe(
+      'xxe-external-entity-course.tcx isn’t a route this app can read.',
+    );
+    expect(outcome.status === 'refused' ? outcome.refusal.detail : '').toContain(
       'is not a TCX file this app can read',
     );
   });

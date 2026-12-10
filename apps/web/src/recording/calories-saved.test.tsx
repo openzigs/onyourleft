@@ -247,8 +247,8 @@ describe('a ride’s calorie estimate is saved with it (#2433)', () => {
     expect(read).toBeDefined();
     expect(read).not.toHaveProperty('calories');
     const page = await openRidePage();
-    expect(page).toContain('—');
-    expect(page).toContain(NO_CALORIES_SET_INPUTS);
+    // #4009: a sentence on the page, not a dash left as a placeholder.
+    expect(page).toContain(`Not estimated: ${NO_CALORIES_SET_INPUTS}.`);
     expect(page).not.toContain('0 kcal');
   });
 
@@ -292,8 +292,10 @@ describe('a ride with no figure is a dash and a reason, never 0 kcal', () => {
 
     const card = await openCard(cardFor({ activity: before }, undefined));
     const page = await openRidePage();
+    expect(card).toContain('—');
+    // #4009: the page says it as a sentence, with no dash left as a placeholder.
+    expect(page).toContain(`Not estimated: ${NO_CALORIES_SAVED_BEFORE}.`);
     for (const text of [card, page]) {
-      expect(text).toContain('—');
       expect(text).toContain(NO_CALORIES_SAVED_BEFORE);
       expect(text).not.toContain('kcal');
     }

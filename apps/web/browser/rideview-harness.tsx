@@ -754,9 +754,14 @@ function cadenceWorkout(): NonNullable<RideSnapshot['workout']> {
  * test, so the result card is followed by `ride/ThresholdOffer.tsx` with an
  * estimate to answer. The owner's ruling of 2026-11-07 (f) is measured on it:
  * its two answers, *Set* and *Keep*, the same width on a phone.
+ *
+ * #3687: `test=at-least`, a ramp ridden to its top; `test=refused`, a ramp
+ * that ended in its first minutes from a starting point of 160 W, so the
+ * offer is "No estimate this time" with its way on.
  */
+const SAVED_TEST_KIND = QUERY.get('test');
 const SAVED_TEST =
-  QUERY.get('test') === 'ramp'
+  SAVED_TEST_KIND === 'ramp'
     ? {
         thresholdTest: {
           test: 'ramp' as const,
@@ -771,7 +776,35 @@ const SAVED_TEST =
           },
         },
       }
-    : {};
+    : SAVED_TEST_KIND === 'at-least'
+      ? {
+          thresholdTest: {
+            test: 'ramp' as const,
+            estimate: {
+              kind: 'at-least' as const,
+              thresholdPower: watts(375),
+              basis: watts(500),
+              windowSeconds: 60,
+              multiplier: 0.75,
+              range: { low: watts(350), high: undefined },
+              caveats: [],
+            },
+          },
+        }
+      : SAVED_TEST_KIND === 'refused'
+        ? {
+            thresholdTest: {
+              test: 'ramp' as const,
+              estimate: {
+                kind: 'refused' as const,
+                why: 'effort-too-short' as const,
+                riddenSeconds: 120,
+                reason: 'An estimate needs at least three steps of the ramp.',
+              },
+              against: { watts: 160, by: 'starting-point' as const },
+            },
+          }
+        : {};
 
 function snapshot(): RideSnapshot {
   const riding = {
@@ -840,7 +873,8 @@ function snapshot(): RideSnapshot {
       savedRide: { ...SAVED_RIDE, ...SAVED_TEST },
       // #3626: the controller holds an estimate to answer apart from the card.
       thresholdOffer:
-        SAVED_TEST.thresholdTest === undefined
+        SAVED_TEST.thresholdTest === undefined ||
+        SAVED_TEST.thresholdTest.estimate.kind === 'refused'
           ? undefined
           : {
               activityId: SAVED_RIDE.activityId,

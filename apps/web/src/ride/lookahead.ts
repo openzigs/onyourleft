@@ -31,6 +31,8 @@
 
 import { seconds, segmentAt, type WorkoutSegment, type WorkoutTimeline } from '@onyourleft/domain';
 
+import { plannedElapsed } from '../workout/now-next';
+import type { WorkoutTestStage } from '../workout/workout-graph';
 import { percentOf } from '../workouts/library';
 
 export interface Upcoming {
@@ -91,13 +93,20 @@ function direction(current: WorkoutSegment, next: WorkoutSegment): string {
  * @param elapsed the player's own offset — the ride's clock, never a wall one.
  * @param against what the shares are of — #3682: a starting point is said as
  * "your starting point", never as a threshold the rider does not have.
+ * @param test the threshold test's stage — #3832: once its effort has ended,
+ * the cool-down is looked up where it is written, so no ramp step the rider
+ * will never ride is said ahead (`workout/now-next.ts` §`plannedElapsed`).
+ * The boundary returned is then on the written timeline, which is all a key
+ * needs: one boundary, said once.
  */
 export function upcomingBlock(
   timeline: WorkoutTimeline,
-  elapsed: number,
+  ridden: number,
   lead: number,
   against: 'own' | 'starting-point' = 'own',
+  test?: WorkoutTestStage,
 ): Upcoming | undefined {
+  const elapsed = plannedElapsed(ridden, test);
   const current = segmentAt(timeline, seconds(Math.max(0, elapsed)));
   if (current === undefined) {
     return undefined;

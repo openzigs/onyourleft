@@ -153,6 +153,9 @@ describe('the transfer screen, mid-work', () => {
     // Since #3648 the report is on the Import job and the choosers on the
     // Export job, each audited where it is drawn.
     expect(document.querySelector('table')).not.toBeNull();
+    // #4017: the failed file's plain sentence, in error styling, with its
+    // Details toggle, is part of what is audited.
+    expect(document.querySelector('.oyl-status--danger details > summary')).not.toBeNull();
     const onImport = auditAccessibility(document);
     expect(onImport, formatViolations(onImport)).toEqual([]);
 

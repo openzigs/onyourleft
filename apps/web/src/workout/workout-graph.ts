@@ -318,6 +318,26 @@ export interface WorkoutGraphInput {
   readonly raisedFromWatts?: number | undefined;
   /** No target is being sent for this block: it would be a large raise (#1305). */
   readonly refused?: boolean | undefined;
+  /**
+   * The threshold test being ridden, where in it the rider is — #3832.
+   * `now-next.ts` §`plannedElapsed` reads it, so that after an effort ended
+   * early the step and its time left are the cool-down's and not the ramp
+   * step the written timeline has at that second. Absent for a workout that
+   * is not a test.
+   */
+  readonly test?: WorkoutTestStage | undefined;
+}
+
+/**
+ * A threshold test's stage, as the step lookups need it — #3832.
+ * `RideTestSnapshot` (`ride/controller.ts`) is one.
+ */
+export interface WorkoutTestStage {
+  readonly stage: 'warm-up' | 'effort' | 'cool-down';
+  /** Where the effort ended on the ride's clock: as written, or early. */
+  readonly effort?: { readonly endsAt: number } | undefined;
+  /** Where the cool-down begins on the WRITTEN timeline: the effort's written end. */
+  readonly coolDownStartsAt?: number | undefined;
 }
 
 /**
@@ -1394,6 +1414,11 @@ export function workoutGraphMemoKey(input: WorkoutGraphInput): string {
     input.live === undefined ? 'no live' : [input.live.power, input.live.heartRate],
     input.raisedFromWatts,
     input.refused,
+    // #3832: the time left in the block is the cool-down's once a test's
+    // effort has ended (`leftInBlock`, through `now-next.ts`).
+    input.test === undefined
+      ? 'no test'
+      : [input.test.stage, input.test.effort?.endsAt, input.test.coolDownStartsAt],
   ]);
 }
 

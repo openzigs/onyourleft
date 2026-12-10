@@ -292,14 +292,16 @@ describe('the stylesheet keeps the promises the checks depend on', () => {
   it('never removes a focus outline without replacing it', () => {
     // `outline: none` on `:focus-visible` is the single most common way a
     // design system becomes unusable by keyboard. The one `outline: none` in
-    // the file is on `.oyl-main:focus`, whose `:focus-visible` rule directly
-    // below restores it — a focus target that is moved to programmatically
-    // should not draw a ring for a mouse user, and must for a keyboard one.
+    // the file is on `.oyl-main:focus`: `main` is out of the tab order and is
+    // only ever focused by the app (a route change, the skip link), and a ring
+    // round the whole page says nothing about where focus is (#4011). Every
+    // control a key reaches keeps the global `:focus-visible` ring, and
+    // `shell.browser.spec.ts` §"#4011" measures one link's as Chromium draws it.
     const suppressions = [...themeCss.matchAll(/([^{}]+)\{[^{}]*outline:\s*none/g)].map((match) =>
       (match[1] ?? '').trim(),
     );
     expect(suppressions).toEqual(['.oyl-main:focus']);
-    expect(themeCss).toContain('.oyl-main:focus-visible {\n  outline: 3px solid');
+    expect(themeCss).toMatch(/\n:focus-visible \{\n {2}outline: 3px solid/);
   });
 
   it('offsets the focus ring, which is what the contrast pair assumes', () => {

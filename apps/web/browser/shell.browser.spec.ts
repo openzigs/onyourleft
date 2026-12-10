@@ -76,7 +76,7 @@ import {
 import { attachSharedPageOnFailure, releaseSharedPage, sharedPage } from './shared-load';
 import { PAUSE_MUSIC_NAME } from '../src/shell/OtherPlayerControls';
 import { isRideRoute } from '../src/shell/route-motion';
-import { ALL_ROUTES, hrefFor } from '../src/shell/routes';
+import { ALL_ROUTES, hrefFor, NAV_GROUPS, routeById, routesInGroup } from '../src/shell/routes';
 
 /**
  * The viewports measured, and why each is here.
@@ -4436,7 +4436,7 @@ async function readMusic(page: Page): Promise<MusicReading> {
 }
 
 test.describe('#2058 — the menus’ music, in a real engine', () => {
-  test('nothing before a press; then the loop plays through the music bus, and stops on each ride route', async ({
+  test('nothing before a press; then the loop plays through the music bus, and stops on each ride route and Settings', async ({
     page,
   }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
@@ -4462,7 +4462,8 @@ test.describe('#2058 — the menus’ music, in a real engine', () => {
     const started = (await readMusic(page)).time;
     await expect.poll(async () => (await readMusic(page)).time).not.toBe(started);
 
-    for (const ride of ['#/ride', '#/game']) {
+    // #4013: Home only, so Settings, a menu route, is silent as a ride route is.
+    for (const ride of ['#/ride', '#/game', '#/settings']) {
       await page.evaluate((hash) => {
         window.location.hash = hash;
       }, ride);
@@ -4548,3 +4549,145 @@ for (const viewport of VIEWPORTS) {
     });
   });
 }
+
+/**
+ * #4011 — a page opens at its top, and the app's own focus move draws no ring.
+ *
+ * The pre-beta walkthrough at 390×844 found every page opened about 53 px
+ * down: `AppShell`'s route-change effect focused `main`, and a bare `focus()`
+ * scrolls its target into view, which put the section row (Ride | Trainer game
+ * | Workouts; Activities | Analysis | Segments) and part of the header above
+ * the screen on arrival. And where Chromium decides a scripted focus is
+ * `:focus-visible` — on a page nobody has pressed yet, or after a key — the
+ * whole of `main` wore the focus ring.
+ *
+ * Every page in a group with a section row is reached the way a rider reaches
+ * it, by a press on its link in that row, and read: no scroller between the
+ * document and `main` has moved, and focus did land on `main` (the control —
+ * a focus that never moved scrolls nothing and would pass the first half).
+ */
+const PHONE_4011 = { width: 390, height: 844 } as const;
+
+/** The groups with a section row in the shell harness, each with its pages. */
+const TABBED_GROUPS = NAV_GROUPS.map((group) => ({
+  group,
+  pages: routesInGroup(group.id),
+})).filter(({ pages }) => pages.length >= 2);
+
+/** Every scroll offset between `main` and the document, and where focus is. */
+async function arrival(page: Page): Promise<{
+  readonly scrolled: readonly string[];
+  readonly focusedMain: boolean;
+  readonly mainRingVisible: boolean;
+  readonly mainFocusVisible: boolean;
+}> {
+  return page.evaluate(() => {
+    const main = document.querySelector('.oyl-main');
+    if (!(main instanceof HTMLElement)) throw new Error('no .oyl-main');
+    const scrolled: string[] = [];
+    const root = document.scrollingElement;
+    if (root !== null && (root.scrollTop !== 0 || window.scrollY !== 0)) {
+      scrolled.push(`the document, scrollTop ${String(root.scrollTop)}`);
+    }
+    for (let at = main.parentElement; at !== null; at = at.parentElement) {
+      if (at !== root && at.scrollTop !== 0) {
+        scrolled.push(
+          `<${at.tagName.toLowerCase()} class="${at.className}">, scrollTop ${String(at.scrollTop)}`,
+        );
+      }
+    }
+    const style = getComputedStyle(main);
+    return {
+      scrolled,
+      focusedMain: document.activeElement === main,
+      mainRingVisible: style.outlineStyle !== 'none' && Number.parseFloat(style.outlineWidth) > 0,
+      mainFocusVisible: main.matches(':focus-visible'),
+    };
+  });
+}
+
+test.describe('#4011 — 390×844: a page opens at its top, with no ring round main', () => {
+  test.use({ viewport: PHONE_4011 });
+
+  test('there are tabbed pages to walk, or the walk below measures nothing', () => {
+    // The control for the walk: a filter that matched no group would leave
+    // every case below unwritten and this file green.
+    expect(TABBED_GROUPS.map(({ group }) => group.id)).toEqual(
+      expect.arrayContaining(['ride', 'history']),
+    );
+  });
+
+  for (const { group, pages } of TABBED_GROUPS) {
+    test(`${group.label}: each page in the section row opens with nothing scrolled`, async ({
+      page,
+    }) => {
+      const [first] = pages;
+      if (first === undefined) throw new Error(`${group.label} has no pages`);
+      await page.goto(`/shell.html${hrefFor(first)}`);
+      await page.waitForSelector('html[data-oyl-shell-ready]');
+      const row = page.getByRole('navigation', { name: `${group.label} pages` });
+      await expect(row, `${group.label} draws no section row`).toBeVisible();
+      // Round the row and back to the first page, so every page is arrived at
+      // by a press, the first one included.
+      for (const target of [...pages.slice(1), first]) {
+        await row.getByRole('link', { name: target.navLabel, exact: true }).click();
+        await expect(page.locator('h1')).toHaveText(target.title);
+        await settled(page);
+        const read = await arrival(page);
+        expect(read.focusedMain, `${target.title}: focus did not move to <main>`).toBe(true);
+        expect(
+          read.scrolled,
+          `${target.title}: opened scrolled, the section row and header partly off the screen`,
+        ).toEqual([]);
+      }
+    });
+  }
+
+  test('a focus move nobody pressed for draws no ring round the whole page', async ({ page }) => {
+    // A direct load, then the route moved by the page itself: no press, no
+    // key — the state the walkthrough found the page-wide ring in.
+    await page.goto(`/shell.html${hrefFor(routeById('activities'))}`);
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    await page.evaluate(
+      (to) => {
+        window.location.hash = to;
+      },
+      hrefFor(routeById('analysis')),
+    );
+    await expect(page.locator('h1')).toHaveText(routeById('analysis').title);
+    await settled(page);
+    const read = await arrival(page);
+    expect(read.focusedMain, 'focus did not move to <main>').toBe(true);
+    expect(read.mainRingVisible, '<main> wears a focus ring round the whole page').toBe(false);
+    expect(read.scrolled).toEqual([]);
+  });
+
+  test('after a key, main draws no ring and a link reached by Tab still does', async ({ page }) => {
+    await page.goto(`/shell.html${hrefFor(routeById('activities'))}`);
+    await page.waitForSelector('html[data-oyl-shell-ready]');
+    const row = page.getByRole('navigation', { name: 'History pages' });
+    const link = row.getByRole('link', { name: routeById('analysis').navLabel, exact: true });
+    await link.focus();
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    await expect(link).toBeFocused();
+    // Keyboard rings elsewhere unchanged: the link Tab reached draws one.
+    const linkRing = await link.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { style: style.outlineStyle, width: style.outlineWidth };
+    });
+    expect(linkRing).toEqual({ style: 'solid', width: '3px' });
+    await page.keyboard.press('Enter');
+    await expect(page.locator('h1')).toHaveText(routeById('analysis').title);
+    await settled(page);
+    const read = await arrival(page);
+    expect(read.focusedMain, 'focus did not move to <main>').toBe(true);
+    // The control: after a key Chromium does treat the scripted focus as
+    // keyboard focus, so a ring rule for `main` would show here.
+    expect(read.mainFocusVisible, 'main is not :focus-visible, so this reads no ring rule').toBe(
+      true,
+    );
+    expect(read.mainRingVisible, '<main> wears a focus ring round the whole page').toBe(false);
+    expect(read.scrolled).toEqual([]);
+  });
+});

@@ -111,6 +111,24 @@ export interface MapView {
    */
   show(position: GeographicPosition): void;
   /**
+   * The box the view shows now (#4014): what `MapPanel.tsx` asks whether any
+   * of it is inside the archive's coverage.
+   */
+  bounds(): TrackBounds;
+  /**
+   * Hear the end of every move of the view (#4014): a drag, a pinch, a
+   * button, a fit or a fly. One listener per map; a second call replaces the
+   * first.
+   */
+  onMoved(moved: () => void): void;
+  /**
+   * The named places in the basemap tiles the map has loaded so far (#4014):
+   * the route planner's place search. Read from tiles the map already holds,
+   * so a search asks no host anything, and empty with map tiles off, where
+   * there are none.
+   */
+  places(): readonly MapPlace[];
+  /**
    * Hear the pointer on an editable map (#2006). One set of handlers per map;
    * a second call replaces the first.
    */
@@ -191,6 +209,16 @@ export interface MapCreateOptions extends MapViewOptions {
    *   {@link MapPointerHandlers.nudgeWaypoint}.
    */
   readonly direct?: { readonly label: string; readonly describedBy: string };
+}
+
+/**
+ * A named place in the basemap's `places` layer (#4014), as the map holds
+ * it: a town, a neighbourhood, a region. Untrusted text from the archive,
+ * which this client only ever renders as text.
+ */
+export interface MapPlace {
+  readonly name: string;
+  readonly position: GeographicPosition;
 }
 
 /** One waypoint as an editable map draws it (#2006). */

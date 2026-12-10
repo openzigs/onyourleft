@@ -139,13 +139,26 @@ export function AboutView({
         <div>
           <h2>Where your data lives</h2>
           {offered.instance ? (
-            <p>
-              On this device. There is no account to create and no server to sign in to unless you
-              choose to connect to an instance, and nothing is uploaded unless you sync with one —
-              rides are recorded, stored and read back locally, and they leave this device only when
-              you export them yourself, or sync them with an instance you connected to. That is a
-              deliberate choice rather than a missing feature.
-            </p>
+            <>
+              {/* #4015: it said "there is no account to create and no server to sign
+                in to unless…", which read as if no server existed, and named neither
+                kind there is. ⚠️ Draft wording for the owner; `AboutView.test.tsx`
+                pins it, and the privacy policy's "Who you are sending it to" (#3515)
+                is what it must agree with. */}
+              <p>
+                On this device. You need no account and no server: rides are recorded, stored and
+                read back locally, and nothing is uploaded unless you sync with a server you chose
+                to connect to. Rides leave this device only when you export them yourself, or sync
+                them with that server. That is a deliberate choice rather than a missing feature.
+              </p>
+              <p>
+                If you want a server, to ride with other people or to keep a copy of your rides,
+                there are two kinds. You can run your own, on a computer of yours. Or you can use
+                the one this project runs, on a rented server in the United States: it is in a beta,
+                by invitation only, for adults in the United States, and the project can read what
+                you sync to it.
+              </p>
+            </>
           ) : (
             <p>{ABOUT_DATA_WITHOUT_INSTANCE}</p>
           )}

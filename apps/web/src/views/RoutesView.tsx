@@ -19,6 +19,7 @@ import { Button } from '../design/Button';
 import { EmptyState } from '../design/EmptyState';
 import { FileDrop } from '../design/FileDrop';
 import { deviceStorage, type PreferenceStorage } from '../game/hud/announce-preference';
+import { startCoverage } from '../game/open-world/start';
 import { KeptVisible } from '../design/KeptVisible';
 import { SectionHeading } from '../design/SectionHelp';
 // The part's own module, not the kit's index: this list reaches only what it draws (#941).
@@ -106,6 +107,17 @@ import { formatDistance, formatSmallDistance, measurementText } from '../units/f
  * "there is no map here" — because #53's archive did not exist — is reading the
  * old file.
  */
+
+/**
+ * The refusals of a file the rider imported, which are said in error styling
+ * rather than as a warning — #4017: the file was not imported, and that is an
+ * error the rider has to act on. An edit's refusal stays a warning.
+ */
+const IMPORT_REFUSALS: ReadonlySet<SaveRefusal['code']> = new Set([
+  'unreadable-file',
+  'not-a-route',
+  'not-a-loop',
+]);
 
 /** One text field of a submitted form. See `SegmentsView.tsx` for why this narrows. */
 function fieldOf(form: FormData, name: string): string {
@@ -667,7 +679,14 @@ export function RoutesView({
             found this block rendered twice, in two live regions.
           */}
             {refusal !== undefined && (
-              <StatusMessage tone="warning" live>
+              <StatusMessage
+                tone={IMPORT_REFUSALS.has(refusal.code) ? 'danger' : 'warning'}
+                {...(IMPORT_REFUSALS.has(refusal.code) ? { label: 'Not imported' } : {})}
+                {...(refusal.detail === undefined
+                  ? {}
+                  : { more: { summary: 'Details', detail: refusal.detail } })}
+                live
+              >
                 {refusal.message}
               </StatusMessage>
             )}
@@ -733,6 +752,12 @@ function RouteMap({
   offline,
 }: RouteMapProps): JSX.Element | null {
   const track = useMemo(() => routeGeometry(route.profile.positions), [route.profile]);
+  // #4014: where the published archive has streets, so a route outside them
+  // is said in words on the map rather than drawn on an empty square.
+  const coverage = useMemo(() => {
+    const known = startCoverage(basemap);
+    return known === 'unknown' ? undefined : known;
+  }, [basemap]);
   if (loading) {
     return <p className="oyl-muted">Loading the map…</p>;
   }
@@ -745,6 +770,7 @@ function RouteMap({
       subject="route"
       explorable
       offline={offline}
+      coverage={coverage}
     />
   );
 }

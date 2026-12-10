@@ -39,7 +39,13 @@ import {
   FitDecodeError,
   type DecodedRoute,
 } from '@onyourleft/fit';
-import { altitudeMetres, routeProfile, RouteError, type RouteProfile } from '@onyourleft/domain';
+import {
+  altitudeMetres,
+  routeProfile,
+  RouteError,
+  type RouteErrorCode,
+  type RouteProfile,
+} from '@onyourleft/domain';
 import { unixSeconds, type UnixSeconds } from '@onyourleft/domain';
 import type {
   PrivacyZoneRecord,
@@ -71,14 +77,24 @@ export interface SaveRefusal {
     | 'legs-without-a-line'
     | 'could-not-store';
   readonly message: string;
+  /**
+   * What the importer itself said, for a refusal whose {@link message} is a
+   * plain sentence in its place — #4017. The screen puts it behind a Details
+   * toggle: the character or element a parser stopped at helps whoever
+   * reports a bug, and nobody else.
+   */
+  readonly detail?: string;
 }
 
 export type SaveOutcome =
   | { readonly status: 'saved'; readonly record: RouteRecord }
   | { readonly status: 'refused'; readonly refusal: SaveRefusal };
 
-function refuse(code: SaveRefusal['code'], message: string): SaveOutcome {
-  return { status: 'refused', refusal: { code, message } };
+function refuse(code: SaveRefusal['code'], message: string, detail?: string): SaveOutcome {
+  return {
+    status: 'refused',
+    refusal: { code, message, ...(detail === undefined ? {} : { detail }) },
+  };
 }
 
 /**
@@ -155,6 +171,20 @@ export function loopRefusalText(fileName: string, because: string): string {
     `${fileName} was not saved: ${because}. Import it again without “${LOOP_CHECKBOX_LABEL}” ` +
     'turned on to save it as a point-to-point route.'
   );
+}
+
+/**
+ * The plain sentence for an imported file the importer found no usable route
+ * in — #4017, draft wording for the owner. The importer's own message is the
+ * refusal's detail; this names the file and what is missing, and no number.
+ */
+function notARouteText(fileName: string, code: RouteErrorCode): string {
+  if (code === 'no-elevation') {
+    return `${fileName} has no heights in it, so this app cannot make a route from it.`;
+  }
+  return code === 'too-few-points' || code === 'no-distance'
+    ? `${fileName} has no route in it that this app can follow.`
+    : `${fileName} isn’t a route this app can use.`;
 }
 
 /**
@@ -245,16 +275,19 @@ function routeFromDecoder(
         // on it, and acting on it means knowing which of the two was wrong.
         return refuse('not-a-loop', loopRefusalText(options.fileName, error.message));
       }
-      // The importer's own messages already name the problem — "no route points",
-      // "no elevation anywhere" — so they are passed through rather than
-      // replaced with something vaguer.
-      return refuse('not-a-route', error.message);
+      // #4017: the importer's own message names the problem in its terms —
+      // "nothing was found inside a <rte> or a <trk>" — so the rider reads a
+      // plain sentence and the message is kept, word for word, as the detail.
+      return refuse('not-a-route', notARouteText(options.fileName, error.code), error.message);
     }
     if (error instanceof ActivityXmlError || error instanceof FitDecodeError) {
       // Both codecs' messages name the field, the rule and an offset, never a
       // coordinate (ADR 0004 decision D), so they are safe to pass through.
       return refuse(
         'unreadable-file',
+        `${options.fileName} isn’t a route this app can read.`,
+        // #4017's plain sentence for the rider; #2741's, which names the
+        // format the bytes were read as, is the detail behind the toggle.
         `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: ${error.message}`,
       );
     }

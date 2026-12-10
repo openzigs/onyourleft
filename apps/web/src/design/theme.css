@@ -1715,6 +1715,19 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 /*
+ * #4010: cards stacked in one column — a phone, or a pane under 40rem — are
+ * spaced by the gap the grid below and Home's and Games' grids use
+ * (`--oyl-space-md`). Analysis' four cards sat edge to edge on a phone, unlike
+ * every other screen. Zero specificity (`:where`), so inside the grid its own
+ * gap spaces them and `margin-block: 0` there still wins. Not the Games page:
+ * `.oyl-games` and the course lists are grids at every width, their own gap spacing the cards,
+ * and the margin would add to it (16 px became 32).
+ */
+:where(.oyl-sections:not(.oyl-games, .oyl-game-courses__list) > .oyl-panel + .oyl-panel) {
+  margin-block-start: var(--oyl-space-md);
+}
+
+/*
  * Across every column: a title that heads the sections (Camera's), and a
  * section holding a table, which a column would make scroll sideways inside
  * its region for no reason but the column (`design/ScrollTable.tsx`). Outside
@@ -1762,34 +1775,18 @@ ul.oyl-sections.oyl-game-courses__list {
    * list of works in one column cost more height per work than the measure
    * did. In tracks of at least 18rem, which a landscape tablet's `main` holds
    * three of and an upright one two, a work costs a fraction of its height.
+   * Since #4016 the packages are listed inside a disclosure of their own, one
+   * level down.
    */
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > .oyl-sections__long > ul {
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair) > .oyl-sections__long > ul,
+  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
+    > .oyl-sections__long
+    > details
+    > ul {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr));
     gap: var(--oyl-space-sm) var(--oyl-space-xl);
     align-items: start;
-  }
-
-  /*
-   * A work that took many files (a kit of models, a font's weights) would be
-   * the tallest item of its row by its file list alone — 2102 px in an 18rem
-   * track for a kit of 25 — so it takes the whole row and its files flow
-   * into the same tracks as the works.
-   */
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
-    > .oyl-sections__long
-    > ul
-    > li:has(> ul > li:nth-child(6)) {
-    grid-column: 1 / -1;
-  }
-
-  .oyl-sections:not(.oyl-sections--broad, .oyl-sections--pair)
-    > .oyl-sections__long
-    > ul
-    > li:has(> ul > li:nth-child(6))
-    > ul {
-    columns: 18rem;
-    column-gap: var(--oyl-space-xl);
   }
 
   /* Its prose keeps the measure, as the paragraphs straight under `main` do. */
@@ -2381,6 +2378,16 @@ ul.oyl-sections.oyl-game-courses__list {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
   gap: var(--oyl-space-sm);
+}
+
+/*
+ * #3687: every answer and way on in the offer at least 48 × 48 CSS px, as on
+ * Find your threshold — the rider is on the bike, just off a maximal effort.
+ * `rideview.browser.spec.ts` measures it.
+ */
+.oyl-threshold-offer .oyl-button {
+  min-height: 3rem;
+  min-width: 3rem;
 }
 
 /*
@@ -3142,12 +3149,17 @@ ul.oyl-sections.oyl-game-courses__list {
 }
 
 .oyl-main:focus {
+  /*
+   * #4011: `main` is never focused by a key — it is out of the tab order —
+   * only by the app, on a route change and on the skip link, and a ring round
+   * the whole page says nothing about where focus is. Chromium does treat that
+   * scripted focus as `:focus-visible` on a page nobody has pressed yet or
+   * after a key, and the page wore a ring then; this selector outranks the
+   * global `:focus-visible` rule and covers both. Every other ring is
+   * untouched. (The comment sits inside the rule: `theme.a11y.test.ts` reads
+   * the selector in front of each `outline: none`.)
+   */
   outline: none;
-}
-
-.oyl-main:focus-visible {
-  outline: 3px solid var(--oyl-color-focus);
-  outline-offset: -3px;
 }
 
 /*
@@ -3575,10 +3587,16 @@ a.oyl-button {
  * Each segment is a label wrapping its radio, so the 44 px floor is the one
  * `label:has(> input[type='radio'])` declares above (SC 2.5.5, measured the
  * #316 way by `browser/button-hierarchy.browser.spec.ts` §"#668 — a segmented
- * control at …" and §"#668 — the segment target is declared"). The radio
- * itself stays drawn: its dot is the state told by SHAPE, beside the
- * `selected` fill and the doubled border (SC 1.4.1). Keyboard focus rings the radio with the one focus
- * style; the ring lands on the segment's own fill, a declared pair.
+ * control at …" and §"#668 — the segment target is declared").
+ *
+ * ⚠️ **One style, a filled segment, and no radio dot inside it** — #4007. Until
+ * then the radio stayed drawn inside each filled segment, a radio and a button
+ * at once. The radio is still the control (laid over the segment at
+ * `opacity: 0`, as `.oyl-file__input` is, below), so a press lands on it and it
+ * keeps the tab stop and the arrow keys; the segment is what is drawn. The
+ * chosen one is told by the `selected` fill and by WEIGHT, the doubled border,
+ * as an on toggle is (SC 1.4.1), and by a double border under forced colours.
+ * Keyboard focus rings the SEGMENT with the one focus style.
  *
  * Four or more options are not a segmented control: they are a `<select>`
  * (Activities' sort, #660).
@@ -3604,6 +3622,9 @@ a.oyl-button {
  * border like tiles. Only the group's first and last segments are rounded.
  * `button-hierarchy.browser.spec.ts` §"#668 — a segmented control at 320×256"
  * wraps the three-option specimen and measures every segment inside the row.
+ *
+ * Options whose labels are sentences (*How you are riding*) do not wrap into
+ * a ragged row: they are a STACK, `.oyl-segmented--stacked` below (#4007).
  */
 .oyl-segmented__options {
   display: flex;
@@ -3613,6 +3634,7 @@ a.oyl-button {
 }
 
 .oyl-segmented__options > label {
+  position: relative;
   cursor: pointer;
   padding: 0 var(--oyl-space-md);
   border: 2px solid var(--oyl-color-accent-text);
@@ -3641,6 +3663,65 @@ a.oyl-button {
   background: var(--oyl-color-selected);
   color: var(--oyl-color-accent-hover);
   box-shadow: inset 0 0 0 2px var(--oyl-color-accent-text);
+}
+
+/*
+ * A STACK OF FULL-WIDTH SEGMENTS — #4007, for options whose labels are
+ * sentences. As a wrapping row, *How you are riding*'s three fell one-then-two
+ * on a 390 px phone, of different widths, the second row's borders laid over
+ * the first's. One option to a row at every width, each the group's full
+ * width, joined top to bottom by the −2px block margin above; the first is
+ * rounded at the top and the last at the bottom.
+ */
+.oyl-segmented--stacked > .oyl-segmented__options {
+  flex-direction: column;
+  flex-wrap: nowrap;
+  padding-inline-start: 0;
+}
+
+.oyl-segmented--stacked > .oyl-segmented__options > label {
+  margin-inline-start: 0;
+}
+
+.oyl-segmented--stacked > .oyl-segmented__options > label:first-child {
+  border-start-end-radius: var(--oyl-radius);
+  border-end-start-radius: 0;
+}
+
+.oyl-segmented--stacked > .oyl-segmented__options > label:last-child {
+  border-start-end-radius: 0;
+  border-end-start-radius: var(--oyl-radius);
+}
+
+/*
+ * The radio inside a segment or a chip — #4007. Still the control, and still
+ * where a press lands: laid over the whole label at `opacity: 0`, the way the
+ * file picker's input is laid over its button (`.oyl-file__input`), so it
+ * keeps its tab stop, its group's arrow keys and its name. What is drawn is
+ * the segment or the chip, so a group is ONE control style — never a radio dot
+ * inside a filled button — and the keyboard ring is drawn on the label.
+ */
+.oyl-segmented__options > label > input[type='radio'],
+.oyl-chips__options > label > input[type='radio'] {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.oyl-segmented__options > label:has(> input:focus-visible),
+.oyl-chips__options > label:has(> input:focus-visible) {
+  outline: 3px solid var(--oyl-color-focus);
+  outline-offset: 2px;
+  /*
+   * Every label is `position: relative` and overlaps the next by the border
+   * width, so the next one would paint over the ring's shared edge. Lift the
+   * focused one above its neighbours so the ring is whole.
+   */
+  z-index: 1;
 }
 
 /*
@@ -4910,6 +4991,30 @@ a.oyl-button {
 }
 
 /*
+ * #4010: Analysis' ride picker reads at the body size, not `.oyl-input`'s
+ * large one, so a saved ride's label fits a 320 px phone with its chevron:
+ * `sections.browser.spec.ts` §"#4010" measures the longest such label in this
+ * font against the picker's room. 1rem is also the size under which iOS
+ * zooms the page on focus, so it is the floor.
+ */
+select.oyl-ride-picker {
+  font-size: var(--oyl-font-size-md);
+}
+
+/*
+ * #4010: Analysis' two threshold fields, each its label over its box, so the
+ * two read the same whatever the width. Inline, the shorter label kept its box
+ * beside it and the longer wrapped its box under it, two layouts in one form.
+ */
+.oyl-threshold-field {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--oyl-space-xs);
+  margin: 0;
+}
+
+/*
  * #2839, the owner's ruling of 2026-11-20: the calorie panel's *Sex* is a
  * reading of the rider choice above, not a control, so a term and its value on
  * one line of their own, with no `dd` indent.
@@ -5506,9 +5611,12 @@ p > label + input[type='file'] {
  * game's *Race your own best*, *Ride against a pacer* and *Ride in a wind*;
  * Routes' *It is a loop*; Settings' announcements, sounds, game world and map
  * tiles; Camera's *Keep the pictures* and *Pause my ride when nobody is on the
- * bike*. **Which stay checkboxes, and why.** Every box that AGREES to
- * something — the camera's acknowledgements, being raced by another rider
- * (#793), the side camera's pictures and the hosted model's — because "I
+ * bike*; and since #4009 a ride's *Allow other riders to race a ghost of this
+ * ride* (#793), which the pre-beta walkthrough found drawn as the browser's own
+ * box on a page of the app's controls — a per-ride permission, revocable at
+ * any time, off by default. **Which stay checkboxes, and why.** Every box that
+ * AGREES to something — the camera's acknowledgements, the side camera's
+ * pictures and the hosted model's — because "I
  * agree" ticked is a statement the rider made, where a switch reads as a
  * preference flipped, and ADR 0029's consents must not read lighter than they
  * are; and Segments' choice of efforts to compare, which is a SELECTION of
@@ -5569,8 +5677,10 @@ input[type='checkbox'][role='switch']:disabled {
  * control at three): a `fieldset` of NATIVE radios, each label a separate
  * rounded chip, wrapping. The platform supplies the arrow keys and the group's
  * one tab stop. The 44 px floor is #667's on a radio row; the chosen chip is
- * told by its radio's dot (SHAPE), a doubled `accentText` edge and the `selected`
- * fill — the same three marks as a segment.
+ * told by a doubled `accentText` edge and the `selected` fill — the same marks
+ * as a segment. Since #4007 its radio is laid over the chip undrawn, as a
+ * segment's is (`.oyl-segmented__options` above), so a chip is not a radio dot
+ * inside a filled button.
  */
 .oyl-chips {
   border: 0;
@@ -5591,6 +5701,7 @@ input[type='checkbox'][role='switch']:disabled {
 }
 
 .oyl-chips__options > label {
+  position: relative;
   cursor: pointer;
   padding: 0 var(--oyl-space-md);
   border: 2px solid var(--oyl-color-border);
@@ -5864,6 +5975,39 @@ select.oyl-input {
   color: var(--oyl-color-ink-muted);
   margin: 0;
   min-inline-size: 6em;
+}
+
+/*
+ * #4014: the place search and *Go to where you ride*, one row above the
+ * strip that wraps on a phone, and the search's answers as a row of buttons
+ * spaced as the map's own. The status line takes no room while it is empty.
+ */
+.oyl-planner__find,
+.oyl-planner__find > form,
+.oyl-planner__places {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-planner__find {
+  margin-block: var(--oyl-space-sm);
+}
+
+.oyl-planner__place {
+  inline-size: 14rem;
+  max-inline-size: 100%;
+}
+
+.oyl-planner__found > p {
+  margin-block: var(--oyl-space-xs);
+}
+
+.oyl-planner__places {
+  list-style: none;
+  margin-block: var(--oyl-space-sm);
+  padding: 0;
 }
 
 /* The strip sits on the map, so the map's own gap above it is the strip's. */
@@ -7484,7 +7628,44 @@ select.oyl-input {
   font-family: inherit;
   font-size: var(--oyl-font-size-md);
   line-height: 1.55;
-  resize: vertical;
+  /* #4009: no native resize grip — the box grows with what is written, where
+     the engine sizes a field to its content, between its rows' height and a
+     screenful; elsewhere it keeps its rows and scrolls inside. */
+  resize: none;
+  field-sizing: content;
+  min-block-size: 8rem;
+  max-block-size: 24rem;
+}
+
+/*
+ * #4009: under a ride's note, the lead of what happens to it, and *How notes
+ * are used* — the rest of the disclosure — as a link-like press. A 44 px row,
+ * #667's floor for a control.
+ */
+.oyl-rider-text__how > summary {
+  display: block;
+  align-content: center;
+  min-block-size: 2.75rem;
+  box-sizing: border-box;
+  cursor: pointer;
+  color: var(--oyl-color-accent-text);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.oyl-rider-text__how > summary::-webkit-details-marker {
+  display: none;
+}
+
+/*
+ * #4009: a ride's own *Export* and *Delete*, at the head of its page. Side by
+ * side, wrapping on the narrowest phone; each keeps `.oyl-button`'s target.
+ */
+.oyl-ride-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+  margin-block: 0 var(--oyl-space-md);
 }
 
 /*
@@ -7799,6 +7980,32 @@ select.oyl-input {
 
 .oyl-map-frame > .oyl-map {
   margin-top: 0;
+}
+
+/*
+ * #4014: where the map has no streets, a sentence on its top left corner
+ * instead of an empty square (`map/MapPanel.tsx`). The slot is the live
+ * region, on the page from the start and empty while the view has streets.
+ * It takes no pointer, so a tap on the planner's map under it still places a
+ * waypoint. Ink on surface, a declared pair in both palettes.
+ */
+.oyl-map__notice-slot {
+  left: var(--oyl-space-sm);
+  pointer-events: none;
+  position: absolute;
+  right: var(--oyl-space-sm);
+  top: var(--oyl-space-sm);
+  z-index: 1;
+}
+
+.oyl-map__notice {
+  background: var(--oyl-color-surface);
+  border: 1px solid var(--oyl-color-border);
+  border-radius: var(--oyl-radius);
+  color: var(--oyl-color-ink);
+  margin: 0;
+  max-width: 32rem;
+  padding: var(--oyl-space-xs) var(--oyl-space-sm);
 }
 
 .oyl-map--direct {
@@ -15179,11 +15386,18 @@ html:has(.oyl-open-world__go) {
      box-shadow — two of the three ways an on toggle is told apart. The third
      is drawn in a way the forced palette keeps: a double border, two pixels
      wider, with the padding taking the two back so the box does not move. A
-     segment keeps its radio's dot, which the platform draws in system colours. */
+     chosen segment is drawn the same way since #4007, which stopped drawing
+     its radio's dot. */
   .oyl-button--toggle[aria-pressed='true'] {
     border-style: double;
     border-width: 4px;
     padding: calc(var(--oyl-space-sm) - 2px) calc(var(--oyl-space-md) - 2px);
+  }
+
+  .oyl-segmented__options > label:has(> input:checked) {
+    border-style: double;
+    border-width: 4px;
+    padding: 0 calc(var(--oyl-space-md) - 2px);
   }
 
   /* #994: a switch is handed back to the platform, which draws a checkbox in

@@ -23,9 +23,10 @@ import { athleteId } from '@onyourleft/store';
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
-import { OSM_ATTRIBUTION } from '../map/basemap';
+import { OSM_ATTRIBUTION, readBasemapConfig, type BasemapConfig } from '../map/basemap';
 import type { MapPointerHandlers } from '../map/port';
 import { STUB_MAP_CENTRE, stubMapPort, type RecordedMap, type StubMapPort } from '../map/testing';
+import { MAP_TILES_STORAGE_KEY } from '../map/tiles-preference';
 import { addWaypoint, emptyDraft, type RouteDraft } from '../routing/draft';
 import type { DraftStorage } from '../routing/draft-storage';
 import { EMPTY_PLANNER_VIEW, viewAround } from '../routing/map-edit';
@@ -40,7 +41,18 @@ import {
   typeInto,
   type Mounted,
 } from '../testing/mount';
-import { PLANNER_MAP_FAILED_TEXT, PLANNER_MAP_TEXT, RouteBuilderView } from './RouteBuilderView';
+import {
+  FIND_PLACE_LABEL,
+  GO_WHERE_YOU_RIDE_LABEL,
+  NO_PLACES_FOUND_TEXT,
+  NO_RIDING_PLACE_TEXT,
+  PLANNER_MAP_FAILED_TEXT,
+  PLANNER_MAP_TEXT,
+  placesFoundText,
+  RIDING_PLACE_OUTSIDE_TEXT,
+  RouteBuilderView,
+  SHOWING_RIDING_PLACE_TEXT,
+} from './RouteBuilderView';
 
 const BASEMAP = {
   archiveUrl: 'https://tiles.example.org/basemap.pmtiles',
@@ -89,6 +101,10 @@ async function open(
     now?: () => number;
     ridingPlace?: () => Promise<GeographicPosition | undefined>;
     draft?: RouteDraft;
+    /** The basemap: a test archive unless given — the published one has a known coverage (#4014). */
+    basemap?: BasemapConfig;
+    /** Map tiles off, as the Settings switch turns them (#4014). */
+    tilesOff?: boolean;
   } = {},
 ): Promise<Planner> {
   const engine = stubMapPort();
@@ -106,8 +122,15 @@ async function open(
             ? () => Promise.reject(new Error('no chunk'))
             : () => Promise.resolve(engine)
         }
-        basemap={BASEMAP}
-        preferences={undefined}
+        basemap={options.basemap ?? BASEMAP}
+        preferences={
+          options.tilesOff === true
+            ? {
+                getItem: (key) => (key === MAP_TILES_STORAGE_KEY ? 'off' : null),
+                setItem: () => undefined,
+              }
+            : undefined
+        }
         routes={routes}
         now={options.now}
         ridingPlace={options.ridingPlace}
@@ -255,6 +278,167 @@ describe('a new route opens where the rider rides — #3184', () => {
     expect(asked).toBe(0);
     expect(planner.map().bounds[0]).not.toEqual(viewAround(DENVER));
     expect(planner.map().bounds[0]).not.toEqual(EMPTY_PLANNER_VIEW);
+  });
+});
+
+describe('never on an empty map, and somewhere else to look — #4014', () => {
+  /** The published archive, whose coverage this client knows: the US boxes. */
+  const PUBLISHED = readBasemapConfig({}) as BasemapConfig;
+  const DENVER = at(39.74, -104.99);
+  const LONDON = at(51.5, -0.12);
+
+  function searchBox(view: Mounted): HTMLInputElement | undefined {
+    const label = queryAll<HTMLLabelElement>(view.container, 'label').find(
+      (each) => each.textContent === FIND_PLACE_LABEL,
+    );
+    const input = label === undefined ? null : document.getElementById(label.htmlFor);
+    return input instanceof HTMLInputElement ? input : undefined;
+  }
+
+  async function search(view: Mounted, query: string): Promise<void> {
+    const input = searchBox(view);
+    if (input === undefined) throw new Error('the planner has no place search');
+    await typeInto(input, query);
+    const form = input.closest('form');
+    if (form === null) throw new Error('the search box is in no form');
+    await submitForm(form);
+  }
+
+  function said(view: Mounted): string {
+    return view.container.querySelector('.oyl-planner__found')?.textContent ?? '';
+  }
+
+  it('opens on the whole-country view rather than on a place the map has no streets for', async () => {
+    const planner = await open({ basemap: PUBLISHED, ridingPlace: () => Promise.resolve(LONDON) });
+    expect(planner.map().bounds).toEqual([EMPTY_PLANNER_VIEW]);
+    // …which is inside the coverage, so the map says nothing over it.
+    expect(planner.view.container.querySelector('.oyl-map__notice')).toBeNull();
+  });
+
+  it('still opens around a place the map has streets for', async () => {
+    const planner = await open({ basemap: PUBLISHED, ridingPlace: () => Promise.resolve(DENVER) });
+    expect(planner.map().bounds).toEqual([viewAround(DENVER)]);
+  });
+
+  it('opens on any place with a self-hoster’s archive, whose coverage it does not know', async () => {
+    const planner = await open({ ridingPlace: () => Promise.resolve(LONDON) });
+    expect(planner.map().bounds).toEqual([viewAround(LONDON)]);
+  });
+
+  it('says so on the map once the rider moves it where there are no streets', async () => {
+    const planner = await open({ basemap: PUBLISHED });
+    const made = planner.map();
+    expect(planner.view.container.querySelector('.oyl-map__notice')).toBeNull();
+    made.view = viewAround(LONDON);
+    await act(async () => {
+      made.moved?.();
+      await Promise.resolve();
+    });
+    expect(planner.view.container.querySelector('.oyl-map__notice')?.textContent).toContain(
+      'There is no map here',
+    );
+  });
+
+  it('finds a place the map has loaded by name, and flies the map there when it is chosen', async () => {
+    const planner = await open({ basemap: PUBLISHED });
+    const lakeside = { name: 'Lakeside', position: at(39.78, -105.06) };
+    const lakewood = { name: 'Lakewood', position: at(39.7, -105.08) };
+    planner.map().loadedPlaces = [
+      lakeside,
+      { name: 'Golden', position: at(39.75, -105.22) },
+      lakewood,
+    ];
+
+    await search(planner.view, 'lake');
+    expect(said(planner.view)).toBe(placesFoundText(2));
+    const answers = queryAll(planner.view.container, '.oyl-planner__places button').map(
+      (button) => button.textContent,
+    );
+    expect(answers).toEqual(['Lakeside', 'Lakewood']);
+    expect(planner.map().shown).toEqual([]);
+
+    await activateWithKeyboard(buttonNamed(planner.view, 'Lakewood'));
+    await settle();
+    // Read back off the map: it was asked to show that place, and only that.
+    expect(planner.map().shown).toEqual([lakewood.position]);
+    expect(queryAll(planner.view.container, '.oyl-planner__places button')).toHaveLength(0);
+    expect(said(planner.view)).toBe('The map shows Lakewood.');
+    // A search is not an edit: no waypoint was placed.
+    expect(waypoints(planner)).toEqual([]);
+  });
+
+  it('says how to find a place the map has not loaded, and moves nothing', async () => {
+    const planner = await open({ basemap: PUBLISHED });
+    planner.map().loadedPlaces = [{ name: 'Golden', position: at(39.75, -105.22) }];
+    await search(planner.view, 'Boulder');
+    expect(said(planner.view)).toBe(NO_PLACES_FOUND_TEXT);
+    expect(queryAll(planner.view.container, '.oyl-planner__places button')).toHaveLength(0);
+    expect(planner.map().shown).toEqual([]);
+  });
+
+  it('has no place search with map tiles off, where the map has no place names', async () => {
+    const planner = await open({
+      basemap: PUBLISHED,
+      tilesOff: true,
+      ridingPlace: () => Promise.resolve(DENVER),
+    });
+    expect(planner.engine.created).toHaveLength(1);
+    expect(searchBox(planner.view)).toBeUndefined();
+    // Going to where the rider rides needs only a map to move.
+    expect(buttonNamed(planner.view, GO_WHERE_YOU_RIDE_LABEL)).toBeDefined();
+  });
+
+  it('has neither with no map to move', async () => {
+    const planner = await open({ map: 'failing', ridingPlace: () => Promise.resolve(DENVER) });
+    expect(searchBox(planner.view)).toBeUndefined();
+    expect(planner.view.container.textContent).not.toContain(GO_WHERE_YOU_RIDE_LABEL);
+  });
+
+  it('goes to where the rider rides, read when it is pressed, even on a kept draft', async () => {
+    let asked = 0;
+    const kept = [at(39.6, -105.2), at(39.61, -105.2)].reduce(
+      (draft, point) => addWaypoint(draft, point, 'freehand').draft,
+      emptyDraft(),
+    );
+    const planner = await open({
+      basemap: PUBLISHED,
+      draft: kept,
+      ridingPlace: () => {
+        asked += 1;
+        return Promise.resolve(DENVER);
+      },
+    });
+    expect(asked).toBe(0);
+    await activateWithKeyboard(buttonNamed(planner.view, GO_WHERE_YOU_RIDE_LABEL));
+    await settle();
+    expect(asked).toBe(1);
+    expect(planner.map().shown).toEqual([DENVER]);
+    expect(said(planner.view)).toBe(SHOWING_RIDING_PLACE_TEXT);
+  });
+
+  it('does not fly to where the rider rides when the map has no streets there', async () => {
+    const planner = await open({ basemap: PUBLISHED, ridingPlace: () => Promise.resolve(LONDON) });
+    await activateWithKeyboard(buttonNamed(planner.view, GO_WHERE_YOU_RIDE_LABEL));
+    await settle();
+    expect(planner.map().shown).toEqual([]);
+    expect(said(planner.view)).toBe(RIDING_PLACE_OUTSIDE_TEXT);
+  });
+
+  it('says there is nowhere to go when the device holds no place', async () => {
+    const planner = await open({
+      basemap: PUBLISHED,
+      ridingPlace: () => Promise.resolve(undefined),
+    });
+    await activateWithKeyboard(buttonNamed(planner.view, GO_WHERE_YOU_RIDE_LABEL));
+    await settle();
+    expect(planner.map().shown).toEqual([]);
+    expect(said(planner.view)).toBe(NO_RIDING_PLACE_TEXT);
+  });
+
+  it('offers no way to where the rider rides with no store to read it from', async () => {
+    const planner = await open({ basemap: PUBLISHED });
+    expect(searchBox(planner.view)).toBeDefined();
+    expect(planner.view.container.textContent).not.toContain(GO_WHERE_YOU_RIDE_LABEL);
   });
 });
 
