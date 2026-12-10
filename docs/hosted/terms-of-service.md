@@ -4,7 +4,7 @@
 > the owner ruled on 2026-12-04 that the hosted beta goes ahead without counsel (ADR 0105,
 > amendment of 2026-12-04, point 2).
 
-- **Date of this draft**: 2026-12-08.
+- **Date of this draft**: 2026-12-09.
 - **Issue**: [#3515](https://github.com/openzigs/onyourleft/issues/3515), under the hosted-service
   epic [#3504](https://github.com/openzigs/onyourleft/issues/3504). ADR 0105 D-4, D-8 and its
   amendment of 2026-12-04; ADR 0106 and its amendment of the same date.
@@ -83,8 +83,10 @@ are short on purpose. If anything here is unclear, write to us (section 12).
 ## 4. What is free, and what is not
 
 - **Signing up is free during the beta.** Sync, history and private rooms are free within this
-  server's limits, and each rider has 3 free AI write-ups on our key, given once. Nothing else runs
-  on our key. When they are used up, you can still use your own AI key.
+  server's limits, and each rider has 3 free AI write-ups on our key, given once, and, where this
+  server offers them, some minutes a month of the AI pacer and AI bots on our key. Nothing else runs
+  on our key. When the write-ups are used up, you can still use your own AI key; when the minutes
+  are, your rides carry on with the app's own pacer and bots.
 - **There is no paid plan yet.** No checkout is open, and we will not charge you anything under these
   terms. If a paid plan opens, it comes with its own terms of sale, which you would read and accept
   before paying anything.

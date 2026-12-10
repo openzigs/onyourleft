@@ -64,8 +64,10 @@
 
 import {
   readAllowanceSettings,
+  readShareSettings,
   type AllowanceSettings,
   type RawAllowanceSettings,
+  type RawShareSettings,
 } from './analysis/allowance-settings.ts';
 import { isReasoningTokens, MAXIMUM_REASONING_TOKENS } from './analysis/model-turn.ts';
 import { isAddress, normalisedAddress } from './client-address.ts';
@@ -81,6 +83,7 @@ import {
   type PublicRoomThresholds,
 } from './moderation/eligibility.ts';
 import type { Moderators } from './moderation/moderation.ts';
+import { BUILT_DOCUMENTS } from './documents/built.ts';
 import { readLegalSettings, type LegalSettings, type RawLegalSettings } from './legal.ts';
 import { readTermsSettings, type RawTermsSettings, type TermsSettings } from './terms.ts';
 import {
@@ -129,7 +132,12 @@ export const MAXIMUM_INSTANCE_NAME_LENGTH = 64;
 
 /** The raw values, as the environment gives them. */
 export interface RawConfig
-  extends RawLegalSettings, RawTermsSettings, RawSecurityTxtSettings, RawAllowanceSettings {
+  extends
+    RawLegalSettings,
+    RawTermsSettings,
+    RawSecurityTxtSettings,
+    RawAllowanceSettings,
+    RawShareSettings {
   readonly host?: string | undefined;
   readonly port?: string | undefined;
   readonly commit?: string | undefined;
@@ -137,6 +145,13 @@ export interface RawConfig
   readonly registration?: string | undefined;
   readonly usernames?: string | undefined;
   readonly tlsEndsOnBox?: string | undefined;
+  /** `OYL_INSTANCE_PROJECT_DOCUMENTS`: `on` serves the project's own documents (#4006). */
+  readonly projectDocuments?: string | undefined;
+  /**
+   * `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE`: `on` serves the Consumer Health
+   * Data page too, once the owner has approved its text (#3515).
+   */
+  readonly consumerHealthDataPage?: string | undefined;
   readonly ownerKey?: string | undefined;
   readonly deputyKey?: string | undefined;
   readonly publicRoomMinAccountDays?: string | undefined;
@@ -341,6 +356,21 @@ export interface Config {
    */
   readonly terms: TermsSettings | null;
   /**
+   * Whether this is the project's own hosted instance, which serves the
+   * project's documents (#4006, `documents/documents.ts`): the privacy
+   * policy, the Consumer Health Data page and the page for deleting an
+   * account, and the hosted terms at `/terms` when no terms file is named.
+   * Absent or `false` on every other instance.
+   */
+  readonly projectDocuments?: boolean;
+  /**
+   * Whether the project's instance also serves the Consumer Health Data page
+   * (#3515, `documents/documents.ts` §`servedDocuments`): off until its
+   * operator turns it on, which waits on the owner's approval of the text,
+   * so a deploy never publishes a draft. Absent or `false` everywhere else.
+   */
+  readonly consumerHealthDataPage?: boolean;
+  /**
    * What `/.well-known/security.txt` says (#3733, `security-txt.ts`), or
    * `null` for no file and a `404`: never a default. An `Expires` more than a
    * year ahead is a refusal to start; one that has passed starts, and the
@@ -353,6 +383,12 @@ export interface Config {
    * which meters nothing.
    */
   readonly allowance?: AllowanceSettings;
+  /**
+   * The operator's key is offered to other riders (#3512, ADR 0105 D-6.1):
+   * only on an instance declared the hosted one, and only under the
+   * allowance. Absent: a hosted job runs on the rider's own key alone.
+   */
+  readonly shareModelKey?: true;
 }
 
 /**
@@ -559,11 +595,50 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
     }
   }
 
+  let projectDocuments = false;
+  if (present(raw.projectDocuments)) {
+    const value = raw.projectDocuments.trim().toLowerCase();
+    if (value === 'on' || value === 'off') {
+      projectDocuments = value === 'on';
+    } else {
+      problems.push('OYL_INSTANCE_PROJECT_DOCUMENTS must be on or off.');
+    }
+  }
+  // #3515: the Consumer Health Data page waits on the owner's approval of its
+  // text, so it is off unless the operator says otherwise, and only the
+  // project's instance, which serves the documents, can say it.
+  let consumerHealthDataPage = false;
+  if (present(raw.consumerHealthDataPage)) {
+    const value = raw.consumerHealthDataPage.trim().toLowerCase();
+    if (value !== 'on' && value !== 'off') {
+      problems.push('OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE must be on or off.');
+    } else if (value === 'on' && !projectDocuments) {
+      problems.push(
+        'OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on needs OYL_INSTANCE_PROJECT_DOCUMENTS=on.',
+      );
+    } else {
+      consumerHealthDataPage = value === 'on';
+    }
+  }
+
   const legal = readLegalSettings(raw, problems);
-  const terms = readTermsSettings(raw, problems);
+  // #4006: the project's instance publishes the hosted terms it carries, from
+  // the date its operator gives them, unless a terms file is named. No date,
+  // no terms: the date is how riders are told of a change (`terms.ts`).
+  const builtInTerms =
+    projectDocuments &&
+    !present(raw.termsText) &&
+    raw.termsFileUnreadable !== true &&
+    present(raw.termsVersion);
+  const terms = readTermsSettings(
+    builtInTerms ? { ...raw, termsText: BUILT_DOCUMENTS.hostedTerms } : raw,
+    problems,
+  );
   const securityTxt = readSecurityTxtSettings(raw, problems, now);
   // #3513: the hosted instance's AI allowance; unset, nothing is metered.
   const allowance = readAllowanceSettings(raw, problems);
+  // #3512: Share mode, honoured only on the declared hosted instance.
+  const share = readShareSettings(raw, allowance, problems);
 
   if (problems.length > 0 || sourceUrl === undefined) {
     return { ok: false, problems };
@@ -601,8 +676,11 @@ export function readConfig(raw: RawConfig, now: Date = new Date()): ConfigResult
       name: instanceName,
       legal,
       terms,
+      projectDocuments,
+      consumerHealthDataPage,
       securityTxt,
       ...(allowance === undefined ? {} : { allowance }),
+      ...(share.shareModelKey ? { shareModelKey: true as const } : {}),
     },
   };
 }

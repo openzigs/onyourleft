@@ -137,13 +137,14 @@ rides the seeded race and fails on late answers.
 ride: `pnpm run group-ride:harness` from `apps/web` (`node tools/group-ride-harness/run.mjs`;
 `-- --rider <name>,… --course <name>,…` rides only those). "The rules" are everything the session
 rides: `packages/domain/src/group-ride/` (plan, rotation, no-drop, cues, step), the draft and the
-group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-three scripted riders (`steady`,
+group physics, and `src/game/group-ride/ride-group.ts`. It rides twenty-four scripted riders (`steady`,
 `surger`, `gap-opener`, `weak` at 60 %, `absent` for three minutes, `never-presses`, and the owner's
 `fixed-power` at 120 W, #3444's `follows-6m`, `follows-12m` and `wanders-15m`, `climb-stop`, three
 minutes on a climb, #3405, #3466's `sweep-wheel-6m` and `sweep-wheel-12m`, who take the sweep's
 wheel, and #3502's `screen`, who steers by the drawing and the HUD, the steady
 efforts `effort-150` to `effort-250`, `presses-holds` and `breaks-away`, #3443's `presses-when-told`,
-#3446's `sits-in` and #3760's `brief-stop`, whose stop and start again a case rides twice)
+#3446's `sits-in`, #3760's `brief-stop`, whose stop and start again a case rides twice, and
+#3406's `crest-stop`, three minutes just short of a crest)
 over three synthetic 6 km courses (flat, hilly, rolling); `told.climb.test.ts` also rides
 `presses-when-told` up a 6 km climb with five bots, where a rider waiting to be told once pulled
 for its whole length, and **`holds-target.flat.test.ts` rides #3593's road** (one 4 % climb, then
@@ -173,8 +174,8 @@ it, never `off-the-front`, and one re-seat for a real break.
 `sample-rides.rolling.test.ts` (#3593) rides the sample rides of 2026-12-01 from rest over 2 % and
 3 % rollers at 22 mph: a steady 180 W and 200 W are never *Ahead* with no break, the front stays
 under the target and 5.5 % after the rider's pull, the line loses its speed to a hill as a rider
-does, an attack is still counted, and a drop ride leaves with the rider. A stop just
-before a crest is not ridden yet: #3406 is what it found (`riders.ts` §`ABSENT_FROM_SECONDS`).
+does, an attack is still counted, and a drop ride leaves with the rider. A stop on a
+climb and one just short of a crest are ridden by `climb-stop` (#3405) and `crest-stop` (#3406).
 
 From the layout tree of CLAUDE.md §2, under `apps/web/`:
 
@@ -1033,7 +1034,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ON, through its course picker (`game/courses.ts`
                         §`coursesFor`, `?play=delivery`), which counts the
                         same way, and offers no course without the realistic
-                        world. **The press**, in `GameView`:
+                        world. Since #2579 a course chosen there opens
+                        Delivery's OWN setup (`StageChooser.tsx`
+                        §`DeliverySetup`, the page titled *Delivery*): the
+                        notices, Ride, the course and its round, no cards,
+                        loadout or rooms, and *All ride options* for the
+                        whole setup. **The press**, in `GameView`:
                         `ride-round.ts` §`startDeliveryRide` reads the week
                         and `assist-preference.ts` (#1813), draws ONE seed,
                         and `targets.ts` picks the houses (#1808, #1856) and
@@ -1256,7 +1262,31 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through the live region
                         (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
                         PHONE, where a third row does not fit (`theme.css`
-                        §"#3631"; a pad still steps it). Three inputs, one press: the lane
+                        §"#3631"; a pad still steps it). **The group's
+                        target** (#3424): *Slower* and *Faster* under the
+                        pull length, one km/h or mph a press in the
+                        rider's units (`groupTargetAfter`), no key and no
+                        pad, a held key one press. `ride-group.ts`
+                        §`pressGroupTarget` sets `session.retarget`;
+                        `GameView` wants its plan of the ROAD LEFT from a
+                        planner of its own (`groupRetargetWant`, domain
+                        `fromOdometer`) and, each frame, takes the answer
+                        once the worker has it (`takeGroupRetarget`): the
+                        new plan, the ledger restarted at the press
+                        (domain `retargetGroupRide`), the press kept with
+                        `targetSpeed` and `takenAt` so a replay takes it on
+                        the same frame. ⚠️ A refused target stays as it
+                        was and the HUD says why (`targetLimit`, cleared at
+                        the next press); a press toward the reach from past
+                        it snaps to its edge, once, and quick presses past
+                        it to the last whole step inside it (`edgeOfReach`).
+                        ⚠️ A press still waiting at the finish is dropped.
+                        The route's cells are made once a route (domain
+                        `plan.ts` §`CELLS`), so the take costs no walk of
+                        the route. NOT DRAWN ON A PHONE,
+                        as the pull length is not, NOR ON A TABLET UPRIGHT
+                        (over the rider at 800×1280; `theme.css` §"#3424").
+                        Three inputs, one press: the lane
                         key toward `GROUP_RIDE_PULL_OFF_SIDE` (**A**, left,
                         one fixed side), the button, and a pad through
                         `GamepadIntents` (`pullOffPadPorts`: a lane change
@@ -1295,9 +1325,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         word). One solve of a 48 km route is 1.6 s on a
                         desk, and the chooser ran up to four on its own
                         thread on every change. ⚠️ A plan reads **the
-                        route and the speed, nothing else**: an answer is
+                        route and the speed, nothing else**, and a ride's
+                        re-plan on *Slower* or *Faster* (#3424) also its
+                        odometer and capacity (`GroupPlanRoad`): an answer is
                         kept under the route's profile object and the
-                        speed (`GROUP_PLANS_KEPT` a route), so the size,
+                        speed (`GROUP_PLANS_KEPT` a route; `keyOf` adds the
+                        road left when there is one), so the size,
                         the kind and the coaching ask nothing. The chooser
                         never solves: `choice.ts` §`groupRideSetup` reads
                         what is KNOWN and lists what it lacks,
@@ -1351,7 +1384,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         press and no rule waits for a step; the ordinary
                         cues are not shown while it runs nor for the shown
                         time of its last sentence. Sitting in ends it with
-                        one sentence. The fact says so
+                        one sentence; a rider brought round by the
+                        hand-over (#3499) ends it at *done* (#3542,
+                        `GROUP_RIDE_CODE_VERSION` **18**). The fact says so
                         (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
                         is handed to it yet (#3423), and after it the ride
                         keeps the walkthrough's speed: changing to the
@@ -1381,6 +1416,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         **The walkthrough** (#3425): started by the setup's
                         *Show me how it works*, held write for write to the
                         same ride at the same factors with no group.
+                        **Slower and Faster** (#3424): five of each and four
+                        more *Faster*, the last refused, pressed on the HUD
+                        through a minute's ride, held write for write to
+                        its twin at the same factors with no press.
                         ⚠️ No sound yet: #3306 adds its ride here
     src/game/group-ride/group-ride-imports-cannot-reach-trainer.test.ts
                         its static half (#3308): the shared walk and
@@ -1669,6 +1708,15 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         before, so the wheels never rolled. Its indicator is
                         lit steadily under reduced motion
                         (`DeliveryDrawInput.steadyIndicators`)
+                        Since #2577 a parcel's landing is SHOWN for 1.5 s
+                        (`ride-round.ts` §`DeliveryRide.landed`, with the
+                        points it moved the score by): a `delivered` ring on
+                        the house, a `missed` cross where it fell (two marker
+                        kinds, 28 triangles an instance, no draw call), the
+                        Score field's word under the score and its
+                        sentence. It is heard once, by #3012's game-bus
+                        `delivery-delivered`; #2577's own cue-bus pair was
+                        dropped as a duplicate (owner, 2026-12-09)
     src/game/delivery/steer.ts, src/game/lanes.ts, src/game/steer-port.ts
                         lane steering in a Delivery round (#1820): three
                         lanes, a steady 0.4 s move between them, keys A and
@@ -2003,7 +2051,9 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `HudReading.detailSaid`, and never live; the
                         countdown follows a pull length the rider changes,
                         #3631) and *Group* (the group's
-                        speed now; under it the average chosen). With no
+                        speed now; with the rider on the front, the speed
+                        the line is asked to ride, never their own, #3543;
+                        under it the average chosen). With no
                         power reading both values are a dash, never a zero.
                         **The cue line** is one sentence per kind of domain
                         `CUE_KINDS` (`GROUP_RIDE_CUE_TEXT`, a record, so a

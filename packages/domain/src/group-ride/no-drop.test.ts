@@ -63,6 +63,7 @@ import {
   type RotationPull,
   type RotationState,
 } from './rotation';
+import { GROUP_RIDE_CODE_VERSION } from './version';
 
 const PLAN_MPS = 8;
 const FLAT = courseOf(FLAT_COURSE);
@@ -263,6 +264,76 @@ describe('the sweep', () => {
       standing: 'with',
       sweep: null,
     });
+  });
+
+  it('let go while still up the road of the bot ahead of it, is not the tail: no flip back to off the back (#3543)', () => {
+    // The screen rider's hilly ride: b3, the sweep, left 60 m up the road of
+    // the line, which the rider has caught; they are on b2's wheel.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 560, you: 498.7 });
+    const sweeping: NoDropState = { ...START, standing: 'gapped', sweep: 'b3' };
+    const released = stepNoDrop(sweeping, viewOf(members)).state;
+    expect(released).toMatchObject({ standing: 'with', sweep: null });
+    // The window after the release, with nobody sweeping, they are still with it.
+    const after = stepNoDrop(released, viewOf(members, { atMs: released.nextWindowAtMs })).state;
+    expect(after).toMatchObject({ standing: 'with', sweep: null });
+    expect(after.behindM).toBeCloseTo(0.65, 6);
+    // Past b2, the rider is measured from b1, the nearest of the line still ahead of them (#4059).
+    const through = membersAt({ b1: 500, b2: 499.35, b3: 503, you: 499.5 });
+    const past = stepNoDrop(START, viewOf(through)).state;
+    expect(past).toMatchObject({ standing: 'with', sweep: null });
+    expect(past.behindM).toBeCloseTo(0.5, 6);
+    // A bot in its seat behind the one ahead of it is still the tail: 12 m back from b3 is gapped.
+    const gapped = membersAt({ b1: 500, b2: 499.35, b3: 498.7, you: 486.7 });
+    expect(stepNoDrop(START, viewOf(gapped)).state).toMatchObject({
+      standing: 'gapped',
+      sweep: 'b3',
+    });
+  });
+
+  it('let go 60 m up the road, does not flip a rider just past the bot ahead of it, window after window (#4059)', () => {
+    // 10 cm past b2, b1 0.55 m ahead: on the line, whatever b3 does.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 560, you: 499.45 });
+    let state: NoDropState = START;
+    for (let window = 0; window < 6; window += 1) {
+      state = stepNoDrop(state, viewOf(members, { atMs: state.nextWindowAtMs })).state;
+      expect(state, `window ${String(window)}`).toMatchObject({ standing: 'with', sweep: null });
+      expect(state.behindM).toBeCloseTo(0.55, 6);
+    }
+  });
+
+  it('let go 60 m up the road, does not flip a rider past the whole line, window after window (#4061)', () => {
+    // It changes what the line decides: a ride kept under 22 is not replayed under it.
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(23);
+    // 0.5 m past b1, the front: every bot of the line is behind the rider but
+    // b3, which is up the road of the line and not its tail. With the line.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 560, you: 500.5 });
+    let state: NoDropState = START;
+    for (let window = 0; window < 6; window += 1) {
+      state = stepNoDrop(state, viewOf(members, { atMs: state.nextWindowAtMs })).state;
+      expect(state, `window ${String(window)}`).toMatchObject({ standing: 'with', sweep: null });
+      expect(state.behindM).toBe(0);
+    }
+    // Past the rest but on b3's wheel, as after a regroup: from b3, the gap they have to it.
+    const onIt = stepNoDrop(
+      START,
+      viewOf(membersAt({ b1: 500, b2: 499.35, b3: 503, you: 501.25 })),
+    );
+    expect(onIt.state).toMatchObject({ standing: 'with', sweep: null });
+    expect(onIt.state.behindM).toBeCloseTo(1.75, 6);
+    // Past b2 with b1 still up the road, they have not passed the line: from b3, the nearer.
+    const strung = membersAt({ b1: 520, b2: 499.35, b3: 510, you: 500 });
+    const gapped = stepNoDrop(START, viewOf(strung)).state;
+    expect(gapped.standing).toBe('gapped');
+    expect(gapped.behindM).toBeCloseTo(10, 6);
+  });
+
+  it('measures from the nearer of any tail out of road order, not only a released sweep, on purpose (#3543)', () => {
+    // b3 in its seat, 10 cm up the road of b2, nobody ever swept: the rider is
+    // 4.95 m off b2 and 5.05 m off b3. From the nearer, they are with the line.
+    const members = membersAt({ b1: 500, b2: 499.35, b3: 499.45, you: 494.4 });
+    const state = stepNoDrop(START, viewOf(members)).state;
+    expect(state).toMatchObject({ standing: 'with', sweep: null });
+    expect(state.behindM).toBeCloseTo(4.95, 6);
   });
 });
 
@@ -469,6 +540,7 @@ describe('the hand-over and the rider’s own surge (#3498, with #3499)', () => 
     endsAtMs: 30_000,
     asked: 0,
     fadingSinceMs: null,
+    fadingFromMps: null,
     surgingSinceMs: null,
     ...more,
   });

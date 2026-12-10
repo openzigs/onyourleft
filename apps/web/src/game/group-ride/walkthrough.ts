@@ -19,6 +19,11 @@
  * furthest step they show, never back. So a rider who does something else
  * moves the walkthrough to the step they are on, and a rider who never
  * presses pull off is brought round by the fade rule and the steps follow.
+ * A rider who neither presses nor fades is brought round by the hand-over
+ * (#3499: the next rider comes through, and they drop to second wheel): that
+ * is a turn of the line too, so the walkthrough ends there, *done*, and the
+ * stale *Pull off now* goes with it (#3542). No drift back happened, so
+ * *ease* and *the last wheel is coming* are not said.
  *
  * | Step | Shown from | Names |
  * |---|---|---|
@@ -28,7 +33,7 @@
  * | `pull-off` | the rotation asks for the pull-off (`pull-off-due`) | `drifting-back` |
  * | `ease` | the rider's press ({@link walkthroughPressed}), or `drifting-back` | `latching`: the line has passed |
  * | `last-wheel` | `latching`: the line has passed and the rider closes onto its last wheel | back on the last wheel |
- * | `done` | back on a wheel after the pull | nothing: the walkthrough is complete |
+ * | `done` | back on a wheel after the pull, or brought round from `pull-off` | nothing: the walkthrough is complete |
  *
  * The drift back is short: on the line's odometer the rider who pulls off is
  * level with the last wheel within a few seconds, so *ease* and *the last
@@ -108,7 +113,10 @@ export function stepWalkthrough(walk: Walkthrough, view: WalkthroughView): Walkt
   if (view.role === 'on-front' && view.askedToPullOff) next = onTo(next, 'pull-off');
   if (view.role === 'drifting-back') next = onTo(next, 'ease');
   if (view.role === 'latching') next = onTo(next, 'last-wheel');
-  if (at(next.step) >= at('ease') && onAWheel(view.role)) {
+  // From *pull off* on, a rider back on a wheel has been round: by their press
+  // and the drift back, or brought round with no press (#3542: the next rider
+  // came through, #3499, and they are on second wheel).
+  if (at(next.step) >= at('pull-off') && onAWheel(view.role)) {
     return { step: 'done', ended: 'completed' };
   }
   return next;

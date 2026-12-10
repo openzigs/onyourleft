@@ -398,6 +398,65 @@ describe('a rider no-drop names off the front (#3301)', () => {
   });
 });
 
+describe('a rider aside after their pull, up the road of every bot of the line (#3442)', () => {
+  /**
+   * The clean ride to the window the rider is first aside, then 40 s more of
+   * that window: still aside and `drifting-back`, `lead` metres up the road
+   * of the bot `ahead` names (the furthest, unless a test moves one past them).
+   */
+  function asideFor(lead: number, bots: (furthest: number) => Record<string, number> = () => ({})) {
+    const windows = ride({ rider: CLEAN, seconds: 200 });
+    const first = windows.findIndex((window) => window.step.state.aside === 'you');
+    const pressed = windows[first] as LineWindow;
+    expect(pressed.step.roles['you']).toBe('drifting-back');
+    const fromMs = pressed.step.state.pull?.fromMs as number;
+    const order = pressed.step.state.order;
+    const furthest = Math.max(
+      ...order.map((id) => (pressed.view.members[id] as MemberView).distanceM),
+    );
+    const members = { ...pressed.view.members };
+    for (const [id, distanceM] of Object.entries(bots(furthest))) {
+      members[id] = { ...(members[id] as MemberView), distanceM };
+    }
+    members['you'] = { ...(members['you'] as MemberView), distanceM: furthest + lead };
+    const held = Array.from({ length: 40 }, (_, at): LineWindow => {
+      const atMs = pressed.atMs + at * ROTATION_WINDOW_MS;
+      return { ...pressed, atMs, view: { ...pressed.view, atMs, members } };
+    });
+    const { said } = cuesOver([...windows.slice(0, first), ...held]);
+    const told = said
+      .filter((each) => each.atMs >= pressed.atMs)
+      .filter((each) => each.cue?.kind === 'past-front' || each.mark === 'past-front')
+      .map((each) => each.atMs);
+    return { told, fromMs, said: said.filter((each) => each.atMs >= pressed.atMs) };
+  }
+
+  it('is told past-front, once the change’s grace and the dwell have run, with no other role', () => {
+    expect(ROTATION_RIDER_GRACE_MS).toBe(10_000);
+    const { told, fromMs, said } = asideFor(CUE_PAST_FRONT_METRES + 0.5);
+    expect(told.length).toBeGreaterThan(0);
+    expect((told[0] as number) - fromMs).toBeGreaterThanOrEqual(
+      ROTATION_RIDER_GRACE_MS + CUE_PAST_FRONT_DWELL_MS,
+    );
+    // `ease` still runs beside it: the rider is drifting back, as the role says.
+    expect(kinds(said)).toContain('ease');
+  });
+
+  it('is not told inside the wheel band of the line, where it is about to come past', () => {
+    expect(asideFor(CUE_PAST_FRONT_METRES).told).toEqual([]);
+  });
+
+  it('is not told with any bot of the line up the road of them', () => {
+    // The line's last bot has ridden up past the rider: they are ahead of the front, not of every bot.
+    const { told } = asideFor(CUE_PAST_FRONT_METRES + 0.5, (furthest) => {
+      const windows = ride({ rider: CLEAN, seconds: 200 });
+      const pressed = windows.find((window) => window.step.state.aside === 'you') as LineWindow;
+      return { [pressed.step.state.order.at(-1) as string]: furthest + CUE_PAST_FRONT_METRES + 1 };
+    });
+    expect(told).toEqual([]);
+  });
+});
+
 describe('at most one correction every 20 s; events are never held', () => {
   it('two different corrections due 5 s apart: only the first inside the limit', () => {
     const windows = ride({ rider: CLEAN, seconds: 200 });

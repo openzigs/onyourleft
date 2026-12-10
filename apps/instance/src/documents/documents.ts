@@ -1,0 +1,204 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * **The project's documents, served by the project's hosted instance**
+ * (#4006): the privacy policy, the Consumer Health Data page and the page
+ * for deleting an account, as pages in the app's look, and the hosted terms
+ * at `/terms` — rather than GitHub file pages.
+ *
+ * ## One source
+ *
+ * The Markdown in `docs/` stays the source, and its history the change log.
+ * `tools/write-documents.ts` renders each file named here with `markdown.ts`
+ * and writes `built.json`, which the image carries (`docs/` is not in it);
+ * `documents.test.ts` renders them again and fails when the committed file
+ * is not what that writes, so a document changed without running the tool
+ * is a red build rather than a page that quietly says the old thing:
+ *
+ *     pnpm --filter @onyourleft/instance run documents:generate
+ *
+ * ## Only where the operator says so
+ *
+ * These are the PROJECT's documents, about the project's own instance, so
+ * an instance serves them only when its operator sets
+ * `OYL_INSTANCE_PROJECT_DOCUMENTS=on` (`deploy/vps/compose.yaml` does).
+ * Unset, each path answers `not_found`, and a self-hoster's instance names
+ * its own documents on its own `/legal`, as it always has.
+ *
+ * ⚠️ **No hostname here, or in `built.json`.** REL004 (#3726, #3965) keeps the
+ * real hosted hostname out of source; a page links to another of these by its
+ * path, and to the rest of the repository on GitHub. The app's links and the
+ * store listings move to these pages from the hostname compiled into the app
+ * with the hosted card (#3510), not from a URL typed here.
+ */
+
+import { escapeHtml, htmlPage } from '../html.ts';
+import { renderMarkdown } from './markdown.ts';
+
+/** The repository the documents are published from. */
+export const REPOSITORY_URL = 'https://github.com/openzigs/onyourleft';
+
+/** One document: the path it is served at, its file in the repository, and its name on `/legal`. */
+export interface ProjectDocument {
+  readonly path: string;
+  readonly source: string;
+  readonly name: string;
+}
+
+/** Every document the hosted instance serves, by its path. */
+export const PROJECT_DOCUMENTS: readonly ProjectDocument[] = [
+  { path: '/privacy', source: 'docs/privacy-policy.md', name: 'Privacy policy' },
+  {
+    path: '/consumer-health-data',
+    source: 'docs/hosted/consumer-health-data.md',
+    name: 'Consumer health data privacy policy',
+  },
+  { path: '/delete-account', source: 'docs/delete-your-account.md', name: 'Deleting your account' },
+];
+
+/** The Consumer Health Data page's path: served only once its text is approved (#3515). */
+export const CONSUMER_HEALTH_DATA_PATH = '/consumer-health-data';
+
+/** The two settings that decide which of the documents an instance serves. */
+export interface DocumentSettings {
+  readonly projectDocuments?: boolean;
+  readonly consumerHealthDataPage?: boolean;
+}
+
+/**
+ * The documents this instance serves, and `/legal` lists: none unless its
+ * operator set `OYL_INSTANCE_PROJECT_DOCUMENTS=on`, and the Consumer Health
+ * Data page only once `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` too, which
+ * the operator sets when the owner has approved its text (#3515; owner
+ * ruling of 2026-12-09 on #4037). Off, its path answers as an off route does.
+ */
+export function servedDocuments(settings: DocumentSettings): readonly ProjectDocument[] {
+  if (settings.projectDocuments !== true) return [];
+  return PROJECT_DOCUMENTS.filter(
+    (each) => each.path !== CONSUMER_HEALTH_DATA_PATH || settings.consumerHealthDataPage === true,
+  );
+}
+
+/**
+ * The hosted instance's terms: served at `/terms` by `terms.ts`, with the
+ * date the operator gives them (`OYL_INSTANCE_TERMS_VERSION`), when no terms
+ * file is named (`config.ts`). Carried as Markdown, because `terms.ts`
+ * renders the terms an instance publishes, and only what follows its
+ * `<!-- terms -->` line is published.
+ */
+export const HOSTED_TERMS_SOURCE = 'docs/hosted/terms-of-service.md';
+
+/** A document as `built.json` holds it. */
+export interface BuiltDocument {
+  readonly source: string;
+  readonly title: string;
+  readonly body: string;
+  /**
+   * The body with every link to the Consumer Health Data page left as its
+   * words (#4052): served while that page is off, so no page here links to a
+   * `not_found`. Only where the document has such a link.
+   */
+  readonly bodyWithoutConsumerHealthData?: string;
+}
+
+/** The whole of `built.json`. */
+export interface BuiltDocuments {
+  readonly documents: Readonly<Record<string, BuiltDocument>>;
+  readonly hostedTerms: string;
+}
+
+/** The URL of a file or folder in the repository, as GitHub shows it. */
+export function repositoryUrl(path: string, folder = false): string {
+  return `${REPOSITORY_URL}/${folder ? 'tree' : 'blob'}/main/${path}`;
+}
+
+/**
+ * `relative` resolved against the folder `from` is in, or `null` outside the
+ * repository. A backslash is a separator too, as a browser reads it in an
+ * `https:` address, so `..` behind one cannot climb past the check (#4047);
+ * and `%2e` is a dot in a segment that is only dots, as a browser reads
+ * `%2e%2e`, `.%2E` or `%2e.` as `..` (#4052).
+ */
+function resolvePath(from: string, relative: string): string | null {
+  const parts = from.split('/').slice(0, -1);
+  for (const part of relative.split(/[/\\]/)) {
+    const dots = part.replaceAll(/%2e/gi, '.');
+    if (dots === '' || dots === '.') continue;
+    if (dots === '..') {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(part);
+    }
+  }
+  return parts.join('/');
+}
+
+/**
+ * Where a link in `source` goes: a document served here by its path (also
+ * when the link is that document's GitHub page), any other file in the
+ * repository on GitHub, `https:`, `http:`, `mailto:` and `#` as written, and
+ * nothing for any other scheme.
+ */
+export function documentLink(source: string, target: string): string | null {
+  // A document's GitHub page, written out whole, is this instance's page too.
+  const blob = `${REPOSITORY_URL}/blob/main/`;
+  if (target.startsWith(blob)) {
+    const [file = '', ...anchor] = target.slice(blob.length).split('#');
+    const served = PROJECT_DOCUMENTS.find((each) => each.source === file);
+    if (served !== undefined) return [served.path, ...anchor].join('#');
+  }
+  if (/^(https?:\/\/|mailto:)/i.test(target) || target.startsWith('#')) return target;
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) return null;
+  const hash = target.indexOf('#');
+  const file = hash === -1 ? target : target.slice(0, hash);
+  const anchor = hash === -1 ? '' : target.slice(hash);
+  const path = resolvePath(source, file);
+  if (path === null || path === '') return null;
+  const served = PROJECT_DOCUMENTS.find((each) => each.source === path);
+  if (served !== undefined) return `${served.path}${anchor}`;
+  return `${repositoryUrl(path, file.endsWith('/'))}${anchor}`;
+}
+
+/** Every document rendered, and the hosted terms, from `read` (a file's text by its path). */
+export function buildDocuments(read: (source: string) => string): BuiltDocuments {
+  const documents: Record<string, BuiltDocument> = {};
+  for (const { path, source } of PROJECT_DOCUMENTS) {
+    const markdown = read(source);
+    const rendered = renderMarkdown(markdown, (target) => documentLink(source, target));
+    if (rendered.title === null) throw new Error(`${source} has no # heading to be its title.`);
+    const without = renderMarkdown(markdown, (target) => {
+      const url = documentLink(source, target);
+      return url !== null && url.split('#')[0] === CONSUMER_HEALTH_DATA_PATH ? null : url;
+    }).html;
+    documents[path] = {
+      source,
+      title: rendered.title,
+      body: rendered.html,
+      ...(without === rendered.html ? {} : { bodyWithoutConsumerHealthData: without }),
+    };
+  }
+  return { documents, hostedTerms: read(HOSTED_TERMS_SOURCE) };
+}
+
+/** `built.json`'s text, exactly as the tool writes it and the test compares it. */
+export function builtDocumentsText(built: BuiltDocuments): string {
+  return `${JSON.stringify(built, null, 2)}\n`;
+}
+
+/**
+ * A document's page: its body, and where its source and history are. With
+ * the Consumer Health Data page off, the body that does not link to it.
+ */
+export function documentPage(document: BuiltDocument, consumerHealthDataPage = true): string {
+  const body = consumerHealthDataPage
+    ? document.body
+    : (document.bodyWithoutConsumerHealthData ?? document.body);
+  return htmlPage(
+    document.title,
+    `<article class="doc">
+${body}
+<p class="source">This page is published from <a href="${escapeHtml(repositoryUrl(document.source))}">${escapeHtml(document.source)}</a> in the project’s public repository, where every change to it is a public commit.</p>
+</article>`,
+  );
+}

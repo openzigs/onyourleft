@@ -21,6 +21,7 @@ import {
   planChangeAnnouncement,
   planChangeMayBeSpoken,
   planDiscardedAnnouncement,
+  REPLAN_ACCOUNT_UNCONFIRMED,
   REPLAN_DISCARDED,
   REPLAN_FIXED_TEXTS,
   REPLAN_OFF_BUTTON,
@@ -136,6 +137,14 @@ describe('a re-plan’s one sentence', () => {
     for (const text of [REPLAN_OFF_BUTTON, REPLANS_OFF, REPLANS_ON_BADGE, RIDE_WITH_REPLANS]) {
       expect(REPLAN_FIXED_TEXTS).toContain(text);
     }
+  });
+
+  it('names the hosted hold in the owner’s words, and the word scan reads them (#4019)', () => {
+    expect(REPLAN_ACCOUNT_UNCONFIRMED).toBe(
+      'No re-plan until you confirm your email address on the Instance screen. ' +
+        'The workout carries on as planned.',
+    );
+    expect(REPLAN_FIXED_TEXTS).toContain(REPLAN_ACCOUNT_UNCONFIRMED);
   });
 
   it('has a reason for every reason code, and they differ', () => {

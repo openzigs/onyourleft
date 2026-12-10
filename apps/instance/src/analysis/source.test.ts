@@ -348,3 +348,83 @@ describe('the operator’s settings, per job (#2609, ADR 0046 2026-11-14)', () =
     ).toEqual({ ok: true, model: now });
   });
 });
+
+describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6.1)', () => {
+  /** The operator's one key: held for athlete `op`, asked for by rider `b`. */
+  const OPERATORS: HostedKeyState = { ...HELD, athleteId: 'op' };
+
+  it('refuses a key held for another athlete while nothing says it is shared, and forgets the rider’s list', async () => {
+    const behindMasking = vi.fn(() => LOCAL);
+    const forgot = vi.fn(() => Promise.resolve());
+    expect(
+      await modelForSource('instance-hosted', 'b', {
+        local: LOCAL,
+        hostedKey: () => Promise.resolve(OPERATORS),
+        recordedConsent: consentTo(ORIGIN),
+        guard: () => Promise.resolve(PLANTED_GUARD),
+        behindMasking,
+        refusedForNoConsentOrKey: forgot,
+        sharedOperatorKey: () => Promise.resolve(undefined),
+      }),
+    ).toEqual({ ok: false, failure: 'hosted_unavailable' });
+    expect(behindMasking).not.toHaveBeenCalled();
+    expect(forgot).toHaveBeenCalledWith('b');
+  });
+
+  it('runs on the shared operator’s key behind the rider’s own guard, under the rider’s own consent', async () => {
+    const behindMasking = vi.fn(() => LOCAL);
+    const forgot = vi.fn(() => Promise.resolve());
+    expect(
+      await modelForSource('instance-hosted', 'b', {
+        local: LOCAL,
+        hostedKey: () => Promise.resolve(OPERATORS),
+        recordedConsent: consentTo(ORIGIN),
+        guard: () => Promise.resolve(PLANTED_GUARD),
+        behindMasking,
+        refusedForNoConsentOrKey: forgot,
+        sharedOperatorKey: () => Promise.resolve('op'),
+      }),
+    ).toEqual({ ok: true, model: LOCAL });
+    expect(behindMasking).toHaveBeenCalledWith(OPERATORS, PLANTED_GUARD);
+    expect(forgot).not.toHaveBeenCalled();
+  });
+
+  it('refuses the shared key for a job that was not admitted on the project’s key, and for no job at all', async () => {
+    const behindMasking = vi.fn(() => LOCAL);
+    const options = {
+      local: LOCAL,
+      hostedKey: () => Promise.resolve(OPERATORS),
+      recordedConsent: consentTo(ORIGIN),
+      guard: () => Promise.resolve(PLANTED_GUARD),
+      behindMasking,
+      sharedOperatorKey: (_athleteId: string, jobId: string | undefined) =>
+        Promise.resolve(jobId === 'metered' ? 'op' : undefined),
+    };
+    expect(await modelForSource('instance-hosted', 'b', options, 'unmetered')).toEqual({
+      ok: false,
+      failure: 'hosted_unavailable',
+    });
+    expect(await modelForSource('instance-hosted', 'b', options)).toEqual({
+      ok: false,
+      failure: 'hosted_unavailable',
+    });
+    expect(behindMasking).not.toHaveBeenCalled();
+    expect(await modelForSource('instance-hosted', 'b', options, 'metered')).toEqual({
+      ok: true,
+      model: LOCAL,
+    });
+  });
+
+  it('never runs on a key held for an athlete who is not the one sharing', async () => {
+    expect(
+      await modelForSource('instance-hosted', 'b', {
+        local: LOCAL,
+        hostedKey: () => Promise.resolve({ ...HELD, athleteId: 'someone-else' }),
+        recordedConsent: consentTo(ORIGIN),
+        guard: () => Promise.resolve(PLANTED_GUARD),
+        behindMasking: () => LOCAL,
+        sharedOperatorKey: () => Promise.resolve('op'),
+      }),
+    ).toEqual({ ok: false, failure: 'hosted_unavailable' });
+  });
+});

@@ -52,6 +52,9 @@ export type GroupRideCueName =
 /**
  * The ride's short sounds: the interval and distance sounds (#400) and the
  * group ride's (#3306). Their shapes are `web-audio.ts`'s, and this project's own.
+ * A Delivery parcel's landing has none here: it is heard once, as the game
+ * bus's `delivery-delivered` or `delivery-missed` (#3012), the owner's ruling
+ * of 2026-12-09 on #4038.
  */
 export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
 
@@ -62,8 +65,24 @@ export type RideCueName = 'interval' | 'distance' | GroupRideCueName;
  */
 export type MenuCueName = 'select' | 'confirm' | 'back';
 
+/**
+ * The games' short sounds — #3012: Delivery's throw, delivery, miss and
+ * crash, each moving hazard's warning, and a car's engine as it pulls out
+ * (#2992). Played by `game-effects.ts` on the **game** bus, during a
+ * round only; their shapes are `web-audio.ts`'s, and this project's own.
+ */
+export type GameEffectName =
+  | 'delivery-throw'
+  | 'delivery-delivered'
+  | 'delivery-missed'
+  | 'delivery-crash'
+  | 'hazard-dog'
+  | 'hazard-car'
+  | 'hazard-rider'
+  | 'car-engine';
+
 /** Every short sound the port can play. */
-export type CueName = RideCueName | MenuCueName;
+export type CueName = RideCueName | MenuCueName | GameEffectName;
 
 export interface CueOutput {
   /**

@@ -149,6 +149,29 @@ describe('a re-plan’s model source (ADR 0048 D-11)', () => {
     expect(sent).not.toContain('Glenshee');
   });
 
+  it('hands the key and the shared-key check its job’s id, so a re-plan admitted on the shared key runs on it (#3512, the review of #3979)', async () => {
+    const hosted = scriptedModel(text(ANSWER));
+    const hostedKey = vi.fn<SourceOptions['hostedKey']>(() => Promise.resolve(held('operator')));
+    // Answers only for the job id the admission reserved under.
+    const sharedOperatorKey = vi.fn((_athleteId: string, jobId: string | undefined) =>
+      Promise.resolve(jobId === 'job-1' ? 'operator' : undefined),
+    );
+    const outcome = await run(
+      {
+        local: undefined,
+        hostedKey,
+        sharedOperatorKey,
+        recordedConsent: () => Promise.resolve(ORIGIN),
+        guard: () => Promise.resolve(GUARD),
+        behindMasking: (_key, guard) => maskedConnection(hosted, guard),
+      },
+      job('instance-hosted'),
+    );
+    expect(outcome.kind).toBe('proposed');
+    expect(hostedKey).toHaveBeenCalledWith('rider', 'job-1');
+    expect(sharedOperatorKey).toHaveBeenCalledWith('rider', 'job-1');
+  });
+
   it('hands the key its job’s id, so a re-plan admitted on the project’s key runs on it (#3513)', async () => {
     const hosted = scriptedModel(text(ANSWER));
     // The project's key is opened only for the job id the admission reserved under.

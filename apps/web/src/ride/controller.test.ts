@@ -230,7 +230,7 @@ import { openWebBluetoothTrainer, type OpenTrainer, type TrainerConnection } fro
 import type { RiderPresence, RiderPresencePort } from './presence-port';
 import type { ReplanPort } from '../workout/replan-port';
 import { scriptedReplanPort, scriptedReplans } from '../workout/replan-testing';
-import { REPLAN_UNAVAILABLE } from '../workout/replan-text';
+import { REPLAN_ACCOUNT_UNCONFIRMED, REPLAN_UNAVAILABLE } from '../workout/replan-text';
 import type { RideKeepAlivePort } from './keep-alive-port';
 import {
   createTrainerTargetMemory,
@@ -12760,6 +12760,26 @@ describe('#1244 — re-plans during the ride, read from the simulated trainer', 
       await rideOn(rig, 200);
       expect(replanOf(rig)?.notice).toBe(REPLAN_UNAVAILABLE);
       expect(scripted.starts()).toHaveLength(1);
+      rig.controller.dispose();
+    });
+
+    it('names the hosted hold, once, and asks nothing more for the workout (#4019)', async () => {
+      const { rig, scripted, from } = await riding({ replans: true });
+      scripted.startAnswer = {
+        status: 403,
+        body: { error: { code: 'account_unconfirmed', message: 'Confirm your address.' } },
+      };
+      await rideOn(rig, 200);
+      expect(replanOf(rig)?.notice).toBe(REPLAN_ACCOUNT_UNCONFIRMED);
+      expect(scripted.starts()).toHaveLength(1);
+      // The boundaries at 5:00 and 9:00 would ask again after any other
+      // refusal: neither does, and the plan stands.
+      scripted.startAnswer = undefined;
+      await rideOn(rig, 360);
+      expect(scripted.starts()).toHaveLength(1);
+      expect(replanOf(rig)?.notice).toBe(REPLAN_ACCOUNT_UNCONFIRMED);
+      expect(replanOf(rig)?.waiting).toBeUndefined();
+      expect(targetsSent(rig, from).length).toBeGreaterThan(0);
       rig.controller.dispose();
     });
   });

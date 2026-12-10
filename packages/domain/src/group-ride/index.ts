@@ -141,6 +141,7 @@ export type {
   GroupRideSetup,
   GroupRideState,
   GroupRideTick,
+  GroupRetargetPoint,
   GroupRoad,
 } from './step';
 export {
@@ -151,6 +152,8 @@ export {
   GROUP_PLAN_CARRY_LEAST_PER_SECOND,
   GROUP_REGAIN_MPS_PER_SECOND,
   GROUP_SET_OFF_MPS_PER_SECOND,
+  groupFrontOdometer,
+  retargetGroupRide,
   startGroupRide,
   stepGroupRide,
 } from './step';

@@ -12,7 +12,9 @@ import { readConfig } from '../config.ts';
 import {
   microDollars,
   readAllowanceSettings,
+  readShareSettings,
   type RawAllowanceSettings,
+  type RawShareSettings,
 } from './allowance-settings.ts';
 import { costOf, monthOf, worstCaseOf } from './allowance.ts';
 
@@ -50,6 +52,7 @@ describe('the hosted allowance’s settings (#3513)', () => {
         freeWriteUps: 3,
         writeUpsPerMonth: 30,
         replansPerMonth: 0,
+        rideMinutesPerMonth: 0,
       },
       problems: [],
     });
@@ -63,6 +66,7 @@ describe('the hosted allowance’s settings (#3513)', () => {
       freeWriteUps: 0,
       writeUpsPerMonth: 0,
       replansPerMonth: 0,
+      rideMinutesPerMonth: 0,
     });
   });
 
@@ -106,12 +110,27 @@ describe('the hosted allowance’s settings (#3513)', () => {
     ['aiFreeWriteUps', '2.5', 'OYL_INSTANCE_AI_FREE_WRITE_UPS'],
     ['aiWriteUpsPerMonth', '100001', 'OYL_INSTANCE_AI_WRITE_UPS_PER_MONTH'],
     ['aiReplansPerMonth', '01', 'OYL_INSTANCE_AI_REPLANS_PER_MONTH'],
+    ['aiRideMinutesPerMonth', '30m', 'OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH'],
   ] as const)('refuses %s = %s, naming %s and never the value', (field, value, name) => {
     const { settings, problems } = read({ ...HOSTED, [field]: value });
     expect(settings).toBeUndefined();
     expect(problems).toHaveLength(1);
     expect(problems[0]).toContain(name);
     expect(problems[0]).not.toContain(value);
+  });
+
+  it('reads the monthly minutes of the AI pacer and AI bots, zero while unset, and refuses them without a ceiling (#4004)', () => {
+    expect(read({ ...HOSTED, aiRideMinutesPerMonth: '30' }).settings?.rideMinutesPerMonth).toBe(30);
+    expect(read(HOSTED).settings?.rideMinutesPerMonth).toBe(0);
+    expect(read({ aiRideMinutesPerMonth: '30' })).toEqual({
+      settings: undefined,
+      problems: [
+        'OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH is read only with OYL_INSTANCE_AI_SPEND_CEILING: set the ceiling too, or empty it.',
+      ],
+    });
+    const base = { commit: 'a'.repeat(40) };
+    const configured = readConfig({ ...base, ...HOSTED, aiRideMinutesPerMonth: '45' });
+    expect(configured.ok && configured.config.allowance?.rideMinutesPerMonth).toBe(45);
   });
 
   it('is a refusal to start through readConfig, and the allowance is on the config when set', () => {
@@ -151,5 +170,64 @@ describe('the sums (#3513)', () => {
   it('names the UTC month', () => {
     expect(monthOf(Date.UTC(2026, 11, 31, 23, 59))).toBe('2026-12');
     expect(monthOf(Date.UTC(2027, 0, 1, 0, 0))).toBe('2027-01');
+  });
+});
+
+describe('Share mode, on the hosted instance only (#3512, ADR 0105 D-6.7)', () => {
+  const METERED = read(HOSTED).settings;
+
+  function share(raw: RawShareSettings, metered: 'metered' | 'unmetered' = 'metered') {
+    const problems: string[] = [];
+    const allowance = metered === 'metered' ? METERED : undefined;
+    return { ...readShareSettings(raw, allowance, problems), problems };
+  }
+
+  it('is off, with nothing to say, on a self-hosted instance that sets neither', () => {
+    expect(share({}, 'unmetered')).toEqual({ hosted: false, shareModelKey: false, problems: [] });
+    expect(share({ shareModelKey: 'off' }, 'unmetered')).toMatchObject({
+      shareModelKey: false,
+      problems: [],
+    });
+  });
+
+  it('is on only where the configuration declares the hosted instance, under the allowance', () => {
+    expect(share({ hosted: 'true', shareModelKey: 'on' })).toEqual({
+      hosted: true,
+      shareModelKey: true,
+      problems: [],
+    });
+  });
+
+  it('refuses to start with Share mode on an instance not declared the hosted one', () => {
+    const result = share({ shareModelKey: 'on' });
+    expect(result.shareModelKey).toBe(false);
+    expect(result.problems).toEqual([
+      'OYL_INSTANCE_SHARED_MODEL is read only on the project’s hosted instance (OYL_INSTANCE_HOSTED=true, ADR 0105 D-6.7): empty it.',
+    ]);
+    expect(share({ hosted: 'false', shareModelKey: 'on' }).shareModelKey).toBe(false);
+  });
+
+  it('refuses to start with Share mode and no spend ceiling', () => {
+    const result = share({ hosted: 'true', shareModelKey: 'on' }, 'unmetered');
+    expect(result.shareModelKey).toBe(false);
+    expect(result.problems[0]).toContain('OYL_INSTANCE_AI_SPEND_CEILING');
+  });
+
+  it('refuses a value that is not one of its words', () => {
+    expect(share({ hosted: 'yes' }).problems).toEqual([
+      'OYL_INSTANCE_HOSTED must be true or false.',
+    ]);
+    expect(share({ hosted: 'true', shareModelKey: 'true' }).problems).toEqual([
+      'OYL_INSTANCE_SHARED_MODEL must be on or off.',
+    ]);
+  });
+
+  it('reaches the config through readConfig, and only when every condition holds', () => {
+    const base = { commit: 'a'.repeat(40), ...HOSTED };
+    const on = readConfig({ ...base, hosted: 'true', shareModelKey: 'on' });
+    expect(on.ok && on.config.shareModelKey).toBe(true);
+    expect(readConfig({ ...base, shareModelKey: 'on' }).ok).toBe(false);
+    const off = readConfig({ ...base, hosted: 'true' });
+    expect(off.ok && off.config.shareModelKey).toBeUndefined();
   });
 });

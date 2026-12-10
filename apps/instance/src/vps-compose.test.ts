@@ -360,6 +360,21 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_REFUSE_HOSTED_REPLANS')).toBe('on');
     // And `serve.ts` reads it into the setting `readServerConfig` parses.
     expect(SERVE).toContain('refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,');
+    // #4006: the project's instance serves the project's documents, which the
+    // app links to, and the hosted terms from the date the owner gives.
+    expect(instance.get('OYL_INSTANCE_PROJECT_DOCUMENTS')).toBe('on');
+    expect(SERVE).toContain('projectDocuments: process.env.OYL_INSTANCE_PROJECT_DOCUMENTS,');
+    expect(instance.get('OYL_INSTANCE_TERMS_VERSION')).toBe('${OYL_INSTANCE_TERMS_VERSION:-}');
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_TERMS_VERSION=$/m);
+    // #3515: but not its Consumer Health Data page, until the owner approves
+    // the text and the operator says so in `.env`: off by default.
+    expect(instance.get('OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE')).toBe(
+      '${OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE:-off}',
+    );
+    expect(SERVE).toContain(
+      'consumerHealthDataPage: process.env.OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE,',
+    );
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=$/m);
     expect(instance.get('OYL_INSTANCE_ORIGIN')).toMatch(
       /^https:\/\/\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,
     );
@@ -367,6 +382,12 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(environment('caddy').get('OYL_VPS_HOSTNAME')).toMatch(
       /^\$\{OYL_VPS_HOSTNAME:\?[^}]+\}$/,
     );
+  });
+
+  it('declares the hosted instance only from .env, empty unless set, with Share mode off (ADR 0105 D-6.7, the Fable review of #3979)', () => {
+    expect(instance.get('OYL_INSTANCE_HOSTED')).toBe('${OYL_INSTANCE_HOSTED:-}');
+    expect(instance.get('OYL_INSTANCE_SHARED_MODEL')).toBe('${OYL_INSTANCE_SHARED_MODEL:-off}');
+    expect(ENV_TEMPLATE).toMatch(/^OYL_INSTANCE_HOSTED=$/m);
   });
 
   it('sets the owner’s room ceilings of 2026-12-05: 200 sockets, 150 seated, 30 rooms, 50 a room', () => {

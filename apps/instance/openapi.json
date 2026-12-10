@@ -108,6 +108,72 @@
         }
       }
     },
+    "/consumer-health-data": {
+      "get": {
+        "operationId": "getConsumerHealthDataPage",
+        "summary": "The hosted instance’s Consumer Health Data page (#4006, #3515), rendered at build time from `docs/hosted/consumer-health-data.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`), and only once its operator also sets `OYL_INSTANCE_CONSUMER_HEALTH_DATA_PAGE=on` after the owner approves the text; `not_found` otherwise. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/delete-account": {
+      "get": {
+        "operationId": "getDeleteAccountPage",
+        "summary": "How to delete an account (#4006, #906), rendered at build time from `docs/delete-your-account.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
     "/health": {
       "get": {
         "operationId": "getHealth",
@@ -336,6 +402,39 @@
                 "schema": {
                   "type": "object",
                   "description": "An OpenAPI 3.1 document."
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          }
+        }
+      }
+    },
+    "/privacy": {
+      "get": {
+        "operationId": "getPrivacyPolicyPage",
+        "summary": "The project’s privacy policy (#4006), rendered at build time from `docs/privacy-policy.md`. Served only by the project’s own hosted instance (`OYL_INSTANCE_PROJECT_DOCUMENTS=on`); `not_found` on every other. HTML, with no script.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
                 }
               }
             }
@@ -1197,7 +1296,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1218,7 +1317,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1273,7 +1373,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
                       "properties": {
                         "freeWriteUps": {
                           "type": "object",
@@ -1326,6 +1426,22 @@
                           ],
                           "additionalProperties": false
                         },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
                         "ceilingReached": {
                           "type": "boolean"
                         }
@@ -1334,6 +1450,7 @@
                         "freeWriteUps",
                         "writeUps",
                         "rePlans",
+                        "rideMinutes",
                         "ceilingReached"
                       ],
                       "additionalProperties": false
@@ -1419,7 +1536,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1440,7 +1557,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1495,7 +1613,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
                       "properties": {
                         "freeWriteUps": {
                           "type": "object",
@@ -1548,6 +1666,22 @@
                           ],
                           "additionalProperties": false
                         },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
                         "ceilingReached": {
                           "type": "boolean"
                         }
@@ -1556,6 +1690,7 @@
                         "freeWriteUps",
                         "writeUps",
                         "rePlans",
+                        "rideMinutes",
                         "ceilingReached"
                       ],
                       "additionalProperties": false
@@ -1630,7 +1765,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1651,7 +1786,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1706,7 +1842,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
                       "properties": {
                         "freeWriteUps": {
                           "type": "object",
@@ -1759,6 +1895,22 @@
                           ],
                           "additionalProperties": false
                         },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
                         "ceilingReached": {
                           "type": "boolean"
                         }
@@ -1767,6 +1919,7 @@
                         "freeWriteUps",
                         "writeUps",
                         "rePlans",
+                        "rideMinutes",
                         "ceilingReached"
                       ],
                       "additionalProperties": false
@@ -1866,7 +2019,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -1887,7 +2040,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -1942,7 +2096,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
                       "properties": {
                         "freeWriteUps": {
                           "type": "object",
@@ -1995,6 +2149,22 @@
                           ],
                           "additionalProperties": false
                         },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
                         "ceilingReached": {
                           "type": "boolean"
                         }
@@ -2003,6 +2173,7 @@
                         "freeWriteUps",
                         "writeUps",
                         "rePlans",
+                        "rideMinutes",
                         "ceilingReached"
                       ],
                       "additionalProperties": false
@@ -2077,7 +2248,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account.",
+                      "description": "Your hosted model key, or null: its base URL, model and when it was set (Unix seconds) — never the key itself. `setBy` is `app` for a key you stored, `operator-command` for the operator’s own key on the operator’s own account, `instance-shared` for the operator’s key offered to you on the project’s hosted instance (#3512): your write-ups go to its service once your consent names it. For `instance-shared`, `url` is the service’s origin only and `setAt` is 0.",
                       "properties": {
                         "url": {
                           "type": "string"
@@ -2098,7 +2269,8 @@
                           "type": "string",
                           "enum": [
                             "app",
-                            "operator-command"
+                            "operator-command",
+                            "instance-shared"
                           ]
                         }
                       },
@@ -2153,7 +2325,7 @@
                         "object",
                         "null"
                       ],
-                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
+                      "description": "What you have left of the hosted allowance on this instance’s own key (#3513), or null where the instance meters nothing or your jobs do not run on its own key; a key of your own is never metered. `freeWriteUps`: a new account’s free write-ups, given once. `writeUps`: this month’s write-ups, for a rider holding the paid entitlement, else null. `rePlans`: this month’s re-plans. `rideMinutes` (#4004): this month’s minutes of the AI pacer and AI bots, a minute with any call counted once. `ceilingReached`: the instance’s monthly spending limit has no room for another write-up now.",
                       "properties": {
                         "freeWriteUps": {
                           "type": "object",
@@ -2206,6 +2378,22 @@
                           ],
                           "additionalProperties": false
                         },
+                        "rideMinutes": {
+                          "type": "object",
+                          "properties": {
+                            "limit": {
+                              "type": "integer"
+                            },
+                            "used": {
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "limit",
+                            "used"
+                          ],
+                          "additionalProperties": false
+                        },
                         "ceilingReached": {
                           "type": "boolean"
                         }
@@ -2214,6 +2402,7 @@
                         "freeWriteUps",
                         "writeUps",
                         "rePlans",
+                        "rideMinutes",
                         "ceilingReached"
                       ],
                       "additionalProperties": false
@@ -2747,7 +2936,7 @@
     "/v1/analysis/pacer/decide": {
       "post": {
         "operationId": "decidePacer",
-        "summary": "One line from your AI pacer (#2712, ADR 0072; #2835, ADR 0083): `input` is the ride as it stands, exactly `@onyourleft/domain`’s `ModelPacerInput` — the pacer’s W/kg, what it is doing (its intent, by how many percent, and the seconds held), why (`reason`, one of a closed list your device chose it by) and whether the ride has just started, your gap to it, your W/kg, whether you are in its draft, the grade ahead, the metres to the finish and the seconds ridden, and since #2760, each only when its sensor is live, your power over 3 s and the last minute with its zone, trend and time at or above threshold, your cadence, and your heart rate with its zone and trend, and up to three of the pacer’s own last lines, and since #2777 where you are against it (`ahead`, `level` or `behind`) and how the gap is moving, and since #2794 the course ahead of the pacer (the next climb and descent, and the climbing left), and since #2835 the gap in seconds, how long you have been where you are, and how the gap, your power, cadence and heart rate have drifted, as numbers; no coordinate, no name — at most 2 048 characters. A state without `reason` (a device from before #2835) is `validation_failed`. Answers `say` and nothing else: one line of feedback of at most 80 characters with no number but a cadence or power target, no metric name and no health wording, or \"\". **No power, ever, and no plan or intent**: your device decides what the pacer does before it asks, so no answer moves the pacer, and nothing of it reaches a trainer. The same consent as AI bots, the same model slot (`POST /v1/analysis/tactics/start` and `end`), the same rate limit and the same model call, with no tools and no reasoning. `tactics_invalid` when the model’s answer was not such a line or its line did not pass, `tactics_failed` when it gave none in time; either costs a line and nothing else.",
+        "summary": "One line from your AI pacer (#2712, ADR 0072; #2835, ADR 0083): `input` is the ride as it stands, exactly `@onyourleft/domain`’s `ModelPacerInput` — the pacer’s W/kg, what it is doing (its intent, by how many percent, and the seconds held), why (`reason`, one of a closed list your device chose it by) and whether the ride has just started, your gap to it, your W/kg, whether you are in its draft, the grade ahead, the metres to the finish and the seconds ridden, and since #2760, each only when its sensor is live, your power over 3 s and the last minute with its zone, trend and time at or above threshold, your cadence, and your heart rate with its zone and trend, and up to three of the pacer’s own last lines, and since #2777 where you are against it (`ahead`, `level` or `behind`) and how the gap is moving, and since #2794 the course ahead of the pacer (the next climb and descent, and the climbing left), and since #2835 the gap in seconds, how long you have been where you are, and how the gap, your power, cadence and heart rate have drifted, as numbers; no coordinate, no name — at most 2 048 characters. A state without `reason` (a device from before #2835) is `validation_failed`. Answers `say` and nothing else: one line of feedback of at most 80 characters with no number but a cadence or power target, no metric name and no health wording, or \"\". **No power, ever, and no plan or intent**: your device decides what the pacer does before it asks, so no answer moves the pacer, and nothing of it reaches a trainer. The same consent as AI bots, the same model slot (`POST /v1/analysis/tactics/start` and `end`), the same rate limit and the same model call, with no tools and no reasoning. `tactics_invalid` when the model’s answer was not such a line or its line did not pass, `tactics_failed` when it gave none in time; either costs a line and nothing else. On the project’s hosted instance, where `GET /v1/analysis/tactics` says `hosted` (#4004), the same prompt goes to its hosted model service on the instance’s own key instead, masked, with no tools: each call is first admitted against your monthly minutes of the AI pacer and AI bots (a minute with any call counts once) and the month’s spending ceiling, before any key is read — `hosted_quota_used`, `hosted_ceiling_reached` or `hosted_unavailable` otherwise — and takes no slot.",
         "security": [
           {
             "session": []
@@ -2818,7 +3007,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "One of `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
+            "description": "One of `hosted_unavailable`, `hosted_quota_used`, `hosted_ceiling_reached`, `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2855,7 +3044,7 @@
     "/v1/analysis/pacer/warm": {
       "post": {
         "operationId": "warmPacer",
-        "summary": "You turned the AI pacer on (#2835, ADR 0083 D-4): a call of the pacer’s own shape about a fixed ride, with nothing of yours in it, goes out to load the model and have it read the pacer’s words, so the first line of your ride is not a cold load. Answers 202 at once; `warming` is false when a warm-up of yours is already out. **It takes no model slot**: write-ups do not wait for it and nobody’s race is refused for it. `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`.",
+        "summary": "You turned the AI pacer on (#2835, ADR 0083 D-4): a call of the pacer’s own shape about a fixed ride, with nothing of yours in it, goes out to load the model and have it read the pacer’s words, so the first line of your ride is not a cold load. Answers 202 at once; `warming` is false when a warm-up of yours is already out. **It takes no model slot**: write-ups do not wait for it and nobody’s race is refused for it. `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`. On the project’s key (#4004) nothing is sent and `warming` is false.",
         "security": [
           {
             "session": []
@@ -3166,7 +3355,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -3201,6 +3390,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -3208,7 +3400,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -3245,7 +3438,7 @@
     "/v1/analysis/tactics/consent": {
       "post": {
         "operationId": "recordBotTacticsConsent",
-        "summary": "Record your consent to this instance’s own local model choosing your lap-race bots’ tactics (ADR 0071 D-5.2). `instance` and `modelAddress` must be the ones `GET /v1/analysis/tactics` says now, else `validation_failed`. Replaces any consent you had. A change of the local model’s address withdraws it: your next race asks again. `local_unavailable` when no local model is offered to you.",
+        "summary": "Record your consent to this instance’s own local model — or, where the status says `hosted` (#4004), its hosted model service — choosing your lap-race bots’ tactics and writing your AI pacer’s lines (ADR 0071 D-5.2). `instance` and `modelAddress` must be the ones `GET /v1/analysis/tactics` says now, else `validation_failed`. Replaces any consent you had. A change of the model’s address withdraws it: your next race asks again. `local_unavailable` when no model is offered to you.",
         "security": [
           {
             "session": []
@@ -3282,7 +3475,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -3317,6 +3510,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -3324,7 +3520,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -3386,7 +3583,7 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it; no hosted model plays the bots. `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
+                  "description": "Whether this instance offers you model races now (`offered`): its own local model configured and offered to you — for anybody but the operator, only while the operator lets other riders use it — or, on the project’s hosted instance only (#4004), its hosted model service on the instance’s own key, within your monthly minutes, once your consent to that service names it (`hosted`). `instance` and `modelAddress` are what a consent names: this instance, and the address of its local model now, or with `hosted` the ORIGIN of the service (null when none is offered to you). `consent` is your recorded one, or null: the address it names and when (Unix seconds); it counts only while it names `modelAddress`. `consented`: offered, and your consent names its address.",
                   "properties": {
                     "offered": {
                       "type": "boolean"
@@ -3421,6 +3618,9 @@
                     },
                     "consented": {
                       "type": "boolean"
+                    },
+                    "hosted": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -3428,7 +3628,8 @@
                     "instance",
                     "modelAddress",
                     "consent",
-                    "consented"
+                    "consented",
+                    "hosted"
                   ],
                   "additionalProperties": false
                 }
@@ -3465,7 +3666,7 @@
     "/v1/analysis/tactics/decide": {
       "post": {
         "operationId": "decideBotTactics",
-        "summary": "One decision for ONE of your AI bots (ADR 0071 D-3; one bot a call since #2836, ADR 0081): `input` is that bot’s ask, exactly `@onyourleft/domain`’s `ModelTacticsInput` — the race as it stands (laps, the course ahead of the leading bot since #2794, your rank, gaps and W/kg, and every racing bot’s seat, style, rank, move and gap), the story so far in numbers and closed words (seconds raced, laps left, the break, the lull, how the bots are for energy), and last the bot asked about: its style and strengths, the seconds since its last move, its move, rank, gaps, W′ share, laps and metres to the line, grade ahead and metres to the next climb, its cue words, and the menu of two to four moves your device offers it; no coordinate, no name — at most 4 096 characters. Answers `reason`, a word from a closed list, and `move`, one from that menu, with an `effort` word when the model named one. **No power, ever.** The model is given no tools, asked for no reasoning, and its text is neither kept nor returned. `tactics_invalid` when its answer was not such a pick, a move off the menu included, `tactics_failed` when it gave none in time; on either, and on every refusal, the bot rides its usual tactics. An ask of the shape sent before #2836 is `validation_failed`. Takes or refreshes the model race slot as `start` does. `rate_limited` past 90 a minute on an instance with the default limits, or while one of yours is out.",
+        "summary": "One decision for ONE of your AI bots (ADR 0071 D-3; one bot a call since #2836, ADR 0081): `input` is that bot’s ask, exactly `@onyourleft/domain`’s `ModelTacticsInput` — the race as it stands (laps, the course ahead of the leading bot since #2794, your rank, gaps and W/kg, and every racing bot’s seat, style, rank, move and gap), the story so far in numbers and closed words (seconds raced, laps left, the break, the lull, how the bots are for energy), and last the bot asked about: its style and strengths, the seconds since its last move, its move, rank, gaps, W′ share, laps and metres to the line, grade ahead and metres to the next climb, its cue words, and the menu of two to four moves your device offers it; no coordinate, no name — at most 4 096 characters. Answers `reason`, a word from a closed list, and `move`, one from that menu, with an `effort` word when the model named one. **No power, ever.** The model is given no tools, asked for no reasoning, and its text is neither kept nor returned. `tactics_invalid` when its answer was not such a pick, a move off the menu included, `tactics_failed` when it gave none in time; on either, and on every refusal, the bot rides its usual tactics. An ask of the shape sent before #2836 is `validation_failed`. Takes or refreshes the model race slot as `start` does. `rate_limited` past 90 a minute on an instance with the default limits, or while one of yours is out. On the project’s hosted instance, where `GET /v1/analysis/tactics` says `hosted` (#4004), the same prompt goes to its hosted model service on the instance’s own key instead, masked, with no tools: each call is first admitted against your monthly minutes of the AI pacer and AI bots (a minute with any call counts once) and the month’s spending ceiling, before any key is read — `hosted_quota_used`, `hosted_ceiling_reached` or `hosted_unavailable` otherwise — and takes no slot.",
         "security": [
           {
             "session": []
@@ -3565,7 +3766,7 @@
             "$ref": "#/components/responses/method_not_allowed"
           },
           "409": {
-            "description": "One of `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
+            "description": "One of `hosted_unavailable`, `hosted_quota_used`, `hosted_ceiling_reached`, `local_unavailable`, `tactics_consent_required`, `tactics_busy`, in the one error shape.",
             "content": {
               "application/json": {
                 "schema": {
@@ -3643,7 +3844,7 @@
     "/v1/analysis/tactics/start": {
       "post": {
         "operationId": "startBotTacticsRace",
-        "summary": "Your AI-bots race, or your ride with an AI pacer (ADR 0072), is starting (ADR 0071 D-6): it takes this instance’s one model race slot, and post-ride write-ups on this instance wait while it runs — none already running is stopped, and a re-plan does not wait. Answers 202 at once; `warming` says a call of the same shape about a fixed race, with nothing of yours in it, has gone out to load the model, so the first decision is not late. The slot is let go by `POST /v1/analysis/tactics/end`, after 30 s with no tactics request, or 2 hours after it was taken, whichever is first. `tactics_busy` while another rider’s AI-bots race holds it; `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`.",
+        "summary": "Your AI-bots race, or your ride with an AI pacer (ADR 0072), is starting (ADR 0071 D-6): it takes this instance’s one model race slot, and post-ride write-ups on this instance wait while it runs — none already running is stopped, and a re-plan does not wait. Answers 202 at once; `warming` says a call of the same shape about a fixed race, with nothing of yours in it, has gone out to load the model, so the first decision is not late. The slot is let go by `POST /v1/analysis/tactics/end`, after 30 s with no tactics request, or 2 hours after it was taken, whichever is first. `tactics_busy` while another rider’s AI-bots race holds it; `local_unavailable` and `tactics_consent_required` before anything is sent. Counted with your decisions against `rate_limited`. On the project’s key (#4004) there is no slot and nothing to load: it passes the same gates and answers `warming` false.",
         "security": [
           {
             "session": []

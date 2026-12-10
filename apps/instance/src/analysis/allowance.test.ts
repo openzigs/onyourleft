@@ -20,11 +20,29 @@ import type { IdentityInstance } from '../auth/identity-testing.ts';
 import { syncWorld } from '../sync/sync-testing.ts';
 import type { AllowanceSettings } from './allowance-settings.ts';
 import {
+  MODEL_PACER_INPUT_MOST_CHARACTERS,
+  MODEL_TACTICS_INPUT_MOST_CHARACTERS,
+} from '@onyourleft/domain';
+
+import {
+  costOf,
+  createHostedAllowance,
   monthOf,
+  RIDE_AI_INPUT_TOKENS,
+  RIDE_AI_TOKEN_WALL,
   worstCaseOf,
   type HostedAllowanceOptions,
   type JobAllowance,
 } from './allowance.ts';
+import { pacerRequest } from './pacer-prompt.ts';
+import { tacticsRequest } from './tactics-prompt.ts';
+import { PACER_INPUT, TACTICS_INPUT } from './tactics-testing.ts';
+import {
+  ATHLETE_A,
+  createStoreHarness,
+  registrationFixture,
+  type StoreHarness,
+} from '../store/testing/index.ts';
 import type { HostedStatus } from './hosted-settings.ts';
 import { jobBody, scriptedEngine, type ScriptedEngine } from './jobs-testing.ts';
 import { replanBody, scriptedReplanEngine } from './replan-testing.ts';
@@ -41,6 +59,7 @@ const SETTINGS: AllowanceSettings = {
   freeWriteUps: 3,
   writeUpsPerMonth: 30,
   replansPerMonth: 0,
+  rideMinutesPerMonth: 0,
 };
 
 let world: IdentityInstance | undefined;
@@ -125,6 +144,7 @@ describe('free write-ups on the project’s key (#3513, ADR 0106 D-2)', () => {
       freeWriteUps: { limit: 3, used: 0 },
       writeUps: null,
       rePlans: { limit: 0, used: 0 },
+      rideMinutes: { limit: 0, used: 0 },
       ceilingReached: false,
     });
     for (let n = 0; n < 3; n += 1) {
@@ -429,9 +449,9 @@ describe('a restart (#3513: limits and counters survive one)', () => {
     const recovering = w.analysis?.recover();
     const answer = start(w, setup.riders[0]!.token);
     await expect.poll(() => recovered).toBeDefined();
-    // The start is waiting: recover is still settling, so nothing is admitted yet.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(order).toEqual([]);
+    // Recover is still settling. No fixed wait to look for an admission here
+    // (#3991): the order below holds it, since an admission that did not wait
+    // would come first.
     recovered?.();
     await recovering;
     expect((await answer).status).toBe(202);
@@ -475,9 +495,9 @@ describe('a restart (#3513: limits and counters survive one)', () => {
       body: { ...replanBody(), source: 'instance-hosted' },
     });
     await expect.poll(() => recovered).toBeDefined();
-    // The start is waiting: recover is still settling, so nothing is admitted yet.
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(order).toEqual([]);
+    // Recover is still settling. No fixed wait to look for an admission here
+    // (#3991): the order below holds it, since an admission that did not wait
+    // would come first.
     recovered?.();
     await recovering;
     expect((await answer).status, JSON.stringify((await answer).body)).toBe(202);
@@ -533,5 +553,139 @@ describe('a restart (#3513: limits and counters survive one)', () => {
         }),
       ),
     ).toBe('ceiling');
+  });
+});
+
+describe('a call of the AI pacer or AI bots on the project’s key (#4004)', () => {
+  /** A store that admits everything and records what it was asked to reserve. */
+  function recordingStore() {
+    const reserved: { counter: string; limit: number; amount: number }[] = [];
+    const store: HostedAllowanceOptions['store'] = {
+      reserveHostedAi: (r) => {
+        reserved.push({ counter: r.counter, limit: r.limit, amount: r.amount });
+        return Promise.resolve('reserved');
+      },
+      settleHostedAi: () => Promise.resolve(true),
+      settleOpenHostedAi: () => Promise.resolve(0),
+      hostedAiMonth: () => Promise.resolve({ reserved: 0, spent: 0 }),
+      hostedAiUsage: (athleteId) =>
+        Promise.resolve({ athleteId, freeWriteUps: 0, writeUps: 0, rePlans: 0, rideMinutes: 1 }),
+    };
+    return { reserved, store };
+  }
+  const RIDING = { ...SETTINGS, rideMinutesPerMonth: 30 };
+
+  it('reserves one call’s worst case in the rider’s minutes, and the rider reads the minutes back', async () => {
+    const { reserved, store } = recordingStore();
+    const allowance = createHostedAllowance({
+      settings: RIDING,
+      store,
+      onProjectKey: () => Promise.resolve(true),
+      now: () => Date.UTC(2026, 11, 9),
+    });
+    expect(await allowance.admit('rider', 'call-1', 'instance-hosted', 'ride-ai')).toBeUndefined();
+    expect(reserved).toEqual([
+      { counter: 'ride-minutes', limit: 30, amount: worstCaseOf('ride-ai', PRICE) },
+    ]);
+    expect(worstCaseOf('ride-ai', PRICE)).toBe(RIDE_AI_TOKEN_WALL * 4);
+    expect((await allowance.status('rider'))?.rideMinutes).toEqual({ limit: 30, used: 1 });
+  });
+
+  it.each([
+    ['an instance that meters nothing', undefined, true],
+    ['a rider whose calls would not run on the project’s key', RIDING, false],
+  ] as const)(
+    'is never run unmetered: refused hosted_unavailable on %s, and nothing reserved',
+    async (_, settings, onProjectKey) => {
+      const { reserved, store } = recordingStore();
+      const allowance = createHostedAllowance({
+        settings,
+        store,
+        onProjectKey: () => Promise.resolve(onProjectKey),
+        now: () => Date.UTC(2026, 11, 9),
+      });
+      expect(await allowance.admit('rider', 'call-1', 'instance-hosted', 'ride-ai')).toBe(
+        'hosted_unavailable',
+      );
+      // A write-up on the same instance is, as before, simply not metered.
+      expect(
+        await allowance.admit('rider', 'job-1', 'instance-hosted', 'write-up'),
+      ).toBeUndefined();
+      expect(reserved).toEqual([]);
+    },
+  );
+
+  it('holds a call’s input wall above a system prompt and half as much again as the largest state', () => {
+    const bytes = (text: string) => new TextEncoder().encode(text).length;
+    for (const [body, most] of [
+      [tacticsRequest('m', TACTICS_INPUT), MODEL_TACTICS_INPUT_MOST_CHARACTERS],
+      [pacerRequest('m', PACER_INPUT), MODEL_PACER_INPUT_MOST_CHARACTERS],
+    ] as const) {
+      const [system, user] = body.messages as readonly { readonly content: string }[];
+      // The state is written as numbers and closed words: one byte a character.
+      expect(user!.content).toMatch(/^[\x20-\x7e\n]*$/);
+      expect(bytes(system!.content) + most * 1.5).toBeLessThan(RIDE_AI_INPUT_TOKENS);
+    }
+  });
+});
+
+describe('a release that fails, on a job that ran on the rider’s own key (#3991, the reviews of #3976)', () => {
+  let harness: StoreHarness | undefined;
+  afterEach(async () => {
+    await harness?.destroy();
+    harness = undefined;
+  });
+
+  it('is logged with nothing of the rider’s, and the job’s own settlement settles it at zero, read on a fresh connection', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    const at = Date.UTC(2026, 11, 8);
+    const lines: string[] = [];
+    await h.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_A));
+      let failing = true;
+      const allowance = createHostedAllowance({
+        settings: SETTINGS,
+        store: {
+          reserveHostedAi: (reservation) => store.reserveHostedAi(reservation),
+          settleHostedAi: (athleteId, jobId, settlement) =>
+            failing
+              ? Promise.reject(new Error(`no settle for ${athleteId} ${jobId}`))
+              : store.settleHostedAi(athleteId, jobId, settlement),
+          settleOpenHostedAi: () => store.settleOpenHostedAi(),
+          hostedAiMonth: (month) => store.hostedAiMonth(month),
+          hostedAiUsage: (athleteId, month) => store.hostedAiUsage(athleteId, month),
+        },
+        onProjectKey: () => Promise.resolve(true),
+        now: () => at,
+        log: (line) => lines.push(line),
+      });
+      // Two jobs admitted on the project's key; the first then runs on the rider's own key.
+      expect(await allowance.admit(ATHLETE_A, 'job-1', 'instance-hosted', 'write-up')).toBe(
+        undefined,
+      );
+      expect(await allowance.admit(ATHLETE_A, 'job-2', 'instance-hosted', 'write-up')).toBe(
+        undefined,
+      );
+      await allowance.release(ATHLETE_A, 'job-1');
+      failing = false;
+      // Each run reports its tokens; the first run's were paid for by the rider's key.
+      await allowance.settle(ATHLETE_A, 'job-1', { tokensIn: 30_000, tokensOut: 9_000 });
+      await allowance.settle(ATHLETE_A, 'job-2', { tokensIn: 30_000, tokensOut: 9_000 });
+    });
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0]!)).toEqual({ event: 'hosted-ai-release-failed' });
+    expect(lines[0]).not.toContain(ATHLETE_A);
+    expect(lines[0]).not.toContain('job-1');
+    const month = monthOf(at);
+    // Only the job that ran on the project's key is spent, and only its write-up is counted.
+    expect(await h.read((store) => store.hostedAiMonth(month))).toEqual({
+      reserved: 0,
+      spent: costOf(30_000, PRICE.input) + costOf(9_000, PRICE.output),
+    });
+    expect(await h.read((store) => store.hostedAiUsage(ATHLETE_A, month))).toMatchObject({
+      freeWriteUps: 1,
+    });
+    expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'job-1'))).toBe(false);
   });
 });

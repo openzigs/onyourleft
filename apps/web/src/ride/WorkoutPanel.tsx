@@ -171,6 +171,7 @@ import { thresholdTestOf } from '../workouts/threshold-test-result';
 import { formatDuration } from '../format';
 import { skipWarmUpAt, startAtMinutes, startSteps } from '../workout/start-at';
 
+import { FoldDock } from './FoldDock';
 import { RideAnnouncer } from './RideAnnouncer';
 import { testGuidanceInputOf } from './test-guidance-input';
 import { carryOnSentence } from '../workout/carry-on-text';
@@ -597,61 +598,64 @@ export function WorkoutPanel({
           the plan* it would have pushed that control down by 56 px.
           `rideview.browser.spec.ts` §"#1244" measures both.
         */}
-        <div className="oyl-workout-controls">
-          <Button
-            variant="secondary"
-            size="ride"
-            type="button"
-            // #3677: a threshold test's one control, in this place so #605's
-            // order is kept. The SAME element whatever the stage says, so a
-            // stage that changes its label never moves focus.
-            onClick={control?.does === 'finish-effort' ? onFinishTestEffort : onEnd}
-            describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
-            // #1432: ends the workout's ERG; never stopped by the touch lock.
-            touchLockExempt
-          >
-            {control?.label ?? 'End workout'}
-          </Button>
-          {startLower === undefined ? null : (
-            // #3682: a secondary control beside the test's own, in the
-            // warm-up only. It ends the workout through the same release and
-            // then offers the test lower; it never starts it.
+        {/* #3739: kept on the screen at a phone's width and at 200 % text. */}
+        <FoldDock>
+          <div className="oyl-workout-controls">
             <Button
               variant="secondary"
               size="ride"
               type="button"
-              onClick={() => {
-                onStartAgainLower?.(startLower);
-              }}
+              // #3677: a threshold test's one control, in this place so #605's
+              // order is kept. The SAME element whatever the stage says, so a
+              // stage that changes its label never moves focus.
+              onClick={control?.does === 'finish-effort' ? onFinishTestEffort : onEnd}
+              describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
+              // #1432: ends the workout's ERG; never stopped by the touch lock.
+              touchLockExempt
             >
-              {START_AGAIN_LOWER}
+              {control?.label ?? 'End workout'}
             </Button>
-          )}
-          {workout.replan === undefined ||
-          workout.replan.off === true ||
-          onReplansOff === undefined ? null : (
-            <Button variant="secondary" size="ride" type="button" onClick={onReplansOff}>
-              {REPLAN_OFF_BUTTON}
-            </Button>
-          )}
-          {/*
-            #3619: the ERG switch, on the row of the controls that change
-            what the trainer is doing. Only where the trainer can ride a flat
-            road; the name says what the press does.
-          */}
-          {workout.ergSwitch === undefined || onErgSwitch === undefined ? null : (
-            <Button
-              variant="secondary"
-              size="ride"
-              type="button"
-              onClick={() => {
-                onErgSwitch(workout.ergSwitch === 'off');
-              }}
-            >
-              {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
-            </Button>
-          )}
-        </div>
+            {startLower === undefined ? null : (
+              // #3682: a secondary control beside the test's own, in the
+              // warm-up only. It ends the workout through the same release and
+              // then offers the test lower; it never starts it.
+              <Button
+                variant="secondary"
+                size="ride"
+                type="button"
+                onClick={() => {
+                  onStartAgainLower?.(startLower);
+                }}
+              >
+                {START_AGAIN_LOWER}
+              </Button>
+            )}
+            {workout.replan === undefined ||
+            workout.replan.off === true ||
+            onReplansOff === undefined ? null : (
+              <Button variant="secondary" size="ride" type="button" onClick={onReplansOff}>
+                {REPLAN_OFF_BUTTON}
+              </Button>
+            )}
+            {/*
+              #3619: the ERG switch, on the row of the controls that change
+              what the trainer is doing. Only where the trainer can ride a flat
+              road; the name says what the press does.
+            */}
+            {workout.ergSwitch === undefined || onErgSwitch === undefined ? null : (
+              <Button
+                variant="secondary"
+                size="ride"
+                type="button"
+                onClick={() => {
+                  onErgSwitch(workout.ergSwitch === 'off');
+                }}
+              >
+                {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
+              </Button>
+            )}
+          </div>
+        </FoldDock>
         {control?.line === undefined ? null : (
           // #3677: what the test's control does now, under it, and its
           // description. Kept: it says what pressing it does to the trainer.
@@ -917,16 +921,17 @@ export function WorkoutPanel({
               {startingPointSentence(point.kind, point.watts)}
             </p>
           ) : null}
-          <Button
-            variant="secondary"
-            size="ride"
-            type="button"
-            describedBy={fromStartingPoint ? STARTING_POINT_LINE_ID : undefined}
-            onClick={() => {
-              ride(record, replanChoice);
-            }}
-          >
-            {/*
+          <RideDock primary={offered?.status === 'offered' && record === offered.record}>
+            <Button
+              variant="secondary"
+              size="ride"
+              type="button"
+              describedBy={fromStartingPoint ? STARTING_POINT_LINE_ID : undefined}
+              onClick={() => {
+                ride(record, replanChoice);
+              }}
+            >
+              {/*
               #1329, the owner's ruling of 2026-11-05: while the switch
               is on, every Ride reads "Ride, with re-plans". The badge
               is on the heading's row and scrolls away; this is on the
@@ -941,15 +946,16 @@ export function WorkoutPanel({
               in the trainer column and puts the first Ride under the
               fold floor in the Android shell.
             */}
-            {withReplans && !fromStartingPoint ? (
-              <>
-                {RIDE_WITH_REPLANS}
-                <span className="oyl-visually-hidden">: {row.name}</span>
-              </>
-            ) : (
-              <>Ride {row.name}</>
-            )}
-          </Button>
+              {withReplans && !fromStartingPoint ? (
+                <>
+                  {RIDE_WITH_REPLANS}
+                  <span className="oyl-visually-hidden">: {row.name}</span>
+                </>
+              ) : (
+                <>Ride {row.name}</>
+              )}
+            </Button>
+          </RideDock>
           {skip === undefined ? null : (
             // #3616: the shortcut the ruling names, beside *Ride*.
             <>
@@ -1112,6 +1118,22 @@ export function WorkoutPanel({
       </section>
     );
   }
+}
+
+/**
+ * #3739: the offered workout's *Ride* — the one the rider chose on the
+ * Workouts screen, a built-in or a threshold test — kept on the screen while
+ * its row is under the fold (`FoldDock.tsx`). Every other row's *Ride* is one
+ * of a list, none of them the screen's one press, and stays in its row.
+ */
+function RideDock({
+  primary,
+  children,
+}: {
+  readonly primary: boolean;
+  readonly children: JSX.Element;
+}): JSX.Element {
+  return primary ? <FoldDock inline>{children}</FoldDock> : children;
 }
 
 /** The *Start at* choice that means "a time into it" rather than a step. */

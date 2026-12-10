@@ -55,7 +55,7 @@ describe('the demo build, as it is shipped — #1645', () => {
     expect(html).toContain(
       `script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval' ${scriptHash(theme ?? '')}; worker-src`,
     );
-    expect(html).toContain("connect-src 'self' blob:;");
+    expect(html).toContain("connect-src 'self';");
     // `base: './'`: every reference is relative, so it works from any path.
     expect(html).toMatch(/<script type="module" crossorigin src="\.\/assets\/[^"]+\.js">/);
     expect(html).not.toMatch(/(?:src|href)="\/(?!\/)/);

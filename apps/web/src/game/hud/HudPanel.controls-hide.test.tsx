@@ -330,6 +330,7 @@ describe('the ride controls hide until touched — #2600', () => {
         pullLength: (change) => {
           if (change === 'longer') longer += 1;
         },
+        changeTarget: () => undefined,
       },
     });
     idle();
@@ -535,6 +536,7 @@ describe('the ride controls hide until touched — #2600', () => {
         sitIn: () => undefined,
         pullSeconds: 30,
         pullLength: () => undefined,
+        changeTarget: () => undefined,
       },
     });
     await hud(group(true));

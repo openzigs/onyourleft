@@ -35,8 +35,15 @@ import { TOUCH_LOCK_NAME } from '../../design/TouchLockButton';
 import { paletteColours, THEMES } from '../../design/tokens';
 import { mount, type Mounted } from '../../testing/mount';
 import { atStartLine } from '../simulation';
-import { GROUP_PULL_SECONDS_LEAST, GROUP_PULL_SECONDS_MOST } from '../group-ride/rider-input';
 import {
+  GROUP_PULL_SECONDS_LEAST,
+  GROUP_PULL_SECONDS_MOST,
+  type GroupTargetLimit,
+} from '../group-ride/rider-input';
+import {
+  GROUP_TARGET_FASTER_LABEL,
+  GROUP_TARGET_LIMIT_SENTENCE,
+  GROUP_TARGET_SLOWER_LABEL,
   PULL_LENGTH_LABEL,
   PULL_LONGER_LABEL,
   PULL_OFF_BUTTON_LABEL,
@@ -90,6 +97,7 @@ function hud(
   sittingIn = false,
   ahead?: boolean,
   pullSeconds = 30,
+  targetLimit?: GroupTargetLimit,
 ): React.ReactElement {
   const profile = route();
   return (
@@ -112,6 +120,8 @@ function hud(
           sitIn: () => undefined,
           pullSeconds,
           pullLength: () => undefined,
+          changeTarget: () => undefined,
+          targetLimit,
         }}
       />
     </main>
@@ -303,6 +313,49 @@ describe('the group-ride controls on the HUD — #3307', () => {
         AA_TEXT,
       );
     }
+  });
+
+  it.each([
+    ['with no limit', undefined],
+    ['at its fastest', 'fastest'],
+    ['at its slowest', 'slowest'],
+  ] as const)(
+    '#3424: Slower and Faster are buttons named by their words, after the pull length, at 48 px, and audit clean %s',
+    async (_s, limit) => {
+      mounted = await mount(hud(true, false, undefined, 30, limit));
+      const order = (): (string | null)[] =>
+        tabbableElements(document).map(
+          (each) => each.getAttribute('aria-label') ?? each.textContent,
+        );
+      const places = [PULL_LONGER_LABEL, GROUP_TARGET_SLOWER_LABEL, GROUP_TARGET_FASTER_LABEL].map(
+        (name) => order().indexOf(name),
+      );
+      expect(places.every((place) => place >= 0)).toBe(true);
+      expect([...places].sort((a, b) => a - b)).toStrictEqual(places);
+      for (const name of [GROUP_TARGET_SLOWER_LABEL, GROUP_TARGET_FASTER_LABEL]) {
+        const target = named(name) as HTMLButtonElement;
+        // Named by its own words: no label that could say something else.
+        expect(target.hasAttribute('aria-label')).toBe(false);
+        expect(target.type).toBe('button');
+        // The ride-time target: the declared 3rem each way, which is 48 px.
+        expect(target.classList.contains(RIDE_SIZE_CLASS)).toBe(true);
+      }
+      if (limit !== undefined) {
+        const refused = named(
+          limit === 'fastest' ? GROUP_TARGET_FASTER_LABEL : GROUP_TARGET_SLOWER_LABEL,
+        ) as HTMLButtonElement;
+        const note = document.getElementById(refused.getAttribute('aria-describedby') ?? '');
+        expect(note?.textContent).toBe(GROUP_TARGET_LIMIT_SENTENCE[limit]);
+      }
+      expect(formatViolations(auditAccessibility(document))).toBe('');
+    },
+  );
+
+  it('#3424: the target’s row is not drawn on a phone, where the pull length is not, nor on a tablet upright', () => {
+    // The browser gate measures which viewports each rule takes (`ride-hud-group.browser.spec.ts` §"#3496").
+    expect(
+      declared('.oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target', 'display'),
+    ).toEqual(['none', 'none']);
   });
 
   it('gives both a ride-time target of 48 px at the least: pull off the HUD’s 72 px floor, sit in the declared 3rem', async () => {

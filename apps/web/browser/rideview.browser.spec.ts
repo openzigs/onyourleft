@@ -4341,8 +4341,12 @@ test.describe('a threshold test’s cue line — #3685', () => {
             document.documentElement.style.fontSize = '200%';
           });
         }
+        // Its PLACE in the page (#3739): where the control is drawn while
+        // that place is under the fold is the dock's, and the reserved height
+        // is what holds the place.
         const stop = await page
           .getByRole('button', { name: 'Stop the test', exact: true })
+          .locator('xpath=ancestor::*[@data-oyl-dock-place][1]')
           .boundingBox();
         const under = await page.locator('[data-oyl-test-cue] + *').boundingBox();
         if (stop === null || under === null) {

@@ -608,6 +608,35 @@ transaction, and settled to what the job reported when it ends. The provider's p
 the hard cap. The instance's `/metrics` carries the month's figures (`oyl_hosted_ai_*`, section 7.2),
 with no rider in them.
 
+**Share mode** ([#3512](https://github.com/openzigs/onyourleft/issues/3512)) is **for the project's
+hosted instance only** (ADR 0105 D-6.7). **If you are self-hosting, leave `OYL_INSTANCE_HOSTED`
+and `OYL_INSTANCE_SHARED_MODEL` empty**: with the declaration empty, `OYL_INSTANCE_SHARED_MODEL=on`
+stops the instance starting. On the project's own box, `.env` sets `OYL_INSTANCE_HOSTED=true`. The
+operator's key, set with `operator model-key set`, may then serve other riders once
+`OYL_INSTANCE_SHARED_MODEL=on` is set, after the provider is picked and both prices are set. Each
+rider's write-up then runs on it only under their own consent naming its service, masked, and within
+the allowance. Setting the key at another origin, or clearing it, withdraws the consent to the old
+one of every rider who has no key of their own, and deletes their masking list. Setting the key at an
+origin for the first time withdraws, the same way, every consent to that origin of every rider who has
+no key of their own, except yours: those were given while no shared key was on offer there.
+
+Setting the key again at the same origin for another athlete, after the owner key changed, withdraws
+the former holder's consent unless they hold a key of their own. Each start with Share mode on
+withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
+that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
+over a key that is already set: no consent recorded while Share mode was off is used for the shared
+key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
+hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
+pacer and the AI bots.
+
+`OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
+gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
+with any of their calls counts once. Leave it empty, so that neither runs on the key, until the owner
+has set the figure from #4004's measurement of the cost per riding hour. A rider is offered them only
+once their consent to the shared key's service is recorded, and asked again for each at the ride's
+own switch; when the minutes are used, or the ceiling is reached, the ride carries on with the app's
+own pacer and bots.
+
 ## 6. Deploy a signed tag: `deploy.sh`
 
 `apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,

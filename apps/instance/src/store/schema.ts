@@ -866,6 +866,11 @@ export interface AthleteHostedConsentTable {
   readonly athlete_id: string;
   readonly origin: string;
   readonly recorded_at: number;
+  /**
+   * `1` when the consent was given to the shared key, `0` otherwise (#3991,
+   * migration 0061): `sql-store.ts` §`withdrawUnsharedConsents` reads it.
+   */
+  readonly shared: Generated<number>;
 }
 
 /**
@@ -962,8 +967,12 @@ export interface MailSendBudgetTable {
   readonly sent: number;
 }
 
-/** Which of a rider's counters a hosted-AI reservation was counted in (#3513, migration 0060). */
-export type HostedAiCounter = 'free-write-ups' | 'write-ups' | 're-plans';
+/**
+ * Which of a rider's counters a hosted-AI reservation was counted in (#3513,
+ * migration 0060); `ride-minutes`, a call of the AI pacer or AI bots (#4004,
+ * migration 0062).
+ */
+export type HostedAiCounter = 'free-write-ups' | 'write-ups' | 're-plans' | 'ride-minutes';
 
 /**
  * The hosted instance's AI spend a UTC month (#3513, migration 0060), in
@@ -989,12 +998,20 @@ export interface HostedAiReservationTable {
   readonly created_at: number;
 }
 
-/** A rider's write-ups and re-plans on the project's key, a UTC month (#3513, migration 0060). */
+/**
+ * A rider's write-ups and re-plans on the project's key, a UTC month (#3513,
+ * migration 0060), and their minutes of the AI pacer and AI bots on it
+ * (#4004, migration 0062).
+ */
 export interface HostedAiRiderMonthTable {
   readonly athlete_id: string;
   readonly month: string;
   readonly write_ups: number;
   readonly re_plans: number;
+  /** Minutes with at least one AI pacer or AI bot call admitted. */
+  readonly ride_minutes: number;
+  /** The last of those minutes, as whole minutes since the Unix epoch, or `NULL` for none. */
+  readonly ride_last_minute: number | null;
 }
 
 /** How many of a new account's free write-ups a rider has used (#3513, migration 0060). */

@@ -28,6 +28,7 @@ describe('the group ride debrief — #3310', () => {
       kind: 'no-drop',
       drops: 0,
       targetSpeed: 30 / 3.6,
+      targets: [],
       riddenSpeed: 7.5,
       riddenOver: 'group',
       logCut: false,
@@ -194,5 +195,22 @@ describe('the group ride debrief — #3310', () => {
       riddenSpeed: 8.75,
       riddenOver: 'ride',
     });
+  });
+
+  it('lists each target set with Slower or Faster, oldest first, from when it was pressed, and nothing else the rider pressed — #3424', () => {
+    const fact: GroupRideFact = {
+      ...WAITED,
+      presses: [
+        { at: 30, press: 'faster', targetSpeed: 31 / 3.6, takenAt: 30.5 },
+        { at: 31, press: 'pull-off' },
+        { at: 200, press: 'slower', targetSpeed: 29 / 3.6, takenAt: 203 },
+        { at: 250, press: 'pull-length', seconds: 40 },
+      ],
+    };
+    expect(groupRideDebrief(fact, WAITED_RIDE).targets).toStrictEqual([
+      { at: 30, speed: 31 / 3.6 },
+      { at: 200, speed: 29 / 3.6 },
+    ]);
+    expect(groupRideDebrief(fact, WAITED_RIDE).targetSpeed).toBe(WAITED.targetSpeed);
   });
 });

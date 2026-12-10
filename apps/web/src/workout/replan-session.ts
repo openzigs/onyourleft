@@ -25,6 +25,9 @@
  * that breaks, a job that fails, an answer that is not a proposal, a proposal
  * the validator refuses: each leaves the plan as it is. At most
  * {@link REPLAN_UNAVAILABLE} is shown, and a refused proposal shows nothing.
+ * One refusal names its cause (#4019, ADR 0048's amendment of 2026-12-09):
+ * the hosted sign-up's hold, `account_unconfirmed`, shows
+ * {@link REPLAN_ACCOUNT_UNCONFIRMED} in its place.
  *
  * ## One job, and never a storm
  *
@@ -111,6 +114,7 @@ import {
   type WorkoutTimeline,
 } from '@onyourleft/domain';
 
+import { ACCOUNT_UNCONFIRMED_CODE } from '../instance/account-unconfirmed';
 import { cancelJob, type JobSession } from '../ride-analysis/instance-job';
 
 import {
@@ -122,7 +126,12 @@ import {
   type ReplanInput,
 } from './replan-job';
 import { reasonPremiseHolds } from './replan-reason';
-import { REPLAN_UNAVAILABLE, replanSentence, type WaitingReplan } from './replan-text';
+import {
+  REPLAN_ACCOUNT_UNCONFIRMED,
+  REPLAN_UNAVAILABLE,
+  replanSentence,
+  type WaitingReplan,
+} from './replan-text';
 
 /**
  * The least time between two requests, in seconds: ADR 0048 D-10's *"at most
@@ -165,6 +174,11 @@ export const PERMANENT_REFUSALS: readonly string[] = [
   // month's spending limit is reached; neither changes before the next workout.
   'hosted_quota_used',
   'hosted_ceiling_reached',
+  // #4019: the hosted sign-up holds the start until the account's email
+  // address is confirmed, which is done on the Instance screen and not on the
+  // trainer. So the hold is said once, by its own line, and not every block.
+  // Only as a 403, which is how the instance sends it.
+  ACCOUNT_UNCONFIRMED_CODE,
 ];
 
 /** The ride as it is now, read by the session whenever it needs it. */
@@ -226,7 +240,10 @@ export interface ReplanState {
   readonly waiting: WaitingReplan | undefined;
   /** The rider pressed *Keep the plan* in the block being ridden. */
   readonly kept: boolean;
-  /** {@link REPLAN_UNAVAILABLE}, after a request that failed. */
+  /**
+   * {@link REPLAN_UNAVAILABLE} after a request that failed, or
+   * {@link REPLAN_ACCOUNT_UNCONFIRMED} after one the hosted sign-up held.
+   */
   readonly notice: string | undefined;
   /**
    * The rider switched re-plans off for the rest of this workout
@@ -511,12 +528,12 @@ export function createReplanSession(options: ReplanSessionOptions): ReplanSessio
   };
 
   /** The request failed: the plan stands, and one short line says so. */
-  const failed = (from: Flight, forGood: boolean): void => {
+  const failed = (from: Flight, forGood: boolean, line: string = REPLAN_UNAVAILABLE): void => {
     if (flight === from) {
       flight = undefined;
     }
     shut ||= forGood;
-    notice = REPLAN_UNAVAILABLE;
+    notice = line;
     changed();
   };
 
@@ -688,11 +705,18 @@ export function createReplanSession(options: ReplanSessionOptions): ReplanSessio
       return;
     }
     if (started.kind !== 'started') {
+      const code = started.kind === 'refused' ? started.code : undefined;
+      // The hold is a 403 naming the code, as `instance/account-unconfirmed.ts`
+      // §`isAccountUnconfirmed` reads it. The code under any other status is
+      // an answer nobody foresaw: the unnamed line, and the next boundary asks.
+      const held =
+        started.kind === 'refused' && started.status === 403 && code === ACCOUNT_UNCONFIRMED_CODE;
       failed(
         from,
-        started.kind === 'refused' &&
-          started.code !== undefined &&
-          PERMANENT_REFUSALS.includes(started.code),
+        code === ACCOUNT_UNCONFIRMED_CODE
+          ? held
+          : code !== undefined && PERMANENT_REFUSALS.includes(code),
+        held ? REPLAN_ACCOUNT_UNCONFIRMED : REPLAN_UNAVAILABLE,
       );
       return;
     }

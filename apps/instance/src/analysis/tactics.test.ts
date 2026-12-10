@@ -29,6 +29,7 @@ import {
   tacticsCallFigures,
   tacticsLocalOf,
   type TacticsCallLine,
+  type TacticsHosted,
   type TacticsLocal,
 } from './tactics.ts';
 import {
@@ -37,9 +38,15 @@ import {
   chatServer,
   consentToTactics,
   OFFERED,
+  PACER_ANSWER,
+  PACER_INPUT,
   TACTICS_INPUT,
   TEST_TACTICS_MODEL,
 } from './tactics-testing.ts';
+import { createRaceHold } from './tactics-hold.ts';
+import type { ModelTurn, ModelTurnRequest } from './model-turn.ts';
+import type { JobSpend } from './allowance.ts';
+import type { ErrorCode } from '../errors.ts';
 import {
   TACTICS_PROMPT_VERSION,
   TACTICS_SYSTEM,
@@ -88,6 +95,7 @@ describe('a bot-tactics decision, read back as the app reads it (#2709; one bot�
         modelAddress: TEST_TACTICS_MODEL.baseUrl.href,
         consent: null,
         consented: false,
+        hosted: false,
       },
     });
     expect((await consentToTactics(w, token)).status).toBe(200);
@@ -560,7 +568,7 @@ describe('what is refused before a model is called (#2709, ADR 0071 D-5)', () =>
     expect(refused.status).toBe(400);
     expect((refused.body as { error: { fields: unknown } }).error.fields).toEqual([
       { field: 'instance', problem: 'must be this instance' },
-      { field: 'modelAddress', problem: 'must be the local model address this instance names now' },
+      { field: 'modelAddress', problem: 'must be the model address this instance names now' },
     ]);
     const unnamed = await w.call('POST', '/v1/analysis/tactics/consent', {
       token,
@@ -800,5 +808,237 @@ describe('who the local model is offered to (#2709, ADR 0071 D-5.5)', () => {
     );
     const none = effectiveAnalysisSettings(undefined, testConfig());
     expect(tacticsLocalOf(none, true).model).toBeUndefined();
+  });
+});
+
+describe('the AI pacer and AI bots on the project’s key, on the hosted instance (#4004)', () => {
+  const SERVICE = 'https://models.example';
+  const NOT_OFFERED: () => Promise<TacticsLocal> = () =>
+    Promise.resolve({ offered: false, model: undefined });
+
+  /** A hosted port that writes down, in order, everything asked of it. */
+  function hostedPort(
+    options: {
+      readonly offered?: boolean;
+      readonly admit?: ErrorCode;
+      readonly model?: 'none' | 'throws';
+      readonly answer?: ModelTurn;
+    } = {},
+  ) {
+    const said: string[] = [];
+    const settled: JobSpend[] = [];
+    const turns: ModelTurnRequest[] = [];
+    const port: TacticsHosted = {
+      offered: () =>
+        Promise.resolve(
+          options.offered === false ? undefined : { address: SERVICE, model: 'hosted-model' },
+        ),
+      admit: (_, id) => {
+        said.push(`admit ${id}`);
+        return Promise.resolve(options.admit);
+      },
+      model: (_, id) => {
+        said.push(`model ${id}`);
+        if (options.model === 'throws') return Promise.reject(new Error('no key'));
+        if (options.model === 'none') return Promise.resolve(undefined);
+        return Promise.resolve({
+          reasoningTokens: 100,
+          turn: (request: ModelTurnRequest) => {
+            said.push('turn');
+            turns.push(request);
+            return Promise.resolve(
+              options.answer ?? {
+                ok: true,
+                text: request.system === TACTICS_SYSTEM ? ATTACK : PACER_ANSWER,
+                calls: [],
+                finish: 'stop',
+                usage: { inputTokens: 900, outputTokens: 12 },
+              },
+            );
+          },
+        });
+      },
+      settle: (_, id, spend) => {
+        said.push(`settle ${id}`);
+        settled.push(spend);
+        return Promise.resolve();
+      },
+    };
+    return { port, said, settled, turns };
+  }
+
+  async function hostedWorld(port: TacticsHosted, extra: Partial<NonNullable<Options>> = {}) {
+    let n = 0;
+    const lines: TacticsCallLine[] = [];
+    const { riders } = await tacticsWorld(2, {
+      local: NOT_OFFERED,
+      hosted: port,
+      callId: () => `call-${String((n += 1))}`,
+      logCall: (line) => lines.push(line),
+      ...extra,
+    });
+    const w = world as IdentityInstance;
+    const agree = (token: string) =>
+      w.call('POST', '/v1/analysis/tactics/consent', {
+        token,
+        body: { instance: 'https://ride.example', modelAddress: SERVICE },
+      });
+    return { w, riders, lines, agree };
+  }
+
+  it('says the service’s origin and hosted, records a consent naming it, and decides through admission, the model and settlement in that order', async () => {
+    const hosted = hostedPort();
+    const { w, riders, lines, agree } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    expect(await w.call('GET', '/v1/analysis/tactics', { token })).toEqual({
+      status: 200,
+      body: {
+        offered: true,
+        instance: 'https://ride.example',
+        modelAddress: SERVICE,
+        consent: null,
+        consented: false,
+        hosted: true,
+      },
+    });
+    expect(codeOf(await decide(w, token))).toBe('tactics_consent_required');
+    expect(hosted.said).toEqual([]);
+    expect((await agree(token)).body).toMatchObject({ consented: true, hosted: true });
+
+    const decided = await decide(w, token);
+    expect(decided).toEqual({ status: 200, body: JSON.parse(ATTACK) as unknown });
+    expect(hosted.said).toEqual(['admit call-1', 'model call-1', 'turn', 'settle call-1']);
+    expect(hosted.settled).toEqual([{ tokensIn: 900, tokensOut: 12 }]);
+    // The very prompt the local model is sent: one turn, no tools, its bound and the key's reasoning.
+    const [turn] = hosted.turns;
+    expect(turn).toMatchObject({
+      system: TACTICS_SYSTEM,
+      messages: [{ role: 'user', text: tacticsUserContent(TACTICS_INPUT) }],
+      tools: [],
+      maxOutputTokens: 48 + 100,
+      temperature: 0.6,
+    });
+    expect(lines).toEqual([
+      expect.objectContaining({
+        model: 'hosted-model',
+        state: 'decision',
+        tokensIn: 900,
+        tokensOut: 12,
+      }),
+    ]);
+
+    const paced = await w.call('POST', '/v1/analysis/pacer/decide', {
+      token,
+      body: { input: PACER_INPUT },
+    });
+    expect(paced).toEqual({ status: 200, body: JSON.parse(PACER_ANSWER) as unknown });
+    expect(hosted.said.slice(4)).toEqual(['admit call-2', 'model call-2', 'turn', 'settle call-2']);
+  });
+
+  it.each(['hosted_quota_used', 'hosted_ceiling_reached', 'hosted_unavailable'] as const)(
+    'answers %s from the admission, and never reads a key or calls a model',
+    async (code) => {
+      const hosted = hostedPort({ admit: code });
+      const { w, riders, agree } = await hostedWorld(hosted.port);
+      const { token } = riders[0]!;
+      await agree(token);
+      expect(codeOf(await decide(w, token))).toBe(code);
+      expect(
+        codeOf(
+          await w.call('POST', '/v1/analysis/pacer/decide', {
+            token,
+            body: { input: PACER_INPUT },
+          }),
+        ),
+      ).toBe(code);
+      expect(hosted.said).toEqual(['admit call-1', 'admit call-2']);
+    },
+  );
+
+  it.each(['none', 'throws'] as const)(
+    'gives the whole reservation back when there is no model to send to (%s), and answers hosted_unavailable',
+    async (model) => {
+      const hosted = hostedPort({ model });
+      const { w, riders, agree } = await hostedWorld(hosted.port);
+      const { token } = riders[0]!;
+      await agree(token);
+      expect(codeOf(await decide(w, token))).toBe('hosted_unavailable');
+      expect(hosted.settled).toEqual(['nothing-sent']);
+    },
+  );
+
+  it('keeps the worst case of a call whose spend the service did not report, and answers tactics_failed for no answer', async () => {
+    const hosted = hostedPort({ answer: { ok: false, failure: 'timed-out' } });
+    const { w, riders, agree } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    await agree(token);
+    expect(codeOf(await decide(w, token))).toBe('tactics_failed');
+    expect(hosted.settled).toEqual(['unknown']);
+  });
+
+  it('takes no slot: another rider’s local race does not refuse it, a start loads nothing, and write-ups do not wait', async () => {
+    const hosted = hostedPort();
+    const hold = createRaceHold({ now: () => Date.now() });
+    const { w, riders, agree } = await hostedWorld(hosted.port, { hold });
+    const [anna, ben] = riders;
+    // Another rider holds the one slot, as a local model race would.
+    expect(hold.claim('somebody-else')).toBe('held');
+    await agree(anna!.token);
+    expect(await w.call('POST', '/v1/analysis/tactics/start', { token: anna!.token })).toEqual({
+      status: 202,
+      body: { warming: false },
+    });
+    expect(await w.call('POST', '/v1/analysis/pacer/warm', { token: anna!.token })).toEqual({
+      status: 202,
+      body: { warming: false },
+    });
+    expect((await decide(w, anna!.token)).status).toBe(200);
+    hold.end('somebody-else');
+    expect((await decide(w, anna!.token)).status).toBe(200);
+    expect(hold.holding()).toBe(false);
+    expect(hosted.said.filter((each) => each === 'turn')).toHaveLength(2);
+    // A rider the port offers nothing to is refused as before.
+    expect(codeOf(await decide(w, ben!.token))).toBe('tactics_consent_required');
+    hold.stop();
+  });
+
+  it('prefers the instance’s own model where it is offered: the project’s key is never asked', async () => {
+    const server = chatServer(() => ATTACK);
+    const hosted = hostedPort();
+    const { w, riders } = await hostedWorld(hosted.port, { local: OFFERED, fetch: server.fetch });
+    const { token } = riders[0]!;
+    expect((await w.call('GET', '/v1/analysis/tactics', { token })).body).toMatchObject({
+      modelAddress: TEST_TACTICS_MODEL.baseUrl.href,
+      hosted: false,
+    });
+    await consentToTactics(w, token);
+    expect((await decide(w, token)).status).toBe(200);
+    expect(hosted.said).toEqual([]);
+  });
+
+  it('withdraws a consent when the service moves: the next call is refused before admission', async () => {
+    const hosted = hostedPort();
+    let address = SERVICE;
+    const { w, riders, agree } = await hostedWorld({
+      ...hosted.port,
+      offered: () => Promise.resolve({ address, model: 'hosted-model' }),
+    });
+    const { token } = riders[0]!;
+    await agree(token);
+    address = 'https://another.example';
+    expect(codeOf(await decide(w, token))).toBe('tactics_consent_required');
+    expect(hosted.said).toEqual([]);
+  });
+
+  it('offers nothing where the port offers nothing', async () => {
+    const hosted = hostedPort({ offered: false });
+    const { w, riders } = await hostedWorld(hosted.port);
+    const { token } = riders[0]!;
+    expect((await w.call('GET', '/v1/analysis/tactics', { token })).body).toMatchObject({
+      offered: false,
+      hosted: false,
+      modelAddress: null,
+    });
+    expect(codeOf(await decide(w, token))).toBe('local_unavailable');
   });
 });

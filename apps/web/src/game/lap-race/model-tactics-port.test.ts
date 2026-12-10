@@ -308,7 +308,20 @@ describe('the tactics port’s own edges', () => {
       consent: null,
       consented: false,
     };
-    expect(readTacticsStatus({ status: 200, body: offered })).toMatchObject({ kind: 'offered' });
+    expect(readTacticsStatus({ status: 200, body: offered })).toEqual({
+      kind: 'offered',
+      instance: 'https://i',
+      modelAddress: 'http://127.0.0.1/v1',
+      consented: false,
+    });
+    // #4004: an AI service on the project's hosted instance's own key, said as such; only `true` counts.
+    expect(readTacticsStatus({ status: 200, body: { ...offered, hosted: true } })).toMatchObject({
+      kind: 'offered',
+      hosted: true,
+    });
+    expect(
+      readTacticsStatus({ status: 200, body: { ...offered, hosted: 'yes' } }),
+    ).not.toHaveProperty('hosted');
     expect(
       readTacticsStatus({ status: 200, body: { ...offered, offered: false, modelAddress: null } }),
     ).toEqual({
