@@ -22,20 +22,28 @@
 #
 # By default they run ONE AFTER ANOTHER. Each process keeps its own heap limit,
 # so the per-process peak never grows, but concurrent processes add up on the
-# machine. LINT_LANES=N runs them in N lanes (#3878): each lane takes the next
-# process nobody has taken yet, so a slow one does not hold up the queue, and
-# at most N run at once. CI's `lint` shard runs two lanes on its four CPUs and
+# machine. LINT_LANES=N runs at most N at once (#3878): the main shell starts
+# the next queued process whenever fewer than N are running, so a slow one does
+# not hold up the queue. CI's `lint` shard runs two lanes on its four CPUs and
 # 16 GB, where two of the largest processes (about 3.4 GB peak RSS each) fit
 # side by side. Locally, one lane unless you ask for more.
+#
+# The main shell alone decides what runs and alone prints: the processes share
+# no lock and no claim. #3878's first version had each lane claim the next
+# process with `mkdir` and print under a `mkdir` lock, and on the Ubuntu 26.04
+# runner two lanes both got through the same `mkdir`, twice (run 48505093638
+# attempt 2: two blocks interleaved; run 48515469429: one process run by both
+# lanes). Neither showed in 300 runs on macOS. Nothing here leans on `mkdir`,
+# or any other tool, being exclusive.
 #
 # Every one runs even after one fails, so a run reports every problem at once,
 # and the exit status is the highest any of them returned (1 for a problem, 2
 # for ESLint's own failure), so nothing is swallowed. Each prints a header and,
 # through scripts/lint-memory.mjs, its peak heap beside its heap limit, to
 # stderr — so the margin is in every CI log and `--format json` on stdout stays
-# one array per process. A process's output is held in files until it ends;
-# the main shell alone prints it, whole (the header, its stdout, its stderr)
-# and in queue order, so two lanes never interleave their lines.
+# one array per process. A process's output is held in files until it ends,
+# then printed whole (the header, its stdout, its stderr) and in queue order,
+# so two processes never interleave their lines.
 #
 # Usage: [LINT_LANES=N] scripts/lint.sh [ESLINT OPTION ...]
 #        Every argument is passed to each ESLint process, e.g. `--fix`. Run it
@@ -65,12 +73,9 @@ lint() {
   count=$((count + 1))
 }
 
-# run_one N — run queued process N into files: its stdout, its stderr ending in
-# its exit line, and last its status, written whole by a rename. A lane prints
-# nothing: the main shell is the one writer (print_one), so no two blocks can
-# interleave. A print lock shared by the lanes let two blocks interleave once
-# on CI (#3878, run 48505093638 attempt 2) and was not reproduced locally;
-# with one writer there is nothing to share.
+# run_one N — run queued process N into files, printing nothing: its stdout, its
+# stderr ending in its exit line, and last its status, written whole by a
+# rename. The main shell starts it in the background and prints it.
 run_one() {
   local n="$1" label arg start status
   local -a args=()
@@ -85,7 +90,7 @@ run_one() {
 }
 
 # print_one N — print queued process N whole: its header, its stdout, then its
-# stderr, as far as it got (a process whose lane was killed has no exit line).
+# stderr, as far as it got (a process whose shell was killed has no exit line).
 print_one() {
   printf 'lint: %s\n' "$(cat "${queue}/${1}.label")" >&2
   [[ -e ${queue}/${1}.out ]] && cat "${queue}/${1}.out"
@@ -93,23 +98,10 @@ print_one() {
   return 0
 }
 
-# a_lane_lives — whether any lane is still running.
-a_lane_lives() {
-  local pid
-  for pid in ${pids[@]+"${pids[@]}"}; do
-    kill -0 "$pid" 2>/dev/null && return 0
-  done
-  return 1
-}
-
-# lane — take each queued process that no lane has taken yet (mkdir is the
-# claim: it succeeds for exactly one lane), in queue order, and run it.
-lane() {
-  local n
-  for ((n = 0; n < count; n++)); do
-    mkdir "${queue}/${n}.claim" 2>/dev/null || continue
-    run_one "$n"
-  done
+# ended N — whether started process N is over: its status is written, or its
+# shell is gone without writing one (killed).
+ended() {
+  [[ -e ${queue}/${1}.status ]] || ! kill -0 "${pid_of[$1]}" 2>/dev/null
 }
 
 # slices_of PROJECT — the slices PROJECT is linted in, one per line, each line the
@@ -179,21 +171,33 @@ for project in ${projects[@]+"${projects[@]}"}; do
 done
 lint 'everything outside apps/* and packages/*' ${rest[@]+"${rest[@]}"} "$@" .
 
-pids=()
-for ((lane_number = 0; lane_number < lanes && lane_number < count; lane_number++)); do
-  lane &
-  pids+=("$!")
-done
-# Each process's block, in queue order, once its status is written, or once no
-# lane is left to write it (a killed lane's process never has one).
+# Print each process's block in queue order once it has ended, and while
+# waiting for it start the next queued ones, so that `lanes` run whenever that
+# many are left. A process before N has ended already, so only N onwards can
+# be running.
+pid_of=()
+started=0
 for ((n = 0; n < count; n++)); do
-  until [[ -e ${queue}/${n}.status ]] || ! a_lane_lives; do sleep 0.1; done
+  while :; do
+    running=0
+    for ((m = n; m < started; m++)); do
+      ended "$m" || running=$((running + 1))
+    done
+    while ((running < lanes && started < count)); do
+      run_one "$started" &
+      pid_of[started]=$!
+      started=$((started + 1))
+      running=$((running + 1))
+    done
+    ended "$n" && break
+    sleep 0.1
+  done
   print_one "$n"
 done
-for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
+wait
 
 # The highest status any process returned. A process with no status never
-# finished (its lane was killed): that is ESLint's own kind of failure, 2, and
+# finished (its shell was killed): that is ESLint's own kind of failure, 2, and
 # never a pass.
 worst=0
 for ((n = 0; n < count; n++)); do
