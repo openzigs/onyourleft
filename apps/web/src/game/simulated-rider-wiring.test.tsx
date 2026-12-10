@@ -44,7 +44,7 @@ import { ManualClock, ScriptedRoom } from '../net/testing';
 import { createRideController } from '../ride/controller';
 import { END_RIDE_TEXT } from '../ride/EndRideQuestion';
 import { simulatedOpenTrainer } from '../ride/simulated-trainer-testing';
-import { mount, queryAll, settle, typeInto, type Mounted } from '../testing/mount';
+import { mount, queryAll, readsSettled, settle, typeInto, type Mounted } from '../testing/mount';
 
 import type { CueOutput } from './audio-port';
 import { CAPTURE_MODE } from './capture-scene';
@@ -281,6 +281,21 @@ async function preview(power: string, speedup: PreviewSpeedup): Promise<void> {
   await clickThrough(choice);
   await clickThrough(buttonStarting('Preview '));
   for (let index = 0; index < 5; index += 1) await settle();
+}
+
+/**
+ * #4008: wait until a shipped Delivery level's card is drawn. The level's file
+ * is a dynamic `import()`, which a loaded CI runner may not answer inside any
+ * number of `settle` turns (`readsSettled`'s note): counting 50 of them read
+ * no *Preview* button on a cold import in batch #4033's CI. This waits for the
+ * read itself, then lets React draw what it returned.
+ */
+async function levelCardDrawn(load: Parameters<typeof readsSettled>[0]): Promise<void> {
+  await settle();
+  await readsSettled(load);
+  for (let index = 0; index < 5 && buttonStarting('Preview ') === undefined; index += 1) {
+    await settle();
+  }
 }
 
 /** Open the game with no switch at all, and ride a preview from its picker. */
@@ -684,26 +699,27 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
   it('rides a built-in Delivery level’s card to the HUD, rather than handing the picker back — #4008', async () => {
     const first = SHIPPED_LEVELS.list()[0];
     if (first === undefined) throw new Error('the app ships no level');
+    const loadDeliveryLevel = vi.fn((id: string) => SHIPPED_LEVELS.load(id));
     globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
     mounted = await mount(
       <GameView
         port={{
           ...gamePort(),
           listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
-          loadDeliveryLevel: (id) => SHIPPED_LEVELS.load(id),
+          loadDeliveryLevel,
         }}
         renderer={() => Promise.resolve(capturingRenderer([]))}
         now={() => nowMs}
       />,
     );
     // The level is read with the routes, from the app's own shipped files,
-    // which are imported on demand: settled until its card is drawn.
-    for (let index = 0; index < 50 && buttonStarting('Preview ') === undefined; index += 1) {
-      await settle();
-    }
+    // which are imported on demand: waited for until its card is drawn.
+    await levelCardDrawn(loadDeliveryLevel);
     expect(buttonStarting('Preview ')?.textContent).toBe(`Preview ${first.name}`);
 
     await preview(String(POWER), 8);
+    // The preview's own screen reads the level again: waited for, not counted.
+    await readsSettled(loadDeliveryLevel);
     await pump(10);
     await settle();
 
@@ -718,6 +734,7 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
   it('finishes no level, though it rides the level’s round to its end — #4008', async () => {
     const first = SHIPPED_LEVELS.list()[0];
     if (first === undefined) throw new Error('the app ships no level');
+    const loadDeliveryLevel = vi.fn((id: string) => SHIPPED_LEVELS.load(id));
     globalThis.localStorage.removeItem(LEVEL_PROGRESS_STORAGE_KEY);
     globalThis.location.hash = `#/game?route=${encodeURIComponent(levelRouteId(first.id))}`;
     mounted = await mount(
@@ -725,16 +742,15 @@ describe('the picker’s Preview without a trainer — PR #2113’s ruling', () 
         port={{
           ...gamePort(),
           listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
-          loadDeliveryLevel: (id) => SHIPPED_LEVELS.load(id),
+          loadDeliveryLevel,
         }}
         renderer={() => Promise.resolve(capturingRenderer([]))}
         now={() => nowMs}
       />,
     );
-    for (let index = 0; index < 50 && buttonStarting('Preview ') === undefined; index += 1) {
-      await settle();
-    }
+    await levelCardDrawn(loadDeliveryLevel);
     await preview('1000', 8);
+    await readsSettled(loadDeliveryLevel);
     // Ridden until every house is settled, then on past it: a level would be
     // marked finished at the round's end, so the frames after it are the ones
     // this case is about. Stopping there, not at a fixed 600 frames, keeps the
