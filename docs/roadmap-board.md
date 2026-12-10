@@ -104,15 +104,27 @@ says what an issue should carry.
 
 Views are made by hand (or through REST), not by the script:
 
-- **Board**: board layout, grouped by Status.
-- **Epics**: table filtered `label:epic`, showing Progress % and Sub-issues progress, sorted by Tier.
-- **By tier**: table grouped by Tier, or by Area.
+Rebuilt by the owner's say-so on 2026-12-10 so the board answers one question per view. Tier, not
+Status, says where an item stands, so Status is hidden in most views. In tab order:
+
+- **Now**: table filtered `label:"priority: now" is:open`, grouped by Parent issue; Title, Area and
+  Linked pull requests.
+- **Waiting on you**: table filtered `is:open label:"awaiting: owner","awaiting: device check"`,
+  grouped by Area; Title, Parent issue and Kind. Replaces **Device checks** (which filtered the old
+  `priority: high`).
+- **Epics**: table filtered `is:open label:epic`, sorted by Tier; Title, Tier, Area, Sub-issues
+  progress and Target. With the hierarchy shown, an epic inside another opens under its arrow.
+- **Backlog**: table filtered `is:open -label:epic -tier:Now`, grouped by Area and sorted by Tier;
+  Title, Tier, Parent issue and Linked pull requests. Replaces **By tier**.
 - **Roadmap**: roadmap layout grouped by Parent issue, with the hierarchy shown; its bars are the
   epics' Start and Target, once the date fields are chosen as above.
+- **Recently done**, added by the owner on 2026-10-14.
 - **Roadmap — issues**: roadmap layout, no `label:epic` filter, grouped by Parent issue, `is:open`
   plus closed in the last 14 days, the same date fields; its bars are each epic's issues.
-- **Now**: table filtered to Tier Now.
-- **Device checks** and **Recently done**, added by the owner on 2026-10-14.
+
+**Board** (grouped by Status) and the unfiltered **View 1** were deleted on 2026-12-10: Board
+repeated By tier, and View 1 listed every item ever added, closed ones included. The project's own
+README lists the same views.
 
 ## The App behind the token, set up once
 
