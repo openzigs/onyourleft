@@ -407,10 +407,34 @@ describe('the first-ride walkthrough’s group — #3425', () => {
       targetSpeed: 0.85 * suggested,
       bots: GROUP_WALKTHROUGH_BOTS,
       walkthrough: true,
+      // #3486: it names Learn, and with no hand-off named, no fade and no speed after it.
+      level: 'learn',
+      fade: false,
     });
     expect(choice?.targetSpeed).toBeLessThan(suggested);
     expect(GROUP_WALKTHROUGH_BOTS).toBe(3);
     expect(ridable(choice as { targetSpeed: number; bots: number })).toBe(true);
+  });
+
+  it('hands the ride to Learn, with the rider’s fade, and to the speed chosen in the setup (#3486)', () => {
+    const chosen = 30 / 3.6;
+    expect(
+      groupWalkthroughChoice(FLAT, undefined, undefined, { chosenSpeed: chosen, fade: true }),
+    ).toStrictEqual({
+      targetSpeed: GROUP_WALKTHROUGH_FALLBACK_SPEED,
+      bots: GROUP_WALKTHROUGH_BOTS,
+      walkthrough: true,
+      level: 'learn',
+      fade: true,
+      chosenSpeed: chosen,
+    });
+    // No speed the group can ride in the setup: none to hand on to.
+    const none = groupWalkthroughChoice(FLAT, undefined, undefined, {
+      chosenSpeed: undefined,
+      fade: false,
+    });
+    expect(none).not.toHaveProperty('chosenSpeed');
+    expect(none).toMatchObject({ level: 'learn', fade: false });
   });
 
   it('with no suggestion, rides the stated fallback of 22 km/h', () => {
@@ -544,8 +568,22 @@ describe('the setup from the plans known so far — #3614', () => {
       ride: { ...alone.ride, riderPullSeconds: 30 },
     });
     expect(setup.asked.planning).toBeUndefined();
-    expect(setup.walkthrough).toStrictEqual(groupWalkthroughChoice(course, undefined));
+    // #3486: handed on to the ride asked for, at the setup's fade.
+    expect(setup.walkthrough).toStrictEqual(
+      groupWalkthroughChoice(course, undefined, undefined, { chosenSpeed: KMH_30, fade: true }),
+    );
     expect(setup.wants).toStrictEqual([]);
+  });
+
+  it('hands the walkthrough on at Learn whatever level is chosen, and to no speed the group cannot ride (#3486)', () => {
+    const known = knowing(KMH_30, GROUP_WALKTHROUGH_FALLBACK_SPEED);
+    const quiet = groupRideSetup({ ...input, level: 'quiet', fade: false }, known);
+    expect(quiet.asked.ride?.level).toBe('quiet');
+    expect(quiet.walkthrough).toMatchObject({ level: 'learn', fade: false, chosenSpeed: KMH_30 });
+    const empty = groupRideSetup({ ...input, speed: '' }, known);
+    expect(empty.asked.ride).toBeUndefined();
+    expect(empty.walkthrough).toBeDefined();
+    expect(empty.walkthrough).not.toHaveProperty('chosenSpeed');
   });
 
   it('names the pull chosen in the ride asked for, and nothing else of it (#3700)', () => {

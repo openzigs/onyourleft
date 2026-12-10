@@ -168,9 +168,14 @@
  * the cue line ({@link groupRideLineOf}), held until the next, and the
  * ordinary cues are not shown while it runs, nor for the shown time of the
  * sentence that ends it: from then on the ride carries on with every cue, as
- * any group ride does. A press taken moves it to *ease* at once, before the
+ * any group ride does, at Learn, which the walkthrough's choice names (#3486).
+ * A press taken moves it to *ease* at once, before the
  * line has the rider aside; sitting in ends it with one sentence. The fact
- * says the ride was one ({@link groupRideFact}).
+ * says the ride was one ({@link groupRideFact}). Ridden to its end, it hands
+ * the ride to the speed chosen in the setup (`GroupRideChoice.chosenSpeed`,
+ * #3486): a change of the target, `chosen-speed`, asked for the road left
+ * and taken as a *Faster* press is, and kept with it. A rider who sat in
+ * keeps the walkthrough's speed, and may press *Faster*.
  *
  * ## The group ride ends at the finish
  *
@@ -421,8 +426,15 @@ export function groupLineCapacity(basePowerWatts: number): number {
  * (#3424): solved off the ride's thread (`plan-solve.ts`), and taken by
  * {@link takeGroupRetarget} on the first frame it is known.
  */
+/**
+ * What asks a change of the target: the rider's *Slower* or *Faster*
+ * (#3424), or the end of a walkthrough, which hands the ride to the speed
+ * chosen in the setup (#3486, `chosen-speed`).
+ */
+export type GroupRetargetPress = GroupTargetChange | 'chosen-speed';
+
 export interface GroupRetarget {
-  readonly press: GroupTargetChange;
+  readonly press: GroupRetargetPress;
   /** The target it asks, metres a second. */
   readonly targetSpeed: number;
   /** Seconds of the group ride when it was pressed: the kept press's `at`. */
@@ -853,7 +865,7 @@ function pressKept(
   press:
     | { readonly press: 'pull-off' | 'sit-in' | 'sit-out' }
     | { readonly press: 'pull-length'; readonly seconds: number }
-    | Extract<GroupRidePress, { readonly press: GroupTargetChange }>,
+    | Extract<GroupRidePress, { readonly press: GroupRetargetPress }>,
 ): Pick<GroupRideSession, 'presses' | 'logCut'> {
   if (session.presses.length >= GROUP_RIDE_LOG_MOST) {
     return { presses: session.presses, logCut: true };
@@ -947,7 +959,7 @@ export function groupTargetAfter(
  */
 export function retargetGroupSession(
   session: GroupRideSession,
-  press: GroupTargetChange,
+  press: GroupRetargetPress,
   targetSpeed: number,
   units: UnitSystem = 'metric',
 ): GroupRideSession {
@@ -1108,8 +1120,10 @@ export function takeGroupRetarget(
   return {
     ...session,
     retarget: undefined,
+    // #3486: the walkthrough's hand-off was no press, so its refusal says
+    // nothing: the ride keeps the walkthrough's speed, and Faster is offered.
     targetLimit:
-      answer.kind === 'invalid'
+      answer.kind === 'invalid' || asked.press === 'chosen-speed'
         ? undefined
         : answer.code === 'target-too-slow'
           ? 'slowest'
@@ -1352,7 +1366,7 @@ export function stepGroupRideSession(
       true,
     );
   }
-  return {
+  const stepped: GroupRideSession = {
     ...session,
     state,
     rider: to,
@@ -1377,6 +1391,16 @@ export function stepGroupRideSession(
     stopped: step.riderStopped,
     waitingShown,
   };
+  // #3486: a walkthrough ridden to its end hands the ride to the speed chosen
+  // in the setup, asked for the road left as a press is, and solved off the
+  // ride's thread. Not after the rider sat in: that ride keeps its speed.
+  const chosen = session.choice.chosenSpeed;
+  return session.walkthrough?.ended === undefined &&
+    walkthrough?.ended === 'completed' &&
+    chosen !== undefined &&
+    chosen !== groupTargetNow(stepped)
+    ? retargetGroupSession(stepped, 'chosen-speed', chosen)
+    : stepped;
 }
 
 /** One more than the bots drawn ahead of the rider at the newest tick: the place the screen shows (#3501). */

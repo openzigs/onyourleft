@@ -714,10 +714,11 @@ export const GROUP_RIDE_PRESSES = [
   'pull-length',
   'slower',
   'faster',
+  'chosen-speed',
 ] as const;
 
-/** The presses that change the group's target (#3424), each kept with the target it set. */
-export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
+/** The presses that change the group's target (#3424, #3486), each kept with the target it set. */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster', 'chosen-speed'] as const;
 
 /** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
 export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
@@ -748,6 +749,12 @@ export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
  * solved: a replay needs both. Only a press the group took is kept: one
  * refused at the end of the group's range, or overtaken by a newer press
  * before it was solved, changed nothing.
+ *
+ * **`chosen-speed`** (#3486, rules version 27): not a press the rider made,
+ * but the end of a first-ride walkthrough ridden to its end, which hands the
+ * ride to the speed the rider chose in the setup. Kept as `slower` and
+ * `faster` are, with the target it set and when it was taken, for the same
+ * reason: the plan for it is solved off the ride's thread.
  */
 export type GroupRidePress =
   | {

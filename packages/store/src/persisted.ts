@@ -778,11 +778,14 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
         ? {}
         : {
             // #3631: a `pull-length` press is kept with the length chosen.
-            // #3424: a `slower` or `faster` press with the target it set and when it was taken.
+            // #3424: a `slower` or `faster` press with the target it set and when it was taken;
+            // #3486: and a walkthrough's `chosen-speed`, the same way.
             presses: group.presses.map((each) =>
               each.press === 'pull-length'
                 ? { at: each.at, press: each.press, seconds: each.seconds }
-                : each.press === 'slower' || each.press === 'faster'
+                : each.press === 'slower' ||
+                    each.press === 'faster' ||
+                    each.press === 'chosen-speed'
                   ? {
                       at: each.at,
                       press: each.press,

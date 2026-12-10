@@ -56,6 +56,13 @@
  * after; never forced. {@link GroupRideKept.walkthroughSeen} keeps whether it
  * was skipped or completed.
  *
+ * **What it hands the ride to** (#3486): it is coached at `learn` and names
+ * it, with the rider's own *Fade the coaching*, so once it ends the ride
+ * carries on at Learn (#3425's "used for one rotation and then handed to
+ * Learn"); and ridden to its end, at the speed the rider chose in the setup
+ * ({@link GroupRideChoice.chosenSpeed}), re-planned for the road left as a
+ * *Faster* press is (`ride-group.ts` §`stepGroupRideSession`).
+ *
  * ## What it is not offered beside
  *
  * {@link groupRideUnavailable}: a workout holding the trainer at a set power
@@ -164,6 +171,14 @@ export interface GroupRideChoice {
    * A walkthrough names none: it rides {@link GROUP_WALKTHROUGH_RIDER_PULL_MS}.
    */
   readonly riderPullSeconds?: number | undefined;
+  /**
+   * The speed the rider chose in the setup, metres a second, that a
+   * walkthrough ridden to its end hands the ride to (#3486, ADR 0101 Q6 of
+   * the walkthrough's amendment): only on a walkthrough's choice, and only
+   * where the setup's speed is one the group can ride. Absent, the ride keeps
+   * the walkthrough's speed after it. @see groupWalkthroughChoice
+   */
+  readonly chosenSpeed?: number | undefined;
 }
 
 /** What the device remembers of the setup. */
@@ -418,6 +433,14 @@ export const GROUP_WALKTHROUGH_OFFER_TEXT = {
   skip: 'Skip',
 } as const;
 
+/** What a walkthrough hands the ride to once it ends (#3486). @see groupWalkthroughChoice */
+export interface GroupWalkthroughAfter {
+  /** The speed chosen in the setup, metres a second, or `undefined` where it is none the group can ride. */
+  readonly chosenSpeed: number | undefined;
+  /** Whether *Fade the coaching* is on in the setup. */
+  readonly fade: boolean;
+}
+
 /**
  * The first-ride walkthrough on `course`, or `undefined` where the plan can
  * make no speed there at all — #3425. Its speed is
@@ -426,13 +449,17 @@ export const GROUP_WALKTHROUGH_OFFER_TEXT = {
  * with none; and a speed the plan refuses on this route is brought inside what
  * it can make, by {@link GROUP_WALKTHROUGH_REACH_MARGIN}. Solved by the same
  * {@link groupRidePlan} the ride is ridden by, so the two cannot differ.
+ * It names its coaching, `learn`, with `after`'s fade (off with none), and
+ * `after`'s chosen speed (#3486).
  *
  * @param suggested - metres a second, or `undefined` with no suggestion.
+ * @param after - what the ride carries on at once the walkthrough ends.
  */
 export function groupWalkthroughChoice(
   course: RouteProfile,
   suggested: number | undefined,
   read: GroupPlanRead = groupPlanNow,
+  after?: GroupWalkthroughAfter,
 ): GroupRideChoice | undefined {
   const wanted =
     suggested !== undefined && Number.isFinite(suggested) && suggested > 0
@@ -442,6 +469,10 @@ export function groupWalkthroughChoice(
     targetSpeed,
     bots: GROUP_WALKTHROUGH_BOTS,
     walkthrough: true,
+    // #3486: the hand-off to Learn, named rather than left to a default.
+    level: 'learn',
+    fade: after?.fade === true,
+    ...(after?.chosenSpeed === undefined ? {} : { chosenSpeed: after.chosenSpeed }),
   });
   // `undefined` is an answer not known yet (#3614): no walkthrough until it is.
   const first = read(course, wanted);
@@ -672,6 +703,8 @@ export function groupRideSetup(input: GroupRideSetupInput, read: GroupPlanRead):
           course,
           suggested === undefined ? undefined : speedFrom(suggested, units),
           noted,
+          // #3486: the ride asked for is the speed the walkthrough hands on to.
+          { chosenSpeed: asked.ride?.targetSpeed, fade: input.fade },
         )
       : undefined;
   return { asked, suggested, walkthrough, wants };

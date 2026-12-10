@@ -184,7 +184,8 @@ export function groupRideDebrief(
     targetSpeed: metresPerSecond(fact.targetSpeed),
     // #3424: the targets set during the ride, each from its press.
     targets: (fact.presses ?? []).flatMap((each) =>
-      each.press === 'slower' || each.press === 'faster'
+      // #3486: and the speed chosen in the setup, which a walkthrough hands the ride to.
+      each.press === 'slower' || each.press === 'faster' || each.press === 'chosen-speed'
         ? [{ at: each.at, speed: metresPerSecond(each.targetSpeed) }]
         : [],
     ),
