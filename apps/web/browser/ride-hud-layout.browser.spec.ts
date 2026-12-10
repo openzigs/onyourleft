@@ -54,6 +54,7 @@ import {
   sizeFaults,
 } from './ride-hud-faults';
 import {
+  LAPTOP_VIEWPORTS,
   OVERLAY_VIEWPORTS,
   TABLET_VIEWPORTS,
   bothWays,
@@ -169,6 +170,48 @@ for (const size of ['large', 'extra-large'] as const) {
         }
       });
     }
+  }
+}
+
+/**
+ * #2318: and the give-way stays off a laptop's window. `roomGivesWay(viewport,
+ * true)` is true at all nine overlay viewports, so the cases above read
+ * "always hidden" there and would not see the large-text rule spread to a
+ * window. In a 1280×720 or 1366×657 window the owner's ruling of 2026-11-06
+ * (#2034) keeps the pacer's and the ghost's gaps and the wind, so at both
+ * large sizes all three are drawn there. 1024×600 is left out: it gives them
+ * way at the normal size too.
+ *
+ * ⚠️ **Read in a room's lap race with the sound row**, the one room state
+ * that still keeps them in a window. Since #2286 a room race's compact
+ * standings take their place there, at every text size, and in that lap race
+ * the standings give way instead (`ride-room.browser.spec.ts` §"#2286").
+ */
+const LAPTOP_WINDOWS_THAT_KEEP_THEM = LAPTOP_VIEWPORTS.filter(
+  (viewport) => !roomGivesWay(viewport, true),
+);
+
+test('#2318 the control — the room readings stay in two of the laptop windows', () => {
+  expect(
+    LAPTOP_WINDOWS_THAT_KEEP_THEM.map((each) => `${String(each.width)}×${String(each.height)}`),
+  ).toEqual(['1280×720', '1366×657']);
+});
+
+for (const size of ['large', 'extra-large'] as const) {
+  for (const viewport of LAPTOP_WINDOWS_THAT_KEEP_THEM) {
+    test(`#2318 a room's lap race at ${size} text keeps Pacer, Your best and Wind — ${viewport.name}`, async ({
+      browser,
+    }) => {
+      const page = await sharedRide(browser, viewport, `?room=lap-race&sounds=on&text=${size}`);
+      for (const [how, seen] of await bothWays(page)) {
+        for (const name of ['reading: Pacer', 'reading: Your best', 'reading: Wind']) {
+          const reading = seen.items.find((each) => each.name === name);
+          expect(reading, `${how}: ${name}`).toBeDefined();
+          const area = (reading?.box.width ?? 0) * (reading?.box.height ?? 0);
+          expect(area, `${how}: ${name} is drawn`).toBeGreaterThan(1);
+        }
+      }
+    });
   }
 }
 

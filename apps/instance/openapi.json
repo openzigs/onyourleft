@@ -4221,7 +4221,7 @@
     "/v1/auth/account-changes": {
       "get": {
         "operationId": "listAccountChanges",
-        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). Sealed only.",
+        "summary": "This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.",
         "security": [
           {
             "session": []
@@ -4255,7 +4255,8 @@
                               "address_cleared",
                               "link_code_minted",
                               "key_added",
-                              "key_revoked"
+                              "key_revoked",
+                              "username_set"
                             ]
                           },
                           "actorKey": {
@@ -4321,7 +4322,8 @@
                               "address_cleared",
                               "link_code_minted",
                               "key_added",
-                              "key_revoked"
+                              "key_revoked",
+                              "username_set"
                             ]
                           },
                           "actorKey": {

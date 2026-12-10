@@ -17,6 +17,7 @@ import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
@@ -24,6 +25,7 @@ import { builtInRideFromQuery, startingPointBy } from '../workouts/built-in-ride
 import {
   AT_LEAST_NEXT_TEXT,
   NO_ESTIMATE_HEADING,
+  RIDE_AGAIN_TEXT,
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
 import { THRESHOLD_OFFER_TEXT, ThresholdOffer } from './ThresholdOffer';
@@ -40,6 +42,7 @@ const ESTIMATE: TestRideEstimate = {
     multiplier: 0.75,
     range: { low: watts(230), high: watts(264) },
     caveats: [],
+    presentSeconds: 60,
   },
 };
 
@@ -172,6 +175,55 @@ describe('the threshold-estimate offer — #2307', () => {
     expect(queryAll(document, 'button, input')).toHaveLength(0);
     expect(queryAll(document, '[role="status"], [aria-live]')).toHaveLength(0);
     expect(audit()).toBe('');
+  });
+
+  describe('a test with gaps: the threshold as it stands, and one primary — D3, #3835', () => {
+    const gapped = (gap: 'app-paused' | 'sensor-quiet', salvage: boolean): TestRideEstimate => ({
+      test: 'ramp',
+      gap,
+      estimate: {
+        kind: 'refused',
+        why: 'power-dropout',
+        riddenSeconds: 949,
+        reason: 'The peak minute had a gap.',
+        peakWindow: { from: 1410, to: 1470 },
+        ...(salvage
+          ? { salvage: { thresholdPower: watts(268), basis: watts(357.5), windowSeconds: 60 } }
+          : {}),
+      },
+    });
+    const cases = [
+      { name: 'the app paused', offer: gapped('app-paused', false), primary: RIDE_AGAIN_TEXT },
+      {
+        name: 'the sensor went quiet',
+        offer: gapped('sensor-quiet', false),
+        primary: 'Check the sensor’s battery and connection, then ride it again',
+      },
+      { name: 'a salvage', offer: gapped('sensor-quiet', true), primary: RIDE_AGAIN_TEXT },
+      {
+        name: 'any other refusal',
+        offer: REFUSED,
+        primary: 'Try the ramp test next time: it needs no pacing',
+      },
+    ];
+
+    it.each(cases)('$name: says the threshold stays, with one primary link', async (each) => {
+      await offer(each.offer);
+      const section = document.querySelector<HTMLElement>('[data-oyl-threshold-offer]');
+      expect(section?.textContent).toContain('Your threshold stays 230 W.');
+      const primaries = queryAll<HTMLElement>(document, PRIMARY_BUTTON_SELECTOR);
+      expect(primaries.map((primary) => primary.textContent)).toEqual([each.primary]);
+      expect(primaries[0]?.getAttribute('role') ?? primaries[0]?.tagName.toLowerCase()).toBe('a');
+      expect(audit()).toBe('');
+    });
+
+    it('a salvage is a sentence that says probably low, never a reading', async () => {
+      await offer(gapped('app-paused', true));
+      const salvage = document.querySelector('[data-oyl-threshold-salvage]');
+      expect(salvage?.textContent).toContain('about 268 W, but that is probably low');
+      expect(document.querySelector('[data-oyl-threshold-reading], .oyl-reading')).toBeNull();
+      expect(audit()).toBe('');
+    });
   });
 
   it('says the reading with "about", and the three facts as a description list — #3687', async () => {

@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { RiderRole } from '@onyourleft/domain';
+import { ROTATION_WINDOW_MS, type RiderRole } from '@onyourleft/domain';
 
 import { northRoute } from '../route-fixtures-testing';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
@@ -248,12 +248,20 @@ describe('a rider who holds the wheel and presses pull off at the target — #34
     expect(frameOf('done')).toBe(back);
   });
 
-  it('asks for the pull-off at the 15 s target, which the press answered', () => {
+  it('asks for the pull-off at the 15 s target, or once the change that gave them the front has ended, which the press answered', () => {
     const front = logFrame(frames, ({ role }) => role === 'on-front');
+    // A pull-off is asked of a steady line (`rotation.ts`): #3633's line at its real length
+    // takes the bot that pulled off longer than the rider's 15 s to come back past it.
+    const changed = logFrame(frames, ({ phase }) => phase === 'steady', front);
     const asked = frames[frameOf('pull-off')]?.session.state.atMs ?? Number.NaN;
     const reached = frames[front]?.session.state.atMs ?? Number.NaN;
-    expect(asked - reached).toBeGreaterThanOrEqual(GROUP_WALKTHROUGH_RIDER_PULL_MS - FRAME_MS);
-    expect(asked - reached).toBeLessThanOrEqual(GROUP_WALKTHROUGH_RIDER_PULL_MS + FRAME_MS);
+    const due = Math.max(
+      reached + GROUP_WALKTHROUGH_RIDER_PULL_MS,
+      frames[changed]?.session.state.atMs ?? Number.NaN,
+    );
+    // At the next decision window of the line, a second apart.
+    expect(asked - due).toBeGreaterThanOrEqual(-FRAME_MS);
+    expect(asked - due).toBeLessThanOrEqual(ROTATION_WINDOW_MS + FRAME_MS);
     expect(frames.at(-1)?.session.presses.map(({ press }) => press)).toStrictEqual(['pull-off']);
   });
 

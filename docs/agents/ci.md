@@ -2493,6 +2493,17 @@ writes, the App's setup and the views are in [`docs/roadmap-board.md`](../roadma
 [#1201](https://github.com/openzigs/onyourleft/issues/1201) stays the written plan; the board
 mirrors it.
 
+[`.github/workflows/pr-moves-issue-to-now.yml`](../../.github/workflows/pr-moves-issue-to-now.yml) —
+**`Roadmap: issue to Now`** ([#4175](https://github.com/openzigs/onyourleft/issues/4175)) — runs on
+`pull_request` (`opened`, `reopened`, `ready_for_review`) with the default `GITHUB_TOKEN` at
+`issues: write` and nothing else, and gives every open, non-epic issue the pull request names
+`priority: now`. It checks out nothing: it fetches
+[`scripts/pr-moves-issue-to-now.py`](../../scripts/pr-moves-issue-to-now.py) as it is on the pull
+request's base commit, anonymously, and the script reads the event payload file, so no title or body
+is put into a `run:` line. A fork's pull request skips with a notice. It is not a required check;
+`scripts/check-repo-rules.test.sh` runs its tests, which also hold the workflow's trigger,
+permissions, runner and `run:` lines. The rule is in [`docs/roadmap-board.md`](../roadmap-board.md).
+
 #### The instance's tests write to memory — #2398
 
 ⚠️ **`tests-2` went red on cases of the `instance` project that take about 0.1 s alone**, past
@@ -2630,8 +2641,11 @@ below) and, with `ride-room` moved there instead, `ride-room.browser.spec.ts` §
 [42532792084](https://github.com/openzigs/onyourleft/actions/runs/42532792084) attempt 3). Before
 #2376 `ride-room` and the demo shared `browser-3` on every run read and it did not happen, which is
 what order in a list can hide. `nightly-split.test.ts` holds the constraint from each spec's code
-(`ride.html`, `openRide`, `sharedRide`, `./ride-stage`), so a NEW spec that rides goes red in the
-demo's list. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
+(`ride.html`, `openRide`, `sharedRide`) and, since
+[#2394](https://github.com/openzigs/onyourleft/issues/2394), from the code of every local module it
+imports for its values, followed as far as the imports go, so a NEW spec that rides goes red in the
+demo's list, through a helper such as `ride-stage.ts` or `ride-corridor.ts` too. It cannot see a page
+name built at run time, and a case says so. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
 after its part. The cases are 513 + 458 + 252 + 557 + 617 = 2 397, the whole `chromium` project
 (`playwright test --list` over each script's file filters). ⚠️ **A NEW spec file goes into the list of the shard whose
 newest row below is furthest inside 504 s**, in the same pull request, or `nightly-split.test.ts`
@@ -2698,6 +2712,39 @@ each of `browser-1` to `browser-5` reported that case `✘` and went red, `check
 run's log and draw the lists again the same way, divide the file that is the floor (one file is
 one worker: `ride-room.browser.spec.ts`, 448 s at its slowest, is the largest now), or add a sixth
 shard (a script, a job, a column here, the job in `needs:`). Not a longer stop.
+
+**Re-read on 2026-12-10 for [#2394](https://github.com/openzigs/onyourleft/issues/2394)**, each spec
+file's time in its worker read from the list reporter's lines as above, on three `main` and
+merge-queue runs:
+
+| Run | `ride-room` (`browser-1`) | Next slowest file | `browser-1` part | Slowest part |
+|---|--:|---|--:|---|
+| [48496264086](https://github.com/openzigs/onyourleft/actions/runs/48496264086) (merge queue) | 484 s on the EPYC 7763, 67 % | `controls-first` 362 s | 8.9 m | `browser-1`, 8.9 m |
+| [48494146015](https://github.com/openzigs/onyourleft/actions/runs/48494146015) | 479 s on the EPYC 7763, 67 % | `controls-first` 367 s | 8.9 m | `browser-5`, 9.9 m |
+| [48498339307](https://github.com/openzigs/onyourleft/actions/runs/48498339307) (`main`) | 476 s on an EPYC 9V74, 66 % | `controls-first` 360 s | 8.8 m | `browser-1`, 8.8 m |
+
+- **Every file is under 70 % of its part's 720 s** (504 s). `ride-room.browser.spec.ts` is still the
+  largest, at 66 to 67 %, and it is 36 s from the line. It is not divided here. The parts are another
+  matter: `browser-1` took 8.8 to 8.9 m (73 to 74 %). `ride-room` is the fourth file of its list in
+  path order, so it starts only when one of the three workers frees. `browser-5` took 9.9 m (82 %)
+  once. The 70 % target
+  that #2376 drew the lists to no longer holds for the parts. The 720 s stop does.
+- ⚠️ **What is next for `ride-room`**: when a row puts it past 504 s, divide it by section at
+  §"a race's voice button on its line — #875" (#1414's way, nothing changed inside a case). Its case
+  time on run 48496264086 was 288 s for §"#1347" to §"#1407" and 191 s for §"#875" to §"#2286". Then
+  draw the lists again from per-file times, as above: in `browser-1`'s path order the second file
+  would run after `ride-room`'s first half in the same worker and gain nothing. With
+  `browser-3` closed to it (the demo's constraint), that means a sixth shard if no other part has
+  the room.
+- `motion.browser.spec.ts` §"#945 … while a menu fade is animating", red in the four runs named in
+  the table above, was fixed by #2239 (merged 2026-11-09 as #2250). The cause: the case asked for
+  Ride by setting `location.hash` and left the browser's own `hashchange` to a later task. On a
+  stalled renderer Chromium drew a frame before that task ran, the case's 600 ms window closed on
+  that one frame, and Ride's commit came with nothing watching. The case now fires `hashchange` in
+  the asking task and counts the fade in frames, not milliseconds. All ten of the describe's cases
+  passed on each of the last 31 runs that ran `browser-4` (`main`, merge queue and pull requests,
+  48470109369 to 48501118130, 2026-12-10). `playwright.config.ts` sets `retries: 0`, so a green run
+  is a pass, not a retry.
 
 #### Three Vitest shards — #3019
 
@@ -3059,7 +3106,8 @@ nine shards and added to the queue that was timing merge-queue runs out.
   `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
   under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
   in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
-  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/` but its `*.test.sh` suites
+  (`nightly-split.test.ts` lists those from the directory, #3879), the rest of `.github/`.
 - **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
   browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
   `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
@@ -3246,7 +3294,11 @@ another: a part of the step that no number of CPUs shortens.
 | **`bare-clone` (`check:repo`) and `vps`, a runner each** | [47750447675](https://github.com/openzigs/onyourleft/actions/runs/47750447675) | the rows below |
 
 Neither new shard installs anything: they run bash, coreutils, git, gpg, jq and shellcheck from the
-runner image, so each is a checkout, the CPU line and its concurrent step. `bare-clone` is
+runner image, so each is a checkout, the CPU line and its concurrent step, and in `vps` the
+box-git cache step (§"The box's git package, cached — #3884"); `nightly-split.test.ts` fails any
+other action in either (#3879). **`vps` is not offline**: since #3871 `with-box-git.sh` fetches
+Ubuntu 24.04's git package from Ubuntu's archive (signature-checked, no root, three tries), and
+since #3884 only on a cache miss. The suites themselves ask no network. `bare-clone` is
 `check:repo` command for command, as a contributor runs it on a bare clone. A command that comes
 to need Node fails there by name. `run-concurrently.test.sh` stays in `checks`, which `Repository
 rules` needs as it needs these two.
@@ -3302,7 +3354,17 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   message it always had.
 - **A pin the signed index contradicts fails the run**, so a wrong pin is red in the pull request
   that makes it. When the archive's git is newer than the pin, the run uses the newer one, says
-  `update scripts/with-box-git.pin`, and caches nothing until the pin is updated.
+  `update scripts/with-box-git.pin` as a `::warning::` annotation on the run (#3879;
+  `run-concurrently.sh` passes a `::warning::` line through, labelled, and no other workflow
+  command), and caches nothing until the pin is updated. When it is OLDER (`dpkg
+  --compare-versions`; only the `noble` release pocket readable, say), the cached package verified
+  against the pin is used first, as with the archive down (#3879).
+- **An accepted risk** (#3879, from #3888's security review): `actions/cache` unpacks the cache
+  archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it. Nothing it
+  unpacks runs unverified, and writing a cache scope that `main`'s runs restore needs code running
+  on `main`, which a pull request or a fork does not have; the `ios` shard's Swift package cache
+  carries the same risk. Restoring into a scratch path first would add a step and protect against
+  nothing a pull request can do.
 - `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing

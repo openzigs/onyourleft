@@ -78,6 +78,7 @@ import * as healthDataConsentVersion from './0059-health-data-consent-version.ts
 import * as hostedAiAllowance from './0060-hosted-ai-allowance.ts';
 import * as hostedConsentShared from './0061-hosted-consent-shared.ts';
 import * as hostedRideMinutes from './0062-hosted-ride-minutes.ts';
+import * as accountChangeUsername from './0063-account-change-username.ts';
 import * as analysisSent from './0064-analysis-sent.ts';
 
 /** A migration this repository accepts: both directions. */
@@ -149,5 +150,6 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0060-hosted-ai-allowance': hostedAiAllowance,
   '0061-hosted-consent-shared': hostedConsentShared,
   '0062-hosted-ride-minutes': hostedRideMinutes,
+  '0063-account-change-username': accountChangeUsername,
   '0064-analysis-sent': analysisSent,
 };

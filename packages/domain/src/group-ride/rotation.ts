@@ -122,6 +122,7 @@ import { BOT_TACTIC_WHEEL_FURTHEST_METRES } from '../lap-race/tactics';
 import type { BotCapacity, BotEnergy } from '../lap-race/wbal';
 import { GroupRideError } from './errors';
 import { lineRoles, unknownValue, type LinePhase, type RiderRole } from './roles';
+import { GROUP_LINE_SPACING_METRES, groupWheelGapM } from './spacing';
 
 /** The length of a decision window, ms of ride time: the lap-race bots' **1 s**. */
 export const ROTATION_WINDOW_MS = BOT_TACTICS_WINDOW_MS;
@@ -129,7 +130,10 @@ export const ROTATION_WINDOW_MS = BOT_TACTICS_WINDOW_MS;
 /** The longest the line may take to form before it rotates, ms: **60 s**. */
 export const ROTATION_FORMING_MOST_MS = 60_000;
 
-/** A gap to the wheel ahead this or less, odometer metres, is on the wheel: the bots' **1 m** band. */
+/**
+ * A gap to the wheel ahead this or less is on the wheel: the bots' **1 m**
+ * band, of open road between the wheels (#3633, `spacing.ts` §`groupWheelGapM`).
+ */
 export const ROTATION_WHEEL_BAND_METRES = BOT_TACTIC_WHEEL_FURTHEST_METRES;
 
 /** A bot of the line's mean strength, with a full reserve, pulls this long, ms: **30 s**. */
@@ -154,8 +158,8 @@ export const ROTATION_EASE_SHARE = 0.12;
 export const ROTATION_CATCH_UP_SHARE = 0.12;
 
 /**
- * A rider latching on has this gap or less to the last wheel, odometer metres,
- * to be on it: **5 m**. A bot can be asked to close up and the rider cannot, so
+ * A rider latching on has this gap or less to the last wheel, metres of open
+ * road between the wheels (#3633), to be on it: **5 m**. A bot can be asked to close up and the rider cannot, so
  * their band is wider (ADR 0101 draft, #3326: up to 5 m is ordinary latching).
  */
 export const ROTATION_RIDER_WHEEL_BAND_METRES = 5;
@@ -223,6 +227,43 @@ export const ROTATION_RIDER_CHANGE_MOST_MS = 30_000;
  * asked is behind the line long before.
  */
 export const ROTATION_RIDER_UNPASSED_MS = 5_000;
+
+/**
+ * The latest into a change the front starts to come past the rider aside, ms:
+ * **25 s**, {@link ROTATION_RIDER_CHANGE_MOST_MS} less
+ * {@link ROTATION_RIDER_UNPASSED_MS}, so that it has 5 s to pass them before
+ * they are counted off. (Twenty seconds, which gave it ten, took two gated
+ * marks of the harness under their pass marks.) Without it a full line at under about 34 km/h, or any
+ * line of three or more on a climb, waited out the whole change for a rider who
+ * eased too little, and the come-past never began (#3633, review).
+ */
+export const ROTATION_RIDER_COME_PAST_LATEST_MS =
+  ROTATION_RIDER_CHANGE_MOST_MS - ROTATION_RIDER_UNPASSED_MS;
+
+/**
+ * How long into a change the rider aside has to come back past the line
+ * before the front comes past them, ms (#3500, #3633): the grace,
+ * {@link ROTATION_RIDER_GRACE_MS}, or the time a rider who eases as asked
+ * takes to come back past `members` riders of the line at its real length,
+ * whichever is longer. A rider who eases loses their speed over some seconds,
+ * in the line's shelter (`spacing.ts` §`groupDraftFactors`), so is counted at
+ * half {@link ROTATION_EASE_SHARE} of `speedMps`, the front's: past five at
+ * 30 km/h, 12 m, 24 s, where 12 % would be 12 s; past three, 14 s; past one or
+ * two, the grace. A rider who holds the front's speed aside is not easing,
+ * and is seated {@link ROTATION_RIDER_UNPASSED_MS} after the grace as before:
+ * the front comes past only one who eases, but too little. Never later than
+ * {@link ROTATION_RIDER_COME_PAST_LATEST_MS}.
+ */
+export function riderComePastFromMs(members: number, speedMps: number): number {
+  const easedMps = (ROTATION_EASE_SHARE / 2) * speedMps;
+  return Math.min(
+    ROTATION_RIDER_COME_PAST_LATEST_MS,
+    Math.max(
+      ROTATION_RIDER_GRACE_MS,
+      easedMps > 0 ? (1_000 * members * GROUP_LINE_SPACING_METRES) / easedMps : 0,
+    ),
+  );
+}
 
 /**
  * A rider aside within this share of the front's speed is not being passed:
@@ -605,7 +646,8 @@ export function latchWheelOf(
   let end = 0;
   while (
     end + 1 < order.length &&
-    at(order[end] as string) - at(order[end + 1] as string) <= ROTATION_RIDER_WHEEL_BAND_METRES
+    groupWheelGapM(at(order[end] as string), at(order[end + 1] as string)) <=
+      ROTATION_RIDER_WHEEL_BAND_METRES
   ) {
     end += 1;
   }
@@ -620,7 +662,7 @@ function closedUp(view: RotationView, order: readonly string[]): boolean {
   return order.every(
     (id, at) =>
       at === 0 ||
-      distanceOf(view, order[at - 1] as string) - distanceOf(view, id) <=
+      groupWheelGapM(distanceOf(view, order[at - 1] as string), distanceOf(view, id)) <=
         ROTATION_WHEEL_BAND_METRES,
   );
 }
@@ -955,7 +997,16 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
           ? ROTATION_RIDER_WHEEL_BAND_METRES
           : ROTATION_WHEEL_BAND_METRES;
       const pull = turned(state.pull);
-      if (distanceOf(view, last) - distanceOf(view, aside) > band) {
+      // On the wheel, and behind it (#3633): a front wheel still overlapping
+      // the last wheel's is beside it, where the change left it, not on it.
+      const gap = groupWheelGapM(distanceOf(view, last), distanceOf(view, aside));
+      // Never for ever, for the rider: one who rides on beside the last wheel
+      // is seated behind it when the change's bound is up, as in `changing`.
+      const besideTooLong =
+        aside === riderIdOf(state.line) &&
+        state.pull !== null &&
+        view.atMs - state.pull.fromMs >= ROTATION_RIDER_CHANGE_MOST_MS;
+      if (gap > band || (gap < 0 && !besideTooLong)) {
         return same('latching', riderFront(pull));
       }
       // Behind the wheel it latched onto: in front of a rider up the road, else at the back.

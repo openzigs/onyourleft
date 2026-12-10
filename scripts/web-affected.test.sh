@@ -67,7 +67,6 @@ assert_classify true apps/instance/package.json
 assert_classify true apps/instance/Dockerfile
 # Its deploy files skip -- except the home deploy, which its tests read.
 assert_classify false apps/instance/deploy/vps/bootstrap.sh
-assert_classify false apps/instance/deploy/vps/check.test.sh
 assert_classify true apps/instance/deploy/home/compose.yaml
 assert_classify true apps/instance/deploy/image-exceptions.txt
 assert_classify true apps/instance/deploy/instance.vex.json
@@ -82,7 +81,6 @@ assert_classify false apps/instance/deploy/vps/smoke.sh
 assert_classify true apps/instance/deploy/vps/restic.compose.yaml
 assert_classify true apps/instance/deploy/vps/restic/Dockerfile
 assert_classify false apps/instance/deploy/vps/restic.sh
-assert_classify false apps/instance/deploy/vps/restore-drill.test.sh
 # The restore drill, whose DRILL_HOST drill-room.test.ts reads (#3885).
 assert_classify true apps/instance/deploy/vps/restore-drill.sh
 # And the alerting files vps-alerting.test.ts reads (#3732), and not the rest.
@@ -90,7 +88,12 @@ assert_classify true apps/instance/deploy/alerting/rules.yaml
 assert_classify true apps/instance/deploy/vps/alloy/config.alloy
 assert_classify true apps/instance/deploy/vps/host-metrics.sh
 assert_classify false apps/instance/deploy/vps/login-push.sh
-assert_classify false apps/instance/deploy/vps/alerting.test.sh
+# And every VPS suite: nightly-split.test.ts lists them from the directory and
+# fails on one the `vps` shard does not run (#3879).
+assert_classify true apps/instance/deploy/vps/check.test.sh
+assert_classify true apps/instance/deploy/vps/restore-drill.test.sh
+assert_classify true apps/instance/deploy/vps/alerting.test.sh
+assert_classify true apps/instance/deploy/vps/a-new-suite.test.sh
 
 # The install and the root configuration.
 assert_classify true package.json

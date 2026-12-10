@@ -18,8 +18,12 @@
 # miss with the archive down (fails closed, with the message it always had).
 # Then the paths around them: a miss fills the cache, a pin the signed index
 # contradicts fails, a newer archive version is used and not cached, and a
-# download that is not the index's is refused. Last, the repository's own pin
-# file is well formed.
+# download that is not the index's is refused. Since #3879: the stale-pin
+# notice is a `::warning::` annotation, an index offering only an OLDER git (the
+# `noble` pocket alone) yields to the cached package verified against the pin,
+# and each format guard (the pin's version, the pin's hash, the index's hash)
+# has a case that goes red without it. Last, the repository's own pin file is
+# well formed.
 #
 # Run: bash scripts/with-box-git.test.sh
 
@@ -30,6 +34,8 @@ SCRIPT="${HERE}/with-box-git.sh"
 FETCH_FAILED="with-box-git: Ubuntu 24.04's git package could not be fetched from Ubuntu's archive"
 PINNED='1:2.43.0-1ubuntu7.5'
 NEWER='1:2.43.0-1ubuntu7.6'
+# The `noble` release pocket's git: what an index with only that pocket offers.
+OLDER='1:2.43.0-1ubuntu7'
 
 pass=0
 fail=0
@@ -116,9 +122,18 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 EOF
+# `--compare-versions A lt B` by `sort -V`, which orders these fixtures' versions
+# as dpkg does; any other operator is refused, so a new use is seen.
 cat > "${bin}/dpkg" << 'EOF'
 #!/usr/bin/env bash
-[ "$1" = --print-architecture ] && printf 'amd64\n'
+case "$1" in
+  --print-architecture) printf 'amd64\n' ;;
+  --compare-versions)
+    [ "$3" = lt ] || exit 2
+    [ "$2" != "$4" ] && [ "$(printf '%s\n%s\n' "$2" "$4" | sort -V | head -n 1)" = "$2" ]
+    ;;
+  *) exit 2 ;;
+esac
 EOF
 cat > "${bin}/dpkg-deb" << 'EOF'
 #!/usr/bin/env bash
@@ -130,7 +145,10 @@ chmod +x "${bin}"/*
 fixture="${tmp}/fixture"
 mkdir -p "${fixture}"
 cp "${SCRIPT}" "${fixture}/with-box-git.sh"
-printf '# a fixture pin\nversion=%s\nsha256-amd64=%s\n' "${PINNED}" "${GOOD_SHA}" > "${fixture}/with-box-git.pin"
+# pin_with <version> <sha256>: the fixture's pin file.
+pin_with() {
+  printf '# a fixture pin\nversion=%s\nsha256-amd64=%s\n' "$1" "$2" > "${fixture}/with-box-git.pin"
+}
 
 cache="${tmp}/cache"
 CACHED="${cache}/git_${PINNED//:/%3a}_amd64.deb"
@@ -138,8 +156,10 @@ out="${tmp}/out"
 err="${tmp}/err"
 code=0
 
-# reset: an empty cache, a reachable archive offering the pinned version.
+# reset: an empty cache, a reachable archive offering the pinned version, and
+# the fixture's own pin.
 reset() {
+  pin_with "${PINNED}" "${GOOD_SHA}"
   rm -rf "${cache}"
   : > "${tmp}/log"
   FAKE_ARCHIVE=up
@@ -288,11 +308,78 @@ FAKE_INDEX_SHA="$(sha "${NEWER_DEB}")"
 cache_with "${GOOD}"
 run "${WHICH[@]}"
 if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 1 ] &&
-  grep -q "package ${NEWER}" "${err}" && grep -q 'newer than the pin' "${err}" &&
+  grep -q "package ${NEWER}" "${err}" && grep -q '^::warning::with-box-git: .* newer than the pin' "${err}" &&
   [ "$(find "${cache}" -type f | wc -l)" -eq 1 ] && [ "$(sha "${CACHED}")" = "${GOOD_SHA}" ]; then
-  ok 'a newer archive version is downloaded and used, says so, and is not cached'
+  ok 'a newer archive version is downloaded and used, says so as a ::warning:: annotation, and is not cached'
 else
-  not_ok 'a newer archive version is downloaded and used, says so, and is not cached' "exit ${code}; $(cat "${err}")"
+  not_ok 'a newer archive version is downloaded and used, says so as a ::warning:: annotation, and is not cached' "exit ${code}; $(cat "${err}")"
+fi
+
+# #3879: an index offering only an OLDER git (the `noble` pocket alone) cannot
+# vouch for the pin, so the cached package comes first, verified against it.
+OLDER_DEB="${tmp}/older.deb"
+make_deb "${OLDER_DEB}" 'git version 2.43.0'
+older_archive() {
+  FAKE_VERSION="${OLDER}"
+  FAKE_DEB="${OLDER_DEB}"
+  FAKE_INDEX_SHA="$(sha "${OLDER_DEB}")"
+}
+reset
+older_archive
+cache_with "${GOOD}"
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 0 ] &&
+  grep -q "package ${PINNED}, from the cache, verified against the pinned hash: the archive offers only the older ${OLDER}" "${err}" &&
+  ! grep -q 'newer than the pin' "${err}"; then
+  ok 'an index offering only an older git: the cached package, verified against the pin, and nothing downloaded'
+else
+  not_ok 'an index offering only an older git: the cached package, verified against the pin, and nothing downloaded' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
+fi
+
+reset
+older_archive
+cache_with "${TAMPERED}"
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 1 ] &&
+  grep -q 'refused the cached package: it is not the one with-box-git.pin pins' "${err}" &&
+  grep -q "only git ${OLDER}, older than the pin" "${err}" && grep -q "package ${OLDER}, from the archive" "${err}" &&
+  ! grep -q '::warning::' "${err}" && [ ! -e "${CACHED}" ]; then
+  ok 'an older git and no verified cached package: the tampered file refused, the older git used, said, and not cached'
+else
+  not_ok 'an older git and no verified cached package: the tampered file refused, the older git used, said, and not cached' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
+fi
+
+# #3879: the format guards. A pin value not in its form is no pin, and an index
+# hash not in its form is an index not read.
+reset
+pin_with '2.43.0-1ubuntu7.5' "${GOOD_SHA}"
+FAKE_VERSION='2.43.0-1ubuntu7.5'
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ ! -e "${cache}" ]; then
+  ok 'a pinned version with no epoch is no pin: nothing is cached'
+else
+  not_ok 'a pinned version with no epoch is no pin: nothing is cached' "exit ${code}; $(cat "${err}")"
+fi
+
+reset
+pin_with "${PINNED}" "$(tr 'a-f' 'A-F' <<< "${GOOD_SHA}")"
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ ! -e "${cache}" ]; then
+  ok 'a pinned hash not in lower-case hex is no pin: nothing cached, and the index not contradicted'
+else
+  not_ok 'a pinned hash not in lower-case hex is no pin: nothing cached, and the index not contradicted' "exit ${code}; $(cat "${err}")"
+fi
+
+reset
+FAKE_INDEX_SHA='not-a-hash'
+cache_with "${GOOD}"
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 0 ] &&
+  grep -q 'cache.*pinned hash: the archive could not be read' "${err}" &&
+  [ "$(grep -c 'apt-get .*update' "${tmp}/log")" -eq 3 ]; then
+  ok 'an index hash not in its form is an index not read: the cache, verified against the pin'
+else
+  not_ok 'an index hash not in its form is an index not read: the cache, verified against the pin' "exit ${code}; $(cat "${err}")"
 fi
 
 reset

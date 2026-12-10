@@ -851,10 +851,10 @@ image with no tag cannot have come from a deploy, so both a rollback and a deplo
 The rollback restores the pre-deploy
 snapshot first, because the new build's migrations may have moved the database on. Anything written
 since the deploy is lost from the instance, and riders' devices still hold their rides. It prints how
-long it took. **A rollback is possible for 21 days after the deploy**: then the snapshot is removed
-(section 8), a rollback that finds it gone, or whose snapshot's name says it is 21 days old or more and
-so may be removed mid-restore, is refused before anything stops, with a `FAIL` naming that, and going
-back after that is a restore by hand
+long it took. **A rollback is possible for 20 days after the deploy**: the snapshot is removed at 21
+days (section 8), and a rollback that finds it gone, or whose snapshot's name says it is 20 days old or
+more (a day's margin, so a restore that has started finishes before the prune can reach it), is refused
+before anything stops, with a `FAIL` naming that, and going back after that is a restore by hand
 ([Restore](../operating-an-instance.md#restore)).
 
 Once the previous image is up, the rollback is recorded in `.deployed` before Caddy and Alloy are
@@ -1178,8 +1178,8 @@ count, however old, and with rare deploys they would hold an erased rider for mo
 `restic.sh backup`, every 6 hours from its timer, first removes each one in `pre-deploy/` taken 21 days
 ago or more (the time is in its name; a partial one too), before it checks restic's credentials or the
 local snapshots. The setting is `VPS_PRE_DEPLOY_KEEP_DAYS` in `lib.sh`. It prints a `PASS pre-deploy`
-line saying how many it removed. One it cannot remove, a `pre-deploy` that is a symlink, a
-`pre-deploy` it cannot list, and anything in it that it cannot date
+line saying how many it removed. One it cannot remove (read back inside the folder it removed in,
+never through the path), a `pre-deploy` that is a symlink or a plain file, a `pre-deploy` it cannot list, and anything in it that it cannot date
 ([#3986](https://github.com/openzigs/onyourleft/issues/3986)) are each a `FAIL pre-deploy` line: the
 backup still runs, and its check is not pinged, so it reaches you as a missed ping. "Cannot date" means
 a name `deploy.sh` does not write (a hand copy such as `snapshot-…Z.bak`), a time that cannot be (30
