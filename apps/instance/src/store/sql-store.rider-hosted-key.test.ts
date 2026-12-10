@@ -118,6 +118,25 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
     ).toEqual({ outcome: 'no-athlete' });
   });
 
+  it('is withdrawn with `only` while it is still that consent, and kept once another replaced it (#4156)', async () => {
+    harness = await registered();
+    const read = { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt };
+    await harness.write((store) => store.putHostedConsent(CONSENT));
+    // Each of the three differs: the consent recorded since is kept.
+    for (const since of [
+      { ...CONSENT, origin: 'https://elsewhere.example' },
+      { ...CONSENT, recordedAt: CONSENT.recordedAt + 1 },
+      { ...CONSENT, shared: true },
+    ]) {
+      await harness.write((store) => store.putHostedConsent(since));
+      expect(await harness.write((store) => store.clearHostedConsent(ATHLETE_A, read))).toBe(false);
+      expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(since);
+    }
+    await harness.write((store) => store.putHostedConsent(CONSENT));
+    expect(await harness.write((store) => store.clearHostedConsent(ATHLETE_A, read))).toBe(true);
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+  });
+
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {
     harness = await registered();
     await harness.write((store) => store.putHostedConsent(CONSENT));
