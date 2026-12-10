@@ -40,6 +40,7 @@ import {
   botWheelWatts,
   gradeAt,
   GROUP_LEDGER_START,
+  groupWheelGapM,
   metresPerSecond,
   planGroupRide,
   ROTATION_EASE_SHARE,
@@ -267,14 +268,15 @@ export function rideGroup(script: GroupScript): GroupRide {
               )) *
               RIDER_MASS_KILOGRAMS) /
             physics.massKilograms;
-      // The rule aims a wheel gap behind: a rider who holds further back is that much nearer its aim.
+      // The rule aims a wheel gap behind, of open road between the wheels (#3633): a rider who
+      // holds further back is that much nearer its aim.
       const further =
         riding.gapM === undefined || id === state.noDrop.sweep
           ? 0
           : (typeof riding.gapM === 'number' ? riding.gapM : riding.gapM(seconds)) -
             BOT_TACTIC_WHEEL_GAP_METRES;
       return botWheelWatts({
-        gapMetres: wheel.distanceM - rider.distanceM - further,
+        gapMetres: groupWheelGapM(wheel.distanceM, rider.distanceM) - further,
         closingMetresPerSecond: rider.speedMps - wheel.speedMps,
         holdWatts: own.holdWatts(wheel.speedMps, grade, k) + surplus,
         cpWatts: RIDER_CP_WATTS,

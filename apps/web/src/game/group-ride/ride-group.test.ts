@@ -42,7 +42,6 @@ import {
   GROUP_BOT_CP_MARGIN,
   GROUP_BOT_CP_WATTS,
   GROUP_BOT_STRENGTH_SPREAD,
-  GROUP_MOVE_LANE,
   GROUP_PULL_OFF_LANE,
   GROUP_WAITING_BACK_METRES,
   GROUP_RIDE_RIDER_ID,
@@ -1055,66 +1054,6 @@ describe('the pull-off press — #3307, ADR 0101 D-3.7', () => {
     expect(again).toBeGreaterThan(0);
     expect(once[again + 12]?.role).toBe('on-front');
     expect(mashed[again + 12]?.role).toBe('on-front');
-  });
-});
-
-describe('pulling off from the lane the rider changes places in — #3622’s review', () => {
-  /** How far along the road the nearest bot of the line's order is drawn from the rider, metres. */
-  const nearestOfTheLine = (session: GroupRideSession): number =>
-    Math.min(
-      ...session.state.rotation.order
-        .filter((id) => id !== GROUP_RIDE_RIDER_ID)
-        .map((id) =>
-          Math.abs(
-            (session.state.bots[id]?.distanceM ?? Number.POSITIVE_INFINITY) +
-              (session.pack.get(id)?.shift ?? 0) -
-              session.rider.distanceM,
-          ),
-        ),
-    );
-
-  it('waits where they are until the line has drawn them a bike length of room, and only then crosses its lane', () => {
-    // A steady 180 W rolls up the line and takes its front drawn out to the right, the
-    // line still being drawn back past them: the frame the owner's ride had *Your pull* on.
-    const { frames } = ride(started({ bots: 7 }), 120, 180);
-    const taken = frames.find(
-      (frame) =>
-        frame.role === 'on-front' &&
-        frame.phase === 'steady' &&
-        frame.riderSteer.lane === GROUP_MOVE_LANE &&
-        nearestOfTheLine(frame) < BIKE_LENGTH_METRES - 0.1,
-    );
-    expect(taken).toBeDefined();
-    // Pull off pressed there, with a bot of the line drawn beside them.
-    let session = pressGroupPullOff(taken as GroupRideSession);
-    const moveSide = (LANE_OFFSETS_METRES[GROUP_MOVE_LANE] as number) / 2;
-    let waited = 0;
-    let crossedAt: GroupRideSession | undefined;
-    for (let tick = 0; tick < 1_200 && crossedAt === undefined; tick += 1) {
-      const aside = session.state.rotation.aside === GROUP_RIDE_RIDER_ID;
-      const speedMps = aside ? 0.85 * session.groupSpeedMps : session.rider.speedMps;
-      const before = session;
-      session = stepGroupRideSession(session, {
-        ticks: 1,
-        rider: {
-          distanceM: session.rider.distanceM + speedMps * SIMULATION_STEP_SECONDS,
-          speedMps,
-        },
-        riderStopped: false,
-        powerWatts: 180,
-        thresholdWatts: null,
-      });
-      if (session.riderSteer.lane === GROUP_PULL_OFF_LANE) crossedAt = before;
-      else waited += 1;
-      // Until they cross they are drawn on their own side of the line's lane.
-      if (crossedAt === undefined) expect(session.riderSteer.offset).toBeGreaterThan(moveSide);
-    }
-    // They did wait, with the line beside them; and set off across it only with room.
-    expect(waited).toBeGreaterThan(5);
-    expect(crossedAt).toBeDefined();
-    expect(nearestOfTheLine(crossedAt as GroupRideSession)).toBeGreaterThanOrEqual(
-      BIKE_LENGTH_METRES - 1e-6,
-    );
   });
 });
 

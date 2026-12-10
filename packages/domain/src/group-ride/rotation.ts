@@ -122,6 +122,7 @@ import { BOT_TACTIC_WHEEL_FURTHEST_METRES } from '../lap-race/tactics';
 import type { BotCapacity, BotEnergy } from '../lap-race/wbal';
 import { GroupRideError } from './errors';
 import { lineRoles, unknownValue, type LinePhase, type RiderRole } from './roles';
+import { groupWheelGapM } from './spacing';
 
 /** The length of a decision window, ms of ride time: the lap-race bots' **1 s**. */
 export const ROTATION_WINDOW_MS = BOT_TACTICS_WINDOW_MS;
@@ -129,7 +130,10 @@ export const ROTATION_WINDOW_MS = BOT_TACTICS_WINDOW_MS;
 /** The longest the line may take to form before it rotates, ms: **60 s**. */
 export const ROTATION_FORMING_MOST_MS = 60_000;
 
-/** A gap to the wheel ahead this or less, odometer metres, is on the wheel: the bots' **1 m** band. */
+/**
+ * A gap to the wheel ahead this or less is on the wheel: the bots' **1 m**
+ * band, of open road between the wheels (#3633, `spacing.ts` §`groupWheelGapM`).
+ */
 export const ROTATION_WHEEL_BAND_METRES = BOT_TACTIC_WHEEL_FURTHEST_METRES;
 
 /** A bot of the line's mean strength, with a full reserve, pulls this long, ms: **30 s**. */
@@ -154,8 +158,8 @@ export const ROTATION_EASE_SHARE = 0.12;
 export const ROTATION_CATCH_UP_SHARE = 0.12;
 
 /**
- * A rider latching on has this gap or less to the last wheel, odometer metres,
- * to be on it: **5 m**. A bot can be asked to close up and the rider cannot, so
+ * A rider latching on has this gap or less to the last wheel, metres of open
+ * road between the wheels (#3633), to be on it: **5 m**. A bot can be asked to close up and the rider cannot, so
  * their band is wider (ADR 0101 draft, #3326: up to 5 m is ordinary latching).
  */
 export const ROTATION_RIDER_WHEEL_BAND_METRES = 5;
@@ -605,7 +609,8 @@ export function latchWheelOf(
   let end = 0;
   while (
     end + 1 < order.length &&
-    at(order[end] as string) - at(order[end + 1] as string) <= ROTATION_RIDER_WHEEL_BAND_METRES
+    groupWheelGapM(at(order[end] as string), at(order[end + 1] as string)) <=
+      ROTATION_RIDER_WHEEL_BAND_METRES
   ) {
     end += 1;
   }
@@ -620,7 +625,7 @@ function closedUp(view: RotationView, order: readonly string[]): boolean {
   return order.every(
     (id, at) =>
       at === 0 ||
-      distanceOf(view, order[at - 1] as string) - distanceOf(view, id) <=
+      groupWheelGapM(distanceOf(view, order[at - 1] as string), distanceOf(view, id)) <=
         ROTATION_WHEEL_BAND_METRES,
   );
 }
@@ -955,7 +960,7 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
           ? ROTATION_RIDER_WHEEL_BAND_METRES
           : ROTATION_WHEEL_BAND_METRES;
       const pull = turned(state.pull);
-      if (distanceOf(view, last) - distanceOf(view, aside) > band) {
+      if (groupWheelGapM(distanceOf(view, last), distanceOf(view, aside)) > band) {
         return same('latching', riderFront(pull));
       }
       // Behind the wheel it latched onto: in front of a rider up the road, else at the back.

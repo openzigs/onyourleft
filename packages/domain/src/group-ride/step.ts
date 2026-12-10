@@ -12,7 +12,10 @@
  * ## One draft call, for every rider
  *
  * Each tick makes **one** {@link GroupPhysics.draftFactors} call, over every
- * member's odometer as the tick began, the rider's included. Every bot is
+ * member's odometer as the tick began, the rider's included, through
+ * `spacing.ts` §`groupDraftFactors` (#3633): the draft reads the open road
+ * between the wheels, and a front wheel that overlaps the wheel ahead has
+ * shelter that fades with the overlap. Every bot is
  * ridden at its factor from that call, and the same factors come back in
  * {@link GroupRideTick.draft}, where the rider's own is for the caller's
  * simulation to ride them at. Odometer distances only: no lateral position
@@ -28,7 +31,7 @@
  * | on the front, the rider aside past their grace and still ahead of the last wheel | what holds {@link GROUP_COME_PAST_SHARE} over the speed asked (#3500, #3593) |
  * | on the front, with anybody ahead of it inside the draft's reach | that, and never more than what holds the speed the rotation asks of it (it eases to nothing for that, and does not sit up) |
  * | on the front of a line that holds for the rider (#3301) | that, and never more than what holds the eased speed; over it, it sits up |
- * | the sweep (#3301) | the wheel rule on a place a wheel gap ahead of the rider, at the rider's speed |
+ * | the sweep (#3301) | the wheel rule on a place one place ahead of the rider, at the rider's speed |
  * | on a wheel | the wheel rule (below) on the member ahead of it in the line, **the rider's wheel where that is the rider** |
  * | aside, drifting back | what holds the speed the rotation asks of it, or that share under the front's own speed where the line is slower |
  * | aside, latching | the wheel rule on the last wheel |
@@ -45,7 +48,10 @@
  * `lap-race/tactics.ts` §`botWheelWatts` (#2542): a feed-forward, the power
  * that holds the wheel's speed in the bot's own draft on the road under it,
  * and a damped correction toward `BOT_TACTIC_WHEEL_GAP_METRES` inside the
- * 0.3 to 1 m band. The feed-forward carries what the wheel is putting into
+ * 0.3 to 1 m band, **of open road between the wheels** (#3633, `spacing.ts`
+ * §`groupWheelGapM`): the odometer difference less a bike length, so the
+ * line rides at its real length, a bike length and a wheel gap a rider. The
+ * feed-forward carries what the wheel is putting into
  * speeding up, or giving up slowing down, as the lap race's does: over a
  * crest the wheel ahead accelerates at a steady power, and a bot that fed
  * forward its speed alone would be left. A speed the rotation asks for is
@@ -222,6 +228,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_LINE_SPACING_METRES, groupDraftFactors, groupWheelGapM } from './spacing';
 
 /**
  * After the line has been eased for the rider, its ticks are booked as riding
@@ -527,8 +534,9 @@ function carriedPlanSpeed(
 
 /**
  * The group at its start: the line `forming`, each bot on its seat
- * `BOT_TACTIC_WHEEL_GAP_METRES` from the next with the rider's seat at the
- * rider, every bot at the rider's speed and with a full reserve.
+ * {@link GROUP_LINE_SPACING_METRES} from the next with the rider's seat at
+ * the rider (#3633: a bike length and a wheel gap), every bot at the rider's
+ * speed and with a full reserve.
  *
  * @throws {GroupRideError} `line-invalid` for a line without exactly one
  *   rider, and as `startRotation`.
@@ -546,7 +554,7 @@ export function startGroupRide(setup: GroupRideSetup): GroupRideState {
   setup.line.forEach((member, seat) => {
     if (member.kind !== 'bot') return;
     bots[member.id] = {
-      distanceM: setup.rider.distanceM + (riderSeat - seat) * BOT_TACTIC_WHEEL_GAP_METRES,
+      distanceM: setup.rider.distanceM + (riderSeat - seat) * GROUP_LINE_SPACING_METRES,
       speedMps: setup.rider.speedMps,
       powerWatts: null,
       dragFactor: 1,
@@ -829,9 +837,13 @@ export function stepGroupRide(
       ? decision
       : { ...decision, roles: { ...decision.roles, [riderId]: standingRole } };
 
-  // One draft call for the whole line, the rider included.
+  // One draft call for the whole line, the rider included, on the open road
+  // between the wheels (#3633, `spacing.ts`).
   const ids = line.map((member) => member.id);
-  const factors = physics.draftFactors(ids.map((id) => at(id).distanceM));
+  const factors = groupDraftFactors(
+    physics.draftFactors,
+    ids.map((id) => at(id).distanceM),
+  );
   const draft: Record<string, number> = {};
   ids.forEach((id, index) => {
     draft[id] = factors[index] as number;
@@ -881,7 +893,7 @@ export function stepGroupRide(
     const onWheel = (wheelId: string): number => {
       const wheel = at(wheelId);
       return botWheelWatts({
-        gapMetres: wheel.distanceM - own.distanceM,
+        gapMetres: groupWheelGapM(wheel.distanceM, own.distanceM),
         closingMetresPerSecond: own.speedMps - wheel.speedMps,
         holdWatts: physics.holdWatts(wheel.speedMps, grade, k) + surplusOf(wheelId),
         cpWatts,
@@ -910,10 +922,11 @@ export function stepGroupRide(
           }),
         );
       } else {
-        // The sweep: a wheel gap ahead of the rider, at the rider's speed. The
-        // wheel rule on a place two gaps up the road from them.
+        // The sweep: a place ahead of the rider, at the rider's speed. The
+        // wheel rule on a wheel two places up the road from them (#3633: a
+        // place is the line's spacing, a bike length and a wheel gap).
         wanted = botWheelWatts({
-          gapMetres: rider.distanceM + 2 * BOT_TACTIC_WHEEL_GAP_METRES - own.distanceM,
+          gapMetres: groupWheelGapM(rider.distanceM + 2 * GROUP_LINE_SPACING_METRES, own.distanceM),
           closingMetresPerSecond: own.speedMps - rider.speedMps,
           holdWatts: physics.holdWatts(rider.speedMps, grade, k) + surplusOf(riderId),
           cpWatts,
@@ -944,7 +957,7 @@ export function stepGroupRide(
           at(riderId).distanceM > at(last).distanceM;
         const ahead = ids.filter((other) => {
           const by = at(other).distanceM - own.distanceM;
-          return by > 0 && by <= NO_DROP_REACH_METRES;
+          return by > 0 && groupWheelGapM(at(other).distanceM, own.distanceM) <= NO_DROP_REACH_METRES;
         });
         // #3499: the one ahead of it is the rider on the seat behind it, whom
         // it has come through: it comes past at the catch-up margin, and is

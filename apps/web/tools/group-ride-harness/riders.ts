@@ -73,6 +73,7 @@ import {
   BOT_TACTIC_WHEEL_GAP_METRES,
   botWheelWatts,
   gradeAt,
+  groupWheelGapM,
   ROTATION_EASE_SHARE,
   type GroupBot,
   type GroupRideState,
@@ -335,7 +336,10 @@ function gradeUnder(course: GroupRoad['course'], odometer: number): number {
   return gradeAt(course, Math.min(Math.max(0, odometer), course.totalDistance));
 }
 
-/** The wheel rule: what holds the rider `furtherM` behind the wheel `id`'s usual gap. */
+/**
+ * The wheel rule: what holds the rider `furtherM` behind the wheel `id`'s
+ * usual gap, of open road between the wheels as the bots hold theirs (#3633).
+ */
 function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
   const { group, rider, grade, own } = moment;
   const { course, physics } = group.road;
@@ -359,7 +363,7 @@ function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
           RIDER_MASS_KILOGRAMS) /
         physics.massKilograms;
   return botWheelWatts({
-    gapMetres: wheel.distanceM - rider.distanceM - furtherM,
+    gapMetres: groupWheelGapM(wheel.distanceM, rider.distanceM) - furtherM,
     closingMetresPerSecond: rider.speedMps - wheel.speedMps,
     holdWatts: own.holdWatts(wheel.speedMps, grade, group.riderDraft) + surplus,
     cpWatts: RIDER_CP_WATTS,

@@ -72,6 +72,17 @@ export {
 export type { TurnAhead, TurnAheadView } from './turn-ahead';
 export { riderTurnAhead } from './turn-ahead';
 
+// The line at its real length (#3633): a bike length and a wheel gap a
+// rider, every distance between two riders the open road between the
+// wheels, and the draft read on it with an overlapping wheel's shelter faded.
+export {
+  GROUP_BIKE_LENGTH_METRES,
+  GROUP_DRAFT_TOUCHING_METRES,
+  GROUP_LINE_SPACING_METRES,
+  groupDraftFactors,
+  groupWheelGapM,
+} from './spacing';
+
 // The climb the front is told of (#3348): 0 from a climb's start to its crest,
 // which `courseHillsAhead` alone stops reporting 200 m before the top.
 export { LINE_CLIMB_EASED_METRES, LINE_CLIMB_EASING_METRES, lineClimbAheadM } from './climb-ahead';
