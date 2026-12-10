@@ -521,6 +521,36 @@ function pressedTurn(
 }
 
 /**
+ * `turn`, drawn on the view `from`, put on the view `to` — #3090: its pieces'
+ * distances moved by the two views' origins, and its places put in `to`'s
+ * frame as `line-ease.ts` §`easedLine` puts the held line there. A junction
+ * choice made on the half-turn or its merge swaps the view, and the turn the
+ * drawn rider is on stays where it was drawn.
+ */
+function rebasedTurn(
+  turn: PressedTurn,
+  from: { readonly profile: RouteProfile; readonly origin: number },
+  to: { readonly profile: RouteProfile; readonly origin: number },
+): PressedTurn {
+  const { shift, scaleX } = reframing(corridorOrigin(from.profile), corridorOrigin(to.profile));
+  const along = from.origin - to.origin;
+  const moved = (point: PathPoint): PathPoint => ({
+    x: point.x * scaleX + shift.x,
+    z: point.z + shift.z,
+    slopeX: point.slopeX * scaleX,
+    slopeZ: point.slopeZ,
+  });
+  return {
+    pieces: turn.pieces.map((piece) => ({
+      from: piece.from + along,
+      to: piece.to + along,
+      start: moved(piece.start),
+      end: moved(piece.end),
+    })),
+  };
+}
+
+/**
  * `line` with `turn` drawn on it — #3066. The view's own U-turn at the press
  * is the half-turn's to draw, so it is not drawn as well; and over the
  * half-turn, and the samples either side of it, the line's curvature is
@@ -1052,7 +1082,13 @@ export class OpenWorldRoad {
             turnedAt: Math.ceil(rider / resolution) * resolution,
           }
         : undefined;
-    this.#turn = undefined;
+    // #3090: a choice made while the half-turn or its merge is drawn keeps
+    // them, on the new view; a U-turn presses a turn of its own.
+    const kept = this.#turn;
+    this.#turn =
+      turned || kept === undefined
+        ? undefined
+        : rebasedTurn(kept, this.#view, { profile, origin: route.origin });
     this.#turned = undefined;
     this.#drawn = undefined;
     // #3051: after a U-turn no junction behind is one the rider passed on this road.
