@@ -1525,9 +1525,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
 - **2026-12-10** — **The entry of 2026-11-27 on D-3.2 (a bot sits up and does not brake) and the
   #3406 brake: a bot seated behind the rider brakes too, on any road, inside its wheel gap; and a
   bot more than the reach up the road of its wheel eases back to it on a climb, rolls on off
-  one, and does not stop.** *Proposed, for the owner's ruling.* This is a maintainer decision of an unattended run,
-  not the owner's: it extends owner Decision 1 (#3347, *"sit up, don't brake"*) and #3406, and
-  the owner keeps or overrules it. Found on the entry of 2026-12-09's branch
+  one, and does not stop.** *Accepted by the owner on 2026-12-10.* It began as a maintainer decision of an unattended run,
+  and it extends owner Decision 1 (#3347, *"sit up, don't brake"*) and #3406; the owner accepted
+  it on the pull request. Found on the entry of 2026-12-09's branch
   (#4114): the screen rider, gapped on a descent, braked; the bots seated behind them pedalled
   nothing, could not brake, and rolled on past them. Seated on the rider's wheel and 100 m up the
   road of it, they then held back for it on the next climb by the wheel rule alone, which asked
