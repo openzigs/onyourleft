@@ -1494,13 +1494,16 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
     expect(rowLine('devices')).toBe(UNREAD_ACCOUNT_CHANGES_LINE);
     expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Your devices');
     expect(drawn(mounted.container.querySelector('.oyl-instance__notices'))).toBe(true);
-    // Read: the line is the section's own again, and Connection comes first.
+    // Read: the line is the section's own again, and the rider stays where they are.
     await activateWithKeyboard(button(ACCOUNT_NOTICES_TEXT.acknowledge));
     await settle();
     expect(rowLine('devices')).toBe(
       INSTANCE_SECTIONS.find((section) => section.id === 'devices')?.line,
     );
-    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Connection');
+    expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe('Your devices');
+    // Focus is not dropped to the page: the pressed button went with the notices.
+    expect(document.activeElement).toBe(document.getElementById('oyl-instance-devices'));
+    expect(drawn(document.activeElement)).toBe(true);
   });
 
   it('shows Connection first at two panes when nothing is unread', async () => {

@@ -382,6 +382,7 @@ export function InstanceView({
    * rather than falling to the page.
    */
   const focusConnect = useRef(false);
+  const firstSection = useRef<'devices' | 'connection' | undefined>(undefined);
   useEffect(() => {
     if (!focusConnect.current || state?.kind !== 'not-connected') return;
     focusConnect.current = false;
@@ -614,8 +615,13 @@ export function InstanceView({
   // #1208's notices not yet read are a security notice: said in the Your
   // devices row, and the section shown first at two panes.
   const unread = changes?.kind === 'read' && changes.notices.length > 0;
+  // The section shown first is settled once per arrival, when the notices are
+  // known, and kept: reading them must not move the rider (and their focus)
+  // out of the section they just acted in.
+  if (changes === undefined) firstSection.current = undefined;
+  else firstSection.current ??= unread ? 'devices' : 'connection';
   const shownId: string | undefined =
-    selection ?? (two ? (unread ? 'devices' : 'connection') : undefined);
+    selection ?? (two ? (firstSection.current ?? 'connection') : undefined);
   const shown = listed.find((section) => section.id === shownId);
 
   const rowLine = (section: InstanceSection): string =>
@@ -728,7 +734,9 @@ export function InstanceView({
       case 'devices':
         return (
           <section className="oyl-panel" aria-labelledby="oyl-instance-devices">
-            <h2 id="oyl-instance-devices">Your devices on this instance</h2>
+            <h2 id="oyl-instance-devices" tabIndex={-1}>
+              Your devices on this instance
+            </h2>
             <InstanceDevices
               port={port}
               devices={devices}
@@ -739,7 +747,12 @@ export function InstanceView({
                 void read();
               }}
               onAcknowledged={() => {
-                void port.accountChanges().then(setChanges);
+                // The button just pressed goes with the notices: focus goes to
+                // the section's heading on purpose, not to the page.
+                void port.accountChanges().then((outcome) => {
+                  setChanges(outcome);
+                  document.getElementById('oyl-instance-devices')?.focus();
+                });
               }}
             />
             {/* #3742: the other ways back in, beside the devices — give, confirm
