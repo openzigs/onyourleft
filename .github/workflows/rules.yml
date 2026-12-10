@@ -382,7 +382,7 @@ jobs:
       #   build provenance checker tests are its suite: jq, no Docker.
       #   image layer checker and instance bundle script tests -- #2786. The
       #   suites of the two scripts instance-image.yml runs on the published
-      #   image; plain bash, tar and zip, no Docker. The instance image check
+      #   image; plain bash, tar, zip and python3, no Docker. The instance image check
       #   above runs the layer checker for real, on its own build, as IMG009.
       #   DHI pins -- #3778 (#3779's review, F2). Every
       #   ghcr.io/openzigs/dhi/ image the Dockerfile and deploy/vps/ pin is

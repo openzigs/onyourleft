@@ -75,6 +75,34 @@ add_layer() {
   layers+=("blobs/sha256/${name}")
 }
 
+# add_mode_layer NAME PATH MODE [cap] -- a layer holding one entry whose mode is
+# MODE (octal; a trailing / makes it a folder), with a `security.capability`
+# extended attribute when the fourth argument is `cap`, recorded as Docker
+# records one: a PAX `SCHILY.xattr.` header. Written with Python's tarfile,
+# because neither GNU nor BSD tar sets a mode it is given on every system.
+add_mode_layer() {
+  python3 - "${tmp}/image/blobs/sha256/$1" "$2" "$3" "${4:-}" << 'PY'
+import io
+import sys
+import tarfile
+
+out, path, mode, cap = sys.argv[1:5]
+with tarfile.open(out, "w", format=tarfile.PAX_FORMAT) as archive:
+    info = tarfile.TarInfo(path.rstrip("/"))
+    info.mode = int(mode, 8)
+    if path.endswith("/"):
+        info.type = tarfile.DIRTYPE
+        archive.addfile(info)
+    else:
+        data = b"x\n"
+        info.size = len(data)
+        if cap == "cap":
+            info.pax_headers = {"SCHILY.xattr.security.capability": "\x01\x00\x00\x02\x00\x20\x00\x00"}
+        archive.addfile(info, io.BytesIO(data))
+PY
+  layers+=("blobs/sha256/$1")
+}
+
 # pack -- write the config and the manifest, and the archive both forms read.
 pack() {
   printf '{"architecture":"amd64","config":{"Env":[%s],"User":"node"}}' "${config_env}" \
@@ -155,6 +183,129 @@ for variable in CLOUDFLARE_TUNNEL_TOKEN OYL_INSTANCE_SECRET_KEY OYL_INSTANCE_OWN
   assert_says 'as LAYER002, naming the variable' "${variable}"
   assert_not_says 'and never its value' 'abc'
 done
+
+# --- LAYER004 (#4112) --------------------------------------------------------------
+#
+# The VEX statement for CVE-2026-136270 rests on the image holding no setuid
+# or setgid file and no file capability: each of the three fails, and so does
+# a setgid folder, because the rule is "no such bit", not "no such program".
+
+new_fixture
+add_layer base usr/bin/env
+add_mode_layer plain srv/apps/instance/src/main.ts 0755
+add_mode_layer sticky tmp/ 1777
+add_mode_layer private srv/data/ 0700
+pack
+run_archive
+assert_exit 'ordinary modes, a sticky /tmp among them, pass' 0
+assert_says 'and say so' 'no setuid, setgid or capability'
+
+for case in 'setuid:srv/bin/tool:4755:' 'setgid:usr/sbin/unix_chkpwd:2755:' \
+  'setuid, setgid:srv/both:6755:' 'setgid:var/mail/:2775:' 'a file capability:srv/bin/ping:0755:cap'; do
+  IFS=: read -r carries entry mode cap <<< "${case}"
+  new_fixture
+  add_layer base usr/bin/env
+  add_mode_layer app "${entry}" "${mode}" "${cap}"
+  pack
+  run_archive
+  assert_exit "a layer holding ${entry} (${mode}${cap:+, capability}) fails" 1
+  assert_says 'as LAYER004, naming the path and what it carries' "  ${entry%/} (${carries})"
+  run_image oyl:test
+  assert_exit 'and fails the same when read through docker save' 1
+  assert_says 'as LAYER004' 'LAYER004 oyl:test'
+done
+
+# A setuid file a later layer deletes is still in the image.
+new_fixture
+add_layer base usr/bin/env
+add_mode_layer leak srv/bin/tool 4755
+add_layer cover srv/bin/.wh.tool srv/main.ts
+pack
+run_archive
+assert_exit 'a setuid file a later layer deletes still fails' 1
+assert_says 'as LAYER004' 'LAYER004'
+
+# A name with a line break in it is printed on one line.
+new_fixture
+add_layer base usr/bin/env
+add_mode_layer app "srv/odd
+::error::x" 4755
+pack
+run_archive
+assert_exit 'a setuid file with a line break in its name fails' 1
+if grep -q '^::' <<< "${out}"; then
+  bad 'and its name cannot start a line'
+else
+  ok 'and its name cannot start a line'
+fi
+assert_says 'with the break shown as ?' 'srv/odd?::error::x (setuid)'
+
+# Fail closed: no python3, or a layer it cannot read, is LAYER003, never a pass.
+new_fixture
+add_layer base usr/bin/env
+pack
+mkdir -p "${tmp}/nopy"
+for tool in bash tar sed tr grep sort mktemp rm cat dirname; do
+  ln -s "$(command -v "${tool}")" "${tmp}/nopy/${tool}"
+done
+out="$(PATH="${tmp}/nopy" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+code=$?
+assert_exit 'with no python3 it fails' 1
+assert_says 'as LAYER003' 'LAYER003 python3 is needed'
+
+new_fixture
+add_layer base usr/bin/env
+pack
+printf '#!/usr/bin/env bash\ncat > /dev/null\nexit 1\n' > "${tmp}/bin/python3"
+chmod +x "${tmp}/bin/python3"
+out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+code=$?
+assert_exit 'a layer python3 cannot read fails' 1
+assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/base'
+
+# Compressed layers: the Docker Hardened Image bases ship zstd ones, which
+# tarfile reads only from Python 3.14, and a registry's are gzip.
+new_fixture
+add_layer base usr/bin/env
+add_mode_layer app srv/bin/tool 4755
+gzip -c "${tmp}/image/blobs/sha256/app" > "${tmp}/app.gz" && mv "${tmp}/app.gz" "${tmp}/image/blobs/sha256/app"
+pack
+run_archive
+assert_exit 'a setuid file in a gzip layer fails' 1
+assert_says 'as LAYER004, naming it' '  srv/bin/tool (setuid)'
+
+if command -v zstd > /dev/null 2>&1; then
+  new_fixture
+  add_layer base usr/bin/env
+  add_mode_layer app srv/bin/tool 4755
+  zstd -qc "${tmp}/image/blobs/sha256/app" > "${tmp}/app.zst" && mv "${tmp}/app.zst" "${tmp}/image/blobs/sha256/app"
+  zstd -qc "${tmp}/image/blobs/sha256/base" > "${tmp}/base.zst" && mv "${tmp}/base.zst" "${tmp}/image/blobs/sha256/base"
+  pack
+  run_archive
+  assert_exit 'a setuid file in a zstd layer fails' 1
+  assert_says 'as LAYER004, naming it' '  srv/bin/tool (setuid)'
+
+  new_fixture
+  add_layer base usr/bin/env
+  zstd -qc "${tmp}/image/blobs/sha256/base" > "${tmp}/base.zst" && mv "${tmp}/base.zst" "${tmp}/image/blobs/sha256/base"
+  pack
+  run_archive
+  assert_exit 'an ordinary zstd layer passes' 0
+  mkdir -p "${tmp}/nozstd"
+  for tool in bash tar sed tr grep sort mktemp rm cat dirname head od python3; do
+    ln -s "$(command -v "${tool}")" "${tmp}/nozstd/${tool}"
+  done
+  out="$(PATH="${tmp}/nozstd" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+  code=$?
+  # tar's listing above needs zstd too, so it is that step that says so.
+  assert_exit 'and with no zstd to read it, fails' 1
+  assert_says 'as LAYER003, naming it' 'LAYER003 a layer of'
+  assert_says 'naming the layer' 'blobs/sha256/base'
+elif [ -n "${CI:-}" ]; then
+  bad 'zstd is not installed, so no zstd layer case ran'
+else
+  printf 'skip the zstd layer cases: zstd is not installed\n'
+fi
 
 # --- LAYER003 ----------------------------------------------------------------------
 

@@ -147,10 +147,13 @@ printf 'scan-image-cves: %s: %s critical, %s high with a fix\n' "${image}" "${cr
 if [ "$((critical + high))" -gt 0 ]; then
   printf 'scan-image-cves: CVE002 %s holds a critical or high CVE with a fix; update the base image or the dependency, or mark it not_affected in a VEX document.\n' "${image}" >&2
   # #4039: and names each one. The report is untrusted input (a package name
-  # comes from the image), so every control character is replaced: no field
-  # can end the line and start a `::` workflow command in the CI log.
+  # comes from the image), so every character outside a short allowlist is
+  # replaced (#4112): no field can end the line and start a `::` workflow
+  # command in the CI log, and none carries a U+2028, a U+FEFF or a `##[`. The
+  # list is what an ID, a package name and a version are made of, and a comma
+  # and a space for a fixed version that names several ("1.2.3, 2.0.1").
   jq -r --arg image "${image}" '
-    def clean: tostring | gsub("[[:cntrl:]]"; "?");
+    def clean: tostring | gsub("[^A-Za-z0-9._:+~@/, -]"; "?");
     .Results[]?.Vulnerabilities[]? | select(.Severity == "CRITICAL" or .Severity == "HIGH")
     | "scan-image-cves: CVE002 \($image): \(.VulnerabilityID | clean) in \(.PkgName | clean) \(.InstalledVersion | clean), fixed in \(.FixedVersion | clean) (\(.Severity))"
   ' "${report}" >&2
