@@ -407,6 +407,8 @@ const speedBox = (): HTMLInputElement | undefined => labelled('Group average spe
 const sizeSelect = (): HTMLSelectElement | undefined => labelled('Riders in the group');
 const coachingSelect = (): HTMLSelectElement | undefined => labelled('Coaching');
 const fadeSwitch = (): HTMLInputElement | undefined => toggle('Fade the coaching');
+/** #3700: the rider's pull, chosen in the setup. */
+const pullSelect = (): HTMLSelectElement | undefined => labelled('Your pull on the front');
 
 const rideButton = (): HTMLButtonElement | undefined =>
   queryAll<HTMLButtonElement>(root(), 'button').find((button) =>
@@ -914,6 +916,36 @@ describe('the setup is remembered on the device — #3303', () => {
     await frames(8);
     expect(lastFrame()?.raceBots).toHaveLength(4);
     expect(facts.at(-1)?.targetSpeed).toBeCloseTo(27 / 3.6, 9);
+  });
+
+  it('reads back the rider’s pull after a reload, and the ride starts at it: the line, the HUD and what the ride keeps (#3700)', async () => {
+    await open({ group: true });
+    // 30 s unless chosen, every length of the ride's own control offered.
+    expect(pullSelect()?.value).toBe('30');
+    expect(queryAll<HTMLOptionElement>(pullSelect() as HTMLSelectElement, 'option')).toHaveLength(
+      12,
+    );
+    await chooseOption(pullSelect() as HTMLSelectElement, '60');
+    await settle();
+    mounted?.unmount();
+    mounted = undefined;
+
+    // A reload: a new screen over the same device.
+    await open({ port: ridePort() });
+    expect(pullSelect()?.value).toBe('60');
+    await clickThrough(rideButton());
+    await frames(8);
+    expect(seen.session?.riderPullSeconds).toBe(60);
+    expect(seen.session?.state.rotation.riderPullMs).toBe(60_000);
+    // The ride's own control shows it, and steps on from it.
+    const shown = (queryAll(root(), '.oyl-hud__pull-length-now')[0]?.textContent ?? '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    expect(shown).toBe('Pull length 60 s');
+    // What the ride keeps names it, so a replay sets the line up as it was.
+    expect(facts.at(-1)?.riderPullSeconds).toBe(60);
+    // Chosen once, never pressed: no press is kept for it.
+    expect(facts.at(-1)?.presses ?? []).toStrictEqual([]);
   });
 
   it('remembers the switch turned off again', async () => {
@@ -2128,16 +2160,30 @@ describe('the first-ride walkthrough, offered on Your ride and kept as seen — 
 
   it('is never forced: Ride rides the group chosen, with no walkthrough, and leaves it offered', async () => {
     await ride({ group: true, port: ridePort() }, 8);
-    // #3422: the chooser names the coaching, so the choice carries it.
+    // #3422: the chooser names the coaching, so the choice carries it; #3700: and the pull.
     expect(seen.session?.choice).toStrictEqual({
       targetSpeed: 30 / 3.6,
       bots: 5,
       level: 'learn',
       fade: true,
+      riderPullSeconds: 30,
     });
     expect(seen.session?.walkthrough).toBeUndefined();
     expect(facts.at(-1)).not.toHaveProperty('walkthrough');
     expect(kept().walkthroughSeen).toBe(false);
+  });
+
+  it('Show me keeps the walkthrough’s own 15 s pull, whatever pull the setup has chosen (#3700)', async () => {
+    await open({ group: true, port: ridePort() });
+    await chooseOption(pullSelect() as HTMLSelectElement, '90');
+    await settle();
+    await clickThrough(showMe());
+    await frames(8);
+    expect(seen.session?.choice.walkthrough).toBe(true);
+    expect(seen.session?.riderPullSeconds).toBe(15);
+    expect(facts.at(-1)).not.toHaveProperty('riderPullSeconds');
+    // The setup still holds the rider's own, for their next ride.
+    expect(kept()).toMatchObject({ riderPullSeconds: 90 });
   });
 
   it('Show me rides it: three bots at its speed, its first step on the cue line, kept as one with the ride', async () => {

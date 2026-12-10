@@ -409,6 +409,7 @@ import {
   groupRideUnavailable,
   groupSpeedText,
   groupSpeedTyped,
+  groupPullSecondsOffered,
   readGroupRideKept,
   writeGroupRideKept,
   type GroupRideChoice,
@@ -1883,6 +1884,8 @@ function GameScreen({
       // #3422: the coaching last chosen; learn, fading, on a device that kept none.
       level: kept.level,
       fade: kept.fade,
+      // #3700: the rider's pull the ride starts at.
+      riderPullSeconds: kept.riderPullSeconds,
     };
   });
   const groupSetupRef = useRef(groupSetup);
@@ -1899,6 +1902,7 @@ function GameScreen({
       readonly walkthroughSeen?: true;
       readonly level?: CueLevel;
       readonly fade?: boolean;
+      readonly riderPullSeconds?: number;
     }) => {
       const before = groupSetupRef.current;
       const speed = change.speed ?? before.speed;
@@ -1911,6 +1915,9 @@ function GameScreen({
         walkthroughSeen: change.walkthroughSeen ?? before.walkthroughSeen,
         level: change.level ?? before.level,
         fade: change.fade ?? before.fade,
+        riderPullSeconds: groupPullSecondsOffered(change.riderPullSeconds)
+          ? change.riderPullSeconds
+          : before.riderPullSeconds,
       };
       if (
         next.on === before.on &&
@@ -1919,7 +1926,8 @@ function GameScreen({
         next.kind === before.kind &&
         next.walkthroughSeen === before.walkthroughSeen &&
         next.level === before.level &&
-        next.fade === before.fade
+        next.fade === before.fade &&
+        next.riderPullSeconds === before.riderPullSeconds
       ) {
         return;
       }
@@ -2000,6 +2008,13 @@ function GameScreen({
   const chooseGroupKind = useCallback(
     (kind: GroupRideKind) => {
       changeGroup({ kind });
+    },
+    [changeGroup],
+  );
+  /** #3700: the rider's pull the ride starts at, kept on the device. */
+  const chooseGroupPull = useCallback(
+    (riderPullSeconds: number) => {
+      changeGroup({ riderPullSeconds });
     },
     [changeGroup],
   );
@@ -3424,6 +3439,7 @@ function GameScreen({
           level: groupSetup.level,
           fade: groupSetup.fade,
           kind: groupSetup.kind,
+          riderPullSeconds: groupSetup.riderPullSeconds,
           pace: groupSoloPace,
         },
         groupPlans.peek,
@@ -3436,6 +3452,7 @@ function GameScreen({
       groupSetup.level,
       groupSetup.fade,
       groupSetup.kind,
+      groupSetup.riderPullSeconds,
       units,
       groupCourse,
       groupSoloPace,
@@ -6678,6 +6695,8 @@ function GameScreen({
             onSpeed: chooseGroupSpeed,
             bots: groupSetup.bots,
             onBots: chooseGroupBots,
+            pull: groupSetup.riderPullSeconds,
+            onPull: chooseGroupPull,
             kind: groupSetup.kind,
             onKind: chooseGroupKind,
             coaching: groupSetup.level,

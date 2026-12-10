@@ -1262,7 +1262,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through the live region
                         (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
                         PHONE, where a third row does not fit (`theme.css`
-                        §"#3631"; a pad still steps it). **The group's
+                        §"#3631"; a pad still steps it). Since #3700 the
+                        SETUP offers it too (*Your pull on the front*,
+                        `choice.ts` §`GROUP_PULL_SECONDS_CHOICES`, kept on
+                        the device): the ride starts at it, the walkthrough
+                        keeps its 15 s, and the fact keeps it
+                        (`riderPullSeconds`). **The group's
                         target** (#3424): *Slower* and *Faster* under the
                         pull length, one km/h or mph a press in the
                         rider's units (`groupTargetAfter`), no key and no

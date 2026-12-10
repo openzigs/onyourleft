@@ -260,6 +260,7 @@ import { speedFrom, speedIn } from '../../units/format';
 
 import {
   GROUP_WALKTHROUGH_RIDER_PULL_MS,
+  groupPullSecondsOffered,
   groupRidePlan,
   groupRideSized,
   type GroupRideChoice,
@@ -729,13 +730,15 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
   const line = groupLine(choice.bots, seed, plan.basePower);
   const rider: MemberView = { distanceM: input.riderDistance, speedMps: input.riderSpeed };
   const walking = choice.walkthrough === true;
+  // #3700: the pull chosen in the setup, or the walkthrough's own (#3425).
+  const pullMs = walking ? GROUP_WALKTHROUGH_RIDER_PULL_MS : startingPullSeconds(choice) * 1_000;
   const state = startGroupRide({
     line,
     seed,
     atMs: 0,
     rider,
-    // #3425: the walkthrough's short pull, set at the start; every other ride names none.
-    ...(walking ? { riderPullMs: GROUP_WALKTHROUGH_RIDER_PULL_MS } : {}),
+    // Set at the start where it is not the rotation's own, as the walkthrough's always was.
+    ...(pullMs === ROTATION_RIDER_PULL_MS ? {} : { riderPullMs: pullMs }),
   });
   const botIds = line.filter((member) => member.kind === 'bot').map((member) => member.id);
   const phase = state.rotation.phase;
@@ -780,7 +783,7 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     riddenFrom: input.riderDistance,
     sittingIn: false,
     // #3631: the length the line was set up with, until the rider chooses another.
-    riderPullSeconds: (walking ? GROUP_WALKTHROUGH_RIDER_PULL_MS : ROTATION_RIDER_PULL_MS) / 1_000,
+    riderPullSeconds: pullMs / 1_000,
     pullOffPressed: false,
     pullOffAsked: false,
     presses: [],
@@ -794,6 +797,18 @@ export function startGroupRideSession(input: GroupRideSessionStart): GroupRideSe
     stopped: false,
     waitingShown: false,
   };
+}
+
+/**
+ * The rider's pull a ride that is not the walkthrough starts at, seconds —
+ * #3700: the setup's choice where it names a length the ride's control could
+ * step to (`choice.ts` §`groupPullSecondsOffered`), and the rotation's own
+ * 30 s for every other.
+ */
+function startingPullSeconds(choice: GroupRideChoice): number {
+  return groupPullSecondsOffered(choice.riderPullSeconds)
+    ? choice.riderPullSeconds
+    : ROTATION_RIDER_PULL_MS / 1_000;
 }
 
 /** The line a walkthrough puts on the cue line at `atSeconds`: its step, held, or the sentence that ends it. */
@@ -1629,6 +1644,11 @@ export function groupRideFact(session: GroupRideSession): GroupRideFact | undefi
     ...(session.presses.length === 0 ? {} : { presses: session.presses }),
     // #3425: a walkthrough is ridden on a line and a pull of its own.
     ...(session.choice.walkthrough === true ? { walkthrough: true as const } : {}),
+    // #3700: the pull the line was set up with, where it was not the rotation's own.
+    ...(session.choice.walkthrough === true ||
+    startingPullSeconds(session.choice) * 1_000 === ROTATION_RIDER_PULL_MS
+      ? {}
+      : { riderPullSeconds: startingPullSeconds(session.choice) }),
     // #3422: the level chosen, and when learn faded, on the group's clock as the log is.
     level: session.choice.level ?? 'learn',
     ...(session.cues.fadedAtMs === null ? {} : { fadedAt: session.cues.fadedAtMs / 1_000 }),

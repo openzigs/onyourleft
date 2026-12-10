@@ -14,6 +14,7 @@ import { northRoute, steadyClimb } from '../route-fixtures-testing';
 
 import {
   DEFAULT_GROUP_RIDE,
+  GROUP_PULL_SECONDS_CHOICES,
   GROUP_RIDE_DEFAULT_BOTS,
   GROUP_RIDE_LEAST_BOTS,
   GROUP_RIDE_MOST_BOTS,
@@ -69,6 +70,7 @@ describe('the setup kept on the device', () => {
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
+      riderPullSeconds: 30,
     });
     const throwing = {
       getItem: () => {
@@ -93,6 +95,7 @@ describe('the setup kept on the device', () => {
       walkthroughSeen: true,
       level: 'quiet',
       fade: false,
+      riderPullSeconds: 90,
     } as const;
     expect(writeGroupRideKept(storage, kept)).toBe(true);
     expect(readGroupRideKept(storage)).toStrictEqual(kept);
@@ -107,7 +110,12 @@ describe('the setup kept on the device', () => {
       readGroupRideKept(memoryStorage({ [GROUP_RIDE_STORAGE_KEY]: JSON.stringify(value) }));
     const kept = { on: true, targetSpeed: 9, bots: 4 };
     // What #3422 and #3425 read beside it, absent here.
-    const rest = { walkthroughSeen: false, level: 'learn', fade: true } as const;
+    const rest = {
+      walkthroughSeen: false,
+      level: 'learn',
+      fade: true,
+      riderPullSeconds: 30,
+    } as const;
     // No kind: a value kept before #3420.
     expect(read(kept)).toStrictEqual({ ...kept, ...rest, kind: 'no-drop' });
     // An unknown kind.
@@ -146,6 +154,7 @@ describe('the setup kept on the device', () => {
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
+      riderPullSeconds: 30,
     });
     expect(read({ on: 'yes', targetSpeed: -3, bots: 4, walkthroughSeen: 'yes' })).toStrictEqual({
       on: false,
@@ -155,6 +164,7 @@ describe('the setup kept on the device', () => {
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
+      riderPullSeconds: 30,
     });
     expect(read({ targetSpeed: 'fast', bots: 3.5 })).toStrictEqual(DEFAULT_GROUP_RIDE);
     expect(read({ on: true, bots: GROUP_RIDE_LEAST_BOTS - 1 }).bots).toBe(GROUP_RIDE_DEFAULT_BOTS);
@@ -173,6 +183,7 @@ describe('the setup kept on the device', () => {
           walkthroughSeen: false,
           level,
           fade,
+          riderPullSeconds: 30,
         };
         expect(writeGroupRideKept(storage, kept)).toBe(true);
         // A reload: a fresh read of the same storage.
@@ -182,6 +193,33 @@ describe('the setup kept on the device', () => {
         expect(read).toStrictEqual(kept);
       }
     }
+  });
+
+  it('keeps the rider’s pull through a reload, every length offered, and reads any other as 30 s — #3700', () => {
+    // The ride's own control's range and step: 10 s to 2 min by 10 s.
+    expect(GROUP_PULL_SECONDS_CHOICES).toStrictEqual([
+      10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120,
+    ]);
+    for (const riderPullSeconds of GROUP_PULL_SECONDS_CHOICES) {
+      const storage = memoryStorage();
+      const kept = { ...DEFAULT_GROUP_RIDE, on: true, riderPullSeconds };
+      expect(writeGroupRideKept(storage, kept)).toBe(true);
+      expect(readGroupRideKept(storage)).toStrictEqual(kept);
+    }
+    const read = (riderPullSeconds: unknown) =>
+      readGroupRideKept(
+        memoryStorage({
+          [GROUP_RIDE_STORAGE_KEY]: JSON.stringify({ on: true, bots: 4, riderPullSeconds }),
+        }),
+      );
+    // Off the step, out of the range, the walkthrough's 15 s, or not a number.
+    for (const other of [0, 5, 15, 35, 130, 3_600, -30, 30.5, '60', null, [60], { s: 60 }]) {
+      expect(read(other).riderPullSeconds, JSON.stringify(other)).toBe(30);
+      // And the rest beside it still reads.
+      expect(read(other).bots).toBe(4);
+    }
+    expect(read(120).riderPullSeconds).toBe(120);
+    expect(read(10).riderPullSeconds).toBe(10);
   });
 
   it('reads an unknown level as learn, and a fade that is not a yes or a no as on — #3422', () => {
@@ -204,6 +242,7 @@ describe('the setup kept on the device', () => {
       targetSpeed: 9,
       bots: 4,
       kind: 'no-drop',
+      riderPullSeconds: 30,
       walkthroughSeen: false,
       level: 'learn',
       fade: true,
@@ -472,6 +511,7 @@ describe('the setup from the plans known so far — #3614', () => {
     level: 'learn',
     fade: true,
     kind: 'no-drop',
+    riderPullSeconds: 30,
     pace: undefined,
   } as const;
   /** A reader that knows the answers for `speeds`, solved here, and no other. */
@@ -494,12 +534,28 @@ describe('the setup from the plans known so far — #3614', () => {
 
   it('knowing everything, is what the three make at once, and wants nothing', () => {
     const setup = groupRideSetup(input, knowing(KMH_30, GROUP_WALKTHROUGH_FALLBACK_SPEED));
-    expect(setup.asked).toStrictEqual(
-      groupRideAsked(true, '30', 5, 'metric', course, { level: 'learn', fade: true }),
-    );
+    const alone = groupRideAsked(true, '30', 5, 'metric', course, { level: 'learn', fade: true });
+    // #3700: with the pull chosen, which the asking alone does not name.
+    expect(setup.asked).toStrictEqual({
+      ...alone,
+      ride: { ...alone.ride, riderPullSeconds: 30 },
+    });
     expect(setup.asked.planning).toBeUndefined();
     expect(setup.walkthrough).toStrictEqual(groupWalkthroughChoice(course, undefined));
     expect(setup.wants).toStrictEqual([]);
+  });
+
+  it('names the pull chosen in the ride asked for, and nothing else of it (#3700)', () => {
+    const known = knowing(KMH_30, GROUP_WALKTHROUGH_FALLBACK_SPEED);
+    const setup = groupRideSetup({ ...input, riderPullSeconds: 70 }, known);
+    expect(setup.asked.ride?.riderPullSeconds).toBe(70);
+    // The walkthrough keeps its own: it names none.
+    expect(setup.walkthrough).toBeDefined();
+    expect(setup.walkthrough).not.toHaveProperty('riderPullSeconds');
+    // A refusal names no ride to carry it.
+    expect(groupRideSetup({ ...input, speed: '', riderPullSeconds: 70 }, known).asked.ride).toBe(
+      undefined,
+    );
   });
 
   it('wants the same answers whatever the size, the kind and the coaching: the plan reads none', () => {
