@@ -5978,6 +5978,35 @@ select.oyl-input {
 }
 
 /*
+ * #3183: on a phone the one row wrapped once the distance read "At least
+ * 1.2 km", and the map dropped 25 px between the first tap and the second.
+ * Where the strip is too narrow for one row of its longest figures, the two
+ * figures stand one above the other from the start, and *Routing…* keeps its
+ * slot beside them: both take no width from the line-breaking (a zero basis),
+ * so the row never breaks, and the strip is two lines tall however long the
+ * distance is. A figure longer than its column wraps within it.
+ */
+.oyl-planner__summary {
+  container: oyl-planner-summary / inline-size;
+}
+
+@container oyl-planner-summary (max-width: 32rem) {
+  .oyl-planner__summary > dl {
+    flex: 1 1 0;
+    flex-direction: column;
+    min-inline-size: 0;
+  }
+
+  .oyl-planner__summary > dl > div {
+    white-space: normal;
+  }
+
+  .oyl-planner__routing {
+    flex: none;
+  }
+}
+
+/*
  * #4014: the place search and *Go to where you ride*, one row above the
  * strip that wraps on a phone, and the search's answers as a row of buttons
  * spaced as the map's own. The status line takes no room while it is empty.
