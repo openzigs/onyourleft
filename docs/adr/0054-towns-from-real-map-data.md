@@ -793,3 +793,18 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   proposed"*), and its pull request [#3261](https://github.com/openzigs/onyourleft/pull/3261)
   merged, so that entry's *"Status: proposed"* no longer holds. Recorded for
   [#3344](https://github.com/openzigs/onyourleft/issues/3344); D-3.5 still stands word for word.
+- **2026-12-09** — **PROPOSED, pending the owner's tablet check on
+  [#4065](https://github.com/openzigs/onyourleft/issues/4065): the 2026-11-15 #2658 entry's mapped
+  lakes reach further.** That entry's *"(at most 240 m out)"* and *"its water 0.8 m under the road
+  beside it"* read, from this entry: the shores the mask measured, out to the ground's last column
+  (420 m), and its water 0.8 m under the lowest road within 100 m along the road of each point. Its
+  *"runs beside the road for at least 300 m on one side"* now counts the whole run across a change
+  between open water and wetland, and each piece of open water in it is drawn; and water is looked
+  for wherever it begins on the ground, not only within 100 m of the road's edge
+  (`apps/web/src/game/waterways.ts` §`mappedLakes`, §`MAPPED_WATER_REACH_METRES`). A lake's water is
+  also drawn on the ground turned round a turning point, and the invented relief may fall but not
+  rise on the mask's `water` where no lake is drawn (`landform.ts` §`onMappedWater`), so no hill
+  stands on the map's sea. No record is added and no field is read
+  that was not already: D-3.3's sentence is unchanged, and D-4 holds, with nothing read the world is
+  exactly today's. **Status: proposed**, in force only when the owner approves #4065's tablet check;
+  this entry is to be corrected or struck there if the ruling differs.

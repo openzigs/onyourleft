@@ -27,13 +27,25 @@ import {
   ringBeside,
 } from './footprint-fixtures-testing';
 import { footprintPlans } from './footprint-buildings';
+import { CAMERA_ABOVE_METRES } from './camera';
 import { BARE_SURFACES, landClassMask, type LandClassMask } from './land-class';
-import { TERRAIN_COLUMN_OFFSETS } from './landform';
+import { TERRAIN_COLUMN_OFFSETS, terrainHeightAt } from './landform';
 import { northRoute } from './route-fixtures-testing';
+import { scatterSeed } from './scatter';
+import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
-import { MAPPED_LAKE_NEAR_METRES } from './waterways';
+import {
+  LAKE_BELOW_ROAD_METRES,
+  LAKE_DEPTH_METRES,
+  LAKE_MIN_LENGTH_METRES,
+  MAPPED_LAKE_FAR_METRES,
+  MAPPED_LAKE_MIN_PIECE_METRES,
+  MAPPED_LAKE_NEAR_METRES,
+  waterShaping,
+  waterways,
+} from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** A level road 3 km north, 10 m up: no valley, so no invented water at all. */
@@ -153,7 +165,7 @@ describe('#2754 the drawn sea starts where the map’s shore is', () => {
         },
       ]),
     );
-    // Out to 95 m at 1 600 m: past the road's edge and 100 m, water is not looked for.
+    // Out to 95 m at 1 600 m, inside the 150 m `waterSeenFrom` looks over.
     for (const along of [950, 1_150, 1_400, 1_600]) {
       // Within a metre and a half of the map's shore, either way: the mask's
       // cells are 5 m, and the shore is taken halfway between the last dry
@@ -208,6 +220,116 @@ describe('#2754 the drawn sea starts where the map’s shore is', () => {
     );
     expect(waterSeenFrom(land, 1_000)).toBeLessThan(20);
     expect(Math.abs(waterSeenFrom(land, 1_300) - 50)).toBeLessThan(5);
+  });
+});
+
+describe('#4065 the sea beyond a strip of land beside the road', () => {
+  /**
+   * The shape measured where #4065 was seen, as arithmetic: the map's sea
+   * from 100 m out on the road's right, running on past the ground's last
+   * column; and a road 10 m up that falls 5.5 m to 4.5 m 500 m on, beside
+   * the same sea. Until #4065 the sea was drawn from 100 to 240 m out only,
+   * a bank and the ground's own relief past it; and at one level, 0.8 m under
+   * its whole run's lowest road, so 6.3 m under the road at 1 000 m, behind
+   * land at the road's height to 14 m from the shore. The camera looked over
+   * that land at the far bank and the hills past it: grass to the horizon.
+   */
+  const FALLING = northRoute(3_000, (along) =>
+    along <= 1_500 ? 10 : along >= 2_000 ? 4.5 : 10 - (along - 1_500) * 0.011,
+  );
+  const FALLING_ORIGIN = corridorOrigin(FALLING);
+  const land = landClassMask({
+    ...corridorOf([landBeside(FALLING, FALLING_ORIGIN, 'water', 'ocean', 400, 2_600, 100, 600)]),
+    origin: FALLING_ORIGIN,
+  });
+  const ALONG = 1_000;
+  /**
+   * The drawn ground's and water's heights out from the road at {@link ALONG}.
+   * Built in each case, never once for the block: a frame lends buffers the
+   * next frame built reuses (`waterways.ts` §`WaterSurface.lease`).
+   */
+  function drawnBeside(): {
+    groundAt: (lateral: number) => number;
+    waterAt: (lateral: number) => number;
+  } {
+    const frame = frameAt(FALLING, ALONG, land);
+    const water = frame.water.surface;
+    const ground = frame.terrain.mesh;
+    const at = (lateral: number) => besideRoad(FALLING, FALLING_ORIGIN, ALONG, lateral);
+    return {
+      groundAt: (lateral) => drawnTop(ground.vertices, ground.indices, ...at(lateral)),
+      waterAt: (lateral) => drawnTop(water.vertices, water.indices, ...at(lateral)),
+    };
+  }
+
+  it('draws the sea out to the ground’s last column where the map has it running on', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    for (const lateral of [130, 200, 260, 300, 380, 415]) {
+      const top = groundAt(lateral);
+      expect(waterAt(lateral), `${String(lateral)} m out`).toBeGreaterThan(
+        Number.isNaN(top) ? Number.NEGATIVE_INFINITY : top,
+      );
+    }
+  });
+
+  it('holds the furthest a mapped shore is drawn at the ground’s last column', () => {
+    expect(MAPPED_LAKE_FAR_METRES).toBe(TERRAIN_COLUMN_OFFSETS[TERRAIN_COLUMN_OFFSETS.length - 1]);
+  });
+
+  it('holds the sea under the road beside it, not under a lower road 500 m on', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    const road = groundAt(3.6);
+    for (const lateral of [130, 300]) {
+      expect(road - waterAt(lateral), `${String(lateral)} m out`).toBeCloseTo(
+        LAKE_BELOW_ROAD_METRES,
+        1,
+      );
+    }
+  });
+
+  it('lays the sea’s bed its own depth under its water there, not under the lower road’s', () => {
+    const { groundAt, waterAt } = drawnBeside();
+    // The ground's own columns, 200 and 300 m out, where the drawn bed is the shaped bed.
+    for (const lateral of [200, 300]) {
+      expect(waterAt(lateral) - groundAt(lateral), `${String(lateral)} m out`).toBeCloseTo(
+        LAKE_DEPTH_METRES,
+        1,
+      );
+    }
+  });
+
+  it('lets the chase camera see the sea over the land between, from 150 m out', () => {
+    // The camera's height over the road's edge, looking out at the water 150,
+    // 250 and 400 m out: no drawn ground stands across a line of sight.
+    const { groundAt, waterAt } = drawnBeside();
+    const eye = groundAt(3.6) + CAMERA_ABOVE_METRES;
+    for (const target of [150, 250, 400]) {
+      const surface = waterAt(target);
+      for (let lateral = 4; lateral < target; lateral += 0.5) {
+        const sight = eye + ((surface - eye) * lateral) / target;
+        expect(
+          groundAt(lateral),
+          `${String(lateral)} m out, looking ${String(target)} m out`,
+        ).toBeLessThan(sight);
+      }
+    }
+  });
+
+  it('wets the ground by the water drawn beside it, not by the sea’s lowest level', () => {
+    // The level the ground's wetness is measured from, past the shore: the
+    // water as drawn at ALONG, 6.3 m over where the run's lowest road puts it.
+    const ways = waterways(FALLING, 1, land);
+    const { groundAt, waterAt } = drawnBeside();
+    const road = groundAt(3.6);
+    for (const lateral of [130, 300]) {
+      const shaping = waterShaping(ways, FALLING, FALLING_ORIGIN, ALONG, lateral, road);
+      expect(shaping.shore, `${String(lateral)} m out`).toBeGreaterThan(0);
+      expect(shaping.level, `${String(lateral)} m out`).toBeCloseTo(waterAt(lateral), 1);
+    }
+  });
+
+  it('keeps the road’s edge at the road’s height', () => {
+    expect(drawnBeside().groundAt(3.6)).toBeGreaterThan(-0.1);
   });
 });
 
@@ -283,5 +405,184 @@ describe('#2754 a beach inside a park or a town is a beach', () => {
     expect(park.plans).toEqual([]);
     expect(park.verdicts['on-excluded-land']).toBe(1);
     expect(plansIn('residential').plans).toHaveLength(1);
+  });
+});
+
+describe('#4065 the map’s water beside the way home from a turning point', () => {
+  /**
+   * The shape measured on the owner's tablet where #4065 was seen, as
+   * arithmetic (the place is not named, and no coordinate of it is here).
+   * On the road's right, the bay's open water 6 m from the road for 110 m,
+   * between wetland for 290 m before it and 60 m after, all out to 115 m. On
+   * its left, the sea from 180 m out, on past the ground's last column.
+   *
+   * Until #4065 none of it was drawn. A change between open water and
+   * wetland ended a run of the map's water, and each piece was under a lake's
+   * 300 m (`LAKE_MIN_LENGTH_METRES`), so all three were dropped: grass and a
+   * fence beside the road where the minimap draws the bay. And water that
+   * began more than 100 m from the road's edge was not looked for, so the
+   * ground's own relief stood on the sea, hills of grass up to 13 m high.
+   */
+  const BAY_FROM = 1_090;
+  const BAY_TO = 1_200;
+  function wayHome(bayTo = BAY_TO): LandClassMask {
+    return landClassMask(
+      corridorOf([
+        landBeside(LEVEL, ORIGIN, 'landuse', 'wetland', 800, BAY_FROM, 6, 115),
+        landBeside(LEVEL, ORIGIN, 'water', 'water', BAY_FROM, bayTo, 6, 115),
+        landBeside(LEVEL, ORIGIN, 'landuse', 'wetland', bayTo, bayTo + 60, 6, 115),
+        landBeside(LEVEL, ORIGIN, 'water', 'ocean', 600, 1_800, -180, -600),
+      ]),
+    );
+  }
+  const WAY_HOME = wayHome();
+
+  /** What is drawn on top `lateral` out from the road at `along`, with the rider there. */
+  function onTop(land: LandClassMask, along: number, laterals: readonly number[]) {
+    const frame = frameAt(LEVEL, along, land);
+    const water = frame.water.surface;
+    const ground = frame.terrain.mesh;
+    return laterals.map((lateral) => {
+      const [x, z] = besideRoad(LEVEL, ORIGIN, along, lateral);
+      const surface = drawnTop(water.vertices, water.indices, x, z);
+      const top = drawnTop(ground.vertices, ground.indices, x, z);
+      return { lateral, water: surface > top, surface, ground: top };
+    });
+  }
+
+  it('draws the bay’s open water beside the road between the wetland either side of it', () => {
+    for (const along of [1_120, 1_145, 1_170]) {
+      for (const { lateral, water } of onTop(WAY_HOME, along, [8, 12, 30, 60, 100])) {
+        expect(water, `at ${String(along)}, ${String(lateral)} m out`).toBe(true);
+      }
+    }
+  });
+
+  it('judges the run by its whole length, so one piece alone that short is still too short', () => {
+    // The same bay with nothing either side of it: 110 m of water, no lake.
+    const alone = landClassMask(
+      corridorOf([landBeside(LEVEL, ORIGIN, 'water', 'water', BAY_FROM, BAY_TO, 6, 115)]),
+    );
+    expect(BAY_TO - BAY_FROM).toBeLessThan(LAKE_MIN_LENGTH_METRES);
+    expect(waterways(LEVEL, 1, alone).lakes).toEqual([]);
+    // And a piece shorter than its two tapers is not drawn on its own.
+    const sliver = wayHome(BAY_FROM + MAPPED_LAKE_MIN_PIECE_METRES / 2);
+    expect(waterways(LEVEL, 1, sliver).lakes.filter((lake) => lake.side === 1)).toEqual([]);
+  });
+
+  it('draws one lake there, the open water, and leaves the wetland pieces as they were', () => {
+    // A wetland piece is drawn only where it is a lake's length on its own,
+    // as before #4065: each one drawn adds to every frame's work, within
+    // `MAXIMUM_WATERWAYS`, and the minimap draws a wetland as land.
+    const right = waterways(LEVEL, 1, WAY_HOME).lakes.filter((lake) => lake.side === 1);
+    expect(right).toHaveLength(1);
+    expect(right[0]?.wetland).toBeUndefined();
+    expect(Math.abs((right[0]?.from ?? 0) - BAY_FROM)).toBeLessThanOrEqual(10);
+    expect(Math.abs((right[0]?.to ?? 0) - BAY_TO)).toBeLessThanOrEqual(10);
+  });
+
+  it('draws the sea that begins 180 m out on the other side, to the ground’s last column', () => {
+    for (const along of [1_000, 1_150, 1_300]) {
+      for (const { lateral, water } of onTop(WAY_HOME, along, [-190, -250, -320, -415])) {
+        expect(water, `at ${String(along)}, ${String(-lateral)} m out on the left`).toBe(true);
+      }
+    }
+  });
+
+  it('stands no hill on the map’s sea: the ground under it is under the road', () => {
+    for (const along of [1_000, 1_150, 1_300]) {
+      const road = onTop(WAY_HOME, along, [3.6])[0]?.ground ?? Number.NaN;
+      for (const { lateral, ground } of onTop(WAY_HOME, along, [-200, -260, -340, -415])) {
+        expect(ground, `at ${String(along)}, ${String(-lateral)} m out on the left`).toBeLessThan(
+          road,
+        );
+      }
+    }
+  });
+
+  /**
+   * Further along the way home: wetland from 16 m out, too short to be a
+   * lake by itself, with the sea behind it from 250 m. The mapped lakes take
+   * the first water out from the road, so no lake is drawn on that sea; until
+   * #4065 the ground's relief stood 16 to 19 m high on it.
+   */
+  const BEHIND = landClassMask(
+    corridorOf([
+      landBeside(LEVEL, ORIGIN, 'landuse', 'wetland', 900, 1_100, 16, 120),
+      landBeside(LEVEL, ORIGIN, 'water', 'ocean', 600, 1_800, 250, 600),
+    ]),
+  );
+
+  it('stands no hill on the sea behind a nearer wetland, where no lake is drawn', () => {
+    // The precondition: the sea is a lake before and after the wetland, and
+    // nothing is drawn on it beside the wetland.
+    const right = waterways(LEVEL, 1, BEHIND).lakes.filter((lake) => lake.side === 1);
+    expect(right.filter((lake) => lake.to > 900 && lake.from < 1_100)).toEqual([]);
+    // At the ground's own columns on the water (`TERRAIN_COLUMN_OFFSETS`):
+    // between one there and one on land the drawn ground is a slope between them.
+    for (let along = 920; along <= 1_080; along += 20) {
+      const road = onTop(BEHIND, along, [3.6])[0]?.ground ?? Number.NaN;
+      for (const { lateral, ground } of onTop(BEHIND, along, [27, 60, 90, 300, 360, 415])) {
+        expect(ground, `at ${String(along)}, ${String(lateral)} m out`).toBeLessThanOrEqual(
+          road + 0.01,
+        );
+      }
+    }
+  });
+
+  it('stands a thing on the map’s water where the drawn ground is', () => {
+    const seed = scatterSeed(LEVEL);
+    for (const along of [950, 1_000, 1_050]) {
+      const frame = frameAt(LEVEL, along, BEHIND).terrain.mesh;
+      for (const lateral of [60, 270, 300, 340]) {
+        const [x, z] = besideRoad(LEVEL, ORIGIN, along, lateral);
+        expect(
+          terrainHeightAt(LEVEL, ORIGIN, seed, along, lateral, BEHIND),
+          `at ${String(along)}, ${String(lateral)} m out`,
+        ).toBeCloseTo(drawnTop(frame.vertices, frame.indices, x, z), 1);
+      }
+    }
+  });
+  it('leaves an open-world view’s place relief on the map’s water, as terrainHeightAt does', () => {
+    // An open-world view keys its relief to its place (`anchorScenery`), whose
+    // hills are not the route's: the mask's water takes none of them down,
+    // and the mesh agrees with `terrainHeightAt`, whose anchored branch
+    // returns before any mask is asked.
+    const open = northRoute(3_000, () => 10);
+    anchorScenery(open, { seed: scatterSeed(open), origin: 0 });
+    const originOpen = corridorOrigin(open);
+    const sea = landClassMask(
+      corridorOf([
+        landBeside(open, originOpen, 'landuse', 'wetland', 900, 1_100, 16, 120),
+        landBeside(open, originOpen, 'water', 'ocean', 600, 1_800, 250, 600),
+        landBeside(open, originOpen, 'landuse', 'wetland', 900, 1_100, -16, -120),
+        landBeside(open, originOpen, 'water', 'ocean', 600, 1_800, -250, -600),
+      ]),
+    );
+    const start = atStartLine(open);
+    const meshAt = (along: number) => {
+      const state = { ...start, ride: { ...start.ride, distance: metres(along) } };
+      return sceneFrame({ profile: open, origin: originOpen, state, landClass: sea }).terrain.mesh;
+    };
+    let rises = 0;
+    for (const along of [900, 1_000, 1_100]) {
+      const mesh = meshAt(along);
+      const road = drawnTop(
+        mesh.vertices,
+        mesh.indices,
+        ...besideRoad(open, originOpen, along, 3.6),
+      );
+      for (const lateral of [-415, -360, -300, 300, 360, 415]) {
+        const [x, z] = besideRoad(open, originOpen, along, lateral);
+        const top = drawnTop(mesh.vertices, mesh.indices, x, z);
+        if (top > road + 0.5) rises += 1;
+        expect(
+          terrainHeightAt(open, originOpen, scatterSeed(open), along, lateral, sea),
+          `at ${String(along)}, ${String(lateral)} m out`,
+        ).toBeCloseTo(top, 1);
+      }
+    }
+    // The case is not empty: the place's relief does rise over this water.
+    expect(rises).toBeGreaterThan(0);
   });
 });
