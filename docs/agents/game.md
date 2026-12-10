@@ -2204,6 +2204,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`TerrainMesh.turned`, `TURNED_ROW`). And the relief
                         may fall but not rise on the mask's `water` where no
                         lake is drawn (`landform.ts` §`onMappedWater`).
+                        Since #4072 the land between the road's edge and a
+                        mapped open water's near shore falls straight to
+                        its water (`stripCeiling`), where that strip is at
+                        most `MAPPED_STRIP_METRES` wide, letting go over
+                        `MAPPED_STRIP_RELEASE_METRES` more. ⚠️ Not a bank
+                        as wide as the strip: that broke #2761's lots,
+                        #3122's turnaround seam and #2658's town shore.
                         ⚠️ Since #3105, on an OPEN-WORLD view only, the
                         map's water under the road and on both sides of it
                         is one crossing as wide as that water
