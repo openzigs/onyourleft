@@ -230,9 +230,9 @@ export interface WorkoutPanelProps {
    * releases the trainer and saves the ride in one press
    * (`RideController.finishAndSave`) — {@link END_AND_SAVE} on an ordinary
    * workout, and {@link FINISH_AND_SAVE}, the screen's one primary, in a
-   * threshold test's cool-down. With it, {@link onEnd} moves under *More* as
-   * {@link KEEP_RIDING_WITHOUT}. Absent, the end control is *End workout*
-   * ({@link onEnd}), as before D1.
+   * threshold test's cool-down. With it, {@link onEnd} moves under *More*, on
+   * the heading's line, as {@link KEEP_RIDING_WITHOUT}. Absent, the end
+   * control is *End workout* ({@link onEnd}), as before D1.
    */
   readonly onEndAndSave?: (() => void) | undefined;
   /**
@@ -619,7 +619,18 @@ export function WorkoutPanel({
     const cue = guidanceInput === undefined ? undefined : shownCue(guidanceInput);
     return (
       <section>
-        <h3>Workout: {workout.name}</h3>
+        {/*
+          D1, #3833: *More* on the heading's line, where every crowded scene
+          has room across. In the trainer column under the controls row it
+          pushed *Keep the plan* past #692's fold margin on the tablet in the
+          shell; on the docked row it made the row tall enough at 200 % text
+          that #3739's place, scrolled to, sat under the header; on the ride's
+          own row it pushed a notice under the dock on a 4:3 tablet.
+        */}
+        <div className="oyl-workout-head">
+          <h3>Workout: {workout.name}</h3>
+          {endAndSave === undefined ? null : <KeepRidingWithout onEnd={onEnd} />}
+        </div>
         {/*
           ⚠️ #605: what to PRESS first, then what is WRONG, then what is merely
           read — where in the workout, what the trainer holds. Measured at
@@ -714,13 +725,6 @@ export function WorkoutPanel({
                 {workout.ergSwitch === 'off' ? ERG_ON_BUTTON : ERG_OFF_BUTTON}
               </Button>
             )}
-            {/*
-              D1, #3833: *More*, LAST on the row of the controls that end or
-              change the workout. On a line of its own under the row it
-              pushed *Keep the plan* past #692's fold margin on the tablet in
-              the shell; on the row it costs width, not height.
-            */}
-            {endAndSave === undefined ? null : <KeepRidingWithout onEnd={onEnd} />}
           </div>
         </FoldDock>
         {control?.line === undefined ? null : (
@@ -1209,10 +1213,14 @@ function RideDock({
  * (#3833): the workout ends, the trainer is released, and the ride records
  * on, as *End workout* did before D1.
  *
+ * On the running workout's heading line (`theme.css` §`.oyl-workout-head`):
+ * the one place in the trainer column with room across in every scene the
+ * fold specs measure. Why not elsewhere is said where it is drawn.
+ *
  * ⚠️ **Rendered only while open**, for {@link StartLater}'s reason: a closed
  * `<details>` still has its controls in the document, and
- * `rideview.browser.spec.ts` counts every control in the trainer group as a
- * ride control that must be on screen.
+ * `rideview.browser.spec.ts` counts every control in a group as a ride control
+ * that must be on screen.
  */
 function KeepRidingWithout({ onEnd }: { readonly onEnd: () => void }): JSX.Element {
   const [open, setOpen] = useState(false);
