@@ -847,10 +847,21 @@ check_docker() {
 # chain (#3814, #3850): for IPv4 and IPv6 as the kernel holds it now, its
 # rules whole and first in the chain, no rule in the chain logging, FORWARD
 # still sending every packet through the chain, and its unit enabled so a
-# reboot puts it back.
+# reboot puts it back. And both commands on the nft backend (#3873): on
+# iptables-legacy the review's rig saw Docker starting a container reset the
+# counts. Ubuntu 24.04 ships nft; the version itself is never printed.
 check_connection_cap() {
-  local bad=0 name
+  local bad=0 name ipt
   name="inside: a per-source cap of ${VPS_CONNECTION_CAP} connections on 80 and 443 (${VPS_CONNECTION_CAP_48} an IPv6 /48), first in DOCKER-USER, both families, logging nothing"
+  for ipt in iptables ip6tables; do
+    case "$("${ipt}" --version 2> /dev/null)" in
+      *' (nf_tables)') ;;
+      *)
+        vps_fail "${name}" "${ipt} is not on the nft backend, so the cap's counts are not to be trusted: docs/self-hosting/vps.md section 3"
+        return
+        ;;
+    esac
+  done
   iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 || bad=$((bad + 1))
   ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6 || bad=$((bad + 1))
   iptables -S FORWARD 2> /dev/null | vps_forward_jumps_docker_user || bad=$((bad + 1))

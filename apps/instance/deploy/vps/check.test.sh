@@ -93,9 +93,16 @@ case "$(basename "$0")" in
     if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
     ;;
   dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
-  # `-S DOCKER-USER` or `-S FORWARD`.
-  iptables) if [ "$2" = FORWARD ]; then cat "${F}/forward-4"; else cat "${F}/iptables-4"; fi 2> /dev/null ;;
-  ip6tables) if [ "$2" = FORWARD ]; then cat "${F}/forward-6"; else cat "${F}/iptables-6"; fi 2> /dev/null ;;
+  # `-S DOCKER-USER` or `-S FORWARD`; `--version` the backend's (#3873).
+  iptables | ip6tables)
+    family=4
+    [ "$(basename "$0")" = iptables ] || family=6
+    case "$1 ${2:-}" in
+      '--version ') cat "${F}/version-${family}" ;;
+      '-S FORWARD') cat "${F}/forward-${family}" ;;
+      *) cat "${F}/iptables-${family}" ;;
+    esac 2> /dev/null
+    ;;
   apt-config) cat "${F}/apt-config" ;;
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
@@ -373,6 +380,9 @@ EOF
   # it on a box (read from real iptables, nft and legacy): bootstrap.sh's
   # rules and nothing else, as current Docker leaves the chain empty. IPv6
   # has the /64 cap, then the /48 one.
+  # The nft backend, as Ubuntu 24.04 ships it (#3873).
+  printf 'iptables v1.8.10 (nf_tables)\n' | put version-4
+  printf 'ip6tables v1.8.10 (nf_tables)\n' | put version-6
   { printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } | put iptables-4
   { printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; } | put iptables-6
   # FORWARD as Docker and tailscaled leave it: tailscaled's jump first, then
@@ -1567,6 +1577,37 @@ new_inside
 edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i eth0 -j ACCEPT/'
 run_inside
 expect "inside: FORWARD accepts before it jumps to DOCKER-USER" "${CAP_NAME}"
+
+# Only tailscaled's ts-forward, by name, may come before the jump to
+# DOCKER-USER (#3873): a jump or goto to any other chain could accept a
+# packet the cap never sees.
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -j my-forward/'
+run_inside
+expect "inside: FORWARD jumps to another chain before DOCKER-USER" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-6" 's/-A FORWARD -j ts-forward/-A FORWARD -g my-forward/'
+run_inside
+expect "inside: FORWARD goes to another chain before DOCKER-USER" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i tailscale0 -j ts-forward/'
+run_inside
+expect "inside: FORWARD jumps to ts-forward with a condition before DOCKER-USER" "${CAP_NAME}"
+
+# The cap is counted well only on the nft backend (#3873): on
+# iptables-legacy, Docker starting a container reset the counts.
+new_inside
+printf 'iptables v1.8.10 (legacy)\n' | put version-4
+run_inside
+expect "inside: iptables on the legacy backend" "${CAP_NAME}"
+if grep -qF 'v1.8.10' <<< "${out}"; then bad "inside: the backend's FAIL names no version"; else ok "inside: the backend's FAIL names no version"; fi
+
+new_inside
+: | put version-6
+run_inside
+expect "inside: ip6tables that names no backend" "${CAP_NAME}"
 
 new_inside
 printf -- '-A DOCKER-USER -p tcp -m multiport --dports 80,443 -j LOG --log-prefix "conn "\n' >> "${F}/iptables-6"
