@@ -135,23 +135,49 @@ describe('the App Privacy label and Play’s Data Safety rows', () => {
     expect(
       labelFaults(
         DATA_SAFETY_DECLARATION,
-        replacing('Personal info — Email address', { notCollectedReason: 'stale' }),
+        replacing('App activity', { notCollectedReason: 'stale' }),
       ),
     ).toEqual([
-      'the App Privacy row Email Address for "Personal info — Email address" gives a reason for not collecting that does not apply: Play does not collect it either',
+      'the App Privacy row Product Interaction for "App activity" gives a reason for not collecting that does not apply: Play does not collect it either',
     ]);
     expect(
       labelFaults(
         DATA_SAFETY_DECLARATION,
-        replacing('Personal info — Email address', {
+        replacing('App activity', {
           collected: true,
           linked: true,
           purposes: ['App Functionality'],
         }),
       ),
     ).toEqual([
-      'the App Privacy row Email Address for "Personal info — Email address" says collected where Play says not collected: Play’s “collected” is the wider, so one is wrong',
+      'the App Privacy row Product Interaction for "App activity" says collected where Play says not collected: Play’s “collected” is the wider, so one is wrong',
     ]);
+  });
+
+  it('answer the recovery email as Email Address, Linked to You, App Functionality, no tracking — #3754', () => {
+    const email = appleRowFor('Personal info — Email address');
+    expect(email).toMatchObject({
+      appleType: 'Email Address',
+      collected: true,
+      linked: true,
+      tracking: false,
+      purposes: ['App Functionality'],
+    });
+    expect(email.play).toEqual({
+      dataType: 'Personal info — Email address',
+      collected: true,
+      shared: false,
+      optional: true,
+      purposes: ['Account management'],
+    });
+    expect(email.why).toContain('#3742');
+    expect(email.why).not.toContain('no email field');
+    // Awaiting the owner's filing, with the question and the answer the issue asks for.
+    expect(email.owner).toMatchObject({ status: 'to confirm' });
+    expect(email.owner.status === 'to confirm' && email.owner.recommendation).toContain(
+      'Linked to You',
+    );
+    expect(appStoreLabel(APP_PRIVACY_LABEL).linkedToYou).toContain('Email Address');
   });
 
   it('refuse a collected row with no linkage or purpose, and a not-collected one that answers them', () => {
@@ -220,8 +246,10 @@ describe('the owner’s answers', () => {
     // A row the owner has not answered is listed here, so a PR that adds or
     // re-opens one changes this list where a reviewer sees it.
     const pending = APP_PRIVACY_LABEL.filter((row) => row.owner.status !== 'confirmed');
-    expect(pending.map((row) => row.play.dataType)).toEqual([]);
-    for (const { owner } of APP_PRIVACY_LABEL) {
+    // #3754 re-opened the Email Address row: the owner files it in App Store
+    // Connect, and that filing is the confirmation this row waits on.
+    expect(pending.map((row) => row.play.dataType)).toEqual(['Personal info — Email address']);
+    for (const { owner } of APP_PRIVACY_LABEL.filter((row) => row.owner.status === 'confirmed')) {
       expect(owner).toEqual({
         status: 'confirmed',
         date: '2026-11-29',
@@ -249,6 +277,8 @@ describe('the label as App Store Connect shows it', () => {
         'Fitness',
         'Name',
         'User ID',
+        // #3754: the recovery address of #3742.
+        'Email Address',
         'Other User Content',
         'Photos or Videos',
         'Device ID',
