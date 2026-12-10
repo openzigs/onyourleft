@@ -3,12 +3,17 @@
 The On Your Left house kit -- every number it is drawn from, in ONE file (#623).
 
 `process_rider.py` imports this and nothing else decides what the kit looks
-like. It is this repository's own design, drawn from arithmetic, dedicated
-CC0-1.0 in `ASSETS.toml` as the app icons are (ADR 0024 D-5), and derived from
+like. It is this repository's own design, drawn from arithmetic and derived from
 nobody's kit, livery or picture (ADR 0009 L1/L2). It carries no text and no
-team, sponsor, manufacturer or brand mark. The one mark on it is this app's own
-two chevrons, drawn by `apps/web/tools/icons/generate-icons.ts`' arithmetic
-(`markCoverage`) and handed to Blender as a picture by `process-assets.ts`.
+team, sponsor or manufacturer mark. The one mark on it is the app's own logo:
+since #968 (the owner's ruling of 2026-12-10) the owner's shield with the rider
+and the arrow, which `apps/web/tools/brand/jersey-mark.ts` cuts from the brand
+pipeline's splash mark and `process-assets.ts` hands to Blender as a picture.
+Until then it was two chevrons drawn from arithmetic. The mark is the owner's
+CC-BY-4.0 art (#965), so the two maps it is printed into, the colour map and
+the occlusion/roughness map whose blue channel it cuts, are CC-BY-4.0 and
+credit the owner in `ASSETS.toml`; the rest of the rider's files carry no
+part of it and stay CC0-1.0.
 
 ## The main colour is NOT here
 
@@ -100,6 +105,9 @@ SEAM_SHADE = 0.72
 # Colours of their own (where the mask is 0).
 WHITE = (0.80, 0.80, 0.80)
 BIB = (0.016, 0.019, 0.024)
+# The mark's own colours are scaled by this, so the white of its sticker
+# outline is the kit's white cloth and not a brighter white than the cuffs (#968).
+MARK_ALBEDO = WHITE[0]
 ZIP = (0.20, 0.20, 0.21)
 SHOE = (0.020, 0.020, 0.022)
 SOLE = (0.62, 0.62, 0.60)

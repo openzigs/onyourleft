@@ -1,110 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * The house kit's two-chevron mark, drawn from arithmetic (#405, #623).
+ * The PNG writer and reader the realistic pipeline's drawn maps go through
+ * (#405, #623, #624).
  *
  * ⚠️ **This file used to draw the web app manifest's icons, and since #965 it
  * does not.** A reviewer who remembers `icons:generate` writing
  * `public/icon-*.png` is reading the old file. The owner supplied the
  * project's own logo and icon (CC-BY-4.0, `ASSETS.toml`), and every app icon is
- * now cut from those sheets by `tools/brand/derive_brand.py`. The two
- * constraints this file was written against both changed: ADR 0024 D-5
- * dedicated the drawn icons `CC0-1.0` because `ASSET004` admitted nothing else
- * for a picture this repository made, and ADR 0023 has since admitted
- * `CC-BY-4.0` under `apps/`; and ADR 0009's worry — an appearance derived from
- * another product — does not arise for art the owner made for this one. ADR
- * 0024 carries a dated amendment saying so.
+ * now cut from those sheets by `tools/brand/derive_brand.py`. ADR 0024 carries
+ * a dated amendment saying so.
  *
- * What is left is the MARK: two chevrons pointing left, the call a rider makes
- * passing somebody. The realistic rider's jersey wears it (#623,
- * `tools/realistic/process-assets.ts` hands {@link drawMark}'s pixels to
- * `process_rider.py`), and whether the kit moves to the owner's new mark is the
- * owner's call (#968), so the drawing stays exactly as it was: the kit's bytes,
- * which `realistic:process --check` reproduces, depend on it, and
- * `generate-icons.test.ts` pins its pixels to `main`'s before #965.
+ * ⚠️ **And since #968 it draws no mark either.** Until then it drew two
+ * chevrons pointing left, which the realistic rider's jersey wore (#623). The
+ * owner ruled on 2026-12-10 that the jersey moves to the new mark, the shield
+ * with the rider and the arrow, which `tools/brand/jersey-mark.ts` cuts from
+ * the committed brand art; with nothing left to read it, the drawing went.
+ * What is left is the RGB PNG encoder `tools/realistic/process-assets.ts`
+ * writes the bicycle's drawn maps with, and its decoder.
  */
 
 import { deflateSync, inflateSync } from 'node:zlib';
-
-/**
- * The mark, in unit coordinates with y running down.
- *
- * Two chevrons: each is a polyline from its back at the top, to its tip at the
- * vertical centre, to its back at the bottom, stroked with round joins. The
- * numbers are chosen so the drawn extent is symmetric about (0.5, 0.5) — x runs
- * 0.220 to 0.780 and y runs 0.225 to 0.775 — which is what stops the mark
- * looking off-centre once a launcher crops it to a circle.
- */
-const CHEVRON_TIP_X = [0.275, 0.525] as const;
-const CHEVRON_DEPTH = 0.2;
-const CHEVRON_TOP_Y = 0.28;
-const CHEVRON_BOTTOM_Y = 0.72;
-const STROKE_HALF_WIDTH = 0.055;
-
-/** The shortest distance from a point to a line segment, all in unit coordinates. */
-function distanceToSegment(
-  px: number,
-  py: number,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-): number {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const lengthSquared = dx * dx + dy * dy;
-  // A degenerate segment is a point, and the distance to a point is well
-  // defined — so this is a guard against dividing by zero rather than a case.
-  const t =
-    lengthSquared === 0
-      ? 0
-      : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / lengthSquared));
-  const cx = ax + t * dx;
-  const cy = ay + t * dy;
-  return Math.hypot(px - cx, py - cy);
-}
-
-/** The shortest distance from a point to the mark's stroked centre lines. */
-function distanceToMark(px: number, py: number): number {
-  let best = Number.POSITIVE_INFINITY;
-  for (const tip of CHEVRON_TIP_X) {
-    const back = tip + CHEVRON_DEPTH;
-    best = Math.min(best, distanceToSegment(px, py, back, CHEVRON_TOP_Y, tip, 0.5));
-    best = Math.min(best, distanceToSegment(px, py, tip, 0.5, back, CHEVRON_BOTTOM_Y));
-  }
-  return best;
-}
-
-/**
- * How much of a pixel the mark covers, 0 to 1, at a point in unit coordinates
- * (y running down), for a pixel `pixel` units wide — the coverage
- * {@link drawMark} writes.
- */
-function markCoverage(ux: number, uy: number, pixel: number): number {
-  return Math.max(0, Math.min(1, (STROKE_HALF_WIDTH - distanceToMark(ux, uy)) / pixel + 0.5));
-}
-
-/**
- * The mark alone, as a square of 8-bit RGB whose every channel is its
- * coverage: white where the chevrons are, black where they are not, top row
- * first.
- *
- * #623: the house kit's one mark. `tools/realistic/process-assets.ts` writes
- * this for `process_rider.py`, which lays it on the jersey's back — so the
- * kit's chevrons are these chevrons, from this arithmetic, and never a second
- * drawing of them that could drift.
- */
-export function drawMark(size: number): Uint8Array {
-  const pixel = 1 / size;
-  const pixels = new Uint8Array(size * size * 3);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const value = Math.round(markCoverage((x + 0.5) * pixel, (y + 0.5) * pixel, pixel) * 255);
-      pixels.fill(value, (y * size + x) * 3, (y * size + x) * 3 + 3);
-    }
-  }
-  return pixels;
-}
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);

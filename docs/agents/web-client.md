@@ -207,9 +207,10 @@ apps/                 AGPL-3.0-or-later, without exception
     tools/precache/     what the worker precaches, as a pure function over the
                         build's output (#406) — build-time code, so it lives
                         under `tools/` rather than in `src/`
-    tools/icons/        two chevrons from arithmetic (#405) — since #965 NOT the
-                        app's icons, only the mark the realistic rider's jersey
-                        wears (#623), whose kit bytes depend on it.
+    tools/icons/        the PNG writer the realistic pipeline's drawn maps use
+                        (#405, #624) — since #965 NOT the app's icons, and since
+                        #968 not the jersey's mark either: the rider wears the
+                        owner's shield, cut by `tools/brand/jersey-mark.ts`.
                         Authoring-time code, the shape `packages/fit/tools`
                         has: in the typecheck, in the test run, and out of the
                         coverage report
