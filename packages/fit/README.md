@@ -3,8 +3,9 @@
 The FIT / GPX / TCX codec. It holds the **FIT activity file decoder**
 ([#30](https://github.com/openzigs/onyourleft/issues/30)), the **FIT activity file encoder**
 ([#31](https://github.com/openzigs/onyourleft/issues/31)), **GPX 1.1 and TCX v2 import and export**
-([#32](https://github.com/openzigs/onyourleft/issues/32)), **route import**
-([#89](https://github.com/openzigs/onyourleft/issues/89)), and the synthetic fixture corpus and
+([#32](https://github.com/openzigs/onyourleft/issues/32)), **route import** from GPX
+([#89](https://github.com/openzigs/onyourleft/issues/89)) and from TCX and FIT courses
+([#2740](https://github.com/openzigs/onyourleft/issues/2740)), and the synthetic fixture corpus and
 generator ([#29](https://github.com/openzigs/onyourleft/issues/29)).
 
 Apache-2.0, like everything under `packages/`.
@@ -252,6 +253,8 @@ two tables agree. If they ever disagree, that test says so.
 | `pinns.co.uk/osm/fit-for-dummies.html` — an independent write-up | Corroboration of the `record` message field numbers, read from an annotated hex dump | 2026-09-04 |
 | The `blog.studioblueplanet.net` write-up of an independent FIT reader | Corroboration of the header, the definition/data record split and the local message type range | 2026-09-04 |
 | The #29 fixture corpus in [`fixtures/`](fixtures) — files this project generated and lawfully holds, which ADR 0006 R2 names as a permitted source | The field definition numbers of `lap`, `session`, `activity`, `device_info`, `developer_data_id`, `field_description` and `hr`, and the global message numbers 206 and 207 | 2026-09-04 |
+| ExifTool's Garmin FIT tag reference, `exiftool.org/TagNames/Garmin.html` — an independent format reference | #2740: the global message numbers `course` 31 and `course_point` 32; `course.name` 5; `course_point` fields 1–6; `file_id.type` 6 for a course; `course_point.type` 0–25 | 2026-12-09 |
+| The published TCX v2 schema, `www8.garmin.com/xmlschemas/TrainingCenterDatabasev2.xsd` | #2740: `Course_t`, `CoursePoint_t` and the sixteen values of `CoursePointType_t`, which are FIT's `course_point.type` 0–15 in the same order | 2026-12-09 |
 | The CRC catalogue's published parameters for CRC-16/ARC | The polynomial, and the check value `0xBB3D` over `123456789` that pins this implementation | 2026-09-04 |
 
 **No number was taken from a Garmin SDK artefact, from `Profile.xlsx`, or from GPL/AGPL prior-art
@@ -318,6 +321,8 @@ both read 2026-09-04.
 | `record` | 20 | protocol documentation, corroborated by two independent references |
 | `event` | 21 | independent format reference, corroborated by the hex-dump write-up |
 | `device_info` | 23 | independent format reference |
+| `course` | 31 | ExifTool's tag reference (#2740) |
+| `course_point` | 32 | ExifTool's tag reference (#2740) |
 | `activity` | 34 | independent format reference |
 | `hr` | 132 | independent format reference |
 | `field_description` | 206 | the #29 corpus **only** — see the warning above |
@@ -340,6 +345,8 @@ across the profile rather than assigned per message.
 | `developer_data_id` | `application_id` 1, `manufacturer_id` 2, `developer_data_index` 3, `application_version` 4 | the #29 corpus |
 | `field_description` | `developer_data_index` 0, `field_definition_number` 1, `fit_base_type_id` 2, `field_name` 3, `units` 8 | the #29 corpus |
 | `hr` | `event_timestamp` 9 | the #29 corpus |
+| `course` | `name` 5 | ExifTool's tag reference (#2740) |
+| `course_point` | `timestamp` 1, `position_lat` 2, `position_long` 3, `distance` 4, `type` 5, `name` 6 | ExifTool's tag reference (#2740) |
 
 ### Scales, offsets and enumerated values
 
@@ -352,6 +359,8 @@ across the profile rather than assigned per message.
 | `position_lat`, `position_long` | semicircles, `sint32` | **`@onyourleft/domain`'s `semicirclesToPosition`**, not re-derived here |
 | `date_time` | seconds since 1989-12-31T00:00:00Z | **`@onyourleft/domain`'s `fitTimestampToUnixSeconds`**, not re-derived here |
 | `file_id.type` = 4 | an activity file | `FILE_TYPE_ACTIVITY` |
+| `file_id.type` = 6 | a course file | `FILE_TYPE_COURSE` |
+| `course_point.type` = 0–15 | generic, summit, valley, water, food, danger, left, right, straight, first aid, 4th to 1st category, hors category, sprint — TCX's `CoursePointType_t` in the same order; 16 and above (forks, slight and sharp turns, U-turn, segment ends) are read as generic | `src/route/course-point.ts` |
 | `session.sport` = 2 | cycling | `SPORT_CYCLING` |
 | `event.event` = 0 | the recording timer | `EVENT_TIMER` |
 | `event.event_type` = 0 / 1 | timer started / stopped | `EVENT_TYPE_START` / `EVENT_TYPE_STOP` |
@@ -498,6 +507,24 @@ do not write a second parser"*, and the reason is more than duplication: `src/xm
 this program refuses a `<!DOCTYPE`, and a route importer with its own reader would be a second front
 door with no lock on it. `src/route/gpx-route.test.ts` asserts the DOCTYPE refusal through the route
 entry point for exactly that reason.
+
+### TCX and FIT courses — #2740
+
+`decodeTcxRoute` and `decodeFitRoute` return the same `DecodedRoute` as `decodeGpxRoute`, plus the
+file's **course points** (`coursePoints`, empty for GPX). Both also read a recorded ride's file.
+
+- **TCX** is read by the same `parseXml`, so the DOCTYPE refusal covers it with no code of its own.
+  It is not `decodeTcx`: a `<Course>` keeps its points in a `<Track>` beside its `<Lap>`, not inside
+  it. Only the first `<Course>` (or `<Activity>`) is read, rather than joining two routes with a
+  straight line.
+- **FIT** streams through `streamFitContainer`. ⚠️ **A damaged file is refused, not imported
+  short** (`truncated-file`, `truncated-record`, `missing-file-crc`, `undefined-local-message-type`),
+  which is the opposite of `decodeFitActivity`: a ride cut short is still a ride, but a route cut
+  short is a road that ends with nothing to say so.
+- The six fixtures in `src/route/fixtures/` (a valid course in each format, an XXE and a
+  billion-laughs TCX, a truncated and a lying-header FIT) are written by
+  `pnpm --filter @onyourleft/fit run route-fixtures:generate`, all inside `NULL-ISLAND`, and
+  `tools/route-fixtures/course-fixtures.test.ts` holds the committed bytes to a fresh generation.
 
 
 ### The schema versions this package targets

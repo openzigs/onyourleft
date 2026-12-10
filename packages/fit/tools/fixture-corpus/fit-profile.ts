@@ -41,6 +41,8 @@ export const GLOBAL_MESSAGE = {
   record: 20,
   event: 21,
   deviceInfo: 23,
+  course: 31,
+  coursePoint: 32,
   activity: 34,
   hr: 132,
   fieldDescription: 206,
@@ -178,12 +180,27 @@ export const FIELD = {
   hr: {
     eventTimestamp: 9,
   },
+
+  course: {
+    name: 5,
+  },
+
+  coursePoint: {
+    timestamp: 1,
+    positionLatitude: 2,
+    positionLongitude: 3,
+    distance: 4,
+    type: 5,
+    name: 6,
+  },
 } as const;
 
 /** Enumerated values this corpus writes into `enum` fields. */
 export const ENUM_VALUE = {
   /** `file_id.type`: an activity file. */
   fileTypeActivity: 4,
+  /** `file_id.type`: a course file (#2740). */
+  fileTypeCourse: 6,
   /** `session.sport`: cycling. */
   sportCycling: 2,
   /** `event.event`: the recording timer. */
