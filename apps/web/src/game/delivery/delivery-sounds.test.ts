@@ -159,6 +159,16 @@ describe('a parcel’s landing on no house to deliver to, heard as a miss — #4
     ).toStrictEqual(['delivery-delivered']);
   });
 
+  it('plays nothing for a landing after the round has ended, on a served house too — the owner’s ruling of 2026-12-10 on #4196', () => {
+    const settled: readonly HouseOutcome[] = ['delivered', 'delivered', 'missed'];
+    const over = { ...ride(settled, WAITING), outcome: {} } as DeliveryRide;
+    const later = { ...ride(settled, state(12, WAITING.startedAt)), outcome: {} } as DeliveryRide;
+    // Over, the throw calls a parcel on a served house wasted, which lands as `missed`.
+    for (const kind of ['missed', 'no-delivery'] as const) {
+      expect(deliverySounds(over, stepped(later, { landed: [landed(kind)] }))).toStrictEqual([]);
+    }
+  });
+
   it('plays no miss for a parcel that came down on a house to deliver to', () => {
     const hit = ride(['delivered', 'expecting', 'expecting'], state(12, WAITING.startedAt));
     expect(
