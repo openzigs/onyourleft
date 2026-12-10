@@ -37,6 +37,7 @@ export type {
 export {
   botPullPlannedMs,
   latchWheelOf,
+  riderComePastFromMs,
   riderLifting,
   riderSurging,
   ROTATION_BEND_RADIUS_METRES,

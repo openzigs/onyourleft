@@ -28,7 +28,12 @@ import { GroupRideError } from './errors';
 import { courseOf, FLAT_COURSE } from './fixtures/courses';
 import { NO_DROP_SWEEP_TOW_SHARE, startNoDrop, type NoDropState } from './no-drop';
 import type { GroupLedger, GroupPlan } from './plan';
-import { ROTATION_CATCH_UP_SHARE, type LineMember, type MemberView } from './rotation';
+import {
+  riderComePastFromMs,
+  ROTATION_CATCH_UP_SHARE,
+  type LineMember,
+  type MemberView,
+} from './rotation';
 import { GROUP_BIKE_LENGTH_METRES, GROUP_LINE_SPACING_METRES, groupWheelGapM } from './spacing';
 import stepSource from './step.ts?raw';
 import {
@@ -1463,16 +1468,19 @@ describe('smooth over a change of grade, a start and a pull — #3593, the sampl
         holdWatts: standIn().holdWatts(speedMps, 0, 1),
         cpWatts: CP,
       });
-    const ridden = (state: GroupRideState, plan: GroupPlan = PLAN) =>
-      stepGroupRide(
-        state,
-        { elapsedSeconds: 0.5, rider: RIDER_AT },
-        { ...roadOn(standIn()), plan },
-      );
+    const ridden = (state: GroupRideState, plan: GroupPlan = PLAN, rider = RIDER_AT) =>
+      stepGroupRide(state, { elapsedSeconds: 0.5, rider }, { ...roadOn(standIn()), plan });
 
     it('comes past a rider who has not eased at 2 % over the speed asked, where it rode 12 %', () => {
       expect(GROUP_COME_PAST_SHARE).toBe(0.02);
-      const past = ridden(aside(11_000));
+      // Not before a rider who eased as asked would be behind the three bots (#3633):
+      // 3 × 2.4 m at half the 12 % ease of 8 m/s, 15 s. Past the grace, 11 s, it does not.
+      // A rider easing too little, 5 % under the front: one at its speed is seated at 15 s.
+      expect(riderComePastFromMs(3, GROUP_MPS)).toBeCloseTo(15_000, 9);
+      const easing: MemberView = { ...RIDER_AT, speedMps: GROUP_MPS * 0.95 };
+      const early = ridden(aside(11_000), PLAN, easing).state.bots.b1?.powerWatts as number;
+      expect(early).not.toBeCloseTo(hold(GROUP_MPS * 1.02), 3);
+      const past = ridden(aside(15_000), PLAN, easing);
       expect(past.state.rotation).toMatchObject({ phase: 'changing', aside: 'you' });
       expect(past.state.bots.b1?.powerWatts).toBeCloseTo(hold(GROUP_MPS * 1.02), 9);
       expect(hold(GROUP_MPS * 1.02)).toBeLessThan(hold(GROUP_MPS * (1 + ROTATION_CATCH_UP_SHARE)));

@@ -216,8 +216,8 @@ import {
   ROTATION_CATCH_UP_SHARE,
   latchWheelOf,
   ROTATION_EASE_SHARE,
-  ROTATION_RIDER_GRACE_MS,
   ROTATION_SURGE_JUMP_SHARE,
+  riderComePastFromMs,
   riderLifting,
   riderSurging,
   startRotation,
@@ -941,21 +941,23 @@ export function stepGroupRide(
         wanted = Math.min(planned, held(asked));
       } else {
         // #3500: the rider who pulled off is still aside and ahead of the
-        // last wheel {@link ROTATION_RIDER_GRACE_MS} into the change. The line
-        // comes past them at the come-past margin, its front leading it,
+        // last wheel later into the change than a rider who eased as asked
+        // would have been passed, and at least ROTATION_RIDER_GRACE_MS. The
+        // line comes past them at the come-past margin, its front leading it,
         // rather than being held in the shelter of a rider it is meant to
         // pass. A rider above that margin cannot be passed: the rotation
         // seats them last, ROTATION_RIDER_UNPASSED_MS after the grace where
         // they are no slower than the front, and after
         // ROTATION_RIDER_CHANGE_MOST_MS whatever they ride. One who eases as
-        // asked is behind a line of six in about 3 s, long before, and the
-        // line holds its speed.
+        // asked is passed at the line's speed: at its real length the front
+        // waits as long as they take to come back past it (#3633,
+        // `rotation.ts` §`riderComePastFromMs`).
         const { pull } = rotation.state;
         const last = order[order.length - 1] as string;
         const comingPast =
           rotation.state.aside === riderId &&
           pull !== null &&
-          state.atMs - pull.fromMs >= ROTATION_RIDER_GRACE_MS &&
+          state.atMs - pull.fromMs >= riderComePastFromMs(order.length, own.speedMps) &&
           at(riderId).distanceM > at(last).distanceM;
         const ahead = ids.filter((other) => {
           const by = at(other).distanceM - own.distanceM;

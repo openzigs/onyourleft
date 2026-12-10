@@ -122,7 +122,7 @@ import { BOT_TACTIC_WHEEL_FURTHEST_METRES } from '../lap-race/tactics';
 import type { BotCapacity, BotEnergy } from '../lap-race/wbal';
 import { GroupRideError } from './errors';
 import { lineRoles, unknownValue, type LinePhase, type RiderRole } from './roles';
-import { groupWheelGapM } from './spacing';
+import { GROUP_LINE_SPACING_METRES, groupWheelGapM } from './spacing';
 
 /** The length of a decision window, ms of ride time: the lap-race bots' **1 s**. */
 export const ROTATION_WINDOW_MS = BOT_TACTICS_WINDOW_MS;
@@ -227,6 +227,27 @@ export const ROTATION_RIDER_CHANGE_MOST_MS = 30_000;
  * asked is behind the line long before.
  */
 export const ROTATION_RIDER_UNPASSED_MS = 5_000;
+
+/**
+ * How long into a change the rider aside has to come back past the line
+ * before the front comes past them, ms (#3500, #3633): the grace,
+ * {@link ROTATION_RIDER_GRACE_MS}, or the time a rider who eases as asked
+ * takes to come back past `members` riders of the line at its real length,
+ * whichever is longer. A rider who eases loses their speed over some seconds,
+ * in the line's shelter (`spacing.ts` §`groupDraftFactors`), so is counted at
+ * half {@link ROTATION_EASE_SHARE} of `speedMps`, the front's: past five at
+ * 30 km/h, 12 m, 24 s, where 12 % would be 12 s; past three, 14 s; past one or
+ * two, the grace. A rider who holds the front's speed aside is not easing,
+ * and is seated {@link ROTATION_RIDER_UNPASSED_MS} after the grace as before:
+ * the front comes past only one who eases, but too little.
+ */
+export function riderComePastFromMs(members: number, speedMps: number): number {
+  const easedMps = (ROTATION_EASE_SHARE / 2) * speedMps;
+  return Math.max(
+    ROTATION_RIDER_GRACE_MS,
+    easedMps > 0 ? (1_000 * members * GROUP_LINE_SPACING_METRES) / easedMps : 0,
+  );
+}
 
 /**
  * A rider aside within this share of the front's speed is not being passed:
