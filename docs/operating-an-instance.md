@@ -885,7 +885,11 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   the project's real hostname there, and on that hostname anywhere in source and tests. The one
   exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
   the hostname is admitted there on the file's one card line, when that line is a well-formed card,
-  and nowhere else in it (#3965). A file
+  and nowhere else in it (#3965). The rule checks that line's shape and keeps deployment values out
+  of every other line and file, but **it does not check which host the card names** (#3978). What
+  does is the release step in `apps/mobile/RELEASE.md` §8 (#3510), which compares the committed card
+  with the one the live box itself prints before every release build, and the app, which refuses a
+  card whose key does not match the instance's loudly (ADR 0047 D-6). A file
   there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
   byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text

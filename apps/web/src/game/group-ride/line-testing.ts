@@ -25,7 +25,12 @@
  * the tests read the drawing through `ride-group.ts` §`groupRideDrawing`.
  */
 
-import { ROTATION_EASE_SHARE, type CueLevel, type RouteProfile } from '@onyourleft/domain';
+import {
+  groupWheelGapM,
+  ROTATION_EASE_SHARE,
+  type CueLevel,
+  type RouteProfile,
+} from '@onyourleft/domain';
 
 import { northRoute } from '../route-fixtures-testing';
 import { SIMULATION_STEP_SECONDS } from '../simulation';
@@ -44,7 +49,11 @@ export const SCRIPT_FLAT: RouteProfile = northRoute(20_000, () => 0);
 /** The scripted rides' target average, m/s: 30 km/h. */
 export const SCRIPT_TARGET_MPS = speedFrom(30, 'metric');
 
-/** How far behind a wheel the scripted rider holds, metres. */
+/**
+ * How far behind a wheel the scripted rider holds, metres of open road
+ * between the wheels (#3633, `@onyourleft/domain` §`groupWheelGapM`), as
+ * every gap here is.
+ */
 export const SCRIPT_WHEEL_GAP_METRES = 0.65;
 
 /** How long the scripted rider holds the group's speed on the front before they fade, seconds. */
@@ -116,13 +125,13 @@ function scriptedSpeed(
     id === GROUP_RIDE_RIDER_ID ? session.rider : (bots[id] ?? session.rider);
   const onWheel = (id: string, back = wheelGap): number => {
     const wheel = where(id);
-    const gap = wheel.distanceM - session.rider.distanceM;
+    const gap = groupWheelGapM(wheel.distanceM, session.rider.distanceM);
     return wheel.speedMps + Math.max(-1, Math.min(1, gap - back));
   };
   const last = rotation.order[rotation.order.length - 1] as string;
   if (rotation.aside === GROUP_RIDE_RIDER_ID) {
     const front = where(rotation.order[0] as string);
-    const behind = where(last).distanceM - session.rider.distanceM;
+    const behind = groupWheelGapM(where(last).distanceM, session.rider.distanceM);
     return behind < latchGap ? front.speedMps * (1 - ROTATION_EASE_SHARE) : onWheel(last, latchGap);
   }
   const seat = rotation.order.indexOf(GROUP_RIDE_RIDER_ID);

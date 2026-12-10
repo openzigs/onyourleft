@@ -1161,7 +1161,7 @@ function smallestOf(values: Float64Array, nth: number): number {
  * draws {@link scatterAt}'s items without that would float them.
  */
 export interface ScatterWay {
-  /** The view that takes this way: the same object for as long as the way is handed on. */
+  /** The view that takes this way: the same object for as long as the way is handed on, until its heights are refilled (#3139). */
   readonly profile: RouteProfile;
   /** The junction's distance on {@link profile}: the way's scenery starts there. */
   readonly fromMetres: number;
@@ -1220,10 +1220,13 @@ export const WAYS_PLACED_A_FRAME = 2;
  *   ride's first frame and not the first frame that has ways.
  *
  * Keyed on the way's view, which `open-world/road.ts` §`waysOut` keeps the
- * same object for as long as the way is handed on.
+ * same object for as long as the way is handed on, until a height tile it
+ * lacked arrives (#3139, {@link WaysOutPlacing.replaced}).
  */
 export class WaysOutPlacing {
   readonly #placed = new WeakSet<RouteProfile>();
+  /** #3139: each refilled way's profile, to the way it was last placed as. @see replaced */
+  readonly #before = new WeakMap<RouteProfile, ScatterWay>();
   #first = true;
   #waiting = 0;
 
@@ -1262,7 +1265,25 @@ export class WaysOutPlacing {
     }
     for (const way of fresh.slice(0, most)) this.#placed.add(way.profile);
     this.#waiting = Math.max(0, fresh.length - most);
-    return this.#waiting === 0 ? ways : ways.filter((way) => this.#placed.has(way.profile));
+    if (this.#waiting === 0) return ways;
+    const handed: ScatterWay[] = [];
+    for (const way of ways) {
+      // #3139: a refilled way still waiting is drawn as it was until it is placed.
+      const shown = this.#placed.has(way.profile) ? way : this.#before.get(way.profile);
+      if (shown !== undefined) handed.push(shown);
+    }
+    return handed;
+  }
+
+  /**
+   * #3139: `now` is the profile of `before`'s way, refilled with heights a
+   * tile has since given (`open-world/road.ts` §`waysOut`). Until a frame
+   * places `now`, the way is handed on as it was last placed, so a tile
+   * arriving takes no way's scenery away while its ways wait their turn.
+   */
+  replaced(before: ScatterWay, now: RouteProfile): void {
+    const shown = this.#placed.has(before.profile) ? before : this.#before.get(before.profile);
+    if (shown !== undefined) this.#before.set(now, shown);
   }
 }
 

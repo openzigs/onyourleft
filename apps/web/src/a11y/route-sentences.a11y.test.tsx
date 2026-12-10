@@ -379,6 +379,13 @@
  * {@link REWORDED_SINCE_3642}: the Music ⓘ's two sentences and the switch
  * "Play music in the menus", now "Play music on the Home screen". Nothing is
  * added or dropped.
+ *
+ * ⚠️ **One record added by #4082, awaiting the owner's approval of its
+ * wording**: {@link FAULTED_IMPORT_KEY}, the Import job after a GPX imported
+ * WITH faults (`transfer/testing.ts` §`faultedGpx`). Its Detail cell says the
+ * faults in plain sentences (`import-batch.ts` §`FAULT_SENTENCE`) and keeps
+ * the parser's own under a Details toggle, both recorded. No other record
+ * changes.
  */
 
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -389,16 +396,18 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest
 
 import type { StoreHarness } from '@onyourleft/store/testing';
 
-import { ALL_ROUTES, routeById, type RouteDefinition } from '../shell/routes';
+import { ALL_ROUTES, hrefForSelection, routeById, type RouteDefinition } from '../shell/routes';
 import {
   everySelection,
+  goToHash,
   openRoute,
   selectFixtureItem,
   visitEverySelection,
 } from '../testing/hierarchy-walk';
-import type { Mounted } from '../testing/mount';
+import { activateWithKeyboard, queryAll, settle, type Mounted } from '../testing/mount';
 import { sentencesIn } from '../testing/route-sentences';
 import { emptyTransferPort } from '../testing/transfer-port';
+import { faultedGpx } from '../transfer/testing';
 
 /** `{ "<route id> <empty|populated>": [sentence, …] }`, in first-seen order. */
 type Record_ = Record<string, readonly string[]>;
@@ -583,6 +592,40 @@ async function recordRoute(
   return record;
 }
 
+/**
+ * #4082: the Import job's record after a file imported with faults. No
+ * fixture's walk imports anything, so the report's Detail cell — its plain
+ * sentences and the parser's words under the toggle — is on no other record.
+ */
+const FAULTED_IMPORT_KEY = 'transfer populated/import, a file imported with faults';
+
+/** Import {@link faultedGpx} on the Import job and read its detail pane. */
+async function faultedImportSentences(): Promise<string[]> {
+  const route = routeById('transfer');
+  const main = await open(route, true);
+  await goToHash(hrefForSelection(route, 'import'));
+  const input = main.querySelector<HTMLInputElement>('#oyl-import-files');
+  if (input === null) throw new Error('the Import job drew no file input');
+  const file = new File([faultedGpx()], 'faulted.gpx');
+  const files: FileList = Object.assign([file], { item: (index: number) => [file][index] ?? null });
+  Object.defineProperty(input, 'files', { value: files, configurable: true });
+  input.dispatchEvent(new Event('change', { bubbles: true }));
+  await settle();
+  const start = queryAll<HTMLButtonElement>(main, 'button').find(
+    (button) => button.textContent === 'Import 1 file',
+  );
+  if (start === undefined) throw new Error('no “Import 1 file” button');
+  await activateWithKeyboard(start);
+  const status = (): string => main.querySelector('[role="status"]')?.textContent ?? '';
+  for (let turn = 0; turn < 200 && !status().includes('Finished'); turn += 1) await settle();
+  if (!status().includes('Finished')) throw new Error('the faulted import never finished');
+  const detail = main.querySelector('[data-oyl-pane="detail"]');
+  if (detail === null) throw new Error('transfer → import: no detail pane');
+  const shown = detail.cloneNode(true) as Element;
+  for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+  return sentencesIn(shown);
+}
+
 describe('#666 — every sentence a route rendered on main still renders on it', () => {
   const now: Record<string, string[]> = {};
   const record: Record_ = RECORDING ? {} : readRecord();
@@ -636,6 +679,28 @@ describe('#666 — every sentence a route rendered on main still renders on it',
     }
   }
 
+  // #4082: the Import job after a file imported with faults, walked in its
+  // own hook as a route is (#3636).
+  describe('transfer → import, a file imported with faults, populated', () => {
+    beforeAll(async () => {
+      now[FAULTED_IMPORT_KEY] = await faultedImportSentences();
+      await unmountWalk();
+    });
+
+    if (RECORDING) {
+      it('walks the faulted import', () => {
+        expect(now[FAULTED_IMPORT_KEY]).toBeDefined();
+      });
+      return;
+    }
+
+    it('transfer → import, a file imported with faults, populated', () => {
+      const rendered = new Set(now[FAULTED_IMPORT_KEY]);
+      const lost = (record[FAULTED_IMPORT_KEY] ?? []).filter((sentence) => !rendered.has(sentence));
+      expect(lost, 'sentences the faulted import no longer renders').toEqual([]);
+    });
+  });
+
   if (RECORDING) {
     it('records every route’s sentences', () => {
       writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`);
@@ -651,6 +716,8 @@ describe('#666 — every sentence a route rendered on main still renders on it',
       // #3642, #3648: and every Settings group and every Files job, both ways.
       ...selectionKeys('empty'),
       ...selectionKeys('populated'),
+      // #4082: and the Import job after a file imported with faults.
+      FAULTED_IMPORT_KEY,
     ];
     expect(Object.keys(record).sort()).toEqual([...expected].sort());
     const total = Object.values(record).reduce((sum, sentences) => sum + sentences.length, 0);

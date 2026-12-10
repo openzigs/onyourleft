@@ -96,6 +96,19 @@ const ROWS = [0, 230, 400, 650, 820, 1_090, 1_280, 1_510];
  */
 const PRESS_AT_METRES = [64, 70, 72, 75, 77, 79, 99, 109, 118, 125, 131, 138, 157] as const;
 
+/**
+ * #3090: where a U-turn is pressed before a junction choice, and how far past
+ * the press the choice is made: on the half-turn, and on its merge back onto
+ * the road. At 125 m the grid's corner, the junction the road back reaches
+ * first, is 117 m and 107 m ahead at the two choices: past the lock, inside
+ * the prompt's reach. (#3090's own case, a U-turn 10 to 25 m past the first
+ * junction, puts the corner the same distance ahead; it is not pressed here
+ * because the drawn rider steps by 0.15 m to 0.4 m frame to frame from 10 m
+ * past that junction with no press at all, which this bound would read.)
+ */
+const PRESS_BEFORE_CHOICE_AT_METRES = 125;
+const CHOICE_AFTER_METRES = [8, 18] as const;
+
 /** Watched at the frame rate from this far before the press, and to this far after it. */
 const WATCH_BEFORE_METRES = 5;
 const WATCH_AFTER_METRES = 70;
@@ -289,6 +302,8 @@ interface PressRide {
   /** The first frame {@link watched} reads, and the first drawn after the press. */
   watchedFrom: number;
   pressedFrame: number;
+  /** #3090: the first frame drawn after a junction choice made on the half-turn, if one was. */
+  chosenFrame?: number;
   /** How many of its two stretches the cases have ridden. */
   ridden: number;
 }
@@ -297,10 +312,13 @@ interface PressRide {
  * Rides the real game screen up the major road, presses ArrowDown at
  * `pressAt` metres, and rides on to {@link WATCH_SPLIT_METRES} past it, every
  * frame from {@link WATCH_BEFORE_METRES} before it drawn at {@link FPS}.
+ * #3090: with `choice`, presses its key `choice.afterMetres` past the press,
+ * on the half-turn, and rides on from there.
  */
 async function rideToThePress(
   pressAt: number,
   written: { grade: number; atMs: number }[] = [],
+  choice?: { readonly key: string; readonly afterMetres: number },
 ): Promise<PressRide> {
   mounted = await mount(
     <GameView
@@ -353,6 +371,16 @@ async function rideToThePress(
     pressedFrame,
     ridden: 0,
   };
+  if (choice !== undefined) {
+    await rideOn(ride, choice.afterMetres);
+    ride.chosenFrame = drawn.length;
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { key: choice.key, code: choice.key, bubbles: true }),
+      );
+      await Promise.resolve();
+    });
+  }
   await rideOn(ride, WATCH_SPLIT_METRES);
   // The press was taken where it was meant to be, read off the frames: the
   // last drawn before it and the first after it, the frame it was handled
@@ -501,6 +529,52 @@ describe('a U-turn press in an open-world ride, frame by frame — #3066', () =>
       );
     });
   });
+
+  // #3090: a rider who U-turns rides straight back into the prompt, which
+  // offers the first junction on the road back that is past the lock: here
+  // the grid's corner. A choice there swaps the view (#2989) while the
+  // half-turn and its merge are still drawn.
+  describe.each(CHOICE_AFTER_METRES)(
+    'pressed %i m past the U-turn, a junction choice on the half-turn — #3090',
+    (afterMetres) => {
+      let ride: PressRide | undefined;
+      let split = 0;
+      beforeAll(freshRide);
+      afterAll(endRide);
+
+      it('keeps the half-turn through the choice, and moves neither by a jump', async () => {
+        ride = await rideToThePress(PRESS_BEFORE_CHOICE_AT_METRES, [], {
+          key: 'ArrowLeft',
+          afterMetres,
+        });
+        const chosen = ride.chosenFrame ?? Number.NaN;
+        const last = drawn[chosen - 1]?.input;
+        const next = drawn[chosen]?.input;
+        // Control: the choice was made on the turn drawn, and swapped the view.
+        expect(last?.drawnPath?.pressed).toBeDefined();
+        expect(next?.profile).not.toBe(last?.profile);
+        // The half-turn is still drawn on the new view.
+        expect(next?.drawnPath?.pressed).toBeDefined();
+        const frames = watched(ride);
+        split = ride.watchedFrom + frames.length - SECOND_STRETCH_OVERLAP;
+        const rider = mostJump(frames.map((frame) => frame.rider));
+        const camera = mostJump(frames.map((frame) => frame.camera));
+        const facts = JSON.stringify({ afterMetres, rider, camera });
+        expect(rider, facts).toBeLessThan(JUMP_METRES);
+        expect(camera, facts).toBeLessThan(JUMP_METRES);
+      });
+
+      it('moves neither by a jump on the way back', async () => {
+        const ridden = await rideOnFromThePress(ride);
+        const later = watched(ridden, split);
+        const rider = mostJump(later.map((frame) => frame.rider));
+        const camera = mostJump(later.map((frame) => frame.camera));
+        const facts = JSON.stringify({ afterMetres, rider, camera });
+        expect(rider, facts).toBeLessThan(JUMP_METRES);
+        expect(camera, facts).toBeLessThan(JUMP_METRES);
+      });
+    },
+  );
 
   describe('the grade', () => {
     let ride: PressRide | undefined;

@@ -48,6 +48,12 @@
 #   apps/instance/deploy/vps/restore-drill.sh
 #                           ... and the restore drill, whose DRILL_HOST
 #                           drill-room.test.ts holds to the client's (#3885)
+#   apps/instance/deploy/vps/*.test.sh
+#                           ... and the VPS suites: nightly-split.test.ts
+#                           lists them from the directory and fails on one the
+#                           `vps` shard does not run (#3879), so a pull
+#                           request that adds an unwired suite is red on the
+#                           pull request, not first in the merge queue
 #   package.json  pnpm-lock.yaml  pnpm-workspace.yaml  .npmrc  .nvmrc
 #                           what the install resolves, its policies and Node
 #   tsconfig*.json  eslint.config.*  vite.config.*  vitest.config.*
@@ -144,6 +150,8 @@ affects() {
     apps/instance/deploy/vps/restore-drill.sh) return 0 ;;
     # security-txt.preflight.test.ts runs it against the instance's reader (#3899).
     apps/instance/deploy/vps/lib.sh) return 0 ;;
+    # nightly-split.test.ts lists the VPS suites from the directory (#3879).
+    apps/instance/deploy/vps/*.test.sh) return 0 ;;
     .github/dependabot.yml) return 0 ;;
     apps/instance/deploy/*) return 1 ;;
     apps/instance/*) return 0 ;;

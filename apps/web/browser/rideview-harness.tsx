@@ -773,6 +773,7 @@ const SAVED_TEST =
             multiplier: 0.75,
             range: { low: watts(251), high: watts(288) },
             caveats: [],
+            presentSeconds: 60,
           },
         },
       }
@@ -788,6 +789,7 @@ const SAVED_TEST =
               multiplier: 0.75,
               range: { low: watts(350), high: undefined },
               caveats: [],
+              presentSeconds: 60,
             },
           },
         }

@@ -46,6 +46,7 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES, GROUP_LINE_SPACING_METRES } from './spacing';
 import { GROUP_RIDE_CODE_VERSION } from './version';
 
 /** A bot of critical power `cp` watts, with 18 kJ of W′. */
@@ -741,7 +742,8 @@ describe('changing → latching → steady', () => {
   });
 
   it('latching holds while the gap to the last wheel is outside the band', () => {
-    // Ride to a latching window, then hold the old front 3 m off, then 0.9 m.
+    // Ride to a latching window, then hold the old front 3 m of open road off, then 0.9 m,
+    // then overlapping the last wheel: beside it, not yet on it (#3633).
     const ride = rideLine({ line: FIVE_BOTS, seed: 2, seconds: 200 });
     const at = ride.windows.findIndex((window) => window.phase === 'latching');
     const latching = rideLine({ line: FIVE_BOTS, seed: 2, seconds: at + 1 }).state;
@@ -750,14 +752,48 @@ describe('changing → latching → steady', () => {
     const lastM = view.members['b5']?.distanceM as number;
     const far = {
       ...view,
-      members: { ...view.members, b1: { distanceM: lastM - 3, speedMps: 8 } },
+      members: {
+        ...view.members,
+        b1: { distanceM: lastM - GROUP_BIKE_LENGTH_METRES - 3, speedMps: 8 },
+      },
     };
     expect(stepRotation(latching, far).state.phase).toBe('latching');
     const near = {
       ...view,
-      members: { ...view.members, b1: { distanceM: lastM - 0.9, speedMps: 8 } },
+      members: {
+        ...view.members,
+        b1: { distanceM: lastM - GROUP_BIKE_LENGTH_METRES - 0.9, speedMps: 8 },
+      },
     };
     expect(stepRotation(latching, near).state.phase).toBe('steady');
+    const beside = {
+      ...view,
+      members: { ...view.members, b1: { distanceM: lastM - 0.9, speedMps: 8 } },
+    };
+    expect(stepRotation(latching, beside).state.phase).toBe('latching');
+  });
+});
+
+describe('a rider who rides on beside the last wheel is not held aside for ever (#3633)', () => {
+  it('latching holds them beside it, and seats them behind it once the change has had its most', () => {
+    const line = [RIDER, bot('b1'), bot('b2'), bot('b3')];
+    const changing = rideLine({ line, seed: 1, seconds: 6, rider: { signalAfterMs: 5_000 } }).state;
+    expect(changing.phase).toBe('changing');
+    const latching: RotationState = { ...changing, phase: 'latching' };
+    const fromMs = (latching.pull as { fromMs: number }).fromMs;
+    const beside = (atMs: number): RotationView => {
+      const view = viewOf(latching, atMs);
+      const lastM = view.members['b3']?.distanceM as number;
+      return {
+        ...view,
+        members: { ...view.members, you: { distanceM: lastM - 0.9, speedMps: 8 } },
+      };
+    };
+    const early = fromMs + ROTATION_RIDER_CHANGE_MOST_MS - ROTATION_WINDOW_MS;
+    expect(stepRotation(latching, beside(early)).state.phase).toBe('latching');
+    const late = stepRotation(latching, beside(fromMs + ROTATION_RIDER_CHANGE_MOST_MS)).state;
+    expect(late.phase).toBe('steady');
+    expect(late.order[late.order.length - 1]).toBe('you');
   });
 });
 
@@ -771,22 +807,25 @@ describe('a member who pulls off latches onto the last bot of the line, never th
 
   it('is the rider on the last wheel, as it always was', () => {
     const order = ['b2', 'b3', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 98.7 }), 'you')).toBe('you');
-    // 5 m off the last bot is still their wheel: the rider's own band.
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 94.35 }), 'you')).toBe('you');
+    // The line at its real length (#3633): 2.4 m front wheel to front wheel.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 95.2 }), 'you')).toBe('you');
+    // 5 m of open road off the last bot is still their wheel: the rider's own band.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 90.85 }), 'you')).toBe('you');
   });
 
   it('is the bot ahead of a rider up the road of it by more than the wheel band, not the rider', () => {
     const order = ['b2', 'b3', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.35 }), 'you')).toBe('you');
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, you: 100.36 }), 'you')).toBe('b3');
+    // Up the road is front wheel to front wheel.
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 98.6 }), 'you')).toBe('you');
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, you: 98.61 }), 'you')).toBe('b3');
   });
 
   it('is the last bot of the line that holds together: not a rider off its back, nor the sweep with them', () => {
-    // b4 has gone back to sweep for a rider 9 m behind the line.
+    // b4 has gone back to sweep for a rider 9 m of open road behind the line, a wheel gap ahead of them.
     const order = ['b2', 'b3', 'b4', 'you'];
-    expect(latchWheelOf(order, at({ b2: 100, b3: 99.35, b4: 92, you: 90.7 }), 'you')).toBe('b3');
-    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 99.35, you: 94 }), 'you')).toBe(
+    expect(latchWheelOf(order, at({ b2: 100, b3: 97.6, b4: 89.25, you: 86.85 }), 'you')).toBe('b3');
+    // 5.35 m of open road off b3: past the rider's band.
+    expect(latchWheelOf(['b2', 'b3', 'you'], at({ b2: 100, b3: 97.6, you: 90.5 }), 'you')).toBe(
       'b3',
     );
   });
@@ -807,7 +846,7 @@ describe('a member who pulls off latches onto the last bot of the line, never th
     };
     // The rider 9 m off the back; b1 drifting back is on b3's wheel.
     const view = viewOf(state, 0, {
-      members: at({ b2: 100, b3: 99.35, b1: 98.7, you: 90 }),
+      members: at({ b2: 100, b3: 97.6, b1: 95.2, you: 84.1 }),
     });
     const step = stepRotation(state, view);
     expect(step.state.phase).toBe('steady');
@@ -815,7 +854,7 @@ describe('a member who pulls off latches onto the last bot of the line, never th
     // On the rider's wheel: behind them, as it always was.
     const behind = stepRotation(state, {
       ...view,
-      members: at({ b2: 100, b3: 99.35, you: 98.7, b1: 98.05 }),
+      members: at({ b2: 100, b3: 97.6, you: 95.2, b1: 92.8 }),
     });
     expect(behind.state.order).toEqual(['b2', 'b3', 'you', 'b1']);
   });
@@ -858,7 +897,10 @@ describe('a latching member is asked to close up, and the line does not freeze',
     const lastM = view.members['b3']?.distanceM as number;
     const back = (metres: number): RotationView => ({
       ...view,
-      members: { ...view.members, you: { distanceM: lastM - metres, speedMps: 8 } },
+      members: {
+        ...view.members,
+        you: { distanceM: lastM - GROUP_BIKE_LENGTH_METRES - metres, speedMps: 8 },
+      },
     });
     expect(stepRotation(latching, back(ROTATION_RIDER_WHEEL_BAND_METRES + 0.5)).state.phase).toBe(
       'latching',
@@ -1040,10 +1082,22 @@ describe('deterministic, and decided per window, not per tick (ADR 0067 D-6)', (
     for (let window = at + 2; window < at + 12 && state.aside !== 'you'; window += 1) {
       const view = viewOf(state, window * ROTATION_WINDOW_MS);
       const aside = state.aside;
+      // The one aside on the last wheel of the line, a bike and a wheel gap behind it.
+      const lastM = Math.min(
+        ...Object.entries(view.members)
+          .filter(([id]) => id !== aside)
+          .map(([, member]) => member.distanceM),
+      );
       const behind =
         aside === null
           ? view
-          : { ...view, members: { ...view.members, [aside]: { distanceM: -2.4, speedMps: 8 } } };
+          : {
+              ...view,
+              members: {
+                ...view.members,
+                [aside]: { distanceM: lastM - GROUP_LINE_SPACING_METRES, speedMps: 8 },
+              },
+            };
       state = stepRotation(state, behind).state;
       windows.push(state.phase);
     }
