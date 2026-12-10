@@ -95,6 +95,26 @@ class Area(unittest.TestCase):
         self.assertEqual(sr.missing_area_options(issues, ["sync", "racing"]), [])
 
 
+class WaitingFor(unittest.TestCase):
+    """#4166: the Waiting on you view is grouped by Waiting for, set from the `awaiting:` labels."""
+
+    def test_each_row_of_the_table(self):
+        self.assertEqual(sr.waiting_for(["area: racing", "awaiting: device check"]), "Check it works")
+        self.assertEqual(sr.waiting_for(["awaiting: owner"]), "Your decision or action")
+        # both: the device check wins
+        self.assertEqual(sr.waiting_for(["awaiting: owner", "awaiting: device check"]), "Check it works")
+        self.assertIsNone(sr.waiting_for(["priority: now", "awaiting: something else"]))
+        self.assertIsNone(sr.waiting_for([]))
+
+    def test_a_desired_field_on_every_issue_none_clears(self):
+        lone = issue(9, ["awaiting: owner"])
+        self.assertEqual(sr.desired_fields(lone, {9: lone}, NOW)["Waiting for"], "Your decision or action")
+        bare = issue(9, [])
+        desired = sr.desired_fields(bare, {9: bare}, NOW)
+        self.assertIn("Waiting for", desired)
+        self.assertEqual(sr.field_changes(desired, {"Waiting for": "Check it works"})[-1], ("Waiting for", None))
+
+
 class Progress(unittest.TestCase):
     def test_with_sub_issues(self):
         summary = {"total": 23, "completed": 10, "percentCompleted": 43}
@@ -375,15 +395,18 @@ class StatusUpdate(unittest.TestCase):
 
 
 FIELD_NAMES = {"F_tier": "Tier", "F_kind": "Kind", "F_pct": "Progress %", "F_done": "Sub-issues done",
-               "F_area": "Area", "F_status": "Status", "F_start": "Start", "F_target": "Target"}
+               "F_area": "Area", "F_status": "Status", "F_start": "Start", "F_target": "Target",
+               "F_waiting": "Waiting for"}
 
 
 class FakeClient(sr.Client):
     """An in-memory board behind the real Client's query and mutate."""
 
-    def __init__(self, issues, items=None, dry_run=False, area_options=None, updates=None, date_fields=()):
+    def __init__(self, issues, items=None, dry_run=False, area_options=None, updates=None, date_fields=(),
+                 waiting_field=True):
         super().__init__("not-a-token", dry_run)
         self.issues = issues
+        self.waiting_field = waiting_field  # made by hand on the real board, never by the script
         self.date_fields = dict(date_fields)  # name -> dataType
         self.board = items or {}  # number -> {"id", "archived", "values"}
         self.area_options = area_options
@@ -402,6 +425,10 @@ class FakeClient(sr.Client):
                 {"id": "F_done", "name": "Sub-issues done", "dataType": "TEXT"},
                 {"id": "F_status", "name": "Status", "dataType": "SINGLE_SELECT", "options": []},
             ]
+            if self.waiting_field:
+                fields.append({"id": "F_waiting", "name": "Waiting for", "dataType": "SINGLE_SELECT",
+                               "options": [{"id": "o_" + n, "name": n}
+                                           for n in ("Check it works", "Your decision or action")]})
             for name, data_type in self.date_fields.items():
                 fields.append({"id": "F_" + name.lower(), "name": name, "dataType": data_type})
             if self.area_options is not None:
@@ -689,6 +716,63 @@ class Sync(unittest.TestCase):
         # and the next Monday, a week further on, moves them once
         run(client, now=NOW + dt.timedelta(days=5))
         self.assertEqual(sorted(f for _, f in written_fields(client)), ["Start", "Target", "Target"])
+
+    def test_waiting_for_follows_the_labels_and_clears_with_neither(self):
+        # #4166, read back through the board's own read path.
+        issues = corpus()
+        issues[950] = issue(950, ["awaiting: device check"], title="Built, try it")
+        issues[951] = issue(951, ["awaiting: owner"], title="Needs a ruling")
+        issues[952] = issue(952, ["awaiting: owner", "awaiting: device check"], title="Both")
+        issues[953] = issue(953, [], title="Neither")
+        # #900 is closed and in the read window; its label went before it closed.
+        board = {900: {"id": "PVTI_900", "values": {"Waiting for": "Your decision or action"}},
+                 953: {"id": "PVTI_953", "values": {"Waiting for": "Check it works"}}}
+        client = FakeClient(issues, items=board, area_options=["racing"])
+        run(client)
+        values = {n: item["values"].get("Waiting for") for n, item in sr.read_items(client, "openzigs", 1).items()}
+        self.assertEqual((values[950], values[951], values[952]),
+                         ("Check it works", "Your decision or action", "Check it works"))
+        self.assertIsNone(values[953])
+        self.assertIsNone(values[900])
+        self.assertIsNone(values[785])
+
+        # The owner answers #951 and #950 passes its check: the labels change, the field follows.
+        issues[950]["labels"] = []
+        issues[951]["labels"] = ["awaiting: device check"]
+        client.writes.clear()
+        run(client)
+        values = {n: item["values"].get("Waiting for") for n, item in sr.read_items(client, "openzigs", 1).items()}
+        self.assertIsNone(values[950])
+        self.assertEqual(values[951], "Check it works")
+        self.assertEqual(sorted(written_fields(client)), [(950, "Waiting for"), (951, "Waiting for")])
+
+    def test_waiting_for_is_written_with_tier_and_area_before_dates(self):
+        issues = corpus()
+        issues[785]["labels"].append("awaiting: owner")
+        stale = {"Start": "2026-01-01", "Target": "2026-01-02"}
+        board = {
+            16: {"id": "PVTI_16", "values": dict(stale, **{"Tier": "Now", "Kind": "Epic", "Area": "racing",
+                                                          "Progress %": 40.0, "Sub-issues done": "10 of 23"})},
+            785: {"id": "PVTI_785", "values": dict(stale, **{"Tier": "Now", "Kind": "Issue", "Area": "racing"})},
+            901: {"id": "PVTI_901", "values": dict(stale, **{"Tier": "Unranked", "Kind": "Epic"})},
+        }
+        saved = sr.MAX_MUTATIONS
+        sr.MAX_MUTATIONS = 1
+        try:
+            client = FakeClient(issues, items=board, area_options=["racing"],
+                                date_fields={"Start": "DATE", "Target": "DATE"})
+            run(client)
+        finally:
+            sr.MAX_MUTATIONS = saved
+        self.assertEqual(written_fields(client), [(785, "Waiting for")])
+
+    def test_a_board_without_the_field_is_not_written(self):
+        issues = corpus()
+        issues[785]["labels"].append("awaiting: owner")
+        client = FakeClient(issues, area_options=["racing"], waiting_field=False)
+        run(client)
+        self.assertNotIn("Waiting for", client.board[785]["values"])
+        self.assertFalse(any(v.get("field") == "F_waiting" for _, v in client.writes))
 
     def test_status_update_posted_once_a_week(self):
         client = FakeClient(corpus(), area_options=["racing"],
