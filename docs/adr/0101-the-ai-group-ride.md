@@ -1524,8 +1524,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   (#3633)
 - **2026-12-10** — **The entry of 2026-11-27 on D-3.2 (a bot sits up and does not brake) and the
   #3406 brake: a bot seated behind the rider brakes too, on any road, inside its wheel gap; and a
-  bot more than the reach up the road of its wheel on a climb eases back to it and does not
-  stop.** *Proposed, for the owner's ruling.* This is a maintainer decision of an unattended run,
+  bot more than the reach up the road of its wheel eases back to it on a climb, rolls on off
+  one, and does not stop.** *Proposed, for the owner's ruling.* This is a maintainer decision of an unattended run,
   not the owner's: it extends owner Decision 1 (#3347, *"sit up, don't brake"*) and #3406, and
   the owner keeps or overrules it. Found on the entry of 2026-12-09's branch
   (#4114): the screen rider, gapped on a descent, braked; the bots seated behind them pedalled
@@ -1547,18 +1547,25 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      of 2026-11-27 has it; the brake is only the rest. The line ahead of the rider is unchanged:
      it never brakes for a rider who is riding, so a wait does not fall under the plan (#3593).
      Q11 is why: a bot may not ride through a rider who holds their place.
-  2. **Up the road of its wheel on a climb, a bot eases back to it.** A bot more than the reach
+  2. **Up the road of its wheel, a bot eases back to it on a climb and rolls on off one.** A bot more than the reach
      (`NO_DROP_REACH_METRES`, 30 m of open road) up the road of its wheel, on a climb, rides at
      least what holds the speed a bot aside drifts back at (the speed asked or the front's speed
      less the ease share, the lower), and does not stand in the road for a wheel that is behind
      it. Inside the reach the wheel rule has it, as before: a floor for any bot past its wheel's
-     front wheel slowed the same 150 W ride under that bound. Off a climb the wheel rule has it
-     too: sitting up there a bot rolls on, and the line comes up to it. Held at the drift speed
-     on the level, the line closed on it at only the ease share of its speed: in both
-     sweep-wheel riders' hilly rides a bot seated behind the rider rolled 1.3 km up the road
-     down a descent while the rider stood, and was still about 700 m up it at the finish, the
-     nearest member ahead of the rider (694.7 and 713.2 m, against 57.4 and 9.7 m on a climb
-     only).
+     front wheel slowed the same 150 W ride under that bound. Off a climb it sits up and rolls
+     on at no less than walking pace (`GROUP_LEAST_ROLLING_MPS`, 1 m/s) or its wheel's speed,
+     the lower, and the line comes up to it. Held at the drift speed there, the line closed on
+     it at only the ease share of its speed: in both sweep-wheel riders' hilly rides a bot
+     seated behind the rider rolled 1.3 km up the road down a descent while the rider stood,
+     and was still about 700 m up it at the finish, the nearest member ahead of the rider
+     (694.7 and 713.2 m, against 57.4 and 9.7 m on a climb only). Held at nothing, a bot that
+     had crested ahead of a rider crawling up the climb behind it stood in the road on the
+     level until the rider came: in #4116's cycle 4 review, a rider crawling at 1.5 m/s up a
+     6 % climb, and a bot seated behind them 300 m up the road past the crest, stood still
+     for 49.5 s of the first two minutes on the level and 94 s on a −0.3 % false flat, and was
+     still stopped at the end of them. Held at 2 m/s whatever its wheel rode, it rolled away
+     from a wheel crawling slower than that, and the 12 m sweep-wheel rider finished 679 m
+     behind a bot on the rolling course: hence its wheel's speed bounds it.
   **What was measured.** The screen rider's rolling ride reaches the front (1 against at least
   1) and finishes with the group; its `WRITTEN_RED` entry against #4114 is taken off, and its
   `never-ahead` holds (0). Its `no-pass-through` is 1, a bot level with the rider on a climb a
@@ -1567,6 +1574,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   climb moved, ungated, only the four sweep-wheel rides (#3481, already crawling) and the
   screen rider's hilly ride: the sweep-wheel riders' hilly crawl is 2342 and 3208 s against
   2277 and 3208 s before this entry, and the screen rider's hilly `no-pass-through`, written
-  red against #4113, is 2 against 1. Nothing here sets, moves or
+  red against #4113, is 2 against 1. The least rolling speed off a climb moved, ungated, only
+  three sweep-wheel rides, all crawling (#3481): their finish-behind is 6.8 m (6 m hilly),
+  40.0 m (12 m hilly) and 122.9 m (12 m rolling), against 57.4, 9.7 and 28.5 m. Those are
+  one moment of a line that stops and sets off again for a rider crawling under 1 m/s: in
+  the last ten minutes of the 12 m hilly ride the nearest member ahead of the rider is
+  anywhere from 4 to 137 m without it, and the 12 m rolling ride's nearest member ahead at
+  its finish is on the wheel rule at 5.3 m/s, not held at the least. Their crawl is 1907, 3440 and
+  2986 s against 2342, 3208 and 3054 s. Nothing here sets, moves or
   reads a trainer target (D-6.1). Built in `packages/domain/src/group-ride/step.ts`;
   `GROUP_RIDE_CODE_VERSION` stays 25, the entry of 2026-12-09's. (#4114)

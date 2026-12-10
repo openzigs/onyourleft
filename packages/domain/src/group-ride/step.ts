@@ -289,6 +289,24 @@ export const GROUP_SET_OFF_MPS_PER_SECOND = 2.5;
 export const GROUP_REGAIN_MPS_PER_SECOND = 0.08;
 
 /**
+ * The least a bot seated more than the reach up the road of its wheel rolls
+ * at off a climb, m/s: **1**, about walking pace, and never more than its
+ * wheel is riding (#4114, #4116). Sitting up there by the wheel rule alone,
+ * it was asked for nothing behind a crawling wheel, and rolling resistance
+ * stood it in the road until the wheel came: behind a rider crawling up a 6 %
+ * climb at 1.5 m/s, a bot 300 m up the road past the crest stood for minutes
+ * (`step.test.ts`, past the crest). Well under the speed a bot aside drifts
+ * back at, so the line still closes on it at nearly its own speed: held at
+ * the drift speed, the line closed at only the ease share of it, and the
+ * sweep-wheel riders finished 700 m behind a bot that had rolled up the road
+ * down a descent. No faster than its wheel, so it never rolls away from a
+ * wheel that crawls or stands: held at 2 m/s whatever its wheel rode, the
+ * 12 m sweep-wheel rider finished 679 m behind one on the rolling course.
+ * *The maintainer's choice.*
+ */
+export const GROUP_LEAST_ROLLING_MPS = 1;
+
+/**
  * How far over the speed asked a front rides to come past the rider who has
  * pulled off and not eased (#3500): **2 %** (#3593, the owner's decision of
  * 2026-12-01 on the sample rides). It was the rotation's catch-up share,
@@ -1014,25 +1032,27 @@ export function stepGroupRide(
     } else if (seat > 0) {
       const wheelId = order[seat - 1] as string;
       wanted = onWheel(wheelId);
-      // #4114: on a climb, more than the reach up the road of the wheel it is
-      // seated behind, it eases back to it as a bot aside drifts back, and
-      // never stops in the road for it. On the wheel rule alone, a bot 100 m
-      // up the road of its wheel on a climb asked what holds the wheel's crawl
-      // less half its CP: nothing, and it stood in the road until the wheel
-      // came, which never did. Inside the reach the wheel rule has it, as
-      // before. Off a climb it does not: sitting up there it rolls on, and the
-      // line comes up to it. Held at the drift speed on the level, the line
-      // closed on it at the ease share of its speed, and a bot that had rolled
-      // 1.3 km up the road down a descent was still 700 m up it at the finish
-      // (the sweep-wheel riders' hilly rides, #4116).
-      if (
-        grade > 0 &&
-        groupWheelGapM(own.distanceM, at(wheelId).distanceM) > NO_DROP_REACH_METRES
-      ) {
-        wanted = Math.max(
-          wanted,
-          held(Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE))),
-        );
+      // #4114: more than the reach up the road of the wheel it is seated
+      // behind, it never stops in the road for it. On the wheel rule alone, a
+      // bot 100 m up the road of its wheel on a climb asked what holds the
+      // wheel's crawl less half its CP: nothing, and it stood in the road until
+      // the wheel came, which never did. On a climb it eases back to it as a
+      // bot aside drifts back. Off a climb it sits up and rolls on, at least
+      // GROUP_LEAST_ROLLING_MPS or its wheel's speed, the lower, and the line
+      // comes up to it. Held at the drift speed there, the line closed on it
+      // at only the ease share of its speed, and a bot that had rolled 1.3 km
+      // up the road down a descent was still 700 m up it at the finish (the
+      // sweep-wheel riders' hilly rides, #4116); held at nothing, a bot that
+      // had crested ahead of a rider crawling up the climb behind it stood in
+      // the road on the level until the rider came. Inside the reach the wheel
+      // rule has it, as before.
+      const wheel = at(wheelId);
+      if (groupWheelGapM(own.distanceM, wheel.distanceM) > NO_DROP_REACH_METRES) {
+        const least =
+          grade > 0
+            ? Math.min(asked, at(order[0] as string).speedMps * (1 - ROTATION_EASE_SHARE))
+            : Math.min(GROUP_LEAST_ROLLING_MPS, wheel.speedMps);
+        wanted = Math.max(wanted, held(least));
       }
       // #3499: on the wheel of a rider surging on their pull, it holds the
       // group's speed, no faster. The rider gaps off the front; the line

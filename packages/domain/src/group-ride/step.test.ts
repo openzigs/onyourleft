@@ -43,6 +43,7 @@ import {
   GROUP_COME_PAST_SHARE,
   GROUP_EASE_DOWN_PER_SECOND,
   GROUP_EASE_UP_PER_SECOND,
+  GROUP_LEAST_ROLLING_MPS,
   GROUP_MAKEUP_OFF_SECONDS,
   GROUP_MAKEUP_ON_SECONDS,
   GROUP_PLAN_CARRY_LEAST_PER_SECOND,
@@ -812,6 +813,65 @@ describe('the bots behind the rider never ride through them, nor stop in the roa
     );
     expect(state.bots.b3?.speedMps as number).toBeGreaterThan(0);
   });
+
+  it.each([
+    ['on the level', 0, 1.5],
+    ['on a false flat', -0.3, 1.5],
+    ['on the level, behind a wheel slower than walking pace', 0, 0.5],
+  ])(
+    'past the crest of a climb its wheel is crawling up, %s, rolls on and does not stand in the road for it',
+    (_road, grade, crawlMps) => {
+      // #4116's cycle 4 review: the rider crawls up a 6 % climb (1.5 m/s in the review), and b3, seated behind
+      // them, is 300 m up the road past the crest. Its own road is not a climb, so the ease-back
+      // floor was off; behind a crawling wheel the wheel rule asked for nothing, and rolling
+      // resistance stood it in the road until the rider came. A stand-in with 3 N of rolling
+      // resistance, more than the false flat's 1.5 N of gravity, so a bot that pedals nothing stops.
+      const RESISTANCE_NEWTONS = 3;
+      const base = rolling();
+      const physics: GroupPhysics = {
+        ...base,
+        holdWatts: (speed, gradePercent, k) =>
+          base.holdWatts(speed, gradePercent, k) + RESISTANCE_NEWTONS * speed,
+        advance(from, powerWatts, gradePercent, seconds, dragFactor) {
+          const plain = base.advance(from, powerWatts, gradePercent, seconds, dragFactor);
+          const speedMps = Math.max(0, plain.speedMps - (RESISTANCE_NEWTONS / MASS) * seconds);
+          return { distanceM: from.distanceM + speedMps * seconds, speedMps };
+        },
+      };
+      const road: GroupRoad = {
+        course: courseOf([
+          [400, 6],
+          [10_000, grade],
+        ]),
+        plan: PLAN,
+        physics,
+      };
+      let rider: MemberView = { distanceM: 100, speedMps: crawlMps };
+      const formed = start(LINE, rider);
+      let state: GroupRideState = {
+        ...formed,
+        bots: {
+          ...formed.bots,
+          b3: { ...(formed.bots.b3 as NonNullable<typeof formed.bots.b3>), distanceM: 700 },
+        },
+      };
+      const slowest: number[] = [];
+      const gaps: number[] = [];
+      for (let each = 0; each < 480; each += 1) {
+        state = stepGroupRide(state, { elapsedSeconds: 0.25, rider }, road).state;
+        rider = { distanceM: rider.distanceM + crawlMps * 0.25, speedMps: crawlMps };
+        expect(state.rotation.order.indexOf('b3')).toBeGreaterThan(
+          state.rotation.order.indexOf('you'),
+        );
+        slowest.push(state.bots.b3?.speedMps as number);
+        gaps.push((state.bots.b3?.distanceM as number) - rider.distanceM);
+      }
+      // Rolling the whole two minutes, at walking pace or the wheel's crawl, the lower...
+      expect(Math.min(...slowest)).toBeGreaterThan(Math.min(GROUP_LEAST_ROLLING_MPS, crawlMps) / 2);
+      // ...and no faster than the rider crawling up to it: it does not roll away from them.
+      expect(gaps.at(-1) as number).toBeLessThan((gaps[0] as number) + 1);
+    },
+  );
 
   it('does not brake behind a rider on the front, who sets the line’s pace', () => {
     // The rider is on the front and brakes to 4 m/s; b1, on their wheel and 10 cm inside its
