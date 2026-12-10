@@ -51,6 +51,7 @@ import {
   EVENT_TYPE_STOP,
   FIELD,
   FILE_TYPE_ACTIVITY,
+  FILE_TYPE_COURSE,
   fitCrc16,
   GLOBAL_MESSAGE,
   readFitContainer,
@@ -631,6 +632,8 @@ describe('the decoder profile and the generator profile were derived independent
     expect(FIELD.developerDataId).toEqual(GENERATOR_FIELD.developerDataId);
     expect(FIELD.fieldDescription).toEqual(GENERATOR_FIELD.fieldDescription);
     expect(FIELD.hr).toEqual(GENERATOR_FIELD.hr);
+    expect(FIELD.course).toEqual(GENERATOR_FIELD.course);
+    expect(FIELD.coursePoint).toEqual(GENERATOR_FIELD.coursePoint);
   });
 
   /**
@@ -646,6 +649,7 @@ describe('the decoder profile and the generator profile were derived independent
    */
   it('agrees on every enumerated value both tables carry', () => {
     expect(FILE_TYPE_ACTIVITY).toBe(GENERATOR_ENUM_VALUE.fileTypeActivity);
+    expect(FILE_TYPE_COURSE).toBe(GENERATOR_ENUM_VALUE.fileTypeCourse);
     expect(SPORT_CYCLING).toBe(GENERATOR_ENUM_VALUE.sportCycling);
     expect(EVENT_TIMER).toBe(GENERATOR_ENUM_VALUE.eventTimer);
     expect(EVENT_TYPE_START).toBe(GENERATOR_ENUM_VALUE.eventTypeStart);

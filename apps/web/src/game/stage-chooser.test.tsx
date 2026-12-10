@@ -101,6 +101,9 @@ interface Options {
   /** #2579: every argument a press hands `onStart`. */
   readonly onStartWith?: (args: readonly unknown[]) => void;
   readonly onAllOptions?: () => void;
+  /** #4008: a Preview control drawn, and why its last press was refused. */
+  readonly withPreview?: boolean;
+  readonly previewRefused?: string;
 }
 
 /** The chooser with its own state, as `GameView` holds it. */
@@ -149,6 +152,8 @@ function Chooser(options: Options): JSX.Element {
         }
         focus={options.focus}
         onAllOptions={options.onAllOptions}
+        onPreview={options.withPreview === true ? () => undefined : undefined}
+        previewRefused={options.previewRefused}
         onStart={async (route, ghost, pacer, air, riding, riderGhost, delivery, lapRace) => {
           options.onStartWith?.([route, ghost, pacer, air, riding, riderGhost, delivery, lapRace]);
           await options.onStart?.(route, ghost, delivery);
@@ -804,6 +809,8 @@ describe('#3647 — Advanced in Your ride', () => {
             speedUnit: 'km/h',
             bots: 4,
             onBots: () => undefined,
+            pull: 30,
+            onPull: () => undefined,
             kind: 'no-drop',
             onKind: () => undefined,
             coaching: 'learn',
@@ -1071,6 +1078,24 @@ describe('#2579 — Delivery’s own setup', () => {
     );
     await activateWithKeyboard(all as HTMLButtonElement);
     expect(asked).toBe(1);
+  });
+
+  it('says why a Preview was refused beside its button, as the whole setup does (#4008)', async () => {
+    const said = 'The preview did not start. Try again, or ride this route with your trainer.';
+    const tree = await render({
+      worldChosen: true,
+      week: WEEK,
+      focus: 'delivery',
+      withPreview: true,
+      previewRefused: said,
+    });
+    const setup = tree.container.querySelector('[data-setup="delivery"]');
+    const alert = setup?.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(said);
+    const describedBy = queryAll<HTMLElement>(setup ?? tree.container, '[aria-describedby]')
+      .map((each) => each.getAttribute('aria-describedby') ?? '')
+      .join(' ');
+    expect(describedBy).toContain(alert?.id ?? 'no alert');
   });
 
   it('is the whole setup where no round is offered on the course: the standard world, a saved route', async () => {

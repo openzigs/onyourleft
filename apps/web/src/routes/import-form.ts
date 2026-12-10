@@ -41,7 +41,7 @@
 import type { UnixSeconds } from '@onyourleft/domain';
 import type { RouteId, RouteRecord } from '@onyourleft/store';
 
-import { routeFromGpx, type SaveOutcome } from './save';
+import { routeFromFileBytes, type SaveOutcome } from './save';
 
 /** The file input's `name`. Shared so the form and the reader cannot drift. */
 export const FILE_FIELD = 'file';
@@ -50,7 +50,7 @@ export const FILE_FIELD = 'file';
 export const LOOP_FIELD = 'loop';
 
 /** What a rider is told when they pressed Import without choosing anything. */
-export const CHOOSE_A_FILE = 'Choose a GPX file to import.';
+export const CHOOSE_A_FILE = 'Choose a GPX, TCX or FIT file to import.';
 
 /** What a rider is told when the file they chose could not be read off the disk. */
 export const FILE_NOT_READABLE =
@@ -111,9 +111,11 @@ export async function routeFromImportForm(
     return { status: 'refused', refusal: { code: 'unreadable-file', message: CHOOSE_A_FILE } };
   }
 
-  let text: string;
+  // Bytes rather than text since #2741: a FIT course is binary, and the
+  // format is decided from the bytes (`routeFromFileBytes`).
+  let bytes: Uint8Array;
   try {
-    text = await file.text();
+    bytes = new Uint8Array(await file.arrayBuffer());
   } catch {
     // A real case rather than defensive padding: a `File` is a handle onto
     // something on disk, and a browser rejects the read when it has moved or
@@ -122,7 +124,7 @@ export async function routeFromImportForm(
     return { status: 'refused', refusal: { code: 'unreadable-file', message: FILE_NOT_READABLE } };
   }
 
-  return routeFromGpx(text, {
+  return routeFromFileBytes(bytes, {
     id: options.id,
     owner: options.owner,
     fileName: file.name,

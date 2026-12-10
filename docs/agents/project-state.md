@@ -130,7 +130,8 @@ three editing this list on its own branch and conflicting with the other two.
     `src/` alone with `lib: ["ES2024"]` and `types: []`. A `TextDecoder` in `src/` is therefore a
     compile error, which is why the codec carries its own UTF-8 reader **and its own XML reader**.
     ⚠️ **`fit-file-parser` 6.1.2 (MIT) is now a devDependency of `packages/fit`**, imported from
-    one test file (`tools/fixture-corpus/third-party-acceptance.test.ts`) and never from `src/`. It
+    two test files (`tools/fixture-corpus/third-party-acceptance.test.ts`, and since #2738
+    `tools/route-fixtures/fit-course.test.ts`) and never from `src/`. It
     is the independent third-party FIT reader #31's acceptance criterion requires, adopted under
     that issue's revision block, which struck "validate with the SDK's own checker" under
     ADR 0006 R1. `packages/fit/README.md` §1 records the reconciliation; that README's declaration

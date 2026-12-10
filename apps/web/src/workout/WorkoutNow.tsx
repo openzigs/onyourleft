@@ -2,7 +2,7 @@
 
 import type { JSX, ReactNode } from 'react';
 
-import { watts, workoutCadenceText } from '@onyourleft/domain';
+import { watts, workoutCadenceText, type Watts } from '@onyourleft/domain';
 
 import { RenderBoundary } from '../design/ChartSlot';
 import { Reading } from '../design/Reading';
@@ -158,6 +158,20 @@ function nextText(next: StepView | undefined, thresholdWatts: number | undefined
   return watts === undefined ? sentence : `${sentence} · ${watts}`;
 }
 
+/**
+ * The threshold the protocol sentence words its watts against — #3765: a
+ * snapshot's threshold that is not a positive, finite number of watts is
+ * treated as none, so the sentence says the protocol without numbers.
+ * `watts()` throws on a negative or non-finite value, and a throw here would
+ * blank the whole card behind its `RenderBoundary`; a threshold of 0 W would
+ * word the ramp as "+0 W each minute", which is not what the trainer does.
+ */
+function protocolThreshold(thresholdWatts: number | undefined): Watts | undefined {
+  return thresholdWatts !== undefined && Number.isFinite(thresholdWatts) && thresholdWatts > 0
+    ? watts(thresholdWatts)
+    : undefined;
+}
+
 export interface WorkoutNowProps {
   readonly workout: RideWorkoutSnapshot;
   /** Whether this app has control of the trainer: `TrainerSnapshot.hasControl`. */
@@ -240,7 +254,7 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
         {protocolSentence(
           workout.test.kind,
           workout.test.stage,
-          workout.thresholdWatts === undefined ? undefined : watts(workout.thresholdWatts),
+          protocolThreshold(workout.thresholdWatts),
         )}
       </p>
     );
@@ -250,7 +264,12 @@ function Drawn({ workout, hasControl, testGuidance, selfPaced }: WorkoutNowProps
       // of. Never a target: the trainer is told power and nothing else.
       <p data-oyl-cadence-cue="">{cadenceCueLine(workout.cadence)}</p>
     );
-  const holding = <p>{holdingSentence(workout, hasControl)}</p>;
+  // #3832: in a test's cool-down the trainer card's sentence is the one said
+  // about the trainer — its release, once confirmed (`TrainerPanel.tsx`
+  // §`testOver`) — and a "Holding 50 W." here beside "released" there was the
+  // screen saying two things. The Target reading above still gives the number.
+  const holding =
+    workout.test?.stage === 'cool-down' ? null : <p>{holdingSentence(workout, hasControl)}</p>;
   if (step === undefined) {
     // Finished: no card (#3669's), the lines as they were, so none is lost meanwhile.
     return (

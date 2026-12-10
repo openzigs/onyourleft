@@ -16,7 +16,8 @@
  *
  * So on a route change focus moves to `<main>`, which carries `tabindex="-1"`
  * to be focusable without joining the tab order, and is labelled by the view's
- * `h1` so that landing on it announces the page you have arrived at.
+ * `h1` so that landing on it announces the page you have arrived at. It moves
+ * without scrolling and draws no ring (#4011): the page opens at its top.
  *
  * **Not on first render.** Moving focus during the initial mount takes it from
  * wherever the browser put it, which on a reload is often a control the athlete
@@ -793,6 +794,10 @@ function viewFor(
         <ActivityDetailView
           port={props.detail}
           activityId={match.parameter}
+          // #4009: the page's own *Delete*, through the library's port, and
+          // what its dialog says about an instance.
+          library={props.library}
+          instance={props.instance}
           map={props.map}
           basemap={props.basemap}
           instanceWriteUp={props.instanceAnalysis}
@@ -961,6 +966,8 @@ function viewFor(
         <TransferView
           // #3648: the chosen job, from `#/transfer/selected/<job>`.
           selection={match.parameter}
+          // #4009: `?ride=<id>`, the ride a ride's own *Export* opens on.
+          query={match.query}
           port={props.transfer}
           // ⚠️ An erase takes the unit preference with everything else — it is
           // athlete data (ADR 0020 D-2). Without this the shell goes on
@@ -1236,9 +1243,17 @@ export function AppShell(shellProps: AppShellProps): JSX.Element {
    * `motion.browser.spec.ts` §"focus and the title move in the commit that
    * changes the route" goes red with either one passive again.
    */
+  /*
+   * #4011: `preventScroll`. A bare `focus()` scrolls `main` into view, and on
+   * a phone that put every page 53 px down on arrival, its section row and
+   * part of the header above the screen. The focus move — what a screen
+   * reader announces — is unchanged; the skip link below is the one place
+   * that scrolls to `main`, because there the rider asked for it.
+   * `shell.browser.spec.ts` §"#4011" reads every tabbed page's scroll.
+   */
   useLayoutEffect(() => {
     if (previousRouteId.current !== null && previousRouteId.current !== route.id) {
-      mainRef.current?.focus();
+      mainRef.current?.focus({ preventScroll: true });
     }
     previousRouteId.current = route.id;
   }, [route.id]);

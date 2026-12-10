@@ -641,11 +641,13 @@ async function rideTheTrace(options: {
   readonly drawnAlong?: Map<number, number | undefined> | undefined;
   /** The ride's sounds, a recording double (#2577). The platform's own unless given. */
   readonly sounds?: RecordingOutput | undefined;
+  /** The game's port: {@link port}'s unless given (#4084's review). */
+  readonly port?: GamePort | undefined;
 }): Promise<void> {
   stubSeed(script.seed);
   mounted = await mount(
     <GameView
-      port={port()}
+      port={options.port ?? port()}
       {...(options.trainer === undefined ? {} : { trainer: options.trainer })}
       {...(options.controller === undefined ? {} : { controller: options.controller })}
       {...(options.sounds === undefined ? {} : { sounds: options.sounds })}
@@ -1330,6 +1332,69 @@ describe('a crash drawn inside a game ride — #2454', () => {
     const up = sights.slice(at).findIndex((sight) => sight.detail !== 'Crashed');
     return { sights, alongs, resumedAt: at, up };
   }
+
+  it('spends none of a crash on the frames a rider stands under the recorder’s auto-pause (#4084’s review)', async () => {
+    // The recorder's auto-pause, which holds a solo ride's rider producing no
+    // power (#3693): the trainer reads them stopped while it lasts.
+    let autoPaused = false;
+    const trainer: GameTrainerPort = {
+      ...trainerPort([]),
+      recordingPaused: () => autoPaused,
+      recordingPausedByRider: () => false,
+    };
+    const pedalled = port();
+    const drawn: SceneFrame[] = [];
+    const sights: Sight[] = [];
+    /** The crash clip's seconds each sight drew the rider at, by the sight's index. */
+    const clips: (number | undefined)[] = [];
+    /** Ten frames, two seconds: longer than a whole crash's CRASH_SECONDS. */
+    const STAND = 10;
+    let stoodAt: number | undefined;
+    await rideTheTrace({
+      delivery: true,
+      trainer,
+      drawn,
+      port: {
+        ...pedalled,
+        readSensors: () =>
+          autoPaused
+            ? {
+                rider: { power: watts(0), live: true, paired: true },
+                cadence: { value: 0, live: true, paired: true },
+                heartRate: { value: 142, live: true, paired: true },
+              }
+            : pedalled.readSensors(),
+      },
+      onFrame: watching(drawn, sights, () => {
+        clips[sights.length - 1] = drawn.at(-1)?.markers.find((marker) => marker.kind === 'rider')
+          ?.crash?.seconds;
+        const down = sights.at(-1);
+        if (stoodAt === undefined && down !== undefined && down.lean >= 70) {
+          stoodAt = sights.length;
+          autoPaused = true;
+        } else if (stoodAt !== undefined && sights.length === stoodAt + STAND) {
+          autoPaused = false;
+        }
+        return Promise.resolve();
+      }),
+    });
+    expect(stoodAt).toBeDefined();
+    const at = stoodAt ?? 0;
+    const downAt = clips[at - 1];
+    expect(downAt).toBeDefined();
+    // Every frame stood: still down, at the clip's instant it stood at, "Crashed" on the HUD.
+    for (let index = at; index < at + STAND; index += 1) {
+      expect(clips[index], `stood frame ${String(index - at)}`).toBeCloseTo(
+        downAt ?? Number.NaN,
+        9,
+      );
+      expect(sights[index]?.detail).toBe('Crashed');
+    }
+    // And the crash runs on once the rider rides again, and is over by its own clock.
+    const up = sights.slice(at + STAND).findIndex((sight) => sight.detail !== 'Crashed');
+    expect(up).toBeGreaterThan(0);
+    expect(up).toBeLessThanOrEqual(Math.ceil((CRASH_SECONDS * 1_000) / FRAME_MS));
+  });
 
   it('keeps a rider who paused while down still down on resume, and gets them back up after', async () => {
     // A pause longer than a whole crash.

@@ -960,6 +960,66 @@ test.describe('place names, from glyphs the app ships — #578', () => {
   });
 });
 
+/**
+ * #4014 — what the route planner's place search and its "no map here" words
+ * read off a real map, through the adapter.
+ *
+ * `views/RouteBuilderView.map.test.tsx` and `map/MapPanel.test.tsx` feed the
+ * recording port places and views of their own. What they cannot say is that
+ * MapLibre answers `places()` with the archive's own named places once their
+ * tiles have loaded, that `bounds()` is the box on screen, and that
+ * `onMoved` hears a move's end. The fixture's place grid is the archive's
+ * `places` layer here, so its one name is what the search must find.
+ */
+test.describe('the place names and the view the map reports — #4014', () => {
+  test('answers the archive’s own named places once its tiles have drawn', async ({ page }) => {
+    await page.goto(
+      `/?archive=${encodeURIComponent(FIXTURE_URL)}&track=${encodeURIComponent(LABEL_TRACK)}`,
+    );
+    const labels = await labelLoad(page);
+    expect(labels.painted, `${String(labels.inkPixels)} ink pixels`).toBe(true);
+    const places = await page.evaluate(() => window.__oylMapPlaces?.() ?? []);
+    expect(places.length, 'no named place came back from the loaded tiles').toBeGreaterThan(0);
+    for (const place of places) {
+      expect(place.name).toBe(FIXTURE_PLACE_NAME);
+      // A point on the globe, longitude first: near the label track's London.
+      expect(Math.abs(place.at[0])).toBeLessThanOrEqual(180);
+      expect(Math.abs(place.at[1] - 51.5)).toBeLessThan(2);
+    }
+  });
+
+  test('answers no place at all with map tiles off — the control', async ({ page }) => {
+    await page.goto(
+      `/?archive=${encodeURIComponent(FIXTURE_URL)}&track=${encodeURIComponent(LABEL_TRACK)}&tiles=off&paintDeadline=${String(CONTROL_DEADLINE_MS)}`,
+    );
+    await mapLoad(page);
+    const places = await page.evaluate(() => window.__oylMapPlaces?.() ?? ['no harness']);
+    expect(places).toEqual([]);
+  });
+
+  test('reports the box on screen, and hears the end of each move', async ({ page }) => {
+    await page.goto(`/?tiles=off&explorable&paintDeadline=${String(THEME_READ_DEADLINE_MS)}`);
+    await mapLoad(page);
+    const before = await page.evaluate(() => window.__oylMapBounds?.());
+    if (before === undefined) throw new Error('the harness reports no bounds');
+    // The harness line is fitted round London's centre, so the box holds it.
+    expect(before.west).toBeLessThan(-0.1278);
+    expect(before.east).toBeGreaterThan(-0.1278);
+    expect(before.south).toBeLessThan(51.5079);
+    expect(before.north).toBeGreaterThan(51.5079);
+    const moves = await page.evaluate(() => window.__oylMapMoves ?? 0);
+
+    await page.evaluate(() => {
+      window.__oylMapMove?.('pan east');
+    });
+    await expect.poll(() => page.evaluate(() => window.__oylMapMoves ?? 0)).toBeGreaterThan(moves);
+    const after = await page.evaluate(() => window.__oylMapBounds?.());
+    if (after === undefined) throw new Error('the harness reports no bounds');
+    expect(after.west, 'a pan east moves the box east').toBeGreaterThan(before.west);
+    expect(after.east).toBeGreaterThan(before.east);
+  });
+});
+
 test.describe('a hosted archive, rendered and timed over the internet', () => {
   test.skip(
     hosted === undefined,

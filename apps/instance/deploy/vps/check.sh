@@ -39,9 +39,9 @@
 # has closed its window that is the only way in.
 #
 # OYL_VPS_TEST_ROOT is for the suite (check.test.sh) and empty on the box: a
-# directory standing in for `/`. With it set to the suite's fixture (it holds
-# the marker the suite writes, and is not `/`), OYL_VPS_TEST_ONLY may name the
-# inside lines to run (their functions); anywhere else that is ignored.
+# directory standing in for `/`. There is no switch that runs fewer lines:
+# --inside runs every one (#3877). The suite runs a cut-down copy of this
+# file when a case is about a few of them.
 
 set -uo pipefail
 
@@ -847,10 +847,21 @@ check_docker() {
 # chain (#3814, #3850): for IPv4 and IPv6 as the kernel holds it now, its
 # rules whole and first in the chain, no rule in the chain logging, FORWARD
 # still sending every packet through the chain, and its unit enabled so a
-# reboot puts it back.
+# reboot puts it back. And both commands on the nft backend (#3873): on
+# iptables-legacy the review's rig saw Docker starting a container reset the
+# counts. Ubuntu 24.04 ships nft; the version itself is never printed.
 check_connection_cap() {
-  local bad=0 name
+  local bad=0 name ipt
   name="inside: a per-source cap of ${VPS_CONNECTION_CAP} connections on 80 and 443 (${VPS_CONNECTION_CAP_48} an IPv6 /48), first in DOCKER-USER, both families, logging nothing"
+  for ipt in iptables ip6tables; do
+    case "$("${ipt}" --version 2> /dev/null)" in
+      *' (nf_tables)') ;;
+      *)
+        vps_fail "${name}" "${ipt} is not on the nft backend, so the cap's counts are not to be trusted: docs/self-hosting/vps.md section 3"
+        return
+        ;;
+    esac
+  done
   iptables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 4 || bad=$((bad + 1))
   ip6tables -S DOCKER-USER 2> /dev/null | vps_connection_cap_ok 6 || bad=$((bad + 1))
   iptables -S FORWARD 2> /dev/null | vps_forward_jumps_docker_user || bad=$((bad + 1))
@@ -1534,37 +1545,9 @@ check_backup_environments() {
   fi
 }
 
-# fixture_root: true only inside check.test.sh's fixture: a test root that
-# holds the marker file the suite writes, and that does not resolve to `/`
-# however it is reached (OYL_VPS_TEST_ROOT=/, or a link to it). A box has no
-# such marker unless root makes one.
-fixture_root() {
-  local real
-  [ -n "${R}" ] && [ -f "${R}/.oyl-check-fixture" ] || return 1
-  real="$(realpath -- "${R}" 2> /dev/null)" || return 1
-  [ -n "${real}" ] && [ "${real}" != / ]
-}
-
 inside() {
   if [ "$(id -u)" != 0 ]; then
     vps_fail "inside: running as root" "run it with sudo"
-    return
-  fi
-  # The suite only: run just the named lines, so a case about one line does
-  # not pay for all of them. Honoured only inside the suite's fixture
-  # (fixture_root), so on the box, whatever is in the environment, every line
-  # runs. A filter that names no check is a FAIL, never an empty clean run.
-  if [ -n "${OYL_VPS_TEST_ONLY:-}" ] && fixture_root; then
-    local only ran=0
-    for only in ${OYL_VPS_TEST_ONLY}; do
-      case "${only}" in
-        check_*) if declare -F "${only}" > /dev/null; then
-          "${only}"
-          ran=$((ran + 1))
-        fi ;;
-      esac
-    done
-    [ "${ran}" -gt 0 ] || vps_fail "inside: OYL_VPS_TEST_ONLY" "it names no check, so nothing was checked"
     return
   fi
   check_ufw

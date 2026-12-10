@@ -879,9 +879,11 @@ build_and_scan() {
   # it is printed.
   if ! scan="$(bash "${ROOT}/scripts/scan-image-cves.sh" "${vex[@]}" \
     --project-vex "${ROOT}/apps/instance/deploy/instance.vex.json" "${image}" 2>&1 9>&-)"; then
-    case "${scan}" in
-      *'scan-image-cves: CVE003 '*) stop 'CVE scan -- the project VEX document was refused (CVE003): not started' ;;
-    esac
+    # A line that STARTS with the code (#4112): a CVE line's fields come from
+    # the image, and may hold the same words anywhere else in it.
+    if grep -q '^scan-image-cves: CVE003 ' <<< "${scan}"; then
+      stop 'CVE scan -- the project VEX document was refused (CVE003): not started'
+    fi
     stop 'CVE scan -- the image holds a critical or high CVE with a fix, or the scan did not run: not started'
   fi
   pass 'CVE scan -- no critical or high CVE with a fix'

@@ -142,7 +142,12 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   set and from `compose.yaml` with each other YAML file beside it. It fails unless every service's
   image is a pinned mirror image or the instance image's placeholder, every service key is on an
   allow-list, no volume is of `type: image`, and no other `image` key is anywhere; and it fails
-  closed when Compose is missing or refuses the file. For the Dockerfile it is the fast check; the authoritative one is
+  closed when Compose is missing or refuses the file. Since #3818 it also fails on a bind source
+  outside the deploy folder (but `OYL_BACKUP_DIR` and the host metrics folder) or through a symlink in
+  it, a top-level volume with driver options or another driver, any YAML file in `deploy/vps/` but
+  `compose.yaml` and `restic.compose.yaml`, and, reading the files again as written
+  (`--no-interpolate --no-env-resolution`), an image that is not a pin or exactly
+  `${OYL_INSTANCE_IMAGE:?…}`, an interpolated volume source but `${OYL_BACKUP_DIR:?…}`, and `env_file`. For the Dockerfile it is the fast check; the authoritative one is
   `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
   fails unless every image BuildKit's provenance says the build resolved is a pin
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
@@ -3302,3 +3307,15 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing
   else moved: `contents: read`, `persist-credentials: false`, no secret, no stop raised.
+- **Ubuntu's archive is a dependency of a required check**
+  ([#3875](https://github.com/openzigs/onyourleft/issues/3875)). `Repository rules` needs `vps`, and
+  `vps` runs the deploy and release suites through the wrapper. A cache hit that matches the pin
+  needs no archive. A miss needs it: a pin change, the first run after the cache entry was evicted
+  (GitHub removes an entry no run has read for 7 days), or a new runner architecture. A miss with the
+  archive down fails both suites, so **no pull request can merge until the archive answers**. What
+  to do: read the `vps` log. `with-box-git: Ubuntu 24.04's git package could not be fetched from
+  Ubuntu's archive` is the outage, not the change; re-run the failed `vps` job once the archive
+  answers again (Canonical posts outages at status.canonical.com). Do not take the suites out of the
+  wrapper or out of `vps` to get a merge through: the box's git 2.43 is what caught #3871. A pull
+  request that changes the pin waits for the archive whatever happens, since nothing else can check a
+  new pin.

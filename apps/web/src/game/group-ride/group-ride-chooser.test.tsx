@@ -57,6 +57,8 @@ function offer(
     speedUnit: 'km/h',
     bots: 4,
     onBots: () => undefined,
+    pull: 30,
+    onPull: () => undefined,
     kind,
     onKind: (chosen) => {
       kindsChosen.push(chosen);

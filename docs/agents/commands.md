@@ -944,9 +944,11 @@ bash scripts/check-instance-image.test.sh
 
 # #2786: every layer of an image, read for a deploy's `.env`, `secrets/` or
 # `.deployed`, and its configuration for a secret-named variable
-# (LAYER001-003). The image check above runs it on its own build as IMG009;
+# (LAYER001-003), and since #4112 for a setuid or setgid bit or a file
+# capability (LAYER004). The image check above runs it on its own build as IMG009;
 # instance-image.yml runs it with --archive on each platform it pushes. Both
-# suites are plain bash, need no Docker and run in the required `checks` shard.
+# suites are plain bash (LAYER004 adds python3, and zstd for a zstd layer),
+# need no Docker and run in the required `checks` shard.
 bash scripts/check-image-layers.sh onyourleft-instance
 bash scripts/check-image-layers.test.sh
 
@@ -978,7 +980,8 @@ bash scripts/make-instance-bundle.test.sh
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
-# --vex document clears, printing counts only (CVE001-002); --project-vex
+# --vex document clears, printing the counts and, when red, each finding's
+# CVE, package and fixed version (CVE001-002, #4039); --project-vex
 # passes the project's own apps/instance/deploy/instance.vex.json, refused
 # unless every statement is a justified not_affected for a versioned package
 # URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or

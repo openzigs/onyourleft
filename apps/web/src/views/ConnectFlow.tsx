@@ -9,6 +9,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import { cardRefusalText, codeWithCard, readCodeWithCard } from '../instance/instance-pin';
 import type { ConnectOutcome, InstancePort, SignUpAsks } from '../instance/instance-port';
 import { CardScanner, CONNECT_CHOICE_CLASS } from './CardScanner';
+import { CARD_MEANS } from './InstanceKeys';
 import { type ClaimProgress, OWNER_CLAIM_TEXT, OwnerClaim } from './OwnerClaim';
 import {
   EMPTY_SIGN_UP,
@@ -42,9 +43,9 @@ import {
  *
  * A scan and a paste send nothing: `readCode` reads the text on this device.
  * Each step that sends says *"Nothing is sent until you press …"* above its
- * button, and the Instance screen keeps what the instance receives on the
- * screen under this flow, open, at every step (`InstanceView.tsx`
- * §`ReceivesBeforeConnect`).
+ * button, and the Instance screen keeps what the instance receives under
+ * this flow at every step (`InstanceView.tsx` §`ReceivesBeforeConnect`):
+ * since #4015 as one kept line, with the whole list folded under it.
  *
  * ⚠️ **Every sentence here is DRAFT wording for the owner to approve** (#880).
  */
@@ -572,7 +573,10 @@ export function ConnectFlow({
         >
           {addressField}
           {nameField}
-          <p className="oyl-muted">{CONNECT_WITHOUT_CARD}</p>
+          {/* #4015: the card is explained where the word first appears. */}
+          <p className="oyl-muted">
+            {CARD_MEANS} {CONNECT_WITHOUT_CARD}
+          </p>
           <p className="oyl-muted">{NOTHING_SENT_UNTIL_CONNECT}</p>
           <Button type="submit" variant="secondary" disabled={busy}>
             Connect

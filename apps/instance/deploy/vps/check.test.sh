@@ -93,18 +93,21 @@ case "$(basename "$0")" in
     if [ -f "${F}/systemctl-$1-$2" ]; then cat "${F}/systemctl-$1-$2"; else cat "${F}/uu-enabled"; fi
     ;;
   dpkg-query) cat "${F}/dpkg" 2> /dev/null ;;
-  # `-S DOCKER-USER` or `-S FORWARD`.
-  iptables) if [ "$2" = FORWARD ]; then cat "${F}/forward-4"; else cat "${F}/iptables-4"; fi 2> /dev/null ;;
-  ip6tables) if [ "$2" = FORWARD ]; then cat "${F}/forward-6"; else cat "${F}/iptables-6"; fi 2> /dev/null ;;
+  # `-S DOCKER-USER` or `-S FORWARD`; `--version` the backend's (#3873).
+  iptables | ip6tables)
+    family=4
+    [ "$(basename "$0")" = iptables ] || family=6
+    case "$1 ${2:-}" in
+      '--version ') cat "${F}/version-${family}" ;;
+      '-S FORWARD') cat "${F}/forward-${family}" ;;
+      *) cat "${F}/iptables-${family}" ;;
+    esac 2> /dev/null
+    ;;
   apt-config) cat "${F}/apt-config" ;;
   sysctl) cat "${F}/sysctl-$2" ;;
   swapon) cat "${F}/swapon" ;;
   journalctl) cat "${F}/journal" ;;
   date) cat "${F}/now" ;;
-  # As the real one, unless the case says the test root resolves to `/`.
-  realpath)
-    if [ -e "${F}/realpath-root" ]; then printf '/\n'; else (cd -P "$(last "$@")" 2> /dev/null && pwd -P) || exit 1; fi
-    ;;
   docker)
     case "$1" in
       compose)
@@ -233,7 +236,7 @@ esac
 FAKE
   chmod +x "${tmp}/bin/fake"
   local name
-  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables date realpath; do
+  for name in id ufw sshd ss systemctl apt-config sysctl swapon journalctl docker ip dig curl nc tailscale stat openssl dpkg-query iptables ip6tables date; do
     ln -s fake "${tmp}/bin/${name}"
   done
 }
@@ -290,8 +293,6 @@ new_inside() {
   mkdir -p "${F}" "${ROOT}/var/log/journal" "${ROOT}/var/lib/apt/periodic" "${ROOT}/etc/docker" \
     "${ROOT}/run/systemd/resolve" "${ROOT}/etc/default"
   printf 'IPV6=yes\nDEFAULT_INPUT_POLICY="DROP"\n' > "${ROOT}/etc/default/ufw"
-  # The marker check.sh needs before it honours OYL_VPS_TEST_ONLY (#3731).
-  : > "${ROOT}/.oyl-check-fixture"
   printf '{\n  "RunSSH": false\n}\n' | put tailscale-prefs
   printf '127.0.0.1\n' | put docker-bridge-hostip
 
@@ -379,6 +380,9 @@ EOF
   # it on a box (read from real iptables, nft and legacy): bootstrap.sh's
   # rules and nothing else, as current Docker leaves the chain empty. IPv6
   # has the /64 cap, then the /48 one.
+  # The nft backend, as Ubuntu 24.04 ships it (#3873).
+  printf 'iptables v1.8.10 (nf_tables)\n' | put version-4
+  printf 'ip6tables v1.8.10 (nf_tables)\n' | put version-6
   { printf -- '-N DOCKER-USER\n'; cap_rule 256 32; } | put iptables-4
   { printf -- '-N DOCKER-USER\n'; cap_rule 256 64; cap_rule 1024 48; } | put iptables-6
   # FORWARD as Docker and tailscaled leave it: tailscaled's jump first, then
@@ -638,11 +642,40 @@ INSIDE_NAMES=(
 SSHD_KEX="inside: sshd offers only hybrid post-quantum key exchange"
 
 # INSIDE_ONLY: the lines a run checks, when a block of cases is about a few
-# of them (check.sh honours it only with OYL_VPS_TEST_ROOT); empty is all.
+# of them; empty is all, and runs check.sh itself.
 INSIDE_ONLY=''
+
+# cut_check <check function...>: a copy of check.sh, beside a copy of lib.sh,
+# whose inside() runs only the named lines, so a case about one line does not
+# pay for all of them. check.sh itself has no such switch (#3877): the
+# shipped script has no test-only path. False, printing why, when a name is
+# not a line inside() runs, so a typo is never an empty clean run.
+cut_check() {
+  local dir="${tmp}/cut" want="$#" kept
+  mkdir -p "${dir}" && cp "${HERE}/lib.sh" "${dir}/lib.sh" || return 1
+  awk -v only=" $* " '
+    /^inside\(\) \{$/ { body = 1 }
+    body && /^}$/ { body = 0 }
+    body && /^  check_[a-z0-9_]+$/ { if (index(only, " " substr($0, 3) " ") == 0) next }
+    { print }' "${CHECK}" > "${dir}/check.sh" || return 1
+  kept="$(sed -n '/^inside() {$/,/^}$/p' "${dir}/check.sh" | grep -cE '^  check_[a-z0-9_]+$')"
+  if [ "${kept}" -ne "${want}" ]; then
+    printf 'cut-down check.sh: %s of the %s named line(s) are lines inside() runs\n' "${kept}" "${want}"
+    return 1
+  fi
+}
+
 run_inside() {
-  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" OYL_VPS_TEST_ONLY="${INSIDE_ONLY}" \
-    bash "${CHECK}" --inside 2>&1)"
+  local check="${CHECK}"
+  if [ -n "${INSIDE_ONLY}" ]; then
+    # shellcheck disable=SC2086 # one function name a word
+    if ! out="$(cut_check ${INSIDE_ONLY})"; then
+      code=99
+      return
+    fi
+    check="${tmp}/cut/check.sh"
+  fi
+  out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" bash "${check}" --inside 2>&1)"
   code=$?
 }
 
@@ -1545,6 +1578,37 @@ edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i eth0 -j ACCEPT/'
 run_inside
 expect "inside: FORWARD accepts before it jumps to DOCKER-USER" "${CAP_NAME}"
 
+# Only tailscaled's ts-forward, by name, may come before the jump to
+# DOCKER-USER (#3873): a jump or goto to any other chain could accept a
+# packet the cap never sees.
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -j my-forward/'
+run_inside
+expect "inside: FORWARD jumps to another chain before DOCKER-USER" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-6" 's/-A FORWARD -j ts-forward/-A FORWARD -g my-forward/'
+run_inside
+expect "inside: FORWARD goes to another chain before DOCKER-USER" "${CAP_NAME}"
+
+new_inside
+edit "${F}/forward-4" 's/-A FORWARD -j ts-forward/-A FORWARD -i tailscale0 -j ts-forward/'
+run_inside
+expect "inside: FORWARD jumps to ts-forward with a condition before DOCKER-USER" "${CAP_NAME}"
+
+# The cap is counted well only on the nft backend (#3873): on
+# iptables-legacy, Docker starting a container reset the counts.
+new_inside
+printf 'iptables v1.8.10 (legacy)\n' | put version-4
+run_inside
+expect "inside: iptables on the legacy backend" "${CAP_NAME}"
+if grep -qF 'v1.8.10' <<< "${out}"; then bad "inside: the backend's FAIL names no version"; else ok "inside: the backend's FAIL names no version"; fi
+
+new_inside
+: | put version-6
+run_inside
+expect "inside: ip6tables that names no backend" "${CAP_NAME}"
+
 new_inside
 printf -- '-A DOCKER-USER -p tcp -m multiport --dports 80,443 -j LOG --log-prefix "conn "\n' >> "${F}/iptables-6"
 run_inside
@@ -1862,34 +1926,29 @@ else
   bad "inside: no secret value on grep's command line, and the search still finds one (${leaked} leaked)"
 fi
 
-# The filter is the suite's alone (Fable's final review of #3863): check.sh
-# honours it only in a fixture root that holds the marker and does not
-# resolve to `/`; anywhere else every line runs, and a filter that names no
-# check is a FAIL.
-INSIDE_ONLY='check_b2'
+# The shipped check.sh has no test-only filter (#3877): whatever names the
+# environment carries, the old filter's included, and with a test root that
+# holds the old filter's marker, every line runs. The suite cuts a copy down
+# instead (cut_check), and refuses a cut that names a line inside() does not
+# run, so a typo is never an empty clean run.
 all_lines() { [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq "${#INSIDE_NAMES[@]}" ]; }
 new_inside
-run_inside
-if [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq 2 ]; then ok "filter: honoured in the fixture (two lines)"; else bad "filter: honoured in the fixture (two lines)"; fi
+: > "${ROOT}/.oyl-check-fixture"
+out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ROOT="${ROOT}" OYL_VPS_TEST_ONLY=check_b2 \
+  bash "${CHECK}" --inside 2>&1)"
+if all_lines; then ok "no filter: check.sh runs every line whatever the environment names"; else bad "no filter: check.sh runs every line whatever the environment names"; fi
+if ! grep -q 'OYL_VPS_TEST_ONLY' "${CHECK}"; then ok "no filter: check.sh does not read OYL_VPS_TEST_ONLY"; else bad "no filter: check.sh does not read OYL_VPS_TEST_ONLY"; fi
+INSIDE_ONLY='check_b2'
 new_inside
-rm "${ROOT}/.oyl-check-fixture"
 run_inside
-if all_lines; then ok "filter: ignored in a test root with no marker: every line runs"; else bad "filter: ignored in a test root with no marker: every line runs"; fi
+if [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq 2 ]; then ok "cut-down copy: runs only the named line (two lines)"; else bad "cut-down copy: runs only the named line (two lines)"; fi
 new_inside
-: > "${F}/realpath-root"
+INSIDE_ONLY='check_b2 check_nope'
 run_inside
-if all_lines; then ok "filter: ignored when the test root resolves to /, marker or not: every line runs"; else bad "filter: ignored when the test root resolves to /, marker or not: every line runs"; fi
-new_inside
-out="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_VPS_TEST_ONLY=check_b2 bash "${CHECK}" --inside 2>&1)"
-if all_lines; then ok "filter: ignored with no test root: every line runs"; else bad "filter: ignored with no test root: every line runs"; fi
-new_inside
-INSIDE_ONLY='check_nope not_a_check'
-run_inside
-if [ "${code}" -ne 0 ] && [ "$(grep -cE '^(PASS|FAIL) ' <<< "${out}")" -eq 1 ] &&
-  grep -qx 'FAIL inside: OYL_VPS_TEST_ONLY -- it names no check, so nothing was checked' <<< "${out}"; then
-  ok "filter: one that names no check is a FAIL and a non-zero exit, never an empty clean run"
+if [ "${code}" -eq 99 ] && ! grep -qE '^(PASS|FAIL) ' <<< "${out}"; then
+  ok "cut-down copy: one naming a line inside() does not run is refused, never an empty clean run"
 else
-  bad "filter: one that names no check is a FAIL and a non-zero exit, never an empty clean run"
+  bad "cut-down copy: one naming a line inside() does not run is refused, never an empty clean run"
 fi
 
 INSIDE_ONLY=''

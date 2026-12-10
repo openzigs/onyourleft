@@ -44,6 +44,12 @@ services:
     # The image's healthcheck asks the SERVER, which this does not run.
     healthcheck:
       disable: true
+    # #4112, as deploy/vps/compose.yaml: no capability, and no way to gain a
+    # privilege through a setuid or setgid file or a file capability, on every
+    # service that runs the instance image. It runs as `node` and needs none.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
   instance:
     <<: *instance-image
@@ -224,6 +230,10 @@ services:
     # Docker waits this long after SIGTERM before it kills the instance: the
     # rooms are told the server is stopping and final results written first.
     stop_grace_period: 20s
+    # Hardened as migrate above (#4112).
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     # The project's network, and the tunnel's metrics network (#2604), which
     # only the instance and the tunnel are on.
     networks:
@@ -470,6 +480,10 @@ services:
       - data:/data
       - ${OYL_BACKUP_DIR:?set OYL_BACKUP_DIR to a directory on this machine for the snapshots}:/backups
       - ${OYL_OFFBOX_DIR:?set OYL_OFFBOX_DIR to a drive or share that is NOT this machine}:/offbox
+    # Hardened as migrate above (#4112).
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
 networks:
   # #2918: each network's /24 is the first three numbers of its address, from

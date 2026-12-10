@@ -322,8 +322,18 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
    * The operator's one key, held for `op`; no rider has a key of their own,
    * and `b` agreed to the shared key at its origin (#3991), unless `consent`
    * says otherwise. With no secret, a key that WOULD be opened reads `no-secret`.
+   * #4071: the key's holder `op` and another rider `c` agreed to the shared key
+   * at its origin whatever `b` did; a read of anyone's row but `b`'s own would
+   * open the key on `b`'s refused consent.
    */
-  const storeWith = (consent?: { readonly origin: string; readonly shared?: boolean }) => ({
+  const otherRows: Readonly<Record<string, { readonly origin: string; readonly shared: true }>> = {
+    op: { origin: 'https://models.example', shared: true },
+    c: { origin: 'https://models.example', shared: true },
+  };
+  const storeWith = (
+    consent?: { readonly origin: string; readonly shared?: boolean },
+    others = otherRows,
+  ) => ({
     getAthleteHostedKey: () => Promise.resolve(undefined),
     getHostedModelKey: () =>
       Promise.resolve({
@@ -334,8 +344,10 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
         ciphertext: new Uint8Array([1]),
         setAt: 1,
       }),
-    getHostedConsent: (athleteId: string) =>
-      Promise.resolve(consent === undefined ? undefined : { athleteId, recordedAt: 1, ...consent }),
+    getHostedConsent: (athleteId: string) => {
+      const row = athleteId === 'b' ? consent : others[athleteId];
+      return Promise.resolve(row === undefined ? undefined : { athleteId, recordedAt: 1, ...row });
+    },
   });
   const store = storeWith({ origin: 'https://models.example', shared: true });
 
@@ -386,7 +398,7 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
     }
     // The key's holder needs no consent to the shared key: it is their own.
     expect(
-      (await jobHostedKeyState(storeWith(undefined), undefined, 'op', 'job-1', undefined, true))
+      (await jobHostedKeyState(storeWith(undefined, {}), undefined, 'op', 'job-1', undefined, true))
         .kind,
     ).toBe('no-secret');
   });

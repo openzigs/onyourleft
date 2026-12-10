@@ -304,16 +304,21 @@ vps_connection_cap_ok() {
 
 # vps_forward_jumps_docker_user: read `iptables -S FORWARD` (or ip6tables')
 # on stdin; true when FORWARD jumps to DOCKER-USER for every packet and no
-# rule before that jump accepts one. Without the jump nothing reaches the cap.
-# The jump need not be FIRST: tailscaled puts its own ts-forward jump at the
-# head of FORWARD, and that chain accepts only tailnet traffic.
+# rule but one comes before that jump. Without the jump nothing reaches the
+# cap. The jump need not be FIRST: tailscaled puts its own ts-forward jump at
+# the head of FORWARD, and that chain accepts only tailnet traffic. That
+# rule, word for word, is the only one allowed ahead of it (#3873): an ACCEPT,
+# or a jump or goto to any other chain, could let a packet past the cap.
 vps_forward_jumps_docker_user() {
   local rules line
   # Read to the end first, so the producer never meets a closed pipe.
   rules="$(cat)"
   while IFS= read -r line; do
-    [ "${line}" = "-A FORWARD -j DOCKER-USER" ] && return 0
-    case " ${line} " in *" -j ACCEPT "*) return 1 ;; esac
+    case "${line}" in
+      '-A FORWARD -j DOCKER-USER') return 0 ;;
+      '-A FORWARD -j ts-forward') ;;
+      '-A '*) return 1 ;;
+    esac
   done <<< "${rules}"
   return 1
 }

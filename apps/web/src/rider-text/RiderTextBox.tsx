@@ -20,6 +20,7 @@ import { StatusMessage } from '../design/StatusMessage';
 import {
   RIDER_TEXT_DISCLOSURE_ID,
   RiderTextDisclosure,
+  RiderTextDisclosureBrief,
   type RiderTextDisclosurePlace,
 } from './RiderTextDisclosure';
 import type { RiderTextPort } from './rider-text-port';
@@ -83,9 +84,11 @@ export function RiderTextBox({
   /**
    * #3646: `'above'` where the page draws the disclosure once above this box
    * (Settings → AI analysis); the box then draws none and its text area names
-   * that one as its description. A ride's page passes nothing.
+   * that one as its description. #4009: a ride's page passes `'brief'` — the
+   * lead under the box and the rest behind *How notes are used*
+   * (`RiderTextDisclosure.tsx` §`RiderTextDisclosureBrief`).
    */
-  readonly disclosure?: RiderTextDisclosurePlace;
+  readonly disclosure?: RiderTextDisclosurePlace | 'brief';
 }): JSX.Element {
   const [typed, setTyped] = useState<string | undefined>(undefined);
   const [unreadable, setUnreadable] = useState(false);
@@ -187,7 +190,11 @@ export function RiderTextBox({
           {message.text}
         </StatusMessage>
       )}
-      {disclosure === 'here' ? <RiderTextDisclosure /> : null}
+      {disclosure === 'here' ? (
+        <RiderTextDisclosure />
+      ) : disclosure === 'brief' ? (
+        <RiderTextDisclosureBrief />
+      ) : null}
     </section>
   );
 }

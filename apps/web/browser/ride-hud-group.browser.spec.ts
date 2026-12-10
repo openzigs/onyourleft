@@ -595,3 +595,83 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
     });
   }
 }
+
+/**
+ * #3700 — THE RIDER'S PULL IN THE GROUP RIDE'S SETUP, on every viewport the
+ * chooser's group setup is measured at ({@link PLANNING_LINE_VIEWPORTS}): the
+ * phone rider's way to choose a length, since the ride's own control is not
+ * drawn on a phone (PR 3696). With the group switched on:
+ *
+ * - **a 48 px target**: the select is at least 48 px each way;
+ * - **inside the screen**: its box within the viewport's width;
+ * - **reached by the keyboard**: Tab from the size select lands on it;
+ * - **chosen by touch**: nothing covers it where a finger lands, a tap
+ *   reaches it, and a choice is taken.
+ */
+const PULL_HINT_FIRST = 'How long each of your turns on the front lasts.';
+/** What the setup says of the rider's pull at each viewport (#3700, the owner's ruling of 2026-12-09). */
+const PULL_HINT_SAID: Readonly<Record<string, string>> = {
+  '390x844': PULL_HINT_FIRST,
+  '844x390': PULL_HINT_FIRST,
+  '1280x800': `${PULL_HINT_FIRST} You can change it while you ride.`,
+};
+
+for (const viewport of PLANNING_LINE_VIEWPORTS) {
+  test(`#3700 the rider’s pull in the setup is a 48 px target, inside the screen, reached by keyboard and by touch — ${viewport.name}`, async ({
+    browser,
+  }, testInfo) => {
+    const context = await browser.newContext({ hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await openRide(page, viewport, CHOOSER_SHORT_PLAN);
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      const pull = page.getByLabel('Your pull on the front');
+      await expect(pull).toHaveValue('30');
+      // The owner's ruling of 2026-12-09: *You can change it while you ride* only where the
+      // ride draws its pull-length control, on a tablet or desktop; on a phone (theme.css
+      // §"#3631") the first sentence alone, read and heard.
+      const said = PULL_HINT_SAID[`${String(viewport.width)}x${String(viewport.height)}`];
+      if (said === undefined) throw new Error(`no pull description named for ${viewport.name}`);
+      await expect(page.locator('#oyl-game-group-pull-hint')).toHaveJSProperty('innerText', said);
+      await expect(pull).toHaveAccessibleDescription(said);
+      const box = await pull.boundingBox();
+      if (box === null) throw new Error('the pull select is not laid out');
+      console.log(
+        `#3700 ${viewport.name}: the pull select ${box.width.toFixed(1)}×${box.height.toFixed(1)} px at x ${box.x.toFixed(1)}–${(box.x + box.width).toFixed(1)}`,
+      );
+      expect(box.height).toBeGreaterThanOrEqual(48);
+      expect(box.width).toBeGreaterThanOrEqual(48);
+      expect(box.x).toBeGreaterThanOrEqual(-0.5);
+      expect(box.x + box.width).toBeLessThanOrEqual(viewport.width + 0.5);
+
+      await page.getByLabel('Riders in the group, besides you').focus();
+      await page.keyboard.press('Tab');
+      await expect(pull).toBeFocused();
+
+      // Photographed for the owner's wording ruling: the group's setup, as the rider sees it.
+      const shot = await page
+        .locator('.oyl-game__group-ride')
+        .screenshot({ path: testInfo.outputPath('group-setup-pull.png') });
+      await testInfo.attach(
+        `group-setup-pull-${String(viewport.width)}x${String(viewport.height)}`,
+        {
+          body: shot,
+          contentType: 'image/png',
+        },
+      );
+
+      // A touch lands on it: the topmost element at its centre is the select itself.
+      await pull.scrollIntoViewIfNeeded();
+      const hit = await pull.evaluate((select) => {
+        const at = select.getBoundingClientRect();
+        return document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) === select;
+      });
+      expect(hit, 'something covers the pull select').toBe(true);
+      await pull.tap();
+      await pull.selectOption('60');
+      await expect(pull).toHaveValue('60');
+    } finally {
+      await context.close();
+    }
+  });
+}

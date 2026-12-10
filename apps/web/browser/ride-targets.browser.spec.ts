@@ -573,3 +573,90 @@ for (const viewport of VIEWPORTS) {
     });
   });
 }
+
+/**
+ * #4007 — *How you are riding*, the stage chooser's riding position, as the
+ * game's own harness lays it out (`ride.html?picker=chooser`, the real chooser
+ * before a ride). Its three labels are sentences, and in a row they fell
+ * one-then-two on a 390 px phone, of different widths, the second row's
+ * borders over the first's. It is a STACK since (`theme.css`
+ * §`.oyl-segmented--stacked`): one option to a row, each the group's full
+ * width, joined by one shared border, at every width from 320 px up.
+ */
+const POSITION_VIEWPORTS = [
+  { name: '320×640', width: 320, height: 640 },
+  { name: '390×844', width: 390, height: 844 },
+  { name: '844×390', width: 844, height: 390 },
+  { name: '800×1280', width: 800, height: 1280 },
+  { name: '1280×800', width: 1280, height: 800 },
+] as const;
+
+for (const viewport of POSITION_VIEWPORTS) {
+  test.describe(`#4007 — How you are riding at ${viewport.name}`, () => {
+    test.use({ viewport: { width: viewport.width, height: viewport.height } });
+
+    test('one full-width option to a row, joined by one border, none overlapping', async ({
+      page,
+    }) => {
+      // The ride harness, which this shard opens already: the demo's shard
+      // may not (`nightly-split.test.ts` §"#2376").
+      const response = await page.goto('/ride.html?picker=chooser');
+      expect(response?.status()).toBe(200);
+      await page.waitForFunction(
+        () => (window as unknown as { __oylRide?: { ready: boolean } }).__oylRide?.ready === true,
+      );
+      const advanced = page.locator('details[data-oyl-advanced="pre-ride"]');
+      if ((await advanced.getAttribute('open')) === null) {
+        await advanced.locator('> summary').click();
+      }
+      await expect(advanced).toHaveAttribute('open', '');
+      const seen = await page.evaluate(() => {
+        const fieldset = document.querySelector(
+          'fieldset.oyl-segmented:has(input[name="oyl-riding-position"])',
+        );
+        if (fieldset === null) throw new Error('no riding position choice');
+        const row = fieldset.getBoundingClientRect();
+        return {
+          row: { left: row.left, right: row.right },
+          options: [...fieldset.querySelectorAll('.oyl-segmented__options > label')].map(
+            (label) => {
+              const box = label.getBoundingClientRect();
+              return {
+                label: (label.textContent ?? '').trim(),
+                top: box.top,
+                bottom: box.bottom,
+                left: box.left,
+                right: box.right,
+                height: box.height,
+                border: Number.parseFloat(getComputedStyle(label).borderTopWidth),
+              };
+            },
+          ),
+        };
+      });
+      expect(seen.options.map((option) => option.label)).toEqual([
+        'Sitting up, hands on the tops',
+        'On the hoods',
+        'In the drops',
+      ]);
+      for (const option of seen.options) {
+        expect(option.height, `${option.label}'s height`).toBeGreaterThanOrEqual(
+          ORDINARY_TARGET_PIXELS,
+        );
+        // The group's full width, and inside the viewport.
+        expect(Math.abs(option.left - seen.row.left), `${option.label}'s start`).toBeLessThan(1);
+        expect(Math.abs(option.right - seen.row.right), `${option.label}'s end`).toBeLessThan(1);
+        expect(option.left).toBeGreaterThanOrEqual(0);
+        expect(option.right).toBeLessThanOrEqual(viewport.width);
+      }
+      // One to a row, each below the last by exactly the border they share:
+      // never side by side, never one laid over the next.
+      for (let index = 1; index < seen.options.length; index += 1) {
+        const above = seen.options[index - 1];
+        const below = seen.options[index];
+        if (above === undefined || below === undefined) throw new Error('an option went missing');
+        expect(Math.abs(below.top - (above.bottom - above.border)), below.label).toBeLessThan(0.5);
+      }
+    });
+  });
+}

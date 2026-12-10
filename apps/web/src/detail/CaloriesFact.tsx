@@ -12,9 +12,10 @@
  * to trust it. So the figure is `≈ 612 kcal` and the line beneath it always
  * says *estimate* and names the basis ({@link CALORIES_BASIS_TEXT}).
  *
- * ## No figure is a dash and a reason, never `0 kcal`
+ * ## No figure is a reason, never `0 kcal`
  *
- * A ride that stored no estimate says why ({@link noCaloriesReason}): it had
+ * A ride that stored no estimate says why — on the card a dash and the
+ * reason, on the ride's page a sentence (#4009, {@link noCaloriesSentence}) ({@link noCaloriesReason}): it had
  * neither power nor heart rate, or it had heart rate and the rider has not set
  * what the heart-rate estimate needs, or it is a ride with power saved before
  * estimates were worked out. A power ride that did no work is a figure — 0 kcal
@@ -55,6 +56,27 @@ export const NO_CALORIES_SET_INPUTS_SHORT = 'set your details in Settings';
 /** Said for a ride with power that stored no figure, which only a ride saved before #2433 is. */
 export const NO_CALORIES_SAVED_BEFORE = 'saved before calorie estimates';
 
+/**
+ * #4009: the ride's page says why there is no figure as a sentence, not as a
+ * dash and a bracketed reason, which read as a placeholder left in.
+ */
+export const NOT_ESTIMATED = 'Not estimated';
+
+/** #4009: the page's reason for a ride with neither channel. */
+export const NO_CALORIES_NO_READINGS_RECORDED = 'no power or heart rate was recorded';
+
+/** The page's sentence for a ride with no figure — #4009. */
+export function noCaloriesSentence(recorded: {
+  readonly hasPower: boolean;
+  readonly hasHeartRate: boolean;
+}): string {
+  const reason =
+    !recorded.hasPower && !recorded.hasHeartRate
+      ? NO_CALORIES_NO_READINGS_RECORDED
+      : noCaloriesReason(recorded);
+  return `${NOT_ESTIMATED}: ${reason}.`;
+}
+
 /** The stored figure as shown: whole kilocalories, approximately. */
 export function caloriesValue(calories: ActivityCalories): string {
   return `≈ ${String(Math.round(calories.energy))}`;
@@ -86,6 +108,9 @@ function said(
   recorded: { readonly hasPower: boolean; readonly hasHeartRate: boolean },
   compact: boolean,
 ): JSX.Element {
+  if (calories === undefined && !compact) {
+    return <span className="oyl-muted">{noCaloriesSentence(recorded)}</span>;
+  }
   return calories === undefined ? (
     <>
       <span aria-hidden="true">—</span>

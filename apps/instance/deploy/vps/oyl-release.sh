@@ -198,16 +198,18 @@ hosted_tag() {
 #
 # ssh's own failure is exit 255, both when the box is never reached and when
 # the connection drops part-way. The lines are passed through a reader that
-# notes whether any came from the box: after one, deploy.sh may still be
-# running there, or have finished, and the FAIL line says so. The reader drops
+# notes whether any came from the box, and whether one was a PASS or FAIL
+# line: after a line of either kind the box was reached (#3875), and deploy.sh
+# may still be running there, or have finished, and the FAIL line says so. The reader drops
 # every byte of a line but printable ASCII before it prints it, as deploy.sh's
 # lines are: what comes from the box cannot drive the owner's terminal with an
 # escape sequence (#3864). The box's standard error (deploy.sh's progress,
 # sudo's refusal) is merged into its standard output there (`exec 2>&1`), so
 # one reader sees every line in the order the box wrote it: PASS and FAIL
 # lines go to stdout here, every other line to stderr, so the two stay in
-# step on the owner's terminal, and only a PASS or FAIL line counts as a line
-# from the box. ssh's own messages go through the same filter, newlines kept,
+# step on the owner's terminal. A line is a PASS or FAIL line as it arrived,
+# before its control bytes are dropped (#3875): `\tPASS` or `\rFAIL` from the
+# box is a line for stderr, never a status line made by the stripping. ssh's own messages go through the same filter, newlines kept,
 # on to stderr. Both filters drop a tab and every byte outside ASCII, too: a
 # message with an accented letter or a tab in it shows without them. That is
 # deliberate (#3869): what is dropped cannot be an escape sequence, and every
@@ -221,8 +223,8 @@ on_box() {
     command="${command} $(printf '%q' "$1")"
     shift
   done
-  # The reader runs in a subshell of its own: its status (0 when a line came)
-  # is how it says so.
+  # The reader runs in a subshell of its own: its status is how it says what
+  # came: 0 a PASS or FAIL line, 2 only other lines, 1 nothing at all.
   # ssh's stdout to fd 3, the reader; its stderr through the filter. The
   # group exits with ssh's status.
   {
@@ -231,24 +233,33 @@ on_box() {
     exit "${PIPESTATUS[1]}"
   } 3>&1 | {
     received=''
+    answered=''
     while IFS= read -r line || [ -n "${line}" ]; do
-      line="$(printf '%s' "${line}" | LC_ALL=C tr -d '\000-\037\177-\377')"
+      answered=1
       case "${line}" in
         'PASS '* | 'FAIL '*)
-          printf '%s\n' "${line}"
+          printf '%s\n' "${line}" | LC_ALL=C tr -d '\000-\011\013-\037\177-\377'
           received=1
           ;;
-        *) printf '%s\n' "${line}" >&2 ;;
+        *) printf '%s\n' "${line}" | LC_ALL=C tr -d '\000-\011\013-\037\177-\377' >&2 ;;
       esac
     done
-    [ -n "${received}" ]
+    if [ -n "${received}" ]; then
+      :
+    elif [ -n "${answered}" ]; then
+      (exit 2)
+    else
+      false
+    fi
   }
   code="${PIPESTATUS[0]}" received="${PIPESTATUS[1]}"
   PASSWORD=''
   if [ "${code}" -ne 0 ] && [ "${code}" -ne 255 ] && [ "${received}" -ne 0 ]; then
     printf 'FAIL sudo -- deploy.sh did not start on the box: sudo refused it (a wrong password, or no sudo rule for the docker group; ssh printed why)\n'
-  elif [ "${code}" -eq 255 ] && [ "${received}" -ne 0 ]; then
+  elif [ "${code}" -eq 255 ] && [ "${received}" -eq 1 ]; then
     printf 'FAIL ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias)\n'
+  elif [ "${code}" -eq 255 ] && [ "${received}" -eq 2 ]; then
+    printf 'FAIL ssh -- the connection dropped after the box answered, before deploy.sh printed a PASS or FAIL line; it may have started there -- check .deployed there before you run anything again\n'
   elif [ "${code}" -eq 255 ] && [ "${what}" = rollback ]; then
     printf 'FAIL ssh -- the connection dropped; the rollback may have finished on the box -- check .deployed there before you run anything again\n'
   elif [ "${code}" -eq 255 ]; then
@@ -286,7 +297,11 @@ try_password() {
   code=$?
   case "${code}" in
     0) pass 'sudo -- the box takes the sudo password' ;;
-    255) stop 'ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias); nothing was signed or pushed' ;;
+    # 255, as everywhere else in this tool (#3875): ssh's own failure.
+    255)
+      printf 'FAIL ssh -- the box was not reached over SSH (OYL_VPS_SSH_HOST names the Host alias); nothing was signed or pushed\n'
+      exit 255
+      ;;
     *) stop 'sudo -- the box refused the sudo password (or has no sudo rule for the docker group); nothing was signed or pushed' ;;
   esac
 }

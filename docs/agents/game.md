@@ -1262,7 +1262,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         through the live region
                         (`groupRidePullLengthEvent`). ⚠️ NOT DRAWN ON A
                         PHONE, where a third row does not fit (`theme.css`
-                        §"#3631"; a pad still steps it). **The group's
+                        §"#3631"; a pad still steps it). Since #3700 the
+                        SETUP offers it too (*Your pull on the front*,
+                        `choice.ts` §`GROUP_PULL_SECONDS_CHOICES`, kept on
+                        the device): the ride starts at it, the walkthrough
+                        keeps its 15 s, and the fact keeps it
+                        (`riderPullSeconds`). **The group's
                         target** (#3424): *Slower* and *Faster* under the
                         pull length, one km/h or mph a press in the
                         rider's units (`groupTargetAfter`), no key and no
@@ -2191,6 +2196,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
                         never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        Since #4065 a mapped lake's water lies under the
+                        road beside each sample (`LakeShores.level`), not
+                        its run's lowest; its far shore reaches the ground's
+                        last column (`MAPPED_LAKE_FAR_METRES`); water that
+                        begins anywhere on the ground is looked for
+                        (`MAPPED_WATER_REACH_METRES`); a run is judged by its
+                        whole length across open water and wetland, each
+                        open-water piece drawn
+                        (`MAPPED_LAKE_MIN_PIECE_METRES`); and a lake's water
+                        is drawn on the ground turned round a turning point
+                        (`TerrainMesh.turned`, `TURNED_ROW`). And the relief
+                        may fall but not rise on the mask's `water` where no
+                        lake is drawn (`landform.ts` §`onMappedWater`).
                         ⚠️ Since #3105, on an OPEN-WORLD view only, the
                         map's water under the road and on both sides of it
                         is one crossing as wide as that water

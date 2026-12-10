@@ -435,8 +435,26 @@ export interface RideTestSnapshot {
    * the domain's `TEST_OVER_REASON`, carried here so a screen says it without
    * importing the test player (the demo may not bundle it, #1645). `undefined`
    * while the effort has not ended early.
+   *
+   * ⚠️ **The one sentence about the trainer in a test's cool-down — #3832.**
+   * Set only once the trainer has CONFIRMED the release — its flat road
+   * (#3619) or its floor (#441), @see testOf — and
+   * then `TrainerPanel` says it in its target sentence's place, and nothing
+   * else on the screen says what the trainer holds. Until then the trainer
+   * card's own sentence stands ("Holding 270 W.", "Asked for 50 W — …"),
+   * which is true. Before #3832 this was set the moment the effort ended, and
+   * the test panel said it beside the trainer card's "Holding 50 W.".
    */
   readonly over: string | undefined;
+  /**
+   * Where the cool-down begins on the WRITTEN timeline — #3832: the effort's
+   * written end. With {@link effort}'s `endsAt` it places a rider whose
+   * effort ended early in the cool-down where it is written, so that Now/Next
+   * and the lookahead name the cool-down and not the ramp step the written
+   * timeline has at that second (`workout/now-next.ts` §`plannedElapsed`).
+   * Optional, as {@link effort} is, for a fixture that draws no step.
+   */
+  readonly coolDownStartsAt?: number | undefined;
   /**
    * The effort on the workout's clock — #3685: where it begins, where it
    * ends (as written, or where a stall or *Stop the test* ended it), and the
@@ -3965,6 +3983,8 @@ export function createRideController(options: RideControllerOptions): RideContro
                     power: finished.streams.channels.power,
                     // #3679: the number its steps were shares of.
                     thresholdWatts: testInRide.workout.thresholdWatts,
+                    // #3687: a refusal offers the test again from a starting point it had.
+                    against: testInRide.workout.against,
                   }),
                 }),
           }
@@ -3972,7 +3992,11 @@ export function createRideController(options: RideControllerOptions): RideContro
     // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
     // held apart from the card, so putting the ride away loses no offer. A
     // save with none leaves an earlier unanswered one where it was.
-    if (savedRide?.thresholdTest?.estimate.kind === 'estimate') {
+    // #3687: an "at least" is offered too; a refusal never is.
+    if (
+      savedRide?.thresholdTest !== undefined &&
+      savedRide.thresholdTest.estimate.kind !== 'refused'
+    ) {
       thresholdOffer = {
         activityId: savedRide.activityId,
         offer: savedRide.thresholdTest,
@@ -4360,13 +4384,45 @@ export function createRideController(options: RideControllerOptions): RideContro
     // is a free ride (the ramp's). The 20-minute test's is an ERG ramp: the
     // trainer holds a target, so saying it has eased off is false.
     const releases = test.template.coolDown[0]?.kind === 'free-ride';
+    // #3832: and only once the trainer has confirmed it. Since #3619 the
+    // free ride is ridden one of two ways (`session.ts` §"A free ride on a
+    // flat road"), and either is the trainer easing off:
+    // - the flat road, where the machine takes one: confirmed once the
+    //   session says it landed (`flatRoad`). The session clears it on any
+    //   later write and on any loss of control (`linkLost`, from
+    //   `onControlLost` and `holdWorkoutForReconnect`), so it is never said
+    //   of a trainer this app no longer controls;
+    // - the ease to the machine's floor (`session.ts` §`ease`), where it does
+    //   not or refused the flat road: confirmed when nothing is on the wire,
+    //   the cool-down is asking for a release, and the control client vouches
+    //   that the trainer holds the floor now.
+    // Before that the trainer card's own sentence is the one said.
+    const floor = current.trainer.current?.powerRange.minimum;
+    const atFloor =
+      !state.writing &&
+      state.player.intent.kind === 'release' &&
+      floor !== undefined &&
+      state.holding !== undefined &&
+      state.holding <= floor &&
+      vouchedHolding(state.holding) !== undefined;
+    const released = state.flatRoad || atFloor;
     const over =
-      (endedBy === 'stalled' || endedBy === 'done') && releases ? TEST_OVER_REASON : undefined;
+      (endedBy === 'stalled' || endedBy === 'done') && releases && released
+        ? TEST_OVER_REASON
+        : undefined;
+    // #3832: the effort's WRITTEN end, where the cool-down is on the timeline
+    // the screen draws — blocks counted as the test player counts them.
+    const coolDownBlock = test.template.warmUp.length + test.template.mainSet.blocks.length;
+    const written = current.session.plan().riding;
+    const coolDownStartsAt =
+      written.segments.find((segment) => segment.block >= coolDownBlock)?.startsAt ??
+      written.totalSeconds;
     return {
       kind: test.kind,
       stage,
       endedBy,
       over,
+      coolDownStartsAt,
       // #3685: where the effort is on the workout's clock, and its power.
       effort: { startsAt: effortStartsAt, endsAt: effortEndsAt, power: current.effortPower },
     };

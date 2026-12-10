@@ -327,7 +327,20 @@ export const TONE_LABEL = 'Steady power tone during a workout';
 export const TONE_DESCRIPTION =
   'A continuous tone that rises when your power is over the target and falls when it is ' +
   'under. Silent with no power reading.';
-export const SOUND_SWITCHES_NEED_MASTER = 'These play only while Play sounds during a ride is on.';
+/**
+ * #3765: read under the one switch in front AND with the tone's, inside
+ * Advanced (`aria-describedby`), so it names both sounds rather than "These".
+ */
+export const SOUND_SWITCHES_NEED_MASTER =
+  'The block-change notes and the steady power tone play only while Play sounds during a ride is on.';
+/**
+ * #3765: the ride sounds' ⓘ says where the tone's switch is, since #3663 put
+ * it first in the group's Advanced disclosure. ⚠️ Draft wording for the owner.
+ */
+export const TONE_HELP =
+  'A steady tone during a workout that rises when your power is over the target and falls ' +
+  'when it is under, off unless you turn it on with its switch under Advanced, at the end of ' +
+  'Look and sound.';
 
 /**
  * Sounds during a ride — #400. Off by default, kept on this device beside the
@@ -372,15 +385,16 @@ function SoundsPanel({
         level={3}
         id="oyl-sounds-heading"
         help={
+          // #3765: where each switch really is — the block notes' under the
+          // master, the tone's in the group's Advanced disclosure (#3663).
           <p className="oyl-muted">
-            Three sounds during a ride, as well as anything your screen reader says, each switched
-            on its own under Play sounds during a ride. Two rising notes when a workout block
-            changes, on unless you turn them off. A steady tone during a workout that rises when
-            your power is over the target and falls when it is under, off unless you turn it on. And
-            one low note as each distance-to-go mark passes in the game. That note plays only with
-            its spoken sentence, so it needs announcements turned on above, with &ldquo;Say the
-            distance to go&rdquo; set to a distance. The tone is silent whenever there is no power
-            reading.
+            Three sounds during a ride, as well as anything your screen reader says. All three play
+            only while Play sounds during a ride is on, and two have a switch of their own. Two
+            rising notes when a workout block changes, on unless you turn them off with their switch
+            below. {TONE_HELP} And one low note as each distance-to-go mark passes in the game. That
+            note plays only with its spoken sentence, so it needs announcements turned on above,
+            with &ldquo;Say the distance to go&rdquo; set to a distance. The tone is silent whenever
+            there is no power reading.
           </p>
         }
       >
@@ -583,14 +597,16 @@ function MenuSoundsPanel({
 }
 
 /**
- * Music in the menus — #2056. On by default (owner ruling 2 of 2026-11-03),
+ * Music on the Home screen — #2056, and Home only since #4013 (the owner's
+ * ruling of 2026-12-08). On by default (owner ruling 2 of 2026-11-03),
  * kept on this device in the mix itself (`game/audio-mix.ts`), because music
  * has no older key of its own. Its switch is the music bus's mute and its
  * slider the bus's volume: a rider who switches it off keeps the volume for
  * when they switch it back, as the two panels of sounds do.
  *
  * The header's *Mute all sound* silences it with everything else; this is the
- * way to silence music alone. It never plays during a ride (#2058).
+ * way to silence music alone. It never plays during a ride (#2058), nor on
+ * any screen but Home (#4013, `shell/menu-music.ts` §`heardHere`).
  */
 function MusicPanel({
   storage,
@@ -620,8 +636,9 @@ function MusicPanel({
         id="oyl-music-heading"
         help={
           <p className="oyl-muted">
-            A music loop in the menus, from your first press. It never plays during a ride, and Mute
-            all sound at the top of every menu screen silences it with every other sound.
+            A music loop on the Home screen, from your first press there. It fades out when you
+            leave Home and never plays during a ride, and Mute all sound at the top of every menu
+            screen silences it with every other sound.
           </p>
         }
       >
@@ -637,7 +654,7 @@ function MusicPanel({
               save({ ...music, muted: !event.currentTarget.checked });
             }}
           />{' '}
-          Play music in the menus
+          Play music on the Home screen
         </label>
       </p>
       <p className="oyl-volume-row">
@@ -806,7 +823,7 @@ export function LookAndSoundGroup({
 
       {/*
           #2056: the music's own switch and volume, beside the menus' sounds —
-          music plays in the menus and nowhere else (#2058).
+          music plays on Home and nowhere else (#2058, #4013).
         */}
       <MusicPanel storage={storage} output={soundOutput} />
 

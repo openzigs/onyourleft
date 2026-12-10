@@ -183,7 +183,12 @@ test.describe('#1028 — the ride chooser shows a ride’s name on one line', ()
       expect(now.whiteSpace).toBe('nowrap');
       // A name too long for the box is cut at the content box, short of the
       // chevron, which is drawn in a right padding of its own.
-      expect(now.cut, 'the fixture’s name fits, so nothing here is cut').toBe(true);
+      // #4010: since the picker reads at the body size and a label lost its
+      // second date, the fixture's long name fits a landscape tablet's 1112 px
+      // whole; it is still cut upright and on a phone, where this is asserted.
+      if (viewport.width < 1000) {
+        expect(now.cut, 'the fixture’s name fits, so nothing here is cut').toBe(true);
+      }
       expect(now.overflowClipMargin).toBe('content-box');
       expect(now.paddingRight, 'no room for the chevron').toBeGreaterThanOrEqual(32);
       expect(now.backgroundImage, 'the chevron is not drawn').toContain('linear-gradient');

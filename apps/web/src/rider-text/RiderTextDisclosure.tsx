@@ -19,11 +19,15 @@ import {
 export const RIDER_TEXT_DISCLOSURE_ID = 'oyl-rider-text-disclosure';
 
 /**
- * Where a box or panel's disclosure is (#3646): `'here'`, under it, as a
- * ride's page draws its note's; or `'above'`, drawn once by the page at
- * {@link RIDER_TEXT_DISCLOSURE_ID}, which the control names as its description.
+ * Where a box or panel's disclosure is (#3646): `'here'`, under it, whole; or
+ * `'above'`, drawn once by the page at {@link RIDER_TEXT_DISCLOSURE_ID}, which
+ * the control names as its description. A ride's note has a third place,
+ * `'brief'` (#4009, `RiderTextBox.tsx`).
  */
 export type RiderTextDisclosurePlace = 'here' | 'above';
+
+/** #4009: what the brief disclosure's press says. */
+export const HOW_NOTES_ARE_USED = 'How notes are used';
 
 export function RiderTextDisclosure({
   id,
@@ -38,5 +42,29 @@ export function RiderTextDisclosure({
       </p>
       <p className="oyl-muted">{RIDER_TEXT_MODEL_WARNING}</p>
     </KeptVisible>
+  );
+}
+
+/**
+ * A ride's note's disclosure — #4009. The whole of it was some twenty lines
+ * under a four-line box on every ride's page. The LEAD — where the note is
+ * kept, and that it goes to the rider's instance and their model — stays on
+ * the screen (#666: what leaves the device and to whom), and the rest, what
+ * the instance does with it and why a model reading it matters, is one press
+ * away under *How notes are used*. Settings → AI analysis still shows it whole
+ * ({@link RiderTextDisclosure}).
+ */
+export function RiderTextDisclosureBrief(): JSX.Element {
+  return (
+    <>
+      <KeptVisible>
+        <p className="oyl-muted">{RIDER_TEXT_DISCLOSURE_LEAD}</p>
+      </KeptVisible>
+      <details className="oyl-rider-text__how">
+        <summary>{HOW_NOTES_ARE_USED}</summary>
+        <p className="oyl-muted">{RIDER_TEXT_DISCLOSURE_DETAIL}</p>
+        <p className="oyl-muted">{RIDER_TEXT_MODEL_WARNING}</p>
+      </details>
+    </>
   );
 }

@@ -110,6 +110,18 @@ export interface SimulatedTrainerOptions {
    * layer — a step-down the machine does not confirm (#2348).
    */
   readonly refuseTargetsBelow?: number;
+  /**
+   * Whether the machine says it takes Set Indoor Bike Simulation Parameters
+   * (FTMS Target Setting bit 13), which is what lets a workout ride a free
+   * stretch as a flat road (#3619). Default `true`; `false` is a machine that
+   * can only be eased to its floor (#441).
+   */
+  readonly canSimulate?: boolean;
+  /**
+   * Refuse every `0x11` Set Indoor Bike Simulation Parameters at the ATT
+   * layer — a machine that claims bit 13 and does not take the flat road.
+   */
+  readonly refuseSimulation?: boolean;
 }
 
 /**
@@ -158,6 +170,9 @@ export function simulatedOpenTrainer(
             ) {
               return Promise.reject(new Error('write not permitted'));
             }
+            if (options.refuseSimulation === true && value[0] === 0x11) {
+              return Promise.reject(new Error('write not permitted'));
+            }
             const outcome = controlPoint.write(requestFromOctets(value));
             if (outcome.kind === 'att-error') {
               return Promise.reject(new Error(outcome.error));
@@ -170,7 +185,7 @@ export function simulatedOpenTrainer(
         { powerRange },
       ),
       canSetPower: true,
-      canSimulate: true,
+      canSimulate: options.canSimulate ?? true,
       powerRange,
     };
     return Promise.resolve({

@@ -212,7 +212,9 @@ describe('a mapped lake beside the road is drawn — #2658', () => {
 
   it('draws none for water too short, too far out or too narrow', () => {
     expect(lakesOf(LEVEL, maskBeside(LEVEL, 'water', 'lake', 800, 1_000, 30, 200))).toEqual([]);
-    expect(lakesOf(LEVEL, maskBeside(LEVEL, 'water', 'lake', 800, 1_600, 130, 240))).toEqual([]);
+    // #4065: too far out is past the ground's last column; 130 m out was too
+    // far until then, and is drawn now (`far-sea.test.ts`).
+    expect(lakesOf(LEVEL, maskBeside(LEVEL, 'water', 'lake', 800, 1_600, 405, 600))).toEqual([]);
     expect(lakesOf(LEVEL, maskBeside(LEVEL, 'water', 'lake', 800, 1_600, 30, 40))).toEqual([]);
     // Wide enough from the road's edge, but not once the verge is the road's:
     // its shore is held 8 m out since #2754 (16 m before), and 8 to 25 m is
