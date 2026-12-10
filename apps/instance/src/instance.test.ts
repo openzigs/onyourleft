@@ -3096,7 +3096,17 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly ownKey?: boolean;
     /** The operator turns the hosted model off for riders. */
     readonly hostedOff?: boolean;
+    /**
+     * #4075: the rider's consent to the service recorded before Share mode
+     * was on, so not to the shared key (`shared` absent), whatever `share` says.
+     */
+    readonly consentBeforeShare?: boolean;
+    /** Make the start's Share-mode sweep fail (#3991): no consent can be deleted. */
+    readonly sweepFails?: boolean;
+    /** Whose ride it is (#4075): `RIDER`'s unless said; the operator holds the key. */
+    readonly athleteId?: string;
   }) {
+    const who = options.athleteId ?? RIDER;
     // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
     const pick = { kind: 'text' as const, text: ATTACK, usage: { prompt: 900, completion: 12 } };
     const line = {
@@ -3113,7 +3123,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       await write.registerAthlete(registrationFixture(OPERATOR));
       await write.registerAthlete(registrationFixture(RIDER));
       await write.putSyncItem({
-        athleteId: RIDER,
+        athleteId: who,
         kind: 'masking',
         key: MASKING_ITEM_KEY,
         body: new TextEncoder().encode(GUARD_BODY),
@@ -3140,13 +3150,26 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         // the shared key, as the app records it there; a start in Share mode
         // withdraws any that was not.
         await agree.putHostedConsent({
-          athleteId: RIDER,
+          athleteId: who,
           origin: HOSTED.origin,
           recordedAt: 1,
-          ...(options.share ? { shared: true } : {}),
+          ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
+            ? { shared: true }
+            : {}),
         });
       } finally {
         await agree.close();
+      }
+    }
+    if (options.sweepFails === true) {
+      const database = openDatabase(path);
+      try {
+        database.exec(
+          `CREATE TRIGGER refuse_consent_delete BEFORE DELETE ON athlete_hosted_consent
+           BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+        );
+      } finally {
+        database.close();
       }
     }
     if (options.ownKey === true || options.hostedOff === true) {
@@ -3198,14 +3221,14 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     await instance.jobsRecovered;
     const tactics = instance.tactics();
     if (tactics === undefined) throw new Error('no tactics');
-    const caller = { athleteId: RIDER } as Caller;
+    const caller = { athleteId: who } as Caller;
     /** What the store holds of December's spend and the rider's counters. */
     const metered = async () => {
       const read = openServingStore(path);
       try {
         return {
           month: await read.hostedAiMonth('2026-12'),
-          usage: await read.hostedAiUsage(RIDER, '2026-12'),
+          usage: await read.hostedAiUsage(who, '2026-12'),
         };
       } finally {
         await read.close();
@@ -3311,6 +3334,64 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         expect(await ride.metered()).toMatchObject({
           month: { reserved: 0, spent: 0 },
           usage: { rideMinutes: 0 },
+        });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['the start’s sweep withdraws it', false],
+      ['the start’s sweep fails, and only the check at offer refuses it', true],
+    ] as const)(
+      'offers nothing on a consent to the service given before Share mode, then a Share-mode start: %s; agreeing again offers it (#4075)',
+      async (_, sweepFails) => {
+        const ride = await hostedRide({
+          allowance: MINUTES,
+          share: true,
+          consentBeforeShare: true,
+          sweepFails,
+        });
+        try {
+          const { tactics, caller } = ride;
+          // Read back as the app reads it: the ride AI's status, and the hosted settings.
+          expect(await tactics.status(caller)).toMatchObject({
+            offered: false,
+            hosted: false,
+            modelAddress: null,
+          });
+          expect(await tactics.decide(caller, { input: TACTICS_INPUT })).toEqual({
+            ok: false,
+            code: 'local_unavailable',
+          });
+          expect(ride.bodies).toStrictEqual([]);
+          expect(await ride.metered()).toMatchObject({
+            month: { reserved: 0, spent: 0 },
+            usage: { rideMinutes: 0 },
+          });
+          // Agreeing to the shared key, as the app asks the rider to: offered.
+          const agreed = await ride.instance
+            .hostedSettings()
+            ?.recordConsent(caller, { endpoint: HOSTED.origin });
+          expect(agreed?.ok).toBe(true);
+          expect(await tactics.status(caller)).toMatchObject({
+            offered: true,
+            hosted: true,
+            modelAddress: HOSTED.origin,
+          });
+        } finally {
+          await ride.model.close();
+        }
+      },
+    );
+
+    it('offers it to the key’s holder on their own consent to the service, which is never the shared key’s (#4075)', async () => {
+      const ride = await hostedRide({ allowance: MINUTES, share: true, athleteId: OPERATOR });
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: true,
+          hosted: true,
+          modelAddress: HOSTED.origin,
         });
       } finally {
         await ride.model.close();
