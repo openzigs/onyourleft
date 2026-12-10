@@ -26,17 +26,19 @@
  * demand and the handle outlives the batch, so "without re-finding the file"
  * costs a second read of one file rather than retaining three hundred.
  *
- * ## GPX only, and that is the format and not a shortcut
+ * ## GPX, TCX and FIT — #2741
  *
- * `routes/save.ts` reads GPX and nothing else, so this does too. A FIT or TCX
- * file carries no verdict from `course-shaped.ts` either, which is what keeps
- * the screen from offering something it cannot do.
+ * `routes/save.ts`'s `routeFromFileBytes` reads all three (#2740's decoders),
+ * so this does too, and `read-activity-file.ts` judges every format's course
+ * verdict so the screen offers it for each. Until #2741 it was GPX only, and a
+ * FIT or TCX row carried no verdict so the screen offered nothing it could not
+ * do.
  */
 
 import { unixSeconds, type UnixSeconds } from '@onyourleft/domain';
 import type { AthleteId, RouteId, RouteRecord } from '@onyourleft/store';
 
-import { routeFromGpx } from '../routes/save';
+import { routeFromFileBytes } from '../routes/save';
 import { courseNote } from './course-shaped';
 import type { ImportOutcome, ImportSource } from './import-batch';
 import type { CourseStore } from './store-port';
@@ -117,25 +119,24 @@ export interface RouteFromImportOptions {
  * with a blank page.
  *
  * ⚠️ **The route is `private`, and there is no parameter here that could make
- * it anything else.** `routeFromGpx` applies ADR 0004 decision A and #73's
+ * it anything else.** `routeFromFileBytes` applies ADR 0004 decision A and #73's
  * fourth criterion, and a route arriving by this path is a route arriving the
  * same way as any other.
  */
 export async function routeFromImportedFile(
   options: RouteFromImportOptions,
 ): Promise<CourseImportOutcome> {
-  let text: string;
+  let bytes: Uint8Array;
   try {
-    const bytes = await options.source.bytes();
-    // `fatal: true`, like `readActivityFile`'s XML arm: bytes that are not
-    // valid UTF-8 make a file whose text cannot be believed rather than a file
-    // with an odd character in it.
-    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    bytes = await options.source.bytes();
   } catch {
     return { status: 'refused', message: COURSE_UNREADABLE };
   }
 
-  const outcome = routeFromGpx(text, {
+  // `routeFromFileBytes` decodes text with `fatal: true`, like
+  // `readActivityFile`'s XML arm: bytes that are not UTF-8 make a file whose
+  // text cannot be believed rather than one with an odd character in it.
+  const outcome = routeFromFileBytes(bytes, {
     id: options.id,
     owner: options.owner,
     fileName: options.source.fileName,

@@ -272,6 +272,7 @@ describe('read back from the real store (docs/agents/quality-gate.md §5)', () =
         setActivityMayBeRaced: async (owner, id, wanted) =>
           store.setActivityMayBeRaced(owner, id, wanted),
         getRoute: async (owner, id) => store.getRoute(owner, id),
+        putRoute: async (record) => store.putRoute(record),
       };
       try {
         const section = await open({ athleteId: ATHLETE_A, store: slow }, ride.id);
