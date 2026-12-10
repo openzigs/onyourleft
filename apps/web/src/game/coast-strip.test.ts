@@ -32,6 +32,7 @@ import { BARE_SURFACES, landClassMask, type LandClassMask } from './land-class';
 import { TERRAIN_COLUMN_OFFSETS, terrainHeightAt } from './landform';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
+import { anchorScenery } from './scenery-anchor';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
@@ -541,5 +542,47 @@ describe('#4065 the map’s water beside the way home from a turning point', () 
         ).toBeCloseTo(drawnTop(frame.vertices, frame.indices, x, z), 1);
       }
     }
+  });
+  it('leaves an open-world view’s place relief on the map’s water, as terrainHeightAt does', () => {
+    // An open-world view keys its relief to its place (`anchorScenery`), whose
+    // hills are not the route's: the mask's water takes none of them down,
+    // and the mesh agrees with `terrainHeightAt`, whose anchored branch
+    // returns before any mask is asked.
+    const open = northRoute(3_000, () => 10);
+    anchorScenery(open, { seed: scatterSeed(open), origin: 0 });
+    const originOpen = corridorOrigin(open);
+    const sea = landClassMask(
+      corridorOf([
+        landBeside(open, originOpen, 'landuse', 'wetland', 900, 1_100, 16, 120),
+        landBeside(open, originOpen, 'water', 'ocean', 600, 1_800, 250, 600),
+        landBeside(open, originOpen, 'landuse', 'wetland', 900, 1_100, -16, -120),
+        landBeside(open, originOpen, 'water', 'ocean', 600, 1_800, -250, -600),
+      ]),
+    );
+    const start = atStartLine(open);
+    const meshAt = (along: number) => {
+      const state = { ...start, ride: { ...start.ride, distance: metres(along) } };
+      return sceneFrame({ profile: open, origin: originOpen, state, landClass: sea }).terrain.mesh;
+    };
+    let rises = 0;
+    for (const along of [900, 1_000, 1_100]) {
+      const mesh = meshAt(along);
+      const road = drawnTop(
+        mesh.vertices,
+        mesh.indices,
+        ...besideRoad(open, originOpen, along, 3.6),
+      );
+      for (const lateral of [-415, -360, -300, 300, 360, 415]) {
+        const [x, z] = besideRoad(open, originOpen, along, lateral);
+        const top = drawnTop(mesh.vertices, mesh.indices, x, z);
+        if (top > road + 0.5) rises += 1;
+        expect(
+          terrainHeightAt(open, originOpen, scatterSeed(open), along, lateral, sea),
+          `at ${String(along)}, ${String(lateral)} m out`,
+        ).toBeCloseTo(top, 1);
+      }
+    }
+    // The case is not empty: the place's relief does rise over this water.
+    expect(rises).toBeGreaterThan(0);
   });
 });

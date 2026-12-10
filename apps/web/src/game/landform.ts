@@ -813,7 +813,12 @@ export function terrainCorridor(
         // the relief may fall as it did before #2101: the owner's ruling of
         // 2026-11-04. @see SEAM_CREST_FADE_METRES
         // #4065: and none at all on the map's water. @see onMappedWater
-        const crest = onMappedWater(land, mappedRoute, x, z) ? 0 : flat * crestShare;
+        // Asked only past the clear band, where the relief is zero and `crest`
+        // cannot change the height: as `terrainHeightAt` does.
+        const crest =
+          mappedRoute && lateral > RELIEF_CLEAR_METRES && onMappedWater(land, true, x, z)
+            ? 0
+            : flat * crestShare;
         const fall = Math.min(hold, RELIEF_SLOPE * Math.abs(line - lateral));
         // #3094: an open-world view's relief is its place's, levelled beside
         // every street the ride holds as well as this road.
