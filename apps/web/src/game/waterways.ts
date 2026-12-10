@@ -314,10 +314,21 @@ export const LAKE_ENCLOSURE_METRES = 600;
 
 /**
  * #2658: how far out from the road's edge the map's water is looked for,
- * either side, in metres: **100**. Water that begins further out is not
- * beside the road, and the ground's own relief is drawn there.
+ * either side, in metres: **395**, so water at least
+ * {@link MAPPED_LAKE_MIN_WIDTH_METRES} wide that begins anywhere on the
+ * ground ({@link MAPPED_LAKE_FAR_METRES}' 420 m, less the road's half-width
+ * and that width) is a lake. Water that begins further out is past the
+ * ground's last column, and nothing is drawn there.
+ *
+ * ⚠️ **100 until #4065**, on the reading that "water that begins further out
+ * is not beside the road, and the ground's own relief is drawn there". The
+ * relief stood on the map's sea: hills of grass up to 13 m high where the
+ * minimap draws open water. Measured on 2026-12-09 on the owner's tablet, on
+ * the owner's coastal route (the place is not named): the sea beside the way
+ * home from a turning point began 180 to 355 m out, and was drawn as grass
+ * 5.6 m high at 150 m out and 12.8 m at 200 m, above a road at 0.4 m.
  */
-export const MAPPED_WATER_REACH_METRES = 100;
+export const MAPPED_WATER_REACH_METRES = 395;
 
 /**
  * #2658: the step the search for the map's water takes outward from the
@@ -386,6 +397,16 @@ export const MAPPED_LAKE_NEAR_METRES = 8;
  * each end of every run of the map's water, where the map has it at the road.
  */
 export const MAPPED_LAKE_TAPER_METRES = 20;
+
+/**
+ * #4065: the shortest piece of a mapped run of water that is drawn on its
+ * own, in metres: **40**, its two tapers ({@link MAPPED_LAKE_TAPER_METRES}),
+ * so it reaches its whole width. A run of the map's water is split where it
+ * changes between open water and wetland, and each piece is drawn as its own
+ * lake, but the run is judged long enough by its whole length
+ * ({@link LAKE_MIN_LENGTH_METRES}), not each piece's: see {@link mappedLakes}.
+ */
+export const MAPPED_LAKE_MIN_PIECE_METRES = MAPPED_LAKE_TAPER_METRES * 2;
 
 /**
  * #2658: how far above its water a mapped wetland's ground stands, in
@@ -1025,8 +1046,18 @@ interface MappedRun {
 /**
  * The lakes the map puts beside the road — #2658. On each side, every run of
  * {@link mappedWaterAt} at least {@link LAKE_MIN_LENGTH_METRES} long, broken
- * where the water changes between open water and wetland or where the road
- * rises or falls more than {@link MAPPED_LAKE_RISE_METRES} within it. Since
+ * where the road rises or falls more than {@link MAPPED_LAKE_RISE_METRES}
+ * within it, and drawn as one lake for each piece of it that is open water or
+ * wetland throughout, at least {@link MAPPED_LAKE_MIN_PIECE_METRES} long.
+ *
+ * ⚠️ **The run is judged by its whole length, not each piece's** — #4065.
+ * Until then a change between open water and wetland ended the run, and each
+ * piece had to be 300 m long by itself. Measured on 2026-12-09 on the owner's
+ * tablet, on the owner's coastal route (the place is not named): beside the
+ * way home from a turning point, wetland for about 290 m, then open water
+ * 6 to 16 m from the road for about 110 m, then wetland again. Every piece
+ * was dropped, and the minimap's open water beside the road was drawn as
+ * grass and a fence. Since
  * #2754 a lake keeps its run's shores sample by sample ({@link LakeShores},
  * each the middle of it and its neighbours, so one stray cell is not a
  * cove), its near shore no nearer than {@link MAPPED_LAKE_NEAR_METRES}. Since
@@ -1057,17 +1088,18 @@ function mappedLakes(
   const lakes: Lake[] = [];
   for (const side of [1, -1] as const) {
     let run: MappedRun | undefined;
-    const finish = (): void => {
-      if (run === undefined) return;
-      const { from, to, floor, wetland } = run;
-      const nears = middles(run.nears).map((near) => Math.max(MAPPED_LAKE_NEAR_METRES, near));
-      const fars = middles(run.fars).map((far) => Math.min(MAPPED_LAKE_FAR_METRES, far));
+    // #4065: the pieces of the run so far, each open water or wetland throughout.
+    const pieces: MappedRun[] = [];
+    const draw = (piece: MappedRun): void => {
+      const { from, to, floor, wetland } = piece;
+      const shortest = wetland ? LAKE_MIN_LENGTH_METRES : MAPPED_LAKE_MIN_PIECE_METRES;
+      if (to - from < shortest || lakes.length >= MAXIMUM_WATERWAYS) return;
+      const nears = middles(piece.nears).map((near) => Math.max(MAPPED_LAKE_NEAR_METRES, near));
+      const fars = middles(piece.fars).map((far) => Math.min(MAPPED_LAKE_FAR_METRES, far));
       const levels = lowestWithin(
-        run.roads,
+        piece.roads,
         Math.round(MAPPED_LAKE_LEVEL_REACH_METRES / spacing),
       ).map((road) => road - LAKE_BELOW_ROAD_METRES);
-      run = undefined;
-      if (to - from < LAKE_MIN_LENGTH_METRES || lakes.length >= MAXIMUM_WATERWAYS) return;
       const widths = fars.map((far, at) => far - (nears[at] as number));
       if (median(widths) < MAPPED_LAKE_MIN_WIDTH_METRES) return;
       lakes.push({
@@ -1086,6 +1118,22 @@ function mappedLakes(
         ...(wetland ? { wetland: true } : {}),
       });
     };
+    // A piece ends where the water changes between open water and wetland.
+    const endPiece = (): void => {
+      if (run !== undefined) pieces.push(run);
+      run = undefined;
+    };
+    // The run ends where the water does or the road rises too far: judged
+    // whole, and if it is long enough each piece is drawn.
+    const finish = (): void => {
+      endPiece();
+      const first = pieces[0];
+      const last = pieces[pieces.length - 1];
+      if (first !== undefined && last !== undefined) {
+        if (last.to - first.from >= LAKE_MIN_LENGTH_METRES) pieces.forEach(draw);
+      }
+      pieces.length = 0;
+    };
     for (let index = 0; index < samples; index += 1) {
       const at = Math.min(total, index * spacing);
       const frame = drawnRoadFrame(profile, origin, at);
@@ -1094,10 +1142,11 @@ function mappedLakes(
       if (
         run !== undefined &&
         (water === undefined ||
-          water.wetland !== run.wetland ||
           Math.max(run.top, elevation) - Math.min(run.floor, elevation) > MAPPED_LAKE_RISE_METRES)
       ) {
         finish();
+      } else if (run !== undefined && water !== undefined && water.wetland !== run.wetland) {
+        endPiece();
       }
       if (water === undefined) continue;
       run ??= {
@@ -2160,7 +2209,10 @@ export function waterSurface(
       }
       strip(base);
       // #4065: and over the ground turned round a turning point, where it is
-      // shaped for this lake.
+      // shaped for this lake. Not a channel's: its water is laid on the drawn
+      // ground row by row (`drapedHeight`, above), and `turnedWater` lays only
+      // a lake's level water, so a channel's stops at the last drawn row, as
+      // it did before #4065.
       if (ground?.turned !== undefined && lake.channel === undefined) {
         turnedWater(lake, ground.turned, normals);
       }

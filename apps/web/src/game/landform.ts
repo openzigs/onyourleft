@@ -569,8 +569,12 @@ export function terrainHeightAt(
   // #1547: each column's own hold, at where that column stands beside the
   // drawn road — the point the mesh's vertex is built at.
   const levelsLand = land.levellingBytes > 0 && lateral > RELIEF_CLEAR_METRES;
+  // #4065: and no hill on the map's water, as the mesh's column there has none.
+  const mappedRoute = land.bytes > 0 && anchor === undefined && lateral > RELIEF_CLEAR_METRES;
   const frame =
-    levelsLand || anchor !== undefined ? drawnRoadFrame(profile, origin, wrapped) : undefined;
+    levelsLand || mappedRoute || anchor !== undefined
+      ? drawnRoadFrame(profile, origin, wrapped)
+      : undefined;
   if (frame === undefined || !levelsLand) {
     LEVEL_HOLDS[0] = Number.POSITIVE_INFINITY;
     LEVEL_HOLDS[1] = Number.POSITIVE_INFINITY;
@@ -594,9 +598,36 @@ export function terrainHeightAt(
     const near = height(inner, fromHold);
     return near + (height(outer, toHold) - near) * share;
   }
-  const from = groundHeight(road, fields, inner, shaped(inner), fromHold, fromHold);
-  const to = groundHeight(road, fields, outer, shaped(outer), toHold, toHold);
+  const crest = (offset: number, hold: number): number =>
+    frame !== undefined &&
+    onMappedWater(
+      land,
+      mappedRoute,
+      frame.x + frame.normalX * offset * sign,
+      frame.z + frame.normalZ * offset * sign,
+    )
+      ? 0
+      : hold;
+  const from = groundHeight(road, fields, inner, shaped(inner), fromHold, crest(inner, fromHold));
+  const to = groundHeight(road, fields, outer, shaped(outer), toHold, crest(outer, toHold));
   return from + (to - from) * share;
+}
+
+/**
+ * Whether the ground at `(x, z)` beside a route is on the map's water — #4065:
+ * the mask's `water`, open water or wetland. There the invented relief may
+ * fall but not rise (`groundHeight`'s `crest`), so no hill of grass stands on
+ * the map's sea where no lake is drawn over it: water further out than a
+ * nearer lake or wetland beside the road ({@link waterways}' mapped lakes
+ * take the first water out from the road on each side), or a wetland shorter
+ * than a lake. Measured on 2026-12-09 on the owner's coastal route (the
+ * place is not named): beside the way home from a turning point, wetland
+ * from 16 m out with the sea behind it from 250 m, and the relief stood 16 to
+ * 19 m high on the sea there. `mapped` is false where it does not apply: no
+ * mask, or an open-world view, whose relief is its place's.
+ */
+function onMappedWater(land: LandClassMask, mapped: boolean, x: number, z: number): boolean {
+  return mapped && land.classAt(x, z) === 'water';
 }
 
 /**
@@ -689,6 +720,8 @@ export function terrainCorridor(
   // #2700: and the bare ground only where the mask holds any class at all.
   // Lent, so a row no pass below writes — a sunk one — must read as grown.
   const mapped = land.bytes > 0;
+  // #4065: a route's ground stands no hill on the map's water.
+  const mappedRoute = mapped && anchor === undefined;
   surfaces.fill(0);
 
   for (let row = 0; row < rows; row += 1) {
@@ -779,7 +812,8 @@ export function terrainCorridor(
         // And no higher than the road within it, near a seam, while past it
         // the relief may fall as it did before #2101: the owner's ruling of
         // 2026-11-04. @see SEAM_CREST_FADE_METRES
-        const crest = flat * crestShare;
+        // #4065: and none at all on the map's water. @see onMappedWater
+        const crest = onMappedWater(land, mappedRoute, x, z) ? 0 : flat * crestShare;
         const fall = Math.min(hold, RELIEF_SLOPE * Math.abs(line - lateral));
         // #3094: an open-world view's relief is its place's, levelled beside
         // every street the ride holds as well as this road.

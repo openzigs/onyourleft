@@ -49,7 +49,8 @@ import { FIXTURE_LATITUDE } from './route-fixtures-testing';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame } from './terrain';
-import { MAPPED_LAKE_NEAR_METRES } from './waterways';
+import { TERRAIN_COLUMN_OFFSETS } from './landform';
+import { MAPPED_LAKE_NEAR_METRES, TURNED_ROW } from './waterways';
 
 const METRES_PER_DEGREE_LATITUDE = 111_320;
 
@@ -197,8 +198,39 @@ function comingUpToTheEnd(land: LandClassMask, at: number = LEG_METRES - 60) {
     vertices: water.surface.vertices.slice(),
     indices: water.surface.indices.slice(),
   };
+  // The row the turned rows are swung round, and its normal: from its two
+  // road-edge vertices, side 0 the normal's side (`landform.ts` §`TerrainMesh`).
+  const turnedRows = terrain.mesh.turned;
+  const first = turnedRows?.roles.findIndex((role) => role === TURNED_ROW) ?? -1;
+  const row = first < 0 ? 0 : (turnedRows?.anchor[first] ?? 0);
+  const columns = TERRAIN_COLUMN_OFFSETS.length;
+  const right = row * 2 * columns * 3;
+  const left = (row * 2 + 1) * columns * 3;
+  const [rx, rz] = [
+    terrain.mesh.vertices[right] as number,
+    terrain.mesh.vertices[right + 2] as number,
+  ];
+  const [lx, lz] = [
+    terrain.mesh.vertices[left] as number,
+    terrain.mesh.vertices[left + 2] as number,
+  ];
+  const width = Math.hypot(rx - lx, rz - lz);
+  const anchor = {
+    x: (rx + lx) / 2,
+    z: (rz + lz) / 2,
+    normalX: (rx - lx) / width,
+    normalZ: (rz - lz) / width,
+  };
+  // The turned rows' angles, in order round the end.
+  const angles: number[] = [];
+  terrain.mesh.turned?.roles.forEach((role, at) => {
+    if (role === TURNED_ROW) angles.push(terrain.mesh.turned?.angle[at] ?? Number.NaN);
+  });
+  angles.sort((a, b) => a - b);
   return {
     turned: terrain.mesh.turned !== undefined,
+    anchor,
+    angles,
     groundAt: (x: number, z: number) => drawnTop(ground.vertices, ground.indices, x, z),
     waterAt: (x: number, z: number) => drawnTop(surface.vertices, surface.indices, x, z),
   };
@@ -284,6 +316,34 @@ describe('#4065 the sea past the end of a road ridden out and back', () => {
       const where = `${String(ahead)} m past the end, ${String(lateral)} m over`;
       if (lateral > 0) expect(waterOnTop(drawn, x, z), where).toBe(true);
       else expect(drawn.waterAt(x, z), where).toBeNaN();
+    }
+  });
+
+  it('runs the turned water on under the bank, as beside the road, so it meets the ground', () => {
+    // Beside the road a lake's water is drawn `LAKE_SURFACE_PAST_SHORE_METRES`
+    // past each shore, under the bank, so it meets the ground rather than
+    // stopping short of it. With the sea 30 m out on both sides, the anchor's
+    // shore is the way out's, so swung round the end the water's edge is
+    // where it is beside the anchor: not 2 m further out, with the bank's
+    // foot showing between.
+    const drawn = comingUpToTheEnd(sea(30, 30));
+    const { x, z, normalX, normalZ } = drawn.anchor;
+    // Where the drawn water begins, out along a ray swung from the anchor's
+    // normal towards straight on, the normal turned a quarter: (normalZ, −normalX).
+    const edge = (swung: number): number => {
+      const [cos, sin] = [Math.cos(swung), Math.sin(swung)];
+      const [acrossX, acrossZ] = [normalX * cos + normalZ * sin, normalZ * cos - normalX * sin];
+      for (let out = 4; out <= 80; out += 0.25) {
+        if (!Number.isNaN(drawn.waterAt(x + acrossX * out, z + acrossZ * out))) return out;
+      }
+      return Number.NaN;
+    };
+    const beside = edge(0);
+    expect(beside).not.toBeNaN();
+    // At three of the turned rows' own angles, short of the quarter turn.
+    expect(drawn.angles.length).toBeGreaterThan(4);
+    for (const swung of drawn.angles.slice(1, 4)) {
+      expect(Math.abs(edge(swung) - beside), `swung ${swung.toFixed(2)}`).toBeLessThan(0.5);
     }
   });
 
