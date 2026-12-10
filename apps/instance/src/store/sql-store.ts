@@ -3539,6 +3539,105 @@ const analysisEventFrom = (row: Selectable<AnalysisEventTable>): AnalysisEvent =
   at: row.at,
 });
 
+/**
+ * Each recovery address the athlete holds, as its HMAC-SHA-256 under the
+ * instance's free-write-up key, in hex (#3987, migration 0065). The address
+ * itself is never written beside its count; this is the only form it takes.
+ *
+ * The key is made, from the platform's cryptographic random source, the
+ * first time a write (`make`) needs it. A read finds none before then, and
+ * then no address can have a count, so it answers none.
+ */
+async function freeWriteUpAddresses(
+  db: Kysely<InstanceDatabase>,
+  athleteId: string,
+  make: boolean,
+): Promise<readonly string[]> {
+  const held = await db
+    .selectFrom('recovery_email')
+    .select('address')
+    .where('athlete_id', '=', athleteId)
+    .execute();
+  if (held.length === 0) return [];
+  if (make) {
+    await db
+      .insertInto('hosted_ai_free_write_up_key')
+      .values({ id: 1, key: crypto.getRandomValues(new Uint8Array(32)) })
+      .onConflict((oc) => oc.column('id').doNothing())
+      .execute();
+  }
+  const row = await db
+    .selectFrom('hosted_ai_free_write_up_key')
+    .select('key')
+    .where('id', '=', 1)
+    .executeTakeFirst();
+  if (row === undefined) return [];
+  const { key } = row;
+  const hmac = await crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(key),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const encoder = new TextEncoder();
+  return Promise.all(
+    held.map(async ({ address }) =>
+      Array.from(
+        new Uint8Array(await crypto.subtle.sign('HMAC', hmac, encoder.encode(address))),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join(''),
+    ),
+  );
+}
+
+/**
+ * How many free write-ups an athlete has used (#3987): the
+ * most of their account's own count and the count of each address they hold,
+ * so an address an erased account used them under brings that count with it.
+ */
+async function freeWriteUpsUsed(
+  db: Kysely<InstanceDatabase>,
+  athleteId: string,
+  addresses: readonly string[],
+): Promise<number> {
+  const own = await db
+    .selectFrom('hosted_ai_free_write_ups')
+    .select('used')
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirst();
+  const byAddress =
+    addresses.length === 0
+      ? undefined
+      : await db
+          .selectFrom('hosted_ai_free_write_up_address')
+          .select((eb) => eb.fn.max('used').as('used'))
+          .where('address_hmac', 'in', addresses)
+          .executeTakeFirst();
+  return Math.max(own?.used ?? 0, byAddress?.used ?? 0);
+}
+
+/**
+ * Raise the count of each address in `addresses` to at least `used`, inside
+ * `trx` (#3987). Asked only with a count above zero, so an address that never
+ * used a free write-up leaves no trace.
+ */
+async function raiseFreeWriteUpAddresses(
+  trx: Transaction<InstanceDatabase>,
+  addresses: readonly string[],
+  used: number,
+): Promise<void> {
+  for (const address_hmac of addresses) {
+    await trx
+      .insertInto('hosted_ai_free_write_up_address')
+      .values({ address_hmac, used })
+      .onConflict((oc) =>
+        oc.column('address_hmac').doUpdateSet({ used: sql`max(used, excluded.used)` }),
+      )
+      .execute();
+  }
+}
+
 /** The next sequence number of a job's stream, inside `trx`. */
 /**
  * Settle one hosted-AI reservation inside `trx` (#3513): the reservation
@@ -3573,6 +3672,16 @@ async function settleReservation(
         .set({ used: sql`max(0, used - 1)` })
         .where('athlete_id', '=', row.athlete_id)
         .execute();
+      // #3987: and from each address the admission counted it on, or the
+      // account would still read it used through them.
+      const addresses = await freeWriteUpAddresses(trx, row.athlete_id, false);
+      if (addresses.length > 0) {
+        await trx
+          .updateTable('hosted_ai_free_write_up_address')
+          .set({ used: sql`max(0, used - 1)` })
+          .where('address_hmac', 'in', addresses)
+          .execute();
+      }
     } else {
       const column = row.counter === 'write-ups' ? 'write_ups' : 're_plans';
       await trx
@@ -8867,6 +8976,23 @@ function storeOver(
                   .where('athlete_id', '=', athleteId),
               )
               .execute();
+            // #3987: what the account used of a new account's free write-ups
+            // stays with each address it holds, as an HMAC and a count and
+            // nothing else, so registering again with one gives none back.
+            // It covers what was used before the address was confirmed. An
+            // account that used none makes no key and leaves no row.
+            const freeUsed = await freeWriteUpsUsed(
+              trx,
+              athleteId,
+              await freeWriteUpAddresses(trx, athleteId, false),
+            );
+            if (freeUsed > 0) {
+              await raiseFreeWriteUpAddresses(
+                trx,
+                await freeWriteUpAddresses(trx, athleteId, true),
+                freeUsed,
+              );
+            }
             for (const table of await athleteTablesInErasureOrder(trx)) {
               // Every table here has `athlete_id`: the derivation refuses one that does not.
               await trx
@@ -9467,12 +9593,13 @@ function storeOver(
             newMinute = row?.ride_last_minute !== minute;
             used = row?.ride_minutes ?? 0;
           } else if (r.counter === 'free-write-ups') {
-            const row = await trx
-              .selectFrom('hosted_ai_free_write_ups')
-              .select('used')
-              .where('athlete_id', '=', r.athleteId)
-              .executeTakeFirst();
-            used = row?.used ?? 0;
+            // #3987: the most of the account's count and its addresses' counts.
+            // Read without making the key, so a refusal writes nothing.
+            used = await freeWriteUpsUsed(
+              trx,
+              r.athleteId,
+              await freeWriteUpAddresses(trx, r.athleteId, false),
+            );
           } else {
             const row = await trx
               .selectFrom('hosted_ai_rider_month')
@@ -9510,11 +9637,19 @@ function storeOver(
               )
               .execute();
           } else if (r.counter === 'free-write-ups') {
+            // #3987: the account and every address it holds now count what
+            // the person has used, so clearing an address before an erase,
+            // or registering again with it, gives none back.
             await trx
               .insertInto('hosted_ai_free_write_ups')
-              .values({ athlete_id: r.athleteId, used: 1 })
-              .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: sql`used + 1` }))
+              .values({ athlete_id: r.athleteId, used: used + 1 })
+              .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: used + 1 }))
               .execute();
+            await raiseFreeWriteUpAddresses(
+              trx,
+              await freeWriteUpAddresses(trx, r.athleteId, true),
+              used + 1,
+            );
           } else {
             const writeUps = r.counter === 'write-ups' ? 1 : 0;
             await trx
@@ -9604,11 +9739,12 @@ function storeOver(
 
     hostedAiUsage: (athleteId, month) =>
       exclusive(async () => {
-        const free = await db
-          .selectFrom('hosted_ai_free_write_ups')
-          .select('used')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
+        // #3987: what the admission counts, the addresses' counts included.
+        const free = await freeWriteUpsUsed(
+          db,
+          athleteId,
+          await freeWriteUpAddresses(db, athleteId, false),
+        );
         const counted = await db
           .selectFrom('hosted_ai_rider_month')
           .select(['write_ups', 're_plans', 'ride_minutes'])
@@ -9617,7 +9753,7 @@ function storeOver(
           .executeTakeFirst();
         return {
           athleteId,
-          freeWriteUps: free?.used ?? 0,
+          freeWriteUps: free,
           writeUps: counted?.write_ups ?? 0,
           rePlans: counted?.re_plans ?? 0,
           rideMinutes: counted?.ride_minutes ?? 0,

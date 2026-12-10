@@ -1020,6 +1020,22 @@ export interface HostedAiFreeWriteUpsTable {
   readonly used: number;
 }
 
+/** The one key every address is hashed with for the free write-ups (#3987, migration 0065). */
+export interface HostedAiFreeWriteUpKeyTable {
+  readonly id: number;
+  readonly key: Uint8Array;
+}
+
+/**
+ * How many free write-ups an address has used (#3987, migration 0065), by its
+ * HMAC under {@link HostedAiFreeWriteUpKeyTable}'s key. No athlete: it
+ * outlives the account, so erasing one does not give them back.
+ */
+export interface HostedAiFreeWriteUpAddressTable {
+  readonly address_hmac: string;
+  readonly used: number;
+}
+
 /**
  * A notice of recovery the day's mail budget refused (#3743, migration 0053):
  * one row an athlete and an address, deleted once it has been sent.
@@ -1215,6 +1231,8 @@ export interface InstanceDatabase {
   readonly hosted_ai_reservation: HostedAiReservationTable;
   readonly hosted_ai_rider_month: HostedAiRiderMonthTable;
   readonly hosted_ai_free_write_ups: HostedAiFreeWriteUpsTable;
+  readonly hosted_ai_free_write_up_key: HostedAiFreeWriteUpKeyTable;
+  readonly hosted_ai_free_write_up_address: HostedAiFreeWriteUpAddressTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly athlete_username: AthleteUsernameTable;
   readonly billing_token: BillingTokenTable;

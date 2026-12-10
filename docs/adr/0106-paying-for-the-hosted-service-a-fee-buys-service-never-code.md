@@ -386,3 +386,39 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      is done with the hosted box's re-pricing in
      [#3519](https://github.com/openzigs/onyourleft/issues/3519): the box is OVHcloud US VPS-1 at
      $5.35 a month with no commitment, not the Hetzner figure the model inherits.
+- **2026-12-10** — **Proposed, for the owner (#3987): D-2's free write-ups follow the person's
+  confirmed email address, not only the account.** D-2 says the free write-ups are given *"once per
+  account"* and that *"the instance keeps no record of a deleted account to check against"*. So a
+  rider who erased their account and registered again got them again, inside the spend ceiling but
+  from the beta's shared allowance (#3976's recorded decision 6). Built in #3987's pull request
+  (migration 0065, `apps/instance/src/store/sql-store.ts` §`freeWriteUpAddresses`):
+  1. **What ties them to a person: each confirmed recovery address the account holds.** On the
+     hosted instance every rider has one before any job starts (ADR 0105 D-7, #3910's hold), so
+     there is always one to count against. An account's free write-ups used are the most of its
+     own count and the count of each address it holds.
+  2. **What is kept, and for how long:** for each address that used a free write-up, its
+     HMAC-SHA-256 under one random key the instance makes in its database the first time, and the
+     count. No address, no athlete and no time. It is written when a free write-up is admitted,
+     to every address the account holds then, and at the erase, to every address it holds then;
+     an address that never used one leaves nothing. It is kept for as long as the instance runs:
+     the erase takes everything else (ADR 0036 D-3), and this row is the exception.
+  3. **Its privacy cost, stated plainly:** whoever holds the database, a backup among them, holds
+     the key beside the hashes, and can test an address they already know against the table to
+     learn whether it used free write-ups there and how many. They cannot list the addresses, and
+     the row says nothing of the account, the time or what was written. The privacy policy's
+     hosted section says so (draft wording in #3987's pull request).
+  4. **What it does not stop:** a second mailbox, or a sub-address (`name+tag@`), is another
+     address. The invite-only beta and ADR 0105 D-4.3's sign-up cost remain what limits that.
+
+  The questions, each with a recommendation:
+  1. **Accept the tie to the confirmed address**, and its privacy cost in point 3. *Recommended:*
+     accept; the alternatives (a phone number, a payment card, a device identifier) each cost more
+     privacy or are not held at all.
+  2. **The key in the database rather than in `OYL_INSTANCE_SECRETS_DIR`.** A key on the box only
+     would stop a stolen backup from being tested against, and adds a secret the owner must make,
+     keep and restore. *Recommended:* the database for the beta, because a backup made before an
+     erase already holds the address itself, and revisit before registration opens.
+  3. **Keep the row for as long as the instance runs.** *Recommended:* yes; an expiry would give
+     the write-ups back after it.
+  4. **Sub-addresses.** *Recommended:* treat `name+tag@` as its own address for now; folding them
+     would wrongly join two people at a provider that does not treat `+` as a tag.

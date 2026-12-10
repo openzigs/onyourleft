@@ -166,6 +166,9 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
   hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month (athlete_id, month, write_ups, re_plans) VALUES ('a', '2026-12', 2, 0)`,
   hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
+  // #3987: the HMAC key free write-ups' addresses are hashed with, and one address's count.
+  hosted_ai_free_write_up_key: `INSERT INTO hosted_ai_free_write_up_key VALUES (1, x'${'ab'.repeat(32)}')`,
+  hosted_ai_free_write_up_address: `INSERT INTO hosted_ai_free_write_up_address VALUES ('${'e'.repeat(64)}', 3)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
   // The columns named, so migration 0057's `address` is NULL (#3918).

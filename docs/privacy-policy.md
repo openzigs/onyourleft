@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-09.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-10.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -580,7 +580,14 @@ project's servers hold in memory only.
 **How long it keeps things.** What you sync, until you delete it on your device and sync, or delete
 your account. The evidence of your consent — when, and which version — for as long as your account is
 kept, and it goes with your account. Your email address, until you clear it or delete your account.
-An erased account is gone from the hosted instance at once, and from every backup the project keeps
+If your account used any of a new account's free write-ups, the hosted instance also keeps, for as
+long as it runs, a fingerprint of each email address your account held when it used them or when it
+was erased — a hash made with a key the server keeps, never the address itself — and how many were
+used, and nothing else: not your account, not when, and not what was written
+([#3987](https://github.com/openzigs/onyourleft/issues/3987)). It is kept after your account is
+erased, so that a new account confirming the same address does not get them again. Anyone holding
+the server's database could check an address they already know against it, and learn only whether
+it used any free write-ups there, and how many. An erased account is gone from the hosted instance at once, and from every backup the project keeps
 within 30 days; the server's host keeps its own daily backup of the server for the time its plan
 keeps it. Everything else is as the instance table above says.
 

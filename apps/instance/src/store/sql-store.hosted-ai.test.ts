@@ -15,11 +15,14 @@ import {
   ATHLETE_B,
   ATHLETE_C,
   ATHLETES,
+  confirmationTokenFixture,
   createStoreHarness,
+  deviceKeyFixture,
   registrationFixture,
   type StoreHarness,
 } from './testing/index.ts';
-import type { HostedAiReservation } from './sql-store.ts';
+import { openDatabase } from './node-sqlite.ts';
+import type { HostedAiReservation, SqlStore } from './sql-store.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -414,5 +417,167 @@ describe('minutes of the AI pacer and AI bots (#4004, migration 0062)', () => {
     ).toBe('ceiling');
     expect((await h.read((store) => store.hostedAiUsage(ATHLETE_A, MONTH))).rideMinutes).toBe(0);
     expect(await h.read((store) => store.hasHostedAiReservation(ATHLETE_A, 'c-1'))).toBe(false);
+  });
+});
+
+/**
+ * #3987: a new account's free write-ups follow the person's confirmed email
+ * address, not the account. Erasing the account takes everything else
+ * (`sql-store.erasure.test.ts` still holds that); what an address used stays,
+ * as an HMAC with no athlete, so registering again with it gives nothing back.
+ */
+describe('free write-ups follow the confirmed address, not the account (#3987)', () => {
+  const ATHLETE_D = 'athlete-d';
+  const ATHLETE_E = 'athlete-e';
+  const CONFIRMED_AT = 1_790_000_050;
+
+  async function confirm(store: SqlStore, athleteId: string): Promise<void> {
+    const confirmed = await store.confirmRecoveryEmail(
+      athleteId,
+      confirmationTokenFixture(athleteId),
+      CONFIRMED_AT,
+      deviceKeyFixture(athleteId).publicKey,
+      2,
+    );
+    if (confirmed.outcome !== 'taken') throw new Error(`could not confirm ${athleteId}’s address`);
+  }
+
+  /** Register `athleteId` giving `address`, not yet confirmed. */
+  async function registerGiving(store: SqlStore, athleteId: string, address: string) {
+    await store.registerAthlete({
+      ...registrationFixture(athleteId),
+      recoveryEmailConfirmation: {
+        tokenSha256: confirmationTokenFixture(athleteId),
+        address,
+        expiresAt: 1_790_086_400,
+      },
+    });
+  }
+
+  /** Register `athleteId` giving `address`, and confirm it. */
+  async function registerConfirmed(store: SqlStore, athleteId: string, address: string) {
+    await registerGiving(store, athleteId, address);
+    await confirm(store, athleteId);
+  }
+
+  const take = (h: StoreHarness, athleteId: string, jobId: string) =>
+    h.write((store) => store.reserveHostedAi(reservation(jobId, { athleteId })));
+
+  const freeUsed = async (h: StoreHarness, athleteId: string) =>
+    (await h.read((store) => store.hostedAiUsage(athleteId, MONTH))).freeWriteUps;
+
+  /** Every address row, read straight from the file. */
+  function addressTable(h: StoreHarness): { address_hmac: string; used: number }[] {
+    const database = openDatabase(h.path);
+    try {
+      return database
+        .prepare('SELECT address_hmac, used FROM hosted_ai_free_write_up_address')
+        .all() as unknown as { address_hmac: string; used: number }[];
+    } finally {
+      database.close();
+    }
+  }
+
+  const addressRows = (h: StoreHarness): number => addressTable(h).length;
+
+  it('gives an account registered again with an erased account’s confirmed address none of its free write-ups, read on a fresh connection', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    for (const id of ['a-1', 'a-2', 'a-3']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    // What outlives the account is a keyed hash and a count: not the address, not the athlete.
+    const kept = addressTable(h);
+    expect(kept).toHaveLength(1);
+    expect(kept[0]!.address_hmac).toMatch(/^[0-9a-f]{64}$/);
+    expect(kept[0]!.used).toBe(3);
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(3);
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('quota');
+    // The control: another address is another person, and gets all three.
+    await h.write((store) => registerConfirmed(store, ATHLETE_E, 'someone-else@example.org'));
+    expect(await freeUsed(h, ATHLETE_E)).toBe(0);
+    expect(await take(h, ATHLETE_E, 'e-1')).toBe('reserved');
+  });
+
+  it('keeps the count of an address cleared before the account was erased', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    expect(await take(h, ATHLETE_A, 'a-2')).toBe('reserved');
+    // Held (confirmed after `heldSince`), so the key that gave it clears it alone.
+    expect(
+      await h.write((store) =>
+        store.clearRecoveryEmail({
+          athleteId: ATHLETE_A,
+          address: 'rider@example.org',
+          at: CONFIRMED_AT + 60,
+          actorKey: deviceKeyFixture(ATHLETE_A).publicKey,
+          heldSince: CONFIRMED_AT - 1,
+          proof: null,
+        }),
+      ),
+    ).toBe('cleared');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(2);
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
+    expect(await take(h, ATHLETE_D, 'd-2')).toBe('quota');
+  });
+
+  it('carries to the address, at the erase, what the account used before it was confirmed', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerGiving(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    expect(await take(h, ATHLETE_A, 'a-2')).toBe('reserved');
+    expect(addressRows(h)).toBe(0);
+    await h.write((store) => confirm(store, ATHLETE_A));
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(2);
+  });
+
+  it('gives a released free write-up back to the account and its address alike', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    for (const id of ['a-1', 'a-2', 'a-3']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'a-3', 'released'));
+    expect(await freeUsed(h, ATHLETE_A)).toBe(2);
+    expect(await take(h, ATHLETE_A, 'a-4')).toBe('reserved');
+    expect(await take(h, ATHLETE_A, 'a-5')).toBe('quota');
+  });
+
+  it('makes no key and writes no row for a free write-up it refuses', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await h.write((store) => store.reserveHostedAi(reservation('a-1', { limit: 0 })))).toBe(
+      'quota',
+    );
+    const database = openDatabase(h.path);
+    try {
+      expect(
+        database.prepare('SELECT count(*) AS n FROM hosted_ai_free_write_up_key').get(),
+      ).toEqual({ n: 0 });
+    } finally {
+      database.close();
+    }
+    expect(addressRows(h)).toBe(0);
+  });
+
+  it('erases an account that never used a free write-up leaving no row for its address', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(
+      await h.write((store) =>
+        store.reserveHostedAi(reservation('w-1', { counter: 'write-ups', limit: 30 })),
+      ),
+    ).toBe('reserved');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    expect(addressRows(h)).toBe(0);
   });
 });
