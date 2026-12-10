@@ -164,5 +164,20 @@
  *   behind it, so the sweep was sent, and with it sweeping they were with the
  *   line again, a flip every window. A ride on which no rider passes the
  *   whole line that way is ridden as under 22.
+ * - **25** (#3633, the owner's rulings of 2026-12-09; 24 is #3700's, PR
+ *   #4086): the line at its real length. An odometer is the front wheel and
+ *   a place is a bike and a wheel gap, 1.75 + 0.65 = 2.4 m
+ *   (`spacing.ts` §`GROUP_LINE_SPACING_METRES`): the bots start that far
+ *   apart, the wheel rule and every band read the open road between the
+ *   wheels (`groupWheelGapM`), and the sweep rides one place ahead of the
+ *   rider. The draft reads the same open road through one wrapper over the
+ *   one draft call (`groupDraftFactors`), an overlapped wheel's shelter
+ *   fading with the overlap and a rider aside in the line's draft; the
+ *   model and the physics version are unchanged. A seat is gained front
+ *   wheel to front wheel; off the front is clear of every bot by 3.4 m; the
+ *   front waits for an easing rider to come back past the line's length
+ *   (`rotation.ts` §`riderComePastFromMs`); the ease cue repeats every 15 s;
+ *   and `hold-place` on the front is said only for a bot whose wheels
+ *   overlap the rider's. Every ride is ridden differently from 23.
  */
-export const GROUP_RIDE_CODE_VERSION = 23;
+export const GROUP_RIDE_CODE_VERSION = 25;

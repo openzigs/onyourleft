@@ -1419,3 +1419,67 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   group. Built in `packages/domain/src/group-ride/plan.ts` and `step.ts`,
   `apps/web/src/game/group-ride/ride-group.ts` and `plan-solve.ts`,
   `apps/web/src/game/hud/GroupRideControls.tsx`, `GROUP_RIDE_CODE_VERSION` 18. (#3424)
+- **2026-12-09** — **D-3.2's *"a wheel gap"* is now the open road between the wheels, on a line
+  at its real length; and the entry of 2026-12-02's move lane is retired.** That entry's
+  **cause** still holds: the rules placed the line 0.65 m of odometer a rider, the screen 2.4 m,
+  and a steady rider gained a seat in the rules 3.7 times faster than the screen could show it
+  (#3633, found by #3622). The owner ruled on 2026-12-09: the real length (option A, a 1.75 m bike
+  and a 0.65 m gap, 2.4 m a rider), and the shelter of an overlapped wheel fades with the overlap
+  (option b).
+  **What is changed:**
+  1. **An odometer is the front wheel, and a place is a bike and a wheel gap**
+     (`packages/domain/src/group-ride/spacing.ts`, `GROUP_LINE_SPACING_METRES` 2.4 m,
+     `GROUP_BIKE_LENGTH_METRES` 1.75 m). Every distance a band, the wheel rule, no-drop or a cue
+     reads from one rider to the next is **open road between the wheels** (`groupWheelGapM`,
+     the odometer difference less a bike length). The cue distances keep their values and are
+     read as open road (item 5). The bots start 2.4 m apart, hold the wheel at the
+     line's spacing, and the sweep rides one place ahead of the rider (item 1).
+  2. **D-3.2's draft is one call of the one model, through one wrapper** (item 3):
+     `groupDraftFactors` hands the model each rider at the open road behind the one ahead. A
+     front wheel that overlaps the wheel ahead has its shelter fade in a straight line, all of it
+     touching and none of it level (option b). A rider aside stays in the line's draft (item 7), in
+     proportion to where their front wheel is between two riders of the line, and changes nobody's
+     shelter. The draft model and the physics version are unchanged; only the group ride
+     subtracts the bike length.
+  3. **A seat is gained front wheel to front wheel** (item 4), as before 0.05 m past
+     (`no-drop.ts` §`NO_DROP_PASS_METRES`). So a steady 180 W rider takes at least as long to
+     gain each place in the rules as on the screen (`group-ride-harness/ride.test.ts`).
+  4. **Off the front is clear of every bot by 3.4 m** (item 6), the line's spacing and the wheel
+     band (`NO_DROP_BREAK_CLEAR_METRES`; it was 2.75 m).
+  5. **The front waits for an easing rider to come back past the line's length**
+     (`rotation.ts` §`riderComePastFromMs`): the grace, or the time a rider who eases as asked
+     takes to come back past the line at half the ease share, whichever is longer. A change
+     takes about 20 s with seven bots, not 3 s. So the rider's turn on the front runs on through
+     it, and the pull-off is asked in `steady` later than it was. The ease cue repeats every 15 s
+     (`CUE_EASE_REPEAT_MS`; 6 s), so a rider who eases as asked hears it once.
+  6. **`hold-place` on the front is said only for a bot whose wheels overlap the rider's**, a
+     bike length up the road of them at most. Further up the road, the new front is still behind
+     its wheel, and a clean rider is told nothing.
+  7. **The drawing is the road.** The pack layout draws each member at its odometer in single
+     file. No row is stepped back, and the entry of 2026-12-02's item 1, the rider drawn one lane
+     to the right while the line is drawn past them (`GROUP_MOVE_LANE`), is retired: with one
+     length for both lines nothing is drawn through the rider. A bot of the line that overlaps them
+     in their lane is laid out a place beside them, and none for a rider beside the line.
+  **What was measured, and what is still red.** The harness's `pulls-from-the-front` for the
+  150 W rider on the rolling course, written red against #3633, holds: 2 against 3. The marks the
+  real length put below are written red against the issues that own them:
+  - #4113: `follows-12m`'s three courses; a re-seat level with the line on a descent, steady and
+    screen, hilly; and the 200 W rider's hilly `pulls-from-the-front`.
+  - #4114: a waiting line that splits on a descent and stops on the next climb, where the screen
+    rider's rolling ride never reaches the front.
+  - #3610: the 150 W rider's rolling `brought-round`.
+  - #3481: `sweep-wheel-6m` on the flat.
+  - #3536: the 150 W rider's hilly `no-flicker`.
+  The two marks that went green on the screen rider's rolling ride, `never-ahead` and
+  `no-pass-through`, are not repairs: that rider is stopped behind the split line of #4114 and has nobody to pass.
+  `holds-target.flat.test.ts`'s bounds are re-read, each with what it measured, because a
+  150 W rider's turn on the front is longer.
+  Nothing here sets, moves or reads a trainer target (D-6.1):
+  `group-ride-cannot-reach-trainer.test.tsx` rides every stage again at the real length. Built
+  in:
+  - `packages/domain/src/group-ride/spacing.ts`, `step.ts`, `rotation.ts`, `no-drop.ts` and
+    `cues.ts`;
+  - `apps/web/src/game/lap-race/pack-layout.ts` and `apps/web/src/game/group-ride/ride-group.ts`;
+  - `GROUP_RIDE_CODE_VERSION` 25.
+
+  (#3633)
