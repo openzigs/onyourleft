@@ -46,6 +46,17 @@ the changes are made. `--status-update` also posts the weekly status update (bel
 - A run ends with `writes: N in M min` when it wrote anything, and a failed one with
   `sync-roadmap: failed with N writes sent: <exception class>: <message>` as its last line (the
   workflow runs Python unbuffered for that). The token is never in it.
+- **A failure that passes is sent again** ([#4169](https://github.com/openzigs/onyourleft/issues/4169)):
+  HTTP 502, 503 or 504, or a connection reset, after 5, 10 and 20 s; GitHub's secondary rate
+  limit (HTTP 403, or a 200 whose error says so) after its `retry-after`, else after
+  `x-ratelimit-reset` when `x-ratelimit-remaining` is 0, else after 1, 2 and 4 minutes. A request
+  is sent at most 4 times, and a run pauses for retries 10 minutes at most in all, so 12 minutes of
+  writes and the pauses stay inside the 30-minute timeout and the token's hour; past either, the
+  run fails as above, with `(gave up after 4 tries)` or the pause it would have needed. Each pause
+  is printed as `retrying in N s: <message>`. An add and a field write are safe to send twice (an
+  add returns the same item); creating a field or posting the status update is not sent again
+  after a 5xx or a reset, which can follow a create that went through, only after a rate limit,
+  which refuses the request. Until #4169 one 503 ended the night's run (run 48099140976).
 
 ## The fields
 
