@@ -978,7 +978,8 @@ bash scripts/make-instance-bundle.test.sh
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
-# --vex document clears, printing counts only (CVE001-002); --project-vex
+# --vex document clears, printing the counts and, when red, each finding's
+# CVE, package and fixed version (CVE001-002, #4039); --project-vex
 # passes the project's own apps/instance/deploy/instance.vex.json, refused
 # unless every statement is a justified not_affected for a versioned package
 # URL (CVE003, #3934) and read once; it reads no .trivyignore, trivy.yaml or
