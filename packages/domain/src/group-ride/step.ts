@@ -840,9 +840,11 @@ export function stepGroupRide(
   // One draft call for the whole line, the rider included, on the open road
   // between the wheels (#3633, `spacing.ts`).
   const ids = line.map((member) => member.id);
+  const asideId = rotation.state.aside;
   const factors = groupDraftFactors(
     physics.draftFactors,
     ids.map((id) => at(id).distanceM),
+    asideId === null ? null : ids.indexOf(asideId),
   );
   const draft: Record<string, number> = {};
   ids.forEach((id, index) => {
@@ -957,7 +959,9 @@ export function stepGroupRide(
           at(riderId).distanceM > at(last).distanceM;
         const ahead = ids.filter((other) => {
           const by = at(other).distanceM - own.distanceM;
-          return by > 0 && groupWheelGapM(at(other).distanceM, own.distanceM) <= NO_DROP_REACH_METRES;
+          return (
+            by > 0 && groupWheelGapM(at(other).distanceM, own.distanceM) <= NO_DROP_REACH_METRES
+          );
         });
         // #3499: the one ahead of it is the rider on the seat behind it, whom
         // it has come through: it comes past at the catch-up margin, and is

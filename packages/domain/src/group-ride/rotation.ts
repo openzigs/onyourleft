@@ -960,7 +960,10 @@ function decide(state: RotationState, view: RotationView, signal: boolean): Deci
           ? ROTATION_RIDER_WHEEL_BAND_METRES
           : ROTATION_WHEEL_BAND_METRES;
       const pull = turned(state.pull);
-      if (groupWheelGapM(distanceOf(view, last), distanceOf(view, aside)) > band) {
+      // On the wheel, and behind it (#3633): a front wheel still overlapping
+      // the last wheel's is beside it, where the change left it, not on it.
+      const gap = groupWheelGapM(distanceOf(view, last), distanceOf(view, aside));
+      if (gap > band || gap < 0) {
         return same('latching', riderFront(pull));
       }
       // Behind the wheel it latched onto: in front of a rider up the road, else at the back.

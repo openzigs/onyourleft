@@ -118,17 +118,34 @@ const TOUCHING_MARGIN_METRES = 1e-6;
  *   *Draft* the rider is shown, never steps as one rider comes past another,
  *   whichever of the two is moving.
  *
+ * **A rider aside**, `asideIndex` (the rotation's `aside`), is beside the
+ * line and not in it: they **stay in its draft** (the owner's ruling of
+ * 2026-12-09, item 7) and take nobody's. Between two riders of the line, they
+ * have the shelter of the two in proportion to where their front wheel is
+ * between those riders' front wheels: beside the front, the front's; level
+ * with the second rider, the second's. Nobody of the line is behind them or
+ * overlaps them, so passing beside a rider changes that rider's shelter not
+ * at all. Behind the line's last front wheel they are on its back, latching,
+ * and read as any rider behind it is.
+ *
  * Who is ahead of whom is the odometer's order, ties broken by the order
  * given.
  */
 export function groupDraftFactors(
   draftFactors: (distancesMetres: readonly number[]) => readonly number[],
   distancesMetres: readonly number[],
+  asideIndex: number | null = null,
 ): readonly number[] {
   const count = distancesMetres.length;
+  const aside = asideIndex === null ? undefined : distancesMetres[asideIndex];
   const byRoad = distancesMetres
     .map((distanceM, index) => ({ distanceM, index }))
+    .filter((rider) => rider.index !== asideIndex)
     .sort((a, b) => b.distanceM - a.distanceM || a.index - b.index);
+  // Aside, and with no rider of the line behind them: off its back, on its last wheel.
+  const last = byRoad[byRoad.length - 1];
+  const offTheBack = aside !== undefined && last !== undefined && aside < last.distanceM;
+  if (offTheBack) byRoad.push({ distanceM: aside, index: asideIndex as number });
   const placed: number[] = new Array<number>(count).fill(0);
   let place = 0;
   byRoad.forEach((rider, at) => {
@@ -143,6 +160,22 @@ export function groupDraftFactors(
     }
     placed[rider.index] = place;
   });
+  // Beside the line: handed to the model level with the rider of the line
+  // whose front wheel is nearest behind theirs, where it changes nobody's.
+  let beside: { readonly ahead: number; readonly behind: number; readonly share: number } | null =
+    null;
+  if (aside !== undefined && !offTheBack) {
+    const behindAt = byRoad.findIndex((rider) => rider.distanceM <= aside);
+    const behind = byRoad[behindAt] as { readonly distanceM: number; readonly index: number };
+    const ahead = byRoad[Math.max(0, behindAt - 1)] as typeof behind;
+    const apart = ahead.distanceM - behind.distanceM;
+    beside = {
+      ahead: ahead.index,
+      behind: behind.index,
+      share: apart > 0 ? (ahead.distanceM - aside) / apart : 0,
+    };
+    placed[asideIndex as number] = placed[behind.index] as number;
+  }
   const touching = draftFactors(placed);
   const factors: number[] = [...touching];
   // Front to back, so the rider overlapped has its own answer already.
@@ -156,11 +189,18 @@ export function groupDraftFactors(
     );
     if (overlap === 0) return;
     const onTheWheel = touching[rider.index] as number;
-    const beside = factors[ahead.index] as number;
+    const level = factors[ahead.index] as number;
     factors[rider.index] = Math.min(
       onTheWheel + (1 - onTheWheel) * overlap,
-      beside + (1 - beside) * (1 - overlap),
+      level + (1 - level) * (1 - overlap),
     );
   });
+  if (beside !== null) {
+    // The shelter of the two riders of the line they are between, in
+    // proportion to where they are between their front wheels.
+    const ahead = factors[beside.ahead] as number;
+    const behind = factors[beside.behind] as number;
+    factors[asideIndex as number] = ahead + (behind - ahead) * beside.share;
+  }
   return factors;
 }

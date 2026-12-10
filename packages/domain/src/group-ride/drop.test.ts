@@ -397,7 +397,11 @@ describe('the role through stepGroupRide — #3420', () => {
     const ticks = [];
     for (let tick = 0; tick < seconds / TICK; tick += 1) {
       const last = Math.min(...['b1', 'b2', 'b3'].map((id) => state.bots[id]?.distanceM ?? 0));
-      const rider: MemberView = { distanceM: last - behindAt(state.atMs), speedMps: PLAN_MPS };
+      // `behindAt` is the open road behind the last bot's back wheel (#3633).
+      const rider: MemberView = {
+        distanceM: last - GROUP_BIKE_LENGTH_METRES - behindAt(state.atMs),
+        speedMps: PLAN_MPS,
+      };
       const step = stepGroupRide(state, { elapsedSeconds: TICK, rider }, road);
       ticks.push({ atMs: state.atMs, step });
       state = step.state;
@@ -420,8 +424,11 @@ describe('the role through stepGroupRide — #3420', () => {
     expect(roleAt(31_000)).toBe('dropped');
     expect(roleAt(39_000)).toBe('dropped');
     expect(ticks.find((each) => each.atMs === 39_000)?.step.warningEndsAtMs).toBeNull();
-    // Back on the last wheel, through the rotation's own roles.
-    expect(roleAt(42_000)).toBe('last-wheel');
+    // Back on the last wheel, through the rotation's own roles, once the change
+    // the line was making is over: at its real length the old front drifts back
+    // beside the line, then behind its last wheel, before it is seated (#3633).
+    expect(roleAt(42_000)).toBe('dropped');
+    expect(roleAt(48_000)).toBe('last-wheel');
     // On the end of the order, behind the bots, whichever of them are in the line now.
     expect(ticks.at(-1)?.step.state.rotation.order.at(-1)).toBe('you');
   });

@@ -17,6 +17,8 @@ import {
   BOT_TACTIC_WHEEL_FURTHEST_METRES,
   BOT_TACTIC_WHEEL_NEAREST_METRES,
   gradeAt,
+  groupDraftFactors,
+  groupWheelGapM,
   metres,
   metresPerSecond,
   ROTATION_RIDER_CHANGE_MOST_MS,
@@ -191,7 +193,10 @@ describe("the bot behind the rider follows the rider's wheel (criterion 2)", () 
   it("keeps b3's gap to the rider inside the band, and b3 never passes", () => {
     expect((ride.frames[0] as Frame).order).toEqual(['b1', 'b2', YOU, 'b3', 'b4', 'b5']);
     for (const frame of during) {
-      const gap = (frame.at[YOU] as MemberView).distanceM - (frame.at.b3 as MemberView).distanceM;
+      const gap = groupWheelGapM(
+        (frame.at[YOU] as MemberView).distanceM,
+        (frame.at.b3 as MemberView).distanceM,
+      );
       expect(gap).toBeGreaterThanOrEqual(BOT_TACTIC_WHEEL_NEAREST_METRES);
       expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
     }
@@ -203,8 +208,12 @@ describe('every rider drafts by the one model, from one call (criterion 3)', () 
   const frame = ride.frames[60] as Frame;
   const ids = SIX.map((member) => member.id);
 
-  it("hands back draft.ts's own factors for the odometers as the tick began", () => {
-    const expected = fieldDraftFactors(ids.map((id) => (frame.at[id] as MemberView).distanceM));
+  it("hands back draft.ts's own factors for the open road between the wheels as the tick began", () => {
+    // Through the group ride's wrapper (#3633): the model reads the open road between wheels.
+    const expected = groupDraftFactors(
+      fieldDraftFactors,
+      ids.map((id) => (frame.at[id] as MemberView).distanceM),
+    );
     expect(ids.map((id) => frame.draft[id])).toEqual(expected);
   });
 
