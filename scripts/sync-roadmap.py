@@ -54,9 +54,13 @@ import urllib.request
 REPO_OWNER = "openzigs"
 REPO_NAME = "onyourleft"
 CLOSED_WINDOW_DAYS = 30
-# Three hours' worth of HOURLY_WRITE_CAP: about 2 h 10 min of job at the measured
-# pace, inside roadmap.yml's timeout-minutes (#4162).
-MAX_MUTATIONS = 1350
+# One hour's worth of HOURLY_WRITE_CAP, and no more: the App installation token
+# the workflow mints is good for one hour (GitHub's documented lifetime), and a
+# run that waited out the hourly cap would send its 451st write with an expired
+# token (HTTP 401). 450 writes are about 12 minutes of job at the measured pace.
+# A full first fill therefore takes a few nights, newest issue and missing
+# issues first (#4162).
+MAX_MUTATIONS = 450
 MUTATION_INTERVAL_S = 1.0
 # GitHub's secondary limit is 500 content-creating requests an hour; at the
 # pause above a run reaches that in about 13 minutes, so it then waits.

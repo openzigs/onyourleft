@@ -36,10 +36,12 @@ the changes are made. `--status-update` also posts the weekly status update (bel
   budget leaves old issues' dates for the next night, never a new issue off the board. Until
   #4162 it went issue by issue in number order, and from 2026-12-05 the budget ran out on the old
   issues' nightly re-dating every night: new issues were never added.
-- At most 1350 writes a run, about one a second (37 a minute, measured on run 48373039570) and
-  never more than 450 in any hour: GitHub's secondary limit is 500 content-creating requests an
-  hour, so the run waits out the hour, printing `pausing N s`, when it gets there. A full run is
-  about 2 h 15 min, inside the job's 165-minute `timeout-minutes`. Whatever is left carries on the
+- At most 450 writes a run, about one a second (37 a minute, measured on run 48373039570), so a
+  run is about 12 minutes, inside the job's 30-minute `timeout-minutes`. The limit is one hour of
+  GitHub's secondary limit (500 content-creating requests an hour) and, as important, the App
+  token's lifetime: it expires one hour after it is minted, so a run that paused for the hourly
+  cap would write with a dead token. A backlog bigger than that (the first fill after the board
+  was starved) takes a few nights, in the priority order above. Whatever is left carries on the
   next night, and the run says how many writes on how many issues that is.
 - A run ends with `writes: N in M min` when it wrote anything, and a failed one with
   `sync-roadmap: failed with N writes sent: <exception class>: <message>` as its last line (the

@@ -740,6 +740,15 @@ class HourlyCap(unittest.TestCase):
         self.assertIn("pausing 3598 s: 3 writes in the last hour", out.getvalue())
 
 
+class RunBudget(unittest.TestCase):
+    def test_a_run_never_outlasts_the_apps_one_hour_token(self):
+        # The workflow's App token expires an hour after it is minted. A run
+        # that hit the hourly cap would pause until the hour is up and then
+        # write with an expired token, so the run's budget must not reach it.
+        self.assertLessEqual(sr.MAX_MUTATIONS, sr.HOURLY_WRITE_CAP)
+        self.assertLess(sr.MAX_MUTATIONS * sr.MUTATION_INTERVAL_S, 3600)
+
+
 class Token(unittest.TestCase):
     def test_missing_token_is_refused(self):
         saved = {k: os.environ.pop(k, None) for k in ("GH_TOKEN", "GITHUB_TOKEN")}
