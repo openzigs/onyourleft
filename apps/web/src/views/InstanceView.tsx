@@ -327,6 +327,12 @@ export function InstanceView({
     port?.holdRecoveryCodes(codes);
     setShownCodes(codes);
   };
+  /**
+   * The heading of the section this screen opens with, whichever state it is
+   * in (#4209): once the codes are put away, focus goes here rather than to
+   * the page, so a keyboard or screen-reader rider keeps their place.
+   */
+  const screenHeading = useRef<HTMLHeadingElement>(null);
   /** This screen deleted the account on the instance (#906): said once the device is disconnected. */
   const [erased, setErased] = useState(false);
 
@@ -409,6 +415,9 @@ export function InstanceView({
         origin={state.kind === 'not-connected' ? undefined : state.origin}
         onDone={() => {
           setRecoveryCodes(undefined);
+          // #4209: the button pressed is about to go with the panel; the
+          // heading above stays, so it can take focus now.
+          screenHeading.current?.focus();
         }}
       />
     );
@@ -416,7 +425,9 @@ export function InstanceView({
   if (state.kind === 'not-connected') {
     return (
       <section className="oyl-panel" aria-labelledby="oyl-instance-connect">
-        <h2 id="oyl-instance-connect">Connect</h2>
+        <h2 id="oyl-instance-connect" ref={screenHeading} tabIndex={-1}>
+          Connect
+        </h2>
         {erased ? (
           <StatusMessage tone="success" live>
             {ERASE_ACCOUNT_TEXT.erased}
@@ -481,7 +492,9 @@ export function InstanceView({
     <div className="oyl-sections">
       {state.kind === 'connected' ? (
         <section className="oyl-panel" aria-labelledby="oyl-instance-connected">
-          <h2 id="oyl-instance-connected">Connected</h2>
+          <h2 id="oyl-instance-connected" ref={screenHeading} tabIndex={-1}>
+            Connected
+          </h2>
           <dl className="oyl-instance__facts">
             <dt>Instance</dt>
             <dd>{state.instanceName ?? 'This instance has no name'}</dd>
@@ -539,7 +552,9 @@ export function InstanceView({
         </section>
       ) : (
         <section className="oyl-panel" aria-labelledby="oyl-instance-not-signed-in">
-          <h2 id="oyl-instance-not-signed-in">Not signed in</h2>
+          <h2 id="oyl-instance-not-signed-in" ref={screenHeading} tabIndex={-1}>
+            Not signed in
+          </h2>
           <StatusMessage tone="warning" label="Not signed in" live>
             {state.kind === 'signed-out'
               ? `The instance at ${state.origin} no longer accepts this device’s sign-in. Disconnect, then connect again.`

@@ -382,6 +382,74 @@ describe('the Connect screen — #777, #778', () => {
     expect(text()).not.toContain('cccc-dddd');
   });
 
+  /** The screen's `<h2>` whose text is `name`. */
+  function heading(name: string): HTMLHeadingElement {
+    const found = [...(mounted?.container.querySelectorAll('h2') ?? [])].find(
+      (each) => each.textContent === name,
+    );
+    if (found === undefined) throw new Error(`no ${name} heading`);
+    return found;
+  }
+
+  it('hands focus to the connected screen’s heading once the codes are put away, not to the page (#4209)', async () => {
+    const scripted = scriptedInstance({
+      connectAnswer: { kind: 'connected', recoveryCodes: ['aaaa-bbbb', 'cccc-dddd'] },
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await connectAs('https://ride.example', '');
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'cccc-dddd');
+    // The press a keyboard rider makes: the button focused, then activated.
+    await activateWithKeyboard(button(RECOVERY_CODES_TEXT.done));
+    await settle();
+    expect(text()).not.toContain('cccc-dddd');
+    expect(document.activeElement).toBe(heading('Connected'));
+  });
+
+  it('hands focus to the Connect heading when the codes are put away before a sign-in (#4209)', async () => {
+    // A recovery whose full reset answered new codes, then whose sign-in failed:
+    // the codes are shown on the Connect screen (#3742).
+    const scripted = scriptedInstance();
+    scripted.port.holdRecoveryCodes(['aaaa-bbbb', 'cccc-dddd']);
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    expect(text()).toContain('cccc-dddd');
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'aaaa-bbbb');
+    await activateWithKeyboard(button(RECOVERY_CODES_TEXT.done));
+    await settle();
+    expect(text()).not.toContain('cccc-dddd');
+    expect(document.activeElement).toBe(heading('Connect'));
+  });
+
+  it('hands focus to the Not signed in heading when the codes are put away there (#4209)', async () => {
+    const scripted = scriptedInstance({
+      connected: true,
+      state: { kind: 'signed-out', origin: 'https://ride.example' },
+    });
+    scripted.port.holdRecoveryCodes(['aaaa-bbbb', 'cccc-dddd']);
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel), 'aaaa-bbbb');
+    await activateWithKeyboard(button(RECOVERY_CODES_TEXT.done));
+    await settle();
+    expect(text()).not.toContain('cccc-dddd');
+    expect(document.activeElement).toBe(heading('Not signed in'));
+  });
+
+  it('moves no focus while a code typed back is wrong (#4209)', async () => {
+    const scripted = scriptedInstance({
+      connectAnswer: { kind: 'connected', recoveryCodes: ['aaaa-bbbb', 'cccc-dddd'] },
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await connectAs('https://ride.example', '');
+    const done = button(RECOVERY_CODES_TEXT.done);
+    await activateWithKeyboard(done);
+    await settle();
+    expect(text()).toContain(RECOVERY_CODES_TEXT.typeBackWrong);
+    expect(document.activeElement).toBe(done);
+  });
+
   it('says why an address was refused, and stays on the form', async () => {
     const scripted = scriptedInstance({
       connectAnswer: { kind: 'refused', text: 'That address starts with http://.' },
@@ -1061,6 +1129,26 @@ describe('deleting the account on the instance from the Instance screen — #906
     expect(text()).not.toContain(ERASE_ACCOUNT_TEXT.confirm);
     expect(statements.asked()).toBe(0);
     expect(text()).toContain('Lanes by the old quarry');
+  });
+
+  it('hands focus back to the control that opened the confirmation after “Keep my account” (#4209)', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    const statements = erasing(scripted, { kind: 'erased' });
+    mounted = await mount(<InstanceView port={scripted.port} statements={statements.port} />);
+    await settle();
+    // Drawn without moving focus: nothing was pressed yet.
+    expect(document.activeElement).toBe(document.body);
+    await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
+    await settle();
+    await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.keep));
+    await settle();
+    expect(document.activeElement).toBe(button(ERASE_ACCOUNT_TEXT.erase));
+    // And again: a second Keep hands it back as the first did.
+    await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
+    await settle();
+    await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.keep));
+    await settle();
+    expect(document.activeElement).toBe(button(ERASE_ACCOUNT_TEXT.erase));
   });
 
   it('deletes it on confirmation, and the screen READ BACK shows this device disconnected', async () => {
