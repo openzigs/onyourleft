@@ -132,7 +132,7 @@ describe('the file itself', () => {
 
     expect(outcome.status).toBe('refused');
     if (outcome.status !== 'refused') return;
-    expect(outcome.refusal.message).toBe('Choose a GPX file to import.');
+    expect(outcome.refusal.message).toBe('Choose a GPX, TCX or FIT file to import.');
   });
 
   it('asks for one when the field is not a file at all', async () => {
@@ -147,7 +147,7 @@ describe('the file itself', () => {
 
     expect(outcome.status).toBe('refused');
     if (outcome.status !== 'refused') return;
-    expect(outcome.refusal.message).toBe('Choose a GPX file to import.');
+    expect(outcome.refusal.message).toBe('Choose a GPX, TCX or FIT file to import.');
   });
 
   it('says so when the chosen file cannot be read off the disk any more', async () => {
@@ -156,7 +156,9 @@ describe('the file itself', () => {
     // Unhandled, that is a rejected promise inside a click handler: the screen
     // does nothing at all and the rider presses the button again.
     const file = new File([loopGpx()], 'sunday.gpx');
-    Object.defineProperty(file, 'text', {
+    // `arrayBuffer` since #2741, which reads the file as bytes (a FIT course is
+    // binary).
+    Object.defineProperty(file, 'arrayBuffer', {
       value: () => Promise.reject(new DOMException('NotReadableError')),
     });
     const form = new FormData();
