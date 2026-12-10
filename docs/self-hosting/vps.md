@@ -1276,7 +1276,9 @@ sudo bash apps/instance/deploy/vps/restic.sh install-timers   # once
   install time, and no one else can write to them.
 - **A stopped backup service** is a `FAIL`, not a quiet copy of the same old data: `backup` refuses, and
   sends no ping, when the newest local snapshot is 7 hours old or more, and `check.sh --inside`'s age line
-  checks the local snapshot as well as restic's.
+  checks the local snapshot as well as restic's. A local snapshot named 5 minutes or more ahead of the
+  clock is a `FAIL` too (a name the backup service did not write, which would otherwise stay the newest);
+  remove that folder. A name holding a newline is not a snapshot's name and is never copied.
 - **A backup that restic could not finish** (exit 3: a file it could not read) is a `FAIL` with no ping,
   and the snapshot it left is never tagged complete. `check.sh --inside`, the restore drill and the
   retention read only the snapshots `restic.sh` tagged complete, so none of them takes that one for a
