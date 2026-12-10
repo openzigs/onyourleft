@@ -1312,10 +1312,32 @@ function standingStill(state: GameState, standing: boolean): GameState {
  * game**: a solo ride offers no notice that resumes one, as a group ride's
  * does, so a rider held under it could not ride on. That ride rides on as it
  * did, and its *Moving* stays still.
+ *
+ * #4084's review: ⚠️ **never a rider producing power under the auto-pause.**
+ * The recorder counts only speed and cadence as movement
+ * (`recording/channels.ts` §`isMovingReading`), so a rider whose only sensor
+ * is a power meter is auto-paused ten seconds in and never woken; held, they
+ * would stand for ever at full power. A live reading above nought rides on,
+ * as every ride did before #3693.
+ *
+ * And the resume's hold ends with the rider's own pause, not only when the
+ * resume answers: the controller leaves the pause before its checkpoint
+ * write (`ride/controller.ts` §`resume`), and a write that never answers
+ * must not hold the rider for ever. A resume that fails clears `resuming`,
+ * and the rider rides on under the pause the recording kept, as above.
+ *
+ * Read by the loop from the port and by the HUD from its hooks, with the
+ * room and the group excluded here for both: a group ride stands as #3621
+ * holds it, and a room's clock is the room's (ADR 0038 D-4).
  */
-function soloRideStands(trainer: GameTrainerPort | undefined, resuming: boolean): boolean {
-  if (trainer?.recordingPaused?.() !== true) return false;
-  return resuming || trainer.recordingPausedByRider?.() !== true;
+function soloRideStands(
+  ride: { readonly group: unknown; readonly room: unknown },
+  pause: { readonly paused: boolean; readonly byRider: boolean; readonly resuming: boolean },
+  rider: GameSensors['rider'],
+): boolean {
+  if (ride.group !== undefined || ride.room !== undefined || !pause.paused) return false;
+  if (pause.resuming) return pause.byRider;
+  return !pause.byRider && !(rider.live && (rider.power as number) > 0);
 }
 
 /**
@@ -3011,24 +3033,6 @@ function GameScreen({
    * `status()` is read during the render the tick schedules.
    */
   const roomRef = useRef<RoomConnection | undefined>(undefined);
-  /**
-   * Whether the HUD shows the rider standing — #3621's re-review: a rider
-   * standing with a held group reads no speed. The simulation keeps the speed
-   * they had, which the frames after a resume ride on from; shown, it was a
-   * rider standing still at their coasting speed through an auto-pause. Not
-   * through the frames a resume pressed here takes to answer: the speed
-   * would blink. @see standingStill
-   *
-   * #3693: and a solo ride's rider, standing under the recorder's auto-pause
-   * (`soloRideStands`). After {@link roomRef}, which it reads.
-   */
-  const soloStanding =
-    phase === 'riding' &&
-    groupRideRef.current === undefined &&
-    roomRef.current === undefined &&
-    recordingPaused &&
-    !recordingPausedByRider;
-  const shownStanding = (groupRideRef.current?.held === true || soloStanding) && !resumingRecording;
   /** What the room frame remembers between frames. @see room-ride.ts */
   const roomStateRef = useRef<RoomRideState>(roomRideState());
   /**
@@ -4777,6 +4781,8 @@ function GameScreen({
         roomRaceNow ??
         (counted === undefined ? undefined : countdownRace(counted.ride.countdownLeftMs, at));
       let stepsRun = 0;
+      /** Whether this frame stands the rider still, as a pause does (#3621, #3693). */
+      let standing = false;
       // #3621: a group ride whose recording is paused, by the rider or by the
       // recorder's auto-pause, stands still, and the rider with it: the group
       // is held below, and a rider stepped meanwhile would ride through it.
@@ -4787,10 +4793,15 @@ function GameScreen({
       // #3693: and a solo ride stands as a group ride does, under the
       // recorder's auto-pause and through the frames between the HUD's
       // *Resume* and the recording's own. @see soloRideStands
-      const soloPaused =
-        groupRideRef.current === undefined &&
-        roomRef.current === undefined &&
-        soloRideStands(trainerPortRef.current, resumingRecordingRef.current);
+      const soloPaused = soloRideStands(
+        { group: groupRideRef.current, room: roomRef.current },
+        {
+          paused: trainerPortRef.current?.recordingPaused?.() === true,
+          byRider: trainerPortRef.current?.recordingPausedByRider?.() === true,
+          resuming: resumingRecordingRef.current,
+        },
+        sensors.rider,
+      );
       if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
@@ -4798,6 +4809,7 @@ function GameScreen({
       } else if (groupPaused || soloPaused) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.skipTo(at, sensors.rider);
+        standing = true;
       } else {
         // Go's own frame: held to the instant of Go, and ridden from it.
         if (counted?.heldToMs !== undefined) {
@@ -5560,7 +5572,10 @@ function GameScreen({
           captureLogRef.current?.note({ kind: 'cue', cue: cue.kind, second: cue.second, taken });
         }
       }
-      const crashClock = (crashClockRef.current += Math.max(0, at - lastFrameAt));
+      // #4084's review: and not on a frame that stands the rider, so a crash
+      // stands with them under an auto-pause, as it does under *Pause*.
+      if (!standing) crashClockRef.current += Math.max(0, at - lastFrameAt);
+      const crashClock = crashClockRef.current;
       const delivery = deliveryRef.current;
       if (delivery !== undefined && stepsRun > 0) {
         // The rider's steering is stepped in it, and its offset is where the
@@ -6843,6 +6858,27 @@ function GameScreen({
   }
 
   const sensors = port?.readSensors() ?? NO_SENSORS;
+  /**
+   * Whether the HUD shows the rider standing — #3621's re-review: a rider
+   * standing with a held group reads no speed. The simulation keeps the speed
+   * they had, which the frames after a resume ride on from; shown, it was a
+   * rider standing still at their coasting speed through an auto-pause. Not
+   * through the frames a resume pressed here takes to answer: the speed
+   * would blink. @see standingStill
+   *
+   * #3693: and a solo ride's rider, standing under the recorder's auto-pause
+   * as the loop holds them, from the same {@link soloRideStands} and this
+   * render's `sensors`. Never `resuming` here: that is excluded below.
+   */
+  const shownStanding =
+    (groupRideRef.current?.held === true ||
+      (phase === 'riding' &&
+        soloRideStands(
+          { group: groupRideRef.current, room: roomRef.current },
+          { paused: recordingPaused, byRider: recordingPausedByRider, resuming: false },
+          sensors.rider,
+        ))) &&
+    !resumingRecording;
   // #785: where the race is, read during render like `sensors` — the tick's
   // `setState` is what schedules this render.
   const race = roomRef.current?.race();

@@ -120,6 +120,35 @@ const pedalling = (): GameSensors => ({
   heartRate: { value: 140, live: true, paired: true },
 });
 
+/** The trainer reporting the rider stopped: live, at no power and no cadence. */
+const stopped = (): GameSensors => ({
+  rider: { power: watts(0), live: true, paired: true },
+  cadence: { value: 0, live: true, paired: true },
+  heartRate: { value: 140, live: true, paired: true },
+});
+
+/**
+ * #4084's review: a rider whose only sensor is a power meter, at 200 W. No
+ * speed and no cadence reach the recorder, which counts only those as
+ * movement (`recording/channels.ts` §`isMovingReading`), so its auto-pause
+ * never wakes for them.
+ */
+const powerOnly = (): GameSensors => ({
+  rider: { power: watts(200), live: true, paired: true },
+  cadence: { value: undefined, live: false, paired: false },
+  heartRate: { value: undefined, live: false, paired: false },
+});
+
+/**
+ * How the recording's resume answers (#4084's review): `answered` once the
+ * case lets it, as a checkpoint write does; `rejected` at once, the recording
+ * left paused; `stalled`, never — the controller has left the pause (its
+ * `phase`, which `recordingPausedByRider` reads) but its snapshot, which
+ * `recordingPaused` reads, still says paused, because the controller tells
+ * its listeners only after the write (`ride/controller.ts` §`resume`).
+ */
+type ResumeAnswer = 'answered' | 'rejected' | 'stalled';
+
 /**
  * The recording under the ride as the ride controller's is (#2656): the HUD's
  * *Pause* pauses it as the rider's own pause, and its *Resume* resumes it only
@@ -136,11 +165,15 @@ interface Recording {
   readonly pauseOnRideScreen: () => void;
 }
 
-function recording(): Recording {
+function recording(resume: ResumeAnswer = 'answered'): Recording {
+  /** The controller's own phase, read at once. */
   let pausedBy: 'rider' | 'auto' | undefined;
+  /** Its snapshot, cached until the controller tells its listeners. */
+  let snapshotPaused = false;
   let answer: (() => void) | undefined;
   const listeners = new Set<() => void>();
   const changed = (): void => {
+    snapshotPaused = pausedBy !== undefined;
     for (const listener of [...listeners]) listener();
   };
   return {
@@ -160,7 +193,7 @@ function recording(): Recording {
       workoutRescue: () => undefined,
       recordingMayStop: () => false,
       gameRideEnded: () => undefined,
-      recordingPaused: () => pausedBy !== undefined,
+      recordingPaused: () => snapshotPaused,
       recordingPausedByRider: () => pausedBy === 'rider',
       pauseRecording: () => {
         if (pausedBy !== undefined) return Promise.resolve(false);
@@ -168,14 +201,20 @@ function recording(): Recording {
         changed();
         return Promise.resolve(true);
       },
-      resumeRecording: () =>
-        new Promise<void>((resolve) => {
+      resumeRecording: () => {
+        if (resume === 'rejected') return Promise.reject(new Error('the checkpoint write failed'));
+        if (resume === 'stalled') {
+          pausedBy = undefined;
+          return new Promise<void>(() => undefined);
+        }
+        return new Promise<void>((resolve) => {
           answer = () => {
             pausedBy = undefined;
             changed();
             resolve();
           };
-        }),
+        });
+      },
       rideMovingSeconds: () => undefined,
       watchRide: (listener) => {
         listeners.add(listener);
@@ -267,13 +306,14 @@ async function ride(
     readonly trainer?: GameTrainerPort;
     readonly ownGhost?: boolean;
     readonly lapRace?: LapRaceChoice;
+    readonly sensors?: () => GameSensors;
   },
   count: number,
 ): Promise<void> {
   const port: GamePort = {
     listRoutes: () => Promise.resolve([options.route ?? ROUTE]),
     loadGhost: () => Promise.resolve(GHOST),
-    readSensors: pedalling,
+    readSensors: options.sensors ?? pedalling,
   };
   mounted = await mount(
     <GameView
@@ -359,12 +399,16 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
 
   it('holds the rider under the recorder’s auto-pause, shows them standing, and rides on from there when it ends', async () => {
     const under = recording();
-    await ride({ trainer: under.port }, 40);
+    // #4084's review: the auto-pause comes when the rider stops pedalling, and
+    // holds only a rider producing no power, so the trainer reads them stopped.
+    let reading = pedalling;
+    await ride({ trainer: under.port, sensors: () => reading() }, 40);
     const riderBefore = odometer();
     const speedBefore = speed();
     expect(field('Speed')).not.toMatch(/^0(\.0)? /);
 
     await act(async () => {
+      reading = stopped;
       under.autoPause(true);
       await Promise.resolve();
     });
@@ -375,6 +419,7 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
     expect(field('Speed')).toMatch(/^0(\.0)? /);
 
     await act(async () => {
+      reading = pedalling;
       under.autoPause(false);
       await Promise.resolve();
     });
@@ -396,6 +441,51 @@ describe('a solo ride resumes exactly where it paused — #3693', () => {
     await frames(20);
     expect(odometer()).toBeGreaterThan(riderBefore + 20);
     expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+});
+
+describe('what the auto-pause and a resume may not hold — #4084’s review', () => {
+  it('rides a power-only rider on under the recorder’s auto-pause, which no reading of theirs can end', async () => {
+    const under = recording();
+    await ride({ trainer: under.port, sensors: powerOnly }, 40);
+    const riderBefore = odometer();
+    expect(riderBefore).toBeGreaterThan(20);
+    // As the recorder does ten seconds in: power is not movement, so nothing wakes it.
+    await act(async () => {
+      under.autoPause(true);
+      await Promise.resolve();
+    });
+    await frames(20);
+    expect(under.paused()).toBe(true);
+    // Twenty frames of riding at 200 W, five seconds: well past the frame or two a hold would allow.
+    expect(odometer()).toBeGreaterThan(riderBefore + 20);
+    expect(field('Speed')).not.toMatch(/^0(\.0)? /);
+  });
+
+  it('rides on once a resume has failed, under the pause the recording kept', async () => {
+    const under = recording('rejected');
+    await ride({ trainer: under.port }, 40);
+    const riderBefore = odometer();
+    await pauseThirtySeconds();
+    await settle();
+    expect(under.paused()).toBe(true);
+    await frames(20);
+    expect(odometer()).toBeGreaterThan(riderBefore + 20);
+  });
+
+  it('rides on from where the Pause left them once the controller has left the pause, its checkpoint write never answering', async () => {
+    const under = recording('stalled');
+    await ride({ trainer: under.port }, 40);
+    const riderBefore = odometer();
+    const speedBefore = speed();
+    await pauseThirtySeconds();
+    // The snapshot still reads paused: nothing told the listeners.
+    expect(under.port.recordingPaused?.()).toBe(true);
+    await frames(20);
+    const covered = odometer() - riderBefore;
+    expect(covered).toBeGreaterThan(20);
+    // Twenty frames ridden from where the rider stopped, none of the pause's thirty seconds.
+    expect(covered).toBeLessThan(speedBefore * 20 * (FRAME_MS / 1000) * 1.5);
   });
 });
 
