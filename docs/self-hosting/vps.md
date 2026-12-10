@@ -342,6 +342,12 @@ default capacity is 50 riders.
   including the client's address and headers, even with no access log configured. `smoke.sh` stops the
   instance, gets 5xx answers, and checks that Caddy's output holds neither the client's address nor a
   marker header.
+- **No address in the lines it keeps** (#3815). When Caddy answers a certificate challenge it logs the
+  peer, which is one of the certificate authority's validators, never a rider. The `remote`,
+  `remote_addr`, `remote_ip` and `remote_port` fields are deleted from every line, so those lines keep
+  their message and lose the address. `smoke.sh` issues no real certificate, so it never makes those
+  lines: after the first issuance on the box, check that `sudo docker compose logs caddy` holds no
+  address.
 - **HSTS without `includeSubDomains` or `preload`**, so it binds this hostname only and can be taken back.
 - **Let's Encrypt only**: no ZeroSSL fallback, which the CAA record would refuse anyway.
 - **`/metrics`, `/admin` and `/setup` answer 404** on the public origin.
@@ -368,6 +374,10 @@ ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>
 ```
 
 The listener closes a connection from Caddy's addresses unread, and believes no client-address header.
+It also reads a connection only from the host's own end of the compose network (`172.30.90.1` and
+`fd6f:796c:7670::1`, `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), which is where the SSH forward arrives from,
+so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
+the subnet, change the gateways and that variable with it.
 
 ### 5.4 Prove it: `smoke.sh`
 

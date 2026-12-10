@@ -164,6 +164,7 @@ export function listen(
     timers,
     listener,
     refusePeers,
+    admitPeers,
   }: {
     readonly host: string;
     readonly port: number;
@@ -192,9 +193,17 @@ export function listen(
      * address used only to refuse, never to admit (ADR 0069 D-5).
      */
     readonly refusePeers?: readonly string[];
+    /**
+     * When not empty, the only peers whose connection is read (#3815); any
+     * other is closed before a byte is read, as a refused one is. A peer in
+     * both lists is refused. It narrows and never grants: nothing a request
+     * is answered with depends on it.
+     */
+    readonly admitPeers?: readonly string[];
   },
 ): Promise<Listening> {
   const refused = new Set(refusePeers ?? []);
+  const admitted = new Set(admitPeers ?? []);
   const server = createServer((incoming, outgoing) => {
     let request: Request;
     try {
@@ -218,10 +227,12 @@ export function listen(
       .then((response) => send(response, outgoing))
       .catch(() => outgoing.destroy());
   });
-  if (refused.size > 0) {
+  if (refused.size > 0 || admitted.size > 0) {
     server.on('connection', (socket) => {
-      const peer = socket.remoteAddress;
-      if (peer !== undefined && refused.has(normalisedAddress(peer))) socket.destroy();
+      const peer =
+        socket.remoteAddress === undefined ? undefined : normalisedAddress(socket.remoteAddress);
+      if (peer !== undefined && refused.has(peer)) socket.destroy();
+      else if (admitted.size > 0 && (peer === undefined || !admitted.has(peer))) socket.destroy();
     });
   }
   return new Promise((resolve, reject) => {
