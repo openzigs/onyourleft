@@ -592,6 +592,9 @@ function LiveRide({
           // #3832: a test's release, said in the target sentence's place —
           // the screen's one sentence about the trainer after the effort.
           testOver={snapshot.workout?.test?.over}
+          // #3968: a free stretch's confirmed flat road, said as one rather
+          // than as "may still be holding N W".
+          flatRoad={snapshot.workout?.flatRoad === true}
         />
         <WorkoutPanel
           trainer={snapshot.trainer}

@@ -133,6 +133,7 @@ async function panelText(on: Rig): Promise<string> {
       workoutOwnsTarget={false}
       announcementsOn={false}
       testOver={undefined}
+      flatRoad={false}
     />,
   );
   return (mounted.container.textContent ?? '').replace(/\s+/g, ' ');
