@@ -322,10 +322,12 @@ EOF
 #   * SPOOFED SYNs (#3850). Each SYN is counted, answered or not, so a sender
 #     that forges one rider's address can use up that rider's share. Neither
 #     remedy is taken, on purpose. Counting only established connections
-#     means counting on a packet after the SYN, and the kernel's connlimit
-#     (nf_conncount) adds the same connection again when it sees it twice in
-#     one jiffy: it is built for `-p tcp --syn`, and on later packets it
-#     over-counts and resets a rider's busy connections. A shorter conntrack
+#     means counting on a packet after the SYN, and connlimit is built for
+#     `-p tcp --syn`. (A reason once given here, that nf_conncount adds a
+#     connection again when it sees it twice in one jiffy, did not reproduce
+#     on kernel 6.12, where connlimit counts a connection on its first packet,
+#     #3873. The decision stands on the SYN_RECV timing below, which the
+#     review of #3872 confirmed.) A shorter conntrack
 #     timeout for unanswered SYNs opens a hole instead: Caddy's kernel keeps a
 #     half-open connection about a minute, and once the conntrack entry has
 #     expired, the client's late ACK is taken up as a new, uncounted

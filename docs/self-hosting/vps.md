@@ -125,8 +125,11 @@ What it does, in short (the script's header says why for each):
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
   answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. Caddy also closes a connection that sends no request header
-  within 10 seconds;
+  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
+  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
+  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
+  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
+  Caddy also closes a connection that sends no request header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -247,8 +250,8 @@ listening on the tailnet only), Tailscale SSH off, that
 nothing listens publicly except 80 and 443, unattended upgrades (all three origins, a run in the last
 two days), core dumps and swap off, Docker's log driver, IPv6 and loopback default for published ports,
 the per-source connection cap on 80 and 443 for both families (its rules whole and first in
-`DOCKER-USER`, `FORWARD` still jumping to that chain, its unit enabled, and no rule in the chain
-logging),
+`DOCKER-USER`, `FORWARD` still jumping to that chain with nothing before the jump but Tailscale's
+`ts-forward`, its unit enabled, no rule in the chain logging, and both commands on the nft backend),
 and that **no public address** is in `/var/log` (the binary login records included), the journal or
 any container's logs. Once the stack runs (section 5) it also checks that Docker publishes only Caddy's
 80/tcp and 443/tcp, that every running image is the one `compose.yaml` pins (and the instance image the
