@@ -233,4 +233,47 @@ for (const viewport of VIEWPORTS) {
     expect(after.focused, 'the press did not focus the table’s region').toBe(true);
     expect(after.scrollY, 'the press moved the page').toBe(target.scrollY);
   });
+
+  /**
+   * #3706: the handler scrolls only a table whose top is ABOVE the root's
+   * `scroll-padding-top`. A forward Tab onto a tall table whose top is already
+   * clear of the header must leave the page where it is, not pin the table to
+   * the top of the viewport.
+   */
+  test(`#3706 — Tab onto a tall table whose top is clear of the header moves nothing — ${viewport.name}`, async ({
+    page,
+  }) => {
+    await open(page, viewport, '#/analysis');
+    const before = await page.evaluate(() => {
+      const header = document.querySelector('.oyl-header')!.getBoundingClientRect();
+      const tabbable = [
+        ...document.querySelectorAll<HTMLElement>(
+          'main input, main select, main textarea, main button, main a[href], main summary, main .oyl-scroll-region',
+        ),
+      ].filter((each) => each.tabIndex >= 0 && each.checkVisibility());
+      const index = tabbable.findIndex(
+        (each) =>
+          each.classList.contains('oyl-scroll-region') && each.getBoundingClientRect().height > 400,
+      );
+      if (index < 1) throw new Error('Analysis has no tall table preceded by a control');
+      const tall = tabbable[index]!;
+      // Its top 100 px under the header's bottom edge: clear of the header.
+      window.scrollBy(0, tall.getBoundingClientRect().top - (header.bottom + 100));
+      tabbable[index - 1]!.focus({ preventScroll: true });
+      return {
+        scrollY: window.scrollY,
+        top: tall.getBoundingClientRect().top,
+        headerBottom: header.bottom,
+      };
+    });
+    // The apparatus: the table's top is clear of the header before the Tab.
+    expect(before.top).toBeGreaterThan(before.headerBottom);
+    await page.keyboard.press('Tab');
+    const after = await page.evaluate(() => ({
+      scrollY: window.scrollY,
+      focused: document.activeElement?.classList.contains('oyl-scroll-region') ?? false,
+    }));
+    expect(after.focused, 'Tab did not reach the table’s region').toBe(true);
+    expect(after.scrollY, 'Tab moved the page').toBe(before.scrollY);
+  });
 }
