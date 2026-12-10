@@ -634,11 +634,12 @@ describe('a held line down a descent brakes (#3406)', () => {
   it('does not brake down a descent in a line that waits for a rider who is riding: the brake is a stop’s alone', () => {
     // Since #3593 the line waits for any rider past 15 m, and riders follow it
     // there: braked for them down every descent, it fell far under the plan.
+    // The line ahead of the rider, that is: b3, behind them, brakes for them (#4114, below).
     const behind: MemberView = { distanceM: 50, speedMps: GROUP_MPS };
     const riding = tickOn(DOWN, behind, false);
     expect(riding.tick.state.noDrop.hold).toBe('waiting');
     expect(riding.tick.state.noDrop.restarting).toBe(false);
-    for (const [index, id] of ['b1', 'b2', 'b3'].entries()) {
+    for (const [index, id] of ['b1', 'b2'].entries()) {
       const free = unbraked(riding.physics.advanced[index] as Advanced);
       expect(riding.tick.state.bots[id]).toMatchObject(free);
     }
@@ -650,21 +651,122 @@ describe('a held line down a descent brakes (#3406)', () => {
   });
 
   it('does not brake on the level, nor down a descent in a line that is not held', () => {
+    // Ahead of the rider: b3, behind them, brakes for them on any road (#4114, below).
     const level = tickOn(COURSE, STOPPED, true);
     expect(level.tick.state.noDrop.hold).toBe('waiting');
     // Moving: ridden exactly as the physics gave it.
-    for (const [index, id] of ['b1', 'b2', 'b3'].entries()) {
+    for (const [index, id] of ['b1', 'b2'].entries()) {
       const free = unbraked(level.physics.advanced[index] as Advanced);
       expect(level.tick.state.bots[id]).toMatchObject(free);
     }
     // Riding on the wheel down the descent: nothing held, and nothing braked, though b2 is asked for less than nothing.
     const riding = tickOn(DOWN, RIDER_AT, false);
     expect(riding.tick.state.noDrop.hold).toBeNull();
-    for (const [index, id] of ['b1', 'b2', 'b3'].entries()) {
+    for (const [index, id] of ['b1', 'b2'].entries()) {
       const free = unbraked(riding.physics.advanced[index] as Advanced);
       expect(riding.tick.state.bots[id]).toMatchObject(free);
     }
     expect(riding.physics.advanced[1]?.powerWatts).toBe(0);
+  });
+});
+
+describe('the bots behind the rider never ride through them, nor stop in the road for them (#4114)', () => {
+  /** −5 % all the way, and +4 % all the way. */
+  const DOWN = courseOf([[10_000, -5]]);
+  const UP = courseOf([[10_000, 4]]);
+  /**
+   * The stand-in with the gravity its own `holdWatts` prices, 5 N a per cent: a bot that pedals
+   * nothing speeds up down a descent and stops on a climb.
+   */
+  const rolling = (): ReturnType<typeof standIn> => {
+    const base = standIn();
+    return {
+      ...base,
+      advance(from, powerWatts, gradePercent, seconds, dragFactor) {
+        const plain = base.advance(from, powerWatts, gradePercent, seconds, dragFactor);
+        const speedMps = Math.max(0, plain.speedMps - ((5 * gradePercent) / MASS) * seconds);
+        return { distanceM: from.distanceM + speedMps * seconds, speedMps };
+      },
+    };
+  };
+  /** What the physics gave `call` before any brake. */
+  const unbraked = (call: Advanced): MemberView =>
+    standIn().advance(call.from, call.powerWatts, call.gradePercent, call.seconds, call.dragFactor);
+
+  it.each([
+    ['down a descent', DOWN],
+    ['on the level', COURSE],
+  ])(
+    'brakes off what sitting up cannot, %s, closing on a rider who is riding slower: the line ahead does not',
+    (_road, course) => {
+      const physics = standIn();
+      // The rider brakes to 4 m/s in a line riding 8: b3, a place behind them, is closing at 4 m/s.
+      const rider: MemberView = { distanceM: 100, speedMps: GROUP_MPS / 2 };
+      const tick = stepGroupRide(
+        start(),
+        { elapsedSeconds: 0.5, rider },
+        { course, plan: PLAN, physics },
+      );
+      expect(tick.state.noDrop.hold).toBeNull();
+      const call = physics.advanced[2] as Advanced;
+      // Asked for less than nothing, and sitting up all it can.
+      expect(call.powerWatts).toBe(0);
+      expect(call.dragFactor).toBe(1);
+      expect(tick.state.bots.b3?.speedMps as number).toBeLessThan(unbraked(call).speedMps);
+      // b1 and b2, ahead of the rider, are ridden as the physics gave them.
+      for (const [index, id] of ['b1', 'b2'].entries()) {
+        expect(tick.state.bots[id]).toMatchObject(unbraked(physics.advanced[index] as Advanced));
+      }
+    },
+  );
+
+  it('keeps a bot seated behind a rider who brakes down a descent behind them, tick after tick', () => {
+    // The screen rider's rolling ride (#4114): the rider brakes to hold 8 m/s down a 5 %
+    // descent, where a bot that pedals nothing speeds up. Unbraked, the bot behind them rolled
+    // past them and on.
+    const physics = rolling();
+    const road: GroupRoad = { course: DOWN, plan: PLAN, physics };
+    let state = start();
+    let rider: MemberView = RIDER_AT;
+    for (let each = 0; each < 60; each += 1) {
+      state = stepGroupRide(state, { elapsedSeconds: 0.5, rider }, road).state;
+      rider = { distanceM: rider.distanceM + GROUP_MPS * 0.5, speedMps: GROUP_MPS };
+      expect(state.rotation.order.indexOf('b3')).toBeGreaterThan(
+        state.rotation.order.indexOf('you'),
+      );
+      expect(state.bots.b3?.distanceM as number).toBeLessThan(rider.distanceM);
+    }
+  });
+
+  it('eases back to the wheel it has rolled past, up a climb, and never stops in the road for it', () => {
+    // b3 is seated behind the rider and 100 m up the road of them, on a 4 % climb: the split
+    // line of #4114. The rider holds b2's wheel. On the wheel rule alone b3 was asked what holds
+    // the rider's speed less half its CP, nothing, and stood in the road for a wheel 100 m back.
+    const physics = rolling();
+    const road: GroupRoad = { course: UP, plan: PLAN, physics };
+    const formed = start();
+    let state: GroupRideState = {
+      ...formed,
+      bots: {
+        ...formed.bots,
+        b3: { ...(formed.bots.b3 as NonNullable<typeof formed.bots.b3>), distanceM: 200 },
+      },
+    };
+    const slowest: number[] = [];
+    for (let each = 0; each < 120; each += 1) {
+      const wheel = state.bots.b2 as NonNullable<typeof state.bots.b2>;
+      const rider: MemberView = {
+        distanceM: wheel.distanceM - GROUP_LINE_SPACING_METRES,
+        speedMps: wheel.speedMps,
+      };
+      state = stepGroupRide(state, { elapsedSeconds: 0.5, rider }, road).state;
+      expect(state.rotation.order.indexOf('b3')).toBeGreaterThan(
+        state.rotation.order.indexOf('you'),
+      );
+      slowest.push(state.bots.b3?.speedMps as number);
+    }
+    // Still up the road of the rider after a minute, and moving the whole time.
+    expect(Math.min(...slowest)).toBeGreaterThan(1);
   });
 });
 

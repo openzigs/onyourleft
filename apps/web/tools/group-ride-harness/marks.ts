@@ -137,13 +137,6 @@ export const HELD_COME_THROUGH_ISSUE = 3610;
  */
 export const REAL_LENGTH_ISSUE = 4113;
 
-/**
- * The issue for a line that waits for a gapped rider, splits on a descent,
- * and whose rear seats stop in the road on the climb after it (#4114, found
- * by #3633).
- */
-export const SPLIT_WAIT_ISSUE = 4114;
-
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
   Partial<Record<ScriptedRider, Readonly<Partial<Record<CourseName, number>>>>>
@@ -199,10 +192,10 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // #3543 held the hilly ride: 0. On the rolling course the rider is counted off the front for
   // another reason (#4048): the lift that chased them back onto the line at a climb's foot,
   // which carried them through it, is read as a break. 244 s.
-  // #3633 took that ride off, and it is not a repair: with the line at its real length the
-  // rider is gapped on a descent, the waiting line splits and stops on the climb after it, and
-  // they brake behind it to the end (#4114, cohesion 0.067). Nothing is ahead of them to count.
-  // Its own mark, `gets-the-front`, is written red against #4114 below; #4048 is still open.
+  // #3633 took that ride off: 0. Its first build was no repair (the waiting line split on a
+  // descent and stopped on the climb after it, and the rider braked behind it to the end,
+  // #4114); with the bots behind the rider braking rather than riding through them, the ride
+  // finishes with the group, reaches the front, and is never counted off it. #4048 is still open.
   // #3622's own mark, red on one ride: rolling through the line down a descent, the 150 W rider
   // has the front by the rules a second before the last of the line is drawn behind them, 4 s
   // against the 3 s grace. The rules' line is a wheel gap a rider and the drawn one a bicycle
@@ -224,14 +217,13 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // keeps the rider closing on the group's speed over the crest on the front and so moves the
   // changes after it: 0. #3629 is not fixed by that, and the rolling ride is still 2.
   // The screen rider's hilly ride came off with #3543: with the line over the climb, 0.
-  // #3633 took three rides off: 0. The presses-holds rolling ride holds, and the screen rider's
-  // rolling ride is no repair: they are stopped behind a line that split, with nothing to pass
-  // them (#4114). It puts two on: on the 8 % descent the steady and screen riders roll up level
-  // with the line, front wheels together, and a bot a centimetre behind is a centimetre ahead
-  // a tick later (#4113).
+  // #3633 took the presses-holds rolling ride off: it holds, 0. It puts three on, all one defect: the steady and screen riders roll up level with the line on the hilly course's
+  // 8 % descent, and the screen rider sits level with the bot ahead of them on a rolling climb,
+  // front wheels together, and a bot a centimetre behind is a centimetre ahead a tick later
+  // (#4113). The screen rider's rolling ride was 2 on `main` (#3536), and 1 here.
   'no-pass-through': {
     steady: on(REAL_LENGTH_ISSUE, 'hilly'),
-    screen: on(REAL_LENGTH_ISSUE, 'hilly'),
+    screen: on(REAL_LENGTH_ISSUE, 'hilly', 'rolling'),
   },
   // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the
   // come-through (#3443) while they ride it under the speed asked by less than the fade's
@@ -249,9 +241,6 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // ahead of them take 2.4 m out of their gap, and reads as slipping when they open it again.
   // 9.6, 10.2 and 7.9 against 5 (#4113).
   'follows-at-plan': { 'follows-12m': on(REAL_LENGTH_ISSUE, 'flat', 'hilly', 'rolling') },
-  // #3633: the screen rider's rolling ride stops behind a line that split while it waited for
-  // them, and never reaches the front (#4114).
-  'gets-the-front': { screen: on(SPLIT_WAIT_ISSUE, 'rolling') },
 };
 
 /**
