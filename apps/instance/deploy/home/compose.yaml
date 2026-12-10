@@ -260,6 +260,13 @@ services:
   # the first release that no longer trusts the eight weak-keyed eMudhra
   # (emSign) intermediates (Cloudflare's notice of 2026-10-20): stay at or above it.
   #
+  # Post-quantum to the edge by default (#3915, read 2026-12-10): since
+  # 2026.5.0 (TUN-10413) cloudflared offers X25519MLKEM768 first on both QUIC
+  # and HTTP/2, with no flag. `--post-quantum` would drop the classical group
+  # it offers after them; it is not set, because the default already
+  # negotiates a hybrid with the edge. Spike 0048's follow-up note has the
+  # sources.
+  #
   # #2805: only with the `cloudflare` profile (COMPOSE_PROFILES=cloudflare in
   # .env), so the file starts with no token and no domain (ADR 0079 D-1).
   # The token is `:-` and not `:?` because compose reads EVERY service's
