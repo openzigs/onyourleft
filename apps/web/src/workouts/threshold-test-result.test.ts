@@ -360,6 +360,14 @@ describe('the estimate from a ride — #2307', () => {
         ).toBe('sensor-quiet');
       });
 
+      it('a pause just beside the missing seconds still counts, within the margin', () => {
+        // The missing seconds are [1410, 1416). A pause starting inside the
+        // margin after them, and one ending inside the margin before them:
+        // a reading is stamped on arrival, so the edge second can be the pause's.
+        expect(sixMissing([{ from: START + 1416.5, to: START + 1420 }]).gap).toBe('app-paused');
+        expect(sixMissing([{ from: START + 1400, to: START + 1409.5 }]).gap).toBe('app-paused');
+      });
+
       it('no gap kind for an estimate, even made with a short gap', () => {
         const five = estimateFromRide(RAMP_TEST, {
           blocks: rows,

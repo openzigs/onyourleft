@@ -114,11 +114,12 @@ interface Rig {
 }
 
 /** A paired trainer under control, a recording begun, and the ramp test started. */
-async function rampUnderWay(): Promise<Rig> {
+async function rampUnderWay(beforeStart?: (page: TestPage) => void): Promise<Rig> {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A', minTargetPower: watts(FLOOR) })],
   });
   const page = new TestPage();
+  let rides = 0;
   const controller = createRideController({
     transport,
     store: {
@@ -134,13 +135,13 @@ async function rampUnderWay(): Promise<Rig> {
         harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
     },
     athleteId: ATHLETE_A,
-    newSessionId: () => recordingSessionId('a-test'),
+    newSessionId: () => recordingSessionId(`a-test-${String((rides += 1))}`),
     now: () => bench.now,
     // The test page stands in for `document`, as `main.tsx` hands it in.
     page,
     openTrainer: simulatedOpenTrainer(bench, { written: [] }),
     rideSave: {
-      newActivityId: () => activityId('the-ramp'),
+      newActivityId: () => activityId(`the-ramp-${String(rides)}`),
       newLapId: () => lapId('the-lap'),
       timeZone: 'Europe/London',
       store: {
@@ -150,6 +151,7 @@ async function rampUnderWay(): Promise<Rig> {
   });
   await controller.pair('trainer');
   await controller.requestTrainerControl();
+  beforeStart?.(page);
   await controller.start();
   expect(controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD))).toBe(true);
   const ride = async (count: number): Promise<void> => {
@@ -159,16 +161,21 @@ async function rampUnderWay(): Promise<Rig> {
       await controller.tick(bench.now);
     }
   };
-  // Into the ramp: step 5 and twenty seconds, so a whole minute is behind it.
+  const rig = { controller, bench, page, ride };
+  await intoTheRamp(rig);
+  return rig;
+}
+
+/** Into the ramp: step 5 and twenty seconds, so a whole minute is behind it. */
+async function intoTheRamp(on: Rig): Promise<void> {
   for (
     let guard = 0;
-    (controller.getSnapshot().workout?.elapsedSeconds ?? 0) < stepStarts(5) + 20;
+    (on.controller.getSnapshot().workout?.elapsedSeconds ?? 0) < stepStarts(5) + 20;
   ) {
     guard += 1;
     if (guard > 3000) throw new Error('the workout did not move on');
-    await ride(1);
+    await on.ride(1);
   }
-  return { controller, bench, page, ride };
 }
 
 /** The trainer sends nothing for {@link GAP} seconds. */
@@ -238,6 +245,56 @@ describe('a ramp with 30 s of power missing at its end — D3, #3835', () => {
     expect(text).toContain(`Your threshold stays ${String(THRESHOLD)} W.`);
     onePrimaryRidesAgain();
     on.controller.dispose();
+  });
+
+  it('the page hidden and still hidden when the ride is saved: the pause is closed at the save', async () => {
+    const on = await rampUnderWay();
+    on.page.set('hidden');
+    // Ten seconds of power first, so the gap is well clear of the pause's start.
+    await on.ride(10);
+    trainerQuiet(on);
+    await on.ride(GAP);
+    const offer = await stopTheTestAndSave(on);
+    expect(offer.gap).toBe('app-paused');
+    on.controller.dispose();
+  });
+
+  it('the page already hidden as the next ride starts: paused from the start', async () => {
+    const on = await rampUnderWay();
+    await stopTheTestAndSave(on);
+    on.page.set('hidden');
+    expect(await on.controller.startNewRide()).toBe(true);
+    await on.controller.start();
+    expect(on.controller.startWorkout(builtIn('ramp-test'), watts(THRESHOLD))).toBe(true);
+    await intoTheRamp(on);
+    trainerQuiet(on);
+    await on.ride(GAP);
+    const offer = await stopTheTestAndSave(on);
+    expect(offer.gap).toBe('app-paused');
+    on.controller.dispose();
+  });
+
+  it('a page hidden before any ride began is not a pause the ride saw', async () => {
+    const on = await rampUnderWay((page) => {
+      page.set('hidden');
+    });
+    trainerQuiet(on);
+    await on.ride(GAP);
+    const offer = await stopTheTestAndSave(on);
+    expect(offer.gap).toBe('sensor-quiet');
+    on.controller.dispose();
+  });
+
+  it('a disposed controller stops listening to the page', async () => {
+    const on = await rampUnderWay();
+    const removed: string[] = [];
+    const remove = on.page.removeEventListener.bind(on.page);
+    on.page.removeEventListener = (type: string, ...rest: [never, never?]) => {
+      removed.push(type);
+      remove(type, ...rest);
+    };
+    on.controller.dispose();
+    expect(removed).toContain('visibilitychange');
   });
 
   it('no tick for 30 s and no word from the page: the app was paused', async () => {
