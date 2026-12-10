@@ -24,7 +24,7 @@
  * assertions are about which commands a file names, which text answers.
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -114,6 +114,59 @@ const codeOf = (spec: string): string =>
   read(BROWSER, spec)
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|\s)\/\/.*$/gm, '$1');
+
+/**
+ * What drives the ride harness's page — #2376, #2394: its URL, or one of the
+ * two helpers that open it. A spec drives it when its own code says so, or
+ * the code of a local module it imports does (@see reachesRideHarness).
+ */
+const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b/;
+
+/**
+ * The local modules a browser file imports or re-exports for their values,
+ * each `./name` resolved to the first of `name`, `name.ts` and `name.tsx` that
+ * exists. `import type` brings no code to the page, so it is not followed.
+ */
+function localImports(code: string, exists: (name: string) => boolean): string[] {
+  const named = [
+    ...code.matchAll(
+      /^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+'\.\/([\w.-]+)'|\bimport\(\s*'\.\/([\w.-]+)'\s*\)/gm,
+    ),
+  ].map((match) => String(match[1] ?? match[2]));
+  return named
+    .map((name) => [name, `${name}.ts`, `${name}.tsx`].find(exists))
+    .filter((name): name is string => name !== undefined);
+}
+
+/**
+ * Whether a spec drives the ride harness: its code, or that of any module it
+ * reaches through local value imports, matches {@link RIDE_HARNESS}. Until
+ * #2394 only the spec's own code was read, so a spec that opened the page
+ * through a helper (`ride-corridor.ts`, `ai-pacer-line.ts`) was missed unless
+ * it also named `./ride-stage`. ⚠️ It still misses a page name BUILT at run
+ * time (`` `/${'ride'}.html` ``), which no reading of the text can see; a spec
+ * written that way is out of what this holds.
+ */
+function reachesRideHarness(spec: string, moduleOf: (name: string) => string | undefined): boolean {
+  const exists = (name: string): boolean => moduleOf(name) !== undefined;
+  const seen = new Set<string>();
+  const queue = [spec];
+  while (queue.length > 0) {
+    const file = queue.pop() ?? '';
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const code = moduleOf(file) ?? '';
+    if (RIDE_HARNESS.test(code)) return true;
+    queue.push(...localImports(code, exists));
+  }
+  return false;
+}
+
+/** A module of the browser directory by file name, comments out; undefined when there is none. */
+const browserModule = (name: string): string | undefined =>
+  existsSync(join(BROWSER, name)) && statSync(join(BROWSER, name)).isFile()
+    ? codeOf(name)
+    : undefined;
 
 /** Every describe tagged nightly, as `spec › title`, read from the sources. */
 function taggedDescribes(): string[] {
@@ -637,8 +690,8 @@ describe('the browser gate is split into a required run and a nightly one — #8
     // shards — #2376"). So the shard that holds them names no spec that
     // drives `ride.html`, read from the spec's own code rather than a list.
     const demos = ['shell-demo.browser.spec.ts', 'demo-world.browser.spec.ts'];
-    const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b|from '\.\/ride-stage'/;
-    expect(SPECS.filter((spec) => RIDE_HARNESS.test(codeOf(spec))).length).toBeGreaterThan(0);
+    const ridesHarness = (spec: string): boolean => reachesRideHarness(spec, browserModule);
+    expect(SPECS.filter(ridesHarness).length).toBeGreaterThan(0);
     for (const demo of demos) {
       const homes = shardScripts().filter(([, script]) => script.includes(` /${demo}`));
       expect(homes, demo).toHaveLength(1);
@@ -647,10 +700,52 @@ describe('the browser gate is split into a required run and a nightly one — #8
         .split(/\s+/)
         .filter((one) => one.startsWith('/'));
       const riders = SPECS.filter(
-        (spec) =>
-          filters.some((filter) => selects(filter, spec)) && RIDE_HARNESS.test(codeOf(spec)),
+        (spec) => filters.some((filter) => selects(filter, spec)) && ridesHarness(spec),
       );
       expect(riders, demo).toEqual([]);
+    }
+  });
+
+  it('catches a spec that reaches the ride harness through a module it imports, and says what it misses — #2394', () => {
+    // A synthetic browser directory, so each road is a case of its own.
+    const files = new Map<string, string>([
+      ['direct.browser.spec.ts', "await page.goto('/ride.html');"],
+      ['opener.browser.spec.ts', "import { openRide } from './ride-harness-client';"],
+      ['indirect.browser.spec.ts', "import { rideStage } from './stage';\nrideStage(page);"],
+      [
+        'stage.ts',
+        "import { RIDE_URL } from './urls';\nexport const rideStage = (page) => page.goto(RIDE_URL);",
+      ],
+      ['urls.ts', "export const RIDE_URL = '/ride.html?room=1';"],
+      ['looped.browser.spec.ts', "import { a } from './loop-a';"],
+      ['loop-a.ts', "import { b } from './loop-b';"],
+      ['loop-b.ts', "import { a } from './loop-a';"],
+      ['typed.browser.spec.ts', "import type { Harness } from './urls';"],
+      ['other.browser.spec.ts', "await page.goto('/rideview.html');"],
+      // What it misses, by design: a name built at run time.
+      ['built.browser.spec.ts', "await page.goto(`/${'ride'}.html`);"],
+    ]);
+    const lookup = (name: string): string | undefined => files.get(name);
+    const caught = [...files.keys()]
+      .filter((name) => name.endsWith('.spec.ts'))
+      .filter((name) => reachesRideHarness(name, lookup));
+    expect(caught.sort()).toEqual([
+      'direct.browser.spec.ts',
+      'indirect.browser.spec.ts',
+      'opener.browser.spec.ts',
+    ]);
+    // And on the real directory: every spec importing a helper that drives
+    // `ride.html` is caught, though its own code names none of the forms.
+    const helpers = readdirSync(BROWSER).filter(
+      (name) => /\.tsx?$/.test(name) && !name.includes('.spec.') && !name.includes('.test.'),
+    );
+    const driving = helpers.filter((name) => RIDE_HARNESS.test(codeOf(name)));
+    expect(driving).toContain('ride-stage.ts');
+    for (const spec of SPECS) {
+      const imports = localImports(codeOf(spec), (name) => browserModule(name) !== undefined);
+      if (imports.some((name) => driving.includes(name))) {
+        expect(reachesRideHarness(spec, browserModule), spec).toBe(true);
+      }
     }
   });
 
