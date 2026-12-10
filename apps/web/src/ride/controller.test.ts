@@ -52,6 +52,8 @@ import {
   type Watts,
   type WorkoutBlock,
   REPLAN_MOVE_INTERVAL_SECONDS,
+  RELIEF_SHARE,
+  TRAINER_SILENT_REASON,
 } from '@onyourleft/domain';
 import {
   type DeviceId,
@@ -335,6 +337,8 @@ interface BenchOptions {
   readonly rideSave?: RideSavePort | undefined;
   /** #390: the camera's answer, handed to the controller as production does. */
   readonly presence?: RiderPresencePort | undefined;
+  /** #3620: the ride's stale limit, as the controller takes it. */
+  readonly staleAfterSeconds?: number;
   /** #524: the foreground service, as `main.tsx` hands it over on Android. */
   readonly keepAlive?: RideKeepAlivePort | undefined;
   /** #526: the notification permission, as `main.tsx` hands it over on Android. */
@@ -605,6 +609,9 @@ function benchWith(options: BenchOptions = {}): Bench {
     ...(options.withTrainerControl === false ? {} : { openTrainer }),
     ...(options.rideSave === undefined ? {} : { rideSave: options.rideSave }),
     ...(options.presence === undefined ? {} : { presence: options.presence }),
+    ...(options.staleAfterSeconds === undefined
+      ? {}
+      : { staleAfterSeconds: options.staleAfterSeconds }),
     ...(options.replan === undefined ? {} : { replan: options.replan }),
     ...(options.keepAlive === undefined ? {} : { keepAlive: options.keepAlive }),
     ...(options.notificationPermission === undefined
@@ -6727,6 +6734,155 @@ describe('#516 — what the camera’s answer sends a trainer mid-workout', () =
       expect(target).toBeLessThanOrEqual(OWN_TARGET);
     }
     expect(rig.written.filter(([op]) => op === REQUEST_CONTROL)).toHaveLength(controlRequests);
+    rig.controller.dispose();
+  });
+});
+
+describe('#3620 — a trainer gone quiet mid-workout, with no cadence, is eased to its floor', () => {
+  // The trainer here carries no cadence in Indoor Bike Data and there is no
+  // other sensor, so the spiral rule has only power to read. Its readings
+  // then stop while the link stays up — a notification dropout. What is
+  // pinned is what that sends the machine, as octets.
+  const FLOOR = 30;
+  const SET_TARGET_POWER = 0x05;
+  const OWN_TARGET = 250;
+  const DROPOUT_SECONDS = 20;
+
+  const oneLongBlock = (): WorkoutRecord => ({
+    id: workoutId('w3620'),
+    createdBy: ATHLETE_A,
+    name: 'Long',
+    workout: {
+      name: 'Long',
+      blocks: [{ kind: 'steady', seconds: seconds(900), target: thresholdShare(1.0) }],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  const targetOf = (write: readonly number[]): number => (write[1] ?? 0) | ((write[2] ?? 0) << 8);
+
+  it('eases to the floor past the stale limit, says why, and steps back up only once readings return', async () => {
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(OWN_TARGET);
+    const before = rig.written.length;
+
+    rig.bench.device(TRAINER).script({
+      kind: 'notification-dropout',
+      duration: seconds(DROPOUT_SECONDS),
+    });
+    // Up to the stale limit: nothing is written.
+    await ride(rig, METRIC_STALE_AFTER_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([]);
+
+    // Past it: one Set Target Power, to the machine's own floor, before any
+    // auto-pause — the ride is still recording, so this is the direct ease
+    // that a rider with auto-pause off would get.
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('recording');
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+    expect(rig.targetOnTheTrainer()).toBe(FLOOR);
+    expect(rig.controller.getSnapshot().workout?.rescue).toEqual({
+      kind: 'floor',
+      reason: TRAINER_SILENT_REASON,
+    });
+
+    // The recorder's own auto-pause follows, and adds no write: the trainer
+    // is already at its floor.
+    await ride(rig, DEFAULT_AUTO_PAUSE_AFTER_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('paused');
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+
+    // Readings return: the ride wakes, and the target steps back up through
+    // the relief, never straight to the full target, and never above it.
+    await ride(rig, DROPOUT_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('recording');
+    const after = rig.written.slice(before);
+    expect(after.every((write) => write[0] === SET_TARGET_POWER)).toBe(true);
+    expect(after.map(targetOf)).toStrictEqual([
+      FLOOR,
+      Math.round(OWN_TARGET * RELIEF_SHARE),
+      OWN_TARGET,
+    ]);
+    expect(rig.controller.getSnapshot().workout?.rescue).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('waits for the ride’s own stale limit, not a number of its own', async () => {
+    const STALE = 6;
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+      staleAfterSeconds: STALE,
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    const before = rig.written.length;
+    rig.bench.device(TRAINER).script({
+      kind: 'notification-dropout',
+      duration: seconds(DROPOUT_SECONDS),
+    });
+    await ride(rig, STALE);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+    rig.controller.dispose();
+  });
+
+  it('every write the silence causes is at or under the target in force', async () => {
+    // Two dropouts, one short of the stale limit and one past it, then a
+    // long ride: every `0x05` is at most the block's own target.
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    const before = rig.written.length;
+    for (const duration of [METRIC_STALE_AFTER_SECONDS - 1, 6, 15]) {
+      rig.bench
+        .device(TRAINER)
+        .script({ kind: 'notification-dropout', duration: seconds(duration) });
+      await ride(rig, duration + 20);
+      await flushMicrotasks(20);
+    }
+    const after = rig.written.slice(before);
+    expect(after.map(targetOf)).toContain(FLOOR);
+    for (const write of after) {
+      expect(write[0]).toBe(SET_TARGET_POWER);
+      expect(targetOf(write)).toBeLessThanOrEqual(OWN_TARGET);
+    }
     rig.controller.dispose();
   });
 });

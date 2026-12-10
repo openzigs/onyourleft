@@ -24,9 +24,12 @@
 
 import {
   expandWorkout,
+  LOW_POWER_REASON,
+  RELIEF_SHARE,
   revolutionsPerMinute,
   seconds,
   thresholdShare,
+  TRAINER_SILENT_REASON,
   watts,
   type CadenceReading,
   type Seconds,
@@ -54,6 +57,7 @@ import {
 } from './session';
 import { workoutTrainerOver } from './session-testing';
 import { TargetHeldBack } from '../ride/held-back';
+import { METRIC_STALE_AFTER_SECONDS } from '../ride/metrics';
 
 /** Control point op codes, FTMS Table 4.15 — written out so a test reads the wire. */
 const RESET = 0x01;
@@ -686,6 +690,95 @@ describe('the cadence history is bounded', () => {
     // twenty-one. An hour-long workout would otherwise scan 3 600 readings
     // every tick to look at the last eight.
     expect(session.state().cadenceRetained).toBe(CADENCE_HISTORY_SECONDS + 1);
+  });
+});
+
+describe('with no cadence heard, power guards the spiral against a real control point — #3620', () => {
+  const ONE_BLOCK = () => expandWorkout(workout([steady(120, 1.0)]));
+
+  /**
+   * Ride second by second, observing `powerAt(second)` — `undefined` is a
+   * second the trainer sent nothing. No pause ever comes: this is the rider
+   * who switched auto-pause off, or a ride with another movement signal.
+   */
+  async function rideOnPower(
+    session: WorkoutSession,
+    from: number,
+    to: number,
+    powerAt: (second: number) => number | undefined,
+  ): Promise<void> {
+    for (let second = from; second <= to; second += 1) {
+      const power = powerAt(second);
+      if (power !== undefined) {
+        session.observePower({ at: seconds(second), power: watts(power) });
+      }
+      session.tick(seconds(second));
+      await session.settled();
+    }
+    await flush();
+  }
+
+  it('eases the target on the machine when power falls away under it', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 30, (second) => (second <= 10 ? 250 : 100));
+    expect(targetsWritten(trainer)).toStrictEqual([250, Math.round(250 * RELIEF_SHARE)]);
+    expect(session.state().rescue).toMatchObject({ kind: 'relief', reason: LOW_POWER_REASON });
+  });
+
+  it('eases to the floor, and says why, when the trainer goes quiet past the stale limit', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 10, () => 250);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    // The trainer stops sending; the link stays up and no pause comes.
+    await rideOnPower(session, 11, 10 + METRIC_STALE_AFTER_SECONDS, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    await rideOnPower(session, 11 + METRIC_STALE_AFTER_SECONDS, 40, () => undefined);
+    // One write, to the machine's own floor, and nothing after it.
+    expect(targetsWritten(trainer)).toStrictEqual([250, FLOOR_WATTS]);
+    expect(trainer.targetPowerOnTheTrainer()).toBe(FLOOR_WATTS);
+    expect(session.state().rescue).toEqual({ kind: 'floor', reason: TRAINER_SILENT_REASON });
+  });
+
+  it('takes its stale limit from the ride', async () => {
+    const trainer = await connectSimulatedTrainer({ spec: MEASURED_TRAINER() });
+    await trainer.control.requestControl();
+    const session = createWorkoutSession({
+      timeline: ONE_BLOCK(),
+      thresholdPower: THRESHOLD,
+      control: workoutTrainerOver(trainer.control),
+      powerFloor: trainer.powerRange.minimum,
+      staleAfterSeconds: 10,
+    });
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 20, (second) => (second <= 10 ? 250 : undefined));
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    await rideOnPower(session, 21, 21, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250, FLOOR_WATTS]);
+  });
+
+  it('judges nothing when no power has been heard at all', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    await rideOnPower(session, 0, 60, () => undefined);
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    expect(session.state().rescue).toBeUndefined();
+  });
+
+  it('changes nothing while cadence is heard', async () => {
+    const { trainer, session } = await loop(ONE_BLOCK, MEASURED_TRAINER());
+    session.start(seconds(0));
+    for (let second = 0; second <= 40; second += 1) {
+      session.observeCadence({ at: seconds(second), cadence: revolutionsPerMinute(90) });
+      if (second <= 10) {
+        session.observePower({ at: seconds(second), power: watts(second <= 5 ? 250 : 0) });
+      }
+      session.tick(seconds(second));
+      await session.settled();
+    }
+    expect(targetsWritten(trainer)).toStrictEqual([250]);
+    expect(session.state().rescue).toBeUndefined();
   });
 });
 
