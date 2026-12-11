@@ -209,6 +209,13 @@ export interface HostedSettingsOptions {
   readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
 
+/**
+ * How many times storing a key reads the rider's rows before it gives up on
+ * withdrawing a consent it hides (#4213): each read that ends in a withdrawal
+ * answering `false` saw a row change under it, which only another write in
+ * the same few milliseconds does. The author's choice, not a measurement.
+ */
+const REQUIRED_READS = 3;
 const KEY_FIELDS = ['url', 'model', 'key'] as const;
 /** The key request's one optional field: a whole number of tokens, or null for none (#1268). */
 const REASONING_FIELD = 'reasoningTokens';
@@ -286,11 +293,14 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
    * rider's own at its origin keeps a consent) can bring back as given a
    * consent the rider was shown as not given. Only as read: a key or a
    * consent written since it was read is kept (#4213, `sql-store.ts`
-   * §`withdrawRefusedConsent`). `required`: a withdrawal that fails throws.
+   * §`withdrawRefusedConsent`). `required`: a withdrawal that fails throws,
+   * and one that found a row changed reads again, up to
+   * {@link REQUIRED_READS} reads in all (`reads` counts them), then throws.
    */
   async function standing(
     athleteId: string,
     required = false,
+    reads = 1,
   ): Promise<Pick<HostedStatus, 'key' | 'consent'>> {
     const own = await store.getAthleteHostedKey(athleteId);
     const operators = own === undefined ? await store.getHostedModelKey() : undefined;
@@ -331,24 +341,33 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     // as its use reads it (`hosted-key.ts` §`jobHostedKeyState`): to the shared
     // key, at its origin. One its use refuses reads as none, so the rider is
     // asked again rather than shown as agreed with every job refused.
+    // Only the shared key refuses a consent, and only `operators` is it.
+    const shared = key?.setBy === 'instance-shared' ? operators : undefined;
     const given =
-      key?.setBy !== 'instance-shared' ||
-      (consent.shared === true &&
-        hostedOriginOf(consent.origin) === hostedOriginOf(operators?.url ?? ''));
+      shared === undefined ||
+      (consent.shared === true && hostedOriginOf(consent.origin) === hostedOriginOf(shared.url));
     if (!given) {
       // #4213 (the Fable reviews of #4204, #4205): withdrawn with its list in
       // one store transaction, and only while the rider's key, the operator's
       // key and the consent are all still as read here, so neither a key nor
       // a consent written since is undone, and no list outlives its consent.
-      if (operators !== undefined) {
-        const withdrawing = store.withdrawRefusedConsent(
-          athleteId,
-          { consent, operator: operators },
-          Math.floor(options.now() / 1000),
-        );
-        // Where it is only read, a withdrawal that fails leaves it hidden, for
-        // the next read or key to withdraw; storing a key does not go on without it.
-        await (required ? withdrawing : withdrawing.catch(() => false));
+      const withdrawing = store.withdrawRefusedConsent(
+        athleteId,
+        { consent, operator: shared },
+        Math.floor(options.now() / 1000),
+      );
+      // Where it is only read, a withdrawal that fails leaves it hidden, for
+      // the next read or key to withdraw.
+      if (!required) await withdrawing.catch(() => false);
+      // Storing a key does not go on without it (#4156): one that answers
+      // `false` found a row changed since the read (the operator's key moved,
+      // say: the Fable review of #4251), so the rider's rows are read again
+      // and decided again, a bounded number of times, and then it throws.
+      else if (!(await withdrawing)) {
+        if (reads >= REQUIRED_READS) {
+          throw new Error('A hidden hosted consent changed on every read: no key was stored.');
+        }
+        return standing(athleteId, true, reads + 1);
       }
       return { key, consent: null };
     }

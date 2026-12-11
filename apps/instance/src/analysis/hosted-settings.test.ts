@@ -10,6 +10,9 @@
  * through a fresh connection (`StoreHarness.read`) and through the settings.
  */
 
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import type { Caller } from '../auth/identity.ts';
@@ -21,7 +24,8 @@ import {
   type StoreHarness,
 } from '../store/testing/index.ts';
 import { MASKING_SYNC_KEY, type SealedHostedModelKey, type SqlStore } from '../store/sql-store.ts';
-import { createHostedSettings, type HostedStatus } from './hosted-settings.ts';
+import { importSecretKey } from './hosted-key.ts';
+import { createHostedSettings, type HostedSettings, type HostedStatus } from './hosted-settings.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -54,7 +58,24 @@ const RIDER: Caller = {
 async function raced(
   race: ((store: SqlStore) => Promise<unknown>) | undefined,
 ): Promise<readonly [HostedStatus, HostedStatus]> {
+  return racedWith(race, 1, async (settings) => [
+    await settings.status(RIDER),
+    await settings.status(RIDER),
+  ]);
+}
+
+/**
+ * The world {@link raced} describes, with `race` run right after each of the
+ * first `races` reads of B's consent, and `call` made on settings that hold
+ * a secret.
+ */
+async function racedWith<T>(
+  race: ((store: SqlStore, read: number) => Promise<unknown>) | undefined,
+  races: number,
+  call: (settings: HostedSettings) => Promise<T>,
+): Promise<T> {
   harness = await createStoreHarness();
+  const secret = await importSecretKey(new Uint8Array(32).fill(7));
   return harness.write(async (store) => {
     await store.registerAthlete(registrationFixture(ATHLETE_A));
     await store.registerAthlete(registrationFixture(ATHLETE_B));
@@ -68,24 +89,23 @@ async function raced(
       digest: '1'.padStart(64, '0'),
       now: 6,
     });
-    let pending = race;
+    let reads = 0;
     const racing: SqlStore = {
       ...store,
       getHostedConsent: async (athleteId) => {
         const got = await store.getHostedConsent(athleteId);
-        const write = pending;
-        pending = undefined;
-        if (write !== undefined) await write(store);
+        reads += 1;
+        if (race !== undefined && reads <= races) await race(store, reads);
         return got;
       },
     };
     const settings = createHostedSettings({
       store: racing,
-      secret: () => Promise.resolve(undefined),
+      secret: () => Promise.resolve(secret),
       now: () => NOW_MS,
       sharedKey: true,
     });
-    return [await settings.status(RIDER), await settings.status(RIDER)] as const;
+    return call(settings);
   });
 }
 
@@ -142,5 +162,79 @@ describe('a status read withdraws only what it read (#4213)', () => {
     expect(await listHeld()).toBe(true);
     expect(second.key?.setBy).toBe('operator-command');
     expect(second.consent).toEqual({ origin: ORIGIN, recordedAt: 5 });
+  });
+});
+
+/** The operator's key at another path at the same origin: `read` picks the path. */
+const moved = (read: number): SealedHostedModelKey => ({
+  ...sealed(1),
+  url: `${ORIGIN}/v${read + 1}`,
+});
+const KEY_BODY = { url: `${ORIGIN}/v1`, model: 'a-model', key: 'a-key-of-b' };
+
+describe('storing a key withdraws the consent it hid, however the read was raced (#4213)', () => {
+  it('reads again when the operator’s key moved after the read, and withdraws the consent and the list', async () => {
+    const outcome = await racedWith(
+      (store, read) => store.putHostedModelKey(ATHLETE_A, moved(read)),
+      1,
+      (settings) => settings.setKey(RIDER, KEY_BODY),
+    );
+    expect(outcome.ok).toBe(true);
+    // The key is stored, and the consent the rider was shown as not given is
+    // gone with its list: it does not come back as given to their own key.
+    expect(await harness!.read((store) => store.getAthleteHostedKey(ATHLETE_B))).toMatchObject({
+      url: `${ORIGIN}/v1`,
+    });
+    expect(await consentHeld()).toBeUndefined();
+    expect(await listHeld()).toBe(false);
+    expect(outcome.ok && outcome.value.consent).toBeNull();
+  });
+
+  it('stores no key when the operator’s key moves after every read, and keeps the consent hidden', async () => {
+    const outcome = racedWith(
+      (store, read) => store.putHostedModelKey(ATHLETE_A, moved(read)),
+      Number.POSITIVE_INFINITY,
+      (settings) => settings.setKey(RIDER, KEY_BODY),
+    );
+    await expect(outcome).rejects.toThrow('no key was stored');
+    expect(await harness!.read((store) => store.getAthleteHostedKey(ATHLETE_B))).toBeUndefined();
+    // Kept, as it was, with its list, for the next read to withdraw: never given.
+    expect(await consentHeld()).toEqual({ athleteId: ATHLETE_B, origin: ORIGIN, recordedAt: 5 });
+    expect(await listHeld()).toBe(true);
+  });
+});
+
+describe('a refused consent’s withdrawal leaves no bytes behind (#4213)', () => {
+  it('the list it deletes is in neither the database nor its log', async () => {
+    const LABEL = 'Gwithian-4213-Towans';
+    const bytes = async () => {
+      const parts: string[] = [];
+      for (const file of [harness!.path, `${harness!.path}-wal`]) {
+        if (existsSync(file)) parts.push((await readFile(file)).toString('latin1'));
+      }
+      return parts.join('');
+    };
+    const after = await racedWith(
+      async (store) => {
+        // The list names a place no other bytes in the database spell.
+        await store.putSyncItem({
+          athleteId: ATHLETE_B,
+          kind: 'masking',
+          key: MASKING_SYNC_KEY,
+          body: new TextEncoder().encode(JSON.stringify({ words: [LABEL], zones: [] })),
+          digest: '2'.padStart(64, '0'),
+          now: 7,
+        });
+        expect(await bytes(), 'the control: it was there').toContain(LABEL);
+      },
+      1,
+      async (settings) => {
+        expect((await settings.status(RIDER)).consent).toBeNull();
+        // Read at once, the store still open: closing it would checkpoint the log for it.
+        return bytes();
+      },
+    );
+    expect(await listHeld()).toBe(false);
+    expect(after).not.toContain(LABEL);
   });
 });
