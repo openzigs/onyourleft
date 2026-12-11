@@ -142,10 +142,10 @@ try:
                 names.append((kind, name))
     for kind, name in names:
         print("%s\t%s" % (kind, name))
-except (OSError, ValueError, RecursionError):
+except (OSError, ValueError, RecursionError, MemoryError):
     sys.exit(1)
 '
-names="$(python3 -c "${JSON_KEYS}${MANIFEST_NAMES}" "${work}/manifest.json")" ||
+names="$(python3 -I -c "${JSON_KEYS}${MANIFEST_NAMES}" "${work}/manifest.json")" ||
   fail "LAYER003 ${label}'s manifest.json does not read as JSON: a list of entries, each with a Config and its Layers."
 
 # clean NAME -- a name from the manifest as a LAYER003 message prints it,
@@ -197,19 +197,19 @@ try:
         env = None if settings is None else field(settings, "Env")
         if env is None:
             continue
-        if not isinstance(env, list) or not all(isinstance(entry, str) for entry in env):
+        if not isinstance(env, list) or isinstance(env, Pairs) or not all(isinstance(entry, str) for entry in env):
             sys.exit(1)
         for entry in env:
             name = entry.split("=", 1)[0]
             print("".join(c if c.isprintable() else "?" for c in name))
-except (OSError, ValueError, RecursionError):
+except (OSError, ValueError, RecursionError, MemoryError):
     sys.exit(1)
 '
 env_names=''
 for config in "${configs[@]}"; do
   [ -f "${work}/${config}" ] ||
     fail "LAYER003 ${label}'s configuration ($(clean "${config}")) is not in the archive."
-  names="$(python3 -c "${JSON_KEYS}${ENV_NAMES}" "${work}/${config}")" ||
+  names="$(python3 -I -c "${JSON_KEYS}${ENV_NAMES}" "${work}/${config}")" ||
     fail "LAYER003 ${label}'s configuration ($(clean "${config}")) does not read as JSON with an Env list of strings."
   env_names+="${names}"$'\n'
 done
@@ -260,7 +260,7 @@ for layer in "${layers[@]}"; do
     28b52ffd) decompress=(zstd -dcq) ;;
     *) decompress=(cat) ;;
   esac
-  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}")" ||
+  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}")" ||
     fail "LAYER003 a layer of ${label} could not be read for its file modes: $(clean "${layer}")"
   [ -n "${carried}" ] && privileged+="${carried}"$'\n'
 done
