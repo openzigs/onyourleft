@@ -45,6 +45,10 @@ export const RECOVERY_CODES_TEXT = {
   heading: 'Your recovery codes',
   copy: 'Copy',
   copied: 'Copied. Paste them somewhere only you can read, away from this device.',
+  /** iOS only (#3788): the shell's pasteboard copy expires after `SensitiveClipboardPlugin.lifetime`, 120 s. Owner-approved 2026-12-11. */
+  copiedExpiring:
+    'Copied. Paste them somewhere only you can read, away from this device. The copy clears ' +
+    'itself after two minutes.',
   notCopied:
     'This device would not copy them. Select them and copy them yourself, or write them down.',
   save: 'Save to a file',
@@ -66,6 +70,8 @@ export interface CodesOut {
   save(fileName: string, text: string): void;
   /** Absent where the platform cannot share. */
   share?: ((text: string) => Promise<void>) | undefined;
+  /** True where a copy clears itself (the iOS shell, #3788), so the panel says so. */
+  copyExpires?: boolean | undefined;
 }
 
 /**
@@ -99,8 +105,10 @@ export function browserCodesOut(
   load: () => Promise<ShellClipboardModule> = loadShellClipboard,
 ): CodesOut {
   const nav = globalThis.navigator as Partial<Navigator> | undefined;
-  const inShell = shellKind(capacitor) !== undefined;
+  const kind = shellKind(capacitor);
+  const inShell = kind !== undefined;
   return {
+    copyExpires: kind === 'ios',
     copy: async (text) => {
       if (inShell) {
         const mobile = await load();
@@ -182,7 +190,13 @@ export function RecoveryCodesPanel({
           onClick={() => {
             out.copy(text).then(
               () => {
-                setSaid({ tone: 'success', text: RECOVERY_CODES_TEXT.copied });
+                setSaid({
+                  tone: 'success',
+                  text:
+                    out.copyExpires === true
+                      ? RECOVERY_CODES_TEXT.copiedExpiring
+                      : RECOVERY_CODES_TEXT.copied,
+                });
               },
               () => {
                 setSaid({ tone: 'danger', text: RECOVERY_CODES_TEXT.notCopied });

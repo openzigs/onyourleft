@@ -46,7 +46,8 @@ describe('SensitiveClipboardPlugin.swift answers the web side (#3788)', () => {
     expect(copy).toMatch(/UIPasteboard\.general\.setItems\(/);
     expect(copy).toMatch(/\.localOnly: true/);
     expect(copy).toMatch(/\.expirationDate: Date\(\)\.addingTimeInterval\(Self\.lifetime\)/);
-    expect(plugin).toMatch(/static let lifetime: TimeInterval = \d+/);
+    // 120 s: RECOVERY_CODES_TEXT.copiedExpiring says "two minutes" (apps/web), so a change here is a wording change.
+    expect(plugin).toMatch(/static let lifetime: TimeInterval = 120\b/);
   });
 
   it('reads the text and nothing else, never reads the pasteboard, and answers nothing', () => {

@@ -493,7 +493,14 @@ describe('Copy, marked sensitive inside a shell — #3788', () => {
       await pressNamed(RECOVERY_CODES_TEXT.copy);
       expect(copied).toStrictEqual([{ text: codesText(CODES, ORIGIN) }]);
       expect(writeText).not.toHaveBeenCalled();
-      expect(text()).toContain(RECOVERY_CODES_TEXT.copied);
+      // Only iOS's copy clears itself, so only iOS says so (#3788). The iOS
+      // sentence begins with the plain one, so each is told apart by the other's absence.
+      if (platform === 'ios') {
+        expect(text()).toContain(RECOVERY_CODES_TEXT.copiedExpiring);
+      } else {
+        expect(text()).toContain(RECOVERY_CODES_TEXT.copied);
+        expect(text()).not.toContain(RECOVERY_CODES_TEXT.copiedExpiring);
+      }
     },
   );
 
@@ -512,6 +519,7 @@ describe('Copy, marked sensitive inside a shell — #3788', () => {
     expect(writeText).toHaveBeenCalledExactlyOnceWith(codesText(CODES, ORIGIN));
     expect(load).not.toHaveBeenCalled();
     expect(text()).toContain(RECOVERY_CODES_TEXT.copied);
+    expect(text()).not.toContain(RECOVERY_CODES_TEXT.copiedExpiring);
   });
 
   it('treats a native shell naming neither platform as a browser', async () => {
