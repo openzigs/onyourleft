@@ -1180,11 +1180,17 @@ address. At most 100 mails wait; one more is dropped, logged as `refused` `queue
 still waiting after that is lost with the process.
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
-account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
-(the full reset, or a recovery that chose it), every address that was established at that moment
+account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), or its username is set or changed (#4149: a sign-in
+name; the mail does not carry it, and setting the name it already has mails nobody), every address
+that was established at that moment
 gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
 removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
-tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+tenth of it nothing else can reach, except a notice of a username alone, which stops where a recovery
+code does so that ordinary renames cannot spend that tenth. **Only the first three renames of an
+account in a UTC day are mailed** (`usernameNoticesPerAthletePerDay`): a fourth that day is made and
+shown in the app's account-change log, but mailed to nobody and not owed either. The count is kept in
+memory, so a restart starts it again. A notice the budget still refuses is not lost: it is kept in the
 database as owed, with the moment of the change, and sent when the budget allows (the instance tries
 every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
 what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off

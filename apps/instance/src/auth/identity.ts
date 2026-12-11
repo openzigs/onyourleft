@@ -261,6 +261,15 @@ export interface IdentityLimits {
    */
   readonly recoveryMailsPerAthletePerDay: number;
   /**
+   * How many notices of a username set or changed (#4149) one athlete may
+   * queue in a day. A count, keyed by athlete id, over its own limiter, so a
+   * rider switching between two names cannot spend the day's budget with it.
+   * Such a notice is sent at the recovery codes' share, never the tenth kept
+   * for notices of a recovery ({@link noticeShare}), so even many accounts
+   * renaming together cannot reach that tenth.
+   */
+  readonly usernameNoticesPerAthletePerDay: number;
+  /**
    * How many links one athlete may have mailed to one address. Keyed by the
    * PAIR, so one athlete cannot use up another's share: Mallory asking for
    * Anna's address as often as she likes leaves Anna's own requests untouched.
@@ -384,6 +393,9 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // mail was slow or went to spam; three a day is far under the recovery
   // codes' share, so a few accounts cannot spend it.
   recoveryMailsPerAthletePerDay: 3,
+  // Chosen (#4149): a rider tries a name or two and corrects one; three a day
+  // tells them each time and bounds what one account can spend of the budget.
+  usernameNoticesPerAthletePerDay: 3,
   confirmationsPerAthleteAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationsPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   firstLinksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
@@ -411,6 +423,13 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // reconnects and bounds a loop.
   ticketsPerAthlete: { limit: 30, windowMs: 60_000 },
 };
+
+/**
+ * Which share of the day's mail budget a notice may go into
+ * (`mail/smtp-mailer.ts` §`mailShares`): `notice`, the whole budget, or
+ * `recovery`, which stops a tenth short of it. Unset is `notice`.
+ */
+export type NoticeShare = 'notice' | 'recovery';
 
 /**
  * How a mailed code reaches a rider. The Node adapter supplies the SMTP
@@ -441,7 +460,7 @@ export interface RecoveryMailer {
    * recovery, or the codes replaced. It says what happened and when, and
    * carries no code and no link.
    */
-  notice(address: string, mail: RecoveryMailText): Promise<void>;
+  notice(address: string, mail: RecoveryMailText, share?: NoticeShare): Promise<void>;
   /**
    * Whether the day's recovery-code share is under pressure (#3781, the
    * Fable review of #3796): only then is the per-athlete cap
@@ -621,6 +640,23 @@ export interface AccountChanges {
 }
 
 /**
+ * Kinds the log took after #1193's six, answered only to a device that names
+ * them in `include` (#3931). An app from before #4149 reads the whole list as
+ * unreadable if it meets a kind it does not know (the app's `instance-port.ts`
+ * §`accountChangesFrom`; since #4149 it skips one), and would then show the
+ * rider no notice at all — a later key added among them. So such an app is not
+ * handed one; the account export, which no app parses, carries every entry.
+ *
+ * ⚠️ **Its acknowledgement still moves the mark past an entry it was not sent**
+ * (#4149, decided): holding the mark before that entry would leave such an
+ * app the notices it acknowledged for good, since it can never be shown the
+ * entry that blocks them. A later app on that device then lists the entry
+ * without noticing it; every device with a current app is noticed of it, and
+ * a username change is mailed to the established addresses besides.
+ */
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+
+/**
  * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):
  * every change another key made — and a key added to the account by ANY key
  * but the added key itself.
@@ -635,16 +671,6 @@ export interface AccountChanges {
  * A key added by recovery is its own actor and subject, so the rule is the
  * same for it as before.
  */
-/**
- * Kinds the log took after #1193's six, answered only to a device that names
- * them in `include` (#3931). An app from before one of them reads the whole
- * list as unreadable if it meets a kind it does not know (the app's
- * `instance-port.ts` §`accountChangesFrom`), and would then show the rider no
- * notice at all — a later key added among them. So such an app is not handed
- * one; the account export, which no app parses, carries every entry.
- */
-export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
-
 export function noticedBy(entry: AccountChangeView, deviceKey: string): boolean {
   return entry.kind === 'key_added' ? entry.subjectKey !== deviceKey : entry.actorKey !== deviceKey;
 }
@@ -933,8 +959,19 @@ const isPermanentFailure = (error: unknown): boolean => {
 const RECOVERY_CHANGES: readonly RecoveryChange[] = [
   'key_added',
   'other_keys_signed_out',
+  'username_set',
   'codes_replaced',
 ];
+
+/**
+ * The share a notice of `changes` is sent at. Only a notice that names a
+ * recovery may spend the tenth of the budget kept for it; one that names
+ * nothing but a username set or changed (#4149, the Fable review of #4252)
+ * is ordinary account activity, and stops at the recovery codes' share.
+ */
+export function noticeShare(changes: readonly RecoveryChange[]): NoticeShare {
+  return changes.every((change) => change === 'username_set') ? 'recovery' : 'notice';
+}
 
 /** How many owed notices one try sends at most: the rest wait for the next. */
 const OWED_NOTICES_PER_TRY = 100;
@@ -1172,10 +1209,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     if (mailer === undefined) return;
     for (const address of addresses) {
       mailQueue.enqueue(() =>
-        mailer.notice(address, recoveryNoticeText(changes, at)).catch((error: unknown) => {
-          if (!isBudgetSpent(error)) return undefined;
-          return store.oweRecoveryNotice({ athleteId, address, changes, at });
-        }),
+        mailer
+          .notice(address, recoveryNoticeText(changes, at), noticeShare(changes))
+          .catch((error: unknown) => {
+            if (!isBudgetSpent(error)) return undefined;
+            return store.oweRecoveryNotice({ athleteId, address, changes, at });
+          }),
       );
     }
   };
@@ -1193,10 +1232,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     if (mailer === undefined) return;
     for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
       const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
-      const sent = await mailer.notice(owed.address, recoveryNoticeText(changes, owed.at)).then(
-        () => true,
-        (error: unknown) => isPermanentFailure(error),
-      );
+      const sent = await mailer
+        .notice(owed.address, recoveryNoticeText(changes, owed.at), noticeShare(changes))
+        .then(
+          () => true,
+          (error: unknown) => isPermanentFailure(error),
+        );
       if (!sent) return;
       await store.settleOwedRecoveryNotice(owed);
     }
@@ -1211,6 +1252,10 @@ export function createIdentity(options: IdentityOptions): Identity {
   );
   const recoveryMailsToday = createRateLimiter(
     { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
+  const usernameNoticesToday = createRateLimiter(
+    { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
     now,
   );
   const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
@@ -1680,6 +1725,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     sessionlessSealed,
     noticesPerAddress,
     usernameChecks,
+    usernameNoticesToday,
     signInMailsPerRequester,
     signInMailsPerUsername,
     // #3918: a billing try's client address, swept as every other key is.
@@ -1708,6 +1754,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.confirmationRequestsPerAthlete,
       { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
       { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
+      { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
       limits.confirmationsPerAthleteAddress,
       limits.confirmationsPerAddress,
       limits.firstLinksPerAddress,
@@ -2230,14 +2277,23 @@ export function createIdentity(options: IdentityOptions): Identity {
       // Per athlete, before the look (#3509): `username_taken` is the one
       // answer that says a name exists, and it is rate-limited here as well.
       if (!usernameChecks.allow(`athlete\n${caller.athleteId}`)) return refuse('rate_limited');
-      const outcome = await store.setUsername(
-        caller.athleteId,
-        given.value,
-        seconds(),
-        caller.deviceKey,
-      );
+      const at = seconds();
+      const outcome = await store.setUsername(caller.athleteId, given.value, at, caller.deviceKey);
       if (outcome === 'taken') return refuse('username_taken');
       if (outcome === 'not_found') return refuse('not_found');
+      if (outcome === 'set') {
+        // #4149: a sign-in name set or changed is told outside the app too, at
+        // every address established now, as a recovery is (#3743). The name
+        // itself is in no mail: the notice says what happened and when.
+        // Over its own daily cap per athlete: the change is made and shown in
+        // the app's log either way, only the mail stops.
+        if (usernameNoticesToday.allow(caller.athleteId)) {
+          const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
+            .filter((held) => isEstablished(held, heldSince()))
+            .map((held) => held.address);
+          queueNotices(caller.athleteId, noticeTo, ['username_set'], at);
+        }
+      }
       return { ok: true, value: { username: given.value } };
     },
 
