@@ -125,7 +125,8 @@ What it does, in short (the script's header says why for each):
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
   answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
+  rules back each time Docker starts, adding the new rules before it removes any old ones, and tries
+  again every 30 seconds until it works. The cap needs `iptables` and `ip6tables` on the nft backend,
   as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
   if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
   /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.

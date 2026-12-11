@@ -336,8 +336,9 @@ EOF
 #     forge addresses, and denies one household while it lasts.
 #
 # The rules do not survive a reboot or a Docker restart on their own, so a
-# oneshot unit, started after Docker and with it, puts them back, and this
-# step reads them back from the kernel for both families.
+# oneshot unit, started after Docker and with it, puts them back, retrying
+# every 30 s until it works (#4157), and this step reads them back from the
+# kernel for both families.
 CONN_CAP_SCRIPT=/usr/local/sbin/onyourleft-connection-cap
 CONN_CAP_UNIT=onyourleft-connection-cap.service
 
@@ -369,19 +370,24 @@ cap() {
     && [ "\$(printf '%s\n' "\${have}" | grep -cE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)')" -eq "\${n}" ]; then
     return 0
   fi
-  # Otherwise every rule of ours goes (an older cap, one pushed down the
-  # chain, a copy), and the wanted ones go in at the head, in order.
-  printf '%s\n' "\${have}" | grep -E -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' \\
-    | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r old; do
-      # shellcheck disable=SC2086 # the rule's words, as iptables printed them
-      "\${ipt}" -D DOCKER-USER \${old} || exit 1
-    done || return 1
+  # Otherwise the wanted ones go in at the head, in order, FIRST; only once
+  # the kernel shows them there does every other rule of ours go (an older
+  # cap, one pushed down the chain, a copy), by its number, from the bottom
+  # up so that no number moves. So the chain is never without a cap (#4157):
+  # a step that fails leaves the old cap, or the new one, in place.
   i=1
   printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
     # shellcheck disable=SC2086 # the rule's words, as iptables prints them
     "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
     i=\$((i + 1))
-  done
+  done || return 1
+  have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+  [ "\$(printf '%s\n' "\${have}" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ] || return 1
+  printf '%s\n' "\${have}" | grep -- '^-A ' \\
+    | grep -nE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' | cut -d: -f1 \\
+    | awk -v n="\${n}" '\$1 > n' | sort -rn | while IFS= read -r num; do
+      "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
+    done
 }
 cap iptables '$(vps_connection_cap_rules 4)' \\
   && cap ip6tables '$(vps_connection_cap_rules 6)'
@@ -393,11 +399,16 @@ Description=On Your Left: a per-source connection cap on 80 and 443
 After=docker.service
 Requires=docker.service
 PartOf=docker.service
+# Retried until it works, however long that takes (#4157): with no limit on
+# starts, a failure is never left as the unit's final state.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=${CONN_CAP_SCRIPT}
+Restart=on-failure
+RestartSec=30s
 
 [Install]
 WantedBy=docker.service
