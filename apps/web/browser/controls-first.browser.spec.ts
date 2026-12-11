@@ -2695,12 +2695,28 @@ test.describe('#3134 — the route planner’s map moves by touch on the landsca
      * it, on the tablet's fonts; in this Chromium the old row wraps only in the
      * phone's narrower column, so the phone is where the old layout fails here.
      */
-    for (const viewport of [landscape, PHONE]) {
-      test(`the map stays where it is as Undo, Reverse and Close the loop appear, at a ${viewport?.name ?? 'missing viewport'}`, async ({
+    /*
+     * And at the phone with the strip's text drawn wider, as CI's Linux fonts
+     * draw it wider than a Mac's: there the distance once wrapped in a column
+     * beside *Routing…* and the map dropped a line, while the plain phone
+     * passed on a Mac (owner's ruling of 2026-12-11). Letter spacing widens
+     * the text on any machine, where a named font would exist on only some.
+     */
+    for (const [viewport, wide] of [
+      [landscape, false],
+      [PHONE, false],
+      [PHONE, true],
+    ] as const) {
+      test(`the map stays where it is as Undo, Reverse and Close the loop appear, at a ${viewport?.name ?? 'missing viewport'}${wide ? ', its text drawn wider' : ''}`, async ({
         page,
       }) => {
         if (viewport === undefined) throw new Error('no landscape tablet');
         await open(page, viewport, 'data=empty');
+        if (wide) {
+          await page.addStyleTag({
+            content: '.oyl-planner__summary { letter-spacing: 0.12em; }',
+          });
+        }
         await visit(page, routeById('route-builder'));
         await expect(page.locator('main .oyl-map canvas')).toHaveCount(1);
         await page.locator('main .oyl-map').scrollIntoViewIfNeeded();
@@ -2729,6 +2745,23 @@ test.describe('#3134 — the route planner’s map moves by touch on the landsca
         );
         for (const each of tops) expect(Math.abs(each - top), 'the map moved').toBeLessThan(0.5);
         expect(apart(third, taps[2]!), 'the third waypoint from its tap').toBeLessThan(3);
+        if (viewport === PHONE) {
+          // *Routing…* never shows here, so its line is measured empty: a line
+          // tall, so the map does not drop when a leg is out (owner, 2026-12-11).
+          const routing = await page.evaluate(() => {
+            const slot = document.querySelector('main .oyl-planner__routing');
+            if (slot === null) throw new Error('no Routing… slot');
+            return {
+              text: slot.textContent,
+              height: slot.getBoundingClientRect().height,
+              line: Number.parseFloat(getComputedStyle(slot).lineHeight),
+            };
+          });
+          expect(routing.text, 'Routing… is not showing').toBe('');
+          expect(routing.height, 'the empty Routing… line keeps its height').toBeGreaterThanOrEqual(
+            routing.line - 0.5,
+          );
+        }
       });
     }
 

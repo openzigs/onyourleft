@@ -6033,11 +6033,13 @@ select.oyl-input {
 /*
  * #3183: on a phone the one row wrapped once the distance read "At least
  * 1.2 km", and the map dropped 25 px between the first tap and the second.
- * Where the strip is too narrow for one row of its longest figures, the two
- * figures stand one above the other from the start, and *Routing…* keeps its
- * slot beside them: both take no width from the line-breaking (a zero basis),
- * so the row never breaks, and the strip is two lines tall however long the
- * distance is. A figure longer than its column wraps within it.
+ * Where the strip is too narrow for one row of its longest figures, it is
+ * three lines tall from the start, whatever it holds: the two figures one
+ * above the other, each on one line across the strip's whole width, and
+ * *Routing…* on a line of its own below them that is kept while it is empty.
+ * With *Routing…* beside the figures, as at first, a long distance wrapped in
+ * the narrower column on CI's fonts and the map still dropped a line (the
+ * owner's ruling of 2026-12-11, option 1).
  */
 .oyl-planner__summary {
   container: oyl-planner-summary / inline-size;
@@ -6045,17 +6047,14 @@ select.oyl-input {
 
 @container oyl-planner-summary (max-width: 32rem) {
   .oyl-planner__summary > dl {
-    flex: 1 1 0;
+    flex: 1 1 100%;
     flex-direction: column;
     min-inline-size: 0;
   }
 
-  .oyl-planner__summary > dl > div {
-    white-space: normal;
-  }
-
   .oyl-planner__routing {
-    flex: none;
+    flex: 1 1 100%;
+    min-block-size: 1lh;
   }
 }
 
