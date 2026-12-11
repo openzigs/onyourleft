@@ -238,7 +238,10 @@ export interface WorkoutPanelProps {
   /**
    * #1432: the ride's touch lock is on. A TAP on the end control then only
    * releases the trainer ({@link onEnd}); it never stops and saves the ride,
-   * which the lock exists to prevent. A key press still saves.
+   * which the lock exists to prevent. A key press still saves. #4187: in a
+   * test's cool-down there is nothing to release, so the lock stops a tap on
+   * {@link FINISH_AND_SAVE} as it stops any other, and the cool-down running
+   * out saves the ride.
    */
   readonly touchLocked?: boolean | undefined;
   /**
@@ -686,7 +689,14 @@ export function WorkoutPanel({
               describedBy={control?.line === undefined ? undefined : TEST_CONTROL_LINE_ID}
               // #1432: releases the workout's ERG; never stopped by the touch lock.
               // Under the lock a tap does that and no more (see `touchLocked`).
-              touchLockExempt
+              // ⚠️ #4187: except *Finish and save ride* in a test's cool-down,
+              // a free ride with nothing left to release. A tap there that got
+              // through would only drop the workout, and with it the cool-down
+              // that saves the ride when it runs out, leaving a ride that
+              // records on with no end. Locked, it is a control like any other:
+              // the tap does nothing, the cool-down runs out and saves, and a
+              // key press still saves at once.
+              touchLockExempt={!coolDown}
             >
               {endAndSave === undefined
                 ? (control?.label ?? 'End workout')

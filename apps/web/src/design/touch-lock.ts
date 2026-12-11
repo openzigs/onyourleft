@@ -32,6 +32,9 @@
  *   ⚠️ *End workout and save* is exempt for the release only: a TAP on it
  *   under the lock ends the workout and does not stop or save the ride
  *   (`ride/WorkoutPanel.tsx`, `touchLocked`); a key press saves too.
+ *   *Finish and save ride*, the same control in a threshold test's cool-down,
+ *   is NOT exempt (#4187): that cool-down is a free ride with nothing to
+ *   release, and it saves the ride itself when it runs out.
  *
  * - **The trainer game's *End ride*** (#1482), which ends the game's gradient
  *   session — what the game asks of the trainer — and not the recording.
