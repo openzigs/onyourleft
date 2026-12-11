@@ -153,7 +153,7 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
   build, the shell-less runtime image to run), and the required `checks` shard verifies every such
   pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
-  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  to the pinned manifest by `DHI007`, and to the type it is listed as by `DHI008`, #3861): a name under `dhi/` proves nothing, because any branch's
   workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
