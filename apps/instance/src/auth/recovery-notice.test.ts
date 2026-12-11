@@ -10,13 +10,15 @@
  * - a failure in that queue is swallowed and logged without the address;
  * - a notice goes OUTSIDE the app, to every established recovery address,
  *   when a key is added by recovery or the codes are replaced (NIST SP
- *   800-63B-4), saying what and when, with no code and no link.
+ *   800-63B-4), saying what and when, with no code and no link — and since
+ *   #4149 when the account's username is set or changed.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RECOVER_PURPOSE } from '@onyourleft/domain';
 
+import { codeOf, sealedCall } from '../sealed/sealed-testing.ts';
 import {
   OWED_NOTICE_MAX_AGE_SECONDS,
   RECOVERY_ADDRESS_HOLD_SECONDS,
@@ -298,6 +300,76 @@ describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () =
     });
     expect(refused.status).toBe(401);
     expect(w.notices).toEqual([]);
+  });
+});
+
+describe('a notice outside the app when the username is set or changed (#4149)', () => {
+  /** `rider` sets their username, sealed, as the app does. */
+  const setName = async (w: IdentityInstance, rider: Rider, username: string) => {
+    const answer = await sealedCall(w, {
+      method: 'POST',
+      path: '/v1/auth/username',
+      token: rider.token,
+      signer: rider.device.signingKey,
+      body: { username },
+    });
+    await w.identity.mailSettled();
+    return answer;
+  };
+
+  it('every ESTABLISHED address is told what and when, without the name; a held one, another rider’s, the same name again and a taken one are not', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    const bob = await register(w);
+    await bind(w, bob, 'bob@example.org');
+    w.clock.ms += HOLD_MS;
+    // Still inside its week's hold: it recovers nothing, and is not told.
+    await bind(w, anna, 'anna@elsewhere.example.org');
+    w.clock.ms += 60_000;
+    expect((await setName(w, bob, 'bobby')).reply?.status).toBe(200);
+    const before = w.notices.length;
+
+    expect((await setName(w, anna, 'anna_r')).reply?.status).toBe(200);
+    const at = Math.floor(w.clock.ms / 1000);
+    const notices = w.notices.slice(before);
+    expect(notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    const [notice] = notices;
+    expect(notice!.subject).toBe('Your On Your Left username was set or changed');
+    expect(notice!.text).toContain(
+      'the account’s username, a name it can be signed in with, was set or changed',
+    );
+    expect(notice!.text).toContain(`On ${mailMoment(at)}:`);
+    expect(notice!.text).not.toContain('anna_r');
+    expect(notice!.text).not.toContain('added to the account');
+    expect(notice!.text).not.toContain('codes were replaced');
+    expectNoCodeAndNoLink(notice!, [anna.token, ...anna.recoveryCodes]);
+
+    // A change is told again; the same name, or one another rider holds, changes nothing and tells nobody.
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(w.notices.slice(before)).toHaveLength(2);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(codeOf(await setName(w, anna, 'bobby'))).toBe('username_taken');
+    expect(w.notices.slice(before)).toHaveLength(2);
+  });
+
+  it('a notice owed for a username is sent later with its line', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead((store) =>
+      store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['username_set'],
+        at,
+      }),
+    );
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(w.notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    expect(w.notices[0]!.text).toContain('was set or changed');
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
   });
 });
 

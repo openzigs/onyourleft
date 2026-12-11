@@ -90,6 +90,9 @@ export interface OwedRecoveryNotice {
   readonly at: number;
 }
 
+/** What `setUsername` did (#3509; `unchanged` since #4149). */
+export type SetUsernameOutcome = 'set' | 'unchanged' | 'taken' | 'not_found';
+
 /** One job's admission on the project's key (#3513, migration 0060). Amounts in micro-dollars. */
 export interface HostedAiReservation {
   readonly jobId: string;
@@ -2122,14 +2125,15 @@ export interface SqlStore {
    * checks it is free: `taken` when another athlete holds it, and nothing
    * written; `not_found` when the athlete is gone. A name set or changed logs
    * `username_set` by `actorKey` in the same transaction (#3931); setting the
-   * name the athlete already has changes nothing and logs nothing.
+   * name the athlete already has changes nothing, logs nothing and answers
+   * `unchanged`, so the caller mails no notice of it (#4149).
    */
   setUsername(
     athleteId: string,
     username: string,
     at: number,
     actorKey: string,
-  ): Promise<'set' | 'taken' | 'not_found'>;
+  ): Promise<SetUsernameOutcome>;
   /** Keep a mailed billing token's SHA-256 (#3509). */
   putBillingToken(token: BillingTokenWrite): Promise<void>;
   /**
@@ -5087,7 +5091,7 @@ function storeOver(
 
     setUsername: (athleteId, username, at, actorKey) =>
       exclusive(() =>
-        db.transaction().execute(async (trx): Promise<'set' | 'taken' | 'not_found'> => {
+        db.transaction().execute(async (trx): Promise<SetUsernameOutcome> => {
           const athlete = await trx
             .selectFrom('athlete')
             .select('id')
@@ -5101,7 +5105,7 @@ function storeOver(
             .executeTakeFirst();
           if (holder !== undefined && holder.athlete_id !== athleteId) return 'taken';
           // Already this athlete's name: nothing changes, so nothing is logged.
-          if (holder !== undefined) return 'set';
+          if (holder !== undefined) return 'unchanged';
           // #3931: a sign-in name changed is an account-security change.
           await logAccountChange(trx, { athleteId, at, kind: 'username_set', actorKey });
           await trx

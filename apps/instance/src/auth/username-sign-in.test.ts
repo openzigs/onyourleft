@@ -982,6 +982,10 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
     );
     expect(await harness.read((store) => store.findAthleteByUsername('bea'))).toBe(ATHLETE_B);
     expect(await harness.read((store) => store.findAthleteByUsername(ATHLETE_B))).toBeUndefined();
+    // #4149: the name already held changes nothing, and says so, so nobody is mailed of it.
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 10, bKey))).toBe(
+      'unchanged',
+    );
     expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9, bKey))).toBe(
       'not_found',
     );

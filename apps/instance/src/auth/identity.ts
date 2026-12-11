@@ -605,6 +605,23 @@ export interface AccountChanges {
 }
 
 /**
+ * Kinds the log took after #1193's six, answered only to a device that names
+ * them in `include` (#3931). An app from before #4149 reads the whole list as
+ * unreadable if it meets a kind it does not know (the app's `instance-port.ts`
+ * §`accountChangesFrom`; since #4149 it skips one), and would then show the
+ * rider no notice at all — a later key added among them. So such an app is not
+ * handed one; the account export, which no app parses, carries every entry.
+ *
+ * ⚠️ **Its acknowledgement still moves the mark past an entry it was not sent**
+ * (#4149, decided): holding the mark before that entry would leave such an
+ * app the notices it acknowledged for good, since it can never be shown the
+ * entry that blocks them. A later app on that device then lists the entry
+ * without noticing it; every device with a current app is noticed of it, and
+ * a username change is mailed to the established addresses besides.
+ */
+export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
+
+/**
  * Whether the device holding `deviceKey` is told of `entry` (#1193, #3744):
  * every change another key made — and a key added to the account by ANY key
  * but the added key itself.
@@ -619,16 +636,6 @@ export interface AccountChanges {
  * A key added by recovery is its own actor and subject, so the rule is the
  * same for it as before.
  */
-/**
- * Kinds the log took after #1193's six, answered only to a device that names
- * them in `include` (#3931). An app from before one of them reads the whole
- * list as unreadable if it meets a kind it does not know (the app's
- * `instance-port.ts` §`accountChangesFrom`), and would then show the rider no
- * notice at all — a later key added among them. So such an app is not handed
- * one; the account export, which no app parses, carries every entry.
- */
-export const OPT_IN_ACCOUNT_CHANGE_KINDS: readonly AccountChangeKind[] = ['username_set'];
-
 export function noticedBy(entry: AccountChangeView, deviceKey: string): boolean {
   return entry.kind === 'key_added' ? entry.subjectKey !== deviceKey : entry.actorKey !== deviceKey;
 }
@@ -917,6 +924,7 @@ const isPermanentFailure = (error: unknown): boolean => {
 const RECOVERY_CHANGES: readonly RecoveryChange[] = [
   'key_added',
   'other_keys_signed_out',
+  'username_set',
   'codes_replaced',
 ];
 
@@ -2202,14 +2210,19 @@ export function createIdentity(options: IdentityOptions): Identity {
       // Per athlete, before the look (#3509): `username_taken` is the one
       // answer that says a name exists, and it is rate-limited here as well.
       if (!usernameChecks.allow(`athlete\n${caller.athleteId}`)) return refuse('rate_limited');
-      const outcome = await store.setUsername(
-        caller.athleteId,
-        given.value,
-        seconds(),
-        caller.deviceKey,
-      );
+      const at = seconds();
+      const outcome = await store.setUsername(caller.athleteId, given.value, at, caller.deviceKey);
       if (outcome === 'taken') return refuse('username_taken');
       if (outcome === 'not_found') return refuse('not_found');
+      if (outcome === 'set') {
+        // #4149: a sign-in name set or changed is told outside the app too, at
+        // every address established now, as a recovery is (#3743). The name
+        // itself is in no mail: the notice says what happened and when.
+        const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
+          .filter((held) => isEstablished(held, heldSince()))
+          .map((held) => held.address);
+        queueNotices(caller.athleteId, noticeTo, ['username_set'], at);
+      }
       return { ok: true, value: { username: given.value } };
     },
 

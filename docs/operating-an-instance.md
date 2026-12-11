@@ -1168,8 +1168,10 @@ address. At most 100 mails wait; one more is dropped, logged as `refused` `queue
 still waiting after that is lost with the process.
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
-account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
-(the full reset, or a recovery that chose it), every address that was established at that moment
+account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), or its username is set or changed (#4149: a sign-in
+name; the mail does not carry it, and setting the name it already has mails nobody), every address
+that was established at that moment
 gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
 removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
 tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
