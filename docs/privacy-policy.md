@@ -468,7 +468,9 @@ any earlier names; everything you synced; the searchable copy and the analyses i
 key of yours it holds, your agreement to a service, your words to mask and your privacy zones; which
 rooms you made or joined, ending every room you made and deleting its route; and your race results,
 which the other riders in those races then see as "a rider". It keeps its moderation log, the record
-of what its moderators did and to whom. The app asks with a statement signed just then by this
+of what its moderators did and to whom, and, on an instance that offers free write-ups, the
+fingerprint of an email address described under **How long it keeps things** below, if your account used any of a new
+account's free write-ups. The app asks with a statement signed just then by this
 device's key, as well as its sign-in, so a sign-in taken from this device is not enough to erase
 your account. Erasing cannot reach a copy anybody already saved, or another instance. **Nothing on
 this device is deleted**: every ride stays here, and this device forgets the instance's address and
@@ -580,6 +582,15 @@ project's servers hold in memory only.
 **How long it keeps things.** What you sync, until you delete it on your device and sync, or delete
 your account. The evidence of your consent — when, and which version — for as long as your account is
 kept, and it goes with your account. Your email address, until you clear it or delete your account.
+If your account used any of a new account's free write-ups, the hosted instance also keeps, for as
+long as it runs, a fingerprint of each email address your account held when it used them or when it
+was erased — a hash made with a key the server keeps, never the address itself — and how many were
+used, and nothing else: not your account, not when, and not what was written
+([#3987](https://github.com/openzigs/onyourleft/issues/3987)). It is kept after your account is
+erased, so that a new account confirming the same address does not get them again. Anyone holding
+the server's database could check an address they already know against it, and learn only whether
+it used any free write-ups there, and how many.
+
 An erased account is gone from the hosted instance at once, and from every backup the project keeps
 within 30 days; the server's host keeps its own daily backup of the server for the time its plan
 keeps it. Everything else is as the instance table above says.
