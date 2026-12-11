@@ -414,6 +414,12 @@ VPS_RESTIC_COMPLETE_TAG=oyl-complete
 # hours with every ping green. restic.sh backup and check.sh --inside FAIL.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS=$((7 * 3600))
+# The most a snapshot may be dated ahead of the box's clock and still be the
+# clock's skew (#3877, #4120): 5 minutes. At this much ahead or more it is
+# not one the backup service took, and would sort newest for good. restic.sh
+# backup and check.sh --inside's two age lines hold this one bound.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_CLOCK_SKEW_SECONDS=300
 # The fewest days B2 may keep a hidden file: the window in which files a stolen
 # key hid or overwrote can be recovered (docs/self-hosting/vps.md section 8.4).
 # A shorter one leaves too little time to notice and undo it.
@@ -442,6 +448,13 @@ VPS_B2_HIDDEN_DAYS=21
 # sum still under 30.
 # shellcheck disable=SC2034 # read by the scripts that source this file
 VPS_PRE_DEPLOY_KEEP_DAYS=21
+# deploy.sh --rollback refuses a pre-deploy snapshot a day before the prune
+# can remove it (#3998): the age check and the restore are not one step, and
+# a snapshot the prune removed mid-restore would leave the instance stopped
+# with its data half replaced. A day is far longer than any restore, and
+# needs no lock the uid 1000 user could hold to keep the prune off for good.
+# shellcheck disable=SC2034 # read by the scripts that source this file
+VPS_PRE_DEPLOY_ROLLBACK_DAYS=$((VPS_PRE_DEPLOY_KEEP_DAYS - 1))
 
 # vps_restic <deploy dir> <restic args...>: one restic command, in its own
 # container, from restic.compose.yaml beside compose.yaml. The project

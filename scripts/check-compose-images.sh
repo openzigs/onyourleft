@@ -34,6 +34,10 @@
 #   * every bind source a folder inside the deploy folder, reached through no
 #     symlink there, the snapshot folder (OYL_BACKUP_DIR) or host-metrics.sh's
 #     folder (#3818): never the Docker socket, nor anywhere else on the box;
+#     with no `.` or `..` segment (#4120: Compose cleans a relative source but
+#     leaves an absolute one as written, so `<deploy folder>/../..` began with
+#     the deploy folder and climbed out of it); and host-metrics.sh's folder
+#     on `alloy` alone, read-only (#4120);
 #   * no top-level volume with driver options or a driver other than
 #     `local` (#3818): a volume backed by a network share is data elsewhere.
 #
@@ -45,7 +49,12 @@
 # `${OYL_RESTIC_IMAGE:?<message>}` in its service), a volume source that
 # interpolates must be exactly `${OYL_BACKUP_DIR:?<message>}`, and the key
 # allow-list holds again, now with `env_file` in sight (Compose folds it into
-# `environment` once it resolves it).
+# `environment` once it resolves it). And every other value in a service, as
+# written (#4120): an interpolation anywhere is `${OYL_NAME}`,
+# `${OYL_NAME:-literal}` or `${OYL_NAME:?literal}` (or the forms without the
+# colon), a variable the login environment does not set whose default or
+# message interpolates nothing, so a `security_opt` item, a `command` or an
+# `environment` value cannot read one thing here and another there.
 #
 # And the deploy folder holds no YAML file but compose.yaml and
 # restic.compose.yaml (#3818): Compose loads an override beside compose.yaml
@@ -73,7 +82,11 @@ RESTIC_AS_WRITTEN='^\$\{OYL_RESTIC_IMAGE:\?[^$}]*\}$'
 BACKUP_AS_WRITTEN='^\$\{OYL_BACKUP_DIR:\?[^$}]*\}$'
 # The bind sources outside the deploy folder: OYL_BACKUP_DIR's placeholder
 # below, and the folder host-metrics.sh writes for Alloy (#3732).
-HOST_BINDS='/nonexistent/backups /var/lib/onyourleft/host-metrics'
+HOST_METRICS='/var/lib/onyourleft/host-metrics'
+HOST_BINDS="/nonexistent/backups ${HOST_METRICS}"
+# Any other value as written (#4120): an OYL_ variable, with at most a literal
+# default or message. Removing every match must leave no `$`.
+OYL_INTERPOLATION='\$\{OYL_[A-Z0-9_]+(:?[-?][^$}]*)?\}'
 DHI_PINNED='^ghcr\.io/openzigs/dhi/[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*:[A-Za-z0-9_][A-Za-z0-9._-]*@sha256:[0-9a-f]{64}$'
 ALLOWED_SERVICE_KEYS='cap_drop command depends_on entrypoint environment healthcheck image mem_limit networks pids_limit ports read_only restart security_opt stop_grace_period tmpfs ulimits volumes'
 
@@ -164,7 +177,8 @@ check_model() {
   fi
   problems="$(jq -r --arg pinned "${DHI_PINNED}" --arg placeholder "${PLACEHOLDER}" \
     --arg restic "${RESTIC_PLACEHOLDER}" --arg allowed "${ALLOWED_SERVICE_KEYS}" \
-    --arg dir "${DIR_LOGICAL}" --arg pdir "${DIR_PHYSICAL}" --arg hosts "${HOST_BINDS}" '
+    --arg dir "${DIR_LOGICAL}" --arg pdir "${DIR_PHYSICAL}" --arg hosts "${HOST_BINDS}" \
+    --arg metrics "${HOST_METRICS}" '
     ($allowed | split(" ")) as $ok
     | ($hosts | split(" ")) as $host
     | (keys[] | select(. as $k | ["name", "services", "networks", "volumes"] | index($k) | not)
@@ -183,7 +197,13 @@ check_model() {
             | "service \($s): a volume of type \(.type) (\(.source // "no source"))"),
           (.value.volumes // [] | .[] | select(.type == "bind") | .source // ""
             | select(startswith($dir + "/") or startswith($pdir + "/") or (. as $src | $host | index($src)) | not)
-            | "service \($s): bind source \(.) is not a folder inside the deploy folder, OYL_BACKUP_DIR or the host metrics folder")),
+            | "service \($s): bind source \(.) is not a folder inside the deploy folder, OYL_BACKUP_DIR or the host metrics folder"),
+          (.value.volumes // [] | .[] | select(.type == "bind") | .source // ""
+            | select(split("/") | any(. == "." or . == ".."))
+            | "service \($s): bind source \(.) has a . or .. segment (Compose leaves an absolute source as written)"),
+          (.value.volumes // [] | .[] | select(.type == "bind" and .source == $metrics)
+            | select($s != "alloy" or .read_only != true)
+            | "service \($s): bind source \(.source) is alloy'"'"'s alone, read-only")),
       ((.volumes // {}) | to_entries[]
         | (if (.value.driver_opts // {}) != {} then "volume \(.key): driver options (a network share or another device) are not allowed" else empty end),
           (if (.value.driver // "local") != "local" then "volume \(.key): driver \(.value.driver) is not local" else empty end)),
@@ -212,7 +232,8 @@ check_model() {
     | select(.type == "bind") | "\($s)\t\(.source // "")"' <<< "${model}" 2> /dev/null)
   # As written (#3818).
   problems="$(jq -r --arg pinned "${DHI_PINNED}" --arg allowed "${ALLOWED_SERVICE_KEYS}" \
-    --arg instance "${INSTANCE_AS_WRITTEN}" --arg restic "${RESTIC_AS_WRITTEN}" --arg backup "${BACKUP_AS_WRITTEN}" '
+    --arg instance "${INSTANCE_AS_WRITTEN}" --arg restic "${RESTIC_AS_WRITTEN}" --arg backup "${BACKUP_AS_WRITTEN}" \
+    --arg interp "${OYL_INTERPOLATION}" '
     ($allowed | split(" ")) as $ok
     | (.services // {}) | to_entries[]
     | .key as $s
@@ -225,7 +246,10 @@ check_model() {
           else "service \($s): as written, image \($i) is not a mirror pin, nor exactly ${OYL_INSTANCE_IMAGE:?…}, nor restic'"'"'s ${OYL_RESTIC_IMAGE:?…} in its service"
           end),
       (.value.volumes // [] | .[] | .source // "" | select(contains("$")) | select(test($backup) | not)
-        | "service \($s): as written, volume source \(.) is not exactly ${OYL_BACKUP_DIR:?…}, the one interpolated source")
+        | "service \($s): as written, volume source \(.) is not exactly ${OYL_BACKUP_DIR:?…}, the one interpolated source"),
+      (.value | paths(type == "string") as $p | getpath($p)
+        | select(contains("$")) | select(gsub($interp; "") | contains("$"))
+        | "service \($s): as written, \($p | map(tostring) | join(".")) is \(.), which interpolates more than an OYL_ variable with a literal default or message")
     ' <<< "${raw}" 2>&1)" || problems="the model as written is not JSON jq can read"
   while IFS= read -r line; do
     [ -n "${line}" ] && fail "${label}: ${line}"

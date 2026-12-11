@@ -114,6 +114,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).
   analysis_job: `INSERT INTO analysis_job (id, athlete_id, status, source, template_version, input_json, candidate, failure, created_at, ended_at) VALUES ('job-a', 'a', 'succeeded', 'instance-local', '1', '{}', 'A ride.', NULL, 23, 24)`,
   analysis_event: `INSERT INTO analysis_event VALUES ('job-a', 'a', 1, 'result', '{}', 24)`,
+  // Migration 0064 (#1741): one request the job sent.
+  analysis_sent: `INSERT INTO analysis_sent VALUES ('job-a', 'a', 1, '{}', 23)`,
   // The columns named, so migration 0023's `reasoning_tokens` is NULL (#1268).
   athlete_hosted_key: `INSERT INTO athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) VALUES ('a', 'https://models.example/v1', 'm', x'000102030405060708090a0b', x'ffee', 25)`,
   // The columns named, so migration 0061's `shared` takes its default (#3991).
@@ -162,10 +164,14 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
   hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
-  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
+  // The columns named, so migration 0065's `free_write_up_raised` is NULL (#3987).
+  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
   hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month (athlete_id, month, write_ups, re_plans) VALUES ('a', '2026-12', 2, 0)`,
   hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
+  // #3987: the HMAC key free write-ups' addresses are hashed with, and one address's count.
+  hosted_ai_free_write_up_key: `INSERT INTO hosted_ai_free_write_up_key VALUES (1, x'${'ab'.repeat(32)}')`,
+  hosted_ai_free_write_up_address: `INSERT INTO hosted_ai_free_write_up_address VALUES ('${'e'.repeat(64)}', 3)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
   // The columns named, so migration 0057's `address` is NULL (#3918).
@@ -744,6 +750,84 @@ describe('the migrations (#769)', () => {
     });
   });
 
+  it('widens 0063’s account-change log to take a username change, keeping every entry, its id and the sequence; undone, it refuses while one is logged, changing nothing (#3931)', async () => {
+    const path = await freshPath();
+    await migratedThrough(path, '0062-hosted-ride-minutes');
+    const seed = openDatabase(path);
+    try {
+      seed.exec(`INSERT INTO athlete (id, display_name, created_at, registration_state)
+        VALUES ('a', 'A', 1, 'active')`);
+      seed.exec(
+        `INSERT INTO device_key (public_key, athlete_id, added_at, revoked_at) VALUES ('key-a', 'a', 2, NULL)`,
+      );
+      seed.exec(`INSERT INTO account_change (id, athlete_id, at, kind, actor_key)
+        VALUES (3, 'a', 21, 'link_code_minted', 'key-a'), (9, 'a', 22, 'codes_replaced', 'key-a')`);
+      // An erased athlete's entry was the newest: its id must not be handed out again.
+      seed.exec(`UPDATE sqlite_sequence SET seq = 12 WHERE name = 'account_change'`);
+      expect(() =>
+        seed.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 23, 'username_set', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      seed.close();
+    }
+    await withKysely(path, (db) => migrateUpOne(db));
+    const widened = openDatabase(path);
+    try {
+      expect(widened.prepare('SELECT id, kind FROM account_change ORDER BY id').all()).toEqual([
+        { id: 3, kind: 'link_code_minted' },
+        { id: 9, kind: 'codes_replaced' },
+      ]);
+      widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+        VALUES ('a', 23, 'username_set', 'key-a')`);
+      expect(
+        widened.prepare(`SELECT id FROM account_change WHERE kind = 'username_set'`).get(),
+      ).toEqual({
+        id: 13,
+      });
+      expect(() =>
+        widened.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 24, 'username_shown', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      widened.close();
+    }
+    // With a username change logged, `down` is refused and changes nothing.
+    const held = snapshot(path);
+    await expect(withKysely(path, (db) => migrateDownOne(db))).rejects.toThrow(
+      /holds a username change/,
+    );
+    expect(snapshot(path)).toEqual(held);
+    await withKysely(path, async (db) => {
+      expect((await appliedMigrations(db)).at(-1)).toBe('0063-account-change-username');
+    });
+    // With none, it undoes: every other entry, its id and the sequence kept.
+    const cleared = openDatabase(path);
+    try {
+      // Only as a test may: the entry is history, which is why `down` refuses.
+      cleared.exec(`DELETE FROM account_change WHERE kind = 'username_set'`);
+    } finally {
+      cleared.close();
+    }
+    await withKysely(path, (db) => migrateDownOne(db));
+    const undone = openDatabase(path);
+    try {
+      expect(undone.prepare('SELECT id, kind FROM account_change ORDER BY id').all()).toEqual([
+        { id: 3, kind: 'link_code_minted' },
+        { id: 9, kind: 'codes_replaced' },
+      ]);
+      expect(
+        undone.prepare(`SELECT seq FROM sqlite_sequence WHERE name = 'account_change'`).get(),
+      ).toEqual({ seq: 13 });
+      expect(() =>
+        undone.exec(`INSERT INTO account_change (athlete_id, at, kind, actor_key)
+          VALUES ('a', 25, 'username_set', 'key-a')`),
+      ).toThrow(/CHECK constraint failed/);
+    } finally {
+      undone.close();
+    }
+  });
+
   it('narrows 0057’s usernames to start with a letter or digit, keeping every row; undone, it takes one with - again; and refuses, changing nothing, with one stored (#3918)', async () => {
     const path = await freshPath();
     await migratedThrough(path, '0056-hybrid-instance-key');
@@ -976,14 +1060,14 @@ describe('the migrations (#769)', () => {
     try {
       // An open call of the AI bots, $0.003 reserved, beside the fixture's open write-up's $0.004.
       database.exec(
-        `INSERT INTO hosted_ai_reservation VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
+        `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
       );
       database.exec(
         `UPDATE hosted_ai_month SET reserved = reserved + 3000 WHERE month = '2026-12'`,
       );
       expect(() =>
         database.exec(
-          `INSERT INTO hosted_ai_reservation VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
+          `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
         ),
       ).toThrow(/CHECK/);
     } finally {

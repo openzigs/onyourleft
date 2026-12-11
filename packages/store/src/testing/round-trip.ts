@@ -837,6 +837,7 @@ export async function assertRideWriteUpRoundTrip(
     'source',
     'includedPose',
     'writtenAt',
+    'instanceJobId',
   ] as const) {
     if (read[field] !== writeUp[field]) {
       throw new RoundTripFailure(`rideWriteUp.${field}: is not the value kept`);

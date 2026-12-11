@@ -17,7 +17,11 @@
 # platform is ${tmp}/fake/platform (PLATFORM_DIGEST), and every attestation's
 # statement names it as its subject (#3803's review) -- the VEX document's is
 # ${tmp}/fake/vex.json, and a case that writes ${tmp}/fake/subject gives every
-# other statement that subject instead.
+# other statement that subject instead. Every other statement's predicateType
+# is the type its listing names (#3861), or ${tmp}/fake/predicate-type when a
+# case writes one. A case that writes ${tmp}/fake/statement-<hex>.json serves
+# that file as the statement of the attestation with that digest instead
+# (#3860's second VEX document).
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -50,6 +54,8 @@ PROV='sha256:aaaa111111111111111111111111111111111111111111111111111111111111'
 SBOM='sha256:bbbb111111111111111111111111111111111111111111111111111111111111'
 VEX='sha256:cccc111111111111111111111111111111111111111111111111111111111111'
 PLATFORM_DIGEST='sha256:9e45111111111111111111111111111111111111111111111111111111111111'
+# Another image's manifest for the platform (DHI007).
+OTHER_PLATFORM='sha256:0449111111111111111111111111111111111111111111111111111111111111'
 IMAGE="dhi.io/node:26.14.0-debian13@${D1}"
 OTHER="dhi.io/caddy:2.11.9-debian13@${D2}"
 
@@ -110,12 +116,14 @@ case "$1 $2" in
     [ -f "${fake}/list-fails" ] && { printf 'fake regctl: 429 Too Many Requests\n' >&2; exit 1; }
     cat "${fake}/referrers" ;;
   'artifact get')
+    [ -f "${fake}/statement-${3##*@sha256:}.json" ] && { cat "${fake}/statement-${3##*@sha256:}.json"; exit 0; }
     case "$3" in
       *@sha256:cccc*) cat "${fake}/vex.json" ;;
       *)
         subject="$(cat "${fake}/subject" 2>/dev/null || cat "${fake}/platform")"
-        printf '{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"name":"pkg:docker/dhi/x","digest":{"sha256":"%s"}}],"predicate":{}}\n' \
-          "${subject#sha256:}" ;;
+        type="$(cat "${fake}/predicate-type" 2>/dev/null || awk -v d="${3##*@}" '$1 == d { print $2; exit }' "${fake}/referrers")"
+        printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"%s","subject":[{"name":"pkg:docker/dhi/x","digest":{"sha256":"%s"}}],"predicate":{}}\n' \
+          "${type}" "${subject#sha256:}" ;;
     esac ;;
   'image digest') cat "${fake}/platform" ;;
   *) printf 'fake regctl: unexpected %s\n' "$*" >&2; exit 99 ;;
@@ -198,6 +206,167 @@ else
   bad 'and --vex-dir keeps the OpenVEX predicate, not the statement'
 fi
 
+# #3860: DHI publishes one VEX attestation per vulnerability, and only the
+# first was kept, so the scan reported CVEs the others mark not_affected.
+VEX2='sha256:cccc222222222222222222222222222222222222222222222222222222222222'
+# second_vex <OpenVEX document> [<subject digest> [<signed predicateType>]]: a
+# second VEX attestation, signed, listed after the first and served as its own
+# statement.
+second_vex() {
+  local subject="${2:-${PLATFORM_DIGEST}}" type="${3:-https://openvex.dev/ns/v0.2.0}"
+  printf '%s\n' "dhi.io/node@${VEX2}" >> "${tmp}/fake/signed"
+  att 'https://openvex.dev/ns/v0.2.0' "${VEX}" "${VEX2}"
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"%s","subject":[{"name":"pkg:docker/dhi/node","digest":{"sha256":"%s"}}],"predicate":%s}\n' \
+    "${type}" "${subject#sha256:}" "$1" > "${tmp}/fake/statement-${VEX2#sha256:}.json"
+}
+FIRST_DOC='{"@context":"https://openvex.dev/ns/v0.2.0","@id":"https://example.test/vex/1","timestamp":"2026-12-01T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0001"},"status":"not_affected","justification":"vulnerable_code_not_present"}]}'
+SECOND_DOC='{"@context":"https://openvex.dev/ns/v0.2.0","@id":"https://example.test/vex/2","timestamp":"2026-12-02T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0002"},"status":"not_affected","justification":"vulnerable_code_not_present"}]}'
+
+new_fixture
+vex_statement "${FIRST_DOC}" "${PLATFORM_DIGEST}"
+second_vex "${SECOND_DOC}"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'an image with two VEX attestations passes' 0
+assert_asked 'the second VEX document'"'"'s own signature is verified' "--insecure-ignore-tlog=true dhi.io/node@${VEX2}"
+assert_asked 'and its statement fetched' "regctl artifact get dhi.io/node@${VEX2}"
+if [ "$(ls "${tmp}/vex")" = node.vex.json ] &&
+  [ "$(jq -c '[.statements[] | [.vulnerability.name, .status, .timestamp]]' "${tmp}/vex/node.vex.json" 2>/dev/null)" = \
+    '[["CVE-2026-0001","not_affected","2026-12-01T00:00:00Z"],["CVE-2026-0002","not_affected","2026-12-02T00:00:00Z"]]' ]; then
+  ok '--vex-dir keeps ONE document with the statements of both, each with its own document'"'"'s timestamp'
+else
+  bad '--vex-dir keeps ONE document with the statements of both, each with its own document'"'"'s timestamp'
+fi
+if [ "$(jq -c '[."@context", ."@id", .timestamp]' "${tmp}/vex/node.vex.json" 2>/dev/null)" = \
+  '["https://openvex.dev/ns/v0.2.0","https://example.test/vex/1","2026-12-01T00:00:00Z"]' ]; then
+  ok 'and it is an OpenVEX document, the first one'"'"'s'
+else
+  bad 'and it is an OpenVEX document, the first one'"'"'s'
+fi
+
+# The acceptance case: a CVE marked not_affected in the SECOND of two VEX
+# attestations is not reported by the CVE scan, given what --vex-dir kept the
+# way the workflow gives it (every *.vex.json). The fake trivy drops each
+# finding that a --vex document marks not_affected, as Trivy does.
+mkdir -p "${tmp}/scan-bin"
+cat > "${tmp}/scan-bin/trivy" <<'FAKE'
+#!/usr/bin/env bash
+output=''
+cleared='[]'
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --output) output="$2" ;;
+    --vex) cleared="$(jq -c --argjson c "${cleared}" '$c + [.statements[] | select(.status == "not_affected") | .vulnerability.name]' "$2")" ;;
+  esac
+  shift
+done
+jq --argjson c "${cleared}" '.Results[].Vulnerabilities |= map(select(.VulnerabilityID | IN($c[]) | not))' \
+  "${OYL_FAKE_DIR}/report.json" > "${output}"
+FAKE
+chmod +x "${tmp}/scan-bin/trivy"
+printf '{"Results":[{"Target":"t","Vulnerabilities":[%s,%s]}]}\n' \
+  '{"VulnerabilityID":"CVE-2026-0001","PkgName":"a","InstalledVersion":"1","FixedVersion":"2","Severity":"HIGH"}' \
+  '{"VulnerabilityID":"CVE-2026-0002","PkgName":"b","InstalledVersion":"1","FixedVersion":"2","Severity":"CRITICAL"}' \
+  > "${tmp}/fake/report.json"
+vex_args=()
+for document in "${tmp}"/vex/*.vex.json; do vex_args+=(--vex "${document}"); done
+out="$(OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/scan-bin:${PATH}" bash "${SCRIPT_DIR}/scan-image-cves.sh" "${vex_args[@]}" image:scan 2>&1)"
+code=$?
+assert_exit 'and the CVE scan does not report the CVE the second marks not_affected' 0
+assert_says 'nor the first'"'"'s' 'image:scan: 0 critical, 0 high with a fix'
+
+new_fixture
+vex_statement "${FIRST_DOC}" "${PLATFORM_DIGEST}"
+second_vex '{"@context":"https://openvex.dev/ns/v0.2.0","timestamp":"2026-12-02T00:00:00Z","statements":[{"vulnerability":{"name":"CVE-2026-0002"},"status":"not_affected","timestamp":"2026-12-03T00:00:00Z"}]}'
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+if [ "$(jq -r '.statements[1].timestamp' "${tmp}/vex/node.vex.json" 2>/dev/null)" = 2026-12-03T00:00:00Z ]; then
+  ok 'a statement'"'"'s own timestamp is kept'
+else
+  bad 'a statement'"'"'s own timestamp is kept'
+fi
+
+new_fixture
+second_vex "${SECOND_DOC}"
+grep -vxF "dhi.io/node@${VEX2}" "${tmp}/fake/signed" > "${tmp}/fake/s" && mv "${tmp}/fake/s" "${tmp}/fake/signed"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a second VEX document signed by another key fails' 1
+assert_says 'as DHI003, naming it' "DHI003 the VEX attestation ${VEX2} is not signed with the DHI key"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+new_fixture
+second_vex "${SECOND_DOC}" "${D2}"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a second VEX document about another image fails' 1
+assert_says 'as DHI007, naming it' "DHI007 the VEX attestation ${VEX2} is not about this image"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+# #4211: DHI008 holds for every VEX document, not only the first -- where
+# #3860's merge and #3861's type check meet.
+new_fixture
+second_vex "${SECOND_DOC}" "${PLATFORM_DIGEST}" 'https://cyclonedx.org/bom/v1.6'
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a second VEX document whose signed statement is another type fails' 1
+assert_says 'as DHI008, naming it' \
+  "DHI008 the VEX attestation ${VEX2} is listed as https://openvex.dev/ns/v0.2.0, but its signed statement's predicateType is not"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+# #4211: a statement file is ONE JSON value. `jq -e` judges only the last value
+# in a file and the merge slurps every one, so a file whose last value passes
+# could carry a first value about another image, of another type, into the
+# scan's VEX.
+new_fixture
+second_vex "${SECOND_DOC}"
+{
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://cyclonedx.org/bom/v1.6","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-2026-0009"},"status":"not_affected"}]}}\n' \
+    "${OTHER_PLATFORM#sha256:}"
+  cat "${tmp}/fake/statement-${VEX2#sha256:}.json"
+} > "${tmp}/fake/two-values" && mv "${tmp}/fake/two-values" "${tmp}/fake/statement-${VEX2#sha256:}.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a VEX statement file holding two JSON values fails, though its last one passes' 1
+assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+new_fixture
+{
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://slsa.dev/provenance/v0.2","subject":[{"digest":{"sha256":"%s"}}],"predicate":{}}\n' \
+    "${OTHER_PLATFORM#sha256:}" "${PLATFORM_DIGEST#sha256:}"
+} > "${tmp}/fake/statement-${PROV#sha256:}.json"
+run_verify "${IMAGE}"
+assert_exit 'a provenance statement file holding two JSON values fails, though its last one passes' 1
+assert_says 'as DHI007, naming it' "DHI007 the SLSA provenance attestation ${PROV} is not about this image: its statement could not be fetched as one JSON value"
+
+# #4245: the two fixtures above put the failing value first, so a check that
+# judged only the first value, or took any number of values that each pass,
+# was caught by one message. These two catch each on its own.
+new_fixture
+second_vex "${SECOND_DOC}"
+{
+  cat "${tmp}/fake/statement-${VEX2#sha256:}.json"
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://cyclonedx.org/bom/v1.6","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-2026-0009"},"status":"not_affected"}]}}\n' \
+    "${OTHER_PLATFORM#sha256:}"
+} > "${tmp}/fake/two-values" && mv "${tmp}/fake/two-values" "${tmp}/fake/statement-${VEX2#sha256:}.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a VEX statement file whose first value passes and last fails, fails' 1
+assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+new_fixture
+second_vex "${SECOND_DOC}"
+cat "${tmp}/fake/statement-${VEX2#sha256:}.json" "${tmp}/fake/statement-${VEX2#sha256:}.json" > "${tmp}/fake/two-values" &&
+  mv "${tmp}/fake/two-values" "${tmp}/fake/statement-${VEX2#sha256:}.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a VEX statement file holding two values that each pass fails' 1
+assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+for broken in 'not json' '{"@context":"https://openvex.dev/ns/v0.2.0","statements":{"vulnerability":{"name":"CVE-2026-0002"}}}' \
+  '{"@context":"https://openvex.dev/ns/v0.2.0","statements":["CVE-2026-0002"]}'; do
+  new_fixture
+  second_vex "${broken}"
+  run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+  assert_exit "a second VEX document that is not OpenVEX fails: ${broken}" 1
+  assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+done
+
 # --- FAIL -------------------------------------------------------------------------
 
 new_fixture
@@ -251,6 +420,17 @@ printf '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/caddy"
   > "${tmp}/fake/payload"
 run_verify "${IMAGE}"
 assert_exit 'one matching signature among several passes' 0
+
+# #4245: cosign prints ONE JSON list per image. Output holding two is not
+# that, whichever of them names this image.
+new_fixture
+printf '%s\n' '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/caddy"}},"optional":{"tags":"dhi/caddy:2"}}]' \
+  '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/node"}},"optional":{"tags":"dhi/node:26.14.0-debian13"}}]' \
+  > "${tmp}/fake/payload"
+run_verify "${IMAGE}"
+assert_exit 'signature output holding two JSON values fails, though its last one names this image' 1
+assert_says 'as DHI006' "FAIL ${IMAGE}: DHI006"
+assert_not_asked 'and its attestations are not read' 'regctl artifact list'
 
 new_fixture
 signed_as 'index.docker.io/dhi/node' 'dhi/node:26'
@@ -314,13 +494,12 @@ assert_says 'as DHI004' "DHI004 the VEX document ${VEX} could not be fetched as 
 # DHI007 (#3803's review): GHCR keeps referrers in a tag anyone who can push
 # to the package can rewrite, so it could list a real, Docker-signed
 # attestation of ANOTHER image. Its statement's subject gives it away.
-OTHER_PLATFORM='sha256:0449111111111111111111111111111111111111111111111111111111111111'
 new_fixture
 vex_statement '{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"status":"not_affected"}]}' "${OTHER_PLATFORM}"
 run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
 assert_exit "a Docker-signed VEX document about another image fails" 1
 assert_says 'as DHI007, naming it and the manifest it should name' \
-  "DHI007 the VEX attestation ${VEX} is not about this image: its statement could not be fetched, or its subject is not ${PLATFORM_DIGEST}, the manifest for linux/amd64"
+  "DHI007 the VEX attestation ${VEX} is not about this image: its statement could not be fetched as one JSON value, or its subject is not ${PLATFORM_DIGEST}, the manifest for linux/amd64"
 if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and it is not kept for the scan'; else ok 'and it is not kept for the scan'; fi
 
 new_fixture
@@ -330,6 +509,46 @@ assert_exit 'a provenance and an SBOM about another image fail too' 1
 assert_says 'as DHI007' "DHI007 the SLSA provenance attestation ${PROV} is not about this image"
 assert_asked 'each statement is fetched, not only the VEX document' "regctl artifact get dhi.io/node@${SBOM}"
 assert_asked 'and the manifest for the platform is resolved' "regctl image digest --platform linux/amd64 ${IMAGE}"
+
+# DHI008 (#3861): the kind of each attestation is read from the list's
+# annotation, which is not signed; the signed statement must agree.
+new_fixture
+printf '%s\n' 'https://openvex.dev/ns/v0.2.0' > "${tmp}/fake/predicate-type"
+run_verify "${IMAGE}"
+assert_exit 'a provenance whose signed statement is a VEX document fails' 1
+assert_says 'as DHI008, naming it and the type it was listed as' \
+  "DHI008 the SLSA provenance attestation ${PROV} is listed as https://slsa.dev/provenance/v0.2, but its signed statement's predicateType is not"
+
+new_fixture
+printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://cyclonedx.org/bom/v1.6","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}}\n' \
+  "${PLATFORM_DIGEST#sha256:}" > "${tmp}/fake/vex.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'an SBOM listed as the VEX document fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX} is listed as https://openvex.dev/ns/v0.2.0"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and it is not kept for the scan'; else ok 'and it is not kept for the scan'; fi
+
+new_fixture
+printf '{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"statements":[]}}\n' \
+  "${PLATFORM_DIGEST#sha256:}" > "${tmp}/fake/vex.json"
+run_verify "${IMAGE}"
+assert_exit 'a statement with no predicateType fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX}"
+
+new_fixture
+att 'https://openvex.dev/ns/v0.2.0'
+att 'https://openvex.dev/ns' "${VEX}"
+run_verify "${IMAGE}"
+assert_exit 'a VEX type the list names that the statement does not, though both are VEX types, fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX} is listed as https://openvex.dev/ns,"
+
+# #4211: the listed type is the WHOLE annotation, not its first word, so an
+# annotation that only begins with a VEX type lists no VEX attestation.
+new_fixture
+att 'https://openvex.dev/ns/v0.2.0'
+printf '%s %s\n' "${VEX}" 'https://openvex.dev/ns/v0.2.0 https://openvex.dev/ns' >> "${tmp}/fake/referrers"
+run_verify "${IMAGE}"
+assert_exit 'an annotation that only begins with a VEX type is not a VEX listing' 1
+assert_says 'as DHI003' 'DHI003 no VEX attestation for linux/amd64'
 
 new_fixture
 : > "${tmp}/fake/platform"

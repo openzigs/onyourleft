@@ -23,9 +23,14 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES } from './spacing';
 
-/** The gap a member on a wheel holds in the script, odometer metres. */
-export const SCRIPT_WHEEL_GAP_METRES = 0.5;
+/**
+ * How far behind the front wheel ahead a member on a wheel holds theirs in
+ * the script, odometer metres: a bike length and **0.5 m** of open road
+ * between the wheels, the line at its real length (#3633).
+ */
+export const SCRIPT_WHEEL_GAP_METRES = GROUP_BIKE_LENGTH_METRES + 0.5;
 
 /** The group's speed in the script unless a ride names its own: **30 km/h**. */
 export const SCRIPT_GROUP_SPEED_MPS = 30 / 3.6;

@@ -485,6 +485,8 @@ function LiveRide({
               />
             )
           }
+          // D3, #3835: a test with no estimate brings the screen's one primary.
+          offerLeads={cardRide?.thresholdTest?.estimate.kind === 'refused'}
           controller={controller}
           snapshot={snapshot}
           zoom={zoom}
@@ -942,6 +944,7 @@ function RideControls({
   zoom,
   touchLockHelp,
   thresholdOffer,
+  offerLeads = false,
 }: {
   readonly controller: RideController;
   readonly snapshot: RideSnapshot;
@@ -950,6 +953,11 @@ function RideControls({
    * result card, which it belongs to and goes with.
    */
   readonly thresholdOffer?: JSX.Element | undefined;
+  /**
+   * D3, #3835: the offer is a test that made no estimate, whose way on is the
+   * screen's one primary, so the card's *Done* is drawn secondary (#668).
+   */
+  readonly offerLeads?: boolean | undefined;
   /**
    * #1433: the zoom, set at the END of the row the ride's own controls stand
    * in — beside them where the row has room, which on a landscape tablet it
@@ -1075,6 +1083,7 @@ function RideControls({
             onAnnounced={() => {
               controller.noteResultAnnounced();
             }}
+            doneSecondary={offerLeads}
             onDone={() => {
               controller.dismissResult();
               // The card goes; focus goes to the control it stood above,

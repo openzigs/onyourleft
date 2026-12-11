@@ -61,6 +61,8 @@ export interface ScriptedJobs {
   holdAfter: number | undefined;
   /** The start's answer; a 202 with `job-1` unless a test says otherwise. */
   startAnswer: { status: number; body: unknown } | undefined;
+  /** `GET …/sent`'s answer (#1741); `not_found` unless a test says otherwise. */
+  sentAnswer?: { status: number; body: unknown };
   /** The stream's refusal instead of events, when set. */
   streamRefusal: { status: number; body: unknown } | undefined;
   readonly acknowledged: string[];
@@ -172,6 +174,9 @@ export function scriptedJobs(events: readonly ScriptedEvent[] = []): ScriptedJob
       if (ack !== null) {
         scripted.acknowledged.push(ack[1] ?? '');
         return Promise.resolve({ status: 204, body: null });
+      }
+      if (/^\/v1\/analysis\/jobs\/[^/]+\/sent$/.test(path) && scripted.sentAnswer !== undefined) {
+        return Promise.resolve(scripted.sentAnswer);
       }
       return Promise.resolve({ status: 404, body: { error: { code: 'not_found' } } });
     },

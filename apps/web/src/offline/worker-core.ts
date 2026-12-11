@@ -187,6 +187,53 @@ export function precacheUrls(entries: readonly string[], scope: string): readonl
   return entries.map((entry) => new URL(entry, scope).toString());
 }
 
+/**
+ * Whether a lost precache entry may be put back from the network (#2254).
+ *
+ * Only a file under `assets/`, where the build names every chunk and asset
+ * `[name]-[hash]` (`tools/routing/runtime-assets.ts`): its URL names its bytes,
+ * so the server's copy is the one this version installed, or a 404. Anything
+ * else, `index.html` above all, keeps its name from build to build, so the
+ * server's copy may be a newer build's. Put into this version's cache, it would
+ * load chunks this version never precached.
+ *
+ * Every script is under `assets/`, and a script's entry is the one Chromium
+ * drops: it is the only kind Chromium writes code cache into.
+ */
+function refetchable(url: string, scope: string): boolean {
+  return url.startsWith(new URL('assets/', scope).toString());
+}
+
+/**
+ * A precache hit as a new `Response`, so the browser writes nothing back into
+ * its entry (#4150).
+ *
+ * Chromium marks the `Response` that `cache.match` returns as read from Cache
+ * Storage. Hand that object to `respondWith` for a script and Chromium writes
+ * V8's code cache for it back into the entry, as side data, and deletes the
+ * whole entry if the write does not finish (#2254: the browser closing
+ * mid-write is enough). A copy carries no such mark, so there is no write to
+ * cut short and nothing to lose, on any number of offline starts in a row.
+ *
+ * The cost is that V8 keeps no code cache on disk for a script this worker
+ * serves: each start compiles each chunk it runs. Measured in the pinned
+ * Chromium, and owed on a device, in #4150's pull request. Inside the Android
+ * and iOS shells no worker is registered at all (ADR 0024 D-4), so this costs
+ * the native apps nothing.
+ *
+ * `blob()` rather than `body`: the cached body is already a blob, and handing
+ * one blob on lets the browser read it without streaming it through this
+ * worker. Status and headers are kept: a script's `content-type` decides
+ * whether the browser runs it.
+ */
+async function copyOf(hit: Response): Promise<Response> {
+  return new Response(await hit.blob(), {
+    status: hit.status,
+    statusText: hit.statusText,
+    headers: hit.headers,
+  });
+}
+
 export interface WorkerOptions {
   /** The precache, relative to the scope. Injected by the build (#406). */
   readonly precache: readonly string[];
@@ -210,6 +257,40 @@ export function attachWorker(scope: WorkerScope, options: WorkerOptions): void {
   const urls = precacheUrls(options.precache, scope.registration.scope);
   const precached = new Set(urls);
   const shell = shellUrl(scope.registration.scope);
+  const refetchableUrls = urls.filter((url) => refetchable(url, scope.registration.scope));
+
+  /**
+   * #2254: put back what the browser dropped from this precache, once per start.
+   *
+   * The precache is filled once, at install, and nothing here deletes an entry.
+   * Chromium does. It writes V8's code cache for a script served from Cache
+   * Storage back into that script's entry, and when the write does not finish
+   * (the browser closed mid-write, a storage error) it deletes the whole entry
+   * (`content/browser/cache_storage/cache_storage_cache.cc`,
+   * `ScopedWritableEntry`). So a rider's precache can be one script short with
+   * no error anywhere, and an offline start then cannot load that script.
+   *
+   * The first request this worker answers after it starts checks the cache
+   * and refetches what is missing, in one `addAll`: all of it is written or
+   * none of it. Offline that rejects, nothing changes, and the next start tries
+   * again. Same origin, the app's own files: the requests install makes.
+   *
+   * Since #4150 the worker answers with a copy (`copyOf`), so a script it serves
+   * no longer gets a write to lose. This stays as the backstop for an entry
+   * lost before that, and for any other write Chromium cuts short.
+   */
+  let repairing: Promise<void> | undefined;
+  const repair = (): Promise<void> => {
+    repairing ??= (async () => {
+      const cache = await scope.caches.open(cacheName);
+      const held = new Set((await cache.keys()).map((request) => request.url));
+      const lost = refetchableUrls.filter((url) => !held.has(url));
+      if (lost.length > 0) {
+        await cache.addAll(lost);
+      }
+    })().catch(() => undefined);
+    return repairing;
+  };
 
   scope.addEventListener('install', (event) => {
     event.waitUntil(
@@ -273,12 +354,13 @@ export function attachWorker(scope: WorkerScope, options: WorkerOptions): void {
       return;
     }
     const wanted = decision.kind === 'shell' ? shell : decision.url;
+    event.waitUntil(repair());
     event.respondWith(
       (async () => {
         const cache = await scope.caches.open(cacheName);
         const hit = await cache.match(wanted);
         if (hit !== undefined) {
-          return hit;
+          return copyOf(hit);
         }
         // The cache was cleared under us, or this is the very first load and
         // `install` has not finished. Falling back to the network is the

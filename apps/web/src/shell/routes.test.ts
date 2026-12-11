@@ -15,6 +15,7 @@ import {
   hrefForGameRoute,
   hrefForActivity,
   hrefForFileJob,
+  hrefForInstanceSection,
   hrefForModerationSection,
   hrefForSelection,
   hrefForSettingsGroup,
@@ -34,6 +35,7 @@ import {
 import { SELECTIONS } from '../testing/populated-shell';
 import { SETTINGS_GROUP_IDS } from '../views/settings/group-ids';
 import { FILE_JOB_IDS } from '../transfer/file-jobs';
+import { INSTANCE_SECTION_IDS } from '../views/instance-sections';
 import { sentencesOf } from '../testing/route-sentences';
 
 describe('normaliseHash', () => {
@@ -421,7 +423,6 @@ describe('which routes are read and which are operated (#422)', () => {
       'delivery-courses',
       'devices',
       'games',
-      'instance',
       'lap-race-courses',
       'more',
       'route-builder',
@@ -429,10 +430,10 @@ describe('which routes are read and which are operated (#422)', () => {
     ]);
   });
 
-  it('lays out Activities, Workouts, Routes, Files and Settings as a list beside its detail, and nothing else — #670, #3642, #3648', () => {
+  it('lays out Activities, Workouts, Routes, Files, Settings and Instance as a list beside its detail, and nothing else — #670, #3642, #3648, #3650', () => {
     expect(
       ALL_ROUTES.filter((route) => route.layout === 'list-detail').map((route) => route.id),
-    ).toEqual(['workouts', 'activities', 'routes', 'transfer', 'settings']);
+    ).toEqual(['workouts', 'activities', 'routes', 'transfer', 'settings', 'instance']);
   });
 
   it('gives a list–detail route a selection path, and no other route one — #670', () => {
@@ -490,6 +491,42 @@ describe('Settings’ groups are selections of the Settings route — #3642', ()
     const selected = matchHash('#/settings/selected/instance');
     expect(selected.route.id).toBe('settings');
     expect(selected.parameter).toBe('instance');
+  });
+});
+
+describe('the connected Instance screen’s sections are selections of the Instance route — #3650', () => {
+  it('links each section to its own address on the same route, which reads the section back', () => {
+    for (const section of INSTANCE_SECTION_IDS) {
+      const href = hrefForInstanceSection(section);
+      expect(href).toBe(`#/settings/instance/selected/${section}`);
+      const match = matchHash(href);
+      expect(match.route.id, section).toBe('instance');
+      expect(match.parameter, section).toBe(section);
+    }
+  });
+
+  it('leaves the list at its own address, with no section chosen', () => {
+    const match = matchHash('#/settings/instance');
+    expect(match.route.id).toBe('instance');
+    expect(match.parameter).toBeUndefined();
+  });
+
+  it('leaves Moderation and Operate their own routes beside the sections', () => {
+    for (const [hash, id] of [
+      ['#/settings/instance/moderation', 'moderation'],
+      ['#/settings/instance/operate', 'operate'],
+    ] as const) {
+      const match = matchHash(hash);
+      expect(match.route.id, hash).toBe(id);
+      expect(match.parameter, hash).toBeUndefined();
+    }
+  });
+
+  it('reads a section named "moderation" as a section of Instance, which says there is none', () => {
+    expect(matchHash('#/settings/instance/selected/moderation')).toMatchObject({
+      route: { id: 'instance' },
+      parameter: 'moderation',
+    });
   });
 });
 

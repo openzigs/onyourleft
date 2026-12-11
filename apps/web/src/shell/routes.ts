@@ -34,6 +34,7 @@
 import { TURN_LIMITS_HELP } from '../game/open-world/turn-limits';
 import type { SettingsGroupId } from '../views/settings/group-ids';
 import type { FileJobId } from '../transfer/file-jobs';
+import type { InstanceSectionId } from '../views/instance-sections';
 
 import { EVERYTHING_OFFERED, routeOffered, type Offered } from './offered';
 
@@ -674,7 +675,13 @@ export const CREDITS_ROUTE: RouteDefinition = {
 export const INSTANCE_ROUTE: RouteDefinition = {
   id: 'instance',
   group: 'more',
-  layout: 'sections',
+  // #3650: once connected, a list of sections beside the chosen one, each a
+  // selection of this same route (`views/instance-sections.ts`). Before
+  // connecting the view draws one flow, as it did, and no list.
+  // ⚠️ `selected` keeps `/settings/instance/moderation` and `/operate` their
+  // own routes: `/settings/instance/:section` would capture them.
+  layout: 'list-detail',
+  selection: '/settings/instance/selected/:section',
   path: '/settings/instance',
   navLabel: 'Instance',
   title: 'Connect to an instance',
@@ -1143,6 +1150,14 @@ export function hrefForSettingsGroup(group: SettingsGroupId): string {
  */
 export function hrefForFileJob(job: FileJobId): string {
   return hrefForSelection(routeById('transfer'), job);
+}
+
+/**
+ * The link to one section of the connected Instance screen — #3650:
+ * `#/settings/instance/selected/<section>`.
+ */
+export function hrefForInstanceSection(section: InstanceSectionId): string {
+  return hrefForSelection(INSTANCE_ROUTE, section);
 }
 
 /**

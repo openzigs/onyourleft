@@ -135,7 +135,7 @@ export function SoundControls({ preference, onChange, storage }: SoundControlsPr
           In the HUD the group's own name and the Mute sounds button beside
           it say what the slider is, and a second line of controls would cost
           the ride's smallest layouts their room (measured: #400's own gate,
-          `ride.browser.spec.ts` §"a ride with sounds on").
+          `ride-conditions.browser.spec.ts` §"a ride with sounds on").
         */}
         <span className="oyl-sound__label">Sound volume</span>{' '}
         <input

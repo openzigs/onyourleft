@@ -81,6 +81,22 @@ describe('readServerConfig (#780, #791)', () => {
     expect(setupOnly.ok && setupOnly.config.adminLoopbackPort).toBe(8788);
   });
 
+  it('reads the loopback listener’s peers as addresses, empty by default (#3815)', () => {
+    const unset = readServerConfig({}, 1);
+    expect(unset.ok && unset.config.adminLoopbackPeers).toEqual([]);
+    const listed = readServerConfig({ adminLoopbackPeers: '172.30.90.1, FD6F:796C:7670::1' }, 1);
+    expect(listed.ok && listed.config.adminLoopbackPeers).toEqual([
+      '172.30.90.1',
+      'fd6f:796c:7670::1',
+    ]);
+    expect(readServerConfig({ adminLoopbackPeers: '172.30.90.0/24' }, 1)).toEqual({
+      ok: false,
+      problems: [
+        'OYL_INSTANCE_ADMIN_LOOPBACK_PEERS must be IP addresses separated by commas, each written exactly as the connection reports it.',
+      ],
+    });
+  });
+
   it('reads the tunnel sign-in allowlist as addresses, empty by default (#2643)', () => {
     const unset = readServerConfig({}, 1);
     expect(unset.ok && unset.config.adminAddresses).toEqual([]);

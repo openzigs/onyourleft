@@ -99,10 +99,14 @@ async function sectionsOf(route: RouteDefinition, populated: boolean): Promise<S
   helpsMet += main.querySelectorAll('.oyl-section-help').length;
   // #3642, #3648: every Settings group and every Files job, on both walks,
   // not only the fixture's selection.
-  const walked = await visitEverySelection(route, () => {
-    sections.push(...sectionProse(main));
-    helpsMet += main.querySelectorAll('.oyl-section-help').length;
-  });
+  const walked = await visitEverySelection(
+    route,
+    () => {
+      sections.push(...sectionProse(main));
+      helpsMet += main.querySelectorAll('.oyl-section-help').length;
+    },
+    populated,
+  );
   if (!walked && populated && (await selectFixtureItem(route))) {
     sections.push(...sectionProse(main));
   }
