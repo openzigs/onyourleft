@@ -30,6 +30,7 @@ import {
   lapId,
   openActivityStore,
   recordingSessionId,
+  type ActivityId,
   type ActivityStore,
 } from '@onyourleft/store';
 import {
@@ -41,8 +42,10 @@ import {
 } from '@onyourleft/store/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 
+import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { matchHash } from '../shell/routes';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { ActivityDetailView, READING_RIDE_TEXT } from '../views/ActivityDetailView';
 import { AnalysisView } from '../views/AnalysisView';
 import { RideView } from '../views/RideView';
 import { WorkoutsView } from '../views/WorkoutsView';
@@ -94,13 +97,18 @@ function freshStore(): ActivityStore {
   return store;
 }
 
+/**
+ * Rides saved so far in this file: every rig's ids are new, so two rides on
+ * one store are two rows (#3834 opens two test rides' pages side by side).
+ */
+let rides = 0;
+
 /** The controller over the simulated trainer, saving through the real store. */
 function rig(): { readonly controller: RideController; readonly advance: () => Promise<void> } {
   const { transport, bench } = createSimulator({
     devices: [ftmsTrainer({ id: 'kickr', name: 'KICKR 1F2A' })],
   });
   let laps = 0;
-  let rides = 0;
   const controller = createRideController({
     transport,
     store: {
@@ -305,7 +313,7 @@ describe('after a ramp test, the estimate is offered — #2307', () => {
   it('Keep: the threshold is unchanged after a reload, read the same way', async () => {
     const controller = await rideBuiltIn('ramp-test', 480 + 600);
     await rideScreen(controller);
-    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep));
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW))));
     await settle();
     expect(document.body.textContent).toContain(THRESHOLD_OFFER_TEXT.kept);
     // The owner's ruling of 2026-11-07 (b): no "Done:" before the answer.
@@ -407,7 +415,7 @@ describe('a workout over an unanswered estimate — #3626', () => {
     // One estimate, under its card — never drawn a second time beside it.
     expect(document.querySelectorAll('[data-oyl-threshold-offer]')).toHaveLength(1);
 
-    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep));
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW))));
     await settle();
     expect(controller.getSnapshot().thresholdOffer?.answered).toBe(true);
     // Away and back to the same address: the answered offer holds nothing back.
@@ -429,6 +437,10 @@ describe('a workout over an unanswered estimate — #3626', () => {
     expect(said()).not.toContain('Ride saved');
     // The offer, beside the new ride.
     expect(offerShown()).toBe(true);
+    // D2, #3834: beside a ride in progress *Set* is not the primary (#668).
+    expect(
+      queryAll(document, `[data-oyl-threshold-offer] ${PRIMARY_BUTTON_SELECTOR}`),
+    ).toHaveLength(0);
     await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(estimate)));
     await untilSettled(() => said().includes(THRESHOLD_OFFER_TEXT.accepted(estimate)));
     // The answer stays where it was given.
@@ -442,7 +454,7 @@ describe('a workout over an unanswered estimate — #3626', () => {
     const controller = await rideBuiltIn('ramp-test', 480 + 600);
     await workoutScreen(controller);
     await untilSettled(() => said().includes(`it is ${String(THRESHOLD_NOW)} W now`));
-    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep));
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW))));
     await settle();
 
     await pressRide(controller);
@@ -707,5 +719,209 @@ describe('nothing is written except by Set — #3687', () => {
     await rideScreen(controller);
     controller.dispose();
     expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
+  });
+});
+
+/**
+ * Owner decision D2, #3834, on the Ride screen: the estimate is the largest
+ * number in the result — the metric cards' size, where the card's readings
+ * are a menu fact's — *Set my threshold to N W* is the screen's one primary,
+ * and *Keep N W* names the threshold now. Once answered, *Done* leads again.
+ */
+describe('the result with the number — D2, #3834', () => {
+  const primaries = (): string[] =>
+    queryAll(document, PRIMARY_BUTTON_SELECTOR).map((each) => each.textContent ?? '');
+
+  async function rideScreenAfterRamp(): Promise<{ controller: RideController; estimate: Watts }> {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const offer = controller.getSnapshot().savedRide?.thresholdTest;
+    if (offer?.estimate.kind !== 'estimate') throw new Error('no estimate was made');
+    await rideScreen(controller);
+    return { controller, estimate: offer.estimate.thresholdPower };
+  }
+
+  it('the estimate is the one metric-size reading, Set the only primary, Keep names the threshold now', async () => {
+    const { controller, estimate } = await rideScreenAfterRamp();
+    const result = document.querySelectorAll('[data-oyl-result-card] .oyl-reading');
+    expect(result.length).toBeGreaterThan(0);
+    for (const reading of result) expect(reading.classList).not.toContain('oyl-reading--metric');
+    // The result is the card and its offer; the live readings above them are not.
+    const big = document.querySelectorAll(
+      '[data-oyl-result-card] .oyl-reading--metric, [data-oyl-threshold-offer] .oyl-reading--metric',
+    );
+    expect(big).toHaveLength(1);
+    expect(big[0]?.closest('[data-oyl-threshold-reading]')).not.toBeNull();
+    expect(big[0]?.textContent).toBe(`${String(estimate)} W`);
+    expect(primaries()).toEqual([THRESHOLD_OFFER_TEXT.accept(estimate)]);
+    expect(buttonSaying('Done').classList).toContain('oyl-button--secondary');
+    expect(buttonSaying(`Keep ${String(THRESHOLD_NOW)} W`)).toBeDefined();
+    controller.dispose();
+  });
+
+  it('answered with Keep, Done is the one primary again and nothing was written', async () => {
+    const { controller } = await rideScreenAfterRamp();
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW))));
+    await untilSettled(() => primaries().join() === 'Done');
+    controller.dispose();
+    expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
+  });
+
+  it('answered with Set, Done is the one primary again', async () => {
+    const { controller, estimate } = await rideScreenAfterRamp();
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(estimate)));
+    await untilSettled(() =>
+      (document.body.textContent ?? '').includes(THRESHOLD_OFFER_TEXT.accepted(estimate)),
+    );
+    expect(primaries()).toEqual(['Done']);
+    controller.dispose();
+  });
+
+  it('with no threshold set, the second answer says it stays unset', async () => {
+    await harness.write((store) =>
+      store.setAthleteThresholds(ATHLETE_A, {
+        thresholdPower: undefined,
+        thresholdHeartRate: beatsPerMinute(170),
+      }),
+    );
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    mounted = await mount(
+      <RideView controller={controller} analysis={{ athleteId: ATHLETE_A, store: freshStore() }} />,
+    );
+    await untilSettled(() => (document.body.textContent ?? '').includes('you have none set now'));
+    expect(buttonSaying(THRESHOLD_OFFER_TEXT.keep(undefined)).textContent).toBe(
+      'Leave my threshold unset',
+    );
+    controller.dispose();
+  });
+});
+
+/**
+ * Owner decision D2, #3834, on the SAVED ride's page: a rider who left the
+ * Ride screen can still act on the estimate. Rides ridden through the real
+ * controller and saved through the real store; each page opened on a store
+ * of its own, as a reload does; *Set* there read back through the path the
+ * Analysis screen reads (`analysis/store-port.ts`) on a fresh connection.
+ */
+describe('the saved ride’s page shows its own estimate — D2, #3834', () => {
+  const offerSection = (): Element | null => document.querySelector('[data-oyl-threshold-offer]');
+
+  function savedOf(controller: RideController): { id: ActivityId; estimate: Watts } {
+    const saved = controller.getSnapshot().savedRide;
+    const offer = saved?.thresholdTest;
+    if (saved === undefined || offer?.estimate.kind !== 'estimate') {
+      throw new Error('no estimate was made');
+    }
+    return { id: saved.activityId, estimate: offer.estimate.thresholdPower };
+  }
+
+  /** The ride's page, on stores nothing else opened, once its overview is read. */
+  async function ridePage(id: ActivityId): Promise<void> {
+    mounted?.unmount();
+    mounted = await mount(
+      <ActivityDetailView
+        port={{ athleteId: ATHLETE_A, store: freshStore() }}
+        analysis={{ athleteId: ATHLETE_A, store: freshStore() }}
+        activityId={String(id)}
+      />,
+    );
+    await untilSettled(() => {
+      const text = document.body.textContent ?? '';
+      return text.includes('Traces') && !text.includes(READING_RIDE_TEXT);
+    });
+  }
+
+  /** The page of a test ride, once its offer is drawn. */
+  async function testRidePage(id: ActivityId): Promise<Element> {
+    await ridePage(id);
+    await untilSettled(() => offerSection() !== null);
+    const section = offerSection();
+    if (section === null) throw new Error('no offer');
+    return section;
+  }
+
+  /** A page that should have no offer: read through, then a few more turns for a late one. */
+  async function settledPage(id: ActivityId): Promise<void> {
+    await ridePage(id);
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+  }
+
+  it('two test rides: each page shows its own number, the same offer the Ride screen made', async () => {
+    const first = await rideBuiltIn('ramp-test', 480 + 600);
+    const one = savedOf(first);
+    await rideScreen(first);
+    const onRideScreen = offerSection()?.textContent ?? '';
+    first.dispose();
+    const second = await rideBuiltIn('ramp-test', 480 + 300);
+    const two = savedOf(second);
+    second.dispose();
+    expect(two.id).not.toBe(one.id);
+    expect(two.estimate).not.toBe(one.estimate);
+
+    for (const [ride, other] of [
+      [one, two],
+      [two, one],
+    ] as const) {
+      const section = await testRidePage(ride.id);
+      const reading = section.querySelector('.oyl-reading--metric');
+      expect(reading?.textContent).toBe(`${String(ride.estimate)} W`);
+      expect(section.textContent).not.toContain(`about ${String(other.estimate)} W`);
+      expect(queryAll(document, PRIMARY_BUTTON_SELECTOR).map((each) => each.textContent)).toEqual([
+        THRESHOLD_OFFER_TEXT.accept(ride.estimate),
+      ]);
+      expect(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW)))).toBeDefined();
+    }
+    // The first ride's page says, word for word, what the Ride screen offered.
+    expect((await testRidePage(one.id)).textContent).toBe(onRideScreen);
+  });
+
+  it('Set on the page writes through the one writer: the Analysis screen reads it from a fresh store, heart rate kept', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const { id, estimate } = savedOf(controller);
+    controller.dispose();
+    await testRidePage(id);
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.accept(estimate)));
+    await untilSettled(() =>
+      (document.body.textContent ?? '').includes(THRESHOLD_OFFER_TEXT.accepted(estimate)),
+    );
+    expect(await analysisThresholdAfterReload()).toBe(String(estimate));
+    const athlete = await harness.read((store) => store.getAthlete(ATHLETE_A));
+    expect(athlete?.thresholdHeartRate).toBe(170);
+  });
+
+  it('Keep on the page, or opening it and leaving: the threshold is as it was', async () => {
+    const controller = await rideBuiltIn('ramp-test', 480 + 600);
+    const { id } = savedOf(controller);
+    controller.dispose();
+    await testRidePage(id);
+    expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
+    await testRidePage(id);
+    await activateWithKeyboard(buttonSaying(THRESHOLD_OFFER_TEXT.keep(watts(THRESHOLD_NOW))));
+    await settle();
+    expect(document.body.textContent).toContain(THRESHOLD_OFFER_TEXT.kept);
+    expect(await analysisThresholdAfterReload()).toBe(String(THRESHOLD_NOW));
+  });
+
+  it('a ride that was not a test: no estimate and no Set on its page', async () => {
+    const controller = await rideBuiltIn('recovery-easy-spin', 120);
+    const saved = controller.getSnapshot().savedRide;
+    if (saved === undefined) throw new Error('the ride was not saved');
+    controller.dispose();
+    const row = await freshStore().getActivity(ATHLETE_A, saved.activityId);
+    expect(row?.rideFacts?.workoutBlocks?.length).toBeGreaterThan(0);
+    expect(row?.rideFacts?.thresholdTest).toBeUndefined();
+    await settledPage(saved.activityId);
+    expect(offerSection()).toBeNull();
+    expect(document.body.textContent).not.toContain('Set my threshold');
+  });
+
+  it('a test that made no estimate keeps no record of it, and its page offers nothing', async () => {
+    const controller = await rideBuiltIn('ramp-test', 120);
+    const saved = controller.getSnapshot().savedRide;
+    if (saved === undefined) throw new Error('the ride was not saved');
+    expect(saved.thresholdTest?.estimate.kind).toBe('refused');
+    controller.dispose();
+    await settledPage(saved.activityId);
+    expect(offerSection()).toBeNull();
+    expect(document.body.textContent).not.toContain('Set my threshold');
   });
 });

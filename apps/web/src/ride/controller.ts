@@ -204,7 +204,8 @@ import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } fr
 import { controlRefusalWords, pairingFailureWords, type PairingStep } from './pairing-words';
 import { blockText } from '../workouts/library';
 import {
-  estimateFromRide,
+  estimateOfSavedTest,
+  testFactOf,
   thresholdTestOf,
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
@@ -3957,7 +3958,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     saveError = undefined;
     changed();
 
-    const finished = finishedRideOf(
+    const built = finishedRideOf(
       port,
       current,
       workoutName,
@@ -3969,6 +3970,37 @@ export function createRideController(options: RideControllerOptions): RideContro
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
     );
+    // #2307: a test's estimate, from the blocks and power this save writes —
+    // since #3834 by the read the ride's page makes, from the fact the ride
+    // keeps (`estimateOfSavedTest`), so the two show the same number.
+    const testFact =
+      testInRide === undefined ? undefined : testFactOf(testInRide.test, testInRide.workout);
+    const testEstimate =
+      testFact === undefined || built === undefined
+        ? undefined
+        : estimateOfSavedTest(
+            testFact,
+            {
+              blocks: built.activity.rideFacts?.workoutBlocks,
+              startedAt: built.streams.startedAt,
+              sampleInterval: built.streams.sampleInterval,
+              power: built.streams.channels.power,
+            },
+            // #3835: a gap in the app's pause is never the sensor's.
+            appPauses.map((pause) => ({ from: pause.from, to: pause.to ?? now() })),
+          );
+    // #3834: kept with the ride only where it made a number to set. A refusal
+    // keeps no record of the attempt (#3687), and the page offers none.
+    const finished =
+      built === undefined || testFact === undefined || testEstimate?.estimate.kind === 'refused'
+        ? built
+        : {
+            ...built,
+            activity: {
+              ...built.activity,
+              rideFacts: { ...built.activity.rideFacts, thresholdTest: testFact },
+            },
+          };
     const outcome = await saveFinishedRide(port.store, finished);
 
     saveState = outcome.status;
@@ -3995,27 +4027,8 @@ export function createRideController(options: RideControllerOptions): RideContro
             ...(outcomeInGame !== undefined && gameOutcomeDrafted
               ? { gameOutcomeDrafted: true }
               : {}),
-            // #2307: a test's estimate, from the blocks and power this save wrote.
-            ...(testInRide === undefined
-              ? {}
-              : {
-                  thresholdTest: estimateFromRide(testInRide.test, {
-                    blocks: finished.activity.rideFacts?.workoutBlocks,
-                    firstBlock: testInRide.workout.blocksAfter ?? 0,
-                    startedAt: finished.streams.startedAt,
-                    sampleInterval: finished.streams.sampleInterval,
-                    power: finished.streams.channels.power,
-                    // #3679: the number its steps were shares of.
-                    thresholdWatts: testInRide.workout.thresholdWatts,
-                    // #3687: a refusal offers the test again from a starting point it had.
-                    against: testInRide.workout.against,
-                    // #3835: a gap in the app's pause is never the sensor's.
-                    appPaused: appPauses.map((pause) => ({
-                      from: pause.from,
-                      to: pause.to ?? now(),
-                    })),
-                  }),
-                }),
+            // #2307: a test's estimate, worked out above from what this save wrote.
+            ...(testEstimate === undefined ? {} : { thresholdTest: testEstimate }),
           }
         : undefined;
     // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
