@@ -184,6 +184,37 @@ for variable in CLOUDFLARE_TUNNEL_TOKEN OYL_INSTANCE_SECRET_KEY OYL_INSTANCE_OWN
   assert_not_says 'and never its value' 'abc'
 done
 
+# #4227: the Env list is read as JSON. A `]` or a `,` inside an earlier value
+# once ended or split the list, and the secret variable after it passed.
+for earlier in '"OPTS=[a]"' '"OPTS=a,b"'; do
+  new_fixture
+  add_layer base usr/bin/env
+  config_env="${earlier},\"OYL_INSTANCE_SECRET_KEY=x\""
+  pack
+  run_archive
+  assert_exit "a secret variable after ${earlier} fails" 1
+  assert_says 'as LAYER002, naming the variable' '  OYL_INSTANCE_SECRET_KEY'
+done
+
+# A name is everything before the first `=`: a value is never read as one.
+new_fixture
+add_layer base usr/bin/env
+config_env='"OPTS=a,SECRET_KEY=b","PATH=/usr/bin"'
+pack
+run_archive
+assert_exit 'a secret-looking word inside a value passes' 0
+
+# A configuration that does not read as JSON fails rather than passing unread.
+new_fixture
+add_layer base usr/bin/env
+config_env='"PATH=/usr/bin"'
+pack
+printf '{"config":{"Env":["PATH=/usr/bin"' > "${tmp}/image/blobs/sha256/config"
+tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+run_archive
+assert_exit 'a configuration that is not JSON fails' 1
+assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read'
+
 # --- LAYER004 (#4112) --------------------------------------------------------------
 #
 # The VEX statement for CVE-2026-136270 rests on the image holding no setuid
@@ -256,7 +287,13 @@ assert_says 'as LAYER003' 'LAYER003 python3 is needed'
 new_fixture
 add_layer base usr/bin/env
 pack
-printf '#!/usr/bin/env bash\ncat > /dev/null\nexit 1\n' > "${tmp}/bin/python3"
+# A python3 that reads the configuration but fails on every layer.
+real_python3="$(command -v python3)"
+cat > "${tmp}/bin/python3" << FAKE
+#!/usr/bin/env bash
+case "\$2" in *tarfile*) cat > /dev/null; exit 1 ;; esac
+exec "${real_python3}" "\$@"
+FAKE
 chmod +x "${tmp}/bin/python3"
 out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
 code=$?
