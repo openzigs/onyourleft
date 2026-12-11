@@ -15,7 +15,8 @@
 # call and answers from FAKE_* settings. Like Compose on the real compose.yaml,
 # it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign` and `regctl`
 # are empty fakes (deploy.sh checks they are installed), and the fixture's
-# scripts/verify-dhi-image.sh and scan-image-cves.sh are stand-ins that log.
+# scripts/verify-dhi-image.sh, check-image-layers.sh and scan-image-cves.sh
+# are stand-ins that log.
 #
 # The fixture's tags are hosted deploy tags, hosted-v<major>.<minor>.<patch>;
 # a v1.0.0 signed by the pinned key on main stands for a product release, which
@@ -163,6 +164,14 @@ printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
 [ "${FAKE_CVE:-}" = fail ] && exit 1
 [ "${FAKE_CVE:-}" = vex ] && { printf 'scan-image-cves: CVE003 x is not a project VEX document\n' >&2; exit 1; }
 [ "${FAKE_CVE:-}" = inside ] && { printf 'scan-image-cves: CVE002 img: CVE-1 in p scan-image-cves: CVE003 q 1, fixed in 2 (HIGH)\n' >&2; exit 1; }
+exit 0
+STUB
+cat > "${SEED}/scripts/check-image-layers.sh" << 'STUB'
+printf 'layers %s\n' "$*" >> "${FAKE_LOG}"
+{ : >&9; } 2> /dev/null && printf 'fd9-open layers\n' >> "${FAKE_LOG}"
+[ "${FAKE_LAYERS:-}" = setuid ] && { printf 'check-image-layers: LAYER004 img carries a setuid or setgid file, or a file capability:\n  usr/bin/x (setuid)\n' >&2; exit 1; }
+[ "${FAKE_LAYERS:-}" = unread ] && { printf 'check-image-layers: LAYER003 python3 is needed to read the layers.\n' >&2; exit 1; }
+[ "${FAKE_LAYERS:-}" = inside ] && { printf 'check-image-layers: LAYER004 img: x check-image-layers: LAYER003 y (setgid)\n' >&2; exit 1; }
 exit 0
 STUB
 printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/instance/deploy/vps/secrets-alloy/\napps/instance/deploy/vps/.deployed\n' > "${SEED}/.gitignore"
@@ -471,6 +480,17 @@ if grep -qE '^scan .*--project-vex [^ ]*/apps/instance/deploy/instance\.vex\.jso
 else
   bad "the image is scanned with the project's own VEX document too"
 fi
+# #4159: the box checks the layers of the image it built, after the build and
+# before the CVE scan, whose project VEX statement rests on that check.
+first_layers="$(grep -n '^layers ' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+if [ -n "${first_layers}" ] && [ -n "${first_build}" ] && [ -n "${first_scan}" ] &&
+  [ "${first_build}" -lt "${first_layers}" ] && [ "${first_layers}" -lt "${first_scan}" ] &&
+  log_has "layers onyourleft-instance:${GOOD}" &&
+  grep -qF 'PASS image layers -- no env file, secret, setuid, setgid or capability file in any layer' <<< "${out}"; then
+  ok "the built image's layers are checked after the build and before the CVE scan"
+else
+  bad "the built image's layers are checked after the build and before the CVE scan"
+fi
 if log_has 'exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/caddy/admin.sock' &&
   ! log_has 'restart caddy' && ! grep -q ' up [^|]*--force-recreate[^|]*caddy' "${FAKE_LOG}"; then
   ok "Caddy's config is reloaded, never restarted"
@@ -513,6 +533,45 @@ if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan -- the image holds a critical 
   ok 'a CVE line holding the CVE003 words mid-line is reported as a CVE, and not started'
 else
   bad 'a CVE line holding the CVE003 words mid-line is reported as a CVE, and not started'
+fi
+
+# #4159: an image with a setuid, setgid or capability file (or an env file or
+# a secret) is not scanned and not started, and nothing of the check's output,
+# which names paths from the image, is printed.
+new_box
+FAKE_LAYERS=setuid run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file: not started' <<< "${out}" &&
+  ! grep -qF 'usr/bin/x' <<< "${out}" && ! grep -qF 'usr/bin/x' "${ERR}" &&
+  ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose layers fail the check is not scanned or started, and names no path'
+else
+  bad 'an image whose layers fail the check is not scanned or started, and names no path'
+fi
+
+# An image the check could not read says so, apart from a failing one.
+new_box
+FAKE_LAYERS=unread run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL image layers -- the image could not be read (it needs python3, and zstd for a zstd layer): not started' <<< "${out}" &&
+  ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose layers could not be read is not started, and says why'
+else
+  bad 'an image whose layers could not be read is not started, and says why'
+fi
+
+# Only a line that starts with LAYER003 is an unread image.
+new_box
+FAKE_LAYERS=inside run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL image layers -- the image carries an env file' <<< "${out}" &&
+  ! grep -qF 'could not be read' <<< "${out}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
+else
+  bad 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
 fi
 
 new_box
@@ -786,7 +845,8 @@ run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 FAKE_RUNNING=1 run_deploy --rollback
-if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '^scan ' "${FAKE_LOG}"; then
+if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '^scan ' "${FAKE_LOG}" &&
+  grep -q '^layers ' "${FAKE_LOG}"; then
   if ! log_has 'fd9-open'; then
     ok 'no git, docker or step-4 script call is made with the lock fd open'
   else

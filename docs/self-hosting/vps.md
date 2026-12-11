@@ -675,7 +675,8 @@ by mistake, and a server fix that cannot wait needs no app version.
    (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
-   `/usr/local/bin` or another directory on sudo's `secure_path`. `deploy.sh` runs under `sudo`
+   `/usr/local/bin` or another directory on sudo's `secure_path`, and `python3` and `zstd`, which
+   Ubuntu's packages put on that path. `deploy.sh` runs under `sudo`
    (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
@@ -787,7 +788,10 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    BuildKit, whatever `DOCKER_BUILDKIT` says, because the legacy builder ignores
    `apps/instance/Dockerfile.dockerignore`. It
    verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
-   start an image whose CVE scan fails**.
+   start an image with an env file, a secret, or a setuid, setgid or capability file in any layer**
+   ([#4159](https://github.com/openzigs/onyourleft/issues/4159)): the project's VEX statement for
+   libc6 rests on the last of those, and CI checks only the image it builds. It **does not start an
+   image whose CVE scan fails** either.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
    The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
    nothing recorded in `.deployed` but an instance running, that instance came from no tag, and it is the
