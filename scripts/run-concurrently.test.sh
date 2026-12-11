@@ -120,10 +120,14 @@ if grep -qxF '::warning::[warns] the pin is stale' <<<"$out"; then
 else
   not_ok 'a ::warning:: line keeps the command at the start of the line, labelled after it'
 fi
-if grep -qE '^::(error|notice)' <<<"$out"; then
-  not_ok 'every other workflow command stays behind its label'
-else
+# #4188: exactly, and the warning is the only line that starts with `::`: a
+# runner that let every `::` line through as a warning would pass a check for
+# `^::(error|notice)` alone.
+if grep -qxF '[warns] ::error::not this' <<<"$out" && grep -qxF '[warns] ::notice::nor this' <<<"$out" &&
+  [[ $(grep -c '^::' <<<"$out") -eq 1 ]]; then
   ok 'every other workflow command stays behind its label'
+else
+  not_ok 'every other workflow command stays behind its label'
 fi
 
 run broken 'echo "the reason it broke"; exit 1' fine 'echo unrelated'
