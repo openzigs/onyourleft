@@ -577,12 +577,10 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       expect(said.lineLeft).toBeGreaterThanOrEqual(-0.5);
       expect(said.lineRight).toBeLessThanOrEqual(viewport.width + 0.5);
       expect(said.lineCut).toBeLessThanOrEqual(0);
-      // The words widen nothing: the page is as wide with them as without, and at the default
-      // size that is the screen. ⚠️ At twice the size on the phone upright the group's own setup
-      // (its stepper and its labels, #3303's) is 448 px wide once the switch is on, with or
-      // without these words; the line itself is inside the screen there, which is held above.
+      // The words widen nothing: the page is as wide with them as without, and that is the
+      // screen, at either size (#3628 made the group's setup fit a phone at twice the size).
       expect(said.pageWidth).toBe(landed.pageWidth);
-      if (scale === 1) expect(said.pageWidth).toBeLessThanOrEqual(viewport.width);
+      expect(said.pageWidth).toBeLessThanOrEqual(viewport.width);
       // Ride is where it was, and as wide: not pushed down, aside or off the screen.
       expect(said.rideTop).toBeCloseTo(before.rideTop, 0);
       expect(said.rideBottom).toBeCloseTo(before.rideBottom, 0);
@@ -592,6 +590,132 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       expect(landed.lineBottom - landed.lineTop).toBeGreaterThanOrEqual(said.oneLine - 0.5);
       if (lines === 1) expect(said.headingTop).toBeCloseTo(landed.headingTop, 0);
       else expect(said.headingTop - landed.headingTop).toBeLessThanOrEqual(said.oneLine + 0.5);
+    });
+  }
+}
+
+/**
+ * #3628 — THE GROUP RIDE'S SETUP REFLOWS ON A PHONE, both ways up, at the
+ * default text size and at twice it (`html { font-size: 200% }`, as #3614
+ * doubles it above). With the group switched on, its whole setup laid out:
+ *
+ * - **nothing scrolls sideways**: the page's `scrollWidth` is its
+ *   `clientWidth`. When #3628 was filed it was 448 px in 390 at twice the
+ *   size, the speed's stepper the cause;
+ * - **every control is on the screen, whole**: the switch, the speed's box and
+ *   its two steps, the four selects and every button inside the screen's
+ *   width, read in the page's own coordinates (its box plus the page's
+ *   sideways scroll), so a control that is reached only by scrolling the
+ *   page sideways is outside it;
+ * - **and reachable**: scrolled to, the topmost thing at its centre is the
+ *   control itself, or the label that holds it, so nothing covers it;
+ * - **a 48 px target each way**: a switch's row, a step, the speed's box, a
+ *   select, a button;
+ * - **the speed's number shows whole**: its text, in the box's own font, no
+ *   wider than the box's content. ⚠️ This is what was still wrong once #3642
+ *   had made a stepper's box give up width (`theme.css` §`.oyl-stepper >
+ *   input`): the page stopped scrolling, but at twice the size the box was 70
+ *   px between two 88 px steps and cut its own number by 8.5 px.
+ *
+ * Each control's box is printed, so a near miss is visible rather than green.
+ */
+const GROUP_SETUP_PHONES = PLANNING_LINE_VIEWPORTS.filter((each) => each.width < 1280);
+
+for (const viewport of GROUP_SETUP_PHONES) {
+  for (const scale of [1, 2] as const) {
+    test(`#3628 the group’s setup scrolls nothing sideways and every control in it is on the screen and reachable — ${scale === 1 ? 'default' : 'twice the'} text — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRide(page, viewport, CHOOSER_SHORT_PLAN);
+      if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+      await page.getByRole('switch', { name: 'Ride with a group' }).click();
+      await expect(page.getByLabel(/^Group average speed/)).toBeVisible();
+      const controls = page.locator(
+        '.oyl-game__group-ride :is(input, select, button):not([type="hidden"])',
+      );
+      const count = await controls.count();
+      const seen: string[] = [];
+      const faults: string[] = [];
+      for (let index = 0; index < count; index += 1) {
+        const control = controls.nth(index);
+        await control.scrollIntoViewIfNeeded();
+        const read = await control.evaluate((element) => {
+          const box = element.getBoundingClientRect();
+          const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+          const name =
+            element.getAttribute('aria-label') ??
+            (element as HTMLInputElement).labels?.[0]?.textContent ??
+            element.textContent ??
+            element.tagName;
+          // A switch's target is its whole row: the label that holds it.
+          const row = element.closest('label');
+          const target =
+            element instanceof HTMLInputElement && element.type === 'checkbox' && row !== null
+              ? row.getBoundingClientRect()
+              : box;
+          // A box's number shows whole: its text no wider than the box's content box.
+          let valueCut: number | undefined;
+          if (element instanceof HTMLInputElement && element.type === 'number') {
+            const style = getComputedStyle(element);
+            const context = document.createElement('canvas').getContext('2d');
+            if (context !== null) {
+              context.font = style.font;
+              const content =
+                element.clientWidth -
+                Number.parseFloat(style.paddingLeft) -
+                Number.parseFloat(style.paddingRight);
+              valueCut = context.measureText(element.value).width - content;
+            }
+          }
+          return {
+            name: name.trim(),
+            valueCut,
+            targetWidth: target.width,
+            targetHeight: target.height,
+            left: box.left + window.scrollX,
+            right: box.right + window.scrollX,
+            width: box.width,
+            height: box.height,
+            hit:
+              hit !== null &&
+              (hit === element ||
+                element.contains(hit) ||
+                (hit instanceof HTMLLabelElement && hit.contains(element))),
+            viewport: document.documentElement.clientWidth,
+          };
+        });
+        const cut =
+          read.valueCut === undefined ? '' : `, its number cut ${read.valueCut.toFixed(1)}`;
+        seen.push(
+          `${read.name} ${read.width.toFixed(1)}×${read.height.toFixed(1)} at x ${read.left.toFixed(1)}–${read.right.toFixed(1)}, its target ${read.targetWidth.toFixed(1)}×${read.targetHeight.toFixed(1)}${cut}`,
+        );
+        if (read.width <= 0 || read.height <= 0) faults.push(`${read.name}: not laid out`);
+        if (read.left < -0.5 || read.right > read.viewport + 0.5) {
+          faults.push(
+            `${read.name}: x ${read.left.toFixed(1)}–${read.right.toFixed(1)} outside 0–${String(read.viewport)}`,
+          );
+        }
+        if (!read.hit) faults.push(`${read.name}: something covers its centre`);
+        if (read.targetWidth < 47.5 || read.targetHeight < 47.5) {
+          faults.push(
+            `${read.name}: a ${read.targetWidth.toFixed(1)}×${read.targetHeight.toFixed(1)} target`,
+          );
+        }
+        if (read.valueCut !== undefined && read.valueCut > 0) {
+          faults.push(`${read.name}: its number cut by ${read.valueCut.toFixed(1)} px`);
+        }
+      }
+      const widths = await page.evaluate(() => ({
+        width: document.documentElement.scrollWidth,
+        viewport: document.documentElement.clientWidth,
+      }));
+      console.log(
+        `#3628 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: the page ${String(widths.width)} px wide in ${String(widths.viewport)}; ${seen.join('; ')}`,
+      );
+      // The switch, the speed's box and its two steps, and the four selects at least.
+      expect(count).toBeGreaterThanOrEqual(8);
+      expect(faults).toEqual([]);
+      expect(widths.width, 'the page scrolls sideways').toBeLessThanOrEqual(widths.viewport);
     });
   }
 }
