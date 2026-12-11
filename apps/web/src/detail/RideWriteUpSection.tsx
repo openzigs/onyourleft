@@ -62,6 +62,7 @@ import type { ActivityId } from '@onyourleft/store';
 import { SectionHeading } from '../design/SectionHelp';
 import type { AskOutcome, InstanceAnalysisPort } from '../ride-analysis/instance-analysis-port';
 import { InstanceWriteUpControl } from '../ride-analysis/InstanceWriteUpControl';
+import { SentRecordSection } from '../ride-analysis/SentRecordSection';
 import { hrefFor, INSTANCE_ROUTE } from '../shell/routes';
 
 import type { WriteUpOverview } from './load';
@@ -121,8 +122,11 @@ function NoInstance(): JSX.Element {
 function Saved({
   saved,
   earlier,
+  instance,
 }: {
   readonly saved: WriteUpOverview;
+  /** The rider's instance, to ask what a hosted write-up's job sent (#1741). */
+  readonly instance: InstanceAnalysisPort | undefined;
   /** The sentence that says this is the earlier write-up, when it is. */
   readonly earlier: string | undefined;
 }): JSX.Element | null {
@@ -152,6 +156,12 @@ function Saved({
         {WRITE_UP_SOURCE_TEXT[shown.source]}{' '}
         {WRITE_UP_POSE_TEXT[shown.includedPose ? 'included' : 'left-out']}
       </p>
+      {/* #1741: what the job sent a hosted service, asked for only when pressed. */}
+      <SentRecordSection
+        instance={instance}
+        source={shown.source}
+        jobId={saved.record.instanceJobId}
+      />
       {missing === undefined ? undefined : (
         <p className="oyl-muted" data-oyl-kept-visible="">
           {missing}
@@ -227,7 +237,7 @@ export function RideWriteUpSection({
       {saved.kind === 'none' && last === undefined ? (
         <p className="oyl-write-up__state">{WRITE_UP_NOT_ASKED}</p>
       ) : undefined}
-      <Saved saved={saved} earlier={earlier} />
+      <Saved saved={saved} earlier={earlier} instance={instance} />
     </section>
   );
 }

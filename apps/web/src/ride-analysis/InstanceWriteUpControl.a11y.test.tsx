@@ -87,6 +87,7 @@ function port(connected: boolean, hosted = false): InstanceAnalysisPort {
       }),
     followAgain: async () => Promise.resolve({ kind: 'detached' }),
     cancel: async () => Promise.resolve(),
+    sentRecord: async () => Promise.resolve({ kind: 'gone' }),
   };
 }
 

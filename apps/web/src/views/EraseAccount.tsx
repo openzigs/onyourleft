@@ -48,6 +48,12 @@ export function EraseAccountControl({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  /**
+   * The rider pressed *Keep* (#4209): the confirmation, and the *Keep* they
+   * pressed, are gone, so the press that opened it takes focus back rather
+   * than leaving it on the page. False until then: a first draw moves nothing.
+   */
+  const [keptBack, setKeptBack] = useState(false);
   return (
     <>
       {confirming ? (
@@ -71,15 +77,19 @@ export function EraseAccountControl({
           >
             {words.confirmErase}
           </Button>{' '}
+          {/* The safe answer takes focus (#4214): it replaces the press that
+              opened the confirmation, and Enter pressed twice keeps the account. */}
           <Button
             variant="secondary"
             unavailable={busy}
+            focusOnMount
             onClick={() => {
               // The DELETE is already sent: the confirmation stays until its
               // answer, so *Keep* can never be followed by "deleted".
               if (busy) return;
               setConfirming(false);
               setRefusal(undefined);
+              setKeptBack(true);
             }}
           >
             {words.keep}
@@ -89,6 +99,7 @@ export function EraseAccountControl({
         <p>
           <Button
             variant="danger"
+            focusOnMount={keptBack}
             onClick={() => {
               setConfirming(true);
             }}

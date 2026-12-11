@@ -153,7 +153,7 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
   build, the shell-less runtime image to run), and the required `checks` shard verifies every such
   pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
-  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  to the pinned manifest by `DHI007`, and to the type it is listed as by `DHI008`, #3861): a name under `dhi/` proves nothing, because any branch's
   workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
@@ -3405,13 +3405,17 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   `run-concurrently.sh` passes a `::warning::` line through, labelled, and no other workflow
   command), and caches nothing until the pin is updated. When it is OLDER (`dpkg
   --compare-versions`; only the `noble` release pocket readable, say), the cached package verified
-  against the pin is used first, as with the archive down (#3879).
-- **An accepted risk** (#3879, from #3888's security review): `actions/cache` unpacks the cache
-  archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it. Nothing it
-  unpacks runs unverified, and writing a cache scope that `main`'s runs restore needs code running
-  on `main`, which a pull request or a fork does not have; the `ios` shard's Swift package cache
-  carries the same risk. Restoring into a scratch path first would add a step and protect against
-  nothing a pull request can do.
+  against the pin is used first, as with the archive down (#3879); with none, the older git is
+  used, said as a `::warning::` annotation, and not cached (#4188).
+- **An accepted risk** (#3879, from #3888's security review; reworded by #4188): `actions/cache`
+  unpacks the cache archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it,
+  and it restores with `tar -P`, so a crafted archive could write outside that directory, over the
+  checked-out wrapper and pin. The risk rests on who can write the archive: only runs on `main`
+  write the cache scope that other runs restore (a pull request or a fork saves into its own), and
+  no workflow in this repository is triggered by an issue, a comment or `workflow_run`, so nothing
+  untrusted reaches code running on `main`. The `ios` shard's Swift package cache carries the same
+  risk. Restoring into a scratch path first would add a step and protect against nothing a pull
+  request can do.
 - `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing

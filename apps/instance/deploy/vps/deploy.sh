@@ -86,8 +86,11 @@
 #      is in it, whatever the builder or the .dockerignore.
 #      Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
-#      image from the tagged commit, and REFUSES TO START IT when its CVE scan
-#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix
+#      image from the tagged commit, and REFUSES TO START IT when any layer
+#      holds an env file, a secret, or a setuid, setgid or capability file
+#      (scripts/check-image-layers.sh, #4159: what the project VEX statement
+#      for libc6 rests on), or when its CVE scan fails
+#      (scripts/scan-image-cves.sh: a critical or high CVE with a fix
 #      that neither that document nor the project's own,
 #      apps/instance/deploy/instance.vex.json, marks not_affected).
 #   5. Reads how many rooms are running and riders seated from the running
@@ -179,8 +182,9 @@
 #
 # Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), tar, Docker with Compose
 # and BuildKit (docker-buildx-plugin, which bootstrap.sh installs),
-# and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
-# `.env` and the `secrets/` folder beside compose.yaml (docs/self-hosting/vps.md).
+# and what steps 4's scripts need: cosign, regctl, trivy, jq, python3 and
+# zstd. A filled-in `.env` and the `secrets/` folder beside compose.yaml
+# (docs/self-hosting/vps.md).
 #
 # Prints PASS/FAIL lines on stdout and nothing else there: no tag, commit,
 # fingerprint, address or count of anything but rooms and riders. Progress
@@ -852,7 +856,7 @@ build_context() {
 }
 
 build_and_scan() {
-  local commit="$1" image="$2" base document scan vex=()
+  local commit="$1" image="$2" base document layers scan vex=()
   WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
   build_context "${commit}"
   # The final stage's base, as scan-instance-image.yml reads it.
@@ -871,6 +875,21 @@ build_and_scan() {
     -f "${CONTEXT}/apps/instance/Dockerfile" -t "${image}" "${CONTEXT}" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
   pass 'build -- the image is built from the tagged commit'
+  # #4159: the project VEX statement for CVE-2026-136270 rests on the image
+  # holding no setuid, setgid or capability file (LAYER004), and CI checks that
+  # only of the image it builds: this is the one the box built. Its output is
+  # kept only to tell a check that could not read the image (LAYER003) from
+  # an image that fails it; none of it is printed, as it names paths from the
+  # image. The check runs from a directory the deploy made (WORK), so nothing
+  # in the clone's working directory can affect it; ROOT is git's absolute
+  # top level, so the script's path does not depend on that directory.
+  if ! layers="$(cd "${WORK}" && bash "${ROOT}/scripts/check-image-layers.sh" "${image}" 2>&1 9>&-)"; then
+    if grep -q '^check-image-layers: LAYER003 ' <<< "${layers}"; then
+      stop 'image layers -- the check could not read the image or could not run (LAYER003; it needs docker, python3, and zstd for a zstd layer): not started'
+    fi
+    stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or the check did not finish: not started'
+  fi
+  pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
   for document in "${WORK}"/vex/*.vex.json; do
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
@@ -1248,7 +1267,7 @@ main() {
   fi
 
   local tool
-  for tool in gpg docker trivy jq cosign regctl; do
+  for tool in gpg docker trivy jq cosign regctl python3 zstd; do
     command -v "${tool}" > /dev/null 2>&1 || stop "preflight -- ${tool} is not installed"
   done
 

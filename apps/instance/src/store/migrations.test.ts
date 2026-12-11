@@ -114,6 +114,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   // The columns named, so migration 0022's `ride_id` is NULL (#1229).
   analysis_job: `INSERT INTO analysis_job (id, athlete_id, status, source, template_version, input_json, candidate, failure, created_at, ended_at) VALUES ('job-a', 'a', 'succeeded', 'instance-local', '1', '{}', 'A ride.', NULL, 23, 24)`,
   analysis_event: `INSERT INTO analysis_event VALUES ('job-a', 'a', 1, 'result', '{}', 24)`,
+  // Migration 0064 (#1741): one request the job sent.
+  analysis_sent: `INSERT INTO analysis_sent VALUES ('job-a', 'a', 1, '{}', 23)`,
   // The columns named, so migration 0023's `reasoning_tokens` is NULL (#1268).
   athlete_hosted_key: `INSERT INTO athlete_hosted_key (athlete_id, url, model, iv, ciphertext, set_at) VALUES ('a', 'https://models.example/v1', 'm', x'000102030405060708090a0b', x'ffee', 25)`,
   // The columns named, so migration 0061's `shared` takes its default (#3991).

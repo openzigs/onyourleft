@@ -3048,7 +3048,8 @@ ul.oyl-sections.oyl-game-courses__list {
  * control that strips it. #1813's Delivery assist switches take the same
  * size, and since #1905 the lap race's, and since #2056 the music's, and
  * since #3742 the recovery's full reset, and since #3509 the sign-up's 18+
- * and health-data consent; their
+ * and health-data consent, and since #3908 the recovery's choice of a code
+ * or a mail (its two radios); their
  * sections are not `.oyl-announce`, whose tests find the announcements' own
  * controls by it.
  */
@@ -3058,6 +3059,7 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-music input[type='checkbox'],
 .oyl-operate__offers input[type='checkbox'],
 .oyl-recover input[type='checkbox'],
+.oyl-recover input[type='radio'],
 .oyl-connect__sign-up input[type='checkbox'] {
   width: 1.5rem;
   height: 1.5rem;
@@ -7416,14 +7418,24 @@ select.oyl-input {
  * `oyl-button--ride` and is on `RIDE_TIME_CONTROLS`. The button is the tile's
  * width, as *Ride* is the lead's, so a long route name ends in an ellipsis
  * rather than widening the page at 320 px.
+ *
+ * #3628: and every other stepper in the loadout — the pacer's intensity, the
+ * group's speed and the wind's two — takes the same 48 px, so the group's
+ * setup is 48 px targets throughout. ⚠️ **A step is 48 px wide whatever the
+ * text size, not 3rem.** Its glyph is a 20 px icon that does not grow with
+ * the text, so a step that did grew only its empty sides: at twice the size
+ * the group's two 88 px steps (2.75rem) left its speed box 70 px of a 390 px
+ * phone, which cut the number in it by 8.5 px, and 3rem cut it by 24.5
+ * (`ride-hud-group.browser.spec.ts` §"#3628"). Its height still follows the
+ * text, as the box beside it does.
  */
-.oyl-chooser__preview .oyl-stepper__step,
-.oyl-chooser__preview .oyl-stepper > input {
+.oyl-chooser__loadout .oyl-stepper__step,
+.oyl-chooser__loadout .oyl-stepper > input {
   min-block-size: 3rem;
 }
 
-.oyl-chooser__preview .oyl-stepper__step {
-  min-inline-size: 3rem;
+.oyl-chooser__loadout .oyl-stepper__step {
+  min-inline-size: 48px;
 }
 
 .oyl-chooser__preview .oyl-segmented__options > label {
@@ -7464,6 +7476,20 @@ select.oyl-input {
  */
 .oyl-game__ai-pacer label:has(> input[type='checkbox']),
 .oyl-game__ai-pacer .oyl-button {
+  min-height: 3rem;
+}
+
+/*
+ * #3628: the group ride's setup is 48 px targets throughout — its two switch
+ * rows (*Ride with a group*, *Fade the coaching*) and its buttons (the
+ * suggested speed, the walkthrough's two) here, its stepper's two steps and
+ * box with the loadout's other steppers (§"#1992, PR #2113's ruling"); its
+ * four selects are 49 px already. `ride-hud-group.browser.spec.ts` §"#3628"
+ * measures all but the suggested speed's button, which needs a solo pace the
+ * harness's port does not hold; the walkthrough's two it does.
+ */
+.oyl-game__group-ride label:has(> input[type='checkbox']),
+.oyl-game__group-ride .oyl-button {
   min-height: 3rem;
 }
 

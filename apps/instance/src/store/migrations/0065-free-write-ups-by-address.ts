@@ -36,7 +36,7 @@
  * write-up here, and how many. They cannot list the addresses, and nothing in
  * the table says which account, when, or what was written.
  *
- * Numbered 0065: 0064 is claimed by an open pull request (#4184).
+ * Numbered 0065, after 0064 (#4184, the analysis-sent log).
  *
  * `down` drops both tables and the column: free write-ups then follow the
  * account again, as 0060 left them, and every address's count is gone.

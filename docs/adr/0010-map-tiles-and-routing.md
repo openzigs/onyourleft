@@ -803,3 +803,24 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   the sentence of the entry above, *"the app reaches it only through its instance"*, describes the
   instance tier only. This entry is a pointer and decides nothing itself.
   ([#2734](https://github.com/openzigs/onyourleft/issues/2734))
+- **2026-12-10** — **The instance's heights stay on Tilezen's terrain tiles; GLO-30 is not loaded
+  into its engine.** Owner's ruling of that day on
+  [#3138](https://github.com/openzigs/onyourleft/issues/3138), deciding what the first
+  2026-11-24 entry above recorded and left open. The reason is the one that entry gives: in the
+  United States the tiles' source is USGS 3DEP, a bare-earth model and public domain, which answers
+  D-5's first caveat (a DSM biases grade on a tree-lined road) there. So for the engine on a rider's instance, D-5's *"The DEM loaded into that process is
+  `Copernicus DEM GLO-30 Public`"* and D-6's *Elevation* row, *"a Copernicus GLO-30 DEM for the
+  operator's region"*, read as **Tilezen's terrain tiles, the grid `valhalla_build_elevation`
+  downloads for the graph's area**, whose notices are in
+  [`docs/operating-an-instance.md`](../operating-an-instance.md) §"Road routing". What still holds:
+  D-5's `/height` on the same process; its rule that a route stores the name and the grid spacing of
+  the dataset its heights came from, and never compares routes across datasets; its second caveat,
+  since a void is still a gap and an ascent over one is still incomplete; and its first caveat
+  outside the United States, where Tilezen's sources include SRTM, a surface model. D-5's GLO-30
+  notice is still given where GLO-30 is used, by the app's own terrain archive (the 2026-11-23
+  entry above); Tilezen's attribution list
+  (`https://github.com/tilezen/joerd/blob/master/docs/attribution.md`, read 2026-12-10) names no
+  GLO-30, its one Copernicus credit being for the EU-DEM layers, so the instance's heights do not
+  carry that notice. **D-5's third caveat, GLO-30's maintenance to 2026, is not
+  decided by this ruling and stays open**; it no longer bears on the instance's heights, only on
+  that archive. ([#3138](https://github.com/openzigs/onyourleft/issues/3138))

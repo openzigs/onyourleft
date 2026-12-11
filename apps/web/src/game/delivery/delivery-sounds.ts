@@ -24,6 +24,17 @@
  * - `delivery-throw`: a throw was taken.
  * - `delivery-delivered` / `delivery-missed`: a house went from expecting to
  *   delivered or to missed, once a frame whatever the count.
+ * - `delivery-missed` too (#4054, the owner's ruling of 2026-12-10): a parcel
+ *   came down where no house caught it, or on a house that gets none
+ *   (`ParcelLanded`'s `missed` and `no-delivery`), on its landing frame,
+ *   while the round runs. Once it has ended (`DeliveryRide.outcome` set when
+ *   the frame began) a parcel stays silent wherever it comes down, a served
+ *   house too, as before #4054: the throw then calls every landing wasted or
+ *   no-delivery (the owner's ruling of 2026-12-10 on #4196).
+ *   At most one landing sound a frame: a frame a parcel also landed on a house
+ *   plays the hit alone, and the miss is still drawn and said
+ *   (`hud/delivery-announce.ts` §`oweLanded`). A frame on which a house is
+ *   also passed unserved plays the miss once, never twice.
  * - `delivery-crash`: a crash was counted.
  * - `hazard-dog`, `hazard-car`, `hazard-rider`: a moving hazard was set going
  *   (#2364), the moment it is said.
@@ -91,8 +102,12 @@ export function deliverySounds(
     if (outcome === 'delivered') delivered = true;
     else if (outcome === 'missed') missed = true;
   });
+  // #4054: a parcel no house to deliver to caught, heard unless a hit was;
+  // silent once the round is over, where every landing is wasted (owner, 2026-12-10).
+  const roundRunning = before.outcome === undefined;
+  const landedWide = roundRunning && stepped.landed.some((landed) => landed.kind !== 'delivered');
   if (delivered) sounds.push('delivery-delivered');
-  if (missed) sounds.push('delivery-missed');
+  if (missed || (landedWide && !delivered)) sounds.push('delivery-missed');
   if (stepped.crashes > 0) sounds.push('delivery-crash');
   return sounds;
 }

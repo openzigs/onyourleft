@@ -594,6 +594,21 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   listAnalysisResults: {
     probe: (store, athleteId) => store.listAnalysisResults(athleteId),
   },
+  // #1741: what a hosted job sent, asked for by EVERY athlete's job id, and whole.
+  listAnalysisSent: {
+    probe: async (store, athleteId) => [
+      ...(await store.listAnalysisSent(athleteId)),
+      ...(
+        await Promise.all(
+          ATHLETES.map((owner) => store.listAnalysisSent(athleteId, analysisJobIdFixture(owner))),
+        )
+      ).flat(),
+    ],
+  },
+  appendAnalysisSent: {
+    notAScopedRead:
+      'a write, to a running job of the named athlete only (sql-store.analysis-sent.test.ts)',
+  },
   createAnalysisJob: {
     notAScopedRead: 'a write; its one-job-per-athlete rule is analysis/jobs.test.ts’s',
   },

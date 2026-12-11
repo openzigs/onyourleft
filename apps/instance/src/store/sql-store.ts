@@ -2015,6 +2015,15 @@ export interface AnalysisEvent {
   readonly at: number;
 }
 
+/** One request a hosted analysis sent (#1741): `analysis/sent-log.ts` §`SentRequest` as JSON. */
+export interface AnalysisSent {
+  readonly jobId: string;
+  readonly athleteId: string;
+  readonly seq: number;
+  readonly body: string;
+  readonly at: number;
+}
+
 /** How a job ended: its status, and the `result` event that says so. */
 export interface AnalysisJobEnding {
   readonly status: Exclude<AnalysisJobStatus, 'queued' | 'running'>;
@@ -2207,8 +2216,10 @@ export interface SqlStore {
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
    * consent names withdraws that consent**, in the same transaction (Q10: a
    * changed endpoint is not consented to); a key rotated at the same origin
-   * keeps it, as a consent to the rider's own key: no longer the shared
-   * key's (#3991).
+   * keeps it, as a consent to the rider's own key. ⚠️ **A consent given to the
+   * shared key** (`shared`, #3991) is withdrawn whatever its origin, and the
+   * masking list tombstoned at `key.setAt`, in the same transaction (#4032):
+   * its words were the shared key's, not the rider's own key's.
    */
   putAthleteHostedKey(athleteId: string, key: SealedHostedModelKey): Promise<HostedKeyPut>;
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
@@ -2226,8 +2237,13 @@ export interface SqlStore {
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
    * they had: `no-athlete` and nothing written for an athlete who is not here.
+   * With `shareMode` (#4106), `consent.shared` is not read: it is decided in
+   * the write's own transaction, true only where the athlete holds no key of
+   * their own and the operator's one key is held for ANOTHER athlete at
+   * `consent.origin`, so no key written between a check and the write can
+   * make a consent the shared key's that the rider did not give to it.
    */
-  putHostedConsent(consent: HostedConsent): Promise<HostedKeyPut>;
+  putHostedConsent(consent: HostedConsent, shareMode?: boolean): Promise<HostedKeyPut>;
   /**
    * At a start in Share mode (#3991, the Fable review of #3979): every consent
    * naming the origin of the operator's one key, of every rider with no key of
@@ -2240,8 +2256,16 @@ export interface SqlStore {
   withdrawUnsharedConsents(at: number): Promise<number>;
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
-  /** Withdraw `athleteId`'s hosted consent: `true` if there was one. */
-  clearHostedConsent(athleteId: string): Promise<boolean>;
+  /**
+   * Withdraw `athleteId`'s hosted consent: `true` if there was one. With
+   * `only` (#4156), only while the row is still that consent (its origin,
+   * when, and whether it was the shared key's): a consent recorded since it
+   * was read is kept.
+   */
+  clearHostedConsent(
+    athleteId: string,
+    only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+  ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
    * `modelAddress` (#2709, ADR 0071 D-5.2), replacing any they had:
@@ -3314,6 +3338,23 @@ export interface SqlStore {
    * export's, and what another device reads.
    */
   listAnalysisResults(athleteId: string): Promise<readonly AnalysisResult[]>;
+  /**
+   * Record one request a hosted analysis is about to send (#1741), against a
+   * RUNNING job of this athlete: its number, or `undefined` when the job is
+   * not running — then nothing is written, and the caller sends nothing.
+   * Kept and deleted with the job row ({@link pruneAnalysisJobs}).
+   */
+  appendAnalysisSent(
+    athleteId: string,
+    jobId: string,
+    body: string,
+    at: number,
+  ): Promise<number | undefined>;
+  /**
+   * What this athlete's hosted analyses sent, in order (#1741): one job's
+   * when `jobId` is given, every job's otherwise (the account export's).
+   */
+  listAnalysisSent(athleteId: string, jobId?: string): Promise<readonly AnalysisSent[]>;
 
   // --- Segments and leaderboards (#68, migration 0038) ----------------------
 
@@ -8955,6 +8996,21 @@ function storeOver(
               .where('ended_at', 'is not', null)
               .where('ended_at', '<', endedBefore);
             await trx.deleteFrom('analysis_event').where('job_id', 'in', old).execute();
+            // #1741: what a job sent goes with its row, and only with it: a
+            // job that holds a write-up keeps it (ADR 0046 D-12).
+            await trx
+              .deleteFrom('analysis_sent')
+              .where(
+                'job_id',
+                'in',
+                trx
+                  .selectFrom('analysis_job')
+                  .select('id')
+                  .where('ended_at', 'is not', null)
+                  .where('ended_at', '<', endedBefore)
+                  .where('candidate', 'is', null),
+              )
+              .execute();
             const deleted = await trx
               .deleteFrom('analysis_job')
               .where('ended_at', 'is not', null)
@@ -8985,6 +9041,52 @@ function storeOver(
           templateVersion: row.template_version,
           endedAt: row.ended_at ?? 0,
           writeUp: row.candidate ?? '',
+        })),
+      ),
+
+    appendAnalysisSent: (athleteId, jobId, body, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const running = await trx
+            .selectFrom('analysis_job')
+            .select('id')
+            .where('athlete_id', '=', athleteId)
+            .where('id', '=', jobId)
+            .where('status', '=', 'running')
+            .executeTakeFirst();
+          if (running === undefined) return undefined;
+          const last = await trx
+            .selectFrom('analysis_sent')
+            .select((eb) => eb.fn.max('seq').as('seq'))
+            .where('job_id', '=', jobId)
+            .executeTakeFirst();
+          const seq = Number(last?.seq ?? 0) + 1;
+          await trx
+            .insertInto('analysis_sent')
+            .values({ job_id: jobId, athlete_id: athleteId, seq, body, at })
+            .execute();
+          return seq;
+        }),
+      ),
+
+    listAnalysisSent: (athleteId, jobId) =>
+      exclusive(async () =>
+        (
+          await db
+            .selectFrom('analysis_sent')
+            .selectAll()
+            .where('athlete_id', '=', athleteId)
+            .$if(jobId !== undefined, (query) => query.where('job_id', '=', jobId ?? ''))
+            .orderBy('at')
+            .orderBy('job_id')
+            .orderBy('seq')
+            .execute()
+        ).map((row) => ({
+          jobId: row.job_id,
+          athleteId: row.athlete_id,
+          seq: row.seq,
+          body: row.body,
+          at: row.at,
         })),
       ),
 
@@ -9141,7 +9243,9 @@ function storeOver(
             // `at` of a rider with no key of their own was recorded while it
             // was not, so it never saw the shared key's consent: withdrawn,
             // list and all. The key's own athlete keeps theirs: for them it
-            // is their own key (the owner's ruling of 2026-10-09).
+            // is their own key (the owner's ruling of 2026-10-09). On every
+            // instance, Share mode or not: the operator's command that sets
+            // the key is not told which (#4032, `docs/operating-an-instance.md`).
             if (at !== undefined && was !== at) {
               await withdrawOperatorOriginConsents(trx, at, key.setAt, { except: athleteId });
             }
@@ -9932,14 +10036,21 @@ function storeOver(
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
               .execute();
-            // #3991 (the Fable review of #3999): the consent kept now stands
-            // for the rider's own key, and is never again the shared key's:
-            // a rider who later removes this key agrees to the shared key anew.
-            await trx
-              .updateTable('athlete_hosted_consent')
-              .set({ shared: 0 })
+            // #4032 (the Fable review of #3979): a consent given to the SHARED
+            // key, under its words (whose key it is, the free write-ups), is
+            // no consent to the rider's own key at the same origin: withdrawn,
+            // with their list, so the app shows the own-key consent unticked.
+            // Every consent kept was given under the own-key words, so it is
+            // never the shared key's (#3991): a rider who later removes this
+            // key agrees to the shared key anew.
+            const shared = await trx
+              .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
-              .execute();
+              .where('shared', '=', 1)
+              .executeTakeFirst();
+            if (Number(shared.numDeletedRows) > 0) {
+              await tombstoneMaskingList(trx, athleteId, key.setAt);
+            }
             return { outcome: 'stored' } as const;
           }),
         ),
@@ -9998,19 +10109,40 @@ function storeOver(
         ),
       ),
 
-    putHostedConsent: (consent) =>
-      exclusive(async () => {
-        const written = await sql<{ athlete_id: string }>`
-          insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
-          select id, ${consent.origin}, ${consent.recordedAt}, ${consent.shared === true ? 1 : 0}
-          from athlete where id = ${consent.athleteId}
-          on conflict (athlete_id) do update set
-            origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
-          returning athlete_id`.execute(db);
-        return written.rows.length > 0
-          ? ({ outcome: 'stored' } as const)
-          : ({ outcome: 'no-athlete' } as const);
-      }),
+    putHostedConsent: (consent, shareMode) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          let shared = consent.shared === true;
+          if (shareMode !== undefined) {
+            const own = await trx
+              .selectFrom('athlete_hosted_key')
+              .select('athlete_id')
+              .where('athlete_id', '=', consent.athleteId)
+              .executeTakeFirst();
+            const operators = await trx
+              .selectFrom('hosted_model_key')
+              .select(['url', 'athlete_id'])
+              .where('slot', '=', 1)
+              .executeTakeFirst();
+            shared =
+              shareMode &&
+              own === undefined &&
+              operators !== undefined &&
+              operators.athlete_id !== consent.athleteId &&
+              originOf(operators.url) === consent.origin;
+          }
+          const written = await sql<{ athlete_id: string }>`
+            insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
+            select id, ${consent.origin}, ${consent.recordedAt}, ${shared ? 1 : 0}
+            from athlete where id = ${consent.athleteId}
+            on conflict (athlete_id) do update set
+              origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
+            returning athlete_id`.execute(trx);
+          return written.rows.length > 0
+            ? ({ outcome: 'stored' } as const)
+            : ({ outcome: 'no-athlete' } as const);
+        }),
+      ),
 
     getHostedConsent: (athleteId) =>
       exclusive(async () => {
@@ -10046,12 +10178,16 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId) =>
+    clearHostedConsent: (athleteId, only) =>
       exclusive(async () => {
-        const result = await db
-          .deleteFrom('athlete_hosted_consent')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
+        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
+        if (only !== undefined) {
+          deleting = deleting
+            .where('origin', '=', only.origin)
+            .where('recorded_at', '=', only.recordedAt)
+            .where('shared', '=', only.shared === true ? 1 : 0);
+        }
+        const result = await deleting.executeTakeFirst();
         return Number(result.numDeletedRows) > 0;
       }),
 
