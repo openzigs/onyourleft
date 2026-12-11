@@ -35,7 +35,7 @@ import { racePosition, type BotTactic } from '@onyourleft/domain';
 import { installCaptureClock } from '../../tools/capture/capture-clock';
 import { captureHash, captureRideName } from '../../tools/capture/capture-args';
 import { YOUTUBE_SCRIPT } from '../../tools/capture/scripts/youtube';
-import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { mount, queryAll, readsSettled, settle, type Mounted } from '../testing/mount';
 
 import { cameraRig, projectToFrame } from './camera';
 import { CAPTURE_MODE, type CaptureTarget } from './capture-scene';
@@ -147,9 +147,12 @@ async function ride(): Promise<readonly Drawn[]> {
   vi.stubGlobal('cancelAnimationFrame', target.cancelAnimationFrame);
   let second = 0;
   const frames: Drawn[] = [];
+  // Spied so the wait below is on the circuits' read, a dynamic `import()` of
+  // each file, and not on a number of `settle` turns (#4124).
+  const listCircuits = vi.fn(() => loadBuiltInCircuits());
   const port: GamePort = {
     listRoutes: () => Promise.resolve([]),
-    listCircuits: () => loadBuiltInCircuits(),
+    listCircuits,
     listDeliveryLevels: () => Promise.resolve(SHIPPED_LEVELS.list()),
     loadDeliveryLevel: (id) => SHIPPED_LEVELS.load(id),
     loadGhost: () => Promise.resolve(undefined),
@@ -185,7 +188,12 @@ async function ride(): Promise<readonly Drawn[]> {
     queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
       (each) => each.textContent === name,
     );
-  for (let tries = 0; tries < 40 && button() === undefined; tries += 1) await settle();
+  // #4124: the circuits are read by dynamic `import()`, which a loaded runner
+  // may not answer inside any number of `settle` turns (`readsSettled`'s note).
+  // Waited for until the read is done, so a read that never starts fails here.
+  await settle();
+  expect(listCircuits).toHaveBeenCalled();
+  await readsSettled(listCircuits);
   expect(button(), name).toBeDefined();
   clock.hold();
   await act(async () => {
