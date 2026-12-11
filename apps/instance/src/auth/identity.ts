@@ -262,10 +262,11 @@ export interface IdentityLimits {
   readonly recoveryMailsPerAthletePerDay: number;
   /**
    * How many notices of a username set or changed (#4149) one athlete may
-   * queue in a day. A count, keyed by athlete id, over its own limiter: a
-   * notice is delivered at the whole daily mail budget's share, so a rider
-   * switching between two names must not be able to spend the day's budget
-   * and the recovery codes' share with it.
+   * queue in a day. A count, keyed by athlete id, over its own limiter, so a
+   * rider switching between two names cannot spend the day's budget with it.
+   * Such a notice is sent at the recovery codes' share, never the tenth kept
+   * for notices of a recovery ({@link noticeShare}), so even many accounts
+   * renaming together cannot reach that tenth.
    */
   readonly usernameNoticesPerAthletePerDay: number;
   /**
@@ -408,6 +409,13 @@ export const DEFAULT_LIMITS: IdentityLimits = {
 };
 
 /**
+ * Which share of the day's mail budget a notice may go into
+ * (`mail/smtp-mailer.ts` §`mailShares`): `notice`, the whole budget, or
+ * `recovery`, which stops a tenth short of it. Unset is `notice`.
+ */
+export type NoticeShare = 'notice' | 'recovery';
+
+/**
  * How a mailed code reaches a rider. The Node adapter supplies the SMTP
  * mailer (`mail/smtp-mailer.ts`, #3734) when the operator configures SMTP,
  * and none otherwise.
@@ -436,7 +444,7 @@ export interface RecoveryMailer {
    * recovery, or the codes replaced. It says what happened and when, and
    * carries no code and no link.
    */
-  notice(address: string, mail: RecoveryMailText): Promise<void>;
+  notice(address: string, mail: RecoveryMailText, share?: NoticeShare): Promise<void>;
   /**
    * Whether the day's recovery-code share is under pressure (#3781, the
    * Fable review of #3796): only then is the per-athlete cap
@@ -939,6 +947,16 @@ const RECOVERY_CHANGES: readonly RecoveryChange[] = [
   'codes_replaced',
 ];
 
+/**
+ * The share a notice of `changes` is sent at. Only a notice that names a
+ * recovery may spend the tenth of the budget kept for it; one that names
+ * nothing but a username set or changed (#4149, the Fable review of #4252)
+ * is ordinary account activity, and stops at the recovery codes' share.
+ */
+export function noticeShare(changes: readonly RecoveryChange[]): NoticeShare {
+  return changes.every((change) => change === 'username_set') ? 'recovery' : 'notice';
+}
+
 /** How many owed notices one try sends at most: the rest wait for the next. */
 const OWED_NOTICES_PER_TRY = 100;
 
@@ -1175,10 +1193,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     if (mailer === undefined) return;
     for (const address of addresses) {
       mailQueue.enqueue(() =>
-        mailer.notice(address, recoveryNoticeText(changes, at)).catch((error: unknown) => {
-          if (!isBudgetSpent(error)) return undefined;
-          return store.oweRecoveryNotice({ athleteId, address, changes, at });
-        }),
+        mailer
+          .notice(address, recoveryNoticeText(changes, at), noticeShare(changes))
+          .catch((error: unknown) => {
+            if (!isBudgetSpent(error)) return undefined;
+            return store.oweRecoveryNotice({ athleteId, address, changes, at });
+          }),
       );
     }
   };
@@ -1196,10 +1216,12 @@ export function createIdentity(options: IdentityOptions): Identity {
     if (mailer === undefined) return;
     for (const owed of await store.listOwedRecoveryNotices(OWED_NOTICES_PER_TRY)) {
       const changes = RECOVERY_CHANGES.filter((change) => owed.changes.includes(change));
-      const sent = await mailer.notice(owed.address, recoveryNoticeText(changes, owed.at)).then(
-        () => true,
-        (error: unknown) => isPermanentFailure(error),
-      );
+      const sent = await mailer
+        .notice(owed.address, recoveryNoticeText(changes, owed.at), noticeShare(changes))
+        .then(
+          () => true,
+          (error: unknown) => isPermanentFailure(error),
+        );
       if (!sent) return;
       await store.settleOwedRecoveryNotice(owed);
     }

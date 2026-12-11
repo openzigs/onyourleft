@@ -1174,7 +1174,11 @@ name; the mail does not carry it, and setting the name it already has mails nobo
 that was established at that moment
 gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
 removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
-tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+tenth of it nothing else can reach, except a notice of a username alone, which stops where a recovery
+code does so that ordinary renames cannot spend that tenth. **Only the first three renames of an
+account in a UTC day are mailed** (`usernameNoticesPerAthletePerDay`): a fourth that day is made and
+shown in the app's account-change log, but mailed to nobody and not owed either. The count is kept in
+memory, so a restart starts it again. A notice the budget still refuses is not lost: it is kept in the
 database as owed, with the moment of the change, and sent when the budget allows (the instance tries
 every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
 what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off

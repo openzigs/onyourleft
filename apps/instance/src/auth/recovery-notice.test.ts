@@ -369,6 +369,92 @@ describe('a notice outside the app when the username is set or changed (#4149)',
     expect(w.notices.slice(before)).toHaveLength(4);
   });
 
+  it('the cap is per athlete: one rider at the cap leaves another rider’s rename told (the Fable review of #4252)', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    const bob = await register(w);
+    await bind(w, bob, 'bob@example.org');
+    w.clock.ms += HOLD_MS;
+    const before = w.notices.length;
+    for (const name of ['anna_a', 'anna_b', 'anna_c', 'anna_d']) {
+      expect((await setName(w, anna, name)).reply?.status).toBe(200);
+      w.clock.ms += 60_000;
+    }
+    expect(w.notices.slice(before).map((each) => each.address)).toEqual([
+      'anna@example.org',
+      'anna@example.org',
+      'anna@example.org',
+    ]);
+    // The same day, after Anna's fourth rename was not mailed: Bob's still is.
+    expect((await setName(w, bob, 'bobby')).reply?.status).toBe(200);
+    expect(w.notices.slice(before).map((each) => each.address)).toEqual([
+      'anna@example.org',
+      'anna@example.org',
+      'anna@example.org',
+      'bob@example.org',
+    ]);
+  });
+
+  it('a rename notice, sent now or owed, goes at the recovery codes’ share; a notice of a recovery, alone or merged with one, at the whole budget (the Fable review of #4252)', async () => {
+    const confirmations: string[] = [];
+    const shares: { text: string; share: string | undefined }[] = [];
+    const mailer: RecoveryMailer = {
+      confirm: (_address, token) => {
+        confirmations.push(token);
+        return Promise.resolve();
+      },
+      send: () => Promise.resolve(),
+      notice: (_address, mail, share) => {
+        shares.push({ text: mail.text, share });
+        return Promise.resolve();
+      },
+    };
+    const w = await start({ usernames: 'on', emailRecovery: () => mailer });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org', () => confirmations.at(-1));
+    w.clock.ms += HOLD_MS;
+
+    expect((await setName(w, anna, 'anna_r')).reply?.status).toBe(200);
+    expect(shares.map((each) => each.share)).toEqual(['recovery']);
+    expect(shares[0]!.text).toContain('was set or changed');
+
+    expect((await recover(w, { recoveryCode: anna.recoveryCodes[0] })).status).toBe(200);
+    await w.identity.mailSettled();
+    expect(shares.map((each) => each.share)).toEqual(['recovery', 'notice']);
+
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead(async (store) => {
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['username_set'],
+        at,
+      });
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@elsewhere.example.org',
+        changes: ['username_set'],
+        at,
+      });
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@elsewhere.example.org',
+        changes: ['key_added'],
+        at,
+      });
+    });
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    const owed = shares.slice(2);
+    expect(owed).toHaveLength(2);
+    // The username alone stays out of the tenth; merged with a recovery, it may use it.
+    expect(owed.find((each) => !each.text.includes('added to the account'))?.share).toBe(
+      'recovery',
+    );
+    expect(owed.find((each) => each.text.includes('added to the account'))?.share).toBe('notice');
+  });
+
   it('a notice owed for a username is sent later with its line', async () => {
     const w = await start({ usernames: 'on' });
     const anna = await register(w);
