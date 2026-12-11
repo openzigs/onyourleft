@@ -1034,10 +1034,53 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
       };
     };
   }
+  /**
+   * The pid a pid file names, or `undefined` while it names none (#4286). The
+   * file can be there and empty: the copier opens it, then writes. `Number('')`
+   * is 0, and `process.kill(0, …)` signals the test runner's own process group,
+   * so nothing but a positive whole number is ever read as a pid.
+   */
+  function pidIn(text: string): number | undefined {
+    if (!/^\d+$/.test(text)) return undefined;
+    const pid = Number(text);
+    return pid > 0 ? pid : undefined;
+  }
+  /**
+   * Kills the copier whose pid file is in `offBox`, if there is one. True when
+   * it was still running. A case that fails, by an assertion or by timing out,
+   * leaves no copier behind: `afterEach` calls this for every folder in `copies`.
+   */
+  async function killCopier(offBox: string): Promise<boolean> {
+    const names = await readdir(offBox).catch(() => [] as string[]);
+    const pidFile = names.find((name) => name.endsWith('.pid'));
+    if (pidFile === undefined) return false;
+    const pid = pidIn(await readFile(join(offBox, pidFile), 'utf8').catch(() => ''));
+    if (pid === undefined) return false;
+    try {
+      process.kill(pid, 0);
+      process.kill(pid, 'SIGKILL');
+      return true;
+    } catch (error) {
+      return (error as { readonly code?: unknown }).code !== 'ESRCH';
+    }
+  }
+  const copies: string[] = [];
+  afterEach(async () => {
+    for (const offBox of copies.splice(0)) await killCopier(offBox);
+  });
+
+  it('reads a pid only from a positive whole number, never from an empty pid file (#4286)', () => {
+    expect(pidIn('')).toBeUndefined();
+    expect(pidIn('0')).toBeUndefined();
+    expect(pidIn('1.5')).toBeUndefined();
+    expect(pidIn('-1')).toBeUndefined();
+    expect(pidIn('4321')).toBe(4321);
+  });
 
   it('ends the run, records off-box failed, keeps the snapshot on the box and prunes nothing off it', async () => {
     const { world: on, paths, backups } = await started();
     const offBox = join(directory ?? '', 'off-box');
+    copies.push(offBox);
     const older = await restorePoints(offBox);
     const stop = new AbortController();
     const reports: unknown[] = [];
@@ -1090,21 +1133,15 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     expect(pidFile).toBe(`.partial-${snapshot ?? ''}.pid`);
     // And the copier is gone: the run waited for it to exit. (Were it alive,
     // it is killed here, so a failing case leaves no process behind.)
-    const pid = Number(await readFile(join(offBox, pidFile ?? ''), 'utf8'));
-    let alive = true;
-    try {
-      process.kill(pid, 0);
-      process.kill(pid, 'SIGKILL');
-    } catch (error) {
-      alive = (error as { readonly code?: unknown }).code !== 'ESRCH';
-    }
-    expect(alive).toBe(false);
+    expect(pidIn(await readFile(join(offBox, pidFile ?? ''), 'utf8'))).toEqual(expect.any(Number));
+    expect(await killCopier(offBox)).toBe(false);
   });
 
   it('with no timer given, the production watchdog still kills a hung copier and the run ends failed (#4280)', async () => {
     const paths = await migratedAlone();
     const onBox = join(paths.root, 'on-box');
     const offBox = join(paths.root, 'off-box');
+    copies.push(offBox);
     const quiet = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     try {
       // No `timer`: the default is the wall clock. The outcome is the same
@@ -1124,20 +1161,9 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     } finally {
       quiet.mockRestore();
     }
-    // The copier is gone, if it ever started.
-    const names = await readdir(offBox).catch(() => [] as string[]);
-    const pidFile = names.find((name) => name.endsWith('.pid'));
-    if (pidFile !== undefined) {
-      const pid = Number(await readFile(join(offBox, pidFile), 'utf8'));
-      let alive = true;
-      try {
-        process.kill(pid, 0);
-        process.kill(pid, 'SIGKILL');
-      } catch (error) {
-        alive = (error as { readonly code?: unknown }).code !== 'ESRCH';
-      }
-      expect(alive).toBe(false);
-    }
+    // The copier is gone, if it ever started. The kill can land after it made
+    // its pid file and before it wrote to it, so the file may name no pid.
+    expect(await killCopier(offBox)).toBe(false);
   });
 
   /** The wall-clock timer, with what was done to it written into `timers`. */
