@@ -124,18 +124,31 @@ vi.mock('./gradient', async (importOriginal) => {
   };
 });
 
-const FRAME_MS = 230;
-const FRAMES = 300;
+/**
+ * Half-second frames, 138 of them: the same 69 s the rides were as 300 frames
+ * of 230 ms, in under half the frames (#4221). Every frame is a whole
+ * `GameView` render and a macrotask, 5 to 8 ms on a loaded CI runner, and a
+ * 300-frame ride took up to 4.5 s of the 5 s a case has. Half a second keeps
+ * the cadences the assertions below count: the device decides on the frame
+ * that is a second past its last decision in the start ramp and five seconds
+ * past it after (`model-pacer.ts`), which is every second frame and every
+ * tenth, so a decision each second of the start and each 5 s after it, as the
+ * owner's ruling of 2026-11-20 has it. At 230 ms they fell every 1.15 s and
+ * every 5.06 s. The simulation steps 50 ms at a time whatever the frame, and
+ * the trainer is ticked once a second either way.
+ */
+const FRAME_MS = 500;
+const FRAMES = 138;
 /**
  * A ride long enough to reach a surge (ADR 0092 D-4): the first window past
  * the start ramp is steady under the seed, and the second surges from 80 s.
- * The same 96.6 s it rode as 420 frames of {@link FRAME_MS}, in a quarter of
+ * The same 96.6 s it rode as 420 frames of 230 ms, in a quarter of
  * the frames (#4189): every frame is a whole `GameView` render and a
  * macrotask, 5 to 8 ms on CI, and a loaded merge-queue runner took more than
  * the 5 s a case has over one 420-frame ride. The simulation steps 50 ms at a
  * time whatever the frame, and the trainer is ticked once a second either way.
  */
-const SURGE_FRAME_MS = 4 * FRAME_MS;
+const SURGE_FRAME_MS = 920;
 const SURGE_FRAMES = 105;
 const GRADE_QUANTUM_PERCENT = 0.01;
 /** The solo-draft gate's pacer: a touch stronger than the trace, so the rider sits behind it. */

@@ -93,6 +93,30 @@ const RENDERER: GameRenderer = {
 let pending: FrameRequestCallback[] = [];
 let nowMs = 1_000_000;
 let mounted: Mounted | undefined;
+/**
+ * #4221: a case that times out does not take the cases after it with it. A
+ * timeout ends a case in the middle of one of its steps (a mount, a key press,
+ * a frame, opening Settings), and that step runs on regardless. Before this it
+ * ran into the next case: a mount that landed after its case's teardown was
+ * never unmounted, and was the first match for every `document.body` query of
+ * the cases after it, which failed on `undefined.focus()`; and a step still
+ * running (opening Settings, say) ran alongside the next case's, and a case
+ * after it timed out.
+ *
+ * So the teardown is done at once and then waits for the step in flight
+ * ({@link inFlight}): the next case starts only once that step is done. A
+ * mount that lands after the teardown unmounts itself ({@link game}).
+ */
+let caseNumber = 0;
+/** The step the running case is awaiting. */
+let inFlight: Promise<unknown> = Promise.resolve();
+
+/** Run one of a case's steps, so that the teardown can wait for it. */
+function step<T>(work: () => Promise<T>): Promise<T> {
+  const running = work();
+  inFlight = running.catch(() => undefined);
+  return running;
+}
 
 beforeEach(() => {
   pending = [];
@@ -107,22 +131,45 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
+  caseNumber += 1;
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
   localStorage.clear();
+  // Last, so the teardown is never left undone: a case that timed out has a
+  // step still running, and the next case waits for it.
+  await inFlight;
 });
 
-async function game(): Promise<Mounted> {
-  mounted = await mount(
-    <main>
-      <h1>Trainer game</h1>
-      <GameView port={PORT} renderer={() => Promise.resolve(RENDERER)} now={() => nowMs} />
-    </main>,
-  );
-  await settle();
-  return mounted;
+function game(): Promise<Mounted> {
+  return step(async () => {
+    const startedIn = caseNumber;
+    const view = await mount(
+      <main>
+        <h1>Trainer game</h1>
+        <GameView port={PORT} renderer={() => Promise.resolve(RENDERER)} now={() => nowMs} />
+      </main>,
+    );
+    if (caseNumber !== startedIn) {
+      // Landed after its case's teardown: nothing else would unmount it.
+      view.unmount();
+      throw new Error('the case that mounted this view has ended');
+    }
+    mounted = view;
+    await settle();
+    return view;
+  });
+}
+
+/** {@link activateWithKeyboard}, as one of the case's steps (#4221). */
+function activate(element: HTMLElement): Promise<void> {
+  return step(() => activateWithKeyboard(element));
+}
+
+/** {@link chooseOption}, as one of the case's steps (#4221). */
+function choose(select: HTMLSelectElement, value: string): Promise<void> {
+  return step(() => chooseOption(select, value));
 }
 
 function raceSwitch(): HTMLInputElement | undefined {
@@ -176,17 +223,19 @@ function rideButton(): HTMLButtonElement | undefined {
   );
 }
 
-async function pump(frames: number): Promise<void> {
-  for (let frame = 0; frame < frames; frame += 1) {
-    const due = pending;
-    pending = [];
-    nowMs += 500;
-    await act(async () => {
-      for (const callback of due) callback(nowMs);
-      await Promise.resolve();
-    });
-  }
-  await settle();
+function pump(frames: number): Promise<void> {
+  return step(async () => {
+    for (let frame = 0; frame < frames; frame += 1) {
+      const due = pending;
+      pending = [];
+      nowMs += 500;
+      await act(async () => {
+        for (const callback of due) callback(nowMs);
+        await Promise.resolve();
+      });
+    }
+    await settle();
+  });
 }
 
 /** The lap race's HUD fields' text, in order. */
@@ -206,7 +255,7 @@ describe('#1907 — the lap race in the chooser', () => {
     expect(loadout?.textContent).toContain(LAP_RACE_CHOICE_TEXT.notALoop);
     expect(formatViolations(auditAccessibility(document))).toBe('');
     // The loop: the switch, and no reason.
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
     expect(card(LOOP)?.checked).toBe(true);
     const box = raceSwitch();
     expect(box, 'no race switch on the loop').toBeDefined();
@@ -231,7 +280,7 @@ describe('#1907 — the lap race in the chooser', () => {
     expect(parts().indexOf('oyl-game__lap-race')).toBeGreaterThan(
       parts().indexOf('oyl-game__ghost'),
     );
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
     // A loop: the race comes first, so a tablet shows its switch without a scroll.
     expect(parts()[0]).toBe('oyl-game__lap-race');
     // And first in the keyboard's order among the loadout's controls.
@@ -243,11 +292,11 @@ describe('#1907 — the lap race in the chooser', () => {
   it('starts an ordinary ride on the point-to-point route, in the world Settings chose, though the switch was left on', async () => {
     writeRealisticWorldChoice(localStorage, true);
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
-    await activateWithKeyboard(raceSwitch() as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
+    await activate(raceSwitch() as HTMLElement);
     expect(raceSwitch()?.checked).toBe(true);
-    await activateWithKeyboard(card(OUT) as HTMLElement);
-    await activateWithKeyboard(rideButton() as HTMLElement);
+    await activate(card(OUT) as HTMLElement);
+    await activate(rideButton() as HTMLElement);
     await pump(4);
     expect(drawn.length).toBeGreaterThan(0);
     expect(drawn.every((frame) => frame.lapRace === undefined)).toBe(true);
@@ -258,13 +307,13 @@ describe('#1907 — the lap race in the chooser', () => {
 
   it('labels every option and reaches each by keyboard once the race is on, with no violation', async () => {
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
     const box = raceSwitch() as HTMLInputElement;
     // Off: none of the options is on the page yet.
     expect(labelled(LAP_RACE_CHOICE_TEXT.laps)).toBeUndefined();
     box.focus();
     expect(document.activeElement).toBe(box);
-    await activateWithKeyboard(box);
+    await activate(box);
     expect(raceSwitch()?.checked).toBe(true);
     const laps = labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.laps);
     const bots = labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.bots);
@@ -331,13 +380,15 @@ describe('#1907 — the lap race in the chooser', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
     // #3642: pressed, the way to Settings opens the group that holds the setting,
     // and (#3645) the section that holds it is named as help there.
-    expect(await pressSettingsLink(settings[0], 'Help in a lap race')).toBe('Games and world');
+    expect(await step(() => pressSettingsLink(settings[0], 'Help in a lap race'))).toBe(
+      'Games and world',
+    );
   });
 
   it('says nothing about the world when Settings chose the realistic one: a race rides it (#1971)', async () => {
     writeRealisticWorldChoice(localStorage, true);
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
     expect(described(raceSwitch() as HTMLInputElement)).toBe(LAP_RACE_CHOICE_TEXT.hint);
     expect(document.querySelector('.oyl-game__lap-race')?.textContent).not.toMatch(
       /standard world/i,
@@ -351,8 +402,8 @@ describe('#1907 — the lap race in the chooser', () => {
       JSON.stringify({ itemsOff: false, autoUse: true, noKnockBack: false, gentlerBots: false }),
     );
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
-    await activateWithKeyboard(raceSwitch() as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
+    await activate(raceSwitch() as HTMLElement);
     expect(document.querySelector('.oyl-game__lap-race')?.textContent).toContain(
       LAP_RACE_CHOICE_TEXT.assistedOn,
     );
@@ -361,25 +412,25 @@ describe('#1907 — the lap race in the chooser', () => {
   it('turns a Delivery round off when the race is switched on, and the race off for a round: one mode a ride', async () => {
     writeRealisticWorldChoice(localStorage, true);
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
     const delivery = (): HTMLInputElement | undefined =>
       queryAll<HTMLInputElement>(document.body, 'input[role="switch"]').find((box) =>
         (box.closest('label')?.textContent ?? '').includes('Delivery'),
       );
-    await activateWithKeyboard(delivery() as HTMLElement);
+    await activate(delivery() as HTMLElement);
     expect(delivery()?.checked).toBe(true);
-    await activateWithKeyboard(raceSwitch() as HTMLElement);
+    await activate(raceSwitch() as HTMLElement);
     expect(raceSwitch()?.checked).toBe(true);
     expect(delivery()?.checked).toBe(false);
-    await activateWithKeyboard(delivery() as HTMLElement);
+    await activate(delivery() as HTMLElement);
     expect(delivery()?.checked).toBe(true);
     expect(raceSwitch()?.checked).toBe(false);
   });
 
   it('names no other game in anything it says (ADR 0060 D-1.5)', async () => {
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
-    await activateWithKeyboard(raceSwitch() as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
+    await activate(raceSwitch() as HTMLElement);
     const said = [
       document.querySelector('.oyl-game__lap-race')?.textContent ?? '',
       ...Object.values(LAP_RACE_CHOICE_TEXT).map((each) =>
@@ -392,20 +443,14 @@ describe('#1907 — the lap race in the chooser', () => {
 
   it('starts the race chosen: its laps, field, tier and items read back off the running race', async () => {
     await game();
-    await activateWithKeyboard(card(LOOP) as HTMLElement);
-    await activateWithKeyboard(raceSwitch() as HTMLElement);
-    await chooseOption(
-      labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.laps) as HTMLSelectElement,
-      '2',
-    );
-    await chooseOption(
-      labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.bots) as HTMLSelectElement,
-      '3',
-    );
-    await activateWithKeyboard(tierRadio(BOT_TIER_TEXT.steady) as HTMLElement);
-    await activateWithKeyboard(itemsSwitch() as HTMLElement);
+    await activate(card(LOOP) as HTMLElement);
+    await activate(raceSwitch() as HTMLElement);
+    await choose(labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.laps) as HTMLSelectElement, '2');
+    await choose(labelled<HTMLSelectElement>(LAP_RACE_CHOICE_TEXT.bots) as HTMLSelectElement, '3');
+    await activate(tierRadio(BOT_TIER_TEXT.steady) as HTMLElement);
+    await activate(itemsSwitch() as HTMLElement);
     expect(itemsSwitch()?.checked).toBe(false);
-    await activateWithKeyboard(rideButton() as HTMLElement);
+    await activate(rideButton() as HTMLElement);
     // #2546: past the race's countdown, so its bots are riding and have a figure each.
     await pump(LAP_RACE_COUNTDOWN_MS / 500 + 6);
     // The running race's HUD: the place among the rider and three bots, the
