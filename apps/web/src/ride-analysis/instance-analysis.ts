@@ -197,8 +197,11 @@ export function reconnectDelayMilliseconds(attempt: number): number {
  * model wrote. Keyed by the instance's own codes (#1095, #1096, #1098).
  */
 export const INSTANCE_FAILURE_TEXT = {
-  // #3983: the hosted sign-up holds the start until the address is confirmed.
-  account_unconfirmed: `Nothing was sent and nothing was kept. ${ACCOUNT_UNCONFIRMED_TEXT}`,
+  // #3983: the hosted sign-up holds the start, or the masking list sent
+  // before a hosted one, until the address is confirmed. The request reached
+  // the instance and was refused at its gate, so the lead does not say
+  // nothing was sent (#4020). ⚠️ Draft wording for the owner's approval.
+  account_unconfirmed: `No model was asked and nothing was kept. ${ACCOUNT_UNCONFIRMED_TEXT}`,
   // Refusals of the start (#1095).
   analysis_off:
     'Your instance has no model set up for write-ups, so nothing was sent and nothing was kept. Whoever runs it can set one up.',
@@ -281,7 +284,8 @@ type InstanceFailureCode = keyof typeof INSTANCE_FAILURE_TEXT;
 
 /** The sentence for an instance's code, or the general one for a code this build does not know. */
 export function instanceFailureText(code: string | undefined): string {
-  return code !== undefined && code in INSTANCE_FAILURE_TEXT
+  // #4020: own keys only, so a code such as `constructor` is the general sentence.
+  return code !== undefined && Object.hasOwn(INSTANCE_FAILURE_TEXT, code)
     ? INSTANCE_FAILURE_TEXT[code as InstanceFailureCode]
     : INSTANCE_ASK_TEXT.failed;
 }

@@ -994,7 +994,9 @@ bash scripts/make-instance-bundle.test.sh
 # on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
 # VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
 # GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
-# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES, each checked: DHM006), and verifies the copy
+# (DHM001-005); a copy already on GHCR is copied again when its lists differ
+# from dhi.io's (#3861); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no

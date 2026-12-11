@@ -3048,7 +3048,8 @@ ul.oyl-sections.oyl-game-courses__list {
  * control that strips it. #1813's Delivery assist switches take the same
  * size, and since #1905 the lap race's, and since #2056 the music's, and
  * since #3742 the recovery's full reset, and since #3509 the sign-up's 18+
- * and health-data consent; their
+ * and health-data consent, and since #3908 the recovery's choice of a code
+ * or a mail (its two radios); their
  * sections are not `.oyl-announce`, whose tests find the announcements' own
  * controls by it.
  */
@@ -3058,6 +3059,7 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-music input[type='checkbox'],
 .oyl-operate__offers input[type='checkbox'],
 .oyl-recover input[type='checkbox'],
+.oyl-recover input[type='radio'],
 .oyl-connect__sign-up input[type='checkbox'] {
   width: 1.5rem;
   height: 1.5rem;

@@ -24,7 +24,7 @@
  * | `hold-place` | a bot that has pulled off has been beside the rider, or beside the wheel ahead of them, for {@link CUE_PLACE_GRACE_MS} (#3622); on the front, its wheels overlapping theirs (#3633). Once a pull-off |
  * | `line-up` | the front has pulled off and the rider, on a wheel, is now third in the line: one more change and they are next (#3655). Once a turn |
  * | `climb` | {@link CUE_CLIMB_AHEAD_METRES} before a climb |
- * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593) |
+ * | `regroup` | the line's `waiting` or `regrouping` begins (#3301), where it is a wait the rider is told of: never a soft wait, nor a set-off (`no-drop.ts` §`noDropWaitTold`, #3593). Said on a climb too (#3445) |
  * | `drop-warning` | a drop ride's warning begins (#3420): the rider has left the draft's reach. Once a departure |
  * | `dropped` | the rider's role becomes `dropped` (#3420) |
  * | `coaching-fades` | in `learn` with fading on, after {@link CUE_FADE_CLEAN_ROTATIONS} clean rotations (#3422) |
@@ -174,10 +174,20 @@
  *   rule 11).
  * - **Nothing during a hard effort beyond the cue that started it.** The hard
  *   effort is a climb, from its `climb` cue to its crest: no correction and no
- *   event but the two the line's safety needs, `pull-off` and `last-wheel`.
- *   (The rotation starts no pull change there, but it still asks the rider on
- *   the front to pull off when their pull's time is up, #3443: so `pull-off`
- *   comes from that ask, and `last-wheel` from the rider's press.)
+ *   event but {@link CUE_TIME_CRITICAL} and a drop ride's
+ *   {@link CUE_DROP_KINDS}. Those are the two the line's safety needs,
+ *   `pull-off` and `last-wheel`, and `regroup` (#3445, ADR 0101's amendment
+ *   of 2026-12-10). (The rotation starts no pull change there, but it still
+ *   asks the rider on the front to pull off when their pull's time is up,
+ *   #3443: so `pull-off` comes from that ask, and `last-wheel` from the
+ *   rider's press.) `regroup` is said because a climb is where a rider is
+ *   most often dropped, and a wait that began there and went on to
+ *   `regrouping` over the top is one hold, so it is never said again at the
+ *   crest: until #3445 such a rider heard nothing for the whole wait.
+ *   **Every other event the climb holds back is dropped, not deferred**: it
+ *   is not queued for the crest, where it would be said late, about a moment
+ *   past (#3501's rule). A role it names that is still so at the crest is
+ *   said then only if it happens again there.
  * - **No kind urges more effort** ({@link CUE_ASK}), and no cue carries a
  *   power, or any number, for the rider to reach.
  *
@@ -296,8 +306,13 @@ export type Cue =
   | { readonly family: 'event'; readonly kind: CueEventKind }
   | { readonly family: 'correction'; readonly kind: CueCorrectionKind };
 
-/** The events the line's safety needs: said even during a hard effort. */
-export const CUE_TIME_CRITICAL: readonly CueEventKind[] = ['pull-off', 'last-wheel'];
+/**
+ * The events said even during a hard effort: the two the line's safety needs,
+ * and since #3445 (the owner's ruling of 2026-11-30) `regroup`, so a rider
+ * dropped on a climb, where they are most likely to be, is told the group is
+ * waiting for them.
+ */
+export const CUE_TIME_CRITICAL: readonly CueEventKind[] = ['pull-off', 'last-wheel', 'regroup'];
 
 /**
  * The events only a drop ride selects (#3420): said even during a hard
@@ -314,8 +329,8 @@ export type CueLevel = (typeof CUE_LEVELS)[number];
 
 /**
  * The events `remind` and `quiet` keep, *proposed*: {@link CUE_TIME_CRITICAL},
- * the rider's pull, the next rider coming through (#3499), and the line
- * easing for them; and a drop ride's {@link CUE_DROP_KINDS}, which every
+ * the line easing for the rider among them (#3445), the rider's pull, and
+ * the next rider coming through (#3499); and a drop ride's {@link CUE_DROP_KINDS}, which every
  * level says (#3420).
  */
 export const CUE_REMIND_EVENT_KINDS: readonly CueEventKind[] = [
@@ -323,7 +338,6 @@ export const CUE_REMIND_EVENT_KINDS: readonly CueEventKind[] = [
   // #3499: a bot coming past the rider is said at every level, as the ask it follows is.
   'coming-through',
   'your-pull',
-  'regroup',
   // A drop ride's two kinds are said at every level (#3420): the rider needs to know.
   ...CUE_DROP_KINDS,
 ];
@@ -997,7 +1011,9 @@ export function stepCues(state: CueState, view: CueView): CueStep {
       // A dropped rider hears that they are dropped, and nothing else (#3420)
       // but that the line regroups for them, on a soft drop (#3421).
       (role !== 'dropped' || each.kind === 'dropped' || each.kind === 'regroup') &&
-      // Nothing during a hard effort beyond the cue that started it.
+      // Nothing during a hard effort beyond the cue that started it, the
+      // time-critical events (`regroup` among them since #3445) and a drop
+      // ride's two. The rest are dropped here, not deferred to the crest.
       (!hard ||
         CUE_TIME_CRITICAL.includes(each.kind) ||
         CUE_DROP_KINDS.includes(each.kind) ||

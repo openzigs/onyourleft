@@ -2249,8 +2249,16 @@ export interface SqlStore {
   withdrawUnsharedConsents(at: number): Promise<number>;
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
-  /** Withdraw `athleteId`'s hosted consent: `true` if there was one. */
-  clearHostedConsent(athleteId: string): Promise<boolean>;
+  /**
+   * Withdraw `athleteId`'s hosted consent: `true` if there was one. With
+   * `only` (#4156), only while the row is still that consent (its origin,
+   * when, and whether it was the shared key's): a consent recorded since it
+   * was read is kept.
+   */
+  clearHostedConsent(
+    athleteId: string,
+    only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+  ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
    * `modelAddress` (#2709, ADR 0071 D-5.2), replacing any they had:
@@ -9929,12 +9937,16 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId) =>
+    clearHostedConsent: (athleteId, only) =>
       exclusive(async () => {
-        const result = await db
-          .deleteFrom('athlete_hosted_consent')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
+        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
+        if (only !== undefined) {
+          deleting = deleting
+            .where('origin', '=', only.origin)
+            .where('recorded_at', '=', only.recordedAt)
+            .where('shared', '=', only.shared === true ? 1 : 0);
+        }
+        const result = await deleting.executeTakeFirst();
         return Number(result.numDeletedRows) > 0;
       }),
 

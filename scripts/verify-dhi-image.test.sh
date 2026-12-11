@@ -17,9 +17,11 @@
 # platform is ${tmp}/fake/platform (PLATFORM_DIGEST), and every attestation's
 # statement names it as its subject (#3803's review) -- the VEX document's is
 # ${tmp}/fake/vex.json, and a case that writes ${tmp}/fake/subject gives every
-# other statement that subject instead. A case that writes
-# ${tmp}/fake/statement-<hex>.json serves that file as the statement of the
-# attestation with that digest instead (#3860's second VEX document).
+# other statement that subject instead. Every other statement's predicateType
+# is the type its listing names (#3861), or ${tmp}/fake/predicate-type when a
+# case writes one. A case that writes ${tmp}/fake/statement-<hex>.json serves
+# that file as the statement of the attestation with that digest instead
+# (#3860's second VEX document).
 # Nothing reaches a registry. "Signed by another key" here is the fake's
 # answer: the refusal of a real cosign is its own exit status, which this
 # script reads the same way.
@@ -117,8 +119,9 @@ case "$1 $2" in
       *@sha256:cccc*) cat "${fake}/vex.json" ;;
       *)
         subject="$(cat "${fake}/subject" 2>/dev/null || cat "${fake}/platform")"
-        printf '{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"name":"pkg:docker/dhi/x","digest":{"sha256":"%s"}}],"predicate":{}}\n' \
-          "${subject#sha256:}" ;;
+        type="$(cat "${fake}/predicate-type" 2>/dev/null || awk -v d="${3##*@}" '$1 == d { print $2; exit }' "${fake}/referrers")"
+        printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"%s","subject":[{"name":"pkg:docker/dhi/x","digest":{"sha256":"%s"}}],"predicate":{}}\n' \
+          "${type}" "${subject#sha256:}" ;;
     esac ;;
   'image digest') cat "${fake}/platform" ;;
   *) printf 'fake regctl: unexpected %s\n' "$*" >&2; exit 99 ;;
@@ -434,6 +437,37 @@ assert_exit 'a provenance and an SBOM about another image fail too' 1
 assert_says 'as DHI007' "DHI007 the SLSA provenance attestation ${PROV} is not about this image"
 assert_asked 'each statement is fetched, not only the VEX document' "regctl artifact get dhi.io/node@${SBOM}"
 assert_asked 'and the manifest for the platform is resolved' "regctl image digest --platform linux/amd64 ${IMAGE}"
+
+# DHI008 (#3861): the kind of each attestation is read from the list's
+# annotation, which is not signed; the signed statement must agree.
+new_fixture
+printf '%s\n' 'https://openvex.dev/ns/v0.2.0' > "${tmp}/fake/predicate-type"
+run_verify "${IMAGE}"
+assert_exit 'a provenance whose signed statement is a VEX document fails' 1
+assert_says 'as DHI008, naming it and the type it was listed as' \
+  "DHI008 the SLSA provenance attestation ${PROV} is listed as https://slsa.dev/provenance/v0.2, but its signed statement's predicateType is not"
+
+new_fixture
+printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://cyclonedx.org/bom/v1.6","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[]}}\n' \
+  "${PLATFORM_DIGEST#sha256:}" > "${tmp}/fake/vex.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'an SBOM listed as the VEX document fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX} is listed as https://openvex.dev/ns/v0.2.0"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and it is not kept for the scan'; else ok 'and it is not kept for the scan'; fi
+
+new_fixture
+printf '{"_type":"https://in-toto.io/Statement/v0.1","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"statements":[]}}\n' \
+  "${PLATFORM_DIGEST#sha256:}" > "${tmp}/fake/vex.json"
+run_verify "${IMAGE}"
+assert_exit 'a statement with no predicateType fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX}"
+
+new_fixture
+att 'https://openvex.dev/ns/v0.2.0'
+att 'https://openvex.dev/ns' "${VEX}"
+run_verify "${IMAGE}"
+assert_exit 'a VEX type the list names that the statement does not, though both are VEX types, fails' 1
+assert_says 'as DHI008' "DHI008 the VEX attestation ${VEX} is listed as https://openvex.dev/ns,"
 
 new_fixture
 : > "${tmp}/fake/platform"

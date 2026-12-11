@@ -13,6 +13,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { testDevice, type IdentityInstance } from '../auth/identity-testing.ts';
+import { openDatabase } from '../store/node-sqlite.ts';
 import { authorised, syncWorld } from '../sync/sync-testing.ts';
 import {
   startFakeModelServer,
@@ -752,6 +753,95 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
       body: { endpoint: 'https://operator.example' },
     });
     expect(await read()).toMatchObject({ origin: 'https://operator.example' });
+  });
+
+  /**
+   * A rider on the shared key with a consent its use refuses: one recorded
+   * under the own-key words (not given to the shared key) at its origin, and
+   * a masking list.
+   */
+  async function hiddenConsent() {
+    const { w, rider } = await sharedWorld(true);
+    const put = await w.call('POST', `/v1/sync/items/masking/${MASKING_ITEM_KEY}`, {
+      token: rider.token,
+      body: { body: JSON.stringify({ words: ['Zennor'], zones: [] }) },
+    });
+    expect(put.status).toBe(200);
+    await w.freshRead((store) =>
+      store.putHostedConsent({
+        athleteId: rider.athleteId,
+        origin: 'https://operator.example',
+        recordedAt: 9,
+      }),
+    );
+    return { w, rider };
+  }
+
+  it('never brings back a consent it hid as given when the rider stores a key of their own at its origin (#4156)', async () => {
+    const { w, rider } = await hiddenConsent();
+    // Straight to the key, with no read first: the key route withdraws it before the put.
+    const set = await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    expect((set.body as HostedStatus).key?.setBy).toBe('app');
+    expect((set.body as HostedStatus).consent).toBeNull();
+    // Read back as the app and a hosted job read them.
+    const read = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(read.consent).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
+  });
+
+  it('withdraws a consent it hides, with the masking list, where it reads it (#4156)', async () => {
+    const { w, rider } = await hiddenConsent();
+    const read = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(read.key?.setBy).toBe('instance-shared');
+    expect(read.consent).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
+    // So a key of their own at its origin finds nothing to keep.
+    await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .consent,
+    ).toBeNull();
+  });
+
+  it('stores no key while the consent it hid cannot be withdrawn, and still reads it as not given (#4156)', async () => {
+    const { w, rider } = await hiddenConsent();
+    const database = openDatabase(w.path);
+    try {
+      database.exec(
+        `CREATE TRIGGER refuse_consent_delete BEFORE DELETE ON athlete_hosted_consent
+         BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+      );
+    } finally {
+      database.close();
+    }
+    // A read goes on: the consent is still shown as not given.
+    const read = await w.call('GET', '/v1/analysis/hosted', { token: rider.token });
+    expect(read.status).toBe(200);
+    expect((read.body as HostedStatus).consent).toBeNull();
+    // A key at its origin would keep it, so none is stored.
+    const set = await w.call('POST', '/v1/analysis/hosted/key', {
+      token: rider.token,
+      body: { ...KEY_BODY, url: 'https://operator.example/v1' },
+    });
+    expect(set.status).not.toBe(200);
+    expect(
+      await w.freshRead((store) => store.getAthleteHostedKey(rider.athleteId)),
+    ).toBeUndefined();
+    expect(
+      ((await w.call('GET', '/v1/analysis/hosted', { token: rider.token })).body as HostedStatus)
+        .consent,
+    ).toBeNull();
   });
 
   it('records no consent as the shared key’s where Share mode is off (#3991)', async () => {

@@ -10,8 +10,10 @@
 import datetime as dt
 import importlib.util
 import io
+import json
 import os
 import sys
+import time
 import unittest
 from contextlib import redirect_stdout
 
@@ -93,6 +95,26 @@ class Area(unittest.TestCase):
         issues = [issue(1, ["area: racing"]), issue(2, ["area: sync"]), issue(3)]
         self.assertEqual(sr.missing_area_options(issues, ["sync"]), ["racing"])
         self.assertEqual(sr.missing_area_options(issues, ["sync", "racing"]), [])
+
+
+class WaitingFor(unittest.TestCase):
+    """#4166: the Waiting on you view is grouped by Waiting for, set from the `awaiting:` labels."""
+
+    def test_each_row_of_the_table(self):
+        self.assertEqual(sr.waiting_for(["area: racing", "awaiting: device check"]), "Check it works")
+        self.assertEqual(sr.waiting_for(["awaiting: owner"]), "Your decision or action")
+        # both: the device check wins
+        self.assertEqual(sr.waiting_for(["awaiting: owner", "awaiting: device check"]), "Check it works")
+        self.assertIsNone(sr.waiting_for(["priority: now", "awaiting: something else"]))
+        self.assertIsNone(sr.waiting_for([]))
+
+    def test_a_desired_field_on_every_issue_none_clears(self):
+        lone = issue(9, ["awaiting: owner"])
+        self.assertEqual(sr.desired_fields(lone, {9: lone}, NOW)["Waiting for"], "Your decision or action")
+        bare = issue(9, [])
+        desired = sr.desired_fields(bare, {9: bare}, NOW)
+        self.assertIn("Waiting for", desired)
+        self.assertEqual(sr.field_changes(desired, {"Waiting for": "Check it works"})[-1], ("Waiting for", None))
 
 
 class Progress(unittest.TestCase):
@@ -375,15 +397,18 @@ class StatusUpdate(unittest.TestCase):
 
 
 FIELD_NAMES = {"F_tier": "Tier", "F_kind": "Kind", "F_pct": "Progress %", "F_done": "Sub-issues done",
-               "F_area": "Area", "F_status": "Status", "F_start": "Start", "F_target": "Target"}
+               "F_area": "Area", "F_status": "Status", "F_start": "Start", "F_target": "Target",
+               "F_waiting": "Waiting for"}
 
 
 class FakeClient(sr.Client):
-    """An in-memory board behind the real Client's query and mutate."""
+    """An in-memory board behind the real Client's query, mutate and retries."""
 
-    def __init__(self, issues, items=None, dry_run=False, area_options=None, updates=None, date_fields=()):
+    def __init__(self, issues, items=None, dry_run=False, area_options=None, updates=None, date_fields=(),
+                 waiting_field=True):
         super().__init__("not-a-token", dry_run)
         self.issues = issues
+        self.waiting_field = waiting_field  # made by hand on the real board, never by the script
         self.date_fields = dict(date_fields)  # name -> dataType
         self.board = items or {}  # number -> {"id", "archived", "values"}
         self.area_options = area_options
@@ -391,7 +416,7 @@ class FakeClient(sr.Client):
         self.posted = []
         self.writes = []
 
-    def _post(self, query, variables):
+    def _send(self, query, variables):
         if query is sr.PROJECT_QUERY:
             fields = [
                 {"id": "F_tier", "name": "Tier", "dataType": "SINGLE_SELECT",
@@ -402,6 +427,10 @@ class FakeClient(sr.Client):
                 {"id": "F_done", "name": "Sub-issues done", "dataType": "TEXT"},
                 {"id": "F_status", "name": "Status", "dataType": "SINGLE_SELECT", "options": []},
             ]
+            if self.waiting_field:
+                fields.append({"id": "F_waiting", "name": "Waiting for", "dataType": "SINGLE_SELECT",
+                               "options": [{"id": "o_" + n, "name": n}
+                                           for n in ("Check it works", "Your decision or action")]})
             for name, data_type in self.date_fields.items():
                 fields.append({"id": "F_" + name.lower(), "name": name, "dataType": data_type})
             if self.area_options is not None:
@@ -690,6 +719,63 @@ class Sync(unittest.TestCase):
         run(client, now=NOW + dt.timedelta(days=5))
         self.assertEqual(sorted(f for _, f in written_fields(client)), ["Start", "Target", "Target"])
 
+    def test_waiting_for_follows_the_labels_and_clears_with_neither(self):
+        # #4166, read back through the board's own read path.
+        issues = corpus()
+        issues[950] = issue(950, ["awaiting: device check"], title="Built, try it")
+        issues[951] = issue(951, ["awaiting: owner"], title="Needs a ruling")
+        issues[952] = issue(952, ["awaiting: owner", "awaiting: device check"], title="Both")
+        issues[953] = issue(953, [], title="Neither")
+        # #900 is closed and in the read window; its label went before it closed.
+        board = {900: {"id": "PVTI_900", "values": {"Waiting for": "Your decision or action"}},
+                 953: {"id": "PVTI_953", "values": {"Waiting for": "Check it works"}}}
+        client = FakeClient(issues, items=board, area_options=["racing"])
+        run(client)
+        values = {n: item["values"].get("Waiting for") for n, item in sr.read_items(client, "openzigs", 1).items()}
+        self.assertEqual((values[950], values[951], values[952]),
+                         ("Check it works", "Your decision or action", "Check it works"))
+        self.assertIsNone(values[953])
+        self.assertIsNone(values[900])
+        self.assertIsNone(values[785])
+
+        # The owner answers #951 and #950 passes its check: the labels change, the field follows.
+        issues[950]["labels"] = []
+        issues[951]["labels"] = ["awaiting: device check"]
+        client.writes.clear()
+        run(client)
+        values = {n: item["values"].get("Waiting for") for n, item in sr.read_items(client, "openzigs", 1).items()}
+        self.assertIsNone(values[950])
+        self.assertEqual(values[951], "Check it works")
+        self.assertEqual(sorted(written_fields(client)), [(950, "Waiting for"), (951, "Waiting for")])
+
+    def test_waiting_for_is_written_with_tier_and_area_before_dates(self):
+        issues = corpus()
+        issues[785]["labels"].append("awaiting: owner")
+        stale = {"Start": "2026-01-01", "Target": "2026-01-02"}
+        board = {
+            16: {"id": "PVTI_16", "values": dict(stale, **{"Tier": "Now", "Kind": "Epic", "Area": "racing",
+                                                          "Progress %": 40.0, "Sub-issues done": "10 of 23"})},
+            785: {"id": "PVTI_785", "values": dict(stale, **{"Tier": "Now", "Kind": "Issue", "Area": "racing"})},
+            901: {"id": "PVTI_901", "values": dict(stale, **{"Tier": "Unranked", "Kind": "Epic"})},
+        }
+        saved = sr.MAX_MUTATIONS
+        sr.MAX_MUTATIONS = 1
+        try:
+            client = FakeClient(issues, items=board, area_options=["racing"],
+                                date_fields={"Start": "DATE", "Target": "DATE"})
+            run(client)
+        finally:
+            sr.MAX_MUTATIONS = saved
+        self.assertEqual(written_fields(client), [(785, "Waiting for")])
+
+    def test_a_board_without_the_field_is_not_written(self):
+        issues = corpus()
+        issues[785]["labels"].append("awaiting: owner")
+        client = FakeClient(issues, area_options=["racing"], waiting_field=False)
+        run(client)
+        self.assertNotIn("Waiting for", client.board[785]["values"])
+        self.assertFalse(any(v.get("field") == "F_waiting" for _, v in client.writes))
+
     def test_status_update_posted_once_a_week(self):
         client = FakeClient(corpus(), area_options=["racing"],
                             updates=[{"createdAt": "2026-10-10T00:00:00Z", "status": "AT_RISK"}])
@@ -748,6 +834,173 @@ class RunBudget(unittest.TestCase):
         self.assertLessEqual(sr.MAX_MUTATIONS, sr.HOURLY_WRITE_CAP)
         self.assertLess(sr.MAX_MUTATIONS * sr.MUTATION_INTERVAL_S, 3600)
 
+    def test_retry_pauses_fit_the_jobs_30_minutes(self):
+        # 450 writes took about 12 minutes on run 48373039570 (1.6 s each); the
+        # pauses for retries (#4169) come on top, inside timeout-minutes: 30.
+        self.assertLess(sr.MAX_MUTATIONS * 1.6 + sr.RETRY_WAIT_BUDGET_S, 30 * 60)
+
+
+def http_error(code, reason, body=b"", headers=None):
+    import urllib.error
+    return urllib.error.HTTPError(sr.API_URL, code, reason, headers or {}, io.BytesIO(body))
+
+
+class Response(io.BytesIO):
+    """What urlopen returns: a readable body, a context manager, and headers."""
+
+    def __init__(self, payload, headers=None):
+        super().__init__(json.dumps(payload).encode())
+        self.headers = headers or {}
+
+
+class Retry(unittest.TestCase):
+    """#4169: a transient failure is sent again; anything else fails as before."""
+
+    def client_answering(self, *answers):
+        """A real Client whose urlopen raises or returns each answer in turn."""
+        import urllib.request
+        sent = []
+
+        def urlopen(request, timeout):
+            answer = answers[len(sent)]
+            sent.append(request)
+            if isinstance(answer, BaseException):
+                raise answer
+            return answer
+
+        saved = urllib.request.urlopen
+        urllib.request.urlopen = urlopen
+        self.addCleanup(setattr, urllib.request, "urlopen", saved)
+        client = sr.Client("t", False)
+        client.paused = []
+        client.sleep = client.paused.append
+        client.sent = sent
+        return client
+
+    def query(self, client):
+        out = io.StringIO()
+        with redirect_stdout(out):
+            return client.query("query{viewer{login}}"), out.getvalue()
+
+    def test_one_503_then_success_is_written_and_read_back_through_the_board(self):
+        # The 2026-12-08 run: one 503 with an empty body, part-way through the writes.
+        client = FakeClient(corpus())
+        paused = []
+        client.sleep = paused.append
+        real, failed = client._send, []
+
+        def send(query, variables):
+            if query is sr.SET_VALUE and not failed:
+                failed.append(variables)
+                raise sr.http_failure(http_error(503, "Service Unavailable"), 0)
+            return real(query, variables)
+
+        client._send = send
+        out = run(client)
+        self.assertEqual(paused, [sr.RETRY_PAUSE_S])
+        self.assertIn("retrying in 5 s: GitHub API HTTP 503 Service Unavailable", out)
+        # Read back through the board's own read path: the write the 503 met is there.
+        items = sr.read_items(client, "openzigs", 1)
+        self.assertEqual(items[16]["values"], {"Tier": "Now", "Kind": "Epic", "Area": "racing",
+                                               "Progress %": 43.0, "Sub-issues done": "10 of 23",
+                                               "Start": "2026-08-30", "Target": "2026-11-01"})
+        retried = failed[0]
+        number = next(n for n, i in items.items() if i["id"] == retried["item"])
+        self.assertIn(FIELD_NAMES[retried["field"]], items[number]["values"])
+
+    def test_502_503_504_and_a_reset_are_sent_again_with_a_growing_pause(self):
+        import urllib.error
+        client = self.client_answering(
+            http_error(502, "Bad Gateway"), http_error(504, "Gateway Timeout"),
+            urllib.error.URLError(ConnectionResetError(54, "Connection reset by peer")),
+            Response({"data": {"viewer": {"login": "bot"}}}))
+        data, out = self.query(client)
+        self.assertEqual(data, {"viewer": {"login": "bot"}})
+        self.assertEqual(client.paused, [5, 10, 20])
+        self.assertIn("retrying in 20 s: GitHub API connection reset", out)
+        # A reset while the response is read reaches us unwrapped.
+        client = self.client_answering(ConnectionResetError(), Response({"data": {}}))
+        self.assertEqual(self.query(client)[0], {})
+        self.assertEqual(client.paused, [5])
+
+    def test_it_gives_up_after_max_attempts_and_fails_as_before(self):
+        client = self.client_answering(*[http_error(503, "Service Unavailable")] * sr.MAX_ATTEMPTS)
+        with self.assertRaises(sr.GraphQLError) as caught:
+            self.query(client)
+        self.assertIs(type(caught.exception), sr.GraphQLError)
+        self.assertEqual(str(caught.exception), "GitHub API HTTP 503 Service Unavailable (gave up after 4 tries)")
+        self.assertEqual(len(client.sent), sr.MAX_ATTEMPTS)
+        self.assertEqual(client.paused, [5, 10, 20])
+
+    def test_other_failures_are_not_sent_again(self):
+        import urllib.error
+        for error in (http_error(500, "Internal Server Error"), http_error(401, "Unauthorized"),
+                      http_error(403, "Forbidden", b'{"message":"Resource not accessible by integration"}'),
+                      urllib.error.URLError("Name or service not known"),
+                      Response({"errors": [{"message": "Could not resolve to a node"}]})):
+            client = self.client_answering(error, Response({"data": {}}))
+            with self.assertRaises(sr.GraphQLError):
+                self.query(client)
+            self.assertEqual((len(client.sent), client.paused), (1, []))
+
+    def test_a_secondary_rate_limit_waits_retry_after(self):
+        limited = b'{"message":"You have exceeded a secondary rate limit. Please wait a few minutes."}'
+        client = self.client_answering(http_error(403, "Forbidden", limited, {"retry-after": "37"}),
+                                       Response({"data": {"ok": 1}}))
+        self.assertEqual(self.query(client)[0], {"ok": 1})
+        self.assertEqual(client.paused, [37])
+        # The message alone is enough, and the pause is then a minute.
+        client = self.client_answering(http_error(403, "Forbidden", limited), Response({"data": {"ok": 1}}))
+        self.assertEqual(self.query(client)[0], {"ok": 1})
+        self.assertEqual(client.paused, [60])
+
+    def test_a_200_with_the_rate_limit_error_waits_a_minute_then_longer(self):
+        error = {"errors": [{"message": "You have exceeded a secondary rate limit."}]}
+        client = self.client_answering(Response(error), Response(error), Response({"data": {"ok": 1}}))
+        self.assertEqual(self.query(client)[0], {"ok": 1})
+        self.assertEqual(client.paused, [60, 120])
+        # retry-after on the 200 is honoured too.
+        client = self.client_answering(Response(error, {"retry-after": "3"}), Response({"data": {"ok": 1}}))
+        self.assertEqual(self.query(client)[0], {"ok": 1})
+        self.assertEqual(client.paused, [3])
+
+    def test_server_wait(self):
+        self.assertEqual(sr.server_wait({"retry-after": "12"}, 1000), 12)
+        self.assertEqual(sr.server_wait({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1090"}, 1000), 90)
+        self.assertEqual(sr.server_wait({"x-ratelimit-remaining": "0", "x-ratelimit-reset": "900"}, 1000), 0)
+        self.assertIsNone(sr.server_wait({"x-ratelimit-remaining": "3", "x-ratelimit-reset": "1090"}, 1000))
+        self.assertIsNone(sr.server_wait({"retry-after": "Wed, 21 Oct 2026 07:28:00 GMT"}, 1000))
+        self.assertIsNone(sr.server_wait({}, 1000))
+        self.assertIsNone(sr.server_wait(None, 1000))
+
+    def test_a_wait_past_the_runs_allowance_fails_now(self):
+        # A primary limit's reset can be most of an hour away: past the token's life.
+        error = {"errors": [{"type": "RATE_LIMITED", "message": "API limit exceeded"}]}
+        client = self.client_answering(
+            Response(error, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": str(int(time.time()) + 3000)}))
+        with self.assertRaises(sr.GraphQLError) as caught:
+            self.query(client)
+        self.assertIn("pause would pass the run's 600 s for retries", str(caught.exception))
+        self.assertEqual(client.paused, [])
+        # The allowance is for the whole run, not each request.
+        client = self.client_answering(*[http_error(503, "x", headers={"retry-after": "250"})] * 3)
+        with self.assertRaises(sr.GraphQLError):
+            self.query(client)
+        self.assertEqual(client.paused, [250, 250])
+
+    def test_a_create_is_not_sent_again_after_a_5xx_but_is_after_a_rate_limit(self):
+        client = self.client_answering(http_error(502, "Bad Gateway"))
+        with self.assertRaises(sr.GraphQLError) as caught, redirect_stdout(io.StringIO()):
+            client.mutate("post status update", sr.STATUS_UPDATE)
+        self.assertIn("a create is not sent twice", str(caught.exception))
+        self.assertEqual((len(client.sent), client.paused), (1, []))
+        client = self.client_answering(http_error(403, "Forbidden", headers={"retry-after": "2"}),
+                                       Response({"data": {"createProjectV2Field": {}}}))
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(client.mutate("create date field Start", sr.CREATE_DATE_FIELD),
+                             {"createProjectV2Field": {}})
+        self.assertEqual(client.paused, [2])
+
 
 class Token(unittest.TestCase):
     def test_missing_token_is_refused(self):
@@ -793,7 +1046,8 @@ class Token(unittest.TestCase):
         urllib.request.urlopen = fail
         try:
             with self.assertRaises(sr.GraphQLError) as caught:
-                sr.Client("t", False).query("query{viewer{login}}")
+                # One send: Retry covers what query makes of it after its tries (#4169).
+                sr.Client("t", False)._send("query{viewer{login}}", {})
         finally:
             urllib.request.urlopen = saved
         self.assertEqual(str(caught.exception), "GitHub API HTTP 503 Service Unavailable")

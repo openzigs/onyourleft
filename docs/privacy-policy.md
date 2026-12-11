@@ -1036,9 +1036,11 @@ side camera's picture itself, in the Android app. What is different on an iPhone
 - **The App Store's privacy label.** Apple's label lists what an app collects in Apple's sense:
   data that leaves the device and is kept for longer than it takes to answer the request. It lists,
   as **Data Linked to You** and for **App Functionality**: Coarse Location, Precise Location,
-  Health, Fitness, Name, User ID, Device ID, Photos or Videos, and Other User Content. Each leaves
-  your device only as this policy describes: your internet address with a map request or a request
-  to an instance, and the rest only when you connect to an instance and use what sends it. Coarse
+  Health, Fitness, Name, User ID, Email Address, Device ID, Photos or Videos, and Other User
+  Content. Each leaves your device only as this policy describes: your internet address with a map
+  request or a request to an instance, and the rest only when you connect to an instance and use
+  what sends it. Email Address is the recovery address you may add on the Instance screen, or the
+  address an instance that requires one asks for when you sign up. Coarse
   Location is that internet address. Apple counts an internet address as linked to you, because
   privacy law treats it as personal data, although we do not link Cloudflare's record of it to your
   rides or to any account. **No data is used to track you.** Apple's label has no place for data

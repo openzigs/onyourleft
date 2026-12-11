@@ -304,6 +304,8 @@ describe('a suspended rider’s own data, from the Instance screen (#1517)', () 
     await activateWithKeyboard(buttonNamed(YOUR_DATA_TEXT.keep));
     await settle();
     expect(mounted?.container.textContent).not.toContain(YOUR_DATA_TEXT.confirm);
+    // #4209: Keep hands focus back to the press that opened the confirmation.
+    expect(document.activeElement).toBe(buttonNamed(YOUR_DATA_TEXT.erase));
     await activateWithKeyboard(buttonNamed(YOUR_DATA_TEXT.erase));
     await settle();
     await activateWithKeyboard(buttonNamed(YOUR_DATA_TEXT.confirmErase));
