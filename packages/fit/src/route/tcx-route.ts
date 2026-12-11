@@ -46,6 +46,7 @@ import { finiteNumber, quantity } from '../xml/values';
 import type { CoursePointKind, RouteCoursePoint } from './course-point';
 import { coursePointKindOfTcxType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
+import { refuseImplausibleElevations } from './plausible-elevation';
 
 interface PartialPlace {
   latitude: number | undefined;
@@ -139,7 +140,8 @@ function readCoordinate(
  * carries a DOCTYPE, that ends mid-element, or whose root is not
  * `<TrainingCenterDatabase>`.
  * @throws {RouteError} for a well-formed document that does not describe a
- * route: no track points, none with a position, or no elevation anywhere.
+ * route: no track points, none with a position, no elevation anywhere, or a
+ * height no road is at.
  */
 export function decodeTcxRoute(text: string, options?: RouteProfileOptions): DecodedRoute {
   const faults: ActivityXmlError[] = [];
@@ -283,6 +285,8 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
             'LatitudeDegrees and LongitudeDegrees pair, so there is no line to follow',
     );
   }
+
+  refuseImplausibleElevations(points, 'TCX');
 
   return { name, profile: routeProfile(points, options), coursePoints, faults };
 }

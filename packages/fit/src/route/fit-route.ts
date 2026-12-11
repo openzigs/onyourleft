@@ -62,6 +62,7 @@ import { FIELD, GLOBAL_MESSAGE } from '../decode/profile';
 import type { RouteCoursePoint } from './course-point';
 import { coursePointKindOfFitType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
+import { refuseImplausibleElevations } from './plausible-elevation';
 
 /**
  * The container faults that make a route unbelievable, and so are thrown.
@@ -151,7 +152,8 @@ function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint[
  * too short, a bad header size or signature, a bad checksum, truncated, a
  * record running off the end, or a record no definition describes.
  * @throws {RouteError} for a readable file that does not describe a route: no
- * records, none with a position, or no elevation anywhere.
+ * records, none with a position, no elevation anywhere, or a height no road is
+ * at.
  */
 export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions): DecodedRoute {
   const faults: FitDecodeError[] = [];
@@ -211,6 +213,8 @@ export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions)
             'latitude and longitude pair, so there is no line to follow',
     );
   }
+
+  refuseImplausibleElevations(points, 'FIT file');
 
   return {
     name,

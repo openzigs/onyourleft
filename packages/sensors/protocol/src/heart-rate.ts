@@ -65,6 +65,22 @@ export const BODY_SENSOR_LOCATION: GattUuid = '00002a38-0000-1000-8000-00805f9b3
 const RR_TICKS_PER_SECOND = 1024;
 
 /**
+ * The heart rate above which a reading is a decode fault rather than a rider —
+ * #4284.
+ *
+ * The posture of `MAX_PLAUSIBLE_POWER_WATTS` and `MAX_PLAUSIBLE_CADENCE_RPM`:
+ * the 16-bit field carries up to 65 535 bpm, `beatsPerMinute` rejects only a
+ * negative, and a heart rate feeds the heart-rate-hold block, which steers a
+ * trainer's resistance from it. The highest heart rates measured in people are
+ * a little above 220 bpm, so 250 drops no real reading.
+ *
+ * {@link decodeHeartRateMeasurement} still returns the figure — it is a
+ * decoder, and a test of the 16-bit flag needs a value above 255 — and
+ * {@link heartRateProfile} is where it is dropped, before the sink.
+ */
+export const MAX_PLAUSIBLE_HEART_RATE_BPM = 250;
+
+/**
  * Whether the strap can tell it is against skin, and whether it currently is.
  *
  * Three states rather than a boolean, because the two flag bits encode three
@@ -159,6 +175,11 @@ export const heartRateProfile: GattProfile = {
     if (reading.sensorContact === 'not-detected') {
       // The strap can tell, and it is not on. Reporting its zero would put a
       // resting heart rate of nought into the middle of a ride.
+      return;
+    }
+    if (reading.heartRate > MAX_PLAUSIBLE_HEART_RATE_BPM) {
+      // A mis-walked or hostile packet, not a pulse: dropped, as an
+      // implausible power or cadence is, so it never reaches a hold block.
       return;
     }
     sink['heart-rate'](reading.heartRate);

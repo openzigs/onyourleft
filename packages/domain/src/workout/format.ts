@@ -344,7 +344,7 @@ function readVersion(document: Record<string, unknown>): FileVersion {
   if (declared !== 1 && declared !== 2 && declared !== 3) {
     throw new WorkoutError(
       'unsupported-version',
-      `this workout file is version ${JSON.stringify(declared)} and this program reads versions ` +
+      `this workout file gives its version as ${echoedValue(declared)} and this program reads versions ` +
         `${String(WORKOUT_FILE_FIRST_VERSION)} to ${String(WORKOUT_FILE_VERSION)}. A newer ` +
         'version of On Your Left will open it.',
     );
@@ -379,7 +379,7 @@ function refuseUnknownKeys(
     if (!known.has(key)) {
       throw new WorkoutError(
         'unknown-field',
-        `${where} carries "${key}", which is not part of this format. This program refuses a ` +
+        `${where} carries "${echoed(key)}", which is not part of this format. This program refuses a ` +
           'field it does not understand rather than ignoring it, because a field it ignored ' +
           'might be the one that changes what the workout does.',
       );
@@ -397,10 +397,21 @@ function decodeBlock(raw: unknown, index: number, version: FileVersion): Workout
   const record = asObject(raw, where);
 
   const kind = record['kind'];
+  if (typeof kind !== 'string') {
+    // #4284: a fixed phrase rather than `String(kind)`, which recurses through
+    // a nested array — and a deeply nested one is a stack overflow, a
+    // `RangeError` the import screen does not catch, where it should be a
+    // refusal it does.
+    throw new WorkoutError(
+      'unknown-block',
+      `${where} has a "kind" that is not text, so it names no block this program knows how to ` +
+        `ride. The kinds it knows are ${Object.keys(BLOCK_FIELDS).join(', ')}.`,
+    );
+  }
   if (!isKnownKind(kind)) {
     throw new WorkoutError(
       'unknown-block',
-      `${where} is a "${String(kind)}" block, which this program does not know how to ride. ` +
+      `${where} is a "${echoed(kind)}" block, which this program does not know how to ride. ` +
         `The kinds it knows are ${Object.keys(BLOCK_FIELDS).join(', ')}.`,
     );
   }
@@ -521,6 +532,33 @@ function readOptionalCue<Key extends 'cadence' | 'hardCadence' | 'easyCadence'>(
   } as Partial<Record<Key, CadenceCue>>;
 }
 
+/**
+ * The most of the file's own text a message repeats — #4284.
+ *
+ * A message names what the file holds, so a rider can find it; a key, a kind
+ * or a value is the file's to choose, and up to {@link MAXIMUM_WORKOUT_FILE_CHARACTERS}
+ * long. Eighty characters is enough to recognise and short enough for a toast.
+ */
+const ECHO_LIMIT_CHARACTERS = 80;
+
+/** Some of the file's text, cut to {@link ECHO_LIMIT_CHARACTERS} with an ellipsis. */
+function echoed(text: string): string {
+  return text.length > ECHO_LIMIT_CHARACTERS ? `${text.slice(0, ECHO_LIMIT_CHARACTERS)}…` : text;
+}
+
+/**
+ * A value from the file, as a bounded phrase.
+ *
+ * A list or an object is named rather than printed: `JSON.stringify` recurses,
+ * and a deeply nested array that `JSON.parse` accepted overflows the stack on
+ * the way back out.
+ */
+function echoedValue(value: unknown): string {
+  if (Array.isArray(value)) return 'a list';
+  if (typeof value === 'object' && value !== null) return 'an object';
+  return echoed(String(JSON.stringify(value)));
+}
+
 function isKnownKind(value: unknown): value is WorkoutBlock['kind'] {
   return typeof value === 'string' && Object.hasOwn(BLOCK_FIELDS, value);
 }
@@ -529,7 +567,7 @@ function readString(value: unknown, where: string): string {
   if (typeof value !== 'string' || value.trim() === '') {
     throw new WorkoutError(
       'not-a-workout-file',
-      `${where} must be some text; this file has ${JSON.stringify(value)}`,
+      `${where} must be some text; this file has ${echoedValue(value)}`,
     );
   }
   return value;
@@ -543,7 +581,7 @@ function readNumber(value: unknown, where: string): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new WorkoutError(
       'not-a-workout-file',
-      `${where} must be a number; this file has ${JSON.stringify(value)}`,
+      `${where} must be a number; this file has ${echoedValue(value)}`,
     );
   }
   return value;

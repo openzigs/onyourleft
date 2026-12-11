@@ -28,6 +28,7 @@ import type { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
 import { trackPointsOf } from '../xml/track';
 import type { RouteCoursePoint } from './course-point';
+import { refuseImplausibleElevations } from './plausible-elevation';
 
 /**
  * A route as a GPX, TCX or FIT document carried it, and the profile built from
@@ -95,6 +96,8 @@ export function decodeGpxRoute(text: string, options?: RouteProfileOptions): Dec
             'and lon pair, so there is no line to follow',
     );
   }
+
+  refuseImplausibleElevations(points, 'GPX');
 
   return {
     name: activity.name,
