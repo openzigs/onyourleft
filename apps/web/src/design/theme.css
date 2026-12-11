@@ -240,9 +240,13 @@
    * aliases so that the fallback chain is written once.
    *
    * The chain is Capacitor's own documented one. `--safe-area-inset-*` is what
-   * its Android shell injects, because `env()` reports wrong values in a
+   * its Android shell injected, because `env()` reports wrong values in a
    * WebView older than 140; `env()` is the standard, and is zero unless
    * `index.html` says `viewport-fit=cover`; `0px` is every desktop browser.
+   * ⚠️ Since #3594 the shell injects nothing (`capacitor.config.ts`
+   * §`SystemBars`, `insetsHandling: 'native'`): on an older WebView it pads
+   * the WebView and reports zero through `env()` instead. The property stays
+   * first in the chain because the ride harness sets it (`setSafeArea`).
    */
   --oyl-safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
   --oyl-safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
@@ -7018,7 +7022,7 @@ select.oyl-input {
  * world with a bar cut out of it is not full-bleed — and every PANEL is held
  * clear of them by `.oyl-hud`'s padding.
  * ⚠️ A headless Chromium reports zero for all four, so `ride.browser.spec.ts`
- * sets the same custom properties Capacitor's shell injects and measures the
+ * sets the same custom properties Capacitor's shell injected (until #3594) and measures the
  * panels moving; what the owner's tablet actually reports is for
  * `docs/validation/0002-android-shell-and-game.md` to record, because no gate
  * here can.
@@ -12253,6 +12257,67 @@ html:has(.oyl-open-world__go) {
 @media (min-width: 46rem) and (min-height: 47rem) and (orientation: portrait) {
   .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__group-target {
     display: none;
+  }
+}
+
+/*
+ * #3594: A GROUP RIDE ON A TABLET ON ITS SIDE WITH ANDROID'S BARS SHOWN —
+ * ***Sit in* stands beside *Pull off left***, as on a phone (§"#3496"
+ * above), once the HUD has less room than the owner's full screen.
+ *
+ * The bars take their height from the HUD in one of two ways, and a media
+ * query sees neither: Android pads the WebView, which shrinks the viewport
+ * (1280×732 on the owner's tablet), or it draws them over it and reports
+ * them as safe-area insets, which `.oyl-hud`'s padding takes (36 and 32 px).
+ * So the HUD is the container here, and the query is ITS height, the room
+ * left inside its padding: 784 px at the owner's full-screen 1280×800, 732
+ * with the insets and 716 with the viewport shrunk. With *Sit in* under
+ * *Pull off left* the actions panel ran 28 px below a 1280×732 stage, and
+ * the totals strip, the map, the recent graph and the sound row with it
+ * (`ride-hud-group.browser.spec.ts` §"#3594", measured in the pinned
+ * Chromium). With the insets instead it fitted there with 23 px to spare,
+ * but the owner's report had the strip 10 px off an 800 px screen, so on
+ * the tablet's own fonts that was not enough. The pair in one row is a row
+ * shorter, and every control stays: the pull length, *Slower* and *Faster*,
+ * the trainer line and the sounds.
+ *
+ * Under 49 rem, the owner's full-screen room, so full screen the two stay
+ * stacked as the owner saw them in #3371. ⚠️ A 4:3 tablet full screen,
+ * 1024×768, has 752 px of room and so has the pair in one row too, with
+ * nothing else changed. On a group ride only, and only
+ * on a tablet on its side: `container-type: size` contains the HUD's layout,
+ * and every other ride keeps the HUD it had. Its size is the stage's, never
+ * its content's (`position: absolute; inset: 0` above), so the containment
+ * changes no box. Taller than 30 rem, because the phone's rule already holds
+ * below it.
+ */
+@media (min-width: 46rem) and (height > 30rem) and (orientation: landscape) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] {
+    container: oyl-hud / size;
+  }
+}
+
+@container oyl-hud (height < 49rem) {
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) {
+    grid-template-columns: repeat(2, max-content);
+    column-gap: var(--oyl-space-sm);
+  }
+
+  /* Every other row spans both columns, in document order under the pair:
+     the touch lock's sentence, the pull length, the target, its limit. */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item:has(> .oyl-hud__pull-off) > * {
+    grid-column: 1 / -1;
+  }
+
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item > .oyl-hud__pull-off {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  /* *Sit in*, the one other button among the item's children. */
+  .oyl-game--riding .oyl-hud[data-oyl-group-ride] .oyl-hud__item > .oyl-hud__pull-off ~ button {
+    grid-column: 2;
+    grid-row: 1;
   }
 }
 

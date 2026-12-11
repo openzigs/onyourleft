@@ -24,11 +24,16 @@ import {
   stripCellFaults,
   stripPlaceFaults,
 } from './ride-hud-faults';
+import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, resolvedInsets } from './insets';
+import type { StageMeasurement } from './ride-harness';
 import {
   OVERLAY_VIEWPORTS,
+  SUBPIXEL_TOLERANCE,
   TABLET_VIEWPORTS,
   bothWays,
+  describeItem,
   measure,
+  named,
   openRide,
   sharedRide,
   type Viewport,
@@ -672,6 +677,137 @@ for (const viewport of PLANNING_LINE_VIEWPORTS) {
       await expect(pull).toHaveValue('60');
     } finally {
       await context.close();
+    }
+  });
+}
+
+/**
+ * #3594 — ANDROID'S SYSTEM BARS SHOWN MID-RIDE. On the owner's tablet during
+ * a group ride, the bottom of the HUD — the totals strip, the route panel's
+ * map and recent graph, the actions panel's sound row — ran off the screen
+ * while Android's status and navigation bars were shown, and fitted again
+ * once they were hidden. The bars take their room from the HUD in one of two
+ * ways, and this case rides through both, on ONE page, after the ride has
+ * started full screen:
+ *
+ * 1. **drawn over the WebView**, reported as the safe-area insets the owner's
+ *    tablet reads (`insets.ts` §`PIXEL_TABLET_LANDSCAPE_INSETS`): every panel
+ *    whole between the two;
+ * 2. **taken off the WebView**, the viewport shrunk by the same 68 px to
+ *    1280×732: every panel whole inside it;
+ * 3. and hidden again: the full screen's layout back.
+ *
+ * With the set-up the owner rode — the totals strip and the sounds — in the
+ * full arrangement and in focus, both ways (#1120). Every control stays
+ * drawn throughout: *Pull off left*, *Sit in*, the pull length, *Slower* and
+ * *Faster*, the sounds and the strip. Where the room is short of the owner's
+ * full screen *Sit in* stands beside *Pull off left* (`theme.css` §"#3594");
+ * full screen it is under it, as the owner saw it in #3371. Without that
+ * rule, step 2 ran the actions panel and the route panel 28 px below the
+ * stage in the full arrangement, measured in the pinned Chromium.
+ */
+const OWNER_TABLET = OVERLAY_VIEWPORTS.find((each) => each.width === 1280 && each.height === 800);
+
+/** What a group ride with the strip and the sounds draws, and must keep drawing as the room shrinks. */
+const BARS_SHOWN_DRAWN = [
+  ...ALWAYS_DRAWN,
+  ...GROUP_READINGS_DRAWN,
+  ...GROUP_CONTROLS_DRAWN,
+  ...PULL_LENGTH_DRAWN,
+  ...GROUP_TARGET_DRAWN,
+  'sound: Mute sounds',
+  ...STRIP_LABELS.map((label) => `totals: ${label}`),
+];
+
+/** Whether *Sit in* is on *Pull off left*'s row, to its right, or under it. */
+function sitInPlace(seen: StageMeasurement): 'beside' | 'under' | 'elsewhere' {
+  const pullOff = named(seen.items, 'control: Pull off left').box;
+  const sitIn = named(seen.items, 'control: Sit in').box;
+  if (Math.abs(sitIn.top - pullOff.top) <= SUBPIXEL_TOLERANCE && sitIn.left >= pullOff.right) {
+    return 'beside';
+  }
+  return sitIn.top >= pullOff.bottom ? 'under' : 'elsewhere';
+}
+
+/** The ride's faults at this viewport, and every control it must draw, drawn whole. */
+function barsShownFaults(seen: StageMeasurement, viewport: Viewport): string[] {
+  const { clipped } = sizeFaults(seen, viewport);
+  const names = seen.items.map((each) => each.name);
+  return [
+    ...groupFaults(seen, viewport),
+    ...BARS_SHOWN_DRAWN.filter((name) => !names.includes(name) || clipped.includes(name)).map(
+      (name) => `not drawn whole: ${name}`,
+    ),
+  ];
+}
+
+for (const [arrangement, query] of [
+  ['the full arrangement', '?group=ride&totals=strip&sounds=on'],
+  ['focus', '?group=ride&arrangement=focus&totals=strip&sounds=on'],
+] as const) {
+  test(`#3594 a group ride keeps every panel on the screen as Android's bars are shown mid-ride — ${arrangement}`, async ({
+    page,
+  }, testInfo) => {
+    if (OWNER_TABLET === undefined) throw new Error('no 1280×800 viewport');
+    const shrunk: Viewport = {
+      ...OWNER_TABLET,
+      name: 'the owner’s tablet with the bars taken off the WebView — 1280×732',
+      height:
+        OWNER_TABLET.height -
+        PIXEL_TABLET_LANDSCAPE_INSETS.top -
+        PIXEL_TABLET_LANDSCAPE_INSETS.bottom,
+    };
+    await openRide(page, OWNER_TABLET, query);
+
+    // Full screen, as the ride started: whole, and the pair stacked as the owner saw it.
+    for (const [how, seen] of await bothWays(page)) {
+      expect(barsShownFaults(seen, OWNER_TABLET), `full screen, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `full screen, ${how}`).toBe('under');
+    }
+
+    // 1. The bars drawn over the WebView: the insets arrive mid-ride.
+    await applyInsets(page, PIXEL_TABLET_LANDSCAPE_INSETS);
+    expect(await resolvedInsets(page)).toEqual(PIXEL_TABLET_LANDSCAPE_INSETS);
+    const clear = {
+      top: PIXEL_TABLET_LANDSCAPE_INSETS.top,
+      bottom: OWNER_TABLET.height - PIXEL_TABLET_LANDSCAPE_INSETS.bottom,
+    };
+    for (const [how, seen] of await bothWays(page)) {
+      const faults = barsShownFaults(seen, OWNER_TABLET);
+      console.log(`#3594 ${arrangement}, insets, ${how}: faults ${faults.join('; ')}`);
+      expect(faults, `insets, ${how}`).toEqual([]);
+      const underABar = seen.panels.filter(
+        (panel) =>
+          panel.box.width * panel.box.height > 1 &&
+          (panel.box.top < clear.top - SUBPIXEL_TOLERANCE ||
+            panel.box.bottom > clear.bottom + SUBPIXEL_TOLERANCE),
+      );
+      expect(underABar.map(describeItem), `insets, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `insets, ${how}`).toBe('beside');
+      expect(seen.totals, `insets, ${how}`).toEqual(STRIP_LABELS);
+    }
+
+    // 2. The bars taken off the WebView: the insets gone, the viewport shrunk by them.
+    await applyInsets(page, NO_INSETS);
+    expect(await resolvedInsets(page)).toEqual(NO_INSETS);
+    await page.setViewportSize({ width: shrunk.width, height: shrunk.height });
+    for (const [how, seen] of await bothWays(page)) {
+      const faults = barsShownFaults(seen, shrunk);
+      console.log(`#3594 ${arrangement}, ${shrunk.name}, ${how}: faults ${faults.join('; ')}`);
+      expect(faults, `${shrunk.name}, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `${shrunk.name}, ${how}`).toBe('beside');
+      expect(seen.totals, `${shrunk.name}, ${how}`).toEqual(STRIP_LABELS);
+    }
+    // Written to the test's output too, so a local run leaves the file for the owner.
+    const path = testInfo.outputPath(`3594-1280x732-${arrangement.replaceAll(' ', '-')}.png`);
+    await page.screenshot({ path });
+    await testInfo.attach(`3594-1280x732-${arrangement}`, { path, contentType: 'image/png' });
+
+    // 3. The bars hidden again: the full screen's layout back.
+    await page.setViewportSize({ width: OWNER_TABLET.width, height: OWNER_TABLET.height });
+    for (const [how, seen] of await bothWays(page)) {
+      expect(barsShownFaults(seen, OWNER_TABLET), `full screen again, ${how}`).toEqual([]);
+      expect(sitInPlace(seen), `full screen again, ${how}`).toBe('under');
     }
   });
 }

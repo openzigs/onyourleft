@@ -366,7 +366,7 @@ declare global {
       readonly measure: () => StageMeasurement;
       /** The control. @see this file's header */
       readonly unstage: () => void;
-      /** What Capacitor's Android shell injects. @see theme.css §--oyl-safe-top */
+      /** What Capacitor's Android shell injected until #3594. @see theme.css §--oyl-safe-top */
       readonly setSafeArea: (pixels: number) => void;
       /** #439's control: the shell's old `min-height: 100vh`. @see restoreFullHeightShell */
       readonly restoreFullHeightShell: () => void;
