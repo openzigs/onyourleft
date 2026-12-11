@@ -125,12 +125,15 @@ What it does, in short (the script's header says why for each):
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
   answering anyone else. No packet is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts, adding the new rules before it removes any old ones, and tries
-  again until it works, after 30 seconds at first and every 5 minutes in the end. The cap needs `iptables` and `ip6tables` on the nft backend,
-  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
-  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
-  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
-  Caddy also closes a connection that sends no request header within 10 seconds;
+  rules back each time Docker starts, and tries again until it works, after 30 seconds at first and
+  every 5 minutes in the end. It adds the new rules before it removes an old one; only a chain that
+  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so a rule
+  of the cap is never removed while it is the only one of its kind. The cap needs `iptables` and
+  `ip6tables` on the nft backend, as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a
+  container can reset its counts): if `iptables --version` says `legacy`, run
+  `sudo update-alternatives --set iptables /usr/sbin/iptables-nft` and the same for `ip6tables`
+  (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
+  header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny

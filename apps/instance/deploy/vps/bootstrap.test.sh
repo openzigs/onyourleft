@@ -702,6 +702,8 @@ bounded() {
   c="$(tr ' ' '\n' <<< "${counts}")"
   ! grep -q "0 " <<< "${codes}" && ! grep -qx 0 <<< "${c}" && [ "$(sort -n <<< "${c}" | tail -n 1)" -le "$1" ]
 }
+# peak: the most rules of ours any of those runs left.
+peak() { tr ' ' '\n' <<< "${counts}" | sort -n | tail -n 1; }
 new_box
 run_bootstrap
 printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
@@ -723,11 +725,78 @@ printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
 printf '2\n' > "${S}/ip6tables-fails-insert-always"
 fault_runs 8
 check "the cap's unit: the second -I failing on every run, eight runs: each fails, and the chain holds at most 3n rules of ours" \
-  'bounded 6 && [ "$(ours6)" -gt 4 ]'
+  'bounded 6 && [ "$(peak)" -gt 4 ]'
 rm "${S}/ip6tables-fails-insert-always"
 run_cap_unit
 check "the cap's unit: once the second -I works again, one run leaves exactly the wanted rules" \
   '[ "${code}" -eq 0 ] && capped_chains'
+
+# The trim removes only copies (#4274). The whole cap under a rule not ours,
+# and the second IPv6 -I failing on every run: the /48 rule that works stays
+# in after every run, through the trims, and the first run that works heals it.
+# held48: how many rules of the cap per /48 the IPv6 chain holds.
+held48() { grep -c -- '--connlimit-mask 48 .*--comment onyourleft-connection-cap' "${S}/ip6tables"; }
+new_box
+run_bootstrap
+{ printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n'; cap_rule 256 64; cap_rule 1024 48; } > "${S}/ip6tables"
+printf '2\n' > "${S}/ip6tables-fails-insert-always"
+codes=""
+counts=""
+per48=""
+for _ in $(seq 8); do
+  run_cap_unit
+  codes="${codes}${code} "
+  counts="${counts}$(ours6) "
+  per48="${per48}$(held48) "
+done
+check "the cap's unit: the cap under a RETURN, the second -I failing, eight runs: each fails, the trim fires, and the /48 rule is there after every run" \
+  'bounded 6 && [ "$(peak)" -gt 4 ] && ! grep -qw 0 <<< "${per48}"'
+rm "${S}/ip6tables-fails-insert-always"
+run_cap_unit
+check "the cap's unit: the cap under a RETURN, once the second -I works again: one run leaves the cap at the head, the RETURN after it" \
+  '[ "${code}" -eq 0 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; cap_rule 1024 48; printf -- "-A DOCKER-USER -j RETURN\n")" ]'
+
+# Which copy the trim keeps: the first of each rule, the one that matches
+# first, and every rule of which there is one. Five rules of ours, three of
+# them copies of the head rule below a RETURN; the second -I failing.
+# run_cap_unit_err: run_cap_unit, with the script's stderr kept in ${err}.
+run_cap_unit_err() {
+  err="$(PATH="${tmp}/bin:${PATH}" OYL_FAKE_STATE="${S}" OYL_VPS_TEST_ROOT="${ROOT}" \
+    sh "${ROOT}/usr/local/sbin/onyourleft-connection-cap" 2>&1 > /dev/null)"
+  code=$?
+}
+copies6() { printf -- '-N DOCKER-USER\n'; cap_rule 256 64; printf -- '-A DOCKER-USER -j RETURN\n'; cap_rule 256 64; cap_rule 256 64; cap_rule 256 64; cap_rule 1024 48; }
+new_box
+run_bootstrap
+copies6 > "${S}/ip6tables"
+printf '2\n' > "${S}/ip6tables-fails-insert-always"
+run_cap_unit_err
+check "the cap's unit: the trim keeps the first of each rule and the only /48 one, then inserts" \
+  '[ "${code}" -ne 0 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; cap_rule 256 64; printf -- "-A DOCKER-USER -j RETURN\n"; cap_rule 1024 48)" ]'
+check "the cap's unit: the trim says so on stderr, with the count and no address" \
+  '[ "${err}" = "ip6tables: DOCKER-USER holds 5 rules of the cap; removing their copies" ]'
+
+# The trim's own -D failing stops the run there: no other -D, no -I.
+new_box
+run_bootstrap
+copies6 > "${S}/ip6tables"
+: > "${S}/ip6tables-fails-delete"
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: the trim's first -D failing is its non-zero exit, with no other -D and no -I" \
+  '[ "${code}" -ne 0 ] && [ "$(grep -c "^ip6tables ip6tables -D " "${S}/actions")" -eq 1 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
+
+# Two faults at once (#4274): deletes that report success and delete nothing,
+# and inserts that never read back. The read-back after the trim stops each
+# run before it inserts, so ten runs leave the chain bounded.
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
+: > "${S}/ip6tables-rewords-inserts"
+: > "${S}/ip6tables-loses-deletes"
+fault_runs 10
+check "the cap's unit: deletes lost and inserts reworded, ten runs: each fails, and the chain holds at most 3n rules of ours" \
+  'bounded 6'
 
 # A rule not ours at the head, with stale copies of ours below it, more than
 # twice n of them: repaired in one run, and never without a cap on the way.
@@ -736,9 +805,10 @@ run_bootstrap
 { printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n'; cap_rule 64 32; cap_rule 128 32; cap_rule 256 32; } > "${S}/iptables"
 printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' > "${S}/ip6tables"
 rm -f "${S}/iptables-cap-counts" "${S}/ip6tables-cap-counts"
-run_cap_unit
+run_cap_unit_err
 check "the cap's unit: a RETURN at the head over three stale rules of ours: one run leaves the cap at the head, the RETURN after it" \
   '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j RETURN"'
+check "the cap's unit: three distinct rules of ours, no copy: no trim, and nothing on stderr" '[ -z "${err}" ]'
 check "the cap's unit: a RETURN over three stale rules of ours: the chain is never without a cap on the way" 'no_window'
 
 # Deletes by number trust one read of the chain: a final read-back decides.
