@@ -29,7 +29,10 @@
  *   plugin's `No device found.` carries no reason. So "another app may hold
  *   it" is said wherever it is a likely cause — beside *not found*, and as the
  *   cause of a connection that did not come up — rather than as a diagnosis
- *   this program cannot make.
+ *   this program cannot make. #3605 adds {@link heldElsewhere} for the three
+ *   shapes in which a sensor this phone KNOWS could not be reached — a
+ *   remembered id retrieval answered nothing for, a connect that timed out,
+ *   and the platform's "not found" or "busy" — still as a "may".
  * - **Receiving power but not taking control** — the trainer answered Request
  *   Control with `0x05` Control Not Permitted ({@link controlRefusalWords}).
  *   That one IS told apart: it is the machine's own answer.
@@ -42,6 +45,8 @@
  */
 
 import { isSensorError } from '@onyourleft/sensors';
+
+import type { PairingRole } from './controller';
 
 /** Which half of a pairing failed. */
 export type PairingStep =
@@ -110,11 +115,45 @@ export function servicesNotRead(name: string): string {
   );
 }
 
+/** What each kind of sensor is called in {@link heldElsewhere}. */
+const HELD_KIND: Readonly<Record<PairingRole, string>> = {
+  trainer: 'trainer',
+  'heart-rate': 'heart rate strap',
+  'power-meter': 'power meter',
+  'speed-cadence': 'speed or cadence sensor',
+};
+
+/**
+ * A sensor this phone knows that could not be reached — #3605: retrieval of a
+ * remembered id answered nothing, or a connect timed out or was refused as
+ * "not found" or "busy" (`device-unreachable`). Many trainers and straps take
+ * one or two links at a time, and in spike #3602 the cause was another device
+ * still holding the trainer, so that is what it says — as a "may", because
+ * neither stack says why.
+ *
+ * ⚠️ **Names the kind, never the device.** No advertised name and no id: the
+ * sentence goes to the screen and can end up in a log or a bug report, and a
+ * device id on Android is the sensor's Bluetooth address (SECURITY.md).
+ */
+export function heldElsewhere(role: PairingRole): string {
+  const kind = HELD_KIND[role];
+  return (
+    `This ${kind} may be connected to another device or app. Disconnect it there (or turn the ` +
+    `${kind} off and on), then try again.`
+  );
+}
+
 /**
  * What a failed *Pair* says. `name` is the chosen device's advertised name,
- * already on the screen, and only read for a failure after the chooser.
+ * already on the screen, and only read for a failure after the chooser; `role`
+ * is the kind of sensor the rider was pairing.
  */
-export function pairingFailureWords(error: unknown, step: PairingStep, name: string): string {
+export function pairingFailureWords(
+  error: unknown,
+  step: PairingStep,
+  name: string,
+  role: PairingRole,
+): string {
   if (!isSensorError(error)) {
     return error instanceof Error ? error.message : String(error);
   }
@@ -132,6 +171,9 @@ export function pairingFailureWords(error: unknown, step: PairingStep, name: str
     case 'services-unresolved':
       // Only a connect raises it, so it is always the linking half.
       return servicesNotRead(name);
+    case 'device-unreachable':
+      // #3605: only a connect raises it too. The kind, not the name.
+      return heldElsewhere(role);
     case 'adapter-unavailable':
       // ⚠️ The Android transport reports a connect that failed as
       // `adapter-unavailable` (`apps/mobile/src/ble/transport.ts` §`connect`),
