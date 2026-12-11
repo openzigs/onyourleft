@@ -77,7 +77,7 @@ describe('#1038 — every file picker is named with the words on its button', ()
         check();
         // #3642, #3648: Settings' pickers are in its groups and Files' in its
         // Import job, each checked while it is open.
-        await visitEverySelection(route, check);
+        await visitEverySelection(route, check, data === 'populated');
         expect(faults).toEqual([]);
       });
     }

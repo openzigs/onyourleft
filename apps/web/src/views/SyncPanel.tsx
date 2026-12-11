@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useId, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { ConfirmDialog } from '../design/ConfirmDialog';
@@ -194,6 +195,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
   const [admitRefusal, setAdmitRefusal] = useState<string | undefined>(undefined);
   const headingId = useId();
   const keysHeadingId = useId();
+  const heading = usePanelHeading(headingId);
 
   const availability = port.availability();
   if (availability.kind === 'none') return null;
@@ -219,8 +221,8 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
 
   const report = outcome?.kind === 'synced' ? outcome.report : undefined;
   return (
-    <section className="oyl-panel" aria-labelledby={headingId}>
-      <h2 id={headingId}>{SYNC_HEADING}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{SYNC_HEADING}</h2>
       {availability.kind === 'closed' ? (
         <StatusMessage tone="warning" label="Sync needs the card">
           {availability.text}

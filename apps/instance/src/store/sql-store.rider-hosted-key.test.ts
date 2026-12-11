@@ -8,8 +8,11 @@
  * (`StoreHarness.read`).
  */
 
+import { DatabaseSync } from 'node:sqlite';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { openSqlStore } from './open-sql-store.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
@@ -18,7 +21,7 @@ import {
   registrationFixture,
   type StoreHarness,
 } from './testing/index.ts';
-import type { SealedHostedModelKey } from './sql-store.ts';
+import { MASKING_SYNC_KEY, type SealedHostedModelKey, type SqlStore } from './sql-store.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -163,5 +166,83 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
     expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
     // And only theirs.
     expect(await harness.read((store) => store.getHostedConsent(ATHLETE_B))).toBeDefined();
+  });
+});
+
+describe('a withdrawn consent takes the masking list in its own transaction (#4277)', () => {
+  const CONSENT = { athleteId: ATHLETE_A, origin: 'https://models.example', recordedAt: 7 };
+  const AT = 1_790_000_500;
+  /** Every statement the store runs, so a test can see the list was scrubbed. */
+  const statements: string[] = [];
+
+  async function listed(): Promise<StoreHarness> {
+    const h = await createStoreHarness((path) =>
+      openSqlStore(path, { onQuery: (each) => statements.push(each) }),
+    );
+    await h.write(async (store) => {
+      for (const athleteId of [ATHLETE_A, ATHLETE_B]) {
+        await store.registerAthlete(registrationFixture(athleteId));
+        await store.putHostedConsent({ ...CONSENT, athleteId });
+        await store.putSyncItem({
+          athleteId,
+          kind: 'masking',
+          key: MASKING_SYNC_KEY,
+          body: new TextEncoder().encode('{"words":["a-street-name"],"zones":[]}'),
+          digest: '1'.padStart(64, '0'),
+          now: 6,
+        });
+      }
+    });
+    statements.length = 0;
+    return h;
+  }
+
+  /** When the athlete's list was tombstoned, or `null` while it is live. */
+  const listDeletedAt = (h: StoreHarness, athleteId: string) =>
+    h.read(async (store) => {
+      const item = await store.getSyncItem(athleteId, 'masking', MASKING_SYNC_KEY);
+      return item === undefined ? undefined : item.deletedAt;
+    });
+
+  const clear = (...args: Parameters<SqlStore['clearHostedConsent']>) =>
+    harness!.write((store) => store.clearHostedConsent(...args));
+
+  it('withdraws the consent and tombstones its athlete’s list alone, scrubbed', async () => {
+    harness = await listed();
+    expect(await clear(ATHLETE_A, { at: AT })).toBe(true);
+    expect(
+      statements.filter((each) => /secure_delete\s*=\s*on/i.test(each)),
+      'the list’s body is scrubbed as a sync delete’s is',
+    ).toHaveLength(1);
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await listDeletedAt(harness, ATHLETE_A)).toBe(AT);
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_B))).toBeDefined();
+    expect(await listDeletedAt(harness, ATHLETE_B)).toBeNull();
+  });
+
+  it('tombstones the list even with no consent to withdraw, as a rider’s own withdrawal does', async () => {
+    harness = await listed();
+    await clear(ATHLETE_A);
+    expect(await listDeletedAt(harness, ATHLETE_A), 'the control: no list asked for').toBeNull();
+    expect(await clear(ATHLETE_A, { at: AT })).toBe(false);
+    expect(await listDeletedAt(harness, ATHLETE_A)).toBe(AT);
+  });
+
+  it('is one transaction: a list tombstone that fails keeps the consent too', async () => {
+    harness = await listed();
+    const raw = new DatabaseSync(harness.path);
+    try {
+      for (const event of ['INSERT', 'UPDATE', 'DELETE']) {
+        raw.exec(
+          `CREATE TRIGGER refuse_masking_${event.toLowerCase()} BEFORE ${event} ON sync_item
+           BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+        );
+      }
+    } finally {
+      raw.close();
+    }
+    await expect(clear(ATHLETE_A, { at: AT })).rejects.toThrow();
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(CONSENT);
+    expect(await listDeletedAt(harness, ATHLETE_A)).toBeNull();
   });
 });

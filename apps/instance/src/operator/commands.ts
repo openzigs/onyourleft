@@ -327,6 +327,20 @@ export interface OffBoxWatchdog {
   readonly bytesPerSecond: number;
   /** The copier's command line, before `<from> <to>`: {@link COPIER} unless a test's. */
   readonly copier?: readonly string[];
+  /**
+   * Starts the watchdog's timer for `ms` and answers what cancels it:
+   * {@link startTimer} unless a test's, which fires it on a condition rather
+   * than the wall clock (#4280).
+   */
+  readonly timer?: (ms: number, fire: () => void) => () => void;
+}
+
+/** The watchdog's timer on the wall clock. */
+export function startTimer(ms: number, fire: () => void): () => void {
+  const timer = setTimeout(fire, ms);
+  return () => {
+    clearTimeout(timer);
+  };
 }
 
 /**
@@ -361,24 +375,25 @@ async function copyOffBox(
   to: string,
   limitMs: number,
   copier: readonly string[],
+  timer: (ms: number, fire: () => void) => () => void,
 ): Promise<'copied' | 'stopped' | 'failed'> {
   const [command = process.execPath, ...args] = copier;
   // No output: the copier's errors would name paths (`log.ts`'s rule).
   const child = spawn(command, [...args, from, to], { stdio: 'ignore' });
   return new Promise((resolve) => {
     let stopped = false;
-    const watchdog = setTimeout(() => {
+    const cancel = timer(limitMs, () => {
       stopped = true;
       child.kill('SIGKILL');
-    }, limitMs);
+    });
     child.once('error', () => {
       // Only a child that never started ends here; a running one ends at `exit`.
       if (child.pid !== undefined) return;
-      clearTimeout(watchdog);
+      cancel();
       resolve('failed');
     });
     child.once('exit', (code) => {
-      clearTimeout(watchdog);
+      cancel();
       resolve(stopped ? 'stopped' : code === 0 ? 'copied' : 'failed');
     });
   });
@@ -712,6 +727,7 @@ async function takeBackup(
         partialCopy,
         offBoxLimitMs(sizeBytes, watchdog),
         watchdog.copier ?? COPIER,
+        watchdog.timer ?? startTimer,
       );
       if (copied === 'stopped') offBoxHung = true;
       if (copied !== 'copied') throw new Error('the off-box copy did not finish');

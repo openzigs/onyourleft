@@ -1706,6 +1706,54 @@ ul.oyl-sections.oyl-game-courses__list {
   max-width: var(--oyl-measure);
 }
 
+/*
+ * The Instance screen is a list–detail route once connected (#3650). Before
+ * that it is one flow, laid out as it was while the route was `sections`: its
+ * view marks the flow `.oyl-instance-flow`, and `main` takes the two rules
+ * above for it.
+ */
+.oyl-main--list-detail:has(> .oyl-instance-flow) {
+  max-width: none;
+  container: oyl-pane / inline-size;
+}
+
+.oyl-main--list-detail:has(> .oyl-instance-flow)
+  > :is(p, details, .oyl-note, [data-oyl-kept-visible]) {
+  max-width: var(--oyl-measure);
+}
+
+/*
+ * A section names addresses — a model service's, a server's — that have no
+ * place to break: at 390 px with the text twice its size the hosted-model
+ * section's consent headline was 423 px wide (#3650, measured in
+ * `list-detail.browser.spec.ts`). Such a word breaks where it must.
+ */
+[data-oyl-instance-section] {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Owner ruling 2026-12-10 (#3650): a section is headed by its panel's own
+ * heading, not its label above it. Inside the panel's padding that heading sat
+ * 24 px below the list's heading beside it (#730,
+ * `list-detail.browser.spec.ts`), so a section's panels lose their own chrome,
+ * as Settings' do inside its card (§`.oyl-settings-card .oyl-panel`), and sit
+ * on the pane's `surface` as every other list–detail route's detail does. A
+ * rule in `border` divides one panel from the next.
+ */
+[data-oyl-instance-section] > .oyl-panel {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+[data-oyl-instance-section] > .oyl-panel + .oyl-panel {
+  border-top: 1px solid var(--oyl-color-border);
+  margin-top: var(--oyl-space-md);
+  padding-top: var(--oyl-space-md);
+}
+
 .oyl-list-detail__detail {
   container: oyl-pane / inline-size;
 }
@@ -5763,10 +5811,13 @@ input[type='checkbox'][role='switch']:disabled {
 }
 
 @media (min-width: 60rem) {
-  .oyl-chooser__loadout .oyl-game__weather .oyl-chips__options > label {
-    flex: 1 1 0;
-    max-inline-size: max-content;
-    text-wrap: balance;
+  /* The wide layout's own condition, both halves (#4235, §"Wide" below). */
+  @container oyl-chooser (min-width: 50rem) {
+    .oyl-chooser__loadout .oyl-game__weather .oyl-chips__options > label {
+      flex: 1 1 0;
+      max-inline-size: max-content;
+      text-wrap: balance;
+    }
   }
 }
 
@@ -7128,13 +7179,16 @@ select.oyl-input {
  * #3587: two tiles only while each is at least 10 rem wide. A media query's
  * rem is the browser's initial 16 px, not the page's, so at 200 % text an
  * 800 px tablet kept two 8.5 rem tiles and a one-word name wider than what a
- * tile leaves beside its radio broke inside the word — "Bellwet / her" in a
+ * tile leaves beside its radio broke inside the word — "Bellweth / er" in a
  * wider system face. This track's rem is the page's: larger text, fewer
- * tiles. The narrowest two-tile row at the default size is 11.25 rem (a
- * 1024×768 window), so no default layout changes. `max(…, 34%)` is more than
- * a third, so never three; `auto-fill` keeps the second track when there is
- * one route, which stays half the row; `min(100%, …)` never widens a track
- * past the row, which is 0 px in the wide chooser at 200 % (#4235).
+ * tiles. At the default size it moves one layout: the wide chooser's cards'
+ * column in a window about 960 to 983 px wide (304 to 327 px) is short of two
+ * 10 rem tiles and the gap, so it holds one tile where it held two; from 984
+ * px it holds two again. `max(…, 34%)` is more than a third, so never three;
+ * `auto-fill` keeps the second track when there is one route, which stays
+ * half the row; `min(100%, …)` never widens a track past the row, which is
+ * under 10 rem where the text outgrows the window (300 px in a 600×800 window
+ * at 250 % text).
  */
 @media (min-width: 37.5rem) and (min-height: 30rem) {
   .oyl-chooser__cards {
@@ -7527,67 +7581,88 @@ select.oyl-input {
  * route's layout is `prose` (`shell/routes.ts`), and that is what this undoes,
  * for the chooser alone and only from 60 rem: `:has()` finds the chooser
  * inside this `main`, which no other route renders.
+ *
+ * ⚠️ **And only where the chooser itself has room for two columns — #4235.**
+ * A media query's rem is the browser's default size, so at twice the text size
+ * (`html { font-size: 200% }`) 60 rem is still 960 px while every track below
+ * doubles: the loadout's `minmax(20rem, 32rem)` took the whole row at 1032,
+ * 1024 and 1280 px and left the cards' column 0 px, every card 4 px wide and
+ * its name one letter to a line. A container query's rem is the root's, so
+ * the cards go beside the loadout only when the chooser's `main` (a query
+ * container, as `.oyl-main--sections` is) holds 50 rem — the loadout's widest
+ * track and the gap, 33.5 rem, and a cards' column of 16.5. Where it does not,
+ * the chooser keeps the one-column layout it has below 60 rem. At the default
+ * size this holds at every width the media query admits (a 960 px window
+ * leaves 840 px, 52.5 rem), so nothing there moves; at 200 % it wants 1600 px
+ * and at 150 % 1200. `pre-ride.browser.spec.ts` §"#3587" reads the chosen
+ * names at 1032, 1024 and 1280 px at 200 %.
  */
+.oyl-main--prose:has(.oyl-chooser) {
+  container: oyl-chooser / inline-size;
+}
+
 @media (min-width: 60rem) {
   .oyl-main--prose:has(.oyl-chooser) {
     max-width: none;
   }
 
-  .oyl-chooser {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem);
-    grid-template-areas:
-      'lead lead'
-      'heading loadout'
-      'cards loadout';
-    grid-template-rows: auto auto 1fr;
-    column-gap: var(--oyl-space-lg);
-    align-items: start;
-  }
+  @container oyl-chooser (min-width: 50rem) {
+    .oyl-chooser {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem);
+      grid-template-areas:
+        'lead lead'
+        'heading loadout'
+        'cards loadout';
+      grid-template-rows: auto auto 1fr;
+      column-gap: var(--oyl-space-lg);
+      align-items: start;
+    }
 
-  .oyl-chooser > .oyl-chooser__lead {
-    grid-area: lead;
-  }
+    .oyl-chooser > .oyl-chooser__lead {
+      grid-area: lead;
+    }
 
-  .oyl-chooser > h2 {
-    grid-area: heading;
-  }
+    .oyl-chooser > h2 {
+      grid-area: heading;
+    }
 
-  .oyl-chooser > .oyl-chooser__routes {
-    grid-area: cards;
-  }
+    .oyl-chooser > .oyl-chooser__routes {
+      grid-area: cards;
+    }
 
-  .oyl-chooser > .oyl-chooser__loadout {
-    grid-area: loadout;
-  }
+    .oyl-chooser > .oyl-chooser__loadout {
+      grid-area: loadout;
+    }
 
-  /*
+    /*
    * Two boxes to a row in the loadout's column: a pacer's box beside its
    * switch, and the wind's speed beside its direction (inside *Advanced*
    * since #3647).
    */
-  .oyl-chooser__loadout > .oyl-game__pacer,
-  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    column-gap: var(--oyl-space-md);
-    align-items: end;
-  }
+    .oyl-chooser__loadout > .oyl-game__pacer,
+    .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      column-gap: var(--oyl-space-md);
+      align-items: end;
+    }
 
-  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > label:first-child,
-  .oyl-chooser__loadout > div > .oyl-game__problem,
-  .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > .oyl-game__problem {
-    grid-column: 1 / -1;
-  }
+    .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > label:first-child,
+    .oyl-chooser__loadout > div > .oyl-game__problem,
+    .oyl-chooser__loadout .oyl-advanced__panel > .oyl-game__wind > .oyl-game__problem {
+      grid-column: 1 / -1;
+    }
 
-  /*
+    /*
    * #2723, the owner's ruling: the AI pacer's switch, its consent and its
    * button take the loadout's whole width, under the pacer's switch and its
    * box. In the pacer's second row's first column they were 224 px wide at
    * 1024×600, and the consent ran to 17 lines.
    */
-  .oyl-chooser__loadout > .oyl-game__pacer > .oyl-game__ai-pacer {
-    grid-column: 1 / -1;
+    .oyl-chooser__loadout > .oyl-game__pacer > .oyl-game__ai-pacer {
+      grid-column: 1 / -1;
+    }
   }
 }
 

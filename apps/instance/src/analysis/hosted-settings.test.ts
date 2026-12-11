@@ -8,6 +8,14 @@
  * never undone. The race is a store whose consent read lets one write in
  * after it answers, over a real database file; each result is read back
  * through a fresh connection (`StoreHarness.read`) and through the settings.
+ *
+ * #4277 (a Fable audit of the overnight instance merges): the rider's own
+ * withdrawal takes the masking list with it in ONE transaction too, so a
+ * consent and list the rider sends between the two are never split, the list
+ * tombstoned while the new consent stands. The rider's writes are made to
+ * land right after the withdrawal commits, by a store whose
+ * `clearHostedConsent` runs them then, and are read back as a hosted job
+ * reads them (`hosted.ts` §`readMaskingGuard`), through a fresh connection.
  */
 
 import { existsSync } from 'node:fs';
@@ -24,6 +32,7 @@ import {
   type StoreHarness,
 } from '../store/testing/index.ts';
 import { MASKING_SYNC_KEY, type SealedHostedModelKey, type SqlStore } from '../store/sql-store.ts';
+import { readMaskingGuard } from './hosted.ts';
 import { importSecretKey } from './hosted-key.ts';
 import { createHostedSettings, type HostedSettings, type HostedStatus } from './hosted-settings.ts';
 
@@ -236,5 +245,102 @@ describe('a refused consent’s withdrawal leaves no bytes behind (#4213)', () =
     );
     expect(await listHeld()).toBe(false);
     expect(after).not.toContain(LABEL);
+  });
+});
+
+/** A, withdrawing their own consent. */
+const WITHDRAWING: Caller = {
+  athleteId: ATHLETE_A,
+  deviceKey: 'device-of-a',
+  tokenSha256: 'token-of-a',
+  standing: 'active',
+};
+
+/** A's list, sent as the app sends it after a consent. */
+const sendList = (store: SqlStore, now: number) =>
+  store.putSyncItem({
+    athleteId: ATHLETE_A,
+    kind: 'masking',
+    key: MASKING_SYNC_KEY,
+    body: new TextEncoder().encode(JSON.stringify({ words: ['a-street-name'], zones: [] })),
+    digest: String(now).padStart(64, '0'),
+    now,
+  });
+
+/**
+ * `store`, but every withdrawal of a consent is followed, before the settings
+ * go on, by `between`: the rider's own consent POST and list upload.
+ */
+function interleaving(store: SqlStore, between: () => Promise<void>): SqlStore {
+  return new Proxy(store, {
+    get(target, property, receiver) {
+      if (property !== 'clearHostedConsent')
+        return Reflect.get(target, property, receiver) as unknown;
+      return async (...args: Parameters<SqlStore['clearHostedConsent']>) => {
+        const withdrawn = await target.clearHostedConsent(...args);
+        await between();
+        return withdrawn;
+      };
+    },
+  });
+}
+
+/** A holds a consent at the operator's origin and a list. */
+async function withdrawing(
+  settingsOver: (store: SqlStore) => SqlStore,
+  call: (settings: HostedSettings) => Promise<unknown>,
+): Promise<void> {
+  harness = await createStoreHarness();
+  await harness.write(async (store) => {
+    await store.registerAthlete(registrationFixture(ATHLETE_A));
+    await store.registerAthlete(registrationFixture(ATHLETE_B));
+    await store.putHostedConsent({ athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 9 });
+    await sendList(store, 10);
+    await call(
+      createHostedSettings({
+        store: settingsOver(store),
+        secret: () => Promise.resolve(undefined),
+        now: () => 30_000,
+      }),
+    );
+  });
+}
+
+describe('the rider’s own withdrawal takes the list in the same transaction (#4277)', () => {
+  it('keeps the consent and list the rider sends meanwhile', async () => {
+    const recorded = { athleteId: ATHLETE_A, origin: ORIGIN, recordedAt: 20 };
+    let sent = false;
+    await withdrawing(
+      (store) =>
+        interleaving(store, async () => {
+          if (sent) return;
+          sent = true;
+          // On another device: the rider agrees again and sends the list.
+          await store.putHostedConsent(recorded);
+          await sendList(store, 21);
+        }),
+      (settings) => settings.withdrawConsent(WITHDRAWING),
+    );
+    expect(sent, 'the control: the rider’s writes landed between the two').toBe(true);
+    expect(await harness!.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(recorded);
+    expect(await harness!.read((store) => readMaskingGuard(store, ATHLETE_A))).toEqual({
+      words: ['a-street-name'],
+      zones: [],
+    });
+  });
+
+  it('with nothing sent since, takes the list with it', async () => {
+    await withdrawing(
+      (store) => store,
+      async (settings) => {
+        expect((await settings.withdrawConsent(WITHDRAWING)).consent).toBeNull();
+      },
+    );
+    expect(await harness!.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await harness!.read((store) => readMaskingGuard(store, ATHLETE_A))).toBeUndefined();
+    const held = await harness!.read((store) =>
+      store.getSyncItem(ATHLETE_A, 'masking', MASKING_SYNC_KEY),
+    );
+    expect(held?.deletedAt).toBe(30);
   });
 });
