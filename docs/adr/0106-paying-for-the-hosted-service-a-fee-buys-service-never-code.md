@@ -386,8 +386,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      is done with the hosted box's re-pricing in
      [#3519](https://github.com/openzigs/onyourleft/issues/3519): the box is OVHcloud US VPS-1 at
      $5.35 a month with no commitment, not the Hetzner figure the model inherits.
-- **2026-12-10** — **Proposed, for the owner (#3987): D-2's free write-ups follow the person's
-  confirmed email address, not only the account.** D-2 says the free write-ups are given *"once per
+- **2026-12-10** — **Accepted by the owner on 2026-12-10 (#3987): D-2's free write-ups follow the
+  person's confirmed email address, not only the account.** D-2 says the free write-ups are given *"once per
   account"* and that *"the instance keeps no record of a deleted account to check against"*. So a
   rider who erased their account and registered again got them again, inside the spend ceiling but
   from the beta's shared allowance (#3976's recorded decision 6). Built in #3987's pull request
@@ -410,7 +410,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   4. **What it does not stop:** a second mailbox, or a sub-address (`name+tag@`), is another
      address. The invite-only beta and ADR 0105 D-4.3's sign-up cost remain what limits that.
 
-  The questions, each with a recommendation:
+  **The owner's ruling of 2026-12-10**, given on #3987's pull request, answers the four questions
+  below, each as recommended: (1) the tie to the confirmed recovery address is accepted, with its
+  privacy cost; (2) the HMAC key stays in the database for the beta, to be revisited before
+  registration opens; (3) the row is kept for as long as the instance runs; (4) `name+tag@` counts
+  as its own address for now.
+
+  The questions as they were put, each with its recommendation:
   1. **Accept the tie to the confirmed address**, and its privacy cost in point 3. *Recommended:*
      accept; the alternatives (a phone number, a payment card, a device identifier) each cost more
      privacy or are not held at all.
