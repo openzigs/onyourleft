@@ -175,6 +175,19 @@ const LOOP: RidableRoute = {
   attempts: 0,
 };
 
+/**
+ * A loop of about 125 m, half of {@link LOOP}: the lap line a group is ridden
+ * past (#3369). Its lap line is behind the rider in about 25 s rather than 42 s
+ * of quarter-second frames, which under coverage was the case's whole cost
+ * (#3540).
+ */
+const SHORT_LOOP: RidableRoute = {
+  id: 'route-short-loop',
+  name: 'Short loop',
+  profile: circuitRoute(20, () => 0),
+  attempts: 0,
+};
+
 /** A short level road with a finish, reached inside a minute: where the group ride ends. */
 const SHORT: RidableRoute = {
   id: 'route-short',
@@ -1120,30 +1133,39 @@ describe('what a group ride is not offered beside — ADR 0101 D-1.5', () => {
       GROUP_RIDE_STORAGE_KEY,
       JSON.stringify({ on: true, targetSpeed: 30 / 3.6, bots: 5 }),
     );
-    await open({ route: LOOP, port: ridePort() });
+    await open({ route: SHORT_LOOP, port: ridePort() });
     expect(groupSwitch()?.disabled).toBe(false);
     expect(groupSwitch()?.checked).toBe(true);
     expect(speedBox()?.value).toBe('30');
     // The lap race is still offered beside it, off.
     expect(toggle('Ride a lap race')?.checked).toBe(false);
     await clickThrough(rideButton());
-    // 80 s: the 250 m loop's lap line is behind the rider well inside it.
-    const factors = await frames(320);
-    const lap = LOOP.profile.totalDistance;
-    expect(seen.simulations[0]?.state.ride.distance ?? 0).toBeGreaterThan(lap);
+    // Ride until the lap line is behind the rider, then ten seconds more: no
+    // more frames than that, which were this case's cost under coverage
+    // (#3540). The bound only stops a rider who never gets there.
+    const lap = SHORT_LOOP.profile.totalDistance;
+    const ridden = () => seen.simulations[0]?.state.ride.distance ?? 0;
+    for (let frame = 0; frame < 240 && ridden() <= lap; frame += 1) await frames(1);
+    expect(ridden()).toBeGreaterThan(lap);
+    const factors = await frames(40);
     // The group is still there on the second lap: drawn, drafting the rider, and kept.
     expect(lastFrame()?.raceBots).toHaveLength(5);
-    expect(Math.min(...factors.slice(-40))).toBeLessThan(1);
+    expect(Math.min(...factors)).toBeLessThan(1);
     expect(facts.at(-1)?.bots).toBe(5);
-    // And its plan still advances: the ledger stays inside its full band of
-    // the plan (20 s), where a plan stuck at the lap's end would read the
-    // group later by every second ridden past the lap line.
+    // And its plan still advances: the ledger stays within half a lap's
+    // planned time of the plan, where a plan stuck at the lap's end would read
+    // the group later by every second ridden past the lap line, and a plan
+    // that forgot the lap behind it would read it a whole lap's time late.
+    // Half a lap, not the ledger's full band (20 s): one lap of this loop is
+    // under 20 s, so the band could not tell either apart (#3540).
     const session = seen.session as GroupRideSession;
     // The front: the bot furthest along the road.
     const front = Math.max(...session.botIds.map((id) => session.state.bots[id]?.distanceM ?? 0));
     expect(front).toBeGreaterThan(lap);
+    // A lap at the group's average, from the setup rather than the plan under test.
+    const lapSeconds = lap / (30 / 3.6);
     const late = session.state.ledger.ridingSeconds - session.road.plan.plannedSecondsAt(front);
-    expect(Math.abs(late)).toBeLessThan(20);
+    expect(Math.abs(late)).toBeLessThan(lapSeconds / 2);
   });
 
   it('keeps the rider’s setting when another mode goes on while the group is not offered (#3369)', async () => {
