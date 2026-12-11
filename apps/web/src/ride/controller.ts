@@ -4961,8 +4961,14 @@ export function createRideController(options: RideControllerOptions): RideContro
         sensors.set(sensor.id, entry);
         listed.push({ entry, retry });
       }
+      // A kind with a sensor listed or already held is not told: an id that
+      // retrieval never answers again (a re-pair under a new id, a restored
+      // backup) must not contradict the one that came back.
+      const present = new Set([...sensors.values()].map((entry) => entry.role));
       for (const role of unreached) {
-        tell(heldElsewhere(role));
+        if (!present.has(role)) {
+          tell(heldElsewhere(role));
+        }
       }
       changed();
       for (const { entry, retry } of listed) {

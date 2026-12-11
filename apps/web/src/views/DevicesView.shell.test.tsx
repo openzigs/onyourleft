@@ -1340,6 +1340,27 @@ describe('#3605 — the Devices screen says a sensor may be held by another devi
       second.controller.dispose();
     });
 
+    it('a stale id of a kind whose other id came back says nothing', async () => {
+      const device = deviceStorage();
+      const first = openApp(platform, device);
+      await first.controller.pair('trainer');
+      await settle();
+      const live = first.remembered.list()[0]!.id;
+      // The same trainer, re-paired under a new id: the old one is never retrievable again.
+      first.remembered.remember({ id: deviceId('STALE-ID'), name: 'Old', role: 'trainer' });
+      first.controller.dispose();
+
+      const second = openApp(platform, device, { retrievable: new Set([live]) });
+      mounted = await mount(
+        <DevicesView capabilities={WEBVIEW} shell={second.port} controller={second.controller} />,
+      );
+      await settle();
+
+      expect(second.plugin.calls.some((call) => call.startsWith('connect'))).toBe(true);
+      expect(notice()).toBeUndefined();
+      second.controller.dispose();
+    });
+
     it.each([
       ['a connect that timed out', 'Connection timeout'],
       [
