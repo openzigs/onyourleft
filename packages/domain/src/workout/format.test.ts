@@ -344,6 +344,14 @@ describe('a hostile file gets a bounded refusal, never a crash — #4284', () =>
     expect(refusals[3]?.message).toContain(`this file has ${cut}`);
   });
 
+  it('does not cut a surrogate pair in half, leaving a lone high surrogate', () => {
+    // 79 characters, then an astral one whose two halves are the 80th and 81st.
+    const key = `${'x'.repeat(79)}\u{1F6B4}tail`;
+    const error = refusal(() => decodeWorkoutFile(reserialised({ ...documentOf(), [key]: 1 })));
+    expect(error.message.isWellFormed()).toBe(true);
+    expect(error.message).toContain(`carries "${'x'.repeat(79)}…", which`);
+  });
+
   it('repeats a short value whole', () => {
     const error = refusal(() =>
       decodeWorkoutFile(reserialised(withBlock({ kind: 'free-ride', seconds: '60' }))),

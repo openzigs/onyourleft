@@ -72,7 +72,10 @@ const RR_TICKS_PER_SECOND = 1024;
  * the 16-bit field carries up to 65 535 bpm, `beatsPerMinute` rejects only a
  * negative, and a heart rate feeds the heart-rate-hold block, which steers a
  * trainer's resistance from it. The highest heart rates measured in people are
- * a little above 220 bpm, so 250 drops no real reading.
+ * a little above 220 bpm in sinus rhythm, so 250 drops no reading a hold block
+ * should act on. An arrhythmia can run faster, and a strap that reports one
+ * faithfully shows nothing while it lasts; steering resistance from it would be
+ * worse.
  *
  * {@link decodeHeartRateMeasurement} still returns the figure — it is a
  * decoder, and a test of the 16-bit flag needs a value above 255 — and

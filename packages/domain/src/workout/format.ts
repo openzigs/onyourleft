@@ -541,9 +541,15 @@ function readOptionalCue<Key extends 'cadence' | 'hardCadence' | 'easyCadence'>(
  */
 const ECHO_LIMIT_CHARACTERS = 80;
 
-/** Some of the file's text, cut to {@link ECHO_LIMIT_CHARACTERS} with an ellipsis. */
+/**
+ * Some of the file's text, cut to {@link ECHO_LIMIT_CHARACTERS} with an ellipsis.
+ *
+ * The cut counts UTF-16 code units, so it can fall between the two halves of a
+ * surrogate pair; a high surrogate left at the end is dropped with its partner.
+ */
 function echoed(text: string): string {
-  return text.length > ECHO_LIMIT_CHARACTERS ? `${text.slice(0, ECHO_LIMIT_CHARACTERS)}…` : text;
+  if (text.length <= ECHO_LIMIT_CHARACTERS) return text;
+  return `${text.slice(0, ECHO_LIMIT_CHARACTERS).replace(/[\uD800-\uDBFF]$/u, '')}…`;
 }
 
 /**

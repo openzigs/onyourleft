@@ -29,11 +29,6 @@ export type RouteErrorCode =
   | 'no-distance'
   /** No point carries an elevation, so there is no profile to build. */
   | 'no-elevation'
-  /**
-   * An imported file carries a height no road is at (#4284). Raised by the
-   * importers in `@onyourleft/fit`, which judge a file; a profile never raises it.
-   */
-  | 'implausible-elevation'
   /** A construction option is outside what the profile can honour. */
   | 'invalid-option'
   /** `loop` was asserted for a route whose two ends are not the same place. */

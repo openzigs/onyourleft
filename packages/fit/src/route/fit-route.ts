@@ -62,7 +62,7 @@ import { FIELD, GLOBAL_MESSAGE } from '../decode/profile';
 import type { RouteCoursePoint } from './course-point';
 import { coursePointKindOfFitType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
-import { refuseImplausibleElevations } from './plausible-elevation';
+import { isPlausibleRouteElevation, ROUTE_ELEVATION_RANGE } from './plausible-elevation';
 
 /**
  * The container faults that make a route unbelievable, and so are thrown.
@@ -130,7 +130,20 @@ function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint[
   const found = field(message, FIELD.record.altitude);
   if (found?.numeric === undefined) return undefined;
   try {
-    return fitAltitudeToMetres(found.numeric);
+    const elevation = fitAltitudeToMetres(found.numeric);
+    if (isPlausibleRouteElevation(elevation)) return elevation;
+    // The field reaches about 12 600 m. A height no road is at is dropped like
+    // one the domain rejects (#4284); the message names the range, never the
+    // height.
+    faults.push(
+      new FitDecodeError(
+        'invalid-field-value',
+        found.byteOffset,
+        `a record altitude is outside ${ROUTE_ELEVATION_RANGE}, the range a road can be at; ` +
+          'the height is dropped',
+      ),
+    );
+    return undefined;
   } catch (cause) {
     if (!(cause instanceof UnitError)) throw cause;
     faults.push(
@@ -152,8 +165,7 @@ function elevationOf(message: FitMessage, faults: FitDecodeError[]): RoutePoint[
  * too short, a bad header size or signature, a bad checksum, truncated, a
  * record running off the end, or a record no definition describes.
  * @throws {RouteError} for a readable file that does not describe a route: no
- * records, none with a position, no elevation anywhere, or a height no road is
- * at.
+ * records, none with a position, or no plausible elevation anywhere.
  */
 export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions): DecodedRoute {
   const faults: FitDecodeError[] = [];
@@ -213,8 +225,6 @@ export function decodeFitRoute(bytes: Uint8Array, options?: RouteProfileOptions)
             'latitude and longitude pair, so there is no line to follow',
     );
   }
-
-  refuseImplausibleElevations(points, 'FIT file');
 
   return {
     name,
