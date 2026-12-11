@@ -26,8 +26,10 @@ import {
   type SideReportSample,
 } from './side-report';
 import {
+  HELD_OBSERVATION_KINDS,
   isReportSentence,
   isReportSummary,
+  REPORTED_OBSERVATION_KINDS,
   SIDE_OBSERVATION_KINDS,
   SIDE_OBSERVATION_SENTENCES,
   SIDE_OBSERVATION_VOCABULARY,
@@ -157,26 +159,10 @@ describe('one change at a time, and nothing else', () => {
       SIDE_OBSERVATION_SENTENCES.torso.increased,
     ],
     ['a lower upper body', { ...BASE, torso: 35 }, SIDE_OBSERVATION_SENTENCES.torso.decreased],
-    [
-      'a straighter knee at the bottom of the stroke',
-      { ...BASE, hipY: 0.46 },
-      SIDE_OBSERVATION_SENTENCES.knee.increased,
-    ],
-    [
-      'a more bent knee at the bottom of the stroke',
-      { ...BASE, hipY: 0.49 },
-      SIDE_OBSERVATION_SENTENCES.knee.decreased,
-    ],
     ['a straighter elbow', { ...BASE, elbow: 165 }, SIDE_OBSERVATION_SENTENCES.elbow.increased],
     ['a more bent elbow', { ...BASE, elbow: 130 }, SIDE_OBSERVATION_SENTENCES.elbow.decreased],
     ['the head further forward', { ...BASE, head: 0.2 }, SIDE_OBSERVATION_SENTENCES.head.increased],
     ['the head further back', { ...BASE, head: 0 }, SIDE_OBSERVATION_SENTENCES.head.decreased],
-    [
-      'sitting further forward',
-      { ...BASE, hipX: 0.46 },
-      SIDE_OBSERVATION_SENTENCES.saddle.increased,
-    ],
-    ['sitting further back', { ...BASE, hipX: 0.42 }, SIDE_OBSERVATION_SENTENCES.saddle.decreased],
   ];
 
   it.each(changes)('%s, and only that', (_what, late, sentence) => {
@@ -221,10 +207,73 @@ function without(
   }));
 }
 
+/**
+ * #3030: the knee and the saddle are compared and kept in the pose summary,
+ * and said by nothing, until #3027's ground truth shows their sentences fire
+ * on real changes. Each change here is one the report said before #3030.
+ */
+describe('the knee and saddle sentences are held (#3030)', () => {
+  const held: readonly [string, Posture, 'knee' | 'saddle', 1 | -1][] = [
+    ['a straighter knee at the bottom of the stroke', { ...BASE, hipY: 0.46 }, 'knee', 1],
+    ['a more bent knee at the bottom of the stroke', { ...BASE, hipY: 0.49 }, 'knee', -1],
+    ['sitting further forward', { ...BASE, hipX: 0.46 }, 'saddle', 1],
+    ['sitting further back', { ...BASE, hipX: 0.42 }, 'saddle', -1],
+  ];
+
+  it('holds exactly the knee and the saddle, and says the other three', () => {
+    expect([...HELD_OBSERVATION_KINDS].sort()).toEqual(['knee', 'saddle']);
+    expect(REPORTED_OBSERVATION_KINDS).toEqual(['torso', 'elbow', 'head']);
+  });
+
+  it.each(held)(
+    '%s: says nothing changed, and keeps the difference in the summary',
+    (_what, late, kind, sign) => {
+      for (const mirrored of [false, true]) {
+        const samples = session(BASE, late, 9, mirrored);
+        const { report: said, summary } = sideSessionFrom(samples, {
+          ...lookedAt(samples),
+          place: 'tablet',
+        });
+        expect(said).toStrictEqual({ summary: SIDE_REPORT_UNCHANGED, observations: [] });
+        const difference = summary?.differences[kind];
+        expect(difference, kind).toBeDefined();
+        expect(Math.sign(difference ?? 0)).toBe(sign);
+        expect(Math.abs(difference ?? 0)).toBeGreaterThanOrEqual(OBSERVATION_THRESHOLDS[kind]);
+      }
+    },
+  );
+
+  it('leaves no held sentence in the vocabulary, so a saved one is withheld on the ride’s page', () => {
+    for (const kind of HELD_OBSERVATION_KINDS) {
+      for (const sentence of Object.values(SIDE_OBSERVATION_SENTENCES[kind])) {
+        expect(isReportSentence(sentence), sentence).toBe(false);
+        expect(SIDE_OBSERVATION_VOCABULARY).not.toContain(sentence);
+      }
+    }
+  });
+
+  it('says the reported kinds alongside, and only them, when held kinds change too', () => {
+    const late = { ...BASE, torso: 60, elbow: 130, head: 0.25, hipX: 0.47, hipY: 0.46 };
+    expect(report(session(BASE, late))?.observations).toStrictEqual([
+      SIDE_OBSERVATION_SENTENCES.torso.increased,
+      SIDE_OBSERVATION_SENTENCES.elbow.decreased,
+      SIDE_OBSERVATION_SENTENCES.head.increased,
+    ]);
+  });
+
+  it('does not call the report partial for a held kind it could not compare', () => {
+    // No ankle anywhere: the knee and the saddle need it, and neither is said.
+    expect(report(without(session(BASE), 'ankle'))).toStrictEqual({
+      summary: SIDE_REPORT_UNCHANGED,
+      observations: [],
+    });
+  });
+});
+
 describe('what "nothing changed" claims (#561’s review, ADR 0030 R2)', () => {
   it('says only that the parts it could compare did not change, when some could not be compared', () => {
-    // No ankle anywhere: the knee and the saddle need it, the other three do not.
-    const samples = without(session(BASE), 'ankle');
+    // No ear anywhere: the head needs it, the torso and the elbow do not.
+    const samples = without(session(BASE), 'ear');
     expect(report(samples)).toStrictEqual({
       summary: SIDE_REPORT_UNCHANGED_IN_PART,
       observations: [],
@@ -236,7 +285,7 @@ describe('what "nothing changed" claims (#561’s review, ADR 0030 R2)', () => {
   });
 
   it('still reports a change it could see when another part could not be compared, and says once that some were not (#564)', () => {
-    const samples = without(session(BASE, { ...BASE, torso: 35 }), 'ankle');
+    const samples = without(session(BASE, { ...BASE, torso: 35 }), 'ear');
     expect(report(samples)).toStrictEqual({
       summary: SIDE_REPORT_OBSERVED_IN_PART,
       observations: [SIDE_OBSERVATION_SENTENCES.torso.decreased],
@@ -402,7 +451,7 @@ describe('what a report may say (ADR 0030)', () => {
     for (const sentence of SIDE_OBSERVATION_VOCABULARY) {
       expect(sentence).toContain('possibly');
     }
-    expect(SIDE_OBSERVATION_VOCABULARY).toHaveLength(SIDE_OBSERVATION_KINDS.length * 2);
+    expect(SIDE_OBSERVATION_VOCABULARY).toHaveLength(REPORTED_OBSERVATION_KINDS.length * 2);
   });
 
   it('names both sides of the comparison in every observation (R2)', () => {
@@ -489,6 +538,10 @@ describe('the pose summary, from the same pass as the sentences (#801)', () => {
         );
       }
       for (const [kind, difference] of Object.entries(differences)) {
+        // #3030: a held kind is never said, whatever its difference.
+        if (HELD_OBSERVATION_KINDS.includes(kind as (typeof HELD_OBSERVATION_KINDS)[number])) {
+          continue;
+        }
         if (!observed.has(kind)) {
           expect(Math.abs(difference), kind).toBeLessThan(
             OBSERVATION_THRESHOLDS[kind as keyof typeof OBSERVATION_THRESHOLDS],

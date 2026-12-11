@@ -67,7 +67,7 @@ describe('the side camera section passes the audit', () => {
   it('with observations', async () => {
     await openWith(
       report(
-        [SIDE_OBSERVATION_SENTENCES.torso.decreased, SIDE_OBSERVATION_SENTENCES.knee.increased],
+        [SIDE_OBSERVATION_SENTENCES.torso.decreased, SIDE_OBSERVATION_SENTENCES.head.increased],
         SIDE_REPORT_OBSERVED,
       ),
     );
