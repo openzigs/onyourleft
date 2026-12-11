@@ -124,12 +124,16 @@ What it does, in short (the script's header says why for each):
   or one IPv6 /64, and 1 024 from one IPv6 /48 (one client may be routed a /56 or a /48), refused with
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
-  answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
-  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
-  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
-  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
-  Caddy also closes a connection that sends no request header within 10 seconds;
+  answering anyone else. No packet is logged. A unit, `onyourleft-connection-cap.service`, puts the
+  rules back each time Docker starts, and tries again until it works, after 30 seconds at first and
+  every 5 minutes in the end. It adds the new rules before it removes an old one; only a chain that
+  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so a rule
+  of the cap is never removed while it is the only one of its kind. The cap needs `iptables` and
+  `ip6tables` on the nft backend, as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a
+  container can reset its counts): if `iptables --version` says `legacy`, run
+  `sudo update-alternatives --set iptables /usr/sbin/iptables-nft` and the same for `ip6tables`
+  (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
+  header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -638,9 +642,17 @@ the former holder's consent unless they hold a key of their own. Each start with
 withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
 that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
 over a key that is already set: no consent recorded while Share mode was off is used for the shared
-key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
-hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
-pacer and the AI bots.
+key, and you need not clear and set the key again. A rider who agreed to the shared key and then
+stores a key of their own loses that consent, and is asked again under the words for a key of their
+own (#4032).
+
+No re-plan goes on the shared key, or to any hosted service: `compose.yaml` sets
+`OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` as a literal (#3992), which refuses every re-plan that
+names a hosted service, on any key, before a setting, consent or key is read, as the privacy pages
+say. That is the hold; an unset `OYL_INSTANCE_AI_REPLANS_PER_MONTH` (zero re-plans on the operator's
+key) is a second one. Keep both until the shared key's consent covers re-plans, which today names
+write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
+step.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
@@ -675,8 +687,11 @@ by mistake, and a server fix that cannot wait needs no app version.
    (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
-   `/usr/local/bin` or another directory on sudo's `secure_path`. `deploy.sh` runs under `sudo`
-   (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
+   `/usr/local/bin` or another directory on sudo's `secure_path`, and `python3` and `zstd`, which
+   Ubuntu's packages put on that path. `bootstrap.sh` installs none of them: install `python3` and
+   `zstd` yourself (`sudo apt-get install python3 zstd`), as the deploy stops at its preflight
+   without them. `deploy.sh` runs under `sudo` (section 6.2), which replaces your `PATH` with that
+   one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).
@@ -787,7 +802,10 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    BuildKit, whatever `DOCKER_BUILDKIT` says, because the legacy builder ignores
    `apps/instance/Dockerfile.dockerignore`. It
    verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
-   start an image whose CVE scan fails**.
+   start an image with an env file, a secret, or a setuid, setgid or capability file in any layer**
+   ([#4159](https://github.com/openzigs/onyourleft/issues/4159)): the project's VEX statement for
+   libc6 rests on the last of those, and CI checks only the image it builds. It **does not start an
+   image whose CVE scan fails** either.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
    The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
    nothing recorded in `.deployed` but an instance running, that instance came from no tag, and it is the

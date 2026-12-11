@@ -976,11 +976,19 @@ const ACCOUNT_CHANGE_VIA: readonly NonNullable<AccountChangeEntry['via']>[] = [
 const DEVICE_KEY = /^[0-9a-f]{64}$/;
 
 /**
- * One entry of the log as the instance answered it, or `undefined` for one
- * this app will not read. An address that is not one a screen may be handed
- * is read as none: the notice then says the app was not told it.
+ * A kind this app may skip when it does not know it (#4149): a short name of
+ * lower-case letters and underscores, as every kind the instance logs is.
+ * Anything else in `kind` is an entry of the wrong shape.
  */
-function accountChangeFrom(value: unknown): AccountChangeEntry | undefined {
+const NAMEABLE_KIND = /^[a-z][a-z_]{0,39}$/;
+
+/**
+ * One entry of the log as the instance answered it, `'unknown-kind'` for a
+ * well-formed entry of a kind this app does not know (#4149), or `undefined`
+ * for one this app will not read. An address that is not one a screen may be
+ * handed is read as none: the notice then says the app was not told it.
+ */
+function accountChangeFrom(value: unknown): AccountChangeEntry | 'unknown-kind' | undefined {
   if (typeof value !== 'object' || value === null) return undefined;
   const row = value as Record<string, unknown>;
   const whole = (field: unknown): field is number =>
@@ -989,10 +997,11 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | undefined {
     typeof field === 'string' && DEVICE_KEY.test(field);
   const kind = ACCOUNT_CHANGE_KINDS.find((each) => each === row.kind);
   const via = row.via === null ? null : ACCOUNT_CHANGE_VIA.find((each) => each === row.via);
+  const nameable = typeof row.kind === 'string' && NAMEABLE_KIND.test(row.kind);
   if (
     !whole(row.id) ||
     !whole(row.at) ||
-    kind === undefined ||
+    (kind === undefined && !nameable) ||
     via === undefined ||
     !key(row.actorKey) ||
     !(row.subjectKey === null || key(row.subjectKey)) ||
@@ -1001,6 +1010,7 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | undefined {
   ) {
     return undefined;
   }
+  if (kind === undefined) return 'unknown-kind';
   return {
     id: row.id,
     at: row.at,
@@ -1013,13 +1023,20 @@ function accountChangeFrom(value: unknown): AccountChangeEntry | undefined {
   };
 }
 
-/** Every entry of a list the instance answered, or `undefined` if any is not one. */
+/**
+ * Every entry of a list the instance answered, or `undefined` if any is not
+ * one. A well-formed entry of a kind this app does not know is skipped, not
+ * read as the whole list unreadable (#4149): a kind the instance logs after
+ * this app was built must not cost the rider every notice, a key added among
+ * them. The rider's "I have read these" may then move the mark past it, as an
+ * app from before `username_set` does (the instance's `identity.ts`
+ * §`OPT_IN_ACCOUNT_CHANGE_KINDS`).
+ */
 export function accountChangesFrom(value: unknown): AccountChangeEntry[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const entries = value.map(accountChangeFrom);
-  return entries.some((entry) => entry === undefined)
-    ? undefined
-    : (entries as AccountChangeEntry[]);
+  if (entries.some((entry) => entry === undefined)) return undefined;
+  return entries.filter((entry): entry is AccountChangeEntry => entry !== 'unknown-kind');
 }
 
 /**

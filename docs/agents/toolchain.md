@@ -93,12 +93,12 @@ read`, no secret at all (since #1231's GHCR mirror the job holds none; since #32
 gate — and the residual exposure is runner CPU and outbound network, which is inherent to running an
 install in CI at all. Read the block anyway when reviewing a fork's pull request.
 
-**A recorder fed only power auto-pauses, and that is correct.** `apps/web/src/recording/channels.ts`
-counts speed and cadence as movement and deliberately **not** power: an ERG-mode trainer holds a
-power target while the rider is off the bike getting a drink, and a crank-based meter reports the
-torque of a bike being wheeled. A test that feeds power alone and expects a sixty-second ride gets
-ten seconds of moving time and fifty of automatic pause — which cost an afternoon to diagnose the
-first time. Feed a movement signal, or pass `autoPause: null`. ⚠️ **Since [#390](https://github.com/openzigs/onyourleft/issues/390)
+**A recorder fed only 0 W, or only heart rate, auto-pauses, and that is correct.**
+`apps/web/src/recording/channels.ts` counts speed, cadence and (since
+[#4101](https://github.com/openzigs/onyourleft/issues/4101)) power above 0 W as movement, the game's
+own line for a power-only rider. A test that feeds 0 W or heart rate alone and expects a sixty-second
+ride gets ten seconds of moving time and fifty of automatic pause — which cost an afternoon to diagnose
+the first time. Feed a movement signal, or pass `autoPause: null`. ⚠️ **Since [#390](https://github.com/openzigs/onyourleft/issues/390)
 the converse has a fix, and it is not a second pauser**: a recorder handed a `presence` treats no
 reading as movement while the camera says `absent` (`channels.ts` §`presenceAwareMovement`), so the
 engine's own auto-pause fires on an ERG ride nobody is on. `unknown` changes nothing, and

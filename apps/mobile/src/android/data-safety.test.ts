@@ -401,6 +401,8 @@ describe('the declaration filed on Play', () => {
       'Health and fitness — fitness info',
       'Personal info — Name',
       'Personal info — User IDs',
+      // #3742, #3754: a recovery address, and the hosted sign-up's address.
+      'Personal info — Email address',
       // #778, #1195: what a sync sends.
       'Files and docs',
       'App activity — Other user-generated content',
@@ -460,11 +462,31 @@ describe('the declaration filed on Play', () => {
     // left beside the new ones.
     expect(DATA_SAFETY_DECLARATION.some((row) => row.dataType === 'Personal info')).toBe(false);
     expect(DATA_SAFETY_DECLARATION.map((row) => row.why).join(' ')).not.toContain('no sign-in');
-    // No email: the app has no field for one.
+  });
+
+  it('answers the email address a rider may give an instance: collected, optional, not shared, sealed — #3742, #3754', () => {
+    // #3742 (PR #3747) gave the app an optional recovery address, and #3509 a
+    // hosted sign-up that asks for one: both go to the rider's instance,
+    // sealed. The row said "the app has no email field anywhere" until #3754.
     const email = DATA_SAFETY_DECLARATION.find(
       (row) => row.dataType === 'Personal info — Email address',
     );
-    expect(email?.collected).toBe(false);
+    expect(email).toMatchObject({
+      collected: true,
+      shared: false,
+      optional: true,
+      purposes: ['Account management'],
+    });
+    expect(email?.why).toContain('#3742');
+    expect(email?.why).toContain('Recovery addresses');
+    expect(email?.why).toContain('sealed on the device for that instance alone (ADR 0047)');
+    expect(email?.why).toContain('never shared with a third party');
+    expect(email?.why).not.toContain('no email field');
+    // It leaves by the instance path, which is encrypted, so the section's
+    // "encrypted in transit: Yes" still holds of it.
+    const instancePath = DATA_PATHS.find((path) => path.id === 'instance');
+    expect(instancePath?.dataTypes).toContain('Personal info — Email address');
+    expect(instancePath?.encryptedInTransit).toBe(true);
   });
 
   it('names Discord for voice chat, and collects no audio itself — #778, #794', () => {

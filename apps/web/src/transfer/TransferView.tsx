@@ -808,7 +808,9 @@ function CoursePanel({
   readonly port: TransferPort;
   readonly offers: readonly CourseOffer[];
 }): JSX.Element | null {
-  const [message, setMessage] = useState<{ tone: StatusTone; text: string } | undefined>(undefined);
+  const [message, setMessage] = useState<
+    { tone: StatusTone; text: string; detail?: string } | undefined
+  >(undefined);
   const [made, setMade] = useState<readonly string[]>([]);
 
   if (offers.length === 0) {
@@ -824,7 +826,11 @@ function CoursePanel({
       now: port.now(),
     });
     if (outcome.status === 'refused') {
-      setMessage({ tone: 'warning', text: outcome.message });
+      setMessage({
+        tone: 'warning',
+        text: outcome.message,
+        ...(outcome.detail === undefined ? {} : { detail: outcome.detail }),
+      });
       return;
     }
     setMade((previous) => [...previous, offer.source.fileName]);
@@ -867,7 +873,15 @@ function CoursePanel({
         ))}
       </ul>
       {message !== undefined && (
-        <StatusMessage tone={message.tone} live>
+        <StatusMessage
+          tone={message.tone}
+          // #4126: the parser's words behind a Details toggle, as RoutesView
+          // shows the same refusal (#4017).
+          {...(message.detail === undefined
+            ? {}
+            : { more: { summary: 'Details', detail: message.detail } })}
+          live
+        >
           {message.text}
         </StatusMessage>
       )}

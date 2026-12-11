@@ -42,7 +42,12 @@
 import { expect, test, type Page } from '@playwright/test';
 
 import { SCRIPTED_KEYS } from '../src/instance/testing';
-import { hrefFor, hrefForModerationSection, routeById } from '../src/shell/routes';
+import {
+  hrefFor,
+  hrefForInstanceSection,
+  hrefForModerationSection,
+  routeById,
+} from '../src/shell/routes';
 
 import type { ReflowMeasurement } from './reflow-harness';
 
@@ -51,6 +56,8 @@ const TOUCH_TARGET_PIXELS = 44;
 
 const OPERATE = hrefFor(routeById('operate'));
 const INSTANCE = hrefFor(routeById('instance'));
+/** #3650: once connected, the links to Operate and Moderation are in the Connection section. */
+const CONNECTION = hrefForInstanceSection('connection');
 
 /** The owner's tablet in landscape, an upright phone, and the reflow floor. */
 const VIEWPORTS = [
@@ -169,7 +176,7 @@ test.describe('the Operate area — #2603', () => {
       page,
     }) => {
       await load(page, 'populated', width, height);
-      const measured = await visit(page, INSTANCE);
+      const measured = await visit(page, CONNECTION);
       expect(measured.routeId).toBe('instance');
       expect(measured.documentOverflow).toBeLessThanOrEqual(0);
       const link = page.getByRole('link', { name: 'Operate this instance' });
@@ -177,6 +184,27 @@ test.describe('the Operate area — #2603', () => {
       const box = await link.boundingBox();
       expect(box?.width ?? 0).toBeGreaterThanOrEqual(TOUCH_TARGET_PIXELS);
       expect(box?.height ?? 0).toBeGreaterThanOrEqual(TOUCH_TARGET_PIXELS);
+    });
+  }
+
+  // #3650: once connected the Instance screen is a list of sections, and both
+  // links are in its Connection section, at one pane and at two.
+  for (const [width, height] of VIEWPORTS.slice(0, 2)) {
+    test(`the Connection section's links open Operate and Moderation, at ${String(width)}×${String(height)}`, async ({
+      page,
+    }) => {
+      await load(page, 'populated', width, height);
+      for (const [name, href, title] of [
+        ['Operate this instance', OPERATE, 'Operate'],
+        ['Moderate this instance', hrefFor(routeById('moderation')), routeById('moderation').title],
+      ] as const) {
+        await visit(page, CONNECTION);
+        const link = page.getByRole('link', { name });
+        await expect(link).toHaveAttribute('href', href);
+        await link.click();
+        await expect(page.locator('main h1')).toHaveText(title);
+        expect(await page.evaluate(() => window.location.hash)).toBe(href);
+      }
     });
   }
 
