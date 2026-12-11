@@ -8,6 +8,8 @@
  * reads. Three athletes, so "not B's" is not the same set as "A's".
  */
 
+import { createHash, createHmac } from 'node:crypto';
+
 import { afterEach, describe, expect, it } from 'vitest';
 
 import {
@@ -480,6 +482,61 @@ describe('free write-ups follow the confirmed address, not the account (#3987)',
 
   const addressRows = (h: StoreHarness): number => addressTable(h).length;
 
+  /** The instance's free-write-up key, read straight from the file, or `undefined` for none. */
+  function keyOf(h: StoreHarness): Uint8Array | undefined {
+    const database = openDatabase(h.path);
+    try {
+      const row = database.prepare('SELECT key FROM hosted_ai_free_write_up_key').get() as
+        { key: Uint8Array } | undefined;
+      return row?.key;
+    } finally {
+      database.close();
+    }
+  }
+
+  /** `address`'s row's count, found by its HMAC under the stored key, or `undefined` for none. */
+  function countOf(h: StoreHarness, address: string): number | undefined {
+    const key = keyOf(h);
+    if (key === undefined) return undefined;
+    const hmac = createHmac('sha256', key).update(address).digest('hex');
+    return addressTable(h).find((row) => row.address_hmac === hmac)?.used;
+  }
+
+  /** Confirm `address` as `athleteId`'s second address. */
+  async function confirmAnother(store: SqlStore, athleteId: string, address: string) {
+    const token = confirmationTokenFixture(`${athleteId}-second`);
+    const key = deviceKeyFixture(athleteId).publicKey;
+    await store.putEmailConfirmation({
+      tokenSha256: token,
+      athleteId,
+      address,
+      expiresAt: 1_790_086_400,
+      requestedByKey: key,
+    });
+    const confirmed = await store.confirmRecoveryEmail(athleteId, token, CONFIRMED_AT, key, 2);
+    if (confirmed.outcome !== 'taken') throw new Error(`could not confirm ${address}`);
+  }
+
+  /** Clear `address`, held since before it was confirmed, so the key that gave it clears it alone. */
+  async function clear(store: SqlStore, athleteId: string, address: string) {
+    const cleared = await store.clearRecoveryEmail({
+      athleteId,
+      address,
+      at: CONFIRMED_AT + 60,
+      actorKey: deviceKeyFixture(athleteId).publicKey,
+      heldSince: CONFIRMED_AT - 1,
+      proof: null,
+    });
+    if (cleared !== 'cleared') throw new Error(`could not clear ${address}`);
+  }
+
+  /** An erased account that used all three free write-ups under `address`. */
+  async function usedUpAndErased(h: StoreHarness, address: string) {
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, address));
+    for (const id of ['a-1', 'a-2', 'a-3']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+  }
+
   it('gives an account registered again with an erased account’s confirmed address none of its free write-ups, read on a fresh connection', async () => {
     harness = await createStoreHarness();
     const h = harness;
@@ -579,5 +636,132 @@ describe('free write-ups follow the confirmed address, not the account (#3987)',
     ).toBe('reserved');
     await h.write((store) => store.eraseAthlete(ATHLETE_A));
     expect(addressRows(h)).toBe(0);
+  });
+
+  it('a release lowers only the counts its own admission raised: not an address confirmed since, and still one cleared since', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await usedUpAndErased(h, 'rider@example.org');
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'fresh@example.org'));
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
+    // Confirmed after the admission, so the admission raised nothing of its.
+    await h.write((store) => confirmAnother(store, ATHLETE_D, 'rider@example.org'));
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', 'released'));
+    expect(countOf(h, 'rider@example.org')).toBe(3);
+    expect(countOf(h, 'fresh@example.org')).toBeUndefined();
+    expect(await freeUsed(h, ATHLETE_D)).toBe(3);
+    // And an address the admission raised, cleared before the release, is lowered all the same.
+    await h.write((store) => registerConfirmed(store, ATHLETE_E, 'other@example.org'));
+    expect(await take(h, ATHLETE_E, 'e-1')).toBe('reserved');
+    expect(countOf(h, 'other@example.org')).toBe(1);
+    await h.write((store) => clear(store, ATHLETE_E, 'other@example.org'));
+    await h.write((store) => store.settleHostedAi(ATHLETE_E, 'e-1', 'released'));
+    expect(countOf(h, 'other@example.org')).toBeUndefined();
+    expect(addressRows(h)).toBe(1);
+  });
+
+  it('leaves another rider’s address unchanged when one rider’s free write-up is released', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    await h.write((store) => registerConfirmed(store, ATHLETE_B, 'someone-else@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    expect(await take(h, ATHLETE_B, 'b-1')).toBe('reserved');
+    await h.write((store) => store.settleHostedAi(ATHLETE_B, 'b-1', 'released'));
+    expect(countOf(h, 'rider@example.org')).toBe(1);
+    expect(countOf(h, 'someone-else@example.org')).toBeUndefined();
+    expect(await freeUsed(h, ATHLETE_A)).toBe(1);
+  });
+
+  it('deletes an address’s row when a release brings its count back to 0', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    expect(addressRows(h)).toBe(1);
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'a-1', 'released'));
+    expect(addressRows(h)).toBe(0);
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    expect(addressRows(h)).toBe(0);
+  });
+
+  it('keeps an address as its HMAC-SHA-256 under the stored key, not an unkeyed digest', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    const key = keyOf(h);
+    expect(key).toBeDefined();
+    const [row] = addressTable(h);
+    expect(row!.address_hmac).toBe(
+      createHmac('sha256', key!).update('rider@example.org').digest('hex'),
+    );
+    expect(row!.address_hmac).not.toBe(
+      createHash('sha256').update('rider@example.org').digest('hex'),
+    );
+  });
+
+  it('makes a random 32-byte key: not all zero, and another instance’s is different', async () => {
+    const keyAfterOne = async (h: StoreHarness) => {
+      await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+      expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+      return keyOf(h)!;
+    };
+    harness = await createStoreHarness();
+    const first = await keyAfterOne(harness);
+    const other = await createStoreHarness();
+    try {
+      const second = await keyAfterOne(other);
+      expect(first).toHaveLength(32);
+      expect(first.some((byte) => byte !== 0)).toBe(true);
+      expect(Buffer.from(first).equals(Buffer.from(second))).toBe(false);
+    } finally {
+      await other.destroy();
+    }
+  });
+
+  it('raises the account’s own count past an inherited one, so clearing the address does not lower it', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    for (const id of ['a-1', 'a-2']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    // One used before the address is confirmed, so the account has a row of its own at 1.
+    await h.write((store) => registerGiving(store, ATHLETE_D, 'rider@example.org'));
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
+    await h.write((store) => confirm(store, ATHLETE_D));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(2);
+    expect(await take(h, ATHLETE_D, 'd-2')).toBe('reserved');
+    await h.write((store) => clear(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(3);
+    expect(await take(h, ATHLETE_D, 'd-3')).toBe('quota');
+  });
+
+  it('carries nothing to a second address at the erase of an account that used none itself', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await usedUpAndErased(h, 'rider@example.org');
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'fresh@example.org'));
+    await h.write((store) => confirmAnother(store, ATHLETE_D, 'rider@example.org'));
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('quota');
+    await h.write((store) => store.eraseAthlete(ATHLETE_D));
+    expect(countOf(h, 'fresh@example.org')).toBeUndefined();
+    expect(countOf(h, 'rider@example.org')).toBe(3);
+    expect(addressRows(h)).toBe(1);
+  });
+
+  it('keeps no insertion order: the address table has no rowid', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    const database = openDatabase(h.path);
+    try {
+      expect(() =>
+        database.prepare('SELECT rowid FROM hosted_ai_free_write_up_address').all(),
+      ).toThrow(/no such column/);
+    } finally {
+      database.close();
+    }
   });
 });

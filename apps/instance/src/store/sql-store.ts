@@ -3638,6 +3638,54 @@ async function raiseFreeWriteUpAddresses(
   }
 }
 
+/**
+ * What one admitted free write-up raised (#3987, migration 0065), kept on its
+ * reservation as `free_write_up_raised`: by how much the account's own count
+ * went up, and each address's by its HMAC. A release lowers exactly these, so
+ * it gives back what its own admission took and touches no other count.
+ */
+interface FreeWriteUpRaise {
+  readonly own: number;
+  readonly addresses: Readonly<Record<string, number>>;
+}
+
+/**
+ * Raise the account's own count and each address it holds to `to`, inside
+ * `trx`, for an admitted free write-up (#3987), and say by how much each went
+ * up. `to` is one more than the most of them, so every one goes up.
+ */
+async function raiseFreeWriteUps(
+  trx: Transaction<InstanceDatabase>,
+  athleteId: string,
+  to: number,
+): Promise<FreeWriteUpRaise> {
+  const own = await trx
+    .selectFrom('hosted_ai_free_write_ups')
+    .select('used')
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirst();
+  await trx
+    .insertInto('hosted_ai_free_write_ups')
+    .values({ athlete_id: athleteId, used: to })
+    .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: to }))
+    .execute();
+  const addresses: Record<string, number> = {};
+  for (const address_hmac of await freeWriteUpAddresses(trx, athleteId, true)) {
+    const row = await trx
+      .selectFrom('hosted_ai_free_write_up_address')
+      .select('used')
+      .where('address_hmac', '=', address_hmac)
+      .executeTakeFirst();
+    await trx
+      .insertInto('hosted_ai_free_write_up_address')
+      .values({ address_hmac, used: to })
+      .onConflict((oc) => oc.column('address_hmac').doUpdateSet({ used: to }))
+      .execute();
+    addresses[address_hmac] = to - (row?.used ?? 0);
+  }
+  return { own: to - (own?.used ?? 0), addresses };
+}
+
 /** The next sequence number of a job's stream, inside `trx`. */
 /**
  * Settle one hosted-AI reservation inside `trx` (#3513): the reservation
@@ -3667,19 +3715,30 @@ async function settleReservation(
   // call in the same minute may have been sent, and the minute counts once.
   if (settlement === 'released' && row.counter !== 'ride-minutes') {
     if (row.counter === 'free-write-ups') {
+      // #3987: lower what this reservation's own admission raised, by what it
+      // raised it, and nothing else: not an address confirmed since, and
+      // still an address cleared since. One admitted before migration 0065
+      // recorded nothing and raised the account's count by one.
+      const raised: FreeWriteUpRaise =
+        row.free_write_up_raised === null
+          ? { own: 1, addresses: {} }
+          : (JSON.parse(row.free_write_up_raised) as FreeWriteUpRaise);
       await trx
         .updateTable('hosted_ai_free_write_ups')
-        .set({ used: sql`max(0, used - 1)` })
+        .set({ used: sql`max(0, used - ${raised.own})` })
         .where('athlete_id', '=', row.athlete_id)
         .execute();
-      // #3987: and from each address the admission counted it on, or the
-      // account would still read it used through them.
-      const addresses = await freeWriteUpAddresses(trx, row.athlete_id, false);
-      if (addresses.length > 0) {
+      for (const [address_hmac, by] of Object.entries(raised.addresses)) {
         await trx
           .updateTable('hosted_ai_free_write_up_address')
-          .set({ used: sql`max(0, used - 1)` })
-          .where('address_hmac', 'in', addresses)
+          .set({ used: sql`max(0, used - ${by})` })
+          .where('address_hmac', '=', address_hmac)
+          .execute();
+        // An address back at 0 never used one, so it leaves nothing.
+        await trx
+          .deleteFrom('hosted_ai_free_write_up_address')
+          .where('address_hmac', '=', address_hmac)
+          .where('used', '=', 0)
           .execute();
       }
     } else {
@@ -8979,13 +9038,16 @@ function storeOver(
             // #3987: what the account used of a new account's free write-ups
             // stays with each address it holds, as an HMAC and a count and
             // nothing else, so registering again with one gives none back.
-            // It covers what was used before the address was confirmed. An
-            // account that used none makes no key and leaves no row.
-            const freeUsed = await freeWriteUpsUsed(
-              trx,
-              athleteId,
-              await freeWriteUpAddresses(trx, athleteId, false),
-            );
+            // It covers what was used before the address was confirmed. Read
+            // from the account's own count, which only an admission raises:
+            // an account that used none itself, even one holding an address
+            // with an erased account's count, makes no key and leaves no row.
+            const own = await trx
+              .selectFrom('hosted_ai_free_write_ups')
+              .select('used')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            const freeUsed = own?.used ?? 0;
             if (freeUsed > 0) {
               await raiseFreeWriteUpAddresses(
                 trx,
@@ -9617,6 +9679,7 @@ function storeOver(
             .executeTakeFirst();
           const committed = (month?.reserved ?? 0) + (month?.spent ?? 0);
           if (committed + r.amount > r.budget) return 'ceiling';
+          let freeWriteUpRaised: string | null = null;
           if (r.counter === 'ride-minutes') {
             const counted = newMinute ? 1 : 0;
             await trx
@@ -9639,17 +9702,9 @@ function storeOver(
           } else if (r.counter === 'free-write-ups') {
             // #3987: the account and every address it holds now count what
             // the person has used, so clearing an address before an erase,
-            // or registering again with it, gives none back.
-            await trx
-              .insertInto('hosted_ai_free_write_ups')
-              .values({ athlete_id: r.athleteId, used: used + 1 })
-              .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: used + 1 }))
-              .execute();
-            await raiseFreeWriteUpAddresses(
-              trx,
-              await freeWriteUpAddresses(trx, r.athleteId, true),
-              used + 1,
-            );
+            // or registering again with it, gives none back. What it raised
+            // goes on the reservation, for a release to lower.
+            freeWriteUpRaised = JSON.stringify(await raiseFreeWriteUps(trx, r.athleteId, used + 1));
           } else {
             const writeUps = r.counter === 'write-ups' ? 1 : 0;
             await trx
@@ -9686,6 +9741,7 @@ function storeOver(
               counter: r.counter,
               reserved: r.amount,
               created_at: r.at,
+              free_write_up_raised: freeWriteUpRaised,
             })
             .execute();
           return 'reserved';

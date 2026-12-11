@@ -46,11 +46,11 @@ you as "a rider".
 
 - **The instance's moderation log**, the record of what its moderators did and to whom, which the
   instance keeps as its audit trail.
-- **On the hosted instance, a fingerprint of your email address, if your account used any of a new
-  account's free write-ups.** It is a hash made with a key the server keeps, never the address
-  itself, with a count of how many were used, and nothing else: not your account, not when, and not
-  what was written. It stays so that a new account confirming the same address does not get the
-  free write-ups again.
+- **On an instance that offers free write-ups, a fingerprint of your email address, if your account
+  used any of a new account's free write-ups.** It is a hash made with a key the server keeps, never
+  the address itself, with a count of how many were used, and nothing else: not your account, not
+  when, and not what was written. It stays so that a new account confirming the same address does
+  not get the free write-ups again.
 - **Everything on your device.** Deleting your account on an instance deletes nothing on your
   device: every ride stays there, and the device forgets the instance as *Disconnect* does. To
   delete what is on the device, use **Files → Erase this device**, or uninstall the app.

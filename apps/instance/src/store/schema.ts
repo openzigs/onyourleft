@@ -996,6 +996,12 @@ export interface HostedAiReservationTable {
   readonly reserved: number;
   /** Unix milliseconds. */
   readonly created_at: number;
+  /**
+   * On a free write-up's reservation, what its admission raised and by how
+   * much, as JSON (#3987, migration 0065): see `FreeWriteUpRaise` in
+   * `sql-store.ts`. `null` on every other reservation.
+   */
+  readonly free_write_up_raised: string | null;
 }
 
 /**

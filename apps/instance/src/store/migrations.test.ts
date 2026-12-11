@@ -162,7 +162,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   owed_recovery_notice: `INSERT INTO owed_recovery_notice VALUES ('a', 'a@example.org', 'key_added', 49)`,
   // #3513: a month's AI spend, a job's reservation, and athlete 'a's counters.
   hosted_ai_month: `INSERT INTO hosted_ai_month VALUES ('2026-12', 4000, 1200)`,
-  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
+  // The columns named, so migration 0065's `free_write_up_raised` is NULL (#3987).
+  hosted_ai_reservation: `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'d'.repeat(32)}', 'a', '2026-12', 'free-write-ups', 4000, 53)`,
   // The columns named, so 0062's minutes of the AI pacer and AI bots are 0 and NULL (#4004).
   hosted_ai_rider_month: `INSERT INTO hosted_ai_rider_month (athlete_id, month, write_ups, re_plans) VALUES ('a', '2026-12', 2, 0)`,
   hosted_ai_free_write_ups: `INSERT INTO hosted_ai_free_write_ups VALUES ('a', 1)`,
@@ -1057,14 +1058,14 @@ describe('the migrations (#769)', () => {
     try {
       // An open call of the AI bots, $0.003 reserved, beside the fixture's open write-up's $0.004.
       database.exec(
-        `INSERT INTO hosted_ai_reservation VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
+        `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'e'.repeat(32)}', 'a', '2026-12', 'ride-minutes', 3000, 54)`,
       );
       database.exec(
         `UPDATE hosted_ai_month SET reserved = reserved + 3000 WHERE month = '2026-12'`,
       );
       expect(() =>
         database.exec(
-          `INSERT INTO hosted_ai_reservation VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
+          `INSERT INTO hosted_ai_reservation (job_id, athlete_id, month, counter, reserved, created_at) VALUES ('${'f'.repeat(32)}', 'a', '2026-12', 'minutes', 1, 55)`,
         ),
       ).toThrow(/CHECK/);
     } finally {

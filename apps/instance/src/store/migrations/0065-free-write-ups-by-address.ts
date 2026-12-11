@@ -16,7 +16,16 @@
  *   a free write-up: its HMAC (64 hex characters) and how many it has used.
  *   **No athlete, no time and no address**: it references nothing, so
  *   `eraseAthlete` leaves it, and that is the point. A rider who never used a
- *   free write-up leaves no row.
+ *   free write-up leaves no row, and a row whose count a release brings back
+ *   to 0 is deleted. `without rowid`, so the rows are stored by their hash
+ *   and keep no order of insertion either.
+ * - **`hosted_ai_reservation.free_write_up_raised`** — on an open free
+ *   write-up's reservation, what its admission raised: the account's own
+ *   count and each address's (by HMAC), and by how much, as JSON. A release
+ *   lowers exactly those and nothing else. The row is the athlete's, goes when
+ *   the reservation is settled, and is erased with the account. `NULL` on
+ *   every other reservation, and on a free write-up's admitted before this
+ *   migration, whose release lowers the account's count by one as before.
  *
  * The privacy cost, stated plainly: whoever holds the database (a backup
  * among them) holds the key beside the hashes, and can test an address they
@@ -26,8 +35,8 @@
  *
  * Numbered 0065: 0064 is claimed by an open pull request (#4184).
  *
- * `down` drops both: free write-ups then follow the account again, as 0060
- * left them, and every address's count is gone.
+ * `down` drops both tables and the column: free write-ups then follow the
+ * account again, as 0060 left them, and every address's count is gone.
  */
 
 import { sql, type Kysely } from 'kysely';
@@ -47,11 +56,18 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         .check(sql`length(address_hmac) = 64 and address_hmac not glob '*[^0-9a-f]*'`),
     )
     .addColumn('used', 'integer', (column) => column.notNull().check(sql`used >= 0`))
-    .modifyEnd(sql`strict`)
+    .modifyEnd(sql`strict, without rowid`)
+    .execute();
+  await db.schema
+    .alterTable('hosted_ai_reservation')
+    .addColumn('free_write_up_raised', 'text', (column) =>
+      column.check(sql`free_write_up_raised is null or json_valid(free_write_up_raised)`),
+    )
     .execute();
 }
 
 export async function down(db: Kysely<unknown>): Promise<void> {
+  await db.schema.alterTable('hosted_ai_reservation').dropColumn('free_write_up_raised').execute();
   await db.schema.dropTable('hosted_ai_free_write_up_address').execute();
   await db.schema.dropTable('hosted_ai_free_write_up_key').execute();
 }
