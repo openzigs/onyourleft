@@ -22,6 +22,19 @@
  * looking at it, and thirty seconds is too short for finding a controller and
  * waking it.
  *
+ * ## Android lists the services after `connect` has answered — #3740
+ *
+ * The plugin resolves `connect` on Android once the link is up, while service
+ * discovery may still be running (`plugin-port.ts` §`discoverServices`, #3713),
+ * and until it finishes `getServices` answers an empty table and
+ * `startNotifications` and `write` fail as *"Characteristic not found."*. So on
+ * Android the open asks for discovery and waits for it before its first call,
+ * with the transport's bound and its one silent retry
+ * (`transport.ts` §`discoverServicesWithRetry`). When both attempts fail the
+ * link is let go and the open fails with `SensorError('services-unresolved')`,
+ * which the Devices screen says in the same words as a sensor's. On iOS
+ * `connect` already resolves only after discovery, so nothing more is asked.
+ *
  * ## The connection priority
  *
  * The plugin at 8.3.0 can ask for one (`plugin-port.ts`
@@ -60,7 +73,12 @@ import {
 import { seconds, type Seconds } from '@onyourleft/domain';
 
 import type { CapacitorBlePort, PluginDevice } from './plugin-port';
-import type { Schedule } from './transport';
+import {
+  DISCOVERY_DEADLINE,
+  discoverServicesWithRetry,
+  type CapacitorPlatform,
+  type Schedule,
+} from './transport';
 
 /** The bounded steps, named in a timeout's message. */
 export type CapacitorControllerStep =
@@ -79,6 +97,11 @@ export const CHOOSER_DEADLINE: Seconds = seconds(120);
 
 export interface CapacitorOpenBikeControlOptions {
   readonly plugin: CapacitorBlePort;
+  /**
+   * Which shell this is — #3740: on `android` the open waits for service
+   * discovery before its first call; on `ios` `connect` already has.
+   */
+  readonly platform: CapacitorPlatform;
   /** The button ids the app acts on, sent in the app information. */
   readonly buttons: readonly number[];
   /** Per call. Defaults to {@link CONTROLLER_CALL_DEADLINE}. */
@@ -110,6 +133,7 @@ export interface CapacitorOpenBikeControlClient {
    *
    * @throws {SensorError} `no-device-selected` when the chooser closes,
    * `not-connected` when a call fails or misses its deadline,
+   * `services-unresolved` when Android could not list its services twice,
    * `capability-unsupported` when the device serves no button state.
    */
   requestAndConnect(): Promise<CapacitorControllerConnection>;
@@ -119,7 +143,8 @@ export interface CapacitorOpenBikeControlClient {
    * with an address and no name, and the rider's row should not go unnamed.
    *
    * @throws {SensorError} `not-connected` when a call fails or misses its
-   * deadline, `capability-unsupported` when the device serves no button state.
+   * deadline, `services-unresolved` when Android could not list its services
+   * twice, `capability-unsupported` when the device serves no button state.
    */
   connectKnown(id: string, name: string): Promise<CapacitorControllerConnection>;
 }
@@ -134,7 +159,7 @@ function defaultSchedule(callback: () => void, after: Seconds): () => void {
 export function createCapacitorOpenBikeControlClient(
   options: CapacitorOpenBikeControlOptions,
 ): CapacitorOpenBikeControlClient {
-  const { plugin } = options;
+  const { plugin, platform } = options;
   const timeout = options.timeout ?? CONTROLLER_CALL_DEADLINE;
   const chooserTimeout = options.chooserTimeout ?? CHOOSER_DEADLINE;
   const schedule = options.schedule ?? defaultSchedule;
@@ -222,7 +247,12 @@ export function createCapacitorOpenBikeControlClient(
       for (const listener of [...eventListeners]) listener(result.events);
     };
 
-    const step = async <T>(name: CapacitorControllerStep, call: () => Promise<T>): Promise<T> => {
+    /** `bound` is false only for a call that carries its own deadlines. */
+    const step = async <T>(
+      name: CapacitorControllerStep,
+      call: () => Promise<T>,
+      bound = true,
+    ): Promise<T> => {
       const dropped = new Promise<never>((_resolve, reject) => {
         dropStep = () => {
           reject(
@@ -231,7 +261,7 @@ export function createCapacitorOpenBikeControlClient(
         };
       });
       try {
-        return await Promise.race([bounded(name, call), dropped]);
+        return await Promise.race([bound ? bounded(name, call) : call(), dropped]);
       } catch (error) {
         tearDown();
         if (error instanceof SensorError) throw error;
@@ -251,6 +281,25 @@ export function createCapacitorOpenBikeControlClient(
       // A connect that answers after its deadline must not leave a link up.
       if (torn) await plugin.disconnect(id);
     });
+    // #3740: BEFORE the first call that reads the table. Bounded per attempt,
+    // so not again here: one outer deadline would cut the retry short.
+    if (platform === 'android') {
+      await step(
+        'discover',
+        async () => {
+          try {
+            await discoverServicesWithRetry(plugin, id, schedule, DISCOVERY_DEADLINE);
+          } catch (cause) {
+            throw new SensorError(
+              'services-unresolved',
+              'the controller connected, and its services could not be listed',
+              { cause },
+            );
+          }
+        },
+        false,
+      );
+    }
     const services = await step('discover', () => plugin.getServices(id));
     const service = services.find((candidate) => candidate.uuid === OPEN_BIKE_CONTROL_SERVICE);
     const has = (characteristic: string): boolean =>

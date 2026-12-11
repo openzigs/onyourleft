@@ -868,41 +868,17 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
    * Nothing here writes to a trainer: discovery reads the phone's own table.
    */
   async function resolveServices(link: Link, id: DeviceId): Promise<void> {
-    let cause: unknown;
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        await bounded(plugin.discoverServices(link.pluginId), discoveryDeadline);
-        return;
-      } catch (error) {
-        cause = error;
-      }
-    }
-    await plugin.disconnect(link.pluginId).catch(() => undefined);
-    link.session.transitionTo('disconnected');
-    throw new SensorError(
-      'services-unresolved',
-      'the device connected, and its services could not be listed',
-      { deviceId: id, cause },
-    );
-  }
-
-  /** `call`, or a rejection once `after` has passed with no answer. */
-  function bounded(call: Promise<void>, after: Seconds): Promise<void> {
-    return new Promise<void>((resolve, reject) => {
-      const cancel = schedule(() => {
-        reject(new Error('no answer in time'));
-      }, after);
-      call.then(
-        () => {
-          cancel();
-          resolve();
-        },
-        (error: unknown) => {
-          cancel();
-          reject(error instanceof Error ? error : new Error(String(error)));
-        },
+    try {
+      await discoverServicesWithRetry(plugin, link.pluginId, schedule, discoveryDeadline);
+    } catch (cause) {
+      await plugin.disconnect(link.pluginId).catch(() => undefined);
+      link.session.transitionTo('disconnected');
+      throw new SensorError(
+        'services-unresolved',
+        'the device connected, and its services could not be listed',
+        { deviceId: id, cause },
       );
-    });
+    }
   }
 
   /**
@@ -1092,4 +1068,51 @@ function discoveryError(error: unknown): SensorError {
 /** The clock the shell uses. Separate so a test never has to stub a global. */
 export function systemClock(): UnixSeconds {
   return unixSeconds(Math.floor(Date.now() / 1000));
+}
+
+/**
+ * Ask the plugin to list what `pluginId` serves and wait for it — #3713: two
+ * attempts, each bounded by `deadline`, the second silent. Resolves once one
+ * answers; rejects with the last attempt's cause once both have failed or gone
+ * unanswered. Each caller turns that rejection into its own error and lets the
+ * link go: {@link createCapacitorTransport}'s connect, and the shell's
+ * OpenBikeControl client (`open-bike-control-client.ts`, #3740).
+ *
+ * Nothing here writes to a device: discovery reads the phone's own table.
+ */
+export async function discoverServicesWithRetry(
+  plugin: CapacitorBlePort,
+  pluginId: string,
+  schedule: Schedule,
+  deadline: Seconds,
+): Promise<void> {
+  let cause: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      await bounded(plugin.discoverServices(pluginId), schedule, deadline);
+      return;
+    } catch (error) {
+      cause = error;
+    }
+  }
+  throw cause instanceof Error ? cause : new Error(String(cause));
+}
+
+/** `call`, or a rejection once `after` has passed with no answer. */
+function bounded(call: Promise<void>, schedule: Schedule, after: Seconds): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const cancel = schedule(() => {
+      reject(new Error('no answer in time'));
+    }, after);
+    call.then(
+      () => {
+        cancel();
+        resolve();
+      },
+      (error: unknown) => {
+        cancel();
+        reject(error instanceof Error ? error : new Error(String(error)));
+      },
+    );
+  });
 }

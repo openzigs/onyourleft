@@ -533,7 +533,13 @@ async function buildPlatform(
     // #2672: remembered in the sensors' memory and reconnected after them,
     // in what they leave of that budget (`ride/shell-steering-controller.ts`).
     const steering = createShellSteeringController(
-      mobile.createCapacitorOpenBikeControlClient({ plugin, buttons: STEERING_CONTROLLER_BUTTONS }),
+      // #3740: the same `bluetooth` as the transport's, so the controller waits
+      // for Android's service discovery exactly where the sensors do.
+      mobile.createCapacitorOpenBikeControlClient({
+        plugin,
+        platform: bluetooth,
+        buttons: STEERING_CONTROLLER_BUTTONS,
+      }),
       {
         remembered: rememberedSensors,
         ride: rideController,

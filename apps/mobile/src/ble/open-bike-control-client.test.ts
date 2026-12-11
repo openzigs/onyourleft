@@ -4,9 +4,10 @@
  * The OpenBikeControl client in the Android shell (#1825), against the
  * scripted plugin port: every plugin call bounded, what was written read back
  * from the double, an acknowledged write, and malformed notifications counted.
+ * #3740: on Android the open waits for service discovery before its first call.
  */
 
-import { SensorError } from '@onyourleft/sensors';
+import { isSensorError, SensorError } from '@onyourleft/sensors';
 import {
   encodeAppInformation,
   OPEN_BIKE_CONTROL_APP_INFORMATION,
@@ -23,7 +24,13 @@ import {
   createCapacitorOpenBikeControlClient,
 } from './open-bike-control-client';
 import type { PluginService } from './plugin-port';
-import { SCRIPTED_DEVICE, scriptedPort, type ScriptedStack } from './testing';
+import {
+  CHARACTERISTIC_NOT_FOUND_MESSAGE,
+  SCRIPTED_DEVICE,
+  scriptedPort,
+  type ScriptedStack,
+} from './testing';
+import { DISCOVERY_DEADLINE, type CapacitorPlatform } from './transport';
 
 const BUTTONS = [0x18, 0x19, 0x1b];
 const SERVICE = OPEN_BIKE_CONTROL_SERVICE;
@@ -63,11 +70,12 @@ const settle = async (): Promise<void> => {
 
 const view = (bytes: readonly number[]): DataView => new DataView(Uint8Array.from(bytes).buffer);
 
-function rig(stack: ScriptedStack = {}) {
+function rig(stack: ScriptedStack = {}, platform: CapacitorPlatform = 'android') {
   const plugin = scriptedPort({ services: CONTROLLER_SERVICES, ...stack });
   const clock = manualClock();
   const client = createCapacitorOpenBikeControlClient({
     plugin,
+    platform,
     buttons: BUTTONS,
     schedule: (callback) => clock.schedule(callback),
   });
@@ -91,6 +99,7 @@ describe('opening a controller in the shell', () => {
       'initialize',
       'requestDevice',
       `connect:${ID}`,
+      `discoverServices:${ID}`,
       `getServices:${ID}`,
       `requestConnectionPriority:${ID}:high`,
       `startNotifications:${SERVICE}|${STATE}`,
@@ -267,6 +276,7 @@ describe('#2672 — reaching a remembered controller with no chooser', () => {
     expect(plugin.calls).toEqual([
       'initialize',
       `connect:${REMEMBERED}`,
+      `discoverServices:${REMEMBERED}`,
       `getServices:${REMEMBERED}`,
       `requestConnectionPriority:${REMEMBERED}:high`,
       `startNotifications:${SERVICE}|${STATE}`,
@@ -295,5 +305,158 @@ describe('#2672 — reaching a remembered controller with no chooser', () => {
       code: 'not-connected',
     });
     expect(plugin.calls).toContain(`disconnect:${REMEMBERED}`);
+  });
+});
+
+describe('#3740 — Android lists the services after connect has answered', () => {
+  /** A promise this test settles by hand. */
+  function deferred() {
+    let settleIt: () => void = () => undefined;
+    const promise = new Promise<void>((resolve) => {
+      settleIt = resolve;
+    });
+    return { promise, settle: settleIt };
+  }
+
+  it('the scripted plugin answers an empty table and refuses a subscription before discovery, as Android does', async () => {
+    // The reproduction: `connect` has resolved and the table has not been listed.
+    const discovery = deferred();
+    const plugin = scriptedPort({
+      services: CONTROLLER_SERVICES,
+      discoveryWaitsFor: discovery.promise,
+    });
+    await plugin.initialize();
+    await plugin.connect(ID, () => undefined);
+    await expect(plugin.getServices(ID)).resolves.toEqual([]);
+    await expect(
+      plugin.startNotifications(ID, SERVICE, STATE, () => undefined),
+    ).rejects.toThrowError(CHARACTERISTIC_NOT_FOUND_MESSAGE);
+    discovery.settle();
+    await settle();
+    await expect(plugin.getServices(ID)).resolves.toEqual(CONTROLLER_SERVICES);
+  });
+
+  it('waits for discovery before reading the table, subscribing or writing', async () => {
+    const discovery = deferred();
+    const { plugin, client } = rig({ discoveryWaitsFor: discovery.promise });
+    const opening = client.requestAndConnect();
+    await settle();
+    // Still waiting: nothing was asked of a table that is not there yet.
+    expect(plugin.calls.at(-1)).toBe(`discoverServices:${ID}`);
+    expect(plugin.calls.some((call) => /^(getServices|startNotifications|write):/.test(call))).toBe(
+      false,
+    );
+
+    discovery.settle();
+    const connection = await opening;
+    expect(connection.connected).toBe(true);
+    expect(plugin.calls).toEqual([
+      'initialize',
+      'requestDevice',
+      `connect:${ID}`,
+      `discoverServices:${ID}`,
+      `getServices:${ID}`,
+      `requestConnectionPriority:${ID}:high`,
+      `startNotifications:${SERVICE}|${STATE}`,
+      `write:${SERVICE}|${INFORMATION}`,
+    ]);
+    // The app information reached the controller, and its presses reach us.
+    expect(plugin.writes.map((write) => write.characteristic)).toEqual([INFORMATION]);
+    const events: OpenBikeControlEvent[][] = [];
+    connection.onEvents((batch) => events.push([...batch]));
+    plugin.notify(SERVICE, STATE, view([0x01, 0x19, 0x01]));
+    expect(events).toHaveLength(1);
+  });
+
+  it('waits the same way for a remembered controller reached with no chooser', async () => {
+    const discovery = deferred();
+    const { plugin, client } = rig({ discoveryWaitsFor: discovery.promise });
+    const opening = client.connectKnown(ID, 'Ctrl 1');
+    await settle();
+    expect(plugin.calls.at(-1)).toBe(`discoverServices:${ID}`);
+    discovery.settle();
+    await expect(opening).resolves.toMatchObject({ connected: true });
+  });
+
+  it('retries a failed discovery once, silently, and connects', async () => {
+    const { plugin, connection } = await connected({ discoveryFailures: 1 });
+    expect(connection.connected).toBe(true);
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+  });
+
+  it('fails as services-unresolved after the retry fails too, lets the link go, and sends nothing', async () => {
+    const { plugin, client } = rig({ discoveryFailures: 2 });
+    const failure = await client.requestAndConnect().then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(isSensorError(failure, 'services-unresolved')).toBe(true);
+    // Ours, not the plugin's: the plugin's words stay on `cause`.
+    expect((failure as Error).message).not.toContain('Service discovery failed');
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+    expect(plugin.calls).toContain(`disconnect:${ID}`);
+    expect(plugin.calls.some((call) => /^(getServices|startNotifications|write):/.test(call))).toBe(
+      false,
+    );
+    expect(plugin.writes).toEqual([]);
+  });
+
+  it('bounds a discovery the plugin never answers, by the transport’s deadline, retries once, then gives up', async () => {
+    const plugin = scriptedPort({
+      services: CONTROLLER_SERVICES,
+      neverAnswers: new Set(['discoverServices']),
+    });
+    const deadlines: Array<{ readonly fire: () => void; readonly after: number }> = [];
+    const client = createCapacitorOpenBikeControlClient({
+      plugin,
+      platform: 'android',
+      buttons: BUTTONS,
+      schedule: (fire, after) => {
+        const entry = { fire, after };
+        deadlines.push(entry);
+        return () => {
+          const at = deadlines.indexOf(entry);
+          if (at !== -1) deadlines.splice(at, 1);
+        };
+      },
+    });
+    let settled: unknown = 'pending';
+    void client.requestAndConnect().then(
+      () => {
+        settled = 'connected';
+      },
+      (error: unknown) => {
+        settled = error;
+      },
+    );
+    await settle();
+    // The discovery's own bound, and no outer one that would cut the retry short.
+    expect(deadlines.map((one) => one.after)).toEqual([DISCOVERY_DEADLINE]);
+    deadlines.shift()?.fire();
+    await settle();
+    expect(plugin.calls.filter((call) => call.startsWith('discoverServices:'))).toHaveLength(2);
+    expect(settled).toBe('pending');
+    expect(deadlines.map((one) => one.after)).toEqual([DISCOVERY_DEADLINE]);
+    deadlines.shift()?.fire();
+    await settle();
+    expect(isSensorError(settled, 'services-unresolved')).toBe(true);
+    expect(plugin.calls).toContain(`disconnect:${ID}`);
+  });
+
+  it('fails at once when the link drops during discovery', async () => {
+    const { plugin, client } = rig({ neverAnswers: new Set(['discoverServices']) });
+    const outcome = client.requestAndConnect().catch((error: unknown) => error);
+    await settle();
+    plugin.dropLink();
+    const failure = await outcome;
+    expect(isSensorError(failure, 'not-connected')).toBe(true);
+    expect((failure as Error).message).toContain('disconnected during the discover step');
+  });
+
+  it('asks nothing more on iOS, where connect already waits for every characteristic', async () => {
+    const parts = rig({}, 'ios');
+    const connection = await parts.client.requestAndConnect();
+    expect(connection.connected).toBe(true);
+    expect(parts.plugin.calls.some((call) => call.startsWith('discoverServices:'))).toBe(false);
   });
 });

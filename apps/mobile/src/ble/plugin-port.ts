@@ -165,7 +165,8 @@ export interface CapacitorBlePort {
    * (`refreshDeviceCache`); the plugin bounds it at five seconds.
    *
    * On iOS `connect` already resolves only after every characteristic is
-   * discovered (`Device.swift`), so `transport.ts` asks this on Android only.
+   * discovered (`Device.swift`), so `transport.ts` asks this on Android only,
+   * and so does `open-bike-control-client.ts` (#3740).
    */
   discoverServices(deviceId: string): Promise<void>;
 
