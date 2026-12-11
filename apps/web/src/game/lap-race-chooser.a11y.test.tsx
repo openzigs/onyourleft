@@ -94,24 +94,28 @@ let pending: FrameRequestCallback[] = [];
 let nowMs = 1_000_000;
 let mounted: Mounted | undefined;
 /**
- * #4221: the case running now, counted up as each one ends. A view belongs to
- * the case that mounted it, and a case that has ended — a timeout ends it
- * mid-step — stops at its next step rather than act on the next case's view.
- * Before this, a first case that timed out before its mount had landed left
- * that view in the document for good: it landed after the case's teardown,
- * every `document.body` query of the cases after it found it first, and each
- * of them failed on `undefined.focus()`. A case that times out after its
- * mount is the same hazard the other way round: its next key press would land
- * on the next case's view.
+ * #4221: a case that times out does not take the cases after it with it. A
+ * timeout ends a case in the middle of one of its steps (a mount, a key press,
+ * a frame, opening Settings), and that step runs on regardless. Before this it
+ * ran into the next case: a mount that landed after its case's teardown was
+ * never unmounted, and was the first match for every `document.body` query of
+ * the cases after it, which failed on `undefined.focus()`; and a step still
+ * running (opening Settings, say) ran alongside the next case's, and a case
+ * after it timed out.
+ *
+ * So the teardown is done at once and then waits for the step in flight
+ * ({@link inFlight}): the next case starts only once that step is done. A
+ * mount that lands after the teardown unmounts itself ({@link game}).
  */
 let caseNumber = 0;
+/** The step the running case is awaiting. */
+let inFlight: Promise<unknown> = Promise.resolve();
 
-/** Throws once the case that called it has ended: called after its mount, each key press and each choice. */
-function caseGuard(): () => void {
-  const startedIn = caseNumber;
-  return () => {
-    if (caseNumber !== startedIn) throw new Error('the case that started this step has ended');
-  };
+/** Run one of a case's steps, so that the teardown can wait for it. */
+function step<T>(work: () => Promise<T>): Promise<T> {
+  const running = work();
+  inFlight = running.catch(() => undefined);
+  return running;
 }
 
 beforeEach(() => {
@@ -127,47 +131,45 @@ beforeEach(() => {
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
 });
 
-afterEach(() => {
+afterEach(async () => {
   caseNumber += 1;
   mounted?.unmount();
   mounted = undefined;
   vi.unstubAllGlobals();
   localStorage.clear();
+  // Last, so the teardown is never left undone: a case that timed out has a
+  // step still running, and the next case waits for it.
+  await inFlight;
 });
 
-async function game(): Promise<Mounted> {
-  const live = caseGuard();
-  const view = await mount(
-    <main>
-      <h1>Trainer game</h1>
-      <GameView port={PORT} renderer={() => Promise.resolve(RENDERER)} now={() => nowMs} />
-    </main>,
-  );
-  try {
-    live();
-  } catch (ended) {
-    // Its case has been torn down already: this view is that case's, and goes now.
-    view.unmount();
-    throw ended;
-  }
-  mounted = view;
-  await settle();
-  live();
-  return view;
+function game(): Promise<Mounted> {
+  return step(async () => {
+    const startedIn = caseNumber;
+    const view = await mount(
+      <main>
+        <h1>Trainer game</h1>
+        <GameView port={PORT} renderer={() => Promise.resolve(RENDERER)} now={() => nowMs} />
+      </main>,
+    );
+    if (caseNumber !== startedIn) {
+      // Landed after its case's teardown: nothing else would unmount it.
+      view.unmount();
+      throw new Error('the case that mounted this view has ended');
+    }
+    mounted = view;
+    await settle();
+    return view;
+  });
 }
 
-/** {@link activateWithKeyboard}, then stop if the case has ended meanwhile (#4221). */
-async function activate(element: HTMLElement): Promise<void> {
-  const live = caseGuard();
-  await activateWithKeyboard(element);
-  live();
+/** {@link activateWithKeyboard}, as one of the case's steps (#4221). */
+function activate(element: HTMLElement): Promise<void> {
+  return step(() => activateWithKeyboard(element));
 }
 
-/** {@link chooseOption}, then stop if the case has ended meanwhile (#4221). */
-async function choose(select: HTMLSelectElement, value: string): Promise<void> {
-  const live = caseGuard();
-  await chooseOption(select, value);
-  live();
+/** {@link chooseOption}, as one of the case's steps (#4221). */
+function choose(select: HTMLSelectElement, value: string): Promise<void> {
+  return step(() => chooseOption(select, value));
 }
 
 function raceSwitch(): HTMLInputElement | undefined {
@@ -221,17 +223,19 @@ function rideButton(): HTMLButtonElement | undefined {
   );
 }
 
-async function pump(frames: number): Promise<void> {
-  for (let frame = 0; frame < frames; frame += 1) {
-    const due = pending;
-    pending = [];
-    nowMs += 500;
-    await act(async () => {
-      for (const callback of due) callback(nowMs);
-      await Promise.resolve();
-    });
-  }
-  await settle();
+function pump(frames: number): Promise<void> {
+  return step(async () => {
+    for (let frame = 0; frame < frames; frame += 1) {
+      const due = pending;
+      pending = [];
+      nowMs += 500;
+      await act(async () => {
+        for (const callback of due) callback(nowMs);
+        await Promise.resolve();
+      });
+    }
+    await settle();
+  });
 }
 
 /** The lap race's HUD fields' text, in order. */
@@ -376,7 +380,9 @@ describe('#1907 — the lap race in the chooser', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
     // #3642: pressed, the way to Settings opens the group that holds the setting,
     // and (#3645) the section that holds it is named as help there.
-    expect(await pressSettingsLink(settings[0], 'Help in a lap race')).toBe('Games and world');
+    expect(await step(() => pressSettingsLink(settings[0], 'Help in a lap race'))).toBe(
+      'Games and world',
+    );
   });
 
   it('says nothing about the world when Settings chose the realistic one: a race rides it (#1971)', async () => {
