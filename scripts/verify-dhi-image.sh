@@ -44,9 +44,13 @@
 #   2b. that each statement is the kind of attestation it was listed as
 #      (#3861): the kind is read from the list's `in-toto.io/predicate-type`
 #      annotation, which is not signed, so the statement's own signed
-#      `predicateType` must be that same type -- the whole annotation, which
-#      must be one of the types below (#4211). Otherwise a list could call an
-#      SBOM the VEX document, or a VEX document the provenance;
+#      `predicateType` must be that same type. Otherwise a list could call an
+#      SBOM the VEX document, or a VEX document the provenance. The annotation
+#      must be one of the types below as a single word (#4211): the whole
+#      annotation only up to whitespace round it, which `read` trims, and up
+#      to a line break in it, after which the rest is a line of its own that
+#      names no digest. That is not the exact comparison the mirror's
+#      select_referrers makes; the signed type is still compared exactly;
 #   2c. that each statement is ONE JSON value (#4211). `jq -e` judges only the
 #      last value in a file, and the VEX merge below takes every value, so
 #      every check of a statement requires exactly one;
@@ -67,6 +71,16 @@
 # any failed. It FAILS CLOSED: an image it cannot read, an attestation it
 # cannot find and a key it cannot verify against are all FAIL. A signature
 # by any key but Docker's is FAIL -- the throwaway-key fixture in its suite.
+#
+# What it does not check (#4245): that the attestations listed are all there
+# are. Nothing signed says how many there are -- dhi.io's list is no more
+# signed than GHCR's -- and the CVE scan runs this anonymously on the GHCR
+# copy, while mirror-base-image.yml is the one workflow that logs in to dhi.io
+# (REL005). So a list with a VEX document left out passes, and if that
+# document held the later statement about a CVE (`affected` after an earlier
+# `not_affected`), the scan believes the earlier one. Leaving one out takes
+# push access to the GHCR package, and the mirror's lists_match finds on its
+# next run that GHCR's list is not dhi.io's, and copies it again.
 #
 # `--insecure-ignore-tlog=true`: DHI does not always record its signatures in
 # the public transparency log (docs.docker.com/dhi/how-to/verify/), so the
@@ -158,16 +172,26 @@ verify_signature() {
     >"${2:-/dev/null}" 2>"${work}/cosign-${1##*@}.err"
 }
 
+# one_value <file> <filter> [<jq option>...]: whether the file holds exactly
+# one JSON value and the filter is true of it. Every check of a statement, and
+# of cosign's verified payloads, goes through here (#4211, #4245): plain
+# `jq -e` judges only the last value in a file.
+one_value() {
+  jq -e -s "${@:3}" "length == 1 and (.[0] | $2)" "$1" >/dev/null 2>&1
+}
+
 # signed_for <payloads> <dhi/name> <tag or empty>: whether one verified
-# payload names that repository and, given a tag, carries it.
+# payload names that repository and, given a tag, carries it. cosign prints
+# one JSON list of payloads per image.
 signed_for() {
-  jq -e --arg repository "$2" --arg tag "$3" '
+  # shellcheck disable=SC2016 # jq variables, bound by --arg
+  one_value "$1" '
     any(.[];
       ((.critical.identity["docker-reference"] // "") as $reference
         | $reference == $repository or ($reference | endswith("/" + $repository)))
       and ($tag == "" or
         ((.optional.tags // "") | split(",") | map(gsub("^\\s+|\\s+$"; ""))
-          | index($repository + ":" + $tag) != null)))' "$1" >/dev/null 2>&1
+          | index($repository + ":" + $tag) != null)))' --arg repository "$2" --arg tag "$3"
 }
 
 # list_referrers <image>: <digest> <predicate type>, one referrer of the box's
@@ -192,13 +216,6 @@ platform_digest() {
 # shellcheck disable=SC2329 # called through timed
 get_statement() {
   regctl artifact get "$1" > "$2" 2>/dev/null || rm -f "$2"
-}
-
-# one_value <file> <filter> [<jq option>...]: whether the file holds exactly
-# one JSON value and the filter is true of it. Every check of a statement goes
-# through here (#4211): plain `jq -e` judges only the last value in a file.
-one_value() {
-  jq -e -s "${@:3}" "length == 1 and (.[0] | $2)" "$1" >/dev/null 2>&1
 }
 
 # typed <statement> <predicate type>: whether the statement's own
@@ -262,7 +279,8 @@ verify() {
     listed=0
     while read -r digest type extra; do
       [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
-      # The type is the whole annotation: one of two or more words is none of these.
+      # The annotation is one word, once `read` has trimmed the whitespace round
+      # it: one of two or more words is none of these.
       [ -z "${extra}" ] || continue
       # The type lists are word-split on purpose: one predicate type per word.
       # shellcheck disable=SC2086

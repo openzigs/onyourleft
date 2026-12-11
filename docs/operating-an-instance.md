@@ -701,7 +701,12 @@ it with `operator model-key clear`, withdraws every consent to the old one of ev
 of their own and deletes their masking lists; rotating it at the same origin withdraws nothing.
 Setting it **for the first time**, or at a new origin, withdraws the same way every consent to that
 origin of every rider with no key of their own but yours, on any instance, Share mode or not: none
-was given while your key was on offer there. Setting it again at the same origin **for another
+was given while your key was on offer there. With Share mode off such a consent could serve no job,
+so withdrawing it sends nothing anywhere; it costs a rider who agreed before storing a key of their
+own at that origin one more agreement when they do. It runs on every instance because `operator
+model-key set` runs apart from the instance and is not told whether Share mode is on, and so that a
+consent given before your key was on offer is never there to read when Share mode is later turned on
+(#4032). Setting it again at the same origin **for another
 athlete** (the owner key changed) withdraws the former holder's consent, unless they hold a key of
 their own (#3991). Each start with Share mode on withdraws every consent to your key's origin of a
 rider with no key of their own, but yours, that was not given to the shared key, with their masking
@@ -710,7 +715,8 @@ withdrawal is tidying: a job runs on your key for anybody but you only on a cons
 shared key at its origin, so a start whose withdrawal fails lets no other consent through. A
 rider who removes a key of their own and falls back to the shared key loses the consent they gave to
 their own key's service, and is asked for the shared consent; one who stores a key of their own
-at the shared key's origin is asked for it again if they later fall back to it. Riders read only the shared key's
+loses a consent they gave to the shared key, at its origin too, and is asked again under the words
+for a key of their own (#4032), and is asked for the shared consent again if they later fall back to it. Riders read only the shared key's
 origin and model, never its full URL. The test question never runs on the shared key, and a
 side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 
@@ -1245,7 +1251,10 @@ a POST, and a session that reaches billing alone.
 a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared case-folded, never a
 reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
 which mails a recovery code to each established address of that account and answers the same whether
-or not the name exists. `required` is the project's hosted sign-up: a new rider must give a username, an
+or not the name exists. Those requests are limited to three an hour from one client address for one
+name, and ten an hour for the name from every address together, a refused request counting against
+neither (#4190): a stranger who knows the name spends their own three and not the rider's, though
+enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).

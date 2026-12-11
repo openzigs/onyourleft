@@ -314,6 +314,56 @@ describe('a link in a document (#4006)', () => {
     expect(render('[up](..\\..\\x.md)')).toBe('<p>up</p>');
   });
 
+  it('gives no link for a relative target a URL parser would strip of whitespace, so it cannot climb (#4226, #4271)', () => {
+    // A URL parser drops every tab, LF and CR, and trims C0 controls and
+    // spaces from both ends, so each of these is `..` or `../..` to a browser
+    // while `resolvePath` would read a name. The end it trims is the end of
+    // the address written (#4271): `resolvePath` drops a final `/` or `/.`,
+    // so `..\u0001/` would be written `…/tree/main/docs/..\u0001`, which a
+    // browser reads as `…/tree/main/`, one level above the folder checked.
+    for (const target of [
+      '..\u0001/',
+      '..\u0001/.',
+      '..\u001f/',
+      '../..\u0008/.',
+      'hosted/..\u000e/',
+      '.. /',
+      '.\t./x.md',
+      '.\n./x.md',
+      '.\r./x.md',
+      '../.\t./x.md',
+      '.. ',
+      '../.. ',
+      ' ..',
+      '..\u0000',
+      '\u001f../..',
+      'x.md#a\tb',
+    ]) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A space inside a name is no climb: a browser keeps it, escaped.
+    expect(documentLink('docs/privacy-policy.md', 'a b.md')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/a b.md`,
+    );
+    // Nor is a folder whose name merely ends a level below (#4271).
+    expect(documentLink('docs/hosted/terms-of-service.md', '../moderation/.')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/moderation`,
+    );
+    // On the page, the renderer's link pattern admits U+0001, and the words stay text.
+    expect(render('[up](..\u0001/)')).toBe('<p>up</p>');
+    expect(render('[up](..\u0001/.)')).toBe('<p>up</p>');
+  });
+
+  it('gives no link for a target with no path, only a query (#4226)', () => {
+    for (const target of ['?x', '?', '?a#b', '']) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A query after a path is kept, as before.
+    expect(documentLink('docs/privacy-policy.md', 'hosted/..?x')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs?x`,
+    );
+  });
+
   it('reads %2e as a dot in a segment, as a browser does, so an encoded .. cannot climb out of the repository (#4052)', () => {
     const climb = Array.from({ length: 6 }, () => '%2e%2e').join('/');
     expect(documentLink('docs/privacy-policy.md', `${climb}/x`)).toBeNull();
@@ -412,6 +462,8 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
       `${REPOSITORY_URL}/blob/main/${draft}/.`,
       'https://exa mple.org/consumer-health-data?x',
       '/x%/consumer-health-data',
+      // Any site's path with that ending, as its doc comment says (#4226).
+      'https://other.example/notes/consumer-health-data',
     ]) {
       expect(linksToConsumerHealthData(url), url).toBe(true);
     }
@@ -422,6 +474,9 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
       '/consumer-health-data%',
       `${REPOSITORY_URL}/blob/main/docs/privacy-policy.md#consumer-health-data`,
       'mailto:consumer-health-data@example.org',
+      // Neither resolves to the file, and the doc comment says they stay links (#4226).
+      `${CONSUMER_HEALTH_DATA_PATH}//`,
+      '/consumer%252Dhealth%252Ddata',
     ]) {
       expect(linksToConsumerHealthData(url), url).toBe(false);
     }

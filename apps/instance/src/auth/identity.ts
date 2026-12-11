@@ -349,10 +349,22 @@ export interface IdentityLimits {
    */
   readonly usernameChecksPerAddress: RateLimit;
   /**
-   * Sign-in mails asked for by one username (#3509): a mail to its account's
-   * addresses each time, so a stranger who knows the name cannot have them
-   * mailed without end. Over it the answer is `rate_limited`, the same
-   * whether or not the name exists.
+   * Sign-in mails asked for by one username from one client address
+   * (#4190): what one requester may ask for one account. Over it the answer
+   * is `rate_limited`, the same whether or not the name exists, and nothing
+   * is counted against {@link signInMailsPerUsername}, so a stranger who
+   * knows the name spends this allowance and not the rider's.
+   */
+  readonly signInMailsPerRequester: RateLimit;
+  /**
+   * Sign-in mails asked for by one username, from every client address
+   * together (#3509, #4190): a mail to its account's addresses each time, so
+   * the account cannot be mailed without end. Larger than
+   * {@link signInMailsPerRequester}, and counted only for a request under
+   * that one, so spending it takes this many sends from more than one
+   * address. ⚠️ It raises the cost of shutting the rider out for an hour and
+   * does not close it: enough client addresses still spend it. Over it the
+   * answer is `rate_limited`, the same whether or not the name exists.
    */
   readonly signInMailsPerUsername: RateLimit;
   /**
@@ -400,8 +412,12 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // Chosen (#3509): a rider choosing a name tries a few; ten an hour bounds a
   // script listing names to a slow trickle per address.
   usernameChecksPerAddress: { limit: 10, windowMs: 60 * 60_000 },
-  // Chosen (#3509): as email recovery's per address.
-  signInMailsPerUsername: { limit: 3, windowMs: 60 * 60_000 },
+  // Chosen (#3509): as email recovery's per address; since #4190 per
+  // requester, so someone else's asking does not spend the rider's three.
+  signInMailsPerRequester: { limit: 3, windowMs: 60 * 60_000 },
+  // Chosen (#4190): as `confirmationsPerAddress`, the most mails of one kind
+  // an address here is sent in an hour; more than three requesters' worth.
+  signInMailsPerUsername: { limit: 10, windowMs: 60 * 60_000 },
   // Chosen (#3815): a rider mints one ticket to join a room and one more for
   // each reconnect; thirty a minute is far over a flaky connection's
   // reconnects and bounds a loop.
@@ -1254,6 +1270,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   // route is plaintext and unauthenticated, and each try takes the store's
   // write lock. The same ceiling as an emailed confirmation's.
   const billingRedemptions = createRateLimiter(limits.confirmationsPerAddress, now);
+  const signInMailsPerRequester = createRateLimiter(limits.signInMailsPerRequester, now);
   const signInMailsPerUsername = createRateLimiter(limits.signInMailsPerUsername, now);
   const ticketsPerAthlete = createRateLimiter(limits.ticketsPerAthlete, now);
   const usernames = options.usernames ?? DEFAULT_USERNAMES;
@@ -1709,6 +1726,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     noticesPerAddress,
     usernameChecks,
     usernameNoticesToday,
+    signInMailsPerRequester,
     signInMailsPerUsername,
     // #3918: a billing try's client address, swept as every other key is.
     billingRedemptions,
@@ -1745,6 +1763,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.sessionlessSealedPerAddress,
       limits.noticesPerAddress,
       limits.usernameChecksPerAddress,
+      limits.signInMailsPerRequester,
       limits.signInMailsPerUsername,
       // billingRedemptions' (#3918): the confirmations' limit, listed again
       // so this list stays one line per limiter.
@@ -2225,8 +2244,17 @@ export function createIdentity(options: IdentityOptions): Identity {
       if (mailer === undefined || usernames === 'off') return Promise.resolve(refuse('not_found'));
       const given = usernameOf(username);
       if (!given.ok) return Promise.resolve(given);
-      const clientAllowed = perAddress.allow(clientKey(client));
-      if (!signInMailsPerUsername.allow(given.value) || !clientAllowed) {
+      const requester = clientKey(client);
+      const clientAllowed = perAddress.allow(requester);
+      // #4190: the requester's own allowance for this name first, and the
+      // account's only for a request under it, so a refused request spends
+      // nothing of what the rider asking from elsewhere has left. A newline
+      // is in no username, so the key cannot meet another's.
+      if (
+        !clientAllowed ||
+        !signInMailsPerRequester.allow(`${requester}\n${given.value}`) ||
+        !signInMailsPerUsername.allow(given.value)
+      ) {
         return Promise.resolve(refuse('rate_limited'));
       }
       // As for an address (#3743): the same answer, in the same time, whether

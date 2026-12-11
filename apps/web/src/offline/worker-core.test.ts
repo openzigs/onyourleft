@@ -242,6 +242,63 @@ describe('the fetch handler, end to end', () => {
   });
 });
 
+describe('what a precache hit is answered with — #4150', () => {
+  // Chromium writes V8's code cache back into the Cache Storage entry of a
+  // script the worker answered with the very `Response` that `cache.match`
+  // returned, and drops the whole entry when that write is cut short (#2254).
+  // A copy is not marked as read from Cache Storage, so nothing is written.
+  const NAME = cacheNameFor(VERSION);
+
+  async function installedOffline(): Promise<FakeWorkerScope> {
+    const scope = new FakeWorkerScope({
+      scope: SCOPE,
+      network: new Map([
+        ...network(),
+        [
+          `${SCOPE}assets/index-abc.js`,
+          new Response('body of assets/index-abc.js', {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'content-type': 'text/javascript', 'x-content-type-options': 'nosniff' },
+          }),
+        ],
+      ]),
+    });
+    attachWorker(scope, { precache: PRECACHE, version: VERSION });
+    await scope.dispatchLifecycle('install');
+    const offline = new FakeWorkerScope({ scope: SCOPE, network: new Map() });
+    offline.adopt(scope);
+    attachWorker(offline, { precache: PRECACHE, version: VERSION });
+    return offline;
+  }
+
+  it('answers a script with a copy, never the response the cache handed out', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(new Request(`${SCOPE}assets/index-abc.js`));
+    if (response === undefined) throw new Error('the worker did not answer');
+    expect(offline.matchedFrom(NAME, response)).toBe(false);
+    expect(await response.text()).toBe('body of assets/index-abc.js');
+  });
+
+  it('answers a navigation with a copy too', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(navigationRequest(SCOPE));
+    if (response === undefined) throw new Error('the worker did not answer');
+    expect(offline.matchedFrom(NAME, response)).toBe(false);
+    expect(await response.text()).toBe('body of index.html');
+  });
+
+  it('keeps the status and the headers, which decide how the browser runs a script', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(new Request(`${SCOPE}assets/index-abc.js`));
+    expect(response?.status).toBe(200);
+    expect(response?.statusText).toBe('OK');
+    expect(response?.headers.get('content-type')).toBe('text/javascript');
+    // Not only the type, which a copy made from a blob would carry anyway.
+    expect(response?.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
 describe('a precache entry the browser dropped — #2254', () => {
   // Chromium writes V8's code cache for a script it served from Cache Storage
   // back into that script's entry, and deletes the whole entry when that write
