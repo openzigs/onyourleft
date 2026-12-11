@@ -49,8 +49,8 @@ afterEach(() => {
   mounted = undefined;
 });
 
-/** A ramp test's rows and power: its warm-up, {@link STEPS} steps, and nothing after. */
-function rampRide(): { blocks: WorkoutBlockFact[]; power: Samples<'power'> } {
+/** A ramp test's rows and power: its warm-up, `steps` of its steps, and nothing after. */
+function rampRide(steps = STEPS): { blocks: WorkoutBlockFact[]; power: Samples<'power'> } {
   const plan = RAMP_TEST.template;
   const blocks: WorkoutBlockFact[] = [];
   const power: (Watts | undefined)[] = [];
@@ -71,7 +71,7 @@ function rampRide(): { blocks: WorkoutBlockFact[]; power: Samples<'power'> } {
   };
   for (const block of plan.warmUp) ride(asRidden(block), 150);
   plan.mainSet.blocks.forEach((block, index) => {
-    if (index < STEPS) ride(asRidden(block), 140 + index * 20);
+    if (index < steps) ride(asRidden(block), 140 + index * 20);
     else blocks.push({ outcome: 'skipped', block: asRidden(block) });
   });
   for (const block of plan.coolDown) blocks.push({ outcome: 'skipped', block: asRidden(block) });
@@ -79,9 +79,9 @@ function rampRide(): { blocks: WorkoutBlockFact[]; power: Samples<'power'> } {
   return { blocks, power: series };
 }
 
-async function page(test: boolean): Promise<ReturnType<typeof stubAnalysis>> {
+async function page(test: boolean, steps = STEPS): Promise<ReturnType<typeof stubAnalysis>> {
   installFakeIntersectionObserver();
-  const { blocks, power } = rampRide();
+  const { blocks, power } = rampRide(steps);
   const detail = stubDetail(OWNER, {
     activity: stubActivity({
       name: 'Ramp test',
@@ -183,6 +183,14 @@ describe('a threshold test ride’s page — D2, #3834', () => {
     expect(queryAll(document, '[role="status"]').map((each) => each.textContent)).toEqual([
       THRESHOLD_OFFER_TEXT.kept,
     ]);
+    expect(audit()).toBe('');
+  });
+
+  it('a test whose ride makes no estimate (one step): no offer — a refusal is the Ride screen’s', async () => {
+    await page(true, 1);
+    for (let turn = 0; turn < 20; turn += 1) await settle();
+    expect(offerShown()).toBe(false);
+    expect(document.body.textContent).not.toContain('No estimate this time');
     expect(audit()).toBe('');
   });
 
