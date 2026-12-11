@@ -396,6 +396,12 @@ export function InstanceView({
    * with a section shown its heading is taken instead (#3650).
    */
   const screenHeading = useRef<HTMLHeadingElement>(null);
+  /**
+   * What this screen hands the detail pane, connected (#3650): where the
+   * chosen section's heading is looked for, as `ListDetail` looks only in its
+   * own detail pane rather than the whole page (#4267).
+   */
+  const detailBox = useRef<HTMLDivElement>(null);
   /** This screen deleted the account on the instance (#906): said once the device is disconnected. */
   const [erased, setErased] = useState(false);
   const two = useTwoPanes();
@@ -506,9 +512,11 @@ export function InstanceView({
           // heading above stays, so it can take focus now. Connected, it is
           // the heading of the pane shown (#3650, maintainer decision
           // 2026-12-10): the chosen section's, which holds the selected-heading
-          // id, or else — one pane, nothing chosen — the list's. Never one in
-          // a section box that is `hidden`.
-          (document.getElementById(SELECTED_HEADING_ID) ?? screenHeading.current)?.focus();
+          // id — looked for in this screen's detail only (#4267) — or else
+          // (one pane, nothing chosen) the list's. Never one in a section box
+          // that is `hidden`.
+          const chosen = detailBox.current?.querySelector(`#${SELECTED_HEADING_ID}`);
+          (chosen instanceof HTMLElement ? chosen : screenHeading.current)?.focus();
         }}
       />
     );
@@ -846,7 +854,7 @@ export function InstanceView({
   ));
 
   const detail = (
-    <>
+    <div ref={detailBox}>
       {shownId !== undefined && shown === undefined ? (
         // The shape of every list–detail route's "not found": a heading that
         // ends "not found", then what it means.
@@ -873,7 +881,7 @@ export function InstanceView({
           on their own, so it ends the detail pane: below them it would take
           their height. */}
       {two ? <Receives /> : null}
-    </>
+    </div>
   );
 
   return (
@@ -935,14 +943,33 @@ function InstanceSectionBox({
   readonly children: ReactNode;
 }): JSX.Element {
   const box = useRef<HTMLDivElement>(null);
+  const label = useRef<HTMLHeadingElement>(null);
   const [owner, setOwner] = useState<string | undefined>(undefined);
+  /**
+   * #4267: the label heading held focus — it was the chosen section's heading
+   * when focus was handed there — and a panel has just drawn the heading that
+   * replaces it. Removing the label would drop focus to the page; it goes to
+   * the panel's heading instead.
+   */
+  const carryFocus = useRef(false);
   // The first panel heading drawn, read from the page: on arrival, and each
-  // time a panel draws or takes away its heading (its `ref`).
+  // time a panel draws or takes away its heading (its `ref`). Read while the
+  // label heading is still drawn, so whether it holds focus can be known.
   const headingsChanged = useCallback((): void => {
     const first = box.current?.querySelector(`h2[${PANEL_HEADING_ATTRIBUTE}]`);
-    setOwner(first?.getAttribute(PANEL_HEADING_ATTRIBUTE) ?? undefined);
+    const next = first?.getAttribute(PANEL_HEADING_ATTRIBUTE) ?? undefined;
+    if (next !== undefined && label.current !== null && document.activeElement === label.current) {
+      carryFocus.current = true;
+    }
+    setOwner(next);
   }, []);
   useLayoutEffect(headingsChanged, [headingsChanged]);
+  useLayoutEffect(() => {
+    if (!carryFocus.current || owner === undefined) return;
+    carryFocus.current = false;
+    const heading = box.current?.querySelector(`#${SELECTED_HEADING_ID}`);
+    if (heading instanceof HTMLElement) heading.focus();
+  }, [owner]);
   const panelSection = useMemo(
     (): PanelSection => ({
       owner,
@@ -953,7 +980,11 @@ function InstanceSectionBox({
   );
   return (
     <div ref={box} data-oyl-instance-section={section.id} hidden={!chosen}>
-      {owner === undefined ? <h2 {...(panelSection.focus ?? {})}>{section.label}</h2> : null}
+      {owner === undefined ? (
+        <h2 ref={label} {...(panelSection.focus ?? {})}>
+          {section.label}
+        </h2>
+      ) : null}
       <PanelSectionContext.Provider value={panelSection}>{children}</PanelSectionContext.Provider>
     </div>
   );
