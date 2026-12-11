@@ -15308,7 +15308,11 @@ html:has(.oyl-open-world__go) {
    19 px into the route panel at 490 (`ride-notices.browser.spec.ts`
    §"#2381"). The three totals are the tier's middle row, and on the ride
    that puts up *Not recording* they have nothing to show: nothing is being
-   recorded. The graph has given way already (the rule above). */
+   recorded. The graph has given way already (the rule above).
+   #2401: so the rule is keyed on *Not recording* being one of the three
+   (`GameView.tsx` §`oyl-hud__not-recorded`). Three notices of other kinds
+   leave a ride that is recording its totals (`ride-notices.browser.spec.ts`
+   §"#2401"). */
 @media (min-width: 46rem) and (height > 30rem) and (height < 50rem) {
   .oyl-game--riding
     .oyl-hud:has(
@@ -15316,7 +15320,7 @@ html:has(.oyl-open-world__go) {
         > :not(.oyl-visually-hidden)
         ~ :not(.oyl-visually-hidden)
         ~ :not(.oyl-visually-hidden)
-    )
+    ):has(> .oyl-hud__notices > .oyl-hud__not-recorded)
     .oyl-hud__fields--secondary
     > .oyl-hud__field--total {
     position: absolute;

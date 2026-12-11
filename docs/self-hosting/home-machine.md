@@ -159,6 +159,17 @@ Do **one** of [3a](#3a-your-tailnet-no-domain) or [3b](#3b-a-cloudflare-tunnel-y
   to your tailnet or obtain a certificate for your name, both by an active attack that would be
   logged (ADR 0079 D-2). **Tailnet Lock** (*Settings → Device management*) is the defence against
   the first. It is optional, and this deployment does not need it.
+- **Post-quantum on the tailnet needs Tailscale 1.106 or later at both ends**
+  ([#3914](https://github.com/openzigs/onyourleft/issues/3914)). From 1.106, Tailscale's WireGuard
+  handshake adds ML-KEM-768 to its classical key exchange, but only between two devices that both
+  run 1.106 or later. The `tailscale` container here runs 1.106.4. **Each rider's own Tailscale app
+  must also be 1.106 or later**, or that rider's handshake stays classical. Nothing on this machine
+  can force a rider's app to update, so ask them to. To see which riders connect with the hybrid
+  handshake, run `docker compose exec tailscale tailscale status --verbose` while they are
+  connected: such a connection shows `hybrid-pq`.
+- **The TLS inside the tailnet is unchanged.** `tailscale serve` ends TLS on this machine. That
+  TLS is post-quantum only when the rider's own TLS client offers the hybrid group, whatever version
+  of Tailscale either end runs.
 - **The admin pages work on the tailnet** at `https://onyourleft.your-tailnet.ts.net/admin`, with a
   passkey for that host, and the access rule keeps everybody else out.
 - **A tailnet request is not the home network.** A rider at home on the tailnet is a rider like any
@@ -224,6 +235,14 @@ deploy again. `deploy.sh` then serves `tailscale/serve-funnel.json` in place of
 
 ⚠️ **The token is a secret.** It goes in `.env` in step 4 and nowhere else — not a commit, not a
 chat, not a screenshot. Anybody holding it can serve your hostname.
+
+**The tunnel's own connection to Cloudflare is post-quantum by default**
+([#3915](https://github.com/openzigs/onyourleft/issues/3915)). The pinned `cloudflared` offers the
+hybrid group `X25519MLKEM768` first, on both of its transports, with no setting. Its log says so:
+`docker compose logs tunnel` shows `Tunnel connection curve preferences: [X25519MLKEM768 …]`. A
+classical group comes after the hybrid ones in that list, and Cloudflare's edge takes the hybrid.
+That covers this leg only. Cloudflare's edge ends the riders' TLS and sees each request,
+which is what the instance's sealed requests are for (ADR 0109).
 
 ### Changing from one to the other later
 

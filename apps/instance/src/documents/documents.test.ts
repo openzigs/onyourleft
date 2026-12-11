@@ -110,6 +110,17 @@ describe('built.json (#4006)', () => {
     );
   });
 
+  it('says in both erase statements, not only in the retention paragraph, that a fingerprint of the address outlives an erase (#3987)', () => {
+    const flat = (s: string): string => s.replace(/\*\*/g, '').replace(/\s+/g, ' ');
+    const policy = flat(read('docs/privacy-policy.md'));
+    const erasing = policy.slice(policy.indexOf('Erasing your account from the app'));
+    expect(erasing.slice(0, erasing.indexOf('Nothing on this device is deleted'))).toContain(
+      'fingerprint of an email address',
+    );
+    const kept = flat(read('docs/delete-your-account.md'));
+    expect(kept.slice(kept.indexOf('Kept:'))).toContain('a fingerprint of your email address');
+  });
+
   it('holds every document the table names, titled by its own first heading, and the hosted terms', () => {
     for (const { path, source } of PROJECT_DOCUMENTS) {
       const built = BUILT_DOCUMENTS.documents[path];
