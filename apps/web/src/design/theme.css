@@ -7124,9 +7124,21 @@ select.oyl-input {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/*
+ * #3587: two tiles only while each is at least 10 rem wide. A media query's
+ * rem is the browser's initial 16 px, not the page's, so at 200 % text an
+ * 800 px tablet kept two 8.5 rem tiles and a one-word name wider than what a
+ * tile leaves beside its radio broke inside the word — "Bellwet / her" in a
+ * wider system face. This track's rem is the page's: larger text, fewer
+ * tiles. The narrowest two-tile row at the default size is 11.25 rem (a
+ * 1024×768 window), so no default layout changes. `max(…, 34%)` is more than
+ * a third, so never three; `auto-fill` keeps the second track when there is
+ * one route, which stays half the row; `min(100%, …)` never widens a track
+ * past the row, which is 0 px in the wide chooser at 200 % (#4235).
+ */
 @media (min-width: 37.5rem) and (min-height: 30rem) {
   .oyl-chooser__cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(10rem, 34%)), 1fr));
   }
 }
 
