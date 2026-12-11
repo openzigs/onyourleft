@@ -2207,9 +2207,11 @@ export interface SqlStore {
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
    * consent names withdraws that consent**, and tombstones their masking list
    * at `key.setAt` (#4213), in the same transaction (Q10: a changed endpoint
-   * is not consented to); a key rotated at the same origin
-   * keeps it, as a consent to the rider's own key: no longer the shared
-   * key's (#3991).
+   * is not consented to); a key rotated at the same origin keeps it, as a
+   * consent to the rider's own key. ⚠️ **A consent given to the shared key**
+   * (`shared`, #3991) is withdrawn whatever its origin, and the masking list
+   * tombstoned at `key.setAt`, in the same transaction (#4032): its words
+   * were the shared key's, not the rider's own key's.
    */
   putAthleteHostedKey(athleteId: string, key: SealedHostedModelKey): Promise<HostedKeyPut>;
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
@@ -2227,8 +2229,13 @@ export interface SqlStore {
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
    * they had: `no-athlete` and nothing written for an athlete who is not here.
+   * With `shareMode` (#4106), `consent.shared` is not read: it is decided in
+   * the write's own transaction, true only where the athlete holds no key of
+   * their own and the operator's one key is held for ANOTHER athlete at
+   * `consent.origin`, so no key written between a check and the write can
+   * make a consent the shared key's that the rider did not give to it.
    */
-  putHostedConsent(consent: HostedConsent): Promise<HostedKeyPut>;
+  putHostedConsent(consent: HostedConsent, shareMode?: boolean): Promise<HostedKeyPut>;
   /**
    * At a start in Share mode (#3991, the Fable review of #3979): every consent
    * naming the origin of the operator's one key, of every rider with no key of
@@ -8961,7 +8968,9 @@ function storeOver(
             // `at` of a rider with no key of their own was recorded while it
             // was not, so it never saw the shared key's consent: withdrawn,
             // list and all. The key's own athlete keeps theirs: for them it
-            // is their own key (the owner's ruling of 2026-10-09).
+            // is their own key (the owner's ruling of 2026-10-09). On every
+            // instance, Share mode or not: the operator's command that sets
+            // the key is not told which (#4032, `docs/operating-an-instance.md`).
             if (at !== undefined && was !== at) {
               await withdrawOperatorOriginConsents(trx, at, key.setAt, { except: athleteId });
             }
@@ -9750,17 +9759,22 @@ function storeOver(
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
               .executeTakeFirst();
-            if (Number(withdrawn.numDeletedRows) > 0) {
+            // #4032 (the Fable review of #3979): a consent given to the SHARED
+            // key, under its words (whose key it is, the free write-ups), is
+            // no consent to the rider's own key at the same origin: withdrawn,
+            // with their list, so the app shows the own-key consent unticked.
+            // Every consent kept was given under the own-key words, so it is
+            // never the shared key's (#3991): a rider who later removes this
+            // key agrees to the shared key anew.
+            const shared = await trx
+              .deleteFrom('athlete_hosted_consent')
+              .where('athlete_id', '=', athleteId)
+              .where('shared', '=', 1)
+              .executeTakeFirst();
+            // Either withdrawal takes the list with it, here (#4213, #4265).
+            if (Number(withdrawn.numDeletedRows) + Number(shared.numDeletedRows) > 0) {
               await tombstoneMaskingList(trx, athleteId, key.setAt);
             }
-            // #3991 (the Fable review of #3999): the consent kept now stands
-            // for the rider's own key, and is never again the shared key's:
-            // a rider who later removes this key agrees to the shared key anew.
-            await trx
-              .updateTable('athlete_hosted_consent')
-              .set({ shared: 0 })
-              .where('athlete_id', '=', athleteId)
-              .execute();
             return { outcome: 'stored' } as const;
           }),
         ),
@@ -9819,19 +9833,40 @@ function storeOver(
         ),
       ),
 
-    putHostedConsent: (consent) =>
-      exclusive(async () => {
-        const written = await sql<{ athlete_id: string }>`
-          insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
-          select id, ${consent.origin}, ${consent.recordedAt}, ${consent.shared === true ? 1 : 0}
-          from athlete where id = ${consent.athleteId}
-          on conflict (athlete_id) do update set
-            origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
-          returning athlete_id`.execute(db);
-        return written.rows.length > 0
-          ? ({ outcome: 'stored' } as const)
-          : ({ outcome: 'no-athlete' } as const);
-      }),
+    putHostedConsent: (consent, shareMode) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          let shared = consent.shared === true;
+          if (shareMode !== undefined) {
+            const own = await trx
+              .selectFrom('athlete_hosted_key')
+              .select('athlete_id')
+              .where('athlete_id', '=', consent.athleteId)
+              .executeTakeFirst();
+            const operators = await trx
+              .selectFrom('hosted_model_key')
+              .select(['url', 'athlete_id'])
+              .where('slot', '=', 1)
+              .executeTakeFirst();
+            shared =
+              shareMode &&
+              own === undefined &&
+              operators !== undefined &&
+              operators.athlete_id !== consent.athleteId &&
+              originOf(operators.url) === consent.origin;
+          }
+          const written = await sql<{ athlete_id: string }>`
+            insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
+            select id, ${consent.origin}, ${consent.recordedAt}, ${shared ? 1 : 0}
+            from athlete where id = ${consent.athleteId}
+            on conflict (athlete_id) do update set
+              origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
+            returning athlete_id`.execute(trx);
+          return written.rows.length > 0
+            ? ({ outcome: 'stored' } as const)
+            : ({ outcome: 'no-athlete' } as const);
+        }),
+      ),
 
     getHostedConsent: (athleteId) =>
       exclusive(async () => {

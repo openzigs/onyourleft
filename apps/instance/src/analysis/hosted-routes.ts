@@ -50,7 +50,7 @@ const status: Schema = {
     consent: {
       type: ['object', 'null'],
       description:
-        'Your recorded hosted consent, or null: the origin it names and when (Unix seconds). A hosted job runs only while it names the origin your key goes to.',
+        'Your hosted consent, or null: the origin it names and when (Unix seconds). A hosted job runs only while it names the origin of the key it runs on. On the operator’s key offered to you (`instance-shared`), a consent counts only if you gave it to that key, at its origin; one its use would refuse reads as null and is withdrawn, with the masking list this instance held for it (#4156), so you are asked again.',
       properties: { origin: { type: 'string' }, recordedAt: { type: 'integer' } },
       required: ['origin', 'recordedAt'],
       additionalProperties: false,
@@ -114,7 +114,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     path: '/v1/analysis/hosted',
     operationId: 'getHostedModelSettings',
     summary:
-      'Your own hosted model key (its URL and model, never the key) and your recorded hosted consent (#1199). A hosted job runs on your own key only, and only while your consent names the origin it goes to.',
+      'Your hosted model key (its URL and model, never the key) and your hosted consent (#1199). A hosted job runs on your own key, or, on the project’s hosted instance, on the operator’s key offered to you (#3512), and only while your consent names the origin it goes to. A consent the key in use would refuse is withdrawn when read (#4156).',
     errors: ['unauthenticated', 'unavailable'],
     handle: async (context) => {
       const got = ready(context);

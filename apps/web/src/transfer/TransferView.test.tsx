@@ -1808,6 +1808,41 @@ describe('TransferView — did you mean a route?', () => {
     expect(() => buttonNamed('Make a route from')).toThrow();
   });
 
+  it('says a file it cannot read as a route plainly, with the format and parser words under Details — #4126', async () => {
+    // The file is read twice (`route-from-import.ts` §"re-read, not
+    // retained"), so one that changed on disk between the import and the click
+    // is how a GPX the batch decoded reaches the route importer unreadable.
+    const course = new TextEncoder().encode(syntheticCourseGpx());
+    const cutOff = course.slice(0, 200);
+    let replaced = false;
+    class ReplacedOnDisk extends File {
+      override arrayBuffer(): Promise<ArrayBuffer> {
+        return Promise.resolve((replaced ? cutOff : course).slice().buffer);
+      }
+    }
+    const port = await openPort();
+    mounted = await mount(<TransferView selection="import" port={port} />);
+
+    await choose([new ReplacedOnDisk([course], 'course.gpx')]);
+    await activateWithKeyboard(buttonNamed('Import 1 file'));
+    await runToCompletion(finished, 'the batch to finish');
+    replaced = true;
+    await activateWithKeyboard(buttonNamed('Make a route from course.gpx'));
+    await waitForBody('isn’t a route this app can read');
+
+    const panel = document.querySelector('.oyl-transfer__courses');
+    const message = panel?.querySelector<HTMLElement>('.oyl-status');
+    expect(message?.querySelector('.oyl-status__sentence')?.textContent).toContain(
+      'course.gpx isn’t a route this app can read.',
+    );
+    expect(message?.querySelector('.oyl-status__sentence')?.textContent).not.toContain('GPX');
+    const details = message?.querySelector('details');
+    expect(details?.querySelector('summary')?.textContent).toBe('Details');
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain('course.gpx is not a GPX file this app can read: ');
+    expect(await storedRoutes()).toHaveLength(0);
+  });
+
   it('tells the rider when the route could not be saved, and writes nothing', async () => {
     const port = await openPort();
     mounted = await mount(

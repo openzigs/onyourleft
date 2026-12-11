@@ -140,17 +140,19 @@ export interface SourceOptions {
   /**
    * The athlete whose key is the operator's one key, while it is offered to
    * other riders (#3512, ADR 0105 D-6.1, the hosted instance only); absent or
-   * `undefined`, a key held for anybody else is refused, as before. Handed
-   * the job's id: it answers only for a job admitted, and so metered, on the
-   * project's key (it holds a reservation, #3513), so that a key the rider
-   * removed after the job was queued never moves the job onto the operator's
-   * unmetered (ADR 0105 D-6.3, D-6.4). With no job id (the test question)
-   * it answers nothing.
+   * `undefined`, a key held for anybody else is refused, as before. It says
+   * only WHOSE key may be shared, never whether this job may run on it:
+   * {@link SourceOptions.hostedKey} is the one gate for that (#4032, the Fable review of
+   * #3979). On the instance it is `hosted-key.ts` §`jobHostedKeyState`, which
+   * opens the operator's key for another rider only for a job holding a
+   * reservation on it (#3513), so that a key the rider removed after the job
+   * was queued never moves the job onto the operator's unmetered (ADR 0105
+   * D-6.3, D-6.4), and only under a consent given to the shared key (#3991);
+   * with no job id (the test question) it is `unadmitted`. A second
+   * reservation check here could never be reached on the running instance,
+   * and so had no test that could fail.
    */
-  readonly sharedOperatorKey?: (
-    athleteId: string,
-    jobId: string | undefined,
-  ) => Promise<string | undefined>;
+  readonly sharedOperatorKey?: () => Promise<string | undefined>;
 }
 
 /** The athlete's guard, or `undefined` for any way it cannot be had. */
@@ -216,7 +218,7 @@ export async function modelForSource(
     held.kind === 'held' &&
     (held.athleteId === athleteId ||
       (options.sharedOperatorKey !== undefined &&
-        held.athleteId === (await options.sharedOperatorKey(athleteId, jobId))));
+        held.athleteId === (await options.sharedOperatorKey())));
   if (!usable) await forgetOnRefusal(options, athleteId);
   if (
     held.kind !== 'held' ||

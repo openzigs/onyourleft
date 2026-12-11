@@ -38,6 +38,8 @@
  * Health (whether a hosted model the rider chose is a *third-party partner*,
  * research §8 item 13). The owner ruled to declare the uncertain rows rather
  * than under-declare. Nothing is entered in App Store Connect yet (#1780).
+ * ⚠️ **Except Email Address since #3754**: the recovery address of #3742
+ * moved it to collected, and it waits for the owner's filing as `to confirm`.
  *
  * Rulings this rests on, both the owner's on #15, 2026-10-27: **D-6**, no
  * HealthKit in release 1, so no row reads from or writes to HealthKit; and
@@ -274,12 +276,30 @@ export const APP_PRIVACY_LABEL: readonly AppPrivacyRow[] = [
     why: 'the account an instance creates for the rider and the device’s sign-in session to it, and a linked Discord id where the instance offers voice chat (#777, #794)',
   },
   {
+    // ⚠️ **Re-read by #3754, and the answer CHANGED — collected.** A reviewer
+    // who remembers "the app has no email field" is reading the old file. The
+    // owner's 2026-11-29 confirmation was of that old answer, so this row is
+    // back to `to confirm` until the owner files it in App Store Connect.
     appleType: 'Email Address',
-    play: { dataType: 'Personal info — Email address', collected: false, shared: false },
-    collected: false,
+    play: {
+      dataType: 'Personal info — Email address',
+      collected: true,
+      shared: false,
+      optional: true,
+      purposes: ['Account management'],
+    },
+    collected: true,
+    linked: true,
     tracking: false,
-    owner: OWNER_CONFIRMED,
-    why: 'the app has no email field and sends no email address to an instance (#773, #777)',
+    purposes: ['App Functionality'],
+    owner: {
+      status: 'to confirm',
+      question:
+        'The app now sends an email address a rider chooses to give — a recovery address (#3742) or a sign-up address an instance requires (#3509) — sealed to their instance, which keeps it with their account. Declare Email Address on the App Privacy label, and how?',
+      recommendation:
+        'Collected, Linked to You, for App Functionality, not used to track (#3754): the instance keeps it with the rider’s account past serving the request, which is Apple’s “collected”, and keeps it with the account, which is linked. Filing it in App Store Connect is the confirmation',
+    },
+    why: 'only if the rider gives one: a recovery address on the Instance screen (#3742), or the address an instance that requires one asks for at sign-up (#3509), sealed to that instance (ADR 0047), which keeps it with the rider’s account and mails a code to it. Apple has no Account management purpose; its App Functionality includes *“to authenticate the user”*, as on the Name row',
   },
   {
     appleType: 'Other User Content',

@@ -21,7 +21,8 @@
  * - **The consent**: the ORIGIN it names (`hosted-key.ts` §`hostedOriginOf`)
  *   and when. A key stored at ANOTHER origin withdraws it, in the store's
  *   own transaction (`sql-store.ts` §`putAthleteHostedKey`), with the masking
- *   list (#4213); a key rotated at the same origin keeps both.
+ *   list (#4213); a key rotated at the same origin keeps both, unless the
+ *   consent was given to the shared key (#4032), which goes with its list.
  * - **Not the masking list**, which is a sync item (`hosted.ts`
  *   §`MASKING_ITEM_KEY`) — but it goes with these. The owner's ruling of
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
@@ -59,6 +60,7 @@ import {
   hostedModelFrom,
   hostedOriginOf,
   hostedUrlFrom,
+  sameHostedOrigin,
   sealHostedKey,
   type SecretKey,
 } from './hosted-key.ts';
@@ -269,24 +271,6 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
   }
 
   /**
-   * #3991: whether `athleteId`, with no key of their own, reads the operator's
-   * one key as `instance-shared` at `origin` now — so the consent they give
-   * is to the shared key, under its words. Recorded with the consent, and
-   * read at a start in Share mode (`sql-store.ts`
-   * §`withdrawUnsharedConsents`).
-   */
-  async function readsSharedKeyAt(athleteId: string, origin: string): Promise<boolean> {
-    if (options.sharedKey !== true) return false;
-    if ((await store.getAthleteHostedKey(athleteId)) !== undefined) return false;
-    const operators = await store.getHostedModelKey();
-    return (
-      operators !== undefined &&
-      operators.athleteId !== athleteId &&
-      hostedOriginOf(operators.url) === origin
-    );
-  }
-
-  /**
    * The key `athleteId` reads, and their consent as its use reads it. #4156
    * (the Fable review of #4088): a consent its use refuses is WITHDRAWN here,
    * with the masking list, not only hidden, so no later write (a key of the
@@ -345,7 +329,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     const shared = key?.setBy === 'instance-shared' ? operators : undefined;
     const given =
       shared === undefined ||
-      (consent.shared === true && hostedOriginOf(consent.origin) === hostedOriginOf(shared.url));
+      (consent.shared === true && sameHostedOrigin(consent.origin, shared.url));
     if (!given) {
       // #4213 (the Fable reviews of #4204, #4205): withdrawn with its list in
       // one store transaction, and only while the rider's key, the operator's
@@ -432,8 +416,9 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
         setAt: Math.floor(options.now() / 1000),
       });
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
-      // A consent naming another origin was withdrawn with its list in the
-      // put's own transaction (#4213).
+      // A consent naming another origin, or one given to the shared key at
+      // this origin (#4032), was withdrawn with its list in the put's own
+      // transaction (#4213, #4265).
       return { ok: true, value: await status(caller.athleteId) };
     },
 
@@ -466,12 +451,16 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
           fields: [{ field: 'endpoint', problem: 'must be an https: URL with no user name' }],
         };
       }
-      const put = await store.putHostedConsent({
-        athleteId: caller.athleteId,
-        origin,
-        recordedAt: Math.floor(options.now() / 1000),
-        ...((await readsSharedKeyAt(caller.athleteId, origin)) ? { shared: true } : {}),
-      });
+      // #3991: given to the shared key where the rider, with no key of their
+      // own, reads the operator's one key as `instance-shared` at `origin`, so
+      // under its words; read at a start in Share mode (`sql-store.ts`
+      // §`withdrawUnsharedConsents`). #4106: decided in the write's own
+      // transaction, so no key stored or set between a check and the write
+      // can leave a consent the shared key's that its use then refuses.
+      const put = await store.putHostedConsent(
+        { athleteId: caller.athleteId, origin, recordedAt: Math.floor(options.now() / 1000) },
+        options.sharedKey === true,
+      );
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       return { ok: true, value: await status(caller.athleteId) };
     },
