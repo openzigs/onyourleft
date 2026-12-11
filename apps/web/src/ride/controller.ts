@@ -1221,6 +1221,27 @@ const RIDE_CONTROLLER_DISPOSED = 'the ride controller was disposed and writes no
 const TRAINER_DETACHED = 'the trainer is no longer connected to this app';
 
 /**
+ * Why a game's gradient is refused while a workout runs — #4282. The workout
+ * owns the control point (@see RideController.simulationControl), and that was
+ * checked only when the handle was handed out; a handle taken before a workout
+ * began reached the trainer through routing alone.
+ */
+const WORKOUT_OWNS_THE_TRAINER = 'a workout is driving the trainer';
+
+/**
+ * How many times one ride lets the control client take control back by itself
+ * on a `0xFF` Control Permission Lost — #4282.
+ *
+ * ⚠️ Unbounded, a second app on the trainer's other Bluetooth channel and this
+ * one took the machine from each other on every write: each `0xFF` was answered
+ * with a Request Control, and the game's next gradient followed it. Two covers
+ * a momentary grab by a companion app; after that the loss stays a loss, the
+ * screen says so, and taking the machine back is the rider's press
+ * ({@link RideController.requestTrainerControl}).
+ */
+const MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE = 2;
+
+/**
  * What a finished ride needs to become an activity — #14's fourth criterion,
  * and the "store it" in `CLAUDE.md` §1's description of the milestone.
  *
@@ -2185,6 +2206,28 @@ export function createRideController(options: RideControllerOptions): RideContro
    */
   const holdsTrainerControlBack = (): boolean =>
     trainerForgetsInProgress.size > 0 || lateTrainerForgets.size > 0;
+  /**
+   * How many Request Controls the control client has been let send by itself
+   * this ride — #4282, @see MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE. Reset when a
+   * ride starts ({@link RideController.start}); a rider's own press neither
+   * spends it nor gives it back.
+   */
+  let automaticReacquisitions = 0;
+  /**
+   * The answer `openTrainer` is handed as `mayReacquireControl`, asked on each
+   * `0xFF`. Counted only when it says yes, so a `0xFF` held back for a forget
+   * (#721) spends none of the ride's allowance.
+   */
+  const mayReacquireControl = (): boolean => {
+    if (holdsTrainerControlBack()) {
+      return false;
+    }
+    if (automaticReacquisitions >= MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE) {
+      return false;
+    }
+    automaticReacquisitions += 1;
+    return true;
+  };
   /**
    * Whether a forgotten device is, or may be, a trainer: paired as one, or
    * offering the control point (#718's second review, finding B — a trainer
@@ -3482,10 +3525,9 @@ export function createRideController(options: RideControllerOptions): RideContro
 
     if (entry.role === 'trainer' && openTrainer !== undefined) {
       // #721: the client's own Request Control on a `0xFF` is held back with
-      // the rider's. @see holdsTrainerControlBack
-      const attachment = await openTrainer(id, {
-        mayReacquireControl: () => !holdsTrainerControlBack(),
-      });
+      // the rider's, and #4282: allowed only so many times a ride.
+      // @see mayReacquireControl
+      const attachment = await openTrainer(id, { mayReacquireControl });
       // ⚠️ Recorded whether or not a connection came back. It is the half that
       // says *"this machine has a control point and this program will not use
       // it"*, which is the one state the screen could not describe before #370.
@@ -5061,6 +5103,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'recording';
       clock = now();
       liveRider = {};
+      // #4282: a new ride, a new allowance. @see mayReacquireControl
+      automaticReacquisitions = 0;
       const begun = recorder.start(clock);
       // #3616: a workout started before the recording — `startWorkout` with
       // the ride idle — is begun again here, at the chosen point, so its clock
@@ -6092,6 +6136,12 @@ export function createRideController(options: RideControllerOptions): RideContro
           // Forget can be pressed; typed so that it stays true if it is not.
           if (detached.has(client)) {
             return Promise.reject(new TargetHeldBack('disconnected', TRAINER_DETACHED));
+          }
+          // #4282: the one-writer rule, per write and not only when the
+          // handle was handed out above — a handle the game took before a
+          // workout began must not write under it, whatever routes the game.
+          if (workout !== undefined) {
+            return Promise.reject(new TargetHeldBack('workout-running', WORKOUT_OWNS_THE_TRAINER));
           }
           // #718's second review, #721 — @see mustWaitForForget. Per write,
           // like a workout's targets, because the game holds this for the
