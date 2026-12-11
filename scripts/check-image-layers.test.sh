@@ -229,6 +229,74 @@ run_archive
 assert_exit 'a configuration that is not JSON fails' 1
 assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read'
 
+# write_config -- replace the configuration pack wrote, and the archive.
+write_config() {
+  printf '%s' "$1" > "${tmp}/image/blobs/sha256/config"
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+}
+
+# The older container_config section is read as well as config.
+new_fixture
+add_layer base usr/bin/env
+pack
+write_config '{"config":{"Env":["PATH=/usr/bin"]},"container_config":{"Env":["OYL_INSTANCE_SECRET_KEY=x"]}}'
+run_archive
+assert_exit 'a secret variable only in container_config fails' 1
+assert_says 'as LAYER002, naming the variable' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
+
+# An Env, or a section, of the wrong type fails as LAYER003 rather than being
+# read as empty or walked character by character. A falsy wrong type is no
+# exception: only a missing or null value means nothing is set.
+for wrong in '"Env":"OYL_INSTANCE_SECRET_KEY=x"' '"Env":["PATH=/usr/bin",1]' \
+  '"Env":""' '"Env":0' '"Env":false' '"Env":{}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "{\"config\":{${wrong}}}"
+  run_archive
+  assert_exit "a configuration with ${wrong} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+done
+for wrong in '"config":[]' '"config":""' '"container_config":0'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "{${wrong}}"
+  run_archive
+  assert_exit "a configuration with ${wrong} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+done
+for absent in '{"config":{"Env":null}}' '{"config":null,"container_config":{}}' '{"architecture":"amd64"}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "${absent}"
+  run_archive
+  assert_exit "a configuration ${absent} sets nothing and passes" 0
+done
+
+# Nesting too deep for the JSON reader fails as one prefixed LAYER003 line,
+# not a traceback.
+new_fixture
+add_layer base usr/bin/env
+pack
+deep="$(printf '%*s' 200000 '' | tr ' ' '[')"
+write_config "{\"config\":{\"Env\":${deep}}}"
+run_archive
+assert_exit 'a configuration nested too deep fails' 1
+assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+assert_no_workflow_command 'and every line it prints carries the prefix'
+
+# A name holding a line break is printed on one line, the break shown as ?.
+new_fixture
+add_layer base usr/bin/env
+config_env='"PATH=/usr/bin","A\nB_SECRET_KEY=x"'
+pack
+run_archive
+assert_exit 'a secret variable whose name holds a line break fails' 1
+assert_says 'with the break shown as ?' 'check-image-layers: LAYER002 A?B_SECRET_KEY'
+assert_not_says 'and never split onto a line of its own' 'LAYER002 B_SECRET_KEY'
+
 # --- LAYER004 (#4112) --------------------------------------------------------------
 #
 # The VEX statement for CVE-2026-136270 rests on the image holding no setuid

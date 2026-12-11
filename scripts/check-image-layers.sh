@@ -126,6 +126,9 @@ command -v python3 > /dev/null 2>&1 ||
 # pattern, and hid the secret variable after it. A name is everything before
 # an entry's first `=`, with every non-printing character as `?`. Both
 # `config` and the older `container_config` are read: either is in the image.
+# A missing or null section or Env sets nothing; any other value that is not
+# an object, or an Env that is not a list of strings, fails as LAYER003, as
+# does nesting too deep to read.
 ENV_NAMES='
 import json
 import sys
@@ -134,19 +137,24 @@ try:
     with open(sys.argv[1], encoding="utf-8") as handle:
         image = json.load(handle)
     for section in ("config", "container_config"):
-        env = (image.get(section) or {}).get("Env") or []
+        settings = image.get(section)
+        if settings is None:
+            continue
+        env = settings.get("Env")
+        if env is None:
+            continue
         if not isinstance(env, list) or not all(isinstance(entry, str) for entry in env):
             sys.exit(1)
         for entry in env:
             name = entry.split("=", 1)[0]
             print("".join(c if c.isprintable() else "?" for c in name))
-except (OSError, ValueError, AttributeError):
+except (OSError, ValueError, AttributeError, RecursionError, MemoryError):
     sys.exit(1)
 '
 if [ -n "${config}" ] && [ -f "${work}/${config}" ]; then
-  names="$(python3 -c "${ENV_NAMES}" "${work}/${config}")" ||
+  names="$(python3 -I -c "${ENV_NAMES}" "${work}/${config}")" ||
     fail "LAYER003 ${label}'s configuration (${config}) does not read as JSON with an Env list of strings."
-  secrets="$(printf '%s\n' "${names}" | grep -E 'TOKEN|SECRET|PASSWORD|PASSWD|KEY' || true)"
+  secrets="$(printf '%s\n' "${names}" | LC_ALL=C grep -E 'TOKEN|SECRET|PASSWORD|PASSWD|KEY' || true)"
   if [ -n "${secrets}" ]; then
     printf 'check-image-layers: LAYER002 %s sets a secret in its configuration:\n' "${label}" >&2
     printf '%s\n' "${secrets}" | findings LAYER002
