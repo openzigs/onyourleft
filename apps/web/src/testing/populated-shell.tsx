@@ -164,6 +164,9 @@ export const SELECTIONS: Partial<Record<RouteId, string>> = {
   settings: 'ai-analysis',
   // #3648: Files' jobs; Import is the one every in-app link to Files opens.
   transfer: 'import',
+  // #3650: the connected Instance screen's sections; the hosted model
+  // service's is the longest, its key form and the whole agreement.
+  instance: 'hosted-model',
 };
 
 /**
@@ -530,6 +533,7 @@ function instanceAnalysisPort(populated: boolean): InstanceAnalysisPort {
     ask: async () => new Promise<InstanceAskOutcome>(() => undefined),
     followAgain: async () => Promise.resolve({ kind: 'detached' }),
     cancel: async () => Promise.resolve(),
+    sentRecord: async () => Promise.resolve({ kind: 'gone' }),
   };
 }
 

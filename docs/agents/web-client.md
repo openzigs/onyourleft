@@ -377,6 +377,17 @@ apps/                 AGPL-3.0-or-later, without exception
                         swallowed, a key or screen reader is not, and a
                         `touchLockExempt` control (the trainer's releases)
                         never is
+    src/design/AdvancedOptions.tsx
+                        a page's rarely changed options behind one native
+                        `<details>` row, closed by default (#3641): its summary
+                        names what is inside and says "· N changed" when
+                        something inside is not at its default. One per page,
+                        never nested, never inside an ⓘ, and never holding a
+                        `*_KEPT_VISIBLE` sentence
+    src/design/advanced-preference.ts
+                        which Advanced disclosures this device left open, in
+                        `localStorage` only (`AdvancedId` is the whole list of
+                        them); nothing is counted or sent
     src/design/illustration/
                         the menus' illustration kit (#938): `Sky`, `Hills`,
                         `RoadRibbon`, `RiderSilhouette` (`game/bicycle.ts`'s own
@@ -906,6 +917,16 @@ apps/                 AGPL-3.0-or-later, without exception
                         means adding its labels AND its factors to the scan, and
                         #325 is the first time that has actually been done
     src/views/          one component per route (#48)
+    src/views/settings/ Settings' groups (#3642, epic #3640): `groups.ts` is
+                        the list — id, label (the row's name AND the group's
+                        `h2`), its one line, whether the platform offers it, and
+                        its kept-visible sentences — and each group is its own
+                        file (`YouGroup.tsx`, `RideScreenGroup.tsx`, …), drawn
+                        at `#/settings/selected/<id>` beside the list by
+                        `SettingsView.tsx` on `shell/ListDetail.tsx`. A new
+                        setting goes in the group whose line already names it;
+                        every "Settings → <place>" in the source must name a
+                        group label (`settings-places.test.ts`)
     src/workout/        the workout control loop (#14) — the one place the
                         player's decisions meet a trainer's control point,
                         driven end to end against the #44 simulator; and
@@ -940,3 +961,24 @@ apps/                 AGPL-3.0-or-later, without exception
                         link to the Ride screen; its times and starting point
                         are `before-you-start.ts`'s, from the templates
 ```
+
+## How a screen with many jobs is organised
+
+Epic #3640 (the owner's rulings of 2026-12-02) settled three rules for a screen outside a ride
+that has grown too many controls. Follow them before adding to Settings, Files or the pre-ride
+screen:
+
+1. **A list beside the chosen job.** A screen with several unrelated jobs becomes a `list-detail`
+   route on `shell/ListDetail.tsx` (#670): each job is a selection of the same route
+   (`#/settings/selected/<group>`, `#/transfer/selected/<job>`), so every sentence still renders on
+   its route (#666) and links, reload and Back work. Settings' groups are `views/settings/groups.ts`.
+2. **One remembered Advanced per page.** Options that have a sensible default and that most riders
+   never change go under `design/AdvancedOptions.tsx`: one per page, never nested, remembered on
+   this device, and never holding a kept-visible sentence (safety, privacy, consent). Assists and
+   accessibility options are not "advanced".
+3. **The control budget.** `a11y/control-budget.a11y.test.tsx` counts, on every route in
+   `ALL_ROUTES` and every part its walk opens, the `input`, `select`, `textarea` and `button`
+   elements a rider meets without opening anything, and holds each to the number measured. No
+   Settings group, Files job or Instance section may exceed 16. A route that gains controls fails:
+   group them, move rarely changed ones under Advanced, or raise the number on purpose and say why
+   in the pull request.

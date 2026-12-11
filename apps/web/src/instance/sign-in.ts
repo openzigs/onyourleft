@@ -270,7 +270,7 @@ export const PIN_DIFFERS = 'pin_differs';
  * device holds for the same origin (#1207, ADR 0047 D-6): the confirm-new-card
  * step is the only way a pin changes. Checked before anything is sent.
  */
-function refuseUnconfirmedPin(dependencies: SignInDependencies): void {
+export function refuseUnconfirmedPin(dependencies: SignInDependencies): void {
   const offered = dependencies.pin?.fingerprint;
   if (offered === undefined) return;
   const held = readInstanceAccount(dependencies.storage);
@@ -422,7 +422,8 @@ export type Recovered =
 
 /**
  * Add THIS device's key to the athlete whose recovery code the rider typed
- * (#3742, `POST /v1/auth/recover`), then sign in as that athlete. Signed with
+ * (#3742, `POST /v1/auth/recover`) — or whose established address the
+ * instance mailed a code to (#3908) — then sign in as that athlete. Signed with
  * this device's own key for `oyl-recover-v1`, and sealed-only: the code
  * crosses the edge only as ciphertext. With `reset`, the instance replaces the
  * recovery codes and answers the new ones once, here — they are carried on
@@ -431,8 +432,12 @@ export type Recovered =
  */
 export async function recoverThisDevice(
   dependencies: SignInDependencies & { readonly sealed: InstanceTransport },
-  recoveryCode: string,
-  options: { readonly reset: boolean },
+  code: string,
+  options: {
+    readonly reset: boolean;
+    /** #3908: `code` is one the instance mailed, sent as `emailToken`. */
+    readonly mailed?: boolean;
+  },
 ): Promise<Recovered> {
   refuseUnconfirmedPin(dependencies);
   await dependencies.ensureLocalAthlete();
@@ -440,7 +445,7 @@ export async function recoverThisDevice(
   const statement = await signedStatement(dependencies, key, RECOVER_PURPOSE);
   const answer = await dependencies.sealed.post('/v1/auth/recover', {
     ...statement,
-    recoveryCode,
+    ...(options.mailed === true ? { emailToken: code } : { recoveryCode: code }),
     ...(options.reset ? { reset: true } : {}),
   });
   if (answer.status !== 200) throw new InstanceSignInError(codeOf(answer.body));

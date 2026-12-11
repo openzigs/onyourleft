@@ -46,6 +46,7 @@ import { finiteNumber, quantity } from '../xml/values';
 import type { CoursePointKind, RouteCoursePoint } from './course-point';
 import { coursePointKindOfTcxType } from './course-point';
 import type { DecodedRoute } from './gpx-route';
+import { isPlausibleRouteElevation, ROUTE_ELEVATION_RANGE } from './plausible-elevation';
 
 interface PartialPlace {
   latitude: number | undefined;
@@ -139,7 +140,8 @@ function readCoordinate(
  * carries a DOCTYPE, that ends mid-element, or whose root is not
  * `<TrainingCenterDatabase>`.
  * @throws {RouteError} for a well-formed document that does not describe a
- * route: no track points, none with a position, or no elevation anywhere.
+ * route: no track points, none with a position, or no plausible elevation
+ * anywhere.
  */
 export function decodeTcxRoute(text: string, options?: RouteProfileOptions): DecodedRoute {
   const faults: ActivityXmlError[] = [];
@@ -213,13 +215,28 @@ export function decodeTcxRoute(text: string, options?: RouteProfileOptions): Dec
       if (point) {
         if (readCoordinate(point, local, value, parent, 'Trackpoint', faults)) return;
         if (local === 'AltitudeMeters' && parent === 'Trackpoint') {
-          point.elevation = quantity(
+          const elevation = quantity(
             value,
             altitudeMetres,
             'Trackpoint/AltitudeMeters',
             point.characterOffset,
             faults,
           );
+          if (elevation !== undefined && !isPlausibleRouteElevation(elevation)) {
+            // A height no road is at is dropped like one that is not a number
+            // (#4284); the message names the range, never the height.
+            faults.push(
+              new ActivityXmlError(
+                'invalid-value',
+                point.characterOffset,
+                `Trackpoint/AltitudeMeters is outside ${ROUTE_ELEVATION_RANGE}, the range a road ` +
+                  'can be at; the height is dropped',
+              ),
+            );
+            point.elevation = undefined;
+            return;
+          }
+          point.elevation = elevation;
           return;
         }
         if (local === 'Trackpoint') {

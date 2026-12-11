@@ -124,12 +124,16 @@ What it does, in short (the script's header says why for each):
   or one IPv6 /64, and 1 024 from one IPv6 /48 (one client may be routed a /56 or a /48), refused with
   a TCP reset above that, first in Docker's `DOCKER-USER` chain for both families (ufw does not see a
   published port's traffic). Enough idle connections from one address would otherwise stop Caddy
-  answering anyone else. Nothing is logged. A unit, `onyourleft-connection-cap.service`, puts the
-  rules back each time Docker starts. The cap needs `iptables` and `ip6tables` on the nft backend,
-  as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a container can reset its counts):
-  if `iptables --version` says `legacy`, run `sudo update-alternatives --set iptables
-  /usr/sbin/iptables-nft` and the same for `ip6tables` (`/usr/sbin/ip6tables-nft`), then reboot.
-  Caddy also closes a connection that sends no request header within 10 seconds;
+  answering anyone else. No packet is logged. A unit, `onyourleft-connection-cap.service`, puts the
+  rules back each time Docker starts, and tries again until it works, after 30 seconds at first and
+  every 5 minutes in the end. It adds the new rules before it removes an old one; only a chain that
+  holds more than twice the cap's rules first loses its exact copies, keeping one of each, so a rule
+  of the cap is never removed while it is the only one of its kind. The cap needs `iptables` and
+  `ip6tables` on the nft backend, as Ubuntu 24.04 ships them (on iptables-legacy, Docker starting a
+  container can reset its counts): if `iptables --version` says `legacy`, run
+  `sudo update-alternatives --set iptables /usr/sbin/iptables-nft` and the same for `ip6tables`
+  (`/usr/sbin/ip6tables-nft`), then reboot. Caddy also closes a connection that sends no request
+  header within 10 seconds;
 - turns off core dumps and swap, and the services listed in the script that a server does not need;
 - hardens sshd: keys only, no root login, only the ops user;
 - sets up ufw for IPv4 and IPv6 (it stops if `/etc/default/ufw` does not say `IPV6=yes`): deny
@@ -342,6 +346,12 @@ default capacity is 50 riders.
   including the client's address and headers, even with no access log configured. `smoke.sh` stops the
   instance, gets 5xx answers, and checks that Caddy's output holds neither the client's address nor a
   marker header.
+- **No address in the lines it keeps** (#3815). When Caddy answers a certificate challenge it logs the
+  peer, which is one of the certificate authority's validators, never a rider. The `remote`,
+  `remote_addr`, `remote_ip` and `remote_port` fields are deleted from every line, so those lines keep
+  their message and lose the address. `smoke.sh` issues no real certificate, so it never makes those
+  lines: after the first issuance on the box, check that `sudo docker compose logs caddy` holds no
+  address.
 - **HSTS without `includeSubDomains` or `preload`**, so it binds this hostname only and can be taken back.
 - **Let's Encrypt only**: no ZeroSSL fallback, which the CAA record would refuse anyway.
 - **`/metrics`, `/admin` and `/setup` answer 404** on the public origin.
@@ -368,6 +378,10 @@ ssh -L 8788:172.30.90.20:8788 <ops user>@<the box's tailnet name>
 ```
 
 The listener closes a connection from Caddy's addresses unread, and believes no client-address header.
+It also reads a connection only from the host's own end of the compose network (`172.30.90.1` and
+`fd6f:796c:7670::1`, `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`), which is where the SSH forward arrives from,
+so no other container on the network reaches `/setup` before the setup is done (#3815). If you change
+the subnet, change the gateways and that variable with it.
 
 ### 5.4 Prove it: `smoke.sh`
 
@@ -628,9 +642,17 @@ the former holder's consent unless they hold a key of their own. Each start with
 withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
 that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
 over a key that is already set: no consent recorded while Share mode was off is used for the shared
-key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
-hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
-pacer and the AI bots.
+key, and you need not clear and set the key again. A rider who agreed to the shared key and then
+stores a key of their own loses that consent, and is asked again under the words for a key of their
+own (#4032).
+
+No re-plan goes on the shared key, or to any hosted service: `compose.yaml` sets
+`OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` as a literal (#3992), which refuses every re-plan that
+names a hosted service, on any key, before a setting, consent or key is read, as the privacy pages
+say. That is the hold; an unset `OYL_INSTANCE_AI_REPLANS_PER_MONTH` (zero re-plans on the operator's
+key) is a second one. Keep both until the shared key's consent covers re-plans, which today names
+write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
+step.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute
@@ -665,8 +687,11 @@ by mistake, and a server fix that cannot wait needs no app version.
    (`gpg --import <public key file>`), and check that `gpg --fingerprint` shows the fingerprint you
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
-   `/usr/local/bin` or another directory on sudo's `secure_path`. `deploy.sh` runs under `sudo`
-   (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
+   `/usr/local/bin` or another directory on sudo's `secure_path`, and `python3` and `zstd`, which
+   Ubuntu's packages put on that path. `bootstrap.sh` installs none of them: install `python3` and
+   `zstd` yourself (`sudo apt-get install python3 zstd`), as the deploy stops at its preflight
+   without them. `deploy.sh` runs under `sudo` (section 6.2), which replaces your `PATH` with that
+   one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).
@@ -777,7 +802,10 @@ In order, with one `PASS` or `FAIL` line each, stopping at the first `FAIL`:
    BuildKit, whatever `DOCKER_BUILDKIT` says, because the legacy builder ignores
    `apps/instance/Dockerfile.dockerignore`. It
    verifies the Docker Hardened Image the instance is built on and builds the image. It **does not
-   start an image whose CVE scan fails**.
+   start an image with an env file, a secret, or a setuid, setgid or capability file in any layer**
+   ([#4159](https://github.com/openzigs/onyourleft/issues/4159)): the project's VEX statement for
+   libc6 rests on the last of those, and CI checks only the image it builds. It **does not start an
+   image whose CVE scan fails** either.
 4. It checks the rooms, takes a pre-deploy snapshot, and starts the new image, with `migrate` first.
    The snapshot's name, as the backup reports it, must be a snapshot's name, or it stops there. With
    nothing recorded in `.deployed` but an instance running, that instance came from no tag, and it is the
@@ -1056,11 +1084,13 @@ addresses. `check.sh --inside` fails if one is installed or running.
   Grafana is off, and its HTTP server (it has no switch that turns it off) listens only on its own
   container's loopback.
 - **`host-metrics.sh`**, every minute on a timer: what only the host can see (the fullest disk, the bytes
-  sent, container restarts, an image that is not the one `compose.yaml` pins, a listening socket out of
-  place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
+  sent, container restarts, an image that is not the one `compose.yaml` pins, a public listening socket
+  out of place, unattended-upgrades failing), written to `/var/lib/onyourleft/host-metrics/` for Alloy. The image,
   listener and upgrade numbers come from `check.sh`'s own checks.
 - **`login-push.sh`**, from sshd's and sudo's PAM session stacks: an ntfy push on every SSH login and every
-  `sudo`. The message is one of two fixed sentences: **no username, address, host name or command**. It is
+  `sudo`. Not `su`, cron or the console (#3856): SSH over the tailnet is the only way onto the box and
+  `sudo` the only way up from the ops user, and both push. `su` to root needs root's password, which
+  Ubuntu's image locks and this guide never sets. The message is one of two fixed sentences: **no username, address, host name or command**. It is
   `optional`, so a push that fails never blocks a login, and it waits at most five seconds for ntfy.
   It runs as root, and Ubuntu's sshd stack loads each user's `~/.pam_environment` (`pam_env.so
   user_readenv=1`), so a user could set any variable in the hook's environment. So `alerting.sh`
@@ -1077,7 +1107,7 @@ addresses. `check.sh --inside` fails if one is installed or running.
 
 `apps/instance/deploy/alerting/rules.yaml` holds the rules, in Grafana's provisioning format: the instance
 down or not ready for 5 minutes, Caddy down, the disk over 80%, a container restart, image drift, a new
-listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
+public listening socket, an unattended-upgrades failure, more than 4 GiB sent in an hour, the host's numbers
 stale, a mail send failure and a mail budget refusal, and the month's committed spend (the hosting bill,
 settled hosted AI and open reservations) at **50% and 80%** of the ceiling, and once the ceiling has no
 room for one more job's worst case and refuses new jobs (`oyl_hosted_ai_ceiling_reached`, section 5.6). **Every
@@ -1088,6 +1118,16 @@ the stack.
 To import it, replace `${OYL_GRAFANA_PROMETHEUS_UID}` with the UID of the stack's Prometheus data source
 (its settings page shows it), then use **Alerting > Alert rules > Import** in the stack. Point the rules'
 notification policy at an email contact point and an ntfy one.
+
+- **The two mail rules need a mailer** (#3856). `oyl-mail-failed` and `oyl-mail-budget-refused` read
+  series that the instance writes only once email is set up (section 5.5). Until then they alert on no
+  data, so import them only once the box sends mail.
+- **The listener rule counts public sockets only** (#3856): anything listening publicly other than 80
+  and 443, and sshd off the tailnet. A socket on loopback, on the tailnet or on a Docker bridge is not
+  counted.
+- **Each host number is one series.** Container restarts are summed per compose service, and a
+  `docker compose run` container is left out (#3856). Two lines with the same labels would fail the
+  whole scrape, and every host rule would alert on no data at once.
 
 ### 7.3 Set it up
 

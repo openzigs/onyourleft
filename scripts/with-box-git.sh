@@ -39,7 +39,8 @@
 # nothing could check it with the archive down. An OLDER one (#3879: only the
 # `noble` release pocket readable) cannot vouch for the pin either, so the
 # cached package is taken first there too, verified against the pin; with no
-# verified cached package the older one is used, said, and not kept.
+# verified cached package the older one is used, said as a `::warning::`
+# annotation (#4188), and not kept.
 #
 # WITH_BOX_GIT_TEST_ROOT is for the suite (with-box-git.test.sh) and empty
 # everywhere else: a directory standing in for `/`, where it finds the keyring.
@@ -194,10 +195,11 @@ elif [ -n "${reachable}" ]; then
         printf 'with-box-git: could not write the cache; carrying on without it\n' >&2
     fi
   fi
-  # A stale pin is a `::warning::` annotation (#3879): a stderr line in a
-  # green job is read by nobody. run-concurrently.sh lets it through.
+  # A stale pin (#3879), and a git older than the pin (#4188), are each a
+  # `::warning::` annotation: a stderr line in a green job is read by nobody.
+  # run-concurrently.sh lets it through.
   if [ -n "${older}" ]; then
-    printf 'with-box-git: the archive offers only git %s, older than the pin %s, and no verified cached package: using it, not cached\n' "${version}" "${pinned_version}" >&2
+    printf '::warning::with-box-git: the archive offers only git %s, older than the pin %s, and no verified cached package: using it, not cached\n' "${version}" "${pinned_version}" >&2
   elif [ "${version}" != "${pinned_version}" ]; then
     printf '::warning::with-box-git: the archive'"'"'s git %s is newer than the pin %s, so it is not cached: update scripts/with-box-git.pin\n' "${version}" "${pinned_version:-(none)}" >&2
   fi

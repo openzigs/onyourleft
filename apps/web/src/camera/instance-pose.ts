@@ -56,6 +56,7 @@
 
 import type { UntrustedText } from '@onyourleft/analysis';
 
+import { isAccountUnconfirmed } from '../instance/account-unconfirmed';
 import { INSTANCE_AGREEMENT_STORAGE_KEYS, type HeldSealedSession } from '../instance/instance-port';
 import type { EndpointStorage } from './analysis-endpoint';
 import { deviceEndpointStorage } from './analysis-endpoint';
@@ -393,6 +394,8 @@ const realTimers: InstancePoseTimers = {
  * The instance's refusals after which nothing more is sent this session, and
  * what the screen then says. Everything else is one picture's, and the next
  * is tried — up to {@link MAXIMUM_CONSECUTIVE_INSTANCE_FAILURES} in a row.
+ * The hosted sign-up's hold is read by `isAccountUnconfirmed`, not here
+ * (#3983, #4020): it is that code on a 403, and on no other status.
  */
 const REFUSALS_THAT_STOP: Readonly<Record<string, SideUnavailableReason>> = {
   pictures_off: 'pictures-off',
@@ -403,8 +406,6 @@ const REFUSALS_THAT_STOP: Readonly<Record<string, SideUnavailableReason>> = {
   unavailable: 'not-sealed',
   account_suspended: 'not-sealed',
   registration_pending: 'not-sealed',
-  // #3983: the hosted sign-up holds the route until the address is confirmed.
-  account_unconfirmed: 'account-unconfirmed',
   // An instance from before this route: it has nothing at that path.
   not_found: 'instance-without-pictures',
 };
@@ -518,8 +519,14 @@ export function instancePoseEstimator(
         return { kind: 'rate-limited' };
       }
       rateLimitedInARow = 0;
+      // #3983: the hosted sign-up holds the route until the address is confirmed.
+      if (isAccountUnconfirmed(answer)) return unavailable('account-unconfirmed');
       if (answer.status !== 200) {
-        const stop = REFUSALS_THAT_STOP[code ?? ''];
+        // #4020: own keys only, so a code such as `constructor` is one picture's failure.
+        const stop =
+          code !== undefined && Object.hasOwn(REFUSALS_THAT_STOP, code)
+            ? REFUSALS_THAT_STOP[code]
+            : undefined;
         return stop === undefined ? failed() : unavailable(stop);
       }
       const said = (answer.body as { answer?: unknown } | null)?.answer;

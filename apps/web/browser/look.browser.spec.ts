@@ -57,11 +57,27 @@ import {
   paletteColours,
   type Theme,
 } from '../src/design/tokens';
-import { ALL_ROUTES, hrefFor, type RouteDefinition } from '../src/shell/routes';
+import {
+  ALL_ROUTES,
+  hrefFor,
+  hrefForSelection,
+  routeById,
+  type RouteDefinition,
+} from '../src/shell/routes';
+import { INSTANCE_SECTION_IDS } from '../src/views/instance-sections';
 
-/** Every element drawn as a filled tile. A panel inside a Settings card is the card's. */
+/**
+ * A panel that is not drawn as a tile of its own: one inside a Settings card
+ * is the card's, and one heading an Instance section sits on the detail pane's
+ * surface (#3650, owner ruling 2026-12-10; `theme.css`
+ * §`[data-oyl-instance-section] > .oyl-panel`).
+ */
+const PANEL_TILE =
+  '.oyl-panel:not(.oyl-settings-card .oyl-panel, [data-oyl-instance-section] > .oyl-panel)';
+
+/** Every element drawn as a filled tile. */
 const TILES = [
-  'main .oyl-panel:not(.oyl-settings-card .oyl-panel)',
+  `main ${PANEL_TILE}`,
   'main .oyl-pane-list__item',
   'main .oyl-empty-state',
   'main .oyl-settings-card',
@@ -255,7 +271,7 @@ for (const theme of THEMES) {
 
 /** Every tile kind, for the forced-colours edge (#996's review). */
 const FORCED_TILES = [
-  '.oyl-panel:not(.oyl-settings-card .oyl-panel)',
+  PANEL_TILE,
   '.oyl-pane-list__item',
   '.oyl-empty-state',
   '.oyl-settings-card',
@@ -405,5 +421,164 @@ test.describe('#992 — the controls', () => {
       fault.includes(`under the ${String(ELEVATION_FLOOR)}:1 floor`),
     );
     expect(floor.length, 'no tile failed the floor').toBe(look.tiles.length);
+  });
+});
+
+/**
+ * #4267: {@link PANEL_TILE} leaves a panel heading an Instance section out of
+ * the tile reads above, on the word of `theme.css`
+ * §`[data-oyl-instance-section] > .oyl-panel`. This reads back what that rule
+ * says a section's panel IS drawn as (#3650, owner ruling 2026-12-10): no fill,
+ * edge, corner or padding of its own, on the detail pane's surface, and a
+ * 1 px rule in `border` above each panel that follows another. An exclusion
+ * that is not checked would pass a section whose panels were tiles after all.
+ *
+ * The populated harness draws one panel in each section it lists, so a second
+ * is a copy of the section's first, put after it, to have a panel that
+ * follows another for the rule to apply to. Its control: with the section
+ * rules deleted from the sheet, the same reads fail.
+ */
+test.describe('#4267 — an Instance section’s panels are not tiles', () => {
+  test.use({ colorScheme: 'dark' });
+
+  interface SectionPanel {
+    readonly section: string;
+    readonly first: boolean;
+    readonly background: string;
+    readonly borders: readonly number[];
+    readonly topStyle: string;
+    readonly topColour: string;
+    readonly radius: string;
+    readonly padding: readonly number[];
+  }
+
+  /** Every section the harness lists, chosen in turn: its panels, read as drawn. */
+  async function sectionPanels(page: Page): Promise<SectionPanel[]> {
+    const instance = routeById('instance');
+    const read: SectionPanel[] = [];
+    for (const id of INSTANCE_SECTION_IDS) {
+      await page.evaluate(
+        async (target) => window.__oylReflow?.visit(target),
+        hrefForSelection(instance, id),
+      );
+      read.push(
+        ...(await page.evaluate((section) => {
+          const box = document.querySelector(
+            `main [data-oyl-instance-section="${section}"]:not([hidden])`,
+          );
+          const first = box?.querySelector(':scope > .oyl-panel');
+          if (box === null || box === undefined || first === null || first === undefined) {
+            return [];
+          }
+          // A panel that follows another, for the rule between them.
+          const copy = first.cloneNode(true) as HTMLElement;
+          copy.setAttribute('aria-hidden', 'true');
+          copy.removeAttribute('aria-labelledby');
+          for (const named of copy.querySelectorAll('[id]')) named.removeAttribute('id');
+          first.after(copy);
+          const panels = [...box.querySelectorAll<HTMLElement>(':scope > .oyl-panel')].map(
+            (panel, index) => {
+              const style = getComputedStyle(panel);
+              const px = (value: string): number => Number.parseFloat(value);
+              return {
+                section,
+                first: index === 0,
+                background: style.backgroundColor,
+                borders: [
+                  style.borderTopWidth,
+                  style.borderRightWidth,
+                  style.borderBottomWidth,
+                  style.borderLeftWidth,
+                ].map(px),
+                topStyle: style.borderTopStyle,
+                topColour: style.borderTopColor,
+                radius: style.borderTopLeftRadius,
+                padding: [
+                  style.paddingTop,
+                  style.paddingRight,
+                  style.paddingBottom,
+                  style.paddingLeft,
+                ].map(px),
+              };
+            },
+          );
+          copy.remove();
+          return panels;
+        }, id)),
+      );
+    }
+    return read;
+  }
+
+  /** Everything about the panels that is not #3650's look. Empty is a pass. */
+  function sectionFaults(panels: readonly SectionPanel[]): string[] {
+    const border = (() => {
+      const hex = paletteColours('dark').border;
+      const channel = (at: number): number => Number.parseInt(hex.slice(at, at + 2), 16);
+      return `rgb(${String(channel(1))}, ${String(channel(3))}, ${String(channel(5))})`;
+    })();
+    const faults: string[] = [];
+    for (const panel of panels) {
+      const where = `${panel.section}, ${panel.first ? 'first' : 'following'} panel`;
+      if (panel.background !== 'rgba(0, 0, 0, 0)') {
+        faults.push(`${where}: filled ${panel.background}`);
+      }
+      if (panel.radius !== '0px') faults.push(`${where}: a ${panel.radius} corner`);
+      const [top, ...sides] = panel.borders;
+      if (sides.some((width) => width !== 0)) faults.push(`${where}: an edge on a side`);
+      const [padTop, ...padSides] = panel.padding;
+      if (padSides.some((width) => width !== 0)) faults.push(`${where}: padding of its own`);
+      if (panel.first) {
+        if (top !== 0) faults.push(`${where}: a ${String(top)} px rule above it`);
+        if (padTop !== 0) faults.push(`${where}: padding above it`);
+      } else if (top !== 1 || panel.topStyle !== 'solid' || panel.topColour !== border) {
+        faults.push(
+          `${where}: the rule above it is ${String(top)} px ${panel.topStyle} ${panel.topColour}, ` +
+            `not 1 px solid ${border}`,
+        );
+      }
+    }
+    return faults;
+  }
+
+  test('each panel sits on the pane, and a 1 px rule divides one from the next', async ({
+    page,
+  }) => {
+    await open(page);
+    const panels = await sectionPanels(page);
+    console.log(
+      `[#4267] section panels read: ${panels
+        .map((panel) => `${panel.section}${panel.first ? '' : '+'}`)
+        .join(', ')}`,
+    );
+    expect(
+      panels.filter((panel) => !panel.first).length,
+      'no section drew a panel to read',
+    ).toBeGreaterThan(2);
+    expect(sectionFaults(panels)).toEqual([]);
+  });
+
+  test('control: without the section rules the same panels are tiles again', async ({ page }) => {
+    await open(page);
+    const removed = await page.evaluate(() => {
+      let count = 0;
+      for (const sheet of [...document.styleSheets]) {
+        for (let index = sheet.cssRules.length - 1; index >= 0; index -= 1) {
+          const rule = sheet.cssRules[index];
+          if (
+            rule instanceof CSSStyleRule &&
+            rule.selectorText.startsWith('[data-oyl-instance-section] > .oyl-panel')
+          ) {
+            sheet.deleteRule(index);
+            count += 1;
+          }
+        }
+      }
+      return count;
+    });
+    expect(removed, 'the two section rules were not found to remove').toBe(2);
+    const faults = sectionFaults(await sectionPanels(page));
+    expect(faults.some((fault) => fault.includes('filled'))).toBe(true);
+    expect(faults.some((fault) => fault.includes('the rule above it'))).toBe(true);
   });
 });

@@ -1294,6 +1294,306 @@ test.describe('#2331 — the built-in circuits disclosure is drawn as a control'
 });
 
 /*
+ * #3587 — A CHOSEN CARD'S NAME BREAKS ONLY BETWEEN WORDS.
+ *
+ * Seen at the 13-inch iPad's App Store size, 1032×1376: the chooser is two
+ * columns there (`theme.css` §"Wide"), the cards' column is narrow and holds
+ * two tiles, and the chosen tile's *✓ Chosen* took the width its name needed,
+ * so "Bellwether Loop" was drawn "Bell / wet / her / Loo / p".
+ *
+ * `ride.html?picker=chooser&circuits=shipped` (§"#2331"): the rider's own
+ * routes, the first chosen, and the shipped circuits in the disclosure. The
+ * case opens it, chooses each circuit in turn as a rider does, and reads the
+ * chosen card's name off its RENDERED line boxes: a `Range` over each word,
+ * and the distinct line tops its client rects lie on. A word on two lines is
+ * a word broken. It reads the rider's own first route the same way (a longer,
+ * many-word name), and the *Chosen* mark: on the screen, inside its tile, and
+ * clear of the name's box.
+ *
+ * At #940's three sizes, #1011's upright tablet, the iPad and #940's review's
+ * 1024×768, each at the default text size and at 200 % text
+ * (`html { font-size: 200% }`, which doubles every rem and moves no media
+ * query). #4235: at 200 % the WIDE chooser (`theme.css` §"Wide", from 60 rem:
+ * the iPad, 1024×768, the landscape tablet) gave the cards' column 0 px, the
+ * loadout's `minmax(20rem, 32rem)` taking the whole row, and every card's
+ * name was one letter to a line; the cards now go beside the loadout only
+ * where the chooser holds 50 rem, so there it is one column.
+ *
+ * The name is drawn in the SYSTEM face, so whether a word fits is the host's:
+ * a Linux runner's is wider, and at 200 % on the upright tablet two tiles left
+ * "Bellwether" too little room there ("Bellweth / er") while a Mac fitted it.
+ * Each case therefore also reads the cards' grid, which no face moves: two
+ * tiles share a row only while each is at least 10 rem (`theme.css` §"#3587:
+ * two tiles only while…").
+ *
+ * ⚠️ **Two controls**, or this measures cards wide enough that nothing could
+ * break. The first puts the pre-#3587 tile back (`CHOSEN_MARK_BESIDE_THE_NAME`)
+ * at the iPad's size and requires a word broken. The second puts the pre-#4235
+ * wide grid back (`WIDE_GRID_AT_ANY_TEXT_SIZE`) at the iPad's size at 200 %
+ * and requires a word broken.
+ */
+const CHOSEN_NAME_VIEWPORTS: readonly ChooserViewport[] = [
+  {
+    name: 'an iPad upright, the App Store size — 1032×1376',
+    width: 1032,
+    height: 1376,
+    insets: false,
+  },
+  ...CHOOSER_VIEWPORTS,
+  { name: 'a tablet upright — 800×1280', width: 800, height: 1280, insets: false },
+  { name: 'a small tablet in landscape — 1024×768', width: 1024, height: 768, insets: false },
+];
+
+/**
+ * The tile before #3587, in effect: the mark held beside the name whatever
+ * the width (the third `auto` column it had), and the name broken anywhere.
+ */
+const CHOSEN_MARK_BESIDE_THE_NAME = `
+  .oyl-chooser__head { flex-wrap: nowrap !important; }
+  .oyl-chooser__chosen { flex-shrink: 0 !important; }`;
+
+/**
+ * The wide chooser before #4235, in effect: `theme.css` §"Wide"'s grid on the
+ * media query alone, whatever the text size, so at 200 % the loadout's track
+ * takes the whole row again.
+ */
+const WIDE_GRID_AT_ANY_TEXT_SIZE = `
+  .oyl-chooser {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem) !important;
+    grid-template-areas: 'lead lead' 'heading loadout' 'cards loadout' !important;
+    grid-template-rows: auto auto 1fr !important;
+    column-gap: var(--oyl-space-lg) !important;
+    align-items: start !important;
+  }
+  .oyl-chooser > .oyl-chooser__lead { grid-area: lead !important; }
+  .oyl-chooser > h2 { grid-area: heading !important; }
+  .oyl-chooser > .oyl-chooser__routes { grid-area: cards !important; }
+  .oyl-chooser > .oyl-chooser__loadout { grid-area: loadout !important; }`;
+
+interface ChosenNameRead {
+  readonly name: string;
+  /** The name as drawn, one entry per line box. */
+  readonly lines: readonly string[];
+  /** Each word whose rects lie on more than one line. */
+  readonly broken: readonly string[];
+  readonly markVisible: boolean;
+  readonly markInTile: boolean;
+  readonly markOverName: boolean;
+  /** Beside the name it is at the tile's end, as the old third column put it; else under. */
+  readonly markPlace: 'beside, at the end' | 'beside, short of the end' | 'under' | 'none';
+}
+
+async function readChosenName(page: Page): Promise<ChosenNameRead> {
+  return page.evaluate(() => {
+    const radio = [...document.querySelectorAll<HTMLInputElement>('.oyl-chooser__radio')].find(
+      (each) => each.checked,
+    );
+    const card = radio?.closest<HTMLElement>('.oyl-chooser__card');
+    const label = card?.querySelector<HTMLElement>('.oyl-chooser__name > label');
+    const text = label?.firstChild;
+    if (card == null || label == null || text == null || text.nodeType !== Node.TEXT_NODE) {
+      throw new Error('no chosen card with a name');
+    }
+    const name = text.textContent ?? '';
+    // Every character's line: the top of its one rect, rounded.
+    const lineOf: number[] = [];
+    const range = document.createRange();
+    for (let at = 0; at < name.length; at += 1) {
+      range.setStart(text, at);
+      range.setEnd(text, at + 1);
+      const rect = [...range.getClientRects()].find((each) => each.width > 0);
+      lineOf.push(rect === undefined ? Number.NaN : Math.round(rect.top));
+    }
+    const tops = [...new Set(lineOf.filter((top) => !Number.isNaN(top)))].sort((a, b) => a - b);
+    const lines = tops.map((top) =>
+      [...name]
+        .filter((_, at) => lineOf[at] === top)
+        .join('')
+        .trim(),
+    );
+    const broken: string[] = [];
+    for (const match of name.matchAll(/\S+/g)) {
+      const start = match.index;
+      const onLines = new Set(
+        lineOf.slice(start, start + match[0].length).filter((top) => !Number.isNaN(top)),
+      );
+      if (onLines.size > 1) broken.push(match[0]);
+    }
+    const mark = card.querySelector<HTMLElement>('.oyl-chooser__chosen');
+    const markBox = mark?.getBoundingClientRect();
+    const cardBox = card.getBoundingClientRect();
+    const nameBox = label.getBoundingClientRect();
+    const markVisible =
+      mark !== null &&
+      markBox !== undefined &&
+      markBox.width > 0 &&
+      markBox.height > 0 &&
+      getComputedStyle(mark).visibility === 'visible';
+    return {
+      name,
+      lines,
+      broken,
+      markVisible,
+      markInTile:
+        markBox !== undefined &&
+        markBox.left >= cardBox.left - 0.5 &&
+        markBox.right <= cardBox.right + 0.5 &&
+        markBox.top >= cardBox.top - 0.5 &&
+        markBox.bottom <= cardBox.bottom + 0.5,
+      markOverName:
+        markBox !== undefined &&
+        Math.min(markBox.right, nameBox.right) - Math.max(markBox.left, nameBox.left) > 0.5 &&
+        Math.min(markBox.bottom, nameBox.bottom) - Math.max(markBox.top, nameBox.top) > 0.5,
+      markPlace: ((): ChosenNameRead['markPlace'] => {
+        const head = mark?.parentElement;
+        const heading = label.parentElement;
+        if (markBox === undefined || head == null || heading === null) return 'none';
+        if (markBox.top >= heading.getBoundingClientRect().bottom - 0.5) return 'under';
+        const end =
+          head.getBoundingClientRect().right -
+          Number.parseFloat(getComputedStyle(head).paddingRight);
+        return Math.abs(markBox.right - end) <= 1
+          ? 'beside, at the end'
+          : 'beside, short of the end';
+      })(),
+    };
+  });
+}
+
+/** Open the circuits, then read the chosen card for the rider's route and for each circuit. */
+async function readEveryChosenName(page: Page): Promise<ChosenNameRead[]> {
+  const reads = [await readChosenName(page)];
+  const summary = page.locator(CIRCUITS_SUMMARY);
+  await summary.scrollIntoViewIfNeeded();
+  await summary.click();
+  const details = page.locator('details.oyl-chooser__circuits');
+  const circuits = details.getByRole('radio');
+  // The card is the radio's label (`theme.css` §"The whole card"); the label
+  // is clicked in the page, as `chooseLast` clicks a radio, because on the
+  // pre-#3587 tile a pointer could not reach a name squeezed to a sliver.
+  const names = details.locator('.oyl-chooser__name > label');
+  await expect(names.first()).toBeAttached();
+  const count = await circuits.count();
+  expect(count, 'the shipped circuits').toBeGreaterThan(1);
+  for (let index = 0; index < count; index += 1) {
+    await names.nth(index).evaluate((label) => {
+      (label as HTMLLabelElement).click();
+    });
+    await expect(circuits.nth(index)).toBeChecked();
+    reads.push(await readChosenName(page));
+  }
+  return reads;
+}
+
+test.describe('#3587 — a chosen card’s name breaks only between words', () => {
+  for (const viewport of CHOSEN_NAME_VIEWPORTS) {
+    for (const text of ['default', '200 %'] as const) {
+      test(`text ${text} — ${viewport.name}`, async ({ page }) => {
+        await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
+        if (text === '200 %') {
+          await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+        }
+        const reads = await readEveryChosenName(page);
+        for (const read of reads) {
+          console.log(
+            `#3587 ${viewport.name}, text ${text}: ${read.lines.join(' / ')} — the mark ${read.markPlace}`,
+          );
+          expect(read.broken, `the words of "${read.name}" broken across lines`).toEqual([]);
+          expect(read.markVisible, `the Chosen mark on "${read.name}"`).toBe(true);
+          expect(read.markInTile, `the Chosen mark inside "${read.name}"'s tile`).toBe(true);
+          expect(read.markOverName, `the Chosen mark over "${read.name}"`).toBe(false);
+          expect(['beside, at the end', 'under'], `where the mark is on "${read.name}"`).toContain(
+            read.markPlace,
+          );
+        }
+        // Whether a word fits depends on the system face, which the name is
+        // drawn in: CI's is wider than a Mac's, and broke "Bellwether" at
+        // 200 % here while a Mac fitted it. So the room is read too, in any
+        // face: two tiles share a row only while each is 10 rem wide.
+        const rows = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('.oyl-chooser__cards')].map((cards) => ({
+            tracks: getComputedStyle(cards)
+              .gridTemplateColumns.split(' ')
+              .map((track) => Number.parseFloat(track)),
+            rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+          })),
+        );
+        for (const row of rows) {
+          console.log(`#3587 ${viewport.name}, text ${text}: tiles ${row.tracks.join(' + ')} px`);
+          if (row.tracks.length > 1) {
+            expect(
+              Math.min(...row.tracks) / row.rem,
+              'a tile beside another, in rem',
+            ).toBeGreaterThanOrEqual(10);
+          }
+        }
+      });
+    }
+  }
+
+  test('text 250 % in a 600×800 window — a tile is never wider than its row', async ({ page }) => {
+    // The 10 rem floor is capped at the row (`min(100%, …)`): where the text
+    // outgrows the window the row is under 10 rem, and an uncapped 10 rem
+    // track would spill the tile past the chooser's edge. Since #4235 the
+    // wide chooser never leaves a row that narrow, so this is the narrowest
+    // window the two-tile rule admits (37.5 rem), at 250 % text: a 300 px row
+    // against a 400 px floor. The row is required under 10 rem first, or the
+    // case could not fail.
+    await openChooser(
+      page,
+      { name: '600×800', width: 600, height: 800, insets: false },
+      'chooser',
+      'promise',
+      '&circuits=shipped',
+    );
+    await page.addStyleTag({ content: 'html { font-size: 250% !important; }' });
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.oyl-chooser__cards')].map((cards) => ({
+        row: cards.getBoundingClientRect().width,
+        tracks: getComputedStyle(cards)
+          .gridTemplateColumns.split(' ')
+          .map((track) => Number.parseFloat(track)),
+        rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      })),
+    );
+    expect(rows.length, 'the cards’ rows').toBeGreaterThan(0);
+    for (const { row, tracks, rem } of rows) {
+      console.log(`#3587 600×800, text 250 %: row ${row} px, tiles ${tracks.join(' + ')} px`);
+      expect(row / rem, 'the row, in rem').toBeLessThan(10);
+      expect(Math.max(...tracks), 'a tile, against its row').toBeLessThanOrEqual(
+        row + SUBPIXEL_TOLERANCE,
+      );
+    }
+  });
+
+  test('the control — the mark beside the name breaks a circuit’s name on the iPad', async ({
+    page,
+  }) => {
+    const viewport = CHOSEN_NAME_VIEWPORTS[0] as ChooserViewport;
+    await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
+    await page.addStyleTag({ content: CHOSEN_MARK_BESIDE_THE_NAME });
+    const reads = await readEveryChosenName(page);
+    for (const read of reads) {
+      console.log(`#3587 control, ${viewport.name}: ${read.lines.join(' / ')}`);
+    }
+    expect(reads.some((read) => read.broken.length > 0)).toBe(true);
+  });
+
+  test('the control — the wide grid at 200 % text breaks the chosen name on the iPad (#4235)', async ({
+    page,
+  }) => {
+    const viewport = CHOSEN_NAME_VIEWPORTS[0] as ChooserViewport;
+    await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    await page.addStyleTag({ content: WIDE_GRID_AT_ANY_TEXT_SIZE });
+    const read = await readChosenName(page);
+    console.log(`#4235 control, ${viewport.name}: ${read.lines.join(' / ')}`);
+    expect(read.broken.length).toBeGreaterThan(0);
+  });
+});
+
+/*
  * #2710 — THE AI BOTS CONTROLS ARE 48 PX TARGETS.
  *
  * `ride.html?picker=chooser&lap=riding&ai=offered`: the chooser on a loop,

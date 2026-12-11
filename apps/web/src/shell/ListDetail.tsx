@@ -104,6 +104,7 @@ import {
   type JSX,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
 import { ButtonLink } from '../design/Button';
@@ -238,6 +239,13 @@ export interface ListDetailProps {
    * exactly as without it.
    */
   readonly listAction?: ReactNode;
+  /**
+   * Given, the list heading can take focus (`tabIndex={-1}`) and this holds
+   * it: the Instance screen hands focus to it when nothing is chosen at one
+   * pane (#3650). With {@link listHelp} too it holds the heading beside the ⓘ
+   * (#4267). Absent, the heading is drawn as before.
+   */
+  readonly listHeadingRef?: RefObject<HTMLHeadingElement | null>;
   /** The detail pane's region name. */
   readonly detailLabel: string;
   /** What the one-pane back link says, e.g. "All rides". */
@@ -264,6 +272,7 @@ export function ListDetail({
   listLabel,
   listHelp,
   listAction,
+  listHeadingRef,
   detailLabel,
   backLabel,
   list,
@@ -273,11 +282,21 @@ export function ListDetail({
 }: ListDetailProps): JSX.Element {
   const two = useTwoPanes();
   const listHeadingId = useId();
+  // #4267: the ref, and the focus it brings, whether or not the heading has an ⓘ.
+  const focusable = listHeadingRef === undefined ? {} : { tabIndex: -1 as const };
   const listHeading =
     listHelp === undefined ? (
-      <h2 id={listHeadingId}>{listLabel}</h2>
+      <h2 id={listHeadingId} ref={listHeadingRef} {...focusable}>
+        {listLabel}
+      </h2>
     ) : (
-      <SectionHeading level={2} id={listHeadingId} help={listHelp}>
+      <SectionHeading
+        level={2}
+        id={listHeadingId}
+        headingRef={listHeadingRef}
+        help={listHelp}
+        {...focusable}
+      >
         {listLabel}
       </SectionHeading>
     );
