@@ -21,11 +21,14 @@
  *   and keep no order of insertion either.
  * - **`hosted_ai_reservation.free_write_up_raised`** — on an open free
  *   write-up's reservation, what its admission raised: the account's own
- *   count and each address's (by HMAC), and by how much, as JSON. A release
- *   lowers exactly those and nothing else. The row is the athlete's, goes when
- *   the reservation is settled, and is erased with the account. `NULL` on
- *   every other reservation, and on a free write-up's admitted before this
- *   migration, whose release lowers the account's count by one as before.
+ *   count and each address's (by HMAC), by how much, and to what, as JSON. A
+ *   release lowers exactly those and nothing else. The row is the athlete's,
+ *   goes when the reservation is settled, and is erased with the account. An
+ *   open reservation holds the fingerprint of an address cleared mid-job until
+ *   the job settles. `NULL` on every other reservation, and on a free
+ *   write-up's admitted before this migration, whose release would lower the
+ *   account's count by one as before (none can come: every reservation open at
+ *   a start is settled at its worst case before any job runs).
  *
  * The privacy cost, stated plainly: whoever holds the database (a backup
  * among them) holds the key beside the hashes, and can test an address they

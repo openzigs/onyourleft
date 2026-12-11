@@ -3640,11 +3640,18 @@ async function raiseFreeWriteUpAddresses(
 
 /**
  * What one admitted free write-up raised (#3987, migration 0065), kept on its
- * reservation as `free_write_up_raised`: by how much the account's own count
- * went up, and each address's by its HMAC. A release lowers exactly these, so
- * it gives back what its own admission took and touches no other count.
+ * reservation as `free_write_up_raised`: the count it raised each row to
+ * (`to`), by how much the account's own count went up, and each address's by
+ * its HMAC. A release lowers exactly these rows and touches no other count.
+ *
+ * A raise past an inherited count carries that count with it, so the amount
+ * can be above 1. A release lowers a row by the whole amount only while the
+ * row still reads `to`; once a later admission has raised it past `to`, that
+ * admission's count was built on this one's, and the release lowers it by 1,
+ * so the inherited part stays (the Fable review of `b8bfa4059`, finding 2).
  */
 interface FreeWriteUpRaise {
+  readonly to: number;
   readonly own: number;
   readonly addresses: Readonly<Record<string, number>>;
 }
@@ -3683,7 +3690,7 @@ async function raiseFreeWriteUps(
       .execute();
     addresses[address_hmac] = to - (row?.used ?? 0);
   }
-  return { own: to - (own?.used ?? 0), addresses };
+  return { to, own: to - (own?.used ?? 0), addresses };
 }
 
 /** The next sequence number of a job's stream, inside `trx`. */
@@ -3715,23 +3722,28 @@ async function settleReservation(
   // call in the same minute may have been sent, and the minute counts once.
   if (settlement === 'released' && row.counter !== 'ride-minutes') {
     if (row.counter === 'free-write-ups') {
-      // #3987: lower what this reservation's own admission raised, by what it
-      // raised it, and nothing else: not an address confirmed since, and
-      // still an address cleared since. One admitted before migration 0065
-      // recorded nothing and raised the account's count by one.
+      // #3987: lower what this reservation's own admission raised, and
+      // nothing else: not an address confirmed since, and still an address
+      // cleared since. By what it raised it while the row still reads what
+      // it raised it to, and by 1 once a later admission has raised it past
+      // that (`FreeWriteUpRaise`). One admitted before migration 0065
+      // recorded nothing and raised the account's count by one; `to: 0`
+      // lowers it by one either way.
       const raised: FreeWriteUpRaise =
         row.free_write_up_raised === null
-          ? { own: 1, addresses: {} }
+          ? { to: 0, own: 1, addresses: {} }
           : (JSON.parse(row.free_write_up_raised) as FreeWriteUpRaise);
+      const lowered = (by: number) =>
+        sql<number>`max(0, used - (case when used > ${raised.to} then 1 else ${by} end))`;
       await trx
         .updateTable('hosted_ai_free_write_ups')
-        .set({ used: sql`max(0, used - ${raised.own})` })
+        .set({ used: lowered(raised.own) })
         .where('athlete_id', '=', row.athlete_id)
         .execute();
       for (const [address_hmac, by] of Object.entries(raised.addresses)) {
         await trx
           .updateTable('hosted_ai_free_write_up_address')
-          .set({ used: sql`max(0, used - ${by})` })
+          .set({ used: lowered(by) })
           .where('address_hmac', '=', address_hmac)
           .execute();
         // An address back at 0 never used one, so it leaves nothing.

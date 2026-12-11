@@ -764,4 +764,71 @@ describe('free write-ups follow the confirmed address, not the account (#3987)',
       database.close();
     }
   });
+
+  it('an erase never lowers an address’s count: an account with 1 of its own erased holding an address at 3 leaves it at 3', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await usedUpAndErased(h, 'rider@example.org');
+    // One used before the address is confirmed, so the account's own count is 1.
+    await h.write((store) => registerGiving(store, ATHLETE_D, 'rider@example.org'));
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
+    await h.write((store) => confirm(store, ATHLETE_D));
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', { spent: 10 }));
+    await h.write((store) => store.eraseAthlete(ATHLETE_D));
+    expect(countOf(h, 'rider@example.org')).toBe(3);
+    await h.write((store) => registerConfirmed(store, ATHLETE_E, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_E)).toBe(3);
+  });
+
+  it('a release lowers an address by what its admission raised and no more, read from the address', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    for (const id of ['a-1', 'a-2', 'a-3']) expect(await take(h, ATHLETE_A, id)).toBe('reserved');
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'a-3', 'released'));
+    expect(countOf(h, 'rider@example.org')).toBe(2);
+    // Out of order: a-2 was raised past a-1's count, so a-1's release lowers it by 1.
+    await h.write((store) => store.settleHostedAi(ATHLETE_A, 'a-1', 'released'));
+    expect(countOf(h, 'rider@example.org')).toBe(1);
+    expect(await freeUsed(h, ATHLETE_A)).toBe(1);
+  });
+
+  it('a release gives back a raise above 1 whole: the account’s own count and a fresh address’s both go back to none', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await usedUpAndErased(h, 'rider@example.org');
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'fresh@example.org'));
+    await h.write((store) => confirmAnother(store, ATHLETE_D, 'rider@example.org'));
+    // A limit of 5, so the admission past the inherited 3 is let in: every row goes to 4.
+    expect(
+      await h.write((store) =>
+        store.reserveHostedAi(reservation('d-1', { athleteId: ATHLETE_D, limit: 5 })),
+      ),
+    ).toBe('reserved');
+    expect(countOf(h, 'fresh@example.org')).toBe(4);
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', 'released'));
+    expect(countOf(h, 'fresh@example.org')).toBeUndefined();
+    expect(countOf(h, 'rider@example.org')).toBe(3);
+    // With the address cleared, what is left is the account's own count: none.
+    await h.write((store) => clear(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(0);
+  });
+
+  it('a release after a later write-up was spent keeps the inherited count on the account’s own row', async () => {
+    harness = await createStoreHarness();
+    const h = harness;
+    await h.write((store) => registerConfirmed(store, ATHLETE_A, 'rider@example.org'));
+    expect(await take(h, ATHLETE_A, 'a-1')).toBe('reserved');
+    await h.write((store) => store.eraseAthlete(ATHLETE_A));
+    await h.write((store) => registerConfirmed(store, ATHLETE_D, 'rider@example.org'));
+    // d-1 raises the account from 0 past the inherited 1 to 2; d-2 to 3.
+    expect(await take(h, ATHLETE_D, 'd-1')).toBe('reserved');
+    expect(await take(h, ATHLETE_D, 'd-2')).toBe('reserved');
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-2', { spent: 10 }));
+    await h.write((store) => store.settleHostedAi(ATHLETE_D, 'd-1', 'released'));
+    expect(countOf(h, 'rider@example.org')).toBe(2);
+    // The inherited 1 and the spent d-2 stay with the account once the address is gone.
+    await h.write((store) => clear(store, ATHLETE_D, 'rider@example.org'));
+    expect(await freeUsed(h, ATHLETE_D)).toBe(2);
+  });
 });

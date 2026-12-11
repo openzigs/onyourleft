@@ -683,7 +683,8 @@ write-ups follow the rider's confirmed recovery addresses as well as the account
 ([#3987](https://github.com/openzigs/onyourleft/issues/3987), migration 0065): the instance keeps an
 HMAC of each address that used one, under a key it makes in the database the first time, with the
 count and nothing else, and erasing the account leaves that row, so registering again with the same
-address gives none back.
+address gives none back. An open reservation holds the fingerprint of an address cleared mid-job until
+the job settles.
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 is the monthly minutes of the AI pacer and AI bots on the operator's key, read only with Share mode
 on (below): each of their calls is admitted on its own, reserving its worst case (a 32,888-token
