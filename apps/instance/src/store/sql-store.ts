@@ -2250,10 +2250,18 @@ export interface SqlStore {
    * `only` (#4156), only while the row is still that consent (its origin,
    * when, and whether it was the shared key's): a consent recorded since it
    * was read is kept.
+   *
+   * With `masking` (#4277), the athlete's masking list is tombstoned at
+   * `masking.at`, Unix seconds, SCRUBBED as {@link deleteSyncItem} is, in the
+   * withdrawal's own transaction: without `only` always, as a rider's own
+   * withdrawal does; with it only when that consent was withdrawn. So no
+   * consent and list the rider sends between the two can lose the list while
+   * the consent stands.
    */
   clearHostedConsent(
     athleteId: string,
     only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+    masking?: { readonly at: number },
   ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
@@ -9876,18 +9884,30 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId, only) =>
-      exclusive(async () => {
-        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
-        if (only !== undefined) {
-          deleting = deleting
-            .where('origin', '=', only.origin)
-            .where('recorded_at', '=', only.recordedAt)
-            .where('shared', '=', only.shared === true ? 1 : 0);
-        }
-        const result = await deleting.executeTakeFirst();
-        return Number(result.numDeletedRows) > 0;
-      }),
+    clearHostedConsent: (athleteId, only, masking) => {
+      const withdraw = () =>
+        db.transaction().execute(async (trx) => {
+          let deleting = trx
+            .deleteFrom('athlete_hosted_consent')
+            .where('athlete_id', '=', athleteId);
+          if (only !== undefined) {
+            deleting = deleting
+              .where('origin', '=', only.origin)
+              .where('recorded_at', '=', only.recordedAt)
+              .where('shared', '=', only.shared === true ? 1 : 0);
+          }
+          const result = await deleting.executeTakeFirst();
+          const removed = Number(result.numDeletedRows) > 0;
+          // #4277: the list goes in the consent's own transaction, so a
+          // consent and list sent since cannot fall between the two.
+          if (masking !== undefined && (removed || only === undefined)) {
+            await tombstoneMaskingList(trx, athleteId, masking.at);
+          }
+          return removed;
+        });
+      // A list holds privacy zones: its body is scrubbed as a sync delete's is (#1796).
+      return exclusive(() => (masking === undefined ? withdraw() : scrubbing(withdraw)));
+    },
 
     putTacticsConsent: (consent) =>
       exclusive(async () => {

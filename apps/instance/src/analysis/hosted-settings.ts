@@ -27,10 +27,12 @@
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
  *   key, **deletes** it, and so does a key at another origin, because that
  *   withdraws the consent, and so does a consent its use refuses, withdrawn
- *   where it is read (#4156). It is tombstoned as a sync delete is, AFTER the
- *   consent or the key is gone: in between, no hosted job can run, so nothing
- *   is sent unmasked if the second write fails. The app sends it again when
- *   the rider next agrees.
+ *   where it is read (#4156). It is tombstoned as a sync delete is. A
+ *   withdrawn consent takes it in the same transaction (#4277), so a consent
+ *   and list the rider sends meanwhile are never split; otherwise AFTER the
+ *   key is gone: in between, no hosted job can run, so nothing is sent
+ *   unmasked if the second write fails. The app sends it again when the rider
+ *   next agrees.
  *
  * ⚠️ **Every route that reaches this is sealed-only** (ADR 0047 D-7, D-13;
  * `sealed/phase-one.ts`): a pasted key is accepted from anywhere, but only
@@ -313,9 +315,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       key?.setBy !== 'instance-shared' ||
       (consent.shared === true && sameHostedOrigin(consent.origin, operators?.url ?? ''));
     if (!given) {
-      const withdrawing = (async () => {
-        if (await store.clearHostedConsent(athleteId, consent)) await forgetMasking(athleteId);
-      })();
+      // #4277: with the list, in the consent's own transaction, so a consent
+      // and list the rider sends since are kept whole.
+      const withdrawing = store.clearHostedConsent(athleteId, consent, {
+        at: Math.floor(options.now() / 1000),
+      });
       // Where it is only read, a withdrawal that fails leaves it hidden, for
       // the next read or key to withdraw; storing a key does not go on without it.
       await (required ? withdrawing : withdrawing.catch(() => undefined));
@@ -432,8 +436,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async withdrawConsent(caller) {
-      await store.clearHostedConsent(caller.athleteId);
-      await forgetMasking(caller.athleteId);
+      // #4277: one transaction, as `standing`'s is: never the list of a
+      // consent recorded between the two.
+      await store.clearHostedConsent(caller.athleteId, undefined, {
+        at: Math.floor(options.now() / 1000),
+      });
       return status(caller.athleteId);
     },
 
