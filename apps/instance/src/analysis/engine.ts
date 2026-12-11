@@ -64,7 +64,11 @@ export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
  * on the project's key first (`jobs.ts`, `allowance.ts`): the operator's own
  * re-plan on their key (#3513), and, in Share mode on the hosted instance,
  * another rider's re-plan on the shared key under their own consent (#3512,
- * 2026-12-08). Both are off while the re-plan quota is unset.
+ * 2026-12-08). Both are off while the re-plan quota is unset. On the hosted
+ * deploy no hosted re-plan reaches here at all: `deploy/vps/compose.yaml` sets
+ * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` (#3992), so every re-plan naming
+ * `instance-hosted` is refused at its start (`jobs.ts`), on any key, as the
+ * hosted privacy pages say a re-plan never goes to a hosted service (#4032).
  */
 export function replanEngine(
   options: Pick<AgentEngineOptions, 'reads' | 'sources' | 'clock'>,

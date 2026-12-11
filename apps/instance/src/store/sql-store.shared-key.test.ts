@@ -269,22 +269,40 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
   });
 
-  it('a key of the rider’s own stored at the same origin makes the consent theirs: removed later, the rider agrees to the shared key anew (#3991, the Fable review of #3999)', async () => {
+  it('a key of the rider’s own stored at the same origin withdraws a consent given to the shared key, with their list (#4032, the Fable review of #3979)', async () => {
     harness = await world();
     const h = harness;
     await h.write((store) =>
       store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
     );
+    expect(
+      await h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v2`, 8))),
+    ).toEqual({ outcome: 'stored' });
+    // Given under the shared key's words: no consent to the rider's own key.
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+    // The key itself is stored, and C's consent, given to their own key, is untouched.
+    expect((await h.read((store) => store.getAthleteHostedKey(ATHLETE_B)))?.url).toBe(`${OLD}/v2`);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+
+  it('a key of the rider’s own stored at the same origin keeps a consent given to their own key’s words, and rotating it keeps it again (#4032)', async () => {
+    harness = await world();
+    const h = harness;
+    // B's consent from `world()` was given under the own-key words (not shared).
     await h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v2`, 8)));
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v3`, 9)));
     expect(await h.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
       athleteId: ATHLETE_B,
       origin: OLD,
-      recordedAt: 9,
+      recordedAt: 5,
     });
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
     // Removed while Share mode is off: nothing withdrawn then, by design.
     expect(await h.write((store) => store.clearAthleteHostedKey(ATHLETE_B))).toBe(true);
     expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
-    // The next start in Share mode withdraws it.
+    // The next start in Share mode withdraws it: it was never given to the shared key.
     expect(await h.write((store) => store.withdrawUnsharedConsents(AT))).toBe(1);
     expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
     expect(await listHeld(h, ATHLETE_B)).toBe(false);

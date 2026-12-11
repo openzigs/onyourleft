@@ -2443,6 +2443,12 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly share?: boolean;
     /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
     readonly dropOwnKeyAfterQueue?: boolean;
+    /**
+     * The rider's own key gone in the same transaction as the job is queued,
+     * so before it runs, and nothing else touched: their consent and list
+     * stay as they were (#4032).
+     */
+    readonly ownKeyGoneOnQueue?: boolean;
     /** After the job, ask for a hosted side-camera look at the same service (#3512, #3513). */
     readonly look?: boolean;
     /**
@@ -2551,6 +2557,19 @@ describe('a hosted analysis job on the running instance — #1223', () => {
              DELETE FROM athlete_hosted_key;
              CREATE TRIGGER own_key_on_admission AFTER INSERT ON hosted_ai_reservation
              BEGIN INSERT INTO athlete_hosted_key SELECT * FROM own_key_aside; END`,
+          );
+        } finally {
+          database.close();
+        }
+      }
+      if (options.ownKeyGoneOnQueue === true) {
+        // Removed by the job's own insert: queued on the rider's own key,
+        // unmetered, and finding it gone when it runs, with no race.
+        const database = openDatabase(path);
+        try {
+          database.exec(
+            `CREATE TRIGGER own_key_gone_on_queue AFTER INSERT ON analysis_job
+             BEGIN DELETE FROM athlete_hosted_key; END`,
           );
         } finally {
           database.close();
@@ -2901,6 +2920,26 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         share: true,
         dropOwnKeyAfterQueue: true,
       });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(bodies).toStrictEqual([]);
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses that job under a consent given to the shared key, with the list in place: no reservation, never the operator’s key, nothing sent (#4032, the Fable review of #3979)', async () => {
+      const { events, requests, bodies, metered } = await hostedJob({
+        consent: true,
+        consentTo: 'shared',
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+        ownKeyGoneOnQueue: true,
+      });
+      // The consent and the list are good for the shared key: only the job's
+      // missing reservation on it, which `jobHostedKeyState` checks, refuses
+      // it. With that the one gate (#4032), this is its test on the instance.
       expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
       expect(requests).toStrictEqual([]);
       expect(bodies).toStrictEqual([]);

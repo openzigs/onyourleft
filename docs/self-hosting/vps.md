@@ -638,9 +638,17 @@ the former holder's consent unless they hold a key of their own. Each start with
 withdraws every consent to the key's origin of a rider who has no key of their own, except yours,
 that was not given to the shared key, with their masking list (#3991). So Share mode can be turned on
 over a key that is already set: no consent recorded while Share mode was off is used for the shared
-key, and you need not clear and set the key again. Keep `OYL_INSTANCE_AI_REPLANS_PER_MONTH` unset on the
-hosted instance until the shared key's consent covers re-plans: today it names write-ups, the AI
-pacer and the AI bots.
+key, and you need not clear and set the key again. A rider who agreed to the shared key and then
+stores a key of their own loses that consent, and is asked again under the words for a key of their
+own (#4032).
+
+No re-plan goes on the shared key, or to any hosted service: `compose.yaml` sets
+`OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` as a literal (#3992), which refuses every re-plan that
+names a hosted service, on any key, before a setting, consent or key is read, as the privacy pages
+say. That is the hold; an unset `OYL_INSTANCE_AI_REPLANS_PER_MONTH` (zero re-plans on the operator's
+key) is a second one. Keep both until the shared key's consent covers re-plans, which today names
+write-ups, the AI pacer and the AI bots; turning the first off needs those pages changed in the same
+step.
 
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 gives each rider that many minutes a month of the AI pacer and AI bots on the shared key; a minute

@@ -21,7 +21,7 @@
  * - **The consent**: the ORIGIN it names (`hosted-key.ts` §`hostedOriginOf`)
  *   and when. A key stored at ANOTHER origin withdraws it, in the store's
  *   own transaction (`sql-store.ts` §`putAthleteHostedKey`); a key rotated at
- *   the same origin keeps it.
+ *   the same origin keeps it, unless it was given to the shared key (#4032).
  * - **Not the masking list**, which is a sync item (`hosted.ts`
  *   §`MASKING_ITEM_KEY`) — but it goes with these. The owner's ruling of
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the

@@ -1125,13 +1125,12 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         hostedKey: jobKey,
         ...(shared
           ? {
-              // Only a job that holds a reservation was admitted on the
-              // project's key; one queued on the rider's own key, whose key
-              // is gone at run time, is refused (ADR 0105 D-6.3, D-6.4).
-              sharedOperatorKey: async (athleteId, jobId) =>
-                jobId !== undefined && (await reading.hasHostedAiReservation(athleteId, jobId))
-                  ? (await reading.getHostedModelKey())?.athleteId
-                  : undefined,
+              // Whose key is shared, only. Whether a job may run on it is
+              // `jobKey`'s alone (#4032): a job holding no reservation on
+              // the project's key, such as one queued on the rider's own key
+              // whose key is gone at run time, is refused there (ADR 0105
+              // D-6.3, D-6.4).
+              sharedOperatorKey: async () => (await reading.getHostedModelKey())?.athleteId,
             }
           : {}),
         // Q10 (#1199): the athlete's own recorded consent, naming an origin.
