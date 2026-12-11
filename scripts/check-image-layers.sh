@@ -95,10 +95,14 @@ command -v python3 > /dev/null 2>&1 ||
 # two keys that match one name (`Env` and `ENV`, or `Env` twice) is refused,
 # because which of them a runtime keeps depends on their order. A key is
 # compared with casefold(), which folds every letter Go folds in the names
-# read here (the Kelvin sign as k, the long s as s).
+# read here (the Kelvin sign as k, the long s as s). Both readers print in
+# UTF-8 whatever the locale's encoding, so a name it cannot hold still reaches
+# the filters below and fails under its own rule, not as LAYER003 (#4276).
 JSON_KEYS='
 import json
 import sys
+
+sys.stdout.reconfigure(encoding="utf-8")
 
 
 class Pairs(list):

@@ -696,6 +696,66 @@ for variable in oyl_secret_key Db_Password cloudflare_tunnel_token; do
   assert_not_says 'and never its value' 'lower-case-secret-value'
 done
 
+# A secret variable whose name the locale's encoding cannot hold (an Omega, which
+# ISO-8859-1 lacks) is still found as LAYER002, not refused as LAYER003: the
+# readers print in UTF-8 whatever the locale (#4276). PYTHONIOENCODING is one way
+# a stdout gets another encoding, but `python3 -I` ignores it, so a python3 first
+# on PATH sets it and drops -I for -s. The case after it uses a real ISO-8859-1
+# locale where the system has one (macOS does; the Ubuntu runners do not).
+real_python3="$(command -v python3)"
+new_fixture
+add_layer base usr/bin/env
+config_env=$'"PATH=/usr/bin","OYL_\xce\xa9_SECRET_KEY=latin-secret-value"'
+pack
+cat > "${tmp}/bin/python3" << WRAP
+#!/usr/bin/env bash
+args=()
+for arg in "\$@"; do
+  if [ "\${arg}" = -I ]; then args+=(-s); else args+=("\${arg}"); fi
+done
+PYTHONIOENCODING=latin-1 exec "${real_python3}" "\${args[@]}"
+WRAP
+chmod +x "${tmp}/bin/python3"
+out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+code=$?
+assert_exit 'a secret whose name a latin-1 stdout cannot hold fails' 1
+assert_says 'as LAYER002, naming the variable filtered' 'check-image-layers: LAYER002 OYL_??_SECRET_KEY'
+assert_not_says 'and not as LAYER003' 'LAYER003'
+assert_not_says 'and never its value' 'latin-secret-value'
+
+latin1="$(locale -a 2> /dev/null | grep -iE '^en_US\.iso-?8859-?1$' | head -n 1)"
+if [ -n "${latin1}" ]; then
+  rm -f "${tmp}/bin/python3"
+  out="$(LC_ALL="${latin1}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+  code=$?
+  assert_exit "under ${latin1} it fails too" 1
+  assert_says 'as LAYER002, naming the variable filtered' 'check-image-layers: LAYER002 OYL_??_SECRET_KEY'
+  assert_not_says 'and not as LAYER003' 'LAYER003'
+else
+  printf 'skip no ISO-8859-1 locale here, so only the PYTHONIOENCODING case ran\n'
+fi
+
+# The secret-name match runs under LC_ALL=C, so it is the same on every runner.
+# GNU grep -i in a UTF-8 locale folds the long s (U+017F) to s, where C does not,
+# so a name spelt with it is the case that differs: it must give the same answer
+# under a UTF-8 locale as under C. (macOS grep folds neither way; there the two
+# agree with or without LC_ALL=C, and the Ubuntu runners are the ones that pin it.)
+utf8="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -n 1)"
+if [ -n "${utf8}" ]; then
+  new_fixture
+  add_layer base usr/bin/env
+  config_env=$'"PATH=/usr/bin","DB_PA\xc5\xbf\xc5\xbfWORD=long-s-value"'
+  pack
+  out="$(LC_ALL=C bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+  under_c=$?
+  out="$(LC_ALL="${utf8}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+  code=$?
+  assert_exit "a name spelt with a long s gets the same answer under ${utf8} as under C" "${under_c}"
+  assert_not_says 'and never its value' 'long-s-value'
+else
+  printf 'skip no UTF-8 locale here, so the locale of the secret match is not pinned\n'
+fi
+
 # A name from the manifest in a LAYER003 message goes through the same filter
 # as a finding (#4158), so it cannot become a workflow command.
 new_fixture
