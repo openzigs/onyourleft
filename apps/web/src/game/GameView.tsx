@@ -7005,7 +7005,7 @@ function GameScreen({
   // the road notice's own way out (*"End the workout on the Ride screen"*),
   // the road notice was said at the start of the ride, and a target held at
   // the trainer's lowest is not a road being felt either way.
-  // `ride.browser.spec.ts` §"#585" measures it at every overlay viewport.
+  // `ride-conditions.browser.spec.ts` §"#585" measures it at every overlay viewport.
   //
   // ⚠️ #647 — #693's review, N2: **the same, on the narrowest upright
   // phones, while the ride may stop with the screen off.** That notice is
@@ -7627,7 +7627,7 @@ function GameScreen({
           // press can push onto the rider is the thing `ride.browser.spec.ts`
           // exists to refuse. The rest is not lost: the HUD's one region still
           // SAYS the whole sentence (`easedText`, above), and the Ride screen
-          // shows it behind its disclosure. `ride.browser.spec.ts` §"#585"
+          // shows it behind its disclosure. `ride-conditions.browser.spec.ts` §"#585"
           // publishes the margin. Kept (#1086): the mark is an attribute on
           // the notice itself, no wrapper, so it moves nothing.
           rescue === undefined ? undefined : (
@@ -7731,8 +7731,15 @@ function GameScreen({
           // what gives way to it: @see notRecordedShown.
           // `ride-notices.browser.spec.ts` §"#2381" measures it at every
           // overlay viewport, over no ride control, in its tallest stack.
+          // #2401: its class is what the totals' give-way on a 4:3 tablet is
+          // keyed on (`theme.css` §"#2381").
           !notRecordedShown || notRecorded === undefined ? undefined : (
-            <StatusMessage key="not-recorded" tone="warning" label={RIDE_NOT_RECORDED_TEXT.label}>
+            <StatusMessage
+              key="not-recorded"
+              tone="warning"
+              label={RIDE_NOT_RECORDED_TEXT.label}
+              className="oyl-hud__not-recorded"
+            >
               {RIDE_NOT_RECORDED_TEXT[notRecorded]}
             </StatusMessage>
           ),

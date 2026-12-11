@@ -263,7 +263,7 @@ export interface OpenWorldWayOut {
   /**
    * The view the route would hand out were this way taken, in the ride's
    * frame and keyed on the ride as every view is. The same object for as long
-   * as the way is handed on.
+   * as the way is handed on, until a height tile it lacked arrives (#3139).
    */
   readonly profile: RouteProfile;
   /** The junction's distance on {@link profile}. */
@@ -521,6 +521,36 @@ function pressedTurn(
 }
 
 /**
+ * `turn`, drawn on the view `from`, put on the view `to` — #3090: its pieces'
+ * distances moved by the two views' origins, and its places put in `to`'s
+ * frame as `line-ease.ts` §`easedLine` puts the held line there. A junction
+ * choice made on the half-turn or its merge swaps the view, and the turn the
+ * drawn rider is on stays where it was drawn.
+ */
+function rebasedTurn(
+  turn: PressedTurn,
+  from: { readonly profile: RouteProfile; readonly origin: number },
+  to: { readonly profile: RouteProfile; readonly origin: number },
+): PressedTurn {
+  const { shift, scaleX } = reframing(corridorOrigin(from.profile), corridorOrigin(to.profile));
+  const along = from.origin - to.origin;
+  const moved = (point: PathPoint): PathPoint => ({
+    x: point.x * scaleX + shift.x,
+    z: point.z + shift.z,
+    slopeX: point.slopeX * scaleX,
+    slopeZ: point.slopeZ,
+  });
+  return {
+    pieces: turn.pieces.map((piece) => ({
+      from: piece.from + along,
+      to: piece.to + along,
+      start: moved(piece.start),
+      end: moved(piece.end),
+    })),
+  };
+}
+
+/**
  * `line` with `turn` drawn on it — #3066. The view's own U-turn at the press
  * is the half-turn's to draw, so it is not drawn as well; and over the
  * half-turn, and the samples either side of it, the line's curvature is
@@ -753,7 +783,8 @@ export class OpenWorldRoad {
    * header. Each way keeps its profile for as long as it is handed on,
    * through a choice that makes another view the road, and the array is the
    * same one until the ways change, so a reader may key what it builds on
-   * either. A junction behind the rider keeps the ways it had as the rider
+   * either; a height tile the way lacked arriving gives it a new profile
+   * (#3139, {@link follow}). A junction behind the rider keeps the ways it had as the rider
    * passed it; a U-turn drops them all, since the road under the rider
    * changed. None for a rider distance that is not a finite number.
    */
@@ -1016,6 +1047,7 @@ export class OpenWorldRoad {
       if (heights !== this.#heightsVersion) {
         this.#heightsVersion = heights;
         route.refill();
+        this.#refillWaysOut();
       }
       if (route.end - rider < OPEN_WORLD_REACH_FLOOR_METRES) route.advance(rider);
       const at = alongView(route, rider);
@@ -1052,7 +1084,13 @@ export class OpenWorldRoad {
             turnedAt: Math.ceil(rider / resolution) * resolution,
           }
         : undefined;
-    this.#turn = undefined;
+    // #3090: a choice made while the half-turn or its merge is drawn keeps
+    // them, on the new view; a U-turn presses a turn of its own.
+    const kept = this.#turn;
+    this.#turn =
+      turned || kept === undefined
+        ? undefined
+        : rebasedTurn(kept, this.#view, { profile, origin: route.origin });
     this.#turned = undefined;
     this.#drawn = undefined;
     // #3051: after a U-turn no junction behind is one the rider passed on this road.
@@ -1067,6 +1105,35 @@ export class OpenWorldRoad {
     }
     this.#view = this.#anchored({ profile, origin: route.origin, turned });
     return this.#view;
+  }
+
+  /**
+   * #3139: each way out held, asked again for the heights it lacked, as
+   * {@link follow} asks the road. A way built before its height tile arrived
+   * held level heights, a step at the junction from the road refilled beside
+   * it. A way that took a height is handed on with a new profile, so a reader
+   * keyed on it (`scatter.ts` §`ScatterWay`) builds it again, and the next
+   * {@link waysOut} looks again; a junction turned off at keeps its way. The
+   * scene draws the way as it was until it places the new profile
+   * (`scatter.ts` §`WaysOutPlacing.replaced`).
+   */
+  #refillWaysOut(): void {
+    const refilled = new Map<HeldWayOut, HeldWayOut>();
+    for (const [key, way] of this.#waysOut) {
+      if (!way.route.refill()) continue;
+      const profile = this.#framed(way.route.view());
+      this.#keyed(profile, way.origin);
+      this.streetScans.ways.replaced(way, profile);
+      const now: HeldWayOut = { ...way, profile };
+      this.#waysOut.set(key, now);
+      refilled.set(way, now);
+    }
+    if (refilled.size === 0) return;
+    for (const [junction, way] of this.#turnedOff) {
+      const now = refilled.get(way);
+      if (now !== undefined) this.#turnedOff.set(junction, now);
+    }
+    this.#waysOutFor = undefined;
   }
 
   /** `view`, its scenery keyed on the ride's seed, distance (#3055) and elevation range (#3065). */

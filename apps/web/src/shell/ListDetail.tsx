@@ -104,6 +104,7 @@ import {
   type JSX,
   type MouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react';
 
 import { ButtonLink } from '../design/Button';
@@ -238,6 +239,12 @@ export interface ListDetailProps {
    * exactly as without it.
    */
   readonly listAction?: ReactNode;
+  /**
+   * Given, the list heading can take focus (`tabIndex={-1}`) and this holds
+   * it: the Instance screen hands focus to it when nothing is chosen at one
+   * pane (#3650). Absent, the heading is drawn as before.
+   */
+  readonly listHeadingRef?: RefObject<HTMLHeadingElement | null>;
   /** The detail pane's region name. */
   readonly detailLabel: string;
   /** What the one-pane back link says, e.g. "All rides". */
@@ -264,6 +271,7 @@ export function ListDetail({
   listLabel,
   listHelp,
   listAction,
+  listHeadingRef,
   detailLabel,
   backLabel,
   list,
@@ -275,7 +283,13 @@ export function ListDetail({
   const listHeadingId = useId();
   const listHeading =
     listHelp === undefined ? (
-      <h2 id={listHeadingId}>{listLabel}</h2>
+      <h2
+        id={listHeadingId}
+        ref={listHeadingRef}
+        {...(listHeadingRef === undefined ? {} : { tabIndex: -1 })}
+      >
+        {listLabel}
+      </h2>
     ) : (
       <SectionHeading level={2} id={listHeadingId} help={listHelp}>
         {listLabel}

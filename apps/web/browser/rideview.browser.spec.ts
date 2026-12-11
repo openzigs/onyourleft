@@ -3800,8 +3800,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
 /*
  * #3687 — the threshold result made complete: a reading, three facts, the
  * two answers and when to test again; an "at least"; and "No estimate this
- * time" with its way on. At each size the issue names, in each state: the
- * result card's *Done* stays the screen's one primary and in view, the two
+ * time" with its way on. At each size the issue names, in each state: one
+ * primary (*Done*, or with no estimate the way on, D3 #3835), *Done* in view, the two
  * answers are the same width (stacked on a phone), no sentence of the offer
  * is clipped, and every button and link in it is at least 48 × 48 CSS px.
  */
@@ -3814,7 +3814,7 @@ const RESULT_SIZES = [
 
 for (const state of ['ramp', 'at-least', 'refused'] as const) {
   for (const { viewport, text } of RESULT_SIZES) {
-    test(`#3687 — the threshold result (${state}) — Done the one primary, 48 px targets, nothing clipped — ${viewport.name}`, async ({
+    test(`#3687 — the threshold result (${state}) — one primary, Done in view, 48 px targets, nothing clipped — ${viewport.name}`, async ({
       page,
     }) => {
       await open(page, viewport, `?ride=saved&test=${state}`);
@@ -3849,9 +3849,25 @@ for (const state of ['ramp', 'at-least', 'refused'] as const) {
         };
       }, PRIMARY_BUTTON_SELECTOR);
 
-      expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+      expect(seen.primaries).toHaveLength(1);
+      if (state === 'refused') {
+        // Owner decision D3 (#3835): with no estimate, the offer's first way
+        // on is the one primary and *Done* steps down beside it.
+        const inOffer = await page
+          .locator(`[data-oyl-threshold-offer] ${PRIMARY_BUTTON_SELECTOR}`)
+          .count();
+        expect(inOffer, 'the way on is not the primary').toBe(1);
+        expect(
+          await page
+            .getByRole('button', { name: 'Done', exact: true })
+            .evaluate((button) => button.classList.contains('oyl-button--secondary')),
+          'Done did not step down',
+        ).toBe(true);
+      } else {
+        expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+      }
       // The offer is drawn after Done, so however tall it is it cannot push Done down.
-      const doneButton = page.locator(`.oyl-main ${PRIMARY_BUTTON_SELECTOR}`);
+      const doneButton = page.getByRole('button', { name: 'Done', exact: true });
       expect(
         await doneButton.evaluate(
           (button) =>

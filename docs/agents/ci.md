@@ -147,13 +147,13 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   it, a top-level volume with driver options or another driver, any YAML file in `deploy/vps/` but
   `compose.yaml` and `restic.compose.yaml`, and, reading the files again as written
   (`--no-interpolate --no-env-resolution`), an image that is not a pin or exactly
-  `${OYL_INSTANCE_IMAGE:?…}`, an interpolated volume source but `${OYL_BACKUP_DIR:?…}`, and `env_file`. For the Dockerfile it is the fast check; the authoritative one is
+  `${OYL_INSTANCE_IMAGE:?…}`, an interpolated volume source but `${OYL_BACKUP_DIR:?…}`, and `env_file`. Since #4120 it also fails on a bind source with a `.` or `..` segment (Compose leaves an absolute source as written), the host metrics folder on any service but `alloy` or read-write there, and, as written, any interpolation in a service but an `OYL_` variable with a literal default or message. For the Dockerfile it is the fast check; the authoritative one is
   `IMG012` in the required image check, which builds with `BUILDX_METADATA_PROVENANCE=max` and
   fails unless every image BuildKit's provenance says the build resolved is a pin
   `verify-dhi-pins.sh` verifies (`scripts/check-build-provenance.sh`). Since #3778 the instance's two stages are on the DHI node images (`-dev` to
   build, the shell-less runtime image to run), and the required `checks` shard verifies every such
   pin on GHCR (`scripts/verify-dhi-pins.sh`, `DHP001`–`DHP003`, each attestation's statement tied
-  to the pinned manifest by `DHI007`): a name under `dhi/` proves nothing, because any branch's
+  to the pinned manifest by `DHI007`, and to the type it is listed as by `DHI008`, #3861): a name under `dhi/` proves nothing, because any branch's
   workflow could push there. `WF003` fails if that step leaves the `checks` job. `mirror-base-image.yml`'s `dhi` job (one per image,
   listed by `dhi-plan`) is **the one place that logs in to dhi.io**: the existing read-only Docker Hub token, `DOCKERHUB_TOKEN` with `DOCKERHUB_USERNAME`, which no other
   workflow may name (`WF002`); the job never runs on a pull request. A same-repository pull request
@@ -167,7 +167,8 @@ each of those can do is turn `main` red on a day the service is down. For the ba
   scan, `scan-instance-image.yml`, is **not a required check**: its verdict changes when a CVE is
   published rather than when the tree does, so it runs on image-changing pull requests, on `main`
   and daily. Since #3778 it passes the final stage's base's VEX document (`--vex`), fetched and
-  verified by `verify-dhi-image.sh --vex-dir`; since #3934 also the project's own,
+  verified by `verify-dhi-image.sh --vex-dir` (since #3860 every VEX attestation of the base, each
+  verified, merged into that one document); since #3934 also the project's own,
   `apps/instance/deploy/instance.vex.json` (`--project-vex`, held to `CVE003`).
 - **The published image is its own workflow, and not a gate**
   ([#2786](https://github.com/openzigs/onyourleft/issues/2786)).
@@ -369,6 +370,52 @@ one process (85 s): each pays its program load, and each holds far less garbage.
 before moving a line of `slices_of`, and when a slice's `lint-memory:` line nears 3 144 MB, add a
 slice rather than raise the limit.** The 1.6 GB every slice pays grows with the program, and the
 lever that would shrink it is a second tsconfig under `apps/web`, not a bigger heap.
+
+⚠️ **The `lint` shard runs two processes at once since
+[#3878](https://github.com/openzigs/onyourleft/issues/3878)** (`LINT_LANES: '2'` on its `Lint`
+step). One after another, the 19 processes had grown to fill the shard: `nightly-split.test.ts`
+holds its 720 s stop at least 300 s clear of the slowest run, so the job may take 420 s, and it
+took 431 s on PR #3876's run 47748193988 and up to 452 s on `main`. `scripts/lint.sh`'s main shell
+starts the next queued process whenever fewer than `LINT_LANES` are running and prints each whole,
+in queue order. Each process keeps its own heap limit and its own peak, so the per-process figures
+above do not move; two of the largest (about 3.4 GB peak RSS each) fit in the runner's 16 GB.
+This is lanes and not a second shard because the work is one queue, and a second shard would be a
+second install, a second column in §"Shards — #1285"'s table and a second stop to hold clear.
+
+⚠️ **Nothing in it is claimed or locked with `mkdir`, and that is deliberate.** The first version had
+each lane claim the next process with `mkdir N.claim` and print under a `mkdir` lock. On the
+Ubuntu 26.04 runner, two lanes got through the same `mkdir` twice: two blocks interleaved (run
+48505093638, attempt 2), and one process was run by both lanes (run 48515469429). Neither showed
+in 300 runs on macOS. `scripts/lint.test.sh` holds the queue order with the slowest process first,
+which a version where the lanes print fails.
+
+The `Lint` job (whole job, its `Lint runner tests` step and its `Lint` step, in seconds) on runs of
+`main`, the merge queue and pull requests before, and on #3878's branch after:
+
+| | Run | CPU | Job | Suite | `Lint` step |
+|---|---|---|--:|--:|--:|
+| Before | 48500126689 | EPYC 9V74 | 358 | 54 | 285 |
+| Before | 48498339307 | EPYC 9V74 | 338 | 54 | 263 |
+| Before | 48496264086 | Xeon 8370C | 419 | 61 | 336 |
+| Before | 48494146015 | EPYC 9V45 | 318 | 50 | 249 |
+| Before | 48492503127 | EPYC 9V74 | 362 | 57 | 284 |
+| Before | 48490739940 | Xeon 6975P-C | 331 | 47 | 255 |
+| Before | 48489182957 | EPYC 9V74 | **452** | 70 | 358 |
+| Before | 48487977364 | EPYC 7763 | **425** | 67 | 339 |
+| Before | 47748193988 | EPYC 9V74 | **431** | 70 | 339 |
+| After, the first version | 48505093638 attempt 1 | EPYC 7763 | 336 | 88 | 226 |
+| After | 48517606821 attempt 1 | EPYC 9V45 | 258 | 86 | 157 |
+| After | 48517606821 attempt 2 | EPYC 7763 | 343 | 92 | 233 |
+
+On the same CPU the job fell from 425 to 336 and 343 s (EPYC 7763) and from 318 to 258 s
+(EPYC 9V45), and the `Lint` step from 339 to 226 and 233 s and from 249 to 157 s. The slowest
+after, 343 s, is 77 s inside the 420 s the stop allows; the slowest before was 32 s over it. The
+two processes running at once took 450 to 462 s summed against a `Lint` step of 226 to 233 s on
+the EPYC 7763: two on four CPUs each run slower than one alone, so two lanes take about two thirds
+of the time, not half. The largest process's peak heap was 2 958 MB at most before and 3 058 MB
+(`apps/web` slice 3) at most after. That is a sampled figure, which counts garbage a busier process
+has not yet collected, and it is still under the 3 144 MB at which the paragraph above on
+`apps/web`'s seven processes says to add a slice. The suite grew by about 25 s with the cases for two lanes.
 
 #### The merge queue — #2198
 
@@ -2493,6 +2540,17 @@ writes, the App's setup and the views are in [`docs/roadmap-board.md`](../roadma
 [#1201](https://github.com/openzigs/onyourleft/issues/1201) stays the written plan; the board
 mirrors it.
 
+[`.github/workflows/pr-moves-issue-to-now.yml`](../../.github/workflows/pr-moves-issue-to-now.yml) —
+**`Roadmap: issue to Now`** ([#4175](https://github.com/openzigs/onyourleft/issues/4175)) — runs on
+`pull_request` (`opened`, `reopened`, `ready_for_review`) with the default `GITHUB_TOKEN` at
+`issues: write` and nothing else, and gives every open, non-epic issue the pull request names
+`priority: now`. It checks out nothing: it fetches
+[`scripts/pr-moves-issue-to-now.py`](../../scripts/pr-moves-issue-to-now.py) as it is on the pull
+request's base commit, anonymously, and the script reads the event payload file, so no title or body
+is put into a `run:` line. A fork's pull request skips with a notice. It is not a required check;
+`scripts/check-repo-rules.test.sh` runs its tests, which also hold the workflow's trigger,
+permissions, runner and `run:` lines. The rule is in [`docs/roadmap-board.md`](../roadmap-board.md).
+
 #### The instance's tests write to memory — #2398
 
 ⚠️ **`tests-2` went red on cases of the `instance` project that take about 0.1 s alone**, past
@@ -2630,8 +2688,11 @@ below) and, with `ride-room` moved there instead, `ride-room.browser.spec.ts` §
 [42532792084](https://github.com/openzigs/onyourleft/actions/runs/42532792084) attempt 3). Before
 #2376 `ride-room` and the demo shared `browser-3` on every run read and it did not happen, which is
 what order in a list can hide. `nightly-split.test.ts` holds the constraint from each spec's code
-(`ride.html`, `openRide`, `sharedRide`, `./ride-stage`), so a NEW spec that rides goes red in the
-demo's list. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
+(`ride.html`, `openRide`, `sharedRide`) and, since
+[#2394](https://github.com/openzigs/onyourleft/issues/2394), from the code of every local module it
+imports for its values, followed as far as the imports go, so a NEW spec that rides goes red in the
+demo's list, through a helper such as `ride-stage.ts` or `ride-corridor.ts` too. It cannot see a page
+name built at run time, and a case says so. `shell-demo.browser.spec.ts` is still in `browser-3`'s list and the `game` run still
 after its part. The cases are 513 + 458 + 252 + 557 + 617 = 2 397, the whole `chromium` project
 (`playwright test --list` over each script's file filters). ⚠️ **A NEW spec file goes into the list of the shard whose
 newest row below is furthest inside 504 s**, in the same pull request, or `nightly-split.test.ts`
@@ -2698,6 +2759,39 @@ each of `browser-1` to `browser-5` reported that case `✘` and went red, `check
 run's log and draw the lists again the same way, divide the file that is the floor (one file is
 one worker: `ride-room.browser.spec.ts`, 448 s at its slowest, is the largest now), or add a sixth
 shard (a script, a job, a column here, the job in `needs:`). Not a longer stop.
+
+**Re-read on 2026-12-10 for [#2394](https://github.com/openzigs/onyourleft/issues/2394)**, each spec
+file's time in its worker read from the list reporter's lines as above, on three `main` and
+merge-queue runs:
+
+| Run | `ride-room` (`browser-1`) | Next slowest file | `browser-1` part | Slowest part |
+|---|--:|---|--:|---|
+| [48496264086](https://github.com/openzigs/onyourleft/actions/runs/48496264086) (merge queue) | 484 s on the EPYC 7763, 67 % | `controls-first` 362 s | 8.9 m | `browser-1`, 8.9 m |
+| [48494146015](https://github.com/openzigs/onyourleft/actions/runs/48494146015) | 479 s on the EPYC 7763, 67 % | `controls-first` 367 s | 8.9 m | `browser-5`, 9.9 m |
+| [48498339307](https://github.com/openzigs/onyourleft/actions/runs/48498339307) (`main`) | 476 s on an EPYC 9V74, 66 % | `controls-first` 360 s | 8.8 m | `browser-1`, 8.8 m |
+
+- **Every file is under 70 % of its part's 720 s** (504 s). `ride-room.browser.spec.ts` is still the
+  largest, at 66 to 67 %, and it is 36 s from the line. It is not divided here. The parts are another
+  matter: `browser-1` took 8.8 to 8.9 m (73 to 74 %). `ride-room` is the fourth file of its list in
+  path order, so it starts only when one of the three workers frees. `browser-5` took 9.9 m (82 %)
+  once. The 70 % target
+  that #2376 drew the lists to no longer holds for the parts. The 720 s stop does.
+- ⚠️ **What is next for `ride-room`**: when a row puts it past 504 s, divide it by section at
+  §"a race's voice button on its line — #875" (#1414's way, nothing changed inside a case). Its case
+  time on run 48496264086 was 288 s for §"#1347" to §"#1407" and 191 s for §"#875" to §"#2286". Then
+  draw the lists again from per-file times, as above: in `browser-1`'s path order the second file
+  would run after `ride-room`'s first half in the same worker and gain nothing. With
+  `browser-3` closed to it (the demo's constraint), that means a sixth shard if no other part has
+  the room.
+- `motion.browser.spec.ts` §"#945 … while a menu fade is animating", red in the four runs named in
+  the table above, was fixed by #2239 (merged 2026-11-09 as #2250). The cause: the case asked for
+  Ride by setting `location.hash` and left the browser's own `hashchange` to a later task. On a
+  stalled renderer Chromium drew a frame before that task ran, the case's 600 ms window closed on
+  that one frame, and Ride's commit came with nothing watching. The case now fires `hashchange` in
+  the asking task and counts the fade in frames, not milliseconds. All ten of the describe's cases
+  passed on each of the last 31 runs that ran `browser-4` (`main`, merge queue and pull requests,
+  48470109369 to 48501118130, 2026-12-10). `playwright.config.ts` sets `retries: 0`, so a green run
+  is a pass, not a retry.
 
 #### Three Vitest shards — #3019
 
@@ -3059,7 +3153,8 @@ nine shards and added to the queue that was timing merge-queue runs out.
   `README.md`, `COPYRIGHT`, `LICENSE`, `LICENSES/` and `.env.example`; every document directly
   under `docs/` (the privacy suite scans each); and the documents and scripts a test reads, named
   in the script's `DOCS_READ` and `SCRIPTS_READ`. Nothing else: the agent guides but `ci.md`, most
-  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/`, the rest of `.github/`.
+  ADRs, the checkers under `scripts/`, `apps/instance/deploy/vps/` but its `*.test.sh` suites
+  (`nightly-split.test.ts` lists those from the directory, #3879), the rest of `.github/`.
 - **The lists cannot drift silently.** `web-affected.test.sh`, in `checks`, scans every test and
   browser spec for a literal path (`'../../../../docs/x.md'`, `join(ROOT, 'docs', 'x.md')`,
   `'scripts/x.mjs'`) and fails on a file it reads that the rule leaves out, and on a script that a
@@ -3246,7 +3341,11 @@ another: a part of the step that no number of CPUs shortens.
 | **`bare-clone` (`check:repo`) and `vps`, a runner each** | [47750447675](https://github.com/openzigs/onyourleft/actions/runs/47750447675) | the rows below |
 
 Neither new shard installs anything: they run bash, coreutils, git, gpg, jq and shellcheck from the
-runner image, so each is a checkout, the CPU line and its concurrent step. `bare-clone` is
+runner image, so each is a checkout, the CPU line and its concurrent step, and in `vps` the
+box-git cache step (§"The box's git package, cached — #3884"); `nightly-split.test.ts` fails any
+other action in either (#3879). **`vps` is not offline**: since #3871 `with-box-git.sh` fetches
+Ubuntu 24.04's git package from Ubuntu's archive (signature-checked, no root, three tries), and
+since #3884 only on a cache miss. The suites themselves ask no network. `bare-clone` is
 `check:repo` command for command, as a contributor runs it on a bare clone. A command that comes
 to need Node fails there by name. `run-concurrently.test.sh` stays in `checks`, which `Repository
 rules` needs as it needs these two.
@@ -3302,7 +3401,17 @@ pinned version's `.deb` is cached** (`actions/cache`, pinned by SHA, keyed on
   message it always had.
 - **A pin the signed index contradicts fails the run**, so a wrong pin is red in the pull request
   that makes it. When the archive's git is newer than the pin, the run uses the newer one, says
-  `update scripts/with-box-git.pin`, and caches nothing until the pin is updated.
+  `update scripts/with-box-git.pin` as a `::warning::` annotation on the run (#3879;
+  `run-concurrently.sh` passes a `::warning::` line through, labelled, and no other workflow
+  command), and caches nothing until the pin is updated. When it is OLDER (`dpkg
+  --compare-versions`; only the `noble` release pocket readable, say), the cached package verified
+  against the pin is used first, as with the archive down (#3879).
+- **An accepted risk** (#3879, from #3888's security review): `actions/cache` unpacks the cache
+  archive into `$RUNNER_TEMP/box-git` before the wrapper verifies the file in it. Nothing it
+  unpacks runs unverified, and writing a cache scope that `main`'s runs restore needs code running
+  on `main`, which a pull request or a fork does not have; the `ios` shard's Swift package cache
+  carries the same risk. Restoring into a scratch path first would add a step and protect against
+  nothing a pull request can do.
 - `bash scripts/with-box-git.test.sh` holds each path with fake `apt-get`, `apt-cache`, `dpkg` and
   `dpkg-deb`, and runs in `checks` (`vps` runs the hosted box's suites alone);
   `nightly-split.test.ts` holds the cache step's key, the variable and that suite's place. Nothing

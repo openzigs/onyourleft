@@ -293,6 +293,47 @@ describe('an open-world ride draws its side streets, and keeps its buildings off
     expect(plans.filter((plan) => onAny(frame.sideRoads, plan))).toStrictEqual([]);
   });
 
+  it('keeps the houses a service road crosses the route among, and its stub stops short of them — #3089', () => {
+    const road = new OpenWorldRoad(crossroads(), { frame: FRAME });
+    const block = grid(150, 30);
+    // A service road across the route, through the lattice's row of houses
+    // along north = 60: a junction, whose stub runs 60 m along it each side.
+    const service = street(
+      [
+        [-300, 60],
+        [300, 60],
+      ],
+      'minor_road',
+      'service',
+    );
+    const withService: TileBlockFeatures = {
+      ...block,
+      tiles: block.tiles.map((each, at) =>
+        at === 0 ? { ...each, streets: [...each.streets, service] } : each,
+      ),
+    };
+    const rider = APPROACH_METRES + 60 - 50;
+    const plans = planned(road, withService, rider);
+    const frame = frameAt(road, withService, plans, rider);
+    // Control: the junction is drawn, with a service arm either side.
+    const stubs = frame.sideRoads.filter(
+      (each) =>
+        each.junction.source === 'mapped' &&
+        each.junction.arms.some((arm) => arm.widthClass === 'service'),
+    );
+    expect(stubs.length).toBe(1);
+    expect(stubs[0]?.junction.arms.filter((arm) => arm.widthClass === 'service')).toHaveLength(2);
+    // Control: the houses either side of the junction, 30 m and 60 m out, are kept.
+    const at = (east: number, north: number) => local(east, north);
+    const kept = (east: number) =>
+      plans.some(
+        (plan) =>
+          Math.hypot(plan.centroid.x - at(east, 60).x, plan.centroid.z - at(east, 60).z) < 1,
+      );
+    expect([-60, -30, 30, 60].filter(kept)).toStrictEqual([-60, -30, 30, 60]);
+    expect(plans.filter((plan) => onAny(frame.sideRoads, plan))).toStrictEqual([]);
+  });
+
   it('keeps the footprints off a street held in a block that owns none of them', () => {
     const road = new OpenWorldRoad(crossroads(), { frame: FRAME });
     const block = grid(150, 30);

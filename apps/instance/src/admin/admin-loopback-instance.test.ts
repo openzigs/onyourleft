@@ -54,6 +54,8 @@ async function start(
     loopback?: boolean;
     trustedProxies?: readonly string[];
     remotePath?: RemotePath;
+    /** `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS`, as the operator writes it (#3815). */
+    adminLoopbackPeers?: string;
   } = {},
 ): Promise<Started> {
   directory = await mkdtemp(join(tmpdir(), 'oyl-admin-loopback-'));
@@ -72,6 +74,7 @@ async function start(
       // below and its port read back: a port picked here and bound there
       // could be another test's by then (#3939, as #3015 settled).
       ...(options.loopback === false ? {} : { adminLoopbackPort: '1' }),
+      adminLoopbackPeers: options.adminLoopbackPeers,
     },
     1,
   );
@@ -307,6 +310,35 @@ describe('with the port unset, and against the tunnel container (#2643, ADR 0069
     ).rejects.toThrow(/socket hang up|ECONNRESET/);
     const main = await send(portOf(instance), 'GET', '/admin/sign-in', { host: 'ride.example' });
     expect(main.status).toBe(200);
+  });
+
+  it('reads a connection only from a peer OYL_INSTANCE_ADMIN_LOOPBACK_PEERS names, when it names any (#3815)', async () => {
+    // Every test connects from 127.0.0.1: here it is a container the list leaves out.
+    const { instance, loopback } = await start({ adminLoopbackPeers: '172.30.90.1, ::1' });
+    await expect(
+      send(loopback, 'GET', '/admin/sign-in', { host: `localhost:${String(loopback)}` }),
+    ).rejects.toThrow(/socket hang up|ECONNRESET/);
+    // The main listener is not asked.
+    const main = await send(portOf(instance), 'GET', '/admin/sign-in', { host: 'ride.example' });
+    expect(main.status).toBe(200);
+  });
+
+  it('answers a peer the list names as it answers any peer with no list', async () => {
+    const { loopback } = await start({ adminLoopbackPeers: '172.30.90.1,127.0.0.1' });
+    const answer = await send(loopback, 'GET', '/admin/sign-in', {
+      host: `localhost:${String(loopback)}`,
+    });
+    expect(answer.status).toBe(200);
+  });
+
+  it('refuses a peer named in both lists: a trusted proxy is never read', async () => {
+    const { loopback } = await start({
+      trustedProxies: ['127.0.0.1'],
+      adminLoopbackPeers: '127.0.0.1',
+    });
+    await expect(
+      send(loopback, 'GET', '/admin/sign-in', { host: `localhost:${String(loopback)}` }),
+    ).rejects.toThrow(/socket hang up|ECONNRESET/);
   });
 });
 

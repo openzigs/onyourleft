@@ -159,8 +159,8 @@ export const PUBLIC_ROOMS_ADULTS_ONLY =
 export const VOICE_CHAT_IS_DISCORD =
   'Voice chat in a room, where an instance offers it, happens on Discord, a separate service you ' +
   'choose to use: Discord receives your voice, and other riders in the voice channel see your ' +
-  'Discord username and picture. If you link your Discord account, the instance keeps your ' +
-  'Discord id with your account.';
+  'Discord username and picture. Linking your Discord account is not in this version, so the ' +
+  'instance keeps no Discord id of yours.';
 
 /**
  * Shared devices — #3744. Kept visible, before sign-in and after it: a family
@@ -388,6 +388,14 @@ export function InstanceView({
     port?.holdRecoveryCodes(codes);
     setShownCodes(codes);
   };
+  /**
+   * The heading of the section this screen opens with, whichever state it is
+   * in (#4209): once the codes are put away, focus goes here rather than to
+   * the page, so a keyboard or screen-reader rider keeps their place.
+   * Connected, it is the list's heading, for one pane with nothing chosen;
+   * with a section shown its heading is taken instead (#3650).
+   */
+  const screenHeading = useRef<HTMLHeadingElement>(null);
   /** This screen deleted the account on the instance (#906): said once the device is disconnected. */
   const [erased, setErased] = useState(false);
   const two = useTwoPanes();
@@ -494,6 +502,13 @@ export function InstanceView({
         origin={state.kind === 'not-connected' ? undefined : state.origin}
         onDone={() => {
           setRecoveryCodes(undefined);
+          // #4209: the button pressed is about to go with the panel; the
+          // heading above stays, so it can take focus now. Connected, it is
+          // the heading of the pane shown (#3650, maintainer decision
+          // 2026-12-10): the chosen section's, which holds the selected-heading
+          // id, or else — one pane, nothing chosen — the list's. Never one in
+          // a section box that is `hidden`.
+          (document.getElementById(SELECTED_HEADING_ID) ?? screenHeading.current)?.focus();
         }}
       />
     );
@@ -502,7 +517,7 @@ export function InstanceView({
     return (
       <>
         <section className="oyl-panel oyl-instance-flow" aria-labelledby={CONNECT_HEADING_ID}>
-          <h2 id={CONNECT_HEADING_ID} tabIndex={-1}>
+          <h2 id={CONNECT_HEADING_ID} ref={screenHeading} tabIndex={-1}>
             Connect
           </h2>
           {erased ? (
@@ -570,7 +585,9 @@ export function InstanceView({
       <>
         <div className="oyl-sections oyl-instance-flow">
           <section className="oyl-panel" aria-labelledby="oyl-instance-not-signed-in">
-            <h2 id="oyl-instance-not-signed-in">Not signed in</h2>
+            <h2 id="oyl-instance-not-signed-in" ref={screenHeading} tabIndex={-1}>
+              Not signed in
+            </h2>
             <StatusMessage tone="warning" label="Not signed in" live>
               {state.kind === 'signed-out'
                 ? `The instance at ${state.origin} no longer accepts this device’s sign-in. Disconnect, then connect again.`
@@ -871,6 +888,7 @@ export function InstanceView({
         route={LIST_ROUTE}
         selection={selection}
         listLabel={INSTANCE_SECTIONS_LABEL}
+        listHeadingRef={screenHeading}
         detailLabel={shown?.label ?? 'Instance section'}
         backLabel={ALL_INSTANCE_SECTIONS_TEXT}
         detailWithoutSelection={false}
@@ -905,8 +923,7 @@ function InstanceNotes(): JSX.Element | null {
  * drawn in it, which takes the selected-heading id while the section is
  * chosen — and its list label is not repeated above that. Only while no panel
  * in it has drawn a heading (a panel still reading, or one with nothing to
- * show, such as no riders blocked) is the label its heading, so that the pane
- * is never headless.
+ * show) is the label its heading, so that the pane is never headless.
  */
 function InstanceSectionBox({
   section,

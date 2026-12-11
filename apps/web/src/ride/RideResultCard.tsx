@@ -83,6 +83,11 @@ export interface RideResultCardProps {
   readonly onAnnounced: () => void;
   /** *Done*: the card goes away. */
   readonly onDone: () => void;
+  /**
+   * D3, #3835: *Done* is drawn secondary where a threshold test made no
+   * estimate, because that offer's way on is the screen's one primary (#668).
+   */
+  readonly doneSecondary?: boolean | undefined;
 }
 
 /**
@@ -95,6 +100,7 @@ export function RideResultCard({
   announce,
   onAnnounced,
   onDone,
+  doneSecondary = false,
 }: RideResultCardProps): JSX.Element {
   const units = useUnits();
   const headingId = useId();
@@ -184,7 +190,9 @@ export function RideResultCard({
         <p className="oyl-result__outcome">{gameOutcomeText(result)}</p>
       )}
       <div className="oyl-result__actions">
-        <Button onClick={onDone}>Done</Button>
+        <Button variant={doneSecondary ? 'secondary' : 'primary'} onClick={onDone}>
+          Done
+        </Button>
         <ButtonLink href={hrefForActivity(result.activityId)} variant="secondary">
           Open this ride
         </ButtonLink>

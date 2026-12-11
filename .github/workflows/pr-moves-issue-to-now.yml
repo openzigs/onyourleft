@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# An issue moves to Now when a pull request starts work on it -- #4175.
+# docs/roadmap-board.md says what the rule is; scripts/pr-moves-issue-to-now.py
+# applies it, and the nightly board sync (roadmap.yml) then sets the Tier.
+#
+# ⚠️ NOT a required check, so a failure here never blocks a merge. Its tests run
+# in the required check instead, from scripts/check-repo-rules.test.sh.
+#
+# The plain `pull_request` trigger, never the target-context one (WF001): a
+# fork's pull request gets a read-only token and no secrets, and the script
+# skips it with a notice. The job checks out nothing and runs none of the pull
+# request's code: it fetches the script as it is on the pull request's BASE
+# commit, anonymously, and the script reads the event payload file. The pull
+# request's title and body are never put into a `run:` line with `${{ }}`;
+# scripts/pr-moves-issue-to-now.test.py fails if anything is.
+name: 'Roadmap: issue to Now'
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+
+# The labels are written with the default GITHUB_TOKEN, and that is all it may do.
+permissions:
+  issues: write
+
+jobs:
+  move:
+    name: Move the issues it names to Now
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Move the issues it names to Now
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          script="${RUNNER_TEMP}/pr-moves-issue-to-now.py"
+          url="https://raw.githubusercontent.com/${REPO}/${BASE_SHA}/scripts/pr-moves-issue-to-now.py"
+          code="$(curl -sS --retry 3 -o "${script}" -w '%{http_code}' "${url}")"
+          if [ "${code}" = "404" ]; then
+            echo "::notice title=Roadmap: issue to Now skipped::the base commit has no scripts/pr-moves-issue-to-now.py yet"
+            exit 0
+          fi
+          if [ "${code}" != "200" ]; then
+            echo "::error title=Roadmap: issue to Now::fetching the script from the base commit returned HTTP ${code}"
+            exit 1
+          fi
+          python3 -I "${script}"

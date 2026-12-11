@@ -26,7 +26,8 @@
  *   §`MASKING_ITEM_KEY`) — but it goes with these. The owner's ruling of
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
  *   key, **deletes** it, and so does a key at another origin, because that
- *   withdraws the consent. It is tombstoned as a sync delete is, AFTER the
+ *   withdraws the consent, and so does a consent its use refuses, withdrawn
+ *   where it is read (#4156). It is tombstoned as a sync delete is, AFTER the
  *   consent or the key is gone: in between, no hosted job can run, so nothing
  *   is sent unmasked if the second write fails. The app sends it again when
  *   the rider next agrees.
@@ -274,7 +275,18 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     );
   }
 
-  async function status(athleteId: string): Promise<HostedStatus> {
+  /**
+   * The key `athleteId` reads, and their consent as its use reads it. #4156
+   * (the Fable review of #4088): a consent its use refuses is WITHDRAWN here,
+   * with the masking list, not only hidden, so no later write (a key of the
+   * rider's own at its origin keeps a consent) can bring back as given a
+   * consent the rider was shown as not given. Only that row: one recorded
+   * since it was read is kept. `required`: a withdrawal that fails throws.
+   */
+  async function standing(
+    athleteId: string,
+    required = false,
+  ): Promise<Pick<HostedStatus, 'key' | 'consent'>> {
     const own = await store.getAthleteHostedKey(athleteId);
     const operators = own === undefined ? await store.getHostedModelKey() : undefined;
     const consent = await store.getHostedConsent(athleteId);
@@ -309,18 +321,30 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
                 setBy: 'instance-shared' as const,
               }
           : null;
+    if (consent === undefined) return { key, consent: null };
     // #4071 (the reviews of #3999): on the shared key, a consent is given only
     // as its use reads it (`hosted-key.ts` §`jobHostedKeyState`): to the shared
     // key, at its origin. One its use refuses reads as none, so the rider is
     // asked again rather than shown as agreed with every job refused.
     const given =
-      consent !== undefined &&
-      (key?.setBy !== 'instance-shared' ||
-        (consent.shared === true &&
-          hostedOriginOf(consent.origin) === hostedOriginOf(operators?.url ?? '')));
+      key?.setBy !== 'instance-shared' ||
+      (consent.shared === true &&
+        hostedOriginOf(consent.origin) === hostedOriginOf(operators?.url ?? ''));
+    if (!given) {
+      const withdrawing = (async () => {
+        if (await store.clearHostedConsent(athleteId, consent)) await forgetMasking(athleteId);
+      })();
+      // Where it is only read, a withdrawal that fails leaves it hidden, for
+      // the next read or key to withdraw; storing a key does not go on without it.
+      await (required ? withdrawing : withdrawing.catch(() => undefined));
+      return { key, consent: null };
+    }
+    return { key, consent: { origin: consent.origin, recordedAt: consent.recordedAt } };
+  }
+
+  async function status(athleteId: string): Promise<HostedStatus> {
     return {
-      key,
-      consent: given ? { origin: consent.origin, recordedAt: consent.recordedAt } : null,
+      ...(await standing(athleteId)),
       offered: await offered(athleteId),
       allowance: (await options.allowance?.status(athleteId)) ?? null,
     };
@@ -359,7 +383,9 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       if (!url.ok || model === undefined || key === undefined || problems.length > 0) {
         return { ok: false, code: 'validation_failed', fields: problems };
       }
-      const agreed = await store.getHostedConsent(caller.athleteId);
+      // #4156: read as the rider reads it first, so a consent hidden as not
+      // given is withdrawn BEFORE the put, which keeps one at the key's origin.
+      const agreed = (await standing(caller.athleteId, true)).consent;
       const sealed = await sealHostedKey(secret, {
         athleteId: caller.athleteId,
         url: url.url.href,
@@ -376,7 +402,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
       const now = await status(caller.athleteId);
       // The store withdrew a consent naming another origin: its list goes with it.
-      if (agreed !== undefined && now.consent === null) await forgetMasking(caller.athleteId);
+      if (agreed !== null && now.consent === null) await forgetMasking(caller.athleteId);
       return { ok: true, value: now };
     },
 

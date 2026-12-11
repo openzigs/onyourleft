@@ -1761,7 +1761,9 @@ export type AccountChangeKind =
   | 'address_cleared'
   | 'link_code_minted'
   | 'key_added'
-  | 'key_revoked';
+  | 'key_revoked'
+  // #3931, migration 0063: a username set or changed, by `actorKey`; the name is in no column.
+  | 'username_set';
 
 /** How a key was added (#1193). */
 export type KeyAddedVia = 'link_code' | 'recovery_code' | 'email_token';
@@ -2118,12 +2120,15 @@ export interface SqlStore {
   /**
    * Set or change an athlete's username (#3509), in one transaction that
    * checks it is free: `taken` when another athlete holds it, and nothing
-   * written; `not_found` when the athlete is gone.
+   * written; `not_found` when the athlete is gone. A name set or changed logs
+   * `username_set` by `actorKey` in the same transaction (#3931); setting the
+   * name the athlete already has changes nothing and logs nothing.
    */
   setUsername(
     athleteId: string,
     username: string,
     at: number,
+    actorKey: string,
   ): Promise<'set' | 'taken' | 'not_found'>;
   /** Keep a mailed billing token's SHA-256 (#3509). */
   putBillingToken(token: BillingTokenWrite): Promise<void>;
@@ -2235,8 +2240,16 @@ export interface SqlStore {
   withdrawUnsharedConsents(at: number): Promise<number>;
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
-  /** Withdraw `athleteId`'s hosted consent: `true` if there was one. */
-  clearHostedConsent(athleteId: string): Promise<boolean>;
+  /**
+   * Withdraw `athleteId`'s hosted consent: `true` if there was one. With
+   * `only` (#4156), only while the row is still that consent (its origin,
+   * when, and whether it was the shared key's): a consent recorded since it
+   * was read is kept.
+   */
+  clearHostedConsent(
+    athleteId: string,
+    only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+  ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
    * `modelAddress` (#2709, ADR 0071 D-5.2), replacing any they had:
@@ -5072,7 +5085,7 @@ function storeOver(
           .executeTakeFirst()
       )?.athlete_id,
 
-    setUsername: (athleteId, username, at) =>
+    setUsername: (athleteId, username, at, actorKey) =>
       exclusive(() =>
         db.transaction().execute(async (trx): Promise<'set' | 'taken' | 'not_found'> => {
           const athlete = await trx
@@ -5087,6 +5100,10 @@ function storeOver(
             .where('username', '=', username)
             .executeTakeFirst();
           if (holder !== undefined && holder.athlete_id !== athleteId) return 'taken';
+          // Already this athlete's name: nothing changes, so nothing is logged.
+          if (holder !== undefined) return 'set';
+          // #3931: a sign-in name changed is an account-security change.
+          await logAccountChange(trx, { athleteId, at, kind: 'username_set', actorKey });
           await trx
             .insertInto('athlete_username')
             .values({ athlete_id: athleteId, username, set_at: at })
@@ -9833,12 +9850,16 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId) =>
+    clearHostedConsent: (athleteId, only) =>
       exclusive(async () => {
-        const result = await db
-          .deleteFrom('athlete_hosted_consent')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
+        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
+        if (only !== undefined) {
+          deleting = deleting
+            .where('origin', '=', only.origin)
+            .where('recorded_at', '=', only.recordedAt)
+            .where('shared', '=', only.shared === true ? 1 : 0);
+        }
+        const result = await deleting.executeTakeFirst();
         return Number(result.numDeletedRows) > 0;
       }),
 
