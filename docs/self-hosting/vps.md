@@ -676,8 +676,10 @@ by mistake, and a server fix that cannot wait needs no app version.
    committed. You do not need to set any trust: `deploy.sh` compares the fingerprint itself.
 4. Install what the deploy's image checks need: `trivy`, `jq`, `cosign` and `regctl`, in
    `/usr/local/bin` or another directory on sudo's `secure_path`, and `python3` and `zstd`, which
-   Ubuntu's packages put on that path. `deploy.sh` runs under `sudo`
-   (section 6.2), which replaces your `PATH` with that one, so a tool in your own `~/bin` is not found.
+   Ubuntu's packages put on that path. `bootstrap.sh` installs none of them: install `python3` and
+   `zstd` yourself (`sudo apt-get install python3 zstd`), as the deploy stops at its preflight
+   without them. `deploy.sh` runs under `sudo` (section 6.2), which replaces your `PATH` with that
+   one, so a tool in your own `~/bin` is not found.
 
 Sign each release on your own computer with `git tag -s hosted-v<version> <commit on main>` and push
 the tag, or let `oyl-release` do both and the deploy (section 6.4).

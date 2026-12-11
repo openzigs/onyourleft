@@ -13,10 +13,12 @@
 #
 # `git` and `gpg` are real. `docker` is a fake first on PATH that logs every
 # call and answers from FAKE_* settings. Like Compose on the real compose.yaml,
-# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign` and `regctl`
-# are empty fakes (deploy.sh checks they are installed), and the fixture's
-# scripts/verify-dhi-image.sh, check-image-layers.sh and scan-image-cves.sh
-# are stand-ins that log.
+# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign`, `regctl`
+# and `zstd` are empty fakes (deploy.sh checks they are installed; `python3` is
+# the real one, which the suite's own pseudo-terminal runs need),
+# and the fixture's scripts/verify-dhi-image.sh, check-image-layers.sh and
+# scan-image-cves.sh are stand-ins that log. The layer check's stand-in prints
+# the real script's LAYER003 line for an image it cannot read.
 #
 # The fixture's tags are hosted deploy tags, hosted-v<major>.<minor>.<patch>;
 # a v1.0.0 signed by the pinned key on main stands for a product release, which
@@ -168,9 +170,11 @@ exit 0
 STUB
 cat > "${SEED}/scripts/check-image-layers.sh" << 'STUB'
 printf 'layers %s\n' "$*" >> "${FAKE_LOG}"
+printf 'layers-pwd %s\n' "$(pwd -P)" >> "${FAKE_LOG}"
+[ -d context ] && printf 'layers-pwd-has-context\n' >> "${FAKE_LOG}"
 { : >&9; } 2> /dev/null && printf 'fd9-open layers\n' >> "${FAKE_LOG}"
 [ "${FAKE_LAYERS:-}" = setuid ] && { printf 'check-image-layers: LAYER004 img carries a setuid or setgid file, or a file capability:\n  usr/bin/x (setuid)\n' >&2; exit 1; }
-[ "${FAKE_LAYERS:-}" = unread ] && { printf 'check-image-layers: LAYER003 python3 is needed to read the layers.\n' >&2; exit 1; }
+[ "${FAKE_LAYERS:-}" = unread ] && { printf '%s\n' "${REAL_LAYER003}" >&2; exit 1; }
 [ "${FAKE_LAYERS:-}" = inside ] && { printf 'check-image-layers: LAYER004 img: x check-image-layers: LAYER003 y (setgid)\n' >&2; exit 1; }
 exit 0
 STUB
@@ -210,7 +214,7 @@ GOOD2="$(commit_of hosted-v1.1.0)"
 
 BIN="${tmp}/bin"
 mkdir -p "${BIN}"
-for tool in trivy jq cosign regctl; do
+for tool in trivy jq cosign regctl zstd; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "${BIN}/${tool}"
 done
 cat > "${BIN}/docker" << 'FAKE'
@@ -339,6 +343,11 @@ esac
 FAKE
 chmod +x "${BIN}"/*
 export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current" FAKE_CONTEXT="${tmp}/context" REAL_GIT REAL_TAR
+# The real layer check's LAYER003 line (it names no image here, so it fails
+# before it reads anything): the stand-in prints it, so a change to how the
+# real script starts that line turns the unread-image case red.
+REAL_LAYER003="$(bash "${REPO}/scripts/check-image-layers.sh" 2>&1)"
+export REAL_LAYER003
 
 # new_box: a fresh clone of origin at main, with .env, secrets/ and
 # secrets-alloy/. The .env gives every value the fixture's compose files
@@ -541,7 +550,7 @@ fi
 new_box
 FAKE_LAYERS=setuid run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] && clean_output &&
-  grep -qF 'FAIL image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file: not started' <<< "${out}" &&
+  grep -qF 'FAIL image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or the check did not finish: not started' <<< "${out}" &&
   ! grep -qF 'usr/bin/x' <<< "${out}" && ! grep -qF 'usr/bin/x' "${ERR}" &&
   ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
   [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
@@ -554,7 +563,7 @@ fi
 new_box
 FAKE_LAYERS=unread run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] &&
-  grep -qF 'FAIL image layers -- the image could not be read (it needs python3, and zstd for a zstd layer): not started' <<< "${out}" &&
+  grep -qF 'FAIL image layers -- the check could not read the image or could not run (LAYER003; it needs docker, python3, and zstd for a zstd layer): not started' <<< "${out}" &&
   ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
   [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
   ok 'an image whose layers could not be read is not started, and says why'
@@ -567,12 +576,45 @@ new_box
 FAKE_LAYERS=inside run_deploy hosted-v1.0.0
 if [ "${code}" -ne 0 ] &&
   grep -qF 'FAIL image layers -- the image carries an env file' <<< "${out}" &&
-  ! grep -qF 'could not be read' <<< "${out}" && ! log_has ' up ' &&
+  ! grep -qF 'could not read' <<< "${out}" && ! log_has ' up ' &&
   [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
   ok 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
 else
   bad 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
 fi
+
+# The layer check runs from a directory the deploy made, so nothing in the
+# clone's working directory can affect it: started from the clone's root, as
+# docs/self-hosting/vps.md says to run it, the check's directory is the
+# deploy's work directory (it holds the build context), not the clone.
+new_box
+start_dir="${PWD}"
+cd "${BOX}" || exit 1
+run_deploy hosted-v1.0.0
+cd "${start_dir}" || exit 1
+layers_pwd="$(sed -n 's/^layers-pwd //p' "${FAKE_LOG}" | head -n 1)"
+box_pwd="$(cd "${BOX}" && pwd -P)" || exit 1
+if [ "${code}" -eq 0 ] && [ -n "${layers_pwd}" ] && log_has 'layers-pwd-has-context' &&
+  case "${layers_pwd}/" in "${box_pwd}/"*) false ;; *) true ;; esac; then
+  ok "the layer check runs from the deploy's own directory, not the clone"
+else
+  bad "the layer check runs from the deploy's own directory, not the clone"
+fi
+
+# python3 and zstd, which the layer check needs, are found before the checkout
+# and the build, as the other step-4 tools are.
+for tool in python3 zstd; do
+  new_box
+  # shellcheck disable=SC2016 # the function's own text, for BASH_ENV
+  printf 'command() { [ "$1 ${2:-}" = "-v %s" ] && return 1; builtin command "$@"; }\n' "${tool}" > "${tmp}/bash-env-${tool}"
+  BASH_ENV="${tmp}/bash-env-${tool}" run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "FAIL preflight -- ${tool} is not installed" ] &&
+    ! log_has '|build ' && ! grep -q '^layers ' "${FAKE_LOG}"; then
+    ok "a box without ${tool} stops at the preflight, before the build"
+  else
+    bad "a box without ${tool} stops at the preflight, before the build"
+  fi
+done
 
 new_box
 FAKE_VERIFY=fail run_deploy hosted-v1.0.0
