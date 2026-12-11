@@ -258,6 +258,15 @@ export function hostedOriginOf(text: string): string | undefined {
 }
 
 /**
+ * Whether `a` and `b` name one hosted origin (#4106): neither a URL
+ * {@link hostedOriginOf} refuses ever matches, not even another such.
+ */
+export function sameHostedOrigin(a: string, b: string): boolean {
+  const origin = hostedOriginOf(a);
+  return origin !== undefined && origin === hostedOriginOf(b);
+}
+
+/**
  * `athleteId`'s OWN hosted key, opened with `secret` if it can be (#1199): the
  * key the rider stored, or else the instance's one key when it is held for
  * THIS athlete — the operator's own key for their own account, which the
@@ -392,10 +401,7 @@ export async function jobHostedKeyState(
   // did, and so is one written after a withdrawal it raced.
   if (holder.on === 'project' && holder.row.athleteId !== athleteId) {
     const consent = await store.getHostedConsent(athleteId);
-    if (
-      consent?.shared !== true ||
-      hostedOriginOf(consent.origin) !== hostedOriginOf(holder.row.url)
-    ) {
+    if (consent?.shared !== true || !sameHostedOrigin(consent.origin, holder.row.url)) {
       return { kind: 'unadmitted' };
     }
   }

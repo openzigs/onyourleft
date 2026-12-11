@@ -82,6 +82,7 @@ import {
   analysisJobRequest,
   cancelJob,
   followJob,
+  readSentRecord,
   startJob,
   type InstanceJobSource,
   type JobEvent,
@@ -109,6 +110,9 @@ export interface RideAnalysisStore extends RideInputStore {
 
 /** Where this device notes the jobs it started and has not seen end (#1102). Ids only. */
 export const PENDING_JOBS_STORAGE_KEY = 'oyl.analysis.pending-jobs.v1';
+
+/** A job id the store keeps with a write-up (#1741, `@onyourleft/store` §`rideWriteUpProblem`). */
+const STORED_JOB_ID = /^[0-9a-f]{32}$/;
 
 /**
  * What *Erase everything* does about the pending-job note: removes it. The note
@@ -193,8 +197,11 @@ export function reconnectDelayMilliseconds(attempt: number): number {
  * model wrote. Keyed by the instance's own codes (#1095, #1096, #1098).
  */
 export const INSTANCE_FAILURE_TEXT = {
-  // #3983: the hosted sign-up holds the start until the address is confirmed.
-  account_unconfirmed: `Nothing was sent and nothing was kept. ${ACCOUNT_UNCONFIRMED_TEXT}`,
+  // #3983: the hosted sign-up holds the start, or the masking list sent
+  // before a hosted one, until the address is confirmed. The request reached
+  // the instance and was refused at its gate, so the lead does not say
+  // nothing was sent (#4020). ⚠️ Draft wording for the owner's approval.
+  account_unconfirmed: `No model was asked and nothing was kept. ${ACCOUNT_UNCONFIRMED_TEXT}`,
   // Refusals of the start (#1095).
   analysis_off:
     'Your instance has no model set up for write-ups, so nothing was sent and nothing was kept. Whoever runs it can set one up.',
@@ -277,7 +284,8 @@ type InstanceFailureCode = keyof typeof INSTANCE_FAILURE_TEXT;
 
 /** The sentence for an instance's code, or the general one for a code this build does not know. */
 export function instanceFailureText(code: string | undefined): string {
-  return code !== undefined && code in INSTANCE_FAILURE_TEXT
+  // #4020: own keys only, so a code such as `constructor` is the general sentence.
+  return code !== undefined && Object.hasOwn(INSTANCE_FAILURE_TEXT, code)
     ? INSTANCE_FAILURE_TEXT[code as InstanceFailureCode]
     : INSTANCE_ASK_TEXT.failed;
 }
@@ -521,6 +529,10 @@ export function createInstanceAnalysis(options: InstanceAnalysisOptions): Instan
         includedPose: job.includedPose,
         missingSections: [],
         writtenAt: options.now(),
+        // #1741: so the ride's page can ask what the job sent. An id the store
+        // would refuse — an instance that mints its own kind — is left off,
+        // rather than losing the write-up for it.
+        ...(STORED_JOB_ID.test(job.jobId) ? { instanceJobId: job.jobId } : {}),
       });
     } catch {
       // Still pending: opening the ride again replays the job and tries again.
@@ -734,6 +746,12 @@ export function createInstanceAnalysis(options: InstanceAnalysisOptions): Instan
       const session = await options.session();
       if (session.kind === 'closed') return;
       await cancelJob(session, job.jobId);
+    },
+
+    async sentRecord(jobId) {
+      const session = await options.session();
+      if (session.kind === 'closed') return { kind: 'unreadable' };
+      return readSentRecord(session, jobId);
     },
   };
 }

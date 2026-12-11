@@ -1319,6 +1319,13 @@ test.describe('#2331 — the built-in circuits disclosure is drawn as a control'
  * name was one letter to a line; the cards now go beside the loadout only
  * where the chooser holds 50 rem, so there it is one column.
  *
+ * The name is drawn in the SYSTEM face, so whether a word fits is the host's:
+ * a Linux runner's is wider, and at 200 % on the upright tablet two tiles left
+ * "Bellwether" too little room there ("Bellweth / er") while a Mac fitted it.
+ * Each case therefore also reads the cards' grid, which no face moves: two
+ * tiles share a row only while each is at least 10 rem (`theme.css` §"#3587:
+ * two tiles only while…").
+ *
  * ⚠️ **Two controls**, or this measures cards wide enough that nothing could
  * break. The first puts the pre-#3587 tile back (`CHOSEN_MARK_BESIDE_THE_NAME`)
  * at the iPad's size and requires a word broken. The second puts the pre-#4235
@@ -1500,9 +1507,65 @@ test.describe('#3587 — a chosen card’s name breaks only between words', () =
             read.markPlace,
           );
         }
+        // Whether a word fits depends on the system face, which the name is
+        // drawn in: CI's is wider than a Mac's, and broke "Bellwether" at
+        // 200 % here while a Mac fitted it. So the room is read too, in any
+        // face: two tiles share a row only while each is 10 rem wide.
+        const rows = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('.oyl-chooser__cards')].map((cards) => ({
+            tracks: getComputedStyle(cards)
+              .gridTemplateColumns.split(' ')
+              .map((track) => Number.parseFloat(track)),
+            rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+          })),
+        );
+        for (const row of rows) {
+          console.log(`#3587 ${viewport.name}, text ${text}: tiles ${row.tracks.join(' + ')} px`);
+          if (row.tracks.length > 1) {
+            expect(
+              Math.min(...row.tracks) / row.rem,
+              'a tile beside another, in rem',
+            ).toBeGreaterThanOrEqual(10);
+          }
+        }
       });
     }
   }
+
+  test('text 250 % in a 600×800 window — a tile is never wider than its row', async ({ page }) => {
+    // The 10 rem floor is capped at the row (`min(100%, …)`): where the text
+    // outgrows the window the row is under 10 rem, and an uncapped 10 rem
+    // track would spill the tile past the chooser's edge. Since #4235 the
+    // wide chooser never leaves a row that narrow, so this is the narrowest
+    // window the two-tile rule admits (37.5 rem), at 250 % text: a 300 px row
+    // against a 400 px floor. The row is required under 10 rem first, or the
+    // case could not fail.
+    await openChooser(
+      page,
+      { name: '600×800', width: 600, height: 800, insets: false },
+      'chooser',
+      'promise',
+      '&circuits=shipped',
+    );
+    await page.addStyleTag({ content: 'html { font-size: 250% !important; }' });
+    const rows = await page.evaluate(() =>
+      [...document.querySelectorAll<HTMLElement>('.oyl-chooser__cards')].map((cards) => ({
+        row: cards.getBoundingClientRect().width,
+        tracks: getComputedStyle(cards)
+          .gridTemplateColumns.split(' ')
+          .map((track) => Number.parseFloat(track)),
+        rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+      })),
+    );
+    expect(rows.length, 'the cards’ rows').toBeGreaterThan(0);
+    for (const { row, tracks, rem } of rows) {
+      console.log(`#3587 600×800, text 250 %: row ${row} px, tiles ${tracks.join(' + ')} px`);
+      expect(row / rem, 'the row, in rem').toBeLessThan(10);
+      expect(Math.max(...tracks), 'a tile, against its row').toBeLessThanOrEqual(
+        row + SUBPIXEL_TOLERANCE,
+      );
+    }
+  });
 
   test('the control — the mark beside the name breaks a circuit’s name on the iPad', async ({
     page,

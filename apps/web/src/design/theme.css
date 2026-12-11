@@ -7127,9 +7127,24 @@ select.oyl-input {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/*
+ * #3587: two tiles only while each is at least 10 rem wide. A media query's
+ * rem is the browser's initial 16 px, not the page's, so at 200 % text an
+ * 800 px tablet kept two 8.5 rem tiles and a one-word name wider than what a
+ * tile leaves beside its radio broke inside the word — "Bellweth / er" in a
+ * wider system face. This track's rem is the page's: larger text, fewer
+ * tiles. At the default size it moves one layout: the wide chooser's cards'
+ * column in a window about 960 to 983 px wide (304 to 327 px) is short of two
+ * 10 rem tiles and the gap, so it holds one tile where it held two; from 984
+ * px it holds two again. `max(…, 34%)` is more than a third, so never three;
+ * `auto-fill` keeps the second track when there is one route, which stays
+ * half the row; `min(100%, …)` never widens a track past the row, which is
+ * under 10 rem where the text outgrows the window (300 px in a 600×800 window
+ * at 250 % text).
+ */
 @media (min-width: 37.5rem) and (min-height: 30rem) {
   .oyl-chooser__cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(10rem, 34%)), 1fr));
   }
 }
 
@@ -7438,14 +7453,24 @@ select.oyl-input {
  * `oyl-button--ride` and is on `RIDE_TIME_CONTROLS`. The button is the tile's
  * width, as *Ride* is the lead's, so a long route name ends in an ellipsis
  * rather than widening the page at 320 px.
+ *
+ * #3628: and every other stepper in the loadout — the pacer's intensity, the
+ * group's speed and the wind's two — takes the same 48 px, so the group's
+ * setup is 48 px targets throughout. ⚠️ **A step is 48 px wide whatever the
+ * text size, not 3rem.** Its glyph is a 20 px icon that does not grow with
+ * the text, so a step that did grew only its empty sides: at twice the size
+ * the group's two 88 px steps (2.75rem) left its speed box 70 px of a 390 px
+ * phone, which cut the number in it by 8.5 px, and 3rem cut it by 24.5
+ * (`ride-hud-group.browser.spec.ts` §"#3628"). Its height still follows the
+ * text, as the box beside it does.
  */
-.oyl-chooser__preview .oyl-stepper__step,
-.oyl-chooser__preview .oyl-stepper > input {
+.oyl-chooser__loadout .oyl-stepper__step,
+.oyl-chooser__loadout .oyl-stepper > input {
   min-block-size: 3rem;
 }
 
-.oyl-chooser__preview .oyl-stepper__step {
-  min-inline-size: 3rem;
+.oyl-chooser__loadout .oyl-stepper__step {
+  min-inline-size: 48px;
 }
 
 .oyl-chooser__preview .oyl-segmented__options > label {
@@ -7486,6 +7511,20 @@ select.oyl-input {
  */
 .oyl-game__ai-pacer label:has(> input[type='checkbox']),
 .oyl-game__ai-pacer .oyl-button {
+  min-height: 3rem;
+}
+
+/*
+ * #3628: the group ride's setup is 48 px targets throughout — its two switch
+ * rows (*Ride with a group*, *Fade the coaching*) and its buttons (the
+ * suggested speed, the walkthrough's two) here, its stepper's two steps and
+ * box with the loadout's other steppers (§"#1992, PR #2113's ruling"); its
+ * four selects are 49 px already. `ride-hud-group.browser.spec.ts` §"#3628"
+ * measures all but the suggested speed's button, which needs a solo pace the
+ * harness's port does not hold; the walkthrough's two it does.
+ */
+.oyl-game__group-ride label:has(> input[type='checkbox']),
+.oyl-game__group-ride .oyl-button {
   min-height: 3rem;
 }
 

@@ -711,6 +711,8 @@ export function askLapRaceRide(ride: LapRaceRide, riderWatts?: number): LapRaceR
     ride.conditions,
     ride.seed,
     ride.draft,
+    // #3539: the rider's own Draft, so the bots read the draft the rider rides.
+    ride.riderDrafts,
     wattsPerKilogramOf(ride, riderWatts) ?? null,
   );
   return {

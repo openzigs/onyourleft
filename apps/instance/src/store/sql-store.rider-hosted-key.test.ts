@@ -13,6 +13,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   ATHLETE_A,
   ATHLETE_B,
+  ATHLETE_C,
   createStoreHarness,
   registrationFixture,
   type StoreHarness,
@@ -116,6 +117,29 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
     expect(
       await harness.write((store) => store.putHostedConsent({ ...CONSENT, athleteId: 'nobody' })),
     ).toEqual({ outcome: 'no-athlete' });
+  });
+
+  it('is withdrawn as a status read found it for its athlete alone (#4156, #4213)', async () => {
+    harness = await registered();
+    await harness.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_C));
+      await store.putHostedModelKey(ATHLETE_C, SEALED);
+      await store.putHostedConsent(CONSENT);
+      await store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B });
+    });
+    const read = {
+      consent: { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt },
+      operator: { athleteId: ATHLETE_C, url: SEALED.url },
+    };
+    const withdraw = () =>
+      harness!.write((store) => store.withdrawRefusedConsent(ATHLETE_A, read, 8));
+    expect(await withdraw()).toBe(true);
+    expect(await withdraw()).toBe(false);
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
+      ...CONSENT,
+      athleteId: ATHLETE_B,
+    });
   });
 
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {

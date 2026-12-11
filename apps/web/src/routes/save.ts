@@ -217,6 +217,15 @@ export function notARouteFileText(fileName: string): string {
 }
 
 /**
+ * #4017's plain sentence for a file the route importer could not read at all:
+ * bytes that are not UTF-8, or a codec's refusal. The format and the codec's
+ * words are the refusal's detail, never this sentence.
+ */
+function unreadableRouteText(fileName: string): string {
+  return `${fileName} isn’t a route this app can read.`;
+}
+
+/**
  * Turn a GPX, TCX or FIT file's bytes into a route ready to save — #2741.
  *
  * The format is decided from the bytes, with the name as a hint, by the same
@@ -242,8 +251,11 @@ export function routeFromFileBytes(bytes: Uint8Array, options: ImportOptions): S
     // UTF-8 make a document whose text cannot be believed.
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
+    // #4126: the same split as a codec's refusal below — #4017's plain
+    // sentence, and the format and the reason behind the Details toggle.
     return refuse(
       'unreadable-file',
+      unreadableRouteText(options.fileName),
       `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: it is not UTF-8 text.`,
     );
   }
@@ -285,7 +297,7 @@ function routeFromDecoder(
       // coordinate (ADR 0004 decision D), so they are safe to pass through.
       return refuse(
         'unreadable-file',
-        `${options.fileName} isn’t a route this app can read.`,
+        unreadableRouteText(options.fileName),
         // #4017's plain sentence for the rider; #2741's, which names the
         // format the bytes were read as, is the detail behind the toggle.
         `${options.fileName} is not a ${FORMAT_NAME[format]} file this app can read: ${error.message}`,

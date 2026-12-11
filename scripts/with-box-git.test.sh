@@ -21,7 +21,8 @@
 # download that is not the index's is refused. Since #3879: the stale-pin
 # notice is a `::warning::` annotation, an index offering only an OLDER git (the
 # `noble` pocket alone) yields to the cached package verified against the pin,
-# and each format guard (the pin's version, the pin's hash, the index's hash)
+# with no verified cached package the older git is a `::warning::` annotation
+# too (#4188), and each format guard (the pin's version, the pin's hash, the index's hash)
 # has a case that goes red without it. Last, the repository's own pin file is
 # well formed.
 #
@@ -330,23 +331,37 @@ cache_with "${GOOD}"
 run "${WHICH[@]}"
 if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 0 ] &&
   grep -q "package ${PINNED}, from the cache, verified against the pinned hash: the archive offers only the older ${OLDER}" "${err}" &&
-  ! grep -q 'newer than the pin' "${err}"; then
+  ! grep -q '::warning::' "${err}"; then
   ok 'an index offering only an older git: the cached package, verified against the pin, and nothing downloaded'
 else
   not_ok 'an index offering only an older git: the cached package, verified against the pin, and nothing downloaded' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
 fi
 
+# #4188: the older git is not the box's, so a green run on it says so as a
+# `::warning::` annotation, as the newer-than-pin case does: a plain stderr
+# line in a green job is read by nobody.
+older_warning="^::warning::with-box-git: the archive offers only git ${OLDER}, older than the pin ${PINNED}, and no verified cached package: using it, not cached"
 reset
 older_archive
 cache_with "${TAMPERED}"
 run "${WHICH[@]}"
 if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 1 ] &&
   grep -q 'refused the cached package: it is not the one with-box-git.pin pins' "${err}" &&
-  grep -q "only git ${OLDER}, older than the pin" "${err}" && grep -q "package ${OLDER}, from the archive" "${err}" &&
-  ! grep -q '::warning::' "${err}" && [ ! -e "${CACHED}" ]; then
-  ok 'an older git and no verified cached package: the tampered file refused, the older git used, said, and not cached'
+  grep -q "${older_warning}" "${err}" && grep -q "package ${OLDER}, from the archive" "${err}" &&
+  [ ! -e "${CACHED}" ]; then
+  ok 'an older git and no verified cached package: the tampered file refused, the older git used, a ::warning:: annotation, and not cached'
 else
-  not_ok 'an older git and no verified cached package: the tampered file refused, the older git used, said, and not cached' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
+  not_ok 'an older git and no verified cached package: the tampered file refused, the older git used, a ::warning:: annotation, and not cached' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
+fi
+
+reset
+older_archive
+run "${WHICH[@]}"
+if [ "${code}" -eq 0 ] && ran_package_git && [ "$(downloads)" -eq 1 ] &&
+  grep -q "${older_warning}" "${err}" && [ ! -e "${cache}" ]; then
+  ok 'an older git and an empty cache: the older git used, a ::warning:: annotation, and not cached'
+else
+  not_ok 'an older git and an empty cache: the older git used, a ::warning:: annotation, and not cached' "exit ${code}, $(downloads) downloads; $(cat "${err}")"
 fi
 
 # #3879: the format guards. A pin value not in its form is no pin, and an index

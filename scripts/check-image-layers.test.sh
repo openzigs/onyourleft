@@ -39,6 +39,20 @@ assert_says() {
 assert_not_says() {
   if grep -qF -- "$2" <<< "${out}"; then bad "$1 (said '$2')"; else ok "$1"; fi
 }
+# assert_no_workflow_command -- #4158: the Actions runner reads a line as a
+# workflow command when it starts with `::` after leading space, or holds
+# `##[` anywhere. Every line the checker prints starts with its own name.
+assert_no_workflow_command() {
+  if grep -qE '^[[:space:]]*::' <<< "${out}"; then
+    bad "$1 (a line starts with ::)"
+  elif grep -qF '##[' <<< "${out}"; then
+    bad "$1 (a line holds ##[)"
+  elif grep -qv '^check-image-layers: ' <<< "${out}"; then
+    bad "$1 (a line does not start with check-image-layers:)"
+  else
+    ok "$1"
+  fi
+}
 
 # new_fixture -- an empty image: a config with a harmless environment and no layers yet.
 new_fixture() {
@@ -152,7 +166,7 @@ for secret in srv/.env srv/apps/instance/deploy/home/.env srv/.env.local \
   pack
   run_archive
   assert_exit "a layer holding ${secret} fails" 1
-  assert_says 'as LAYER001, naming the path' "${secret%/}"
+  assert_says 'as LAYER001, naming the path' "check-image-layers: LAYER001 ./${secret%/}"
 done
 
 # A file one layer adds and a later one deletes is gone from the container and
@@ -180,9 +194,108 @@ for variable in CLOUDFLARE_TUNNEL_TOKEN OYL_INSTANCE_SECRET_KEY OYL_INSTANCE_OWN
   pack
   run_archive
   assert_exit "an image that sets ${variable} fails" 1
-  assert_says 'as LAYER002, naming the variable' "${variable}"
+  assert_says 'as LAYER002, naming the variable' "check-image-layers: LAYER002 ${variable}"
   assert_not_says 'and never its value' 'abc'
 done
+
+# #4227: the Env list is read as JSON. A `]` or a `,` inside an earlier value
+# once ended or split the list, and the secret variable after it passed.
+for earlier in '"OPTS=[a]"' '"OPTS=a,b"'; do
+  new_fixture
+  add_layer base usr/bin/env
+  config_env="${earlier},\"OYL_INSTANCE_SECRET_KEY=x\""
+  pack
+  run_archive
+  assert_exit "a secret variable after ${earlier} fails" 1
+  assert_says 'as LAYER002, naming the variable' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
+done
+
+# A name is everything before the first `=`: a value is never read as one.
+new_fixture
+add_layer base usr/bin/env
+config_env='"OPTS=a,SECRET_KEY=b","PATH=/usr/bin"'
+pack
+run_archive
+assert_exit 'a secret-looking word inside a value passes' 0
+
+# A configuration that does not read as JSON fails rather than passing unread.
+new_fixture
+add_layer base usr/bin/env
+config_env='"PATH=/usr/bin"'
+pack
+printf '{"config":{"Env":["PATH=/usr/bin"' > "${tmp}/image/blobs/sha256/config"
+tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+run_archive
+assert_exit 'a configuration that is not JSON fails' 1
+assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read'
+
+# write_config -- replace the configuration pack wrote, and the archive.
+write_config() {
+  printf '%s' "$1" > "${tmp}/image/blobs/sha256/config"
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+}
+
+# The older container_config section is read as well as config.
+new_fixture
+add_layer base usr/bin/env
+pack
+write_config '{"config":{"Env":["PATH=/usr/bin"]},"container_config":{"Env":["OYL_INSTANCE_SECRET_KEY=x"]}}'
+run_archive
+assert_exit 'a secret variable only in container_config fails' 1
+assert_says 'as LAYER002, naming the variable' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
+
+# An Env, or a section, of the wrong type fails as LAYER003 rather than being
+# read as empty or walked character by character. A falsy wrong type is no
+# exception: only a missing or null value means nothing is set.
+for wrong in '"Env":"OYL_INSTANCE_SECRET_KEY=x"' '"Env":["PATH=/usr/bin",1]' \
+  '"Env":""' '"Env":0' '"Env":false' '"Env":{}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "{\"config\":{${wrong}}}"
+  run_archive
+  assert_exit "a configuration with ${wrong} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+done
+for wrong in '"config":[]' '"config":""' '"container_config":0'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "{${wrong}}"
+  run_archive
+  assert_exit "a configuration with ${wrong} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+done
+for absent in '{"config":{"Env":null}}' '{"config":null,"container_config":{}}' '{"architecture":"amd64"}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_config "${absent}"
+  run_archive
+  assert_exit "a configuration ${absent} sets nothing and passes" 0
+done
+
+# Nesting too deep for the JSON reader fails as one prefixed LAYER003 line,
+# not a traceback.
+new_fixture
+add_layer base usr/bin/env
+pack
+deep="$(printf '%*s' 200000 '' | tr ' ' '[')"
+write_config "{\"config\":{\"Env\":${deep}}}"
+run_archive
+assert_exit 'a configuration nested too deep fails' 1
+assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read as JSON with an Env list of strings'
+assert_no_workflow_command 'and every line it prints carries the prefix'
+
+# A name holding a line break is printed on one line, the break shown as ?.
+new_fixture
+add_layer base usr/bin/env
+config_env='"PATH=/usr/bin","A\nB_SECRET_KEY=x"'
+pack
+run_archive
+assert_exit 'a secret variable whose name holds a line break fails' 1
+assert_says 'with the break shown as ?' 'check-image-layers: LAYER002 A?B_SECRET_KEY'
+assert_not_says 'and never split onto a line of its own' 'LAYER002 B_SECRET_KEY'
 
 # --- LAYER004 (#4112) --------------------------------------------------------------
 #
@@ -209,7 +322,7 @@ for case in 'setuid:srv/bin/tool:4755:' 'setgid:usr/sbin/unix_chkpwd:2755:' \
   pack
   run_archive
   assert_exit "a layer holding ${entry} (${mode}${cap:+, capability}) fails" 1
-  assert_says 'as LAYER004, naming the path and what it carries' "  ${entry%/} (${carries})"
+  assert_says 'as LAYER004, naming the path and what it carries' "check-image-layers: LAYER004 ${entry%/} (${carries})"
   run_image oyl:test
   assert_exit 'and fails the same when read through docker save' 1
   assert_says 'as LAYER004' 'LAYER004 oyl:test'
@@ -233,12 +346,45 @@ add_mode_layer app "srv/odd
 pack
 run_archive
 assert_exit 'a setuid file with a line break in its name fails' 1
-if grep -q '^::' <<< "${out}"; then
-  bad 'and its name cannot start a line'
-else
-  ok 'and its name cannot start a line'
-fi
-assert_says 'with the break shown as ?' 'srv/odd?::error::x (setuid)'
+assert_no_workflow_command 'and its name cannot start a line'
+assert_says 'with the break shown as ?' 'LAYER004 srv/odd?::error::x (setuid)'
+
+# #4158: a name is filtered to the allowlist scan-image-cves.sh uses, and each
+# finding is printed after a fixed prefix, so no name in an image becomes a
+# workflow command: not a top-level `::error::x` (the runner trims leading
+# space before it looks for `::`), and not a `##[` anywhere in a line.
+new_fixture
+add_layer base usr/bin/env
+add_mode_layer top '::error::x' 4755
+add_mode_layer deep 'srv/##[error]y' 2755
+add_mode_layer wide $'srv/caf\xc3\xa9 [1]' 4755
+pack
+run_archive
+assert_exit 'setuid files named like workflow commands fail' 1
+assert_no_workflow_command 'and no name is printed as a workflow command'
+assert_says 'a top-level :: name follows the prefix' 'check-image-layers: LAYER004 ::error::x (setuid)'
+assert_says 'a ##[ in a name is replaced' 'check-image-layers: LAYER004 srv/???error?y (setgid)'
+assert_says 'and so is anything outside the allowlist' 'check-image-layers: LAYER004 srv/caf? ?1? (setuid)'
+
+new_fixture
+add_layer base usr/bin/env
+add_layer app '::error::x.env' 'srv/##[error]y.env'
+pack
+run_archive
+assert_exit 'env files named like workflow commands fail' 1
+assert_no_workflow_command 'and no name is printed as a workflow command'
+assert_says 'a top-level :: name follows the prefix' 'check-image-layers: LAYER001 ./::error::x.env'
+assert_says 'a ##[ in a name is replaced' 'check-image-layers: LAYER001 ./srv/???error?y.env'
+
+new_fixture
+add_layer base usr/bin/env
+config_env='"PATH=/usr/bin","::error::KEY=abc","##[TOKEN=abc"'
+pack
+run_archive
+assert_exit 'secret variables named like workflow commands fail' 1
+assert_no_workflow_command 'and no name is printed as a workflow command'
+assert_says 'a :: name follows the prefix' 'check-image-layers: LAYER002 ::error::KEY'
+assert_says 'a ##[ in a name is replaced' 'check-image-layers: LAYER002 ???TOKEN'
 
 # Fail closed: no python3, or a layer it cannot read, is LAYER003, never a pass.
 new_fixture
@@ -256,7 +402,13 @@ assert_says 'as LAYER003' 'LAYER003 python3 is needed'
 new_fixture
 add_layer base usr/bin/env
 pack
-printf '#!/usr/bin/env bash\ncat > /dev/null\nexit 1\n' > "${tmp}/bin/python3"
+# A python3 that reads the configuration but fails on every layer.
+real_python3="$(command -v python3)"
+cat > "${tmp}/bin/python3" << FAKE
+#!/usr/bin/env bash
+case "\$2" in *tarfile*) cat > /dev/null; exit 1 ;; esac
+exec "${real_python3}" "\$@"
+FAKE
 chmod +x "${tmp}/bin/python3"
 out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
 code=$?
@@ -272,7 +424,7 @@ gzip -c "${tmp}/image/blobs/sha256/app" > "${tmp}/app.gz" && mv "${tmp}/app.gz" 
 pack
 run_archive
 assert_exit 'a setuid file in a gzip layer fails' 1
-assert_says 'as LAYER004, naming it' '  srv/bin/tool (setuid)'
+assert_says 'as LAYER004, naming it' 'check-image-layers: LAYER004 srv/bin/tool (setuid)'
 
 if command -v zstd > /dev/null 2>&1; then
   new_fixture
@@ -283,7 +435,7 @@ if command -v zstd > /dev/null 2>&1; then
   pack
   run_archive
   assert_exit 'a setuid file in a zstd layer fails' 1
-  assert_says 'as LAYER004, naming it' '  srv/bin/tool (setuid)'
+  assert_says 'as LAYER004, naming it' 'check-image-layers: LAYER004 srv/bin/tool (setuid)'
 
   new_fixture
   add_layer base usr/bin/env

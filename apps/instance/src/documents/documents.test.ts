@@ -9,7 +9,13 @@
 
 import { readFileSync } from 'node:fs';
 
-import { defaultTreeAdapter, type DefaultTreeAdapterTypes, parse, parseFragment } from 'parse5';
+import {
+  defaultTreeAdapter,
+  type DefaultTreeAdapterTypes,
+  parse,
+  parseFragment,
+  serializeOuter,
+} from 'parse5';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { readConfig } from '../config.ts';
@@ -23,6 +29,7 @@ import {
   documentLink,
   documentPage,
   HOSTED_TERMS_SOURCE,
+  linksToConsumerHealthData,
   PROJECT_DOCUMENTS,
   REPOSITORY_URL,
   unsafeAttribute,
@@ -307,6 +314,56 @@ describe('a link in a document (#4006)', () => {
     expect(render('[up](..\\..\\x.md)')).toBe('<p>up</p>');
   });
 
+  it('gives no link for a relative target a URL parser would strip of whitespace, so it cannot climb (#4226, #4271)', () => {
+    // A URL parser drops every tab, LF and CR, and trims C0 controls and
+    // spaces from both ends, so each of these is `..` or `../..` to a browser
+    // while `resolvePath` would read a name. The end it trims is the end of
+    // the address written (#4271): `resolvePath` drops a final `/` or `/.`,
+    // so `..\u0001/` would be written `…/tree/main/docs/..\u0001`, which a
+    // browser reads as `…/tree/main/`, one level above the folder checked.
+    for (const target of [
+      '..\u0001/',
+      '..\u0001/.',
+      '..\u001f/',
+      '../..\u0008/.',
+      'hosted/..\u000e/',
+      '.. /',
+      '.\t./x.md',
+      '.\n./x.md',
+      '.\r./x.md',
+      '../.\t./x.md',
+      '.. ',
+      '../.. ',
+      ' ..',
+      '..\u0000',
+      '\u001f../..',
+      'x.md#a\tb',
+    ]) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A space inside a name is no climb: a browser keeps it, escaped.
+    expect(documentLink('docs/privacy-policy.md', 'a b.md')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/a b.md`,
+    );
+    // Nor is a folder whose name merely ends a level below (#4271).
+    expect(documentLink('docs/hosted/terms-of-service.md', '../moderation/.')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/moderation`,
+    );
+    // On the page, the renderer's link pattern admits U+0001, and the words stay text.
+    expect(render('[up](..\u0001/)')).toBe('<p>up</p>');
+    expect(render('[up](..\u0001/.)')).toBe('<p>up</p>');
+  });
+
+  it('gives no link for a target with no path, only a query (#4226)', () => {
+    for (const target of ['?x', '?', '?a#b', '']) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A query after a path is kept, as before.
+    expect(documentLink('docs/privacy-policy.md', 'hosted/..?x')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs?x`,
+    );
+  });
+
   it('reads %2e as a dot in a segment, as a browser does, so an encoded .. cannot climb out of the repository (#4052)', () => {
     const climb = Array.from({ length: 6 }, () => '%2e%2e').join('/');
     expect(documentLink('docs/privacy-policy.md', `${climb}/x`)).toBeNull();
@@ -324,6 +381,123 @@ describe('a link in a document (#4006)', () => {
     expect(documentLink('docs/privacy-policy.md', '%2e%2ex.md')).toBe(
       `${REPOSITORY_URL}/blob/main/docs/%2e%2ex.md`,
     );
+  });
+
+  it('ends a relative target’s path at a ?, as a browser does, so `..?` cannot climb (#4083)', () => {
+    // Read back by the standard URL parser, as a browser reads the href:
+    // every link stays on a file or folder of the repository's main branch.
+    const main = new URL(`${REPOSITORY_URL}/`).pathname;
+    for (const target of [
+      '..?',
+      '../..?',
+      '../../..?',
+      '..?#x',
+      '%2e%2e?',
+      '../%2E.?a=1',
+      'hosted/../..?',
+      'hosted/..?',
+      '..?/x.md',
+    ]) {
+      const url = documentLink('docs/privacy-policy.md', target);
+      if (url === null) continue;
+      const { pathname } = new URL(url);
+      expect(pathname, target).toMatch(new RegExp(`^${main}(blob|tree)/main/[^/]`));
+    }
+    // A climb past the repository's root is no link at all.
+    for (const target of ['..?', '../..?', '%2e%2e?', '..?#x']) {
+      expect(documentLink('docs/privacy-policy.md', target), target).toBeNull();
+    }
+    // A query on a file is kept, after the path, as an anchor is.
+    expect(documentLink('docs/privacy-policy.md', 'leaderboard-integrity.md?plain=1')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/leaderboard-integrity.md?plain=1`,
+    );
+    expect(documentLink('docs/privacy-policy.md', 'hosted/..?x')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs?x`,
+    );
+    expect(documentLink('docs/delete-your-account.md', 'privacy-policy.md?a#b')).toBe(
+      '/privacy?a#b',
+    );
+  });
+});
+
+describe('a page while the Consumer Health Data page is off (#4052, #4083)', () => {
+  /** Every document as `docs/` has it, with the privacy policy's text in place of `policy`. */
+  const withPolicy =
+    (policy: string) =>
+    (source: string): string =>
+      source === 'docs/privacy-policy.md' ? policy : read(source);
+  const draft = 'docs/hosted/consumer-health-data.md';
+
+  it('leaves every link to that page, in any form, as its words', () => {
+    const built = buildDocuments(
+      withPolicy(
+        [
+          '# Fixture',
+          '',
+          `[anchor](hosted/consumer-health-data.md#what-it-keeps) [query](hosted/consumer-health-data.md?a=1) [plain](${REPOSITORY_URL}/blob/main/${draft}?plain=1) [capitals](https://GitHub.com/openzigs/onyourleft/blob/main/${draft}) [raw](https://raw.githubusercontent.com/openzigs/onyourleft/main/${draft}) [escaped](hosted/consumer%2Dhealth%2Ddata.md) [page](${REPOSITORY_URL}/blob/main/${draft}#x)`,
+          '',
+          '[kept](leaderboard-integrity.md) [here](#consumer-health-data)',
+        ].join('\n'),
+      ),
+    );
+    const policy = built.documents['/privacy'];
+    if (policy === undefined) throw new Error('no /privacy');
+    // On, each is a link, as before.
+    expect(policy.body.match(/<a /g)).toHaveLength(9);
+    // Off, through the page a rider is served: only their words.
+    const off = articleOf(parse(documentPage(policy, false)));
+    const html = off === null ? '' : serializeOuter(off);
+    expect(html).toContain(
+      '<p>anchor query plain capitals raw escaped page</p>\n<p><a href="https://github.com/openzigs/onyourleft/blob/main/docs/leaderboard-integrity.md">kept</a> <a href="#consumer-health-data">here</a></p>',
+    );
+  });
+
+  it('is read for any spelling of that page or its source, and no other address', () => {
+    for (const url of [
+      CONSUMER_HEALTH_DATA_PATH,
+      `${CONSUMER_HEALTH_DATA_PATH}?a#b`,
+      `${CONSUMER_HEALTH_DATA_PATH}/`,
+      `https://GITHUB.COM/openzigs/onyourleft/blame/main/${draft.toUpperCase()}?plain=1`,
+      // A dot segment a browser drops.
+      `${REPOSITORY_URL}/blob/main/${draft}/.`,
+      'https://exa mple.org/consumer-health-data?x',
+      '/x%/consumer-health-data',
+      // Any site's path with that ending, as its doc comment says (#4226).
+      'https://other.example/notes/consumer-health-data',
+    ]) {
+      expect(linksToConsumerHealthData(url), url).toBe(true);
+    }
+    for (const url of [
+      '/privacy',
+      '#consumer-health-data',
+      '/consumer-health-data-x',
+      '/consumer-health-data%',
+      `${REPOSITORY_URL}/blob/main/docs/privacy-policy.md#consumer-health-data`,
+      'mailto:consumer-health-data@example.org',
+      // Neither resolves to the file, and the doc comment says they stay links (#4226).
+      `${CONSUMER_HEALTH_DATA_PATH}//`,
+      '/consumer%252Dhealth%252Ddata',
+    ]) {
+      expect(linksToConsumerHealthData(url), url).toBe(false);
+    }
+  });
+
+  it('holds no link to that page or its source in any served page, in any form (#4083)', () => {
+    // Read without the rule above, so a link it misses is still a red test,
+    // and rendered afresh, so a change to the rule is caught here and not
+    // only as drift.
+    let pages = 0;
+    for (const document of Object.values(buildDocuments(read).documents)) {
+      if (document.source === draft) continue;
+      const page = documentPage(document, false);
+      for (const [, href = ''] of page.matchAll(/href="([^"#][^"]*)"/g)) {
+        expect(decodeURIComponent(href).toLowerCase(), document.source).not.toContain(
+          'consumer-health-data',
+        );
+      }
+      pages += 1;
+    }
+    expect(pages).toBe(PROJECT_DOCUMENTS.length - 1);
   });
 });
 
@@ -351,8 +525,60 @@ describe('an attribute that holds markup (#4047)', () => {
       ),
     ).toBeNull();
     expect(unsafeAttribute('')).toBeNull();
+    let variants = 0;
     for (const document of Object.values(BUILT_DOCUMENTS.documents)) {
       expect(unsafeAttribute(document.body), document.source).toBeNull();
+      // The body served while the Consumer Health Data page is off, too (#4083).
+      if (document.bodyWithoutConsumerHealthData === undefined) continue;
+      expect(unsafeAttribute(document.bodyWithoutConsumerHealthData), document.source).toBeNull();
+      variants += 1;
+    }
+    expect(variants).toBeGreaterThan(0);
+  });
+
+  /** Each attribute value parse5 reads in `html`'s first element, and the parse errors it reports. */
+  function parsed(html: string): { values: string[]; errors: string[] } {
+    const errors: string[] = [];
+    const fragment = parseFragment(html, { onParseError: (error) => errors.push(error.code) });
+    const [first] = defaultTreeAdapter.getChildNodes(fragment);
+    const values =
+      first !== undefined && defaultTreeAdapter.isElementNode(first)
+        ? first.attrs.map((each) => each.value)
+        : [];
+    return { values, errors };
+  }
+
+  it('reads a tag as parse5 does: HTML whitespace, `/` between attributes, any case, space round =, an unclosed quote (#4083)', () => {
+    // Each a value parse5 reads holding < or >, so each must be found.
+    for (const [html, value] of [
+      // A no-break space is not HTML whitespace: an unquoted value runs on through it.
+      ['<a title=a\u00a0<b>', 'a\u00a0<b'],
+      ['<a/title="x>y">', 'x>y'],
+      ['<A TITLE="x>y">', 'x>y'],
+      ['<a title ="x>y">', 'x>y'],
+      ['<a title= "x>y">', 'x>y'],
+    ] as const) {
+      expect(parsed(html).values, html).toContain(value);
+      expect(unsafeAttribute(html), html).toBe(value);
+    }
+    // A value whose closing quote never comes: parse5 flags the tag as cut
+    // off, and the value as far as it goes still holds the >.
+    expect(parsed('<a title="x>y').errors).toContain('eof-in-tag');
+    expect(unsafeAttribute('<a title="x>y')).toBe('x>y');
+  });
+
+  it('finds nothing where parse5 reads no such value: a tag name runs on through a no-break space, and a `<` inside a name starts no tag (#4083)', () => {
+    for (const html of [
+      // The tag's name is `a`, a no-break space and `title="x`: there are no attributes at all.
+      '<a\u00a0title="x>y">',
+      // After the tag, reading resumes where its attributes end, not inside one.
+      `<a z<b="x c='" d="y">t > u'</a>`,
+    ]) {
+      expect(
+        parsed(html).values.filter((value) => /[<>]/.test(value)),
+        html,
+      ).toEqual([]);
+      expect(unsafeAttribute(html), html).toBeNull();
     }
   });
 });
@@ -395,6 +621,13 @@ describe('the pages, through the real listener (#4006)', () => {
     expect(listed).not.toContain(`href="${CONSUMER_HEALTH_DATA_PATH}"`);
     // The other two are still served and listed.
     expect((await fetch(`${instance.url}/privacy`)).status).toBe(200);
+    // A document with no link to it has no variant, and is served whole (#4083).
+    const deletion = BUILT_DOCUMENTS.documents['/delete-account'];
+    expect(deletion?.bodyWithoutConsumerHealthData).toBeUndefined();
+    expect(deletion?.body.length).toBeGreaterThan(100);
+    expect(await (await fetch(`${instance.url}/delete-account`)).text()).toContain(
+      deletion?.body ?? '(no /delete-account)',
+    );
     expect(listed).toContain('<a href="/delete-account">Deleting your account</a>');
     await instance.listening.close();
 
