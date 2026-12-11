@@ -44,6 +44,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { PRIMARY_BUTTON_SELECTOR } from '../a11y/button-hierarchy';
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
+import { tap } from '../design/touch-lock-testing';
 import { activateWithKeyboard, mount, queryAll, settle, type Mounted } from '../testing/mount';
 import { RideView } from '../views/RideView';
 import {
@@ -315,6 +316,69 @@ describe('the cool-down: one press saves, and running out saves too — D1, #383
     expect(on.controller.getSnapshot().saveState).toBe('discarded');
     on.controller.dispose();
     expect(await activitiesReadBack()).toEqual([]);
+  });
+});
+
+describe('the cool-down runs out under an open question, or a locked tap — #4187', () => {
+  it('the discard question open as it runs out: nothing saved, and the second Discard ride deletes', async () => {
+    const on = await riding('ramp-test');
+    await rideTo(on, stepStarts(6) + 20);
+    on.controller.finishTestEffort();
+    await on.ride(30);
+    on.controller.armStop();
+    on.controller.armDiscard();
+    expect(on.controller.getSnapshot().discardArmed).toBe(true);
+
+    // Long past where the cool-down runs out: the save waits for the answer.
+    await on.ride(COOL_DOWN + 5);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'recording', discardArmed: true });
+
+    expect(await on.controller.confirmDiscard()).toBe(true);
+    expect(on.controller.getSnapshot().saveState).toBe('discarded');
+    on.controller.dispose();
+    expect(await activitiesReadBack()).toEqual([]);
+  });
+
+  it('the Stop question open as it runs out: it waits, and Keep riding lets the next second save', async () => {
+    const on = await riding('ramp-test');
+    await rideTo(on, stepStarts(6) + 20);
+    on.controller.finishTestEffort();
+    await on.ride(30);
+    on.controller.armStop();
+
+    await on.ride(COOL_DOWN + 5);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'recording', stopArmed: true });
+
+    on.controller.cancelStop();
+    await on.ride(1);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', saveState: 'saved' });
+    on.controller.dispose();
+    expect(await activitiesReadBack()).toHaveLength(1);
+  });
+
+  it('under the touch lock, a tap on Finish and save ride does nothing, and the cool-down still ends and saves', async () => {
+    const on = await riding('ramp-test');
+    await rideTo(on, stepStarts(6) + 20);
+    on.controller.finishTestEffort();
+    await on.ride(30);
+    on.controller.lockTouch();
+    await rideScreen(on);
+
+    tap(button(FINISH_AND_SAVE));
+    await settle();
+    // Not dropped: the workout, and the cool-down that ends the ride, ride on.
+    expect(on.controller.getSnapshot()).toMatchObject({
+      phase: 'recording',
+      touchLocked: true,
+      workout: { test: { stage: 'cool-down' } },
+    });
+    mounted?.unmount();
+    mounted = undefined;
+
+    await on.ride(COOL_DOWN);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', saveState: 'saved' });
+    on.controller.dispose();
+    expect(await activitiesReadBack()).toHaveLength(1);
   });
 });
 

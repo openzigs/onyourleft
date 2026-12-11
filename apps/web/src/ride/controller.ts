@@ -6180,8 +6180,16 @@ export function createRideController(options: RideControllerOptions): RideContro
       // save ride*, so a press before this leaves nothing here to save twice
       // (the workout is gone and the ride stopped). Only while recording: a
       // paused cool-down's clock is stopped, so it cannot run out.
+      // ⚠️ #4187: and never over an open end question. A save here would
+      // answer *Discard ride* with a kept ride (`confirmDiscard` then finds
+      // the ride stopped and returns `false`), and *Stop*'s question with an
+      // answer the rider has not given. It waits, the ride recording on, until
+      // the question is answered: *Keep riding* closes it and the next tick
+      // saves; either end answer ends the ride itself. `stopArmed` alone
+      // covers both steps: `discardArmed` is only ever true while it is.
       if (
         phase === 'recording' &&
+        !stopArmed &&
         workout !== undefined &&
         thresholdTestOf(workout.record.id) !== undefined &&
         workout.session.state().player.status === 'finished'
