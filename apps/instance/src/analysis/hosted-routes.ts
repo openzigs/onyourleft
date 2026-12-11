@@ -129,7 +129,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     operationId: 'setHostedModelKey',
     whileUnconfirmed: 'held',
     summary:
-      'Store your own hosted model key, encrypted under the instance’s secret, replacing any you stored. `url` is the service’s `https:` base URL. A key at another origin than your consent names withdraws that consent, and deletes the masking list (your words to mask and privacy zones) this instance held for it; one at the same origin keeps both. `reasoningTokens` (DRAFT wording) is optional: say your model reasons before it answers, and the tokens one turn may spend on that, 1 to 16384, beside the answer’s own 1 024; absent or null, the instance finds out from the model’s replies. It replaces the figure of any earlier key. The operator of this instance could technically read a key you store here. `unavailable` on an instance with no secret to encrypt it under, before the key is read.',
+      'Store your own hosted model key, encrypted under the instance’s secret, replacing any you stored. `url` is the service’s `https:` base URL. A key at another origin than your consent names withdraws that consent, and deletes the masking list (your words to mask and privacy zones) this instance held for it; one at the same origin keeps both. A consent the operator’s key offered to you (`instance-shared`) would refuse is withdrawn with the list before the key is stored (#4156), so a key of your own at its origin never brings it back as given; the key is not stored while it cannot be withdrawn. `reasoningTokens` (DRAFT wording) is optional: say your model reasons before it answers, and the tokens one turn may spend on that, 1 to 16384, beside the answer’s own 1 024; absent or null, the instance finds out from the model’s replies. It replaces the figure of any earlier key. The operator of this instance could technically read a key you store here. `unavailable` on an instance with no secret to encrypt it under, before the key is read.',
     request: {
       type: 'object',
       properties: {
@@ -170,7 +170,7 @@ export const HOSTED_ROUTES: readonly Route[] = [
     operationId: 'recordHostedConsent',
     whileUnconfirmed: 'held',
     summary:
-      'Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had.',
+      'Record your hosted consent naming `endpoint` (ADR 0046 Q10): an `https:` URL, kept as its origin. Replaces any consent you had. On the operator’s key offered to you (`instance-shared`, #3512), a consent counts only if given to that key at its origin: one that is not is recorded and at once withdrawn, with the masking list this instance held (#4156), and the answer is 200 with `consent` null, your settings as they now stand, so the app asks you again.',
     request: {
       type: 'object',
       properties: { endpoint: { type: 'string' } },

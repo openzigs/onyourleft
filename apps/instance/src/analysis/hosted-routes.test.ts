@@ -844,6 +844,51 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     ).toBeNull();
   });
 
+  it('withdraws a hidden consent with its list or not at all, and again on the next read when the list delete failed (#4213)', async () => {
+    const { w, rider } = await hiddenConsent();
+    const trigger = (sql: string) => {
+      const database = openDatabase(w.path);
+      try {
+        database.exec(sql);
+      } finally {
+        database.close();
+      }
+    };
+    trigger(
+      `CREATE TRIGGER refuse_masking_delete BEFORE DELETE ON sync_item
+       WHEN old.kind = 'masking' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    );
+    const read = async () => {
+      const answer = await w.call('GET', '/v1/analysis/hosted', { token: rider.token });
+      expect(answer.status).toBe(200);
+      return (answer.body as HostedStatus).consent;
+    };
+    // The list cannot go, so the consent stays too: shown as not given.
+    expect(await read()).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toMatchObject({
+      origin: 'https://operator.example',
+    });
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeDefined();
+    // The next read withdraws both.
+    trigger('DROP TRIGGER refuse_masking_delete');
+    expect(await read()).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
+  });
+
+  it('answers a consent the shared key refuses 200 with consent null, and keeps neither it nor the list (#4213)', async () => {
+    const { w, rider } = await hiddenConsent();
+    const recorded = await w.call('POST', '/v1/analysis/hosted/consent', {
+      token: rider.token,
+      body: { endpoint: 'https://elsewhere.example' },
+    });
+    expect(recorded.status).toBe(200);
+    expect((recorded.body as HostedStatus).key?.setBy).toBe('instance-shared');
+    expect((recorded.body as HostedStatus).consent).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+    expect(await w.freshRead((store) => readMaskingGuard(store, rider.athleteId))).toBeUndefined();
+  });
+
   it('records no consent as the shared key’s where Share mode is off (#3991)', async () => {
     const { w, rider } = await sharedWorld(false);
     await w.call('POST', '/v1/analysis/hosted/consent', {

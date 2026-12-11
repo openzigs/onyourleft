@@ -2205,8 +2205,9 @@ export interface SqlStore {
    * Hold `athleteId`'s OWN hosted model key (#1199: bring-your-own), sealed.
    * One statement that writes only if the athlete exists, replacing any key
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
-   * consent names withdraws that consent**, in the same transaction (Q10: a
-   * changed endpoint is not consented to); a key rotated at the same origin
+   * consent names withdraws that consent**, and tombstones their masking list
+   * at `key.setAt` (#4213), in the same transaction (Q10: a changed endpoint
+   * is not consented to); a key rotated at the same origin
    * keeps it, as a consent to the rider's own key: no longer the shared
    * key's (#3991).
    */
@@ -2240,15 +2241,26 @@ export interface SqlStore {
   withdrawUnsharedConsents(at: number): Promise<number>;
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
+  /** Withdraw `athleteId`'s hosted consent: `true` if there was one. */
+  clearHostedConsent(athleteId: string): Promise<boolean>;
   /**
-   * Withdraw `athleteId`'s hosted consent: `true` if there was one. With
-   * `only` (#4156), only while the row is still that consent (its origin,
-   * when, and whether it was the shared key's): a consent recorded since it
-   * was read is kept.
+   * Withdraw the consent a status read found the shared key refuses (#4156),
+   * and tombstone `athleteId`'s masking list at `at`, Unix seconds, in ONE
+   * transaction (#4213), and only while every row the read decided on is
+   * still as it read it: the athlete holds no key of their own, the
+   * operator's one key is still held for `read.operator.athleteId` at
+   * `read.operator.url`, and the consent row is still `read.consent` (its
+   * origin, when, and whether it was the shared key's). A key or a consent
+   * written since is kept, with the list: the next read decides again.
+   * `true` when withdrawn.
    */
-  clearHostedConsent(
+  withdrawRefusedConsent(
     athleteId: string,
-    only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+    read: {
+      readonly consent: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>;
+      readonly operator: Pick<HeldHostedModelKey, 'athleteId' | 'url'>;
+    },
+    at: number,
   ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
@@ -9730,12 +9742,17 @@ function storeOver(
                 reasoning_tokens = excluded.reasoning_tokens
               returning athlete_id`.execute(trx);
             if (written.rows.length === 0) return { outcome: 'no-athlete' } as const;
-            // Q10: a consent names an origin, and a key at another one is not consented to.
-            await trx
+            // Q10: a consent names an origin, and a key at another one is not
+            // consented to. Its masking list goes with it, in this transaction
+            // (#4213): never a consent gone and the list left behind.
+            const withdrawn = await trx
               .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
-              .execute();
+              .executeTakeFirst();
+            if (Number(withdrawn.numDeletedRows) > 0) {
+              await tombstoneMaskingList(trx, athleteId, key.setAt);
+            }
             // #3991 (the Fable review of #3999): the consent kept now stands
             // for the rider's own key, and is never again the shared key's:
             // a rider who later removes this key agrees to the shared key anew.
@@ -9850,18 +9867,48 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId, only) =>
+    clearHostedConsent: (athleteId) =>
       exclusive(async () => {
-        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
-        if (only !== undefined) {
-          deleting = deleting
-            .where('origin', '=', only.origin)
-            .where('recorded_at', '=', only.recordedAt)
-            .where('shared', '=', only.shared === true ? 1 : 0);
-        }
-        const result = await deleting.executeTakeFirst();
+        const result = await db
+          .deleteFrom('athlete_hosted_consent')
+          .where('athlete_id', '=', athleteId)
+          .executeTakeFirst();
         return Number(result.numDeletedRows) > 0;
       }),
+
+    withdrawRefusedConsent: (athleteId, read, at) =>
+      exclusive(() =>
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            // #4213: the key rows the read decided on, pinned as the consent is.
+            const own = await trx
+              .selectFrom('athlete_hosted_key')
+              .select('athlete_id')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            if (own !== undefined) return false;
+            const operators = await trx
+              .selectFrom('hosted_model_key')
+              .select('athlete_id')
+              .where('slot', '=', 1)
+              .where('athlete_id', '=', read.operator.athleteId)
+              .where('url', '=', read.operator.url)
+              .executeTakeFirst();
+            if (operators === undefined) return false;
+            const withdrawn = await trx
+              .deleteFrom('athlete_hosted_consent')
+              .where('athlete_id', '=', athleteId)
+              .where('origin', '=', read.consent.origin)
+              .where('recorded_at', '=', read.consent.recordedAt)
+              .where('shared', '=', read.consent.shared === true ? 1 : 0)
+              .executeTakeFirst();
+            if (Number(withdrawn.numDeletedRows) === 0) return false;
+            // The list goes in the same transaction: no consent gone with it left behind.
+            await tombstoneMaskingList(trx, athleteId, at);
+            return true;
+          }),
+        ),
+      ),
 
     putTacticsConsent: (consent) =>
       exclusive(async () => {
