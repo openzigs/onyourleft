@@ -698,8 +698,9 @@ fault_runs() {
 }
 # bounded <most>: every run failed, and no count was above most or zero.
 bounded() {
-  ! grep -q "0 " <<< "${codes}" && ! tr ' ' '\n' <<< "${counts}" | grep -qx 0 \
-    && [ "$(tr ' ' '\n' <<< "${counts}" | sort -n | tail -n 1)" -le "$1" ]
+  local c
+  c="$(tr ' ' '\n' <<< "${counts}")"
+  ! grep -q "0 " <<< "${codes}" && ! grep -qx 0 <<< "${c}" && [ "$(sort -n <<< "${c}" | tail -n 1)" -le "$1" ]
 }
 new_box
 run_bootstrap
