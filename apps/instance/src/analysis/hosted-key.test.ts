@@ -396,6 +396,18 @@ describe('the key a job runs on (#3512, ADR 0105 D-6.1)', () => {
         await jobHostedKeyState(storeWith(consent), undefined, 'b', 'job-1', reservations, true),
       ).toEqual({ kind: 'unadmitted' });
     }
+    // #4106: two origins it cannot read are never one: a key and a consent at
+    // no `https:` origin are refused, not matched.
+    const unreadable = {
+      ...storeWith({ origin: 'http://models.example', shared: true }),
+      getHostedModelKey: async () => ({
+        ...(await storeWith().getHostedModelKey()),
+        url: 'http://models.example/v1',
+      }),
+    };
+    expect(
+      await jobHostedKeyState(unreadable, undefined, 'b', 'job-1', reservations, true),
+    ).toEqual({ kind: 'unadmitted' });
     // The key's holder needs no consent to the shared key: it is their own.
     expect(
       (await jobHostedKeyState(storeWith(undefined, {}), undefined, 'op', 'job-1', undefined, true))

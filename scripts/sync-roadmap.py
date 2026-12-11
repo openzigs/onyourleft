@@ -17,16 +17,22 @@
 #   2. Reads every item already on the board, once, into a map.
 #   3. ADDS every open issue and every closed epic that is not on the board.
 #      Never deletes, never archives, never touches an archived item.
-#   4. SETS Tier, Kind, Area, Progress % and Sub-issues done, only where the
-#      value differs, and on epics and their direct sub-issues the dates Start and Target (#1391),
+#   4. SETS Tier, Kind, Area, Waiting for (#4166), Progress % and Sub-issues
+#      done, only where the value differs, and on epics and their direct sub-issues the dates Start and Target (#1391),
 #      from the sub-issues' closes, so the Roadmap view draws bars. NEVER touches
 #      Status: GitHub's built-in workflows own it. Steps 3 and 4 are planned for
 #      the whole run and then written in priority order (#4162): adds, then Tier,
-#      Kind and Area, then progress, then dates, newest issue first in each.
+#      Kind, Area and Waiting for, then progress, then dates, newest issue first in each.
 #   5. With --status-update, posts a weekly status update unless one was posted
 #      in the last 6 days. It lists the open issues with no `area:` label, the
 #      Unranked ones (docs/agents/filing-issues.md) and the open epics with no
 #      recent progress, and every run prints the label gaps' count.
+#
+# A request that meets HTTP 502, 503 or 504, a connection reset or GitHub's
+# secondary rate limit is sent again after a growing pause, or after the pause
+# GitHub names, a few times and within a run-wide allowance; then the run fails
+# as before (#4169). A create (a field, the status update) is not sent again
+# after a 5xx or a reset, which can follow a create that went through.
 #
 # Writes are throttled to about one a second and to 450 in any hour (GitHub's
 # secondary limit is 80 content-creating requests a minute and 500 an hour), and
@@ -65,6 +71,17 @@ MUTATION_INTERVAL_S = 1.0
 # GitHub's secondary limit is 500 content-creating requests an hour; at the
 # pause above a run reaches that in about 13 minutes, so it then waits.
 HOURLY_WRITE_CAP = 450
+# Retries (#4169): each request is sent at most MAX_ATTEMPTS times. The pause
+# before a retry doubles each time from RETRY_PAUSE_S, or from
+# RATE_LIMIT_PAUSE_S on a secondary rate limit (GitHub: "wait for at least one
+# minute"), unless GitHub names one. A run pauses for at most
+# RETRY_WAIT_BUDGET_S in all, so that its ~12 minutes of writes and its waits
+# stay inside the job's 30-minute timeout and the token's hour.
+MAX_ATTEMPTS = 4
+RETRY_PAUSE_S = 5
+RATE_LIMIT_PAUSE_S = 60
+RETRY_WAIT_BUDGET_S = 600
+TRANSIENT_STATUSES = (502, 503, 504)
 STATUS_UPDATE_MIN_AGE_DAYS = 6
 STATUS_UPDATE_WINDOW_DAYS = 7
 STATUS_LIST_CAP = 40
@@ -84,15 +101,24 @@ TIER_BY_LABEL = (
 UNRANKED = "Unranked"
 AREA_PREFIX = "area:"
 
+# The Waiting on you view is grouped by Waiting for (#4166). The first of these
+# an issue carries wins: a device check outranks a decision, so an issue with
+# both labels is "Check it works". Neither label: the field is cleared.
+WAITING_FOR_BY_LABEL = (
+    ("awaiting: device check", "Check it works"),
+    ("awaiting: owner", "Your decision or action"),
+)
+
 TIER = "Tier"
 KIND = "Kind"
 AREA = "Area"
+WAITING_FOR = "Waiting for"
 PROGRESS = "Progress %"
 SUBS_DONE = "Sub-issues done"
 START = "Start"
 TARGET = "Target"
 # The order fields are written in, and the only fields this script ever writes.
-MANAGED_FIELDS = (TIER, KIND, AREA, PROGRESS, SUBS_DONE, START, TARGET)
+MANAGED_FIELDS = (TIER, KIND, AREA, WAITING_FOR, PROGRESS, SUBS_DONE, START, TARGET)
 NUMBER_FIELDS = (PROGRESS,)
 TEXT_FIELDS = (SUBS_DONE,)
 # Written on epics and their direct sub-issues only, as "YYYY-MM-DD"; created by the script when missing.
@@ -149,6 +175,15 @@ def area_of(labels):
         if label.startswith(AREA_PREFIX) and label[len(AREA_PREFIX):].strip()
     )
     return areas[0] if areas else None
+
+
+def waiting_for(labels):
+    """The Waiting for option the `awaiting:` labels give, or None, which clears it."""
+    names = set(labels)
+    for label, value in WAITING_FOR_BY_LABEL:
+        if label in names:
+            return value
+    return None
 
 
 def progress_of(summary):
@@ -281,6 +316,7 @@ def desired_fields(issue, issues, now, dates=None):
         TIER: resolve_tier(issue["number"], issues),
         KIND: kind_of(issue),
         AREA: area_of(issue["labels"]),
+        WAITING_FOR: waiting_for(issue["labels"]),
         PROGRESS: progress,
         SUBS_DONE: done,
     }
@@ -311,10 +347,10 @@ def field_changes(desired, current):
 
 # The order a run spends its write budget in (#4162), whole run first, not issue
 # by issue: putting a missing issue on the board, then the fields that place it
-# (Tier, Kind, Area), then its progress, then the dates last. Within a class the
+# (Tier, Kind, Area, Waiting for), then its progress, then the dates last. Within a class the
 # newest issue goes first, so a budget that runs out leaves the oldest work.
 ADD = None  # the field of a planned write that adds the issue to the board
-WRITE_CLASS = {ADD: 0, TIER: 1, KIND: 1, AREA: 1, PROGRESS: 2, SUBS_DONE: 2, START: 3, TARGET: 3}
+WRITE_CLASS = {ADD: 0, TIER: 1, KIND: 1, AREA: 1, WAITING_FOR: 1, PROGRESS: 2, SUBS_DONE: 2, START: 3, TARGET: 3}
 
 
 def in_priority_order(planned):
@@ -451,6 +487,73 @@ class GraphQLError(RuntimeError):
     pass
 
 
+class Retryable(GraphQLError):
+    """A failure GitHub says will pass: a 5xx or reset, or a rate limit (`limited`).
+
+    `wait` is the pause GitHub named in seconds, or None when it named none.
+    """
+
+    def __init__(self, message, limited=False, wait=None):
+        super().__init__(message)
+        self.limited = limited
+        self.wait = wait
+
+
+def server_wait(headers, now):
+    """The seconds GitHub asks for before a retry, or None when it names none.
+
+    `retry-after` first; else, when `x-ratelimit-remaining` is 0, until
+    `x-ratelimit-reset` (UTC epoch seconds), as GitHub's rate-limit docs say.
+    """
+    if headers is None:
+        return None
+    after = (headers.get("retry-after") or "").strip()
+    if after.isdigit():
+        return int(after)
+    reset = (headers.get("x-ratelimit-reset") or "").strip()
+    if (headers.get("x-ratelimit-remaining") or "").strip() == "0" and reset.isdigit():
+        return max(0, int(reset) - int(now))
+    return None
+
+
+def _rate_limited(message):
+    return "rate limit" in message.lower()
+
+
+def http_failure(error, now):
+    """The exception an HTTP error status becomes: Retryable when it will pass."""
+    # The status and GitHub's own message; never the request, whose headers
+    # hold the token.
+    try:
+        message = json.load(error).get("message", "")
+    except (ValueError, AttributeError):
+        message = ""
+    text = "GitHub API HTTP %d %s" % (error.code, message or error.reason or "")
+    headers = error.headers
+    if error.code in TRANSIENT_STATUSES:
+        return Retryable(text, wait=server_wait(headers, now))
+    # A secondary rate limit is HTTP 403 (or 429) with a message saying so,
+    # and usually retry-after.
+    if error.code in (403, 429) and (_rate_limited(message) or (headers is not None and headers.get("retry-after"))):
+        return Retryable(text, limited=True, wait=server_wait(headers, now))
+    return GraphQLError(text)
+
+
+def errors_failure(errors, headers, now):
+    """The exception a 200 with `errors` becomes: Retryable on a rate limit."""
+    text = "; ".join(e.get("message", "?") for e in errors)
+    if any(e.get("type") == "RATE_LIMITED" or _rate_limited(e.get("message", "")) for e in errors):
+        return Retryable(text, limited=True, wait=server_wait(headers, now))
+    return GraphQLError(text)
+
+
+def retry_pause(error, attempt):
+    """Seconds before sending again, after failed attempt number `attempt` (0 = the first)."""
+    if error.wait is not None:
+        return error.wait
+    return (RATE_LIMIT_PAUSE_S if error.limited else RETRY_PAUSE_S) * 2 ** attempt
+
+
 class Client:
     def __init__(self, token, dry_run):
         self._token = token
@@ -460,8 +563,27 @@ class Client:
         self._recent = collections.deque()  # when each write in the last hour started
         self.clock = time.monotonic
         self.sleep = time.sleep
+        self.waited = 0  # seconds paused for retries this run (#4169)
 
     def _post(self, query, variables):
+        """_send, sent again after a pause while the failure is one that passes (#4169)."""
+        for attempt in range(MAX_ATTEMPTS):
+            try:
+                return self._send(query, variables)
+            except Retryable as error:
+                if query in NOT_RESENT and not error.limited:
+                    raise GraphQLError("%s (a create is not sent twice)" % error) from None
+                if attempt + 1 == MAX_ATTEMPTS:
+                    raise GraphQLError("%s (gave up after %d tries)" % (error, MAX_ATTEMPTS)) from None
+                pause = retry_pause(error, attempt)
+                if self.waited + pause > RETRY_WAIT_BUDGET_S:
+                    raise GraphQLError("%s (a %d s pause would pass the run's %d s for retries)"
+                                       % (error, pause, RETRY_WAIT_BUDGET_S)) from None
+                print("retrying in %d s: %s" % (pause, error))
+                self.waited += pause
+                self.sleep(pause)
+
+    def _send(self, query, variables):
         body = json.dumps({"query": query, "variables": variables}).encode()
         request = urllib.request.Request(
             API_URL,
@@ -475,18 +597,17 @@ class Client:
         try:
             with urllib.request.urlopen(request, timeout=60) as response:
                 payload = json.load(response)
+                headers = response.headers
         except urllib.error.HTTPError as error:
-            # The status and GitHub's own message; never the request, whose
-            # headers hold the token.
-            try:
-                message = json.load(error).get("message", "")
-            except (ValueError, AttributeError):
-                message = ""
-            raise GraphQLError("GitHub API HTTP %d %s" % (error.code, message or error.reason or "")) from None
+            raise http_failure(error, time.time()) from None
         except urllib.error.URLError as error:
+            if isinstance(error.reason, ConnectionResetError):
+                raise Retryable("GitHub API connection reset") from None
             raise GraphQLError("GitHub API unreachable: %s" % error.reason) from None
+        except ConnectionResetError:  # a reset while the response is read
+            raise Retryable("GitHub API connection reset") from None
         if payload.get("errors"):
-            raise GraphQLError("; ".join(e.get("message", "?") for e in payload["errors"]))
+            raise errors_failure(payload["errors"], headers, time.time())
         return payload["data"]
 
     def query(self, query, **variables):
@@ -645,6 +766,12 @@ mutation($project: ID!, $status: ProjectV2StatusUpdateStatus!, $body: String!, $
   createProjectV2StatusUpdate(input: {projectId: $project, status: $status, body: $body,
                                       startDate: $start}) { statusUpdate { id } }
 }"""
+
+# Not sent again after a 5xx or a reset (#4169): the create may have gone
+# through, and a second one is a second field or status update. Every other
+# write is safe to repeat: an add returns the same item, a field write sets a
+# value.
+NOT_RESENT = (CREATE_FIELD, CREATE_DATE_FIELD, STATUS_UPDATE)
 
 
 def _issue_from_node(node):

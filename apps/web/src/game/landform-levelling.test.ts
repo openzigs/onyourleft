@@ -664,9 +664,33 @@ describe('allocation-free per build, and within its time — #1547, #469', () =>
     // 0.16 against 0.12 ms in Node on the development machine.
     builds(block.mask, 300);
     builds(NO_LAND_CLASS, 300);
-    const levelled = Math.min(builds(block.mask, 200), builds(block.mask, 200));
-    const unlevelled = Math.min(builds(NO_LAND_CLASS, 200), builds(NO_LAND_CLASS, 200));
-    expect(levelled).toBeLessThan(unlevelled * 3);
+    // #4189: held on the CPU time this thread spent building, not the wall
+    // clock. A loaded merge-queue runner read 1.67 against 0.53 ms a build on
+    // the wall clock, 3.2 times, where the build itself costs about 1.3 times:
+    // the wall clock counts the time the worker waited for a core, and the
+    // two kinds were timed as two blocks, one after the other, which a load
+    // can fall on unevenly. The thread's own CPU time does not count the
+    // waiting, and the kinds are taken in turn so that what the load does to
+    // a core's speed falls on both alike. The fastest window of each kind is
+    // the build's own cost; the bound stays three times.
+    const cpuPerBuild = (land: LandClassMask, count: number): number => {
+      const before = process.threadCpuUsage();
+      builds(land, count);
+      const spent = process.threadCpuUsage(before);
+      return (spent.user + spent.system) / 1_000 / count;
+    };
+    const levelled: number[] = [];
+    const unlevelled: number[] = [];
+    for (let window = 0; window < 4; window += 1) {
+      levelled.push(cpuPerBuild(block.mask, 100));
+      unlevelled.push(cpuPerBuild(NO_LAND_CLASS, 100));
+    }
+    const read = (windows: readonly number[]): string =>
+      windows.map((each) => `${each.toFixed(3)} ms`).join(', ');
+    expect(
+      Math.min(...levelled),
+      `levelled ${read(levelled)}; unlevelled ${read(unlevelled)}`,
+    ).toBeLessThan(Math.min(...unlevelled) * 3);
   });
 });
 

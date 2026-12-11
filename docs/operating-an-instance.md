@@ -2240,6 +2240,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
   reset.
+- **Peers.** `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815), when set, is the only list of peers whose
+  connection the listener reads: any other is closed unread. It grants nothing a peer did not have.
+  The home compose file leaves it empty. The VPS compose file sets it to the host's own end of its
+  network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
 - **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its

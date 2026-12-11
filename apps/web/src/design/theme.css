@@ -3048,7 +3048,8 @@ ul.oyl-sections.oyl-game-courses__list {
  * control that strips it. #1813's Delivery assist switches take the same
  * size, and since #1905 the lap race's, and since #2056 the music's, and
  * since #3742 the recovery's full reset, and since #3509 the sign-up's 18+
- * and health-data consent; their
+ * and health-data consent, and since #3908 the recovery's choice of a code
+ * or a mail (its two radios); their
  * sections are not `.oyl-announce`, whose tests find the announcements' own
  * controls by it.
  */
@@ -3058,6 +3059,7 @@ ul.oyl-sections.oyl-game-courses__list {
 .oyl-music input[type='checkbox'],
 .oyl-operate__offers input[type='checkbox'],
 .oyl-recover input[type='checkbox'],
+.oyl-recover input[type='radio'],
 .oyl-connect__sign-up input[type='checkbox'] {
   width: 1.5rem;
   height: 1.5rem;
@@ -15308,7 +15310,11 @@ html:has(.oyl-open-world__go) {
    19 px into the route panel at 490 (`ride-notices.browser.spec.ts`
    §"#2381"). The three totals are the tier's middle row, and on the ride
    that puts up *Not recording* they have nothing to show: nothing is being
-   recorded. The graph has given way already (the rule above). */
+   recorded. The graph has given way already (the rule above).
+   #2401: so the rule is keyed on *Not recording* being one of the three
+   (`GameView.tsx` §`oyl-hud__not-recorded`). Three notices of other kinds
+   leave a ride that is recording its totals (`ride-notices.browser.spec.ts`
+   §"#2401"). */
 @media (min-width: 46rem) and (height > 30rem) and (height < 50rem) {
   .oyl-game--riding
     .oyl-hud:has(
@@ -15316,7 +15322,7 @@ html:has(.oyl-open-world__go) {
         > :not(.oyl-visually-hidden)
         ~ :not(.oyl-visually-hidden)
         ~ :not(.oyl-visually-hidden)
-    )
+    ):has(> .oyl-hud__notices > .oyl-hud__not-recorded)
     .oyl-hud__fields--secondary
     > .oyl-hud__field--total {
     position: absolute;

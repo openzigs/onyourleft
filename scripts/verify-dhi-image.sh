@@ -41,6 +41,15 @@
 #      real, Docker-signed attestation of ANOTHER DHI beside this one; the
 #      signature check alone would pass it, and its VEX would be given to the
 #      scan. Every checked statement is fetched, beside the signatures;
+#   2b. that each statement is the kind of attestation it was listed as
+#      (#3861): the kind is read from the list's `in-toto.io/predicate-type`
+#      annotation, which is not signed, so the statement's own signed
+#      `predicateType` must be that same type -- the whole annotation, which
+#      must be one of the types below (#4211). Otherwise a list could call an
+#      SBOM the VEX document, or a VEX document the provenance;
+#   2c. that each statement is ONE JSON value (#4211). `jq -e` judges only the
+#      last value in a file, and the VEX merge below takes every value, so
+#      every check of a statement requires exactly one;
 #   3. that every VEX document can be fetched and is JSON. With --vex-dir DIR
 #      they are kept there as ONE OpenVEX document, <name>.vex.json, for the
 #      CVE scan (scripts/scan-image-cves.sh --vex). DHI serves each as an
@@ -72,14 +81,16 @@
 #   DHI001  the image is not pinned by digest
 #   DHI002  its signature does not verify against the committed key
 #   DHI003  an attestation is missing or its signature does not verify
-#   DHI004  a VEX document could not be fetched, is not JSON, or its
-#           `statements` is not a list of objects
+#   DHI004  a VEX document could not be fetched, is not one JSON value, or
+#           its `statements` is not a list of objects
 #   DHI005  the committed key is not the one recorded here
 #   DHI006  the signature is for another image: its signed repository is not
 #           dhi/<name>, or its signed tags do not include the tag given
 #   DHI007  an attestation is about another image: its statement's subject is
 #           not the pinned image's manifest for the box's platform, or the
-#           statement could not be fetched
+#           statement could not be fetched as one JSON value
+#   DHI008  an attestation's statement's predicateType is not the predicate
+#           type its listing names
 #
 # A reference with no tag (`<registry>/<name>@sha256:...`) is checked for its
 # signed repository only: there is no tag to look for. Every pin REL005
@@ -183,9 +194,24 @@ get_statement() {
   regctl artifact get "$1" > "$2" 2>/dev/null || rm -f "$2"
 }
 
+# one_value <file> <filter> [<jq option>...]: whether the file holds exactly
+# one JSON value and the filter is true of it. Every check of a statement goes
+# through here (#4211): plain `jq -e` judges only the last value in a file.
+one_value() {
+  jq -e -s "${@:3}" "length == 1 and (.[0] | $2)" "$1" >/dev/null 2>&1
+}
+
+# typed <statement> <predicate type>: whether the statement's own
+# predicateType is that type.
+typed() {
+  # shellcheck disable=SC2016 # a jq variable, bound by --arg
+  one_value "$1" '.predicateType == $type' --arg type "$2"
+}
+
 # about <statement> <hex digest>: whether the statement's subject names it.
 about() {
-  jq -e --arg digest "$2" 'any(.subject[]?; .digest.sha256 == $digest)' "$1" >/dev/null 2>&1
+  # shellcheck disable=SC2016 # a jq variable, bound by --arg
+  one_value "$1" 'any(.subject[]?; .digest.sha256 == $digest)' --arg digest "$2"
 }
 
 # in_list <word> <words...>: whether the first word is one of the others.
@@ -234,12 +260,14 @@ verify() {
       VEX) types="${VEX}" ;;
     esac
     listed=0
-    while read -r digest type _; do
+    while read -r digest type extra; do
       [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+      # The type is the whole annotation: one of two or more words is none of these.
+      [ -z "${extra}" ] || continue
       # The type lists are word-split on purpose: one predicate type per word.
       # shellcheck disable=SC2086
       in_list "${type:-}" ${types} || continue
-      printf '%s %s\n' "${label}" "${digest}" >> "${work}/checked"
+      printf '%s %s %s\n' "${label}" "${digest}" "${type}" >> "${work}/checked"
       listed=1
     done < "${work}/referrers"
     if [ "${listed}" -eq 0 ]; then
@@ -248,7 +276,7 @@ verify() {
       return 1
     fi
   done
-  while read -r label digest; do
+  while read -r label digest _; do
     rm -f "${work}/ok-${digest}" "${work}/statement-${digest}"
     ( timed "cosign verify ${repository}@${digest} (${label})" verify_signature "${repository}@${digest}" &&
       : > "${work}/ok-${digest}" ) &
@@ -259,30 +287,38 @@ verify() {
   done < "${work}/checked"
   wait "${pending[@]}"
   # Fail closed: a signature is good only if its own process said so.
-  while read -r label digest; do
+  while read -r label digest _; do
     [ -e "${work}/ok-${digest}" ] && continue
     [ "${label}" != provenance ] || label='SLSA provenance'
     failures="${failures:-$(printf 'DHI003 the %s attestation %s is not signed with the DHI key' "${label}" "${digest}")}"
   done < "${work}/checked"
   [ -z "${failures}" ] || { printf '%s' "${failures}"; return 1; }
   # Every VEX document, not only the first (#3860).
-  while read -r label digest; do
+  while read -r label digest _; do
     [ "${label}" = VEX ] || continue
     if ! [ -s "${work}/statement-${digest}" ] ||
-      ! jq -e "${VEX_DOCUMENT}"' | (.statements // []) | type == "array" and all(.[]; type == "object")' "${work}/statement-${digest}" >/dev/null 2>&1; then
+      ! one_value "${work}/statement-${digest}" "${VEX_DOCUMENT}"' | (.statements // []) | type == "array" and all(.[]; type == "object")'; then
       printf 'DHI004 the VEX document %s could not be fetched as JSON with a list of statements' "${digest}"
       return 1
     fi
     vex_files+=("${work}/statement-${digest}")
   done < "${work}/checked"
-  # Before any statement is kept or believed: each is about this image.
-  while read -r label digest; do
-    about "${work}/statement-${digest}" "${platform#sha256:}" && continue
+  # Before any statement is kept or believed: each is about this image, and
+  # is the kind of attestation it was listed as.
+  while read -r label digest type; do
     [ "${label}" != provenance ] || label='SLSA provenance'
-    printf 'DHI007 the %s attestation %s is not about this image: its statement could not be fetched, or its subject is not %s, the manifest for %s' \
-      "${label}" "${digest}" "${platform}" "${PLATFORM}"
-    return 1
+    if ! about "${work}/statement-${digest}" "${platform#sha256:}"; then
+      printf 'DHI007 the %s attestation %s is not about this image: its statement could not be fetched as one JSON value, or its subject is not %s, the manifest for %s' \
+        "${label}" "${digest}" "${platform}" "${PLATFORM}"
+      return 1
+    fi
+    if ! typed "${work}/statement-${digest}" "${type}"; then
+      printf 'DHI008 the %s attestation %s is listed as %s, but its signed statement'"'"'s predicateType is not' \
+        "${label}" "${digest}" "${type}"
+      return 1
+    fi
   done < "${work}/checked"
+  # Each file is one value (one_value above), so each is one document here.
   [ -z "${vex_dir}" ] ||
     jq -s "map(${VEX_DOCUMENT})"'
       | .[0] + {statements: [.[] | .timestamp as $t | (.statements // [])[]

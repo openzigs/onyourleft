@@ -795,6 +795,22 @@ pnpm --filter @onyourleft/instance run race-load ride --url https://… --room �
 docker exec -i <container> node src/operator/cli.ts load-accounts add < public-keys.txt
 docker exec <container> node src/operator/cli.ts load-accounts erase
 
+# #792's many-rooms load run: rooms of mixed size and kind (`--mix
+# 20x5:ride,2x50:race`, or `--rooms N --riders M --kind race|ride`) ridden at
+# once from OFF the box through the public address, each room by #464's riders,
+# with the instance's /metrics read (operator token, from a file) at 5, 20 and
+# 60 minutes and at the end: per-worker tick lateness p50/p99 and memory.
+# `plan` prints the `room-open` lines to run ON the box, with a race line no
+# rider reaches inside `--minutes`. NOT a gate and not in CI (#771). The box's
+# CPU per process, the proxy's CPU and its interface bytes are read on the box
+# beside it (#3516). NOT yet run against a deployment: as of 2026-12-10 only its
+# local test (`tools/load.test.ts`: a race and a group ride at once, ~4 s).
+pnpm --filter @onyourleft/instance run load -- plan --mix 20x5:ride,2x50:race --minutes 60
+pnpm --filter @onyourleft/instance run load -- keys --riders <total> --out <file>
+pnpm --filter @onyourleft/instance run load -- --mix 20x5:ride,2x50:race --minutes 60 \
+  --url https://… --keys <file> --metrics-token-file <file> --metrics-url http://127.0.0.1:<port> --out <file>
+# `--metrics-url`: a hosted instance answers /metrics 404 publicly, so forward its port over SSH.
+
 # #3751's report-age model (spike 0047): races of identical riders through the
 # shipped room core on a VIRTUAL clock, with a network delay added per rider
 # (`--rtt`, one round trip a rider). Prints each rider's report age at the tick
@@ -978,7 +994,9 @@ bash scripts/make-instance-bundle.test.sh
 # on dhi.io, copies by digest, with only the linux/amd64 provenance, SBOM and
 # VEX attestations the verifier checks, to ghcr.io/openzigs/dhi/, writes each
 # GHCR referrer list in one put and reads it back (#3855: DHI_COPY_JOBS,
-# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES), and verifies the copy (DHM001-005); --list prints
+# DHI_COPY_TIMEOUT, DHI_READBACK_TRIES, each checked: DHM006), and verifies the copy
+# (DHM001-005); a copy already on GHCR is copied again when its lists differ
+# from dhi.io's (#3861); --list prints
 # the images it would mirror, asking no registry, for one job per image. Both need a dhi.io login, which only
 # mirror-base-image.yml's `dhi` job on main holds, so they are not run by
 # hand. scan-image-cves.sh fails on a critical or high CVE with a fix that no
