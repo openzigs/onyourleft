@@ -110,6 +110,21 @@ const codeOf = (answer: { body: unknown }): string =>
 const fieldsOf = (answer: { body: unknown }): unknown =>
   (answer.body as { error: { fields?: unknown } }).error.fields;
 
+describe('a re-plan keeps no record of what was sent (#1741)', () => {
+  it('answers not_found for its record, running and ended, as for a job that is not the caller’s', async () => {
+    const { world: w, replans, riders } = await replanWorld(1);
+    const token = riders[0]!.token;
+    const jobId = await started(w, token);
+    const run = await replans.next();
+    const running = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token });
+    expect(running.status).toBe(404);
+    expect(codeOf(running)).toBe('not_found');
+    run.finish({ kind: 'proposed', proposal: PROPOSAL });
+    await w.analysis?.idle();
+    expect((await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token })).status).toBe(404);
+  });
+});
+
 describe('starting a re-plan and reading its proposal', () => {
   it('queues at once, hands the engine the session’s athlete and the checked input, and ends with one proposal', async () => {
     const { world: w, replans, writeUps, riders } = await replanWorld(1);
