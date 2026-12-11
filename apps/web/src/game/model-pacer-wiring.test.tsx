@@ -129,8 +129,14 @@ const FRAMES = 300;
 /**
  * A ride long enough to reach a surge (ADR 0092 D-4): the first window past
  * the start ramp is steady under the seed, and the second surges from 80 s.
+ * The same 96.6 s it rode as 420 frames of {@link FRAME_MS}, in a quarter of
+ * the frames (#4189): every frame is a whole `GameView` render and a
+ * macrotask, 5 to 8 ms on CI, and a loaded merge-queue runner took more than
+ * the 5 s a case has over one 420-frame ride. The simulation steps 50 ms at a
+ * time whatever the frame, and the trainer is ticked once a second either way.
  */
-const SURGE_FRAMES = 420;
+const SURGE_FRAME_MS = 4 * FRAME_MS;
+const SURGE_FRAMES = 105;
 const GRADE_QUANTUM_PERCENT = 0.01;
 /** The solo-draft gate's pacer: a touch stronger than the trace, so the rider sits behind it. */
 const PACER_INTENSITY = '2.9';
@@ -165,6 +171,22 @@ let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
 let controller: RideController | undefined;
+/**
+ * #4189: the case running now. A ride belongs to the case that started it:
+ * once that case has ended — a timeout ends it mid-ride — the ride stops at
+ * its next step, and no later case is handed it. Before this, one case timed
+ * out under load and its ride rode on into the next case's mount, and the
+ * cases after it failed on that ride's error rather than their own.
+ */
+let caseNumber = 0;
+
+/** Throws once the case that called it has ended: called after each of a ride's awaits. */
+function caseGuard(): () => void {
+  const startedIn = caseNumber;
+  return () => {
+    if (caseNumber !== startedIn) throw new Error('the case that started this ride has ended');
+  };
+}
 
 beforeEach(() => {
   pending = [];
@@ -179,6 +201,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  caseNumber += 1;
+  for (const key of unfinished) runs.delete(key);
+  unfinished.clear();
   mounted?.unmount();
   mounted = undefined;
   controller?.dispose();
@@ -187,12 +212,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function endRun(): Promise<void> {
+async function endRun(live: () => void): Promise<void> {
   mounted?.unmount();
   mounted = undefined;
   controller?.dispose();
   controller = undefined;
   await flush();
+  live();
   pending = [];
   nowMs = 1_000_000;
   seen.simulations = [];
@@ -357,11 +383,14 @@ interface Run {
   }[];
 }
 
+/** `frameMs` is at most a second: the bench is advanced by one second a frame at most. */
 async function rideWith(
   directed: boolean,
   mode: 'simulation' | 'erg',
   length = FRAMES,
+  frameMs = FRAME_MS,
 ): Promise<Run> {
+  const live = caseGuard();
   localStorage.setItem(SOLO_DRAFT_STORAGE_KEY, 'on');
   const profile = rollingRoute();
   const { transport, bench } = createSimulator({
@@ -390,17 +419,20 @@ async function rideWith(
   };
   controller = own;
   await own.pair('trainer');
+  live();
   let frame = 0;
   const stamp = (): void => {
     while (frames.length < written.length) frames.push(frame);
   };
   if (mode === 'erg') {
     await own.requestTrainerControl();
+    live();
     await own.start();
+    live();
     expect(own.startWorkout(intervals, THRESHOLD)).toBe(true);
   }
   const asked: Asked = { inputs: [], warms: [], starts: 0, ends: 0 };
-  mounted = await mount(
+  const view = await mount(
     <GameView
       port={tracedPort(
         { id: 'route-rolling', name: 'Rolling', profile, attempts: 0 },
@@ -411,8 +443,18 @@ async function rideWith(
       now={() => nowMs}
     />,
   );
+  try {
+    live();
+  } catch (ended) {
+    // Not the next case's `mounted`: this view is the ended case's, and goes now.
+    view.unmount();
+    throw ended;
+  }
+  mounted = view;
   await settle();
+  live();
   await press(toggle('Ride against a pacer'));
+  live();
   const intensity = labelled('Pacer intensity, watts per kilogram');
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
   await act(async () => {
@@ -420,15 +462,19 @@ async function rideWith(
     intensity.dispatchEvent(new Event('input', { bubbles: true }));
     await Promise.resolve();
   });
+  live();
   let consentText: string | undefined;
   if (directed) {
     await press(toggle('Let the AI on your server coach you through the pacer'));
-    consentText = queryAll<HTMLParagraphElement>(mounted.container, '.oyl-game__ai-pacer p')
+    live();
+    consentText = queryAll<HTMLParagraphElement>(view.container, '.oyl-game__ai-pacer p')
       .map((each) => each.textContent ?? '')
       .join(' ');
     await press(buttonStarting('Allow the AI pacer'));
+    live();
   }
   await press(buttonStarting('Ride '));
+  live();
   stamp();
 
   let lineShown = false;
@@ -437,20 +483,23 @@ async function rideWith(
     const next = pending.shift();
     if (next === undefined)
       throw new Error(`the ride stopped asking for frames at ${String(frame)}`);
-    nowMs += FRAME_MS;
+    nowMs += frameMs;
     await act(async () => {
-      if (Math.floor(nowMs / 1000) > Math.floor((nowMs - FRAME_MS) / 1000)) {
+      if (Math.floor(nowMs / 1000) > Math.floor((nowMs - frameMs) / 1000)) {
         bench.advance(seconds(1));
         if (mode === 'erg') await own.tick(bench.now);
+        live();
       }
       next(nowMs);
       await Promise.resolve();
       await Promise.resolve();
     });
+    live();
     await settle();
+    live();
     stamp();
-    lineShown ||= (mounted.container.textContent ?? '').includes(`Your pacer: ${LINE}`);
-    const field = [...mounted.container.querySelectorAll('.oyl-hud__field')].find(
+    lineShown ||= (view.container.textContent ?? '').includes(`Your pacer: ${LINE}`);
+    const field = [...view.container.querySelectorAll('.oyl-hud__field')].find(
       (each) => each.querySelector('dt')?.textContent === 'Pacer power',
     );
     const rode = seen.simulations.at(-1)?.state.bot?.power;
@@ -464,14 +513,18 @@ async function rideWith(
   const endedAt = written.length;
 
   await press(buttonStarting('End ride'));
+  live();
   await press(endRideAnswer(document, 'Discard ride'));
+  live();
   await press(endRideAnswer(document, 'Discard ride'));
+  live();
   if (mode === 'erg') own.endWorkout();
   await flush();
+  live();
   stamp();
 
   const wire = written.map((bytes, index) => ({ bytes, frame: frames[index] ?? Number.NaN }));
-  return {
+  const run: Run = {
     profile,
     riding: wire.slice(0, endedAt),
     release: wire.slice(endedAt),
@@ -484,20 +537,38 @@ async function rideWith(
     consentText,
     pacerPower,
   };
+  await endRun(live);
+  return run;
 }
 
-/** Each run ridden once by the first case that asks for it (#1688: cheaper, never a longer timeout). */
+/**
+ * Each run ridden once by the first case that asks for it (#1688: cheaper,
+ * never a longer timeout). #4189: a run still riding when its case ends is
+ * dropped, so the next case that asks for it rides its own.
+ */
 const runs = new Map<string, Promise<Run>>();
+/** The keys of {@link runs} still riding. */
+const unfinished = new Set<string>();
 function ridden(directed: boolean, mode: 'simulation' | 'erg', frames = FRAMES): Promise<Run> {
   const key = `${directed ? 'ai' : 'plain'} ${mode} ${String(frames)}`;
   let run = runs.get(key);
   if (run === undefined) {
-    run = rideWith(directed, mode, frames).then(async (done) => {
-      await endRun();
-      return done;
-    });
-    runs.set(key, run);
-    run.catch(() => runs.delete(key));
+    const riding = rideWith(directed, mode, frames);
+    run = riding;
+    runs.set(key, riding);
+    unfinished.add(key);
+    // Only while it is still this key's run: a dropped run that ends later
+    // must not touch the entry of the run that replaced it.
+    riding.then(
+      () => {
+        if (runs.get(key) === riding) unfinished.delete(key);
+      },
+      () => {
+        if (runs.get(key) !== riding) return;
+        unfinished.delete(key);
+        runs.delete(key);
+      },
+    );
   }
   return run;
 }
@@ -674,16 +745,14 @@ describe('the AI pacer through the shipped path — #2712, ADR 0072', () => {
     expectGradesOnly(plain, directed);
   });
 
-  it('rides the pacer undirected through the surge-length ride with no AI pacer port', async () => {
-    // Ridden here rather than in the next case, so each case rides one long ride.
-    const plain = await ridden(false, 'simulation', SURGE_FRAMES);
+  it('reaches no trainer write while the pacer surges above 110 % — ADR 0092 D-4', async () => {
+    // #4189: both rides are this case's own, not a ride a case before it
+    // started: a case that timed out mid-ride left its ride running into the
+    // next case's teardown, and the next case failed on that ride's error.
+    const plain = await rideWith(false, 'simulation', SURGE_FRAMES, SURGE_FRAME_MS);
+    const directed = await rideWith(true, 'simulation', SURGE_FRAMES, SURGE_FRAME_MS);
     expect(plain.asked.inputs).toEqual([]);
     expect(plain.pacerPower.every((each) => each.shown === undefined)).toBe(true);
-  });
-
-  it('reaches no trainer write while the pacer surges above 110 % — ADR 0092 D-4', async () => {
-    const plain = await ridden(false, 'simulation', SURGE_FRAMES);
-    const directed = await ridden(true, 'simulation', SURGE_FRAMES);
     const flat = pacedPowerWatts(botPacerPlan(Number(PACER_INTENSITY)), gradePercent(0)) as number;
     const above = directed.pacerPower.filter(
       (each) => (each.rode ?? 0) > flat * PACING_FACTOR_CEILING + 0.5,

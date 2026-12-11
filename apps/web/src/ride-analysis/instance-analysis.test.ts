@@ -436,6 +436,15 @@ describe('failures are sentences', () => {
   it('reads a code it does not know as the general sentence, never the code', () => {
     expect(instanceFailureText('model-on-fire')).toBe(INSTANCE_ASK_TEXT.failed);
     expect(instanceFailureText(undefined)).toBe(INSTANCE_ASK_TEXT.failed);
+    // #4020: an inherited key is not a code this build knows.
+    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(instanceFailureText(code), code).toBe(INSTANCE_ASK_TEXT.failed);
+    }
+  });
+
+  it('never says nothing was sent of a hold, whose request reached the instance (#4020)', () => {
+    expect(INSTANCE_FAILURE_TEXT.account_unconfirmed).not.toMatch(/nothing was sent/i);
+    expect(INSTANCE_FAILURE_TEXT.account_unconfirmed).toMatch(/nothing was kept/);
   });
 
   it('sends nothing with no instance, and says so', async () => {
