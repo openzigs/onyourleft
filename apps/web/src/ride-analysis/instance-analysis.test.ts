@@ -436,6 +436,15 @@ describe('failures are sentences', () => {
   it('reads a code it does not know as the general sentence, never the code', () => {
     expect(instanceFailureText('model-on-fire')).toBe(INSTANCE_ASK_TEXT.failed);
     expect(instanceFailureText(undefined)).toBe(INSTANCE_ASK_TEXT.failed);
+    // #4020: an inherited key is not a code this build knows.
+    for (const code of ['constructor', 'toString', '__proto__', 'hasOwnProperty']) {
+      expect(instanceFailureText(code), code).toBe(INSTANCE_ASK_TEXT.failed);
+    }
+  });
+
+  it('never says nothing was sent of a hold, whose request reached the instance (#4020)', () => {
+    expect(INSTANCE_FAILURE_TEXT.account_unconfirmed).not.toMatch(/nothing was sent/i);
+    expect(INSTANCE_FAILURE_TEXT.account_unconfirmed).toMatch(/nothing was kept/);
   });
 
   it('sends nothing with no instance, and says so', async () => {
@@ -1092,5 +1101,97 @@ describe('the hosted source (#1251)', () => {
       },
     }).ask(id, 'instance-local', () => undefined, live());
     expect(sent).toBe(0);
+  });
+});
+
+describe('what the job sent, kept by its id and asked for by it — #1741', () => {
+  const JOB = '0123456789abcdef0123456789abcdef';
+
+  it('saves the instance’s job id with the write-up, read back on a fresh connection', async () => {
+    const id = await seededRide();
+    const scripted = scriptedJobs([succeeded(WRITE_UP)]);
+    scripted.startAnswer = { status: 202, body: { jobId: JOB } };
+    expect(await controller(scripted).ask(id, 'instance-local', () => undefined, live())).toEqual({
+      kind: 'written',
+    });
+    expect((await saved(id))?.instanceJobId).toBe(JOB);
+  });
+
+  it('saves the write-up without an id the store would refuse, rather than losing it', async () => {
+    const id = await seededRide();
+    const scripted = scriptedJobs([succeeded(WRITE_UP)]);
+    // `job-1`: a job id the instance may name, and not one the store keeps.
+    expect(await controller(scripted).ask(id, 'instance-local', () => undefined, live())).toEqual({
+      kind: 'written',
+    });
+    const row = await saved(id);
+    expect(row?.text).toBe(WRITE_UP);
+    expect(row !== undefined && 'instanceJobId' in row).toBe(false);
+  });
+
+  it('asks the job’s own path over the sealed session, and reads each request as text', async () => {
+    const scripted = scriptedJobs();
+    scripted.sentAnswer = {
+      status: 200,
+      body: {
+        source: 'instance-hosted',
+        requests: [
+          {
+            at: 1_800_000_000_000,
+            system: 'The rules.',
+            messages: [
+              { role: 'user', text: 'The whole ride.' },
+              {
+                role: 'assistant',
+                text: '',
+                calls: [{ callId: 'c1', toolName: 'goals', input: { which: 'all' } }],
+              },
+              { role: 'tool', results: [{ callId: 'c1', toolName: 'goals', text: 'Goal.' }] },
+              // Not a message this build reads: left out, never shown raw.
+              { role: 'system', text: 'Hidden.' },
+              { role: 'tool', results: [{ callId: 'c2', text: 'No tool named.' }] },
+            ],
+            tools: ['goals'],
+          },
+          { at: 'not a time', system: 'Dropped.', messages: [] },
+        ],
+      },
+    };
+    expect(await controller(scripted).sentRecord(JOB)).toStrictEqual({
+      kind: 'record',
+      source: 'instance-hosted',
+      requests: [
+        {
+          at: 1_800_000_000_000,
+          parts: [
+            { from: 'instructions', text: 'The rules.' },
+            { from: 'ride', text: 'The whole ride.' },
+            { from: 'model', tool: 'goals', text: '{"which":"all"}' },
+            { from: 'tool', tool: 'goals', text: 'Goal.' },
+          ],
+        },
+      ],
+    });
+    expect(scripted.requests.at(-1)).toStrictEqual({
+      method: 'GET',
+      path: `/v1/analysis/jobs/${JOB}/sent`,
+    });
+  });
+
+  it('tells a job the instance no longer keeps from an answer it cannot read, and a closed session', async () => {
+    const gone = scriptedJobs();
+    expect(await controller(gone).sentRecord(JOB)).toStrictEqual({ kind: 'gone' });
+    const odd = scriptedJobs();
+    odd.sentAnswer = { status: 200, body: { source: 'elsewhere', requests: [] } };
+    expect(await controller(odd).sentRecord(JOB)).toStrictEqual({ kind: 'unreadable' });
+    const closed = scriptedJobs();
+    expect(
+      await controller(closed, {
+        session: async () => Promise.resolve({ kind: 'closed', text: 'Not signed in.' }),
+      }).sentRecord(JOB),
+    ).toStrictEqual({ kind: 'unreadable' });
+    // A path that is not a job id is never asked.
+    expect(await controller(closed).sentRecord('../account')).toStrictEqual({ kind: 'gone' });
+    expect(closed.requests).toStrictEqual([]);
   });
 });

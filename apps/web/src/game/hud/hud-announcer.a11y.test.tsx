@@ -23,7 +23,7 @@
  */
 
 import { act } from 'react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   altitudeMetres,
@@ -139,6 +139,20 @@ const RENDERER: GameRenderer = {
     destroy: () => undefined,
   }),
 };
+
+/**
+ * #3636: the ride screens' chunk (`shell/lazy/ride.ts`, which carries
+ * `GameView`), loaded once, here, rather than by whichever case mounts the
+ * shell first. In Vitest a chunk's first `import()` is a module transform,
+ * and it was most of the first ride case's time: that case's mount took
+ * 1.1 s of its 1.3 s on an idle machine, where every later mount takes under
+ * 0.05 s. Under a loaded parallel run that one case ran out of its 5 s and
+ * failed, and passed when its file ran alone. A hook's budget is the place
+ * for a one-time load; no case's budget is raised.
+ */
+beforeAll(async () => {
+  await import('../../shell/lazy/ride');
+});
 
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;

@@ -28,6 +28,7 @@ import type { ActivityXmlError } from '../xml/errors';
 import { decodeGpx } from '../xml/gpx';
 import { trackPointsOf } from '../xml/track';
 import type { RouteCoursePoint } from './course-point';
+import { isPlausibleRouteElevation } from './plausible-elevation';
 
 /**
  * A route as a GPX, TCX or FIT document carried it, and the profile built from
@@ -80,10 +81,20 @@ export function decodeGpxRoute(text: string, options?: RouteProfileOptions): Dec
   // Dropped rather than refused: a single unreadable point in a thousand should
   // not cost the rider the route, and `faults` already carries the reason when
   // the document gave one.
+  //
+  // A height no road is at is dropped too, for the same reason, and its point
+  // kept (#4284): the profile fills the gap from the heights either side. No fault
+  // is added for it, because `decodeGpx` hands back points without the
+  // character offset a fault must name; `tcx-route.ts` and `fit-route.ts`,
+  // which read their own points, record one.
   const points: RoutePoint[] = [];
   for (const point of decoded) {
     if (point.position === undefined) continue;
-    points.push({ position: point.position, elevation: point.altitude });
+    const elevation =
+      point.altitude !== undefined && isPlausibleRouteElevation(point.altitude)
+        ? point.altitude
+        : undefined;
+    points.push({ position: point.position, elevation });
   }
 
   if (points.length === 0) {

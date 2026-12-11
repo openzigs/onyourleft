@@ -16,7 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { hostedInstanceConsent, HOSTED_REMOVE_BUTTON } from './hosted-consent';
+import { hostedInstanceConsent, HOSTED_REMOVE_BUTTON, HOSTED_SENT_RECORD } from './hosted-consent';
+import { SENT_RECORD_SHOW } from './SentRecordSection';
 
 const read = (path: string): string =>
   readFileSync(fileURLToPath(new URL(`../../../../${path}`, import.meta.url)), 'utf8');
@@ -34,7 +35,7 @@ const SENTENCES = [consent.headline, ...consent.paragraphs, consent.notNeeded, c
 
 describe('the hosted consent in the privacy policy (#1251, #1104 B1)', () => {
   it('is there word for word, in the order the screen shows it', () => {
-    expect(SENTENCES).toHaveLength(10);
+    expect(SENTENCES).toHaveLength(11);
     expect(POLICY).toContain(SENTENCES.join(' '));
   });
 
@@ -85,7 +86,12 @@ describe('the hosted consent in the privacy policy (#1251, #1104 B1)', () => {
     expect(POLICY).not.toContain('Either stops your instance sending anything to the service');
   });
 
-  it('does not say a record of what was sent is kept: none is', () => {
-    expect(POLICY).not.toMatch(/record of what (was|it) (actually )?sent/);
+  it('says the record of what was sent is kept, how long and where to read it, now that one is (#1741)', () => {
+    expect(POLICY).toContain(HOSTED_SENT_RECORD);
+    expect(POLICY).toContain(
+      'with your account until your account there is erased when the analysis finished with a write-up, and for 7 days when it did not',
+    );
+    expect(POLICY).toContain(`Press ${SENT_RECORD_SHOW} below the write-up`);
+    expect(POLICY).toContain('the record says that they were and does not keep them');
   });
 });

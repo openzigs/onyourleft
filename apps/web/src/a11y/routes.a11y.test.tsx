@@ -67,10 +67,23 @@ import {
   type Mounted,
 } from '../testing/mount';
 
-import { openRoute, selectFixtureItem } from '../testing/hierarchy-walk';
+import {
+  openRoute,
+  POPULATED_INSTANCE_SECTIONS,
+  selectFixtureItem,
+} from '../testing/hierarchy-walk';
+import { INSTANCE_RECEIVES_LEAD } from '../views/InstanceView';
+import {
+  INSTANCE_SECTIONS,
+  INSTANCE_SECTIONS_LABEL,
+  type InstanceSectionId,
+} from '../views/instance-sections';
+import { CHANGE_NAME_TEXT } from '../views/InstanceName';
+import { INSTANCE_KEY_HEADING } from '../views/InstanceKeys';
+import { HOSTED_PANEL_HEADING } from '../ride-analysis/hosted-consent';
 import { answerTwoPanes } from '../testing/panes';
 import { SELECTED_HEADING_ID } from '../shell/ListDetail';
-import { hrefForFileJob, hrefForSelection } from '../shell/routes';
+import { hrefForFileJob, hrefForInstanceSection, hrefForSelection } from '../shell/routes';
 import type { StoreHarness } from '@onyourleft/store/testing';
 import { emptyTransferPort } from '../testing/transfer-port';
 import { FILE_JOBS } from '../transfer/file-jobs';
@@ -961,6 +974,59 @@ describe('#3648 — every job of Files, at both widths', () => {
             'Type “erase everything” to confirm',
           );
         }
+      });
+    }
+  }
+});
+
+/*
+ * #3650: once connected, the Instance screen is a list of sections. Each the
+ * populated fixture lists is opened at its own address, at both widths,
+ * audited, and its outline read: the title, the list's heading where the list
+ * is beside it, the panel's own heading as the section's `h2` (owner ruling
+ * 2026-12-10: the list label is not repeated above it), and what the server
+ * receives last.
+ */
+const INSTANCE_PANEL_HEADINGS: Readonly<Record<InstanceSectionId, string | undefined>> = {
+  connection: 'Connected',
+  name: CHANGE_NAME_TEXT.heading,
+  devices: 'Your devices on this instance',
+  card: INSTANCE_KEY_HEADING,
+  sync: undefined,
+  'hosted-model': HOSTED_PANEL_HEADING,
+  blocked: undefined,
+  account: undefined,
+};
+describe('#3650 — every section of the connected Instance screen, at both widths', () => {
+  for (const section of POPULATED_INSTANCE_SECTIONS) {
+    for (const wide of [false, true]) {
+      const width = wide ? 'two panes' : 'one pane';
+      it(`${section}, ${width}: audit clean, and the outline is the title, the section, what it receives`, async () => {
+        restorePanes = answerTwoPanes(wide, THEME);
+        mounted = await openRoute(
+          routeById('instance'),
+          true,
+          undefined,
+          undefined,
+          hrefForInstanceSection(section),
+        );
+        const label = INSTANCE_SECTIONS.find((each) => each.id === section)?.label;
+        const heading = INSTANCE_PANEL_HEADINGS[section];
+        expect(heading, `${section}: no panel heading listed here`).toBeDefined();
+        expect(document.getElementById(SELECTED_HEADING_ID)?.textContent).toBe(heading);
+        expectClean(`instance → ${section}, ${width}`);
+        const outline = queryAll(document, 'main :is(h1, h2, h3, h4)')
+          .filter((heading) => heading.closest('[hidden]') === null)
+          .map((heading) => `${heading.tagName} ${heading.textContent ?? ''}`);
+        expect(outline.slice(0, wide ? 3 : 2)).toEqual([
+          `H1 ${routeById('instance').title}`,
+          ...(wide ? [`H2 ${INSTANCE_SECTIONS_LABEL}`] : []),
+          `H2 ${heading ?? ''}`,
+        ]);
+        expect(outline, `${section}: its list label is repeated`).not.toContain(
+          `H2 ${label ?? ''}`,
+        );
+        expect(outline.at(-1)).toBe(`H2 ${INSTANCE_RECEIVES_LEAD}`);
       });
     }
   }

@@ -79,6 +79,8 @@ import * as hostedAiAllowance from './0060-hosted-ai-allowance.ts';
 import * as hostedConsentShared from './0061-hosted-consent-shared.ts';
 import * as hostedRideMinutes from './0062-hosted-ride-minutes.ts';
 import * as accountChangeUsername from './0063-account-change-username.ts';
+import * as analysisSent from './0064-analysis-sent.ts';
+import * as freeWriteUpsByAddress from './0065-free-write-ups-by-address.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -150,4 +152,6 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0061-hosted-consent-shared': hostedConsentShared,
   '0062-hosted-ride-minutes': hostedRideMinutes,
   '0063-account-change-username': accountChangeUsername,
+  '0064-analysis-sent': analysisSent,
+  '0065-free-write-ups-by-address': freeWriteUpsByAddress,
 };

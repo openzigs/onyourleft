@@ -263,6 +263,13 @@ services:
   # the first release that no longer trusts the eight weak-keyed eMudhra
   # (emSign) intermediates (Cloudflare's notice of 2026-10-20): stay at or above it.
   #
+  # Post-quantum to the edge by default (#3915, read 2026-12-10): since
+  # 2026.5.0 (TUN-10413) cloudflared offers X25519MLKEM768 first on both QUIC
+  # and HTTP/2, with no flag. `--post-quantum` would drop the classical group
+  # it offers after them; it is not set, because the default already
+  # negotiates a hybrid with the edge. Spike 0048's follow-up note has the
+  # sources.
+  #
   # #2805: only with the `cloudflare` profile (COMPOSE_PROFILES=cloudflare in
   # .env), so the file starts with no token and no domain (ADR 0079 D-1).
   # The token is `:-` and not `:?` because compose reads EVERY service's
@@ -302,8 +309,14 @@ services:
   # `tailscale` profile (COMPOSE_PROFILES=tailscale in .env). Outbound only:
   # TLS ends HERE, with a key Tailscale never sees, and its relays carry
   # WireGuard ciphertext. Pinned by digest: `docker buildx imagetools inspect
-  # tailscale/tailscale:v1.104.7`, read 2026-11-18. BSD-3-Clause (the client;
+  # tailscale/tailscale:v1.106.4`, read 2026-12-10. BSD-3-Clause (the client;
   # the coordination service it signs in to is Tailscale's own).
+  #
+  # 1.106 or later (#3914): from 1.106 a WireGuard handshake between two
+  # peers that BOTH run 1.106 or later includes ML-KEM-768 (Tailscale's
+  # changelog, 1.106.3). A rider's own Tailscale app older than that keeps
+  # their handshake classical, and nothing here can change it
+  # (docs/self-hosting/home-machine.md, step 3a).
   #
   # The serve configuration is the file in `tailscale/` beside this one that
   # OYL_INSTANCE_REMOTE_PATH names, read-only: `serve-tailnet.json` (Funnel
@@ -318,7 +331,7 @@ services:
   # the condition it puts on cloudflared). No auth key: the first start prints
   # a sign-in link in `docker compose logs tailscale`.
   tailscale:
-    image: tailscale/tailscale:v1.104.7@sha256:72c1e19e0aedca96b8533bbb0b4368564410ff20b17e53b804eb6c1f04a31be4
+    image: tailscale/tailscale:v1.106.4@sha256:f35eb2bb8142b452a8f3bd04b163406200c3a28cb11437b539efdec9bad23a9c
     profiles: ['tailscale']
     environment:
       TS_HOSTNAME: ${TAILSCALE_HOSTNAME:-onyourleft}
