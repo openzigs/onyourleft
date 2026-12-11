@@ -700,11 +700,12 @@ export async function startIdentityInstance(
       recordedConsent: async (athleteId) => (await store.getHostedConsent(athleteId))?.origin,
       guard: (athleteId) => readMaskingGuard(store, athleteId),
       refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, () => clock.ms),
-      behindMasking: (key, guard) =>
+      behindMasking: (key, guard, record) =>
         hostedBehindMasking(
           key,
           guard,
           hostedFetch ?? (() => Promise.reject(new Error('a test reached for the internet'))),
+          record,
         ),
     },
     ...(allowance === undefined ? {} : { allowance }),

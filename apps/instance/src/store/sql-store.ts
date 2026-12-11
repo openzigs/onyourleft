@@ -2015,6 +2015,15 @@ export interface AnalysisEvent {
   readonly at: number;
 }
 
+/** One request a hosted analysis sent (#1741): `analysis/sent-log.ts` §`SentRequest` as JSON. */
+export interface AnalysisSent {
+  readonly jobId: string;
+  readonly athleteId: string;
+  readonly seq: number;
+  readonly body: string;
+  readonly at: number;
+}
+
 /** How a job ended: its status, and the `result` event that says so. */
 export interface AnalysisJobEnding {
   readonly status: Exclude<AnalysisJobStatus, 'queued' | 'running'>;
@@ -3329,6 +3338,23 @@ export interface SqlStore {
    * export's, and what another device reads.
    */
   listAnalysisResults(athleteId: string): Promise<readonly AnalysisResult[]>;
+  /**
+   * Record one request a hosted analysis is about to send (#1741), against a
+   * RUNNING job of this athlete: its number, or `undefined` when the job is
+   * not running — then nothing is written, and the caller sends nothing.
+   * Kept and deleted with the job row ({@link pruneAnalysisJobs}).
+   */
+  appendAnalysisSent(
+    athleteId: string,
+    jobId: string,
+    body: string,
+    at: number,
+  ): Promise<number | undefined>;
+  /**
+   * What this athlete's hosted analyses sent, in order (#1741): one job's
+   * when `jobId` is given, every job's otherwise (the account export's).
+   */
+  listAnalysisSent(athleteId: string, jobId?: string): Promise<readonly AnalysisSent[]>;
 
   // --- Segments and leaderboards (#68, migration 0038) ----------------------
 
@@ -8790,6 +8816,21 @@ function storeOver(
               .where('ended_at', 'is not', null)
               .where('ended_at', '<', endedBefore);
             await trx.deleteFrom('analysis_event').where('job_id', 'in', old).execute();
+            // #1741: what a job sent goes with its row, and only with it: a
+            // job that holds a write-up keeps it (ADR 0046 D-12).
+            await trx
+              .deleteFrom('analysis_sent')
+              .where(
+                'job_id',
+                'in',
+                trx
+                  .selectFrom('analysis_job')
+                  .select('id')
+                  .where('ended_at', 'is not', null)
+                  .where('ended_at', '<', endedBefore)
+                  .where('candidate', 'is', null),
+              )
+              .execute();
             const deleted = await trx
               .deleteFrom('analysis_job')
               .where('ended_at', 'is not', null)
@@ -8820,6 +8861,52 @@ function storeOver(
           templateVersion: row.template_version,
           endedAt: row.ended_at ?? 0,
           writeUp: row.candidate ?? '',
+        })),
+      ),
+
+    appendAnalysisSent: (athleteId, jobId, body, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const running = await trx
+            .selectFrom('analysis_job')
+            .select('id')
+            .where('athlete_id', '=', athleteId)
+            .where('id', '=', jobId)
+            .where('status', '=', 'running')
+            .executeTakeFirst();
+          if (running === undefined) return undefined;
+          const last = await trx
+            .selectFrom('analysis_sent')
+            .select((eb) => eb.fn.max('seq').as('seq'))
+            .where('job_id', '=', jobId)
+            .executeTakeFirst();
+          const seq = Number(last?.seq ?? 0) + 1;
+          await trx
+            .insertInto('analysis_sent')
+            .values({ job_id: jobId, athlete_id: athleteId, seq, body, at })
+            .execute();
+          return seq;
+        }),
+      ),
+
+    listAnalysisSent: (athleteId, jobId) =>
+      exclusive(async () =>
+        (
+          await db
+            .selectFrom('analysis_sent')
+            .selectAll()
+            .where('athlete_id', '=', athleteId)
+            .$if(jobId !== undefined, (query) => query.where('job_id', '=', jobId ?? ''))
+            .orderBy('at')
+            .orderBy('job_id')
+            .orderBy('seq')
+            .execute()
+        ).map((row) => ({
+          jobId: row.job_id,
+          athleteId: row.athlete_id,
+          seq: row.seq,
+          body: row.body,
+          at: row.at,
         })),
       ),
 
