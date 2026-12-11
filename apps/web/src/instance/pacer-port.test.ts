@@ -274,6 +274,22 @@ describe('an account the hosted sign-up still holds (#3983)', () => {
     expect(await on.pacers.pacerStatus()).toMatchObject({ consented: false });
     expect(server.requests).toEqual([]);
   });
+
+  it('reads a held decision as `refused`, so the pacer stops asking for the ride (#4020)', async () => {
+    const { w, send, server } = await world(() => tactics.PACER_ANSWER, true);
+    const on = await device(send);
+    const card = (await w.instanceKeys.show()).card;
+    expect(
+      await on.instance.connect(testing.TEST_ORIGIN, 'Anna', card, {
+        username: 'anna_r',
+        recoveryEmail: 'anna@example.org',
+        confirmsAdult: true,
+        consentsToHealthData: true,
+      }),
+    ).toMatchObject({ kind: 'connected' });
+    expect(await on.pacers.decidePacer(tactics.PACER_INPUT as never)).toEqual({ kind: 'refused' });
+    expect(server.requests).toEqual([]);
+  });
 });
 
 describe('what this device reads back from the instance (#2712)', () => {
@@ -311,6 +327,9 @@ describe('what this device reads back from the instance (#2712)', () => {
     expect(parsePacerReply(502, coded('tactics_failed'))).toEqual({ kind: 'failed' });
     expect(parsePacerReply(429, coded('rate_limited'))).toEqual({ kind: 'failed' });
     expect(parsePacerReply(500, 'oops')).toEqual({ kind: 'failed' });
+    // #4020: the hosted sign-up's hold is a stop — that code on a 403, and on no other status.
+    expect(parsePacerReply(403, coded('account_unconfirmed'))).toEqual({ kind: 'refused' });
+    expect(parsePacerReply(500, coded('account_unconfirmed'))).toEqual({ kind: 'failed' });
   });
 
   it('reads a status, and nothing that is not one', () => {

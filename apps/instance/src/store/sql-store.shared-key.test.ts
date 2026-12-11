@@ -290,6 +290,30 @@ describe('Share mode switched on over a key already set (#3991, the Fable review
     expect(await listHeld(h, ATHLETE_B)).toBe(false);
   });
 
+  it('decides in the consent’s own write whether it is the shared key’s, from the rows as they are then (#4106)', async () => {
+    harness = await world();
+    const h = harness;
+    const sharedOf = async (athleteId: string, origin: string, shareMode: boolean) => {
+      await h.write((store) =>
+        // `shared` asked for is never taken: the rows decide.
+        store.putHostedConsent({ athleteId, origin, recordedAt: 9, shared: true }, shareMode),
+      );
+      return (await h.read((store) => store.getHostedConsent(athleteId)))?.shared === true;
+    };
+    // B holds no key of their own and reads A's key at its origin: the shared key's.
+    expect(await sharedOf(ATHLETE_B, OLD, true)).toBe(true);
+    // Not at another origin, not outside Share mode, not for the key's holder,
+    // and not for a rider with a key of their own.
+    expect(await sharedOf(ATHLETE_B, NEW, true)).toBe(false);
+    expect(await sharedOf(ATHLETE_B, OLD, false)).toBe(false);
+    expect(await sharedOf(ATHLETE_A, OLD, true)).toBe(false);
+    expect(await sharedOf(ATHLETE_C, OLD, true)).toBe(false);
+    // The operator's key moved: B's next consent at the old origin is not the shared key's.
+    await h.write((store) => store.putHostedModelKey(ATHLETE_A, sealed(`${NEW}/v1`, 2)));
+    expect(await sharedOf(ATHLETE_B, OLD, true)).toBe(false);
+    expect(await sharedOf(ATHLETE_B, NEW, true)).toBe(true);
+  });
+
   it('keeps a consent to another origin, and withdraws nothing while no key is held', async () => {
     harness = await world();
     const h = harness;

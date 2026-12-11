@@ -1316,11 +1316,12 @@ function standingStill(state: GameState, standing: boolean): GameState {
  * did, and its *Moving* stays still.
  *
  * #4084's review: ⚠️ **never a rider producing power under the auto-pause.**
- * The recorder counts only speed and cadence as movement
- * (`recording/channels.ts` §`isMovingReading`), so a rider whose only sensor
- * is a power meter is auto-paused ten seconds in and never woken; held, they
- * would stand for ever at full power. A live reading above nought rides on,
- * as every ride did before #3693.
+ * Until #4101 the recorder counted only speed and cadence as movement, so a
+ * rider whose only sensor is a power meter was auto-paused ten seconds in and
+ * never woken; held, they would stand for ever at full power. A live reading
+ * above nought rides on, as every ride did before #3693 — and since #4101 the
+ * recorder draws the same line (`recording/channels.ts`
+ * §`MOVEMENT_POWER_THRESHOLD_WATTS`), so that rider's *Moving* runs too.
  *
  * And the resume's hold ends with the rider's own pause, not only when the
  * resume answers: the controller leaves the pause before its checkpoint

@@ -3160,6 +3160,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly sweepFails?: boolean;
     /** Whose ride it is (#4075): `RIDER`'s unless said; the operator holds the key. */
     readonly athleteId?: string;
+    /** #4106: the origin the consent names; the key's service unless said. */
+    readonly consentOrigin?: string;
   }) {
     const who = options.athleteId ?? RIDER;
     // A bot's pick, then a pacer's line, then picks: each reporting what it read and wrote.
@@ -3206,7 +3208,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         // withdraws any that was not.
         await agree.putHostedConsent({
           athleteId: who,
-          origin: HOSTED.origin,
+          origin: options.consentOrigin ?? HOSTED.origin,
           recordedAt: 1,
           ...(options.share && options.consentBeforeShare !== true && who !== OPERATOR
             ? { shared: true }
@@ -3448,6 +3450,32 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           hosted: true,
           modelAddress: HOSTED.origin,
         });
+      } finally {
+        await ride.model.close();
+      }
+    });
+
+    it.each([
+      ['the key’s holder, on their own consent to another service', OPERATOR],
+      ['a rider, on a consent given to the shared key at an old origin', RIDER],
+    ] as const)('offers nothing to %s (#4106)', async (_, athleteId) => {
+      const ride = await hostedRide({
+        allowance: MINUTES,
+        share: true,
+        athleteId,
+        consentOrigin: 'https://old-models.example',
+      });
+      try {
+        expect(await ride.tactics.status(ride.caller)).toMatchObject({
+          offered: false,
+          hosted: false,
+          modelAddress: null,
+        });
+        expect(await ride.tactics.decide(ride.caller, { input: TACTICS_INPUT })).toEqual({
+          ok: false,
+          code: 'local_unavailable',
+        });
+        expect(ride.bodies).toStrictEqual([]);
       } finally {
         await ride.model.close();
       }
