@@ -314,11 +314,20 @@ describe('a link in a document (#4006)', () => {
     expect(render('[up](..\\..\\x.md)')).toBe('<p>up</p>');
   });
 
-  it('gives no link for a relative target a URL parser would strip of whitespace, so it cannot climb (#4226)', () => {
+  it('gives no link for a relative target a URL parser would strip of whitespace, so it cannot climb (#4226, #4271)', () => {
     // A URL parser drops every tab, LF and CR, and trims C0 controls and
     // spaces from both ends, so each of these is `..` or `../..` to a browser
-    // while `resolvePath` would read a name.
+    // while `resolvePath` would read a name. The end it trims is the end of
+    // the address written (#4271): `resolvePath` drops a final `/` or `/.`,
+    // so `..\u0001/` would be written `…/tree/main/docs/..\u0001`, which a
+    // browser reads as `…/tree/main/`, one level above the folder checked.
     for (const target of [
+      '..\u0001/',
+      '..\u0001/.',
+      '..\u001f/',
+      '../..\u0008/.',
+      'hosted/..\u000e/',
+      '.. /',
       '.\t./x.md',
       '.\n./x.md',
       '.\r./x.md',
@@ -336,6 +345,13 @@ describe('a link in a document (#4006)', () => {
     expect(documentLink('docs/privacy-policy.md', 'a b.md')).toBe(
       `${REPOSITORY_URL}/blob/main/docs/a b.md`,
     );
+    // Nor is a folder whose name merely ends a level below (#4271).
+    expect(documentLink('docs/hosted/terms-of-service.md', '../moderation/.')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/moderation`,
+    );
+    // On the page, the renderer's link pattern admits U+0001, and the words stay text.
+    expect(render('[up](..\u0001/)')).toBe('<p>up</p>');
+    expect(render('[up](..\u0001/.)')).toBe('<p>up</p>');
   });
 
   it('gives no link for a target with no path, only a query (#4226)', () => {

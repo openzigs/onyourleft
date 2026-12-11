@@ -142,7 +142,8 @@ function resolvePath(from: string, relative: string): string | null {
  * so `..\` would climb where `resolvePath`'s check does not look. Nor is one
  * a URL parser would change before it reads the path (#4226): it drops every
  * tab, LF and CR and trims C0 controls and spaces from both ends, so `.\t.`
- * or `.. ` is `..` to a browser and a name to `resolvePath`. A target that is
+ * or `.. ` is `..` to a browser and a name to `resolvePath`; so too a path
+ * that ends in one once a final `/` or `/.` is dropped (#4271). A target that is
  * only a query, or empty, names no file and is no link either.
  */
 export function documentLink(source: string, target: string): string | null {
@@ -172,7 +173,10 @@ export function documentLink(source: string, target: string): string | null {
   if (file === '') return null;
   const anchor = end === -1 ? '' : target.slice(end);
   const path = resolvePath(source, file);
-  if (path === null || path === '') return null;
+  // The end a URL parser trims is the written address's (#4271): with a
+  // final `/` or `/.` dropped, `..\u0001/` is written `…/docs/..\u0001`,
+  // which a browser reads as `…/docs/..`, one level above the folder checked.
+  if (path === null || path === '' || trimmed(path.charCodeAt(path.length - 1))) return null;
   const served = PROJECT_DOCUMENTS.find((each) => each.source === path);
   if (served !== undefined) return `${served.path}${anchor}`;
   return `${repositoryUrl(path, file.endsWith('/'))}${anchor}`;
