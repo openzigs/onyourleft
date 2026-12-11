@@ -15,6 +15,7 @@
 import { runAnalysisAgent, type AgentClock } from './agent.ts';
 import type { AnalysisEngine, ReplanEngine } from './jobs.ts';
 import { runReplanAgent, warmReplanModel } from './replan-agent.ts';
+import type { SentRecorder } from './sent-log.ts';
 import { modelForSource, type SourceOptions } from './source.ts';
 import type { AnalysisHistory, AnalysisReads } from './tools/reads.ts';
 
@@ -29,12 +30,23 @@ export interface AgentEngineOptions {
   readonly history?: AnalysisHistory | undefined;
   readonly sources: SourceOptions;
   readonly clock: AgentClock;
+  /**
+   * A write-up job's record of what its hosted requests send (#1741,
+   * `sent-log.ts` §`sentRecorder`). Absent, nothing is recorded.
+   */
+  readonly sentLog?: (athleteId: string, jobId: string) => SentRecorder;
 }
 
 export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
   return {
     async run(job, signal, emit, report) {
-      const chosen = await modelForSource(job.source, job.athleteId, options.sources, job.id);
+      const chosen = await modelForSource(
+        job.source,
+        job.athleteId,
+        options.sources,
+        job.id,
+        options.sentLog?.(job.athleteId, job.id),
+      );
       if (!chosen.ok) return { kind: 'failed', why: chosen.failure };
       return runAnalysisAgent({
         job: {
@@ -64,7 +76,11 @@ export function agentEngine(options: AgentEngineOptions): AnalysisEngine {
  * on the project's key first (`jobs.ts`, `allowance.ts`): the operator's own
  * re-plan on their key (#3513), and, in Share mode on the hosted instance,
  * another rider's re-plan on the shared key under their own consent (#3512,
- * 2026-12-08). Both are off while the re-plan quota is unset.
+ * 2026-12-08). Both are off while the re-plan quota is unset. On the hosted
+ * deploy no hosted re-plan reaches here at all: `deploy/vps/compose.yaml` sets
+ * `OYL_INSTANCE_REFUSE_HOSTED_REPLANS: 'on'` (#3992), so every re-plan naming
+ * `instance-hosted` is refused at its start (`jobs.ts`), on any key, as the
+ * hosted privacy pages say a re-plan never goes to a hosted service (#4032).
  */
 export function replanEngine(
   options: Pick<AgentEngineOptions, 'reads' | 'sources' | 'clock'>,

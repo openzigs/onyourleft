@@ -43,7 +43,8 @@
  *   courses — two in the fixture — in columns from the pane's 40rem. The
  *   Delivery picker is opened with the realistic world chosen
  *   ({@link REALISTIC_WORLD_FOR}), because in the standard world it lists no
- *   course at all: it says a round needs the realistic world.
+ *   course at all: it says a round needs the realistic world. That page is
+ *   measured too, with the standard world stored as chosen (#4241).
  *
  * - **No section dwarfs its row** (#1026). #1025 measured one card of
  *   Settings at 1959 px beside one of 500 (3.9×) and Files' erase panel at
@@ -224,8 +225,8 @@ async function open(
  */
 const REALISTIC_WORLD_FOR = hrefFor(DELIVERY_COURSES_ROUTE);
 
-/** The entry {@link writeRealisticWorldChoice} stores for "chosen", as a key and a value. */
-const REALISTIC_WORLD_CHOSEN = ((): readonly [string, string] => {
+/** The entry {@link writeRealisticWorldChoice} stores for `chosen`, as a key and a value. */
+function worldChoiceEntry(chosen: boolean): readonly [string, string] {
   let stored: readonly [string, string] | undefined;
   writeRealisticWorldChoice(
     {
@@ -234,32 +235,44 @@ const REALISTIC_WORLD_CHOSEN = ((): readonly [string, string] => {
         stored = [key, value];
       },
     },
-    true,
+    chosen,
   );
-  if (stored === undefined) throw new Error('the realistic world choice stored nothing');
+  if (stored === undefined) throw new Error('the world choice stored nothing');
   return stored;
-})();
+}
+
+/** The entry for the realistic world chosen, as the Settings switch turned on stores it. */
+const REALISTIC_WORLD_CHOSEN = worldChoiceEntry(true);
+
+/**
+ * The entry for the standard world chosen, as the Settings switch turned off
+ * stores it — #4241. Since #3523 (ADR 0108) nothing stored is the realistic
+ * world, so a page measured "in the standard world" must store this: opened
+ * with nothing stored, the Delivery picker listed the fixture's two courses.
+ */
+const STANDARD_WORLD_CHOSEN = worldChoiceEntry(false);
 
 /**
  * Opens `hash` and reads the sections inside `root` (a selector) back from the
- * engine — with the realistic world chosen as the page opens where `world` says.
+ * engine — with `world`'s entry stored as the page opens and removed after, or
+ * nothing stored where it is `undefined`.
  */
 async function layoutAt(
   page: Page,
   hash: string,
   root: string,
-  world = hash === REALISTIC_WORLD_FOR,
+  world = hash === REALISTIC_WORLD_FOR ? REALISTIC_WORLD_CHOSEN : undefined,
 ): Promise<SectionsLayout> {
-  if (world) {
+  if (world !== undefined) {
     await page.evaluate(([key, value]) => {
       localStorage.setItem(key, value);
-    }, REALISTIC_WORLD_CHOSEN);
+    }, world);
   }
   const seen = await page.evaluate(async (target) => window.__oylReflow?.visit(target), hash);
-  if (world) {
+  if (world !== undefined) {
     await page.evaluate(([key]) => {
       localStorage.removeItem(key);
-    }, REALISTIC_WORLD_CHOSEN);
+    }, world);
   }
   expect(seen?.settledWithinPatience, `${hash} did not settle`).toBe(true);
   expect(seen?.errors, `${hash} raised an error`).toEqual([]);
@@ -678,9 +691,22 @@ test.describe('#1014 — a screen of sections uses a tablet’s width', { tag: N
   }) => {
     // The state the walk above does not open: no realistic world, so no
     // course, and the page says why with a way to Settings.
+    //
+    // #4241: the standard world is STORED as chosen, as the Settings switch
+    // turned off stores it. This case stored nothing until #4241, which was
+    // the standard world until #3523 made nothing stored the realistic one
+    // (ADR 0108); from then on it opened the realistic world and counted the
+    // fixture's two courses. Two courses with nothing stored is intended —
+    // the picker is right, the case's premise was out of date — so the case
+    // was fixed, not the picker. The notice is required as well, so that a
+    // page in the realistic world can never pass here again by listing none.
     await open(page, TABLET_IN_THE_SHELL);
-    const seen = await layoutAt(page, REALISTIC_WORLD_FOR, 'main', false);
+    const seen = await layoutAt(page, REALISTIC_WORLD_FOR, 'main', STANDARD_WORLD_CHOSEN);
     expect(seen.h1).toBe(DELIVERY_COURSES_ROUTE.title);
+    expect(
+      await page.locator('main .oyl-status--info').count(),
+      'the standard world did not say a round needs the realistic world',
+    ).toBe(1);
     expect(seen.counted, 'the standard world listed a course').toBe(0);
     expect(seen.wideProse, 'the notice left the measure').toEqual([]);
   });

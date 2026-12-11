@@ -533,6 +533,7 @@ function instanceAnalysisPort(populated: boolean): InstanceAnalysisPort {
     ask: async () => new Promise<InstanceAskOutcome>(() => undefined),
     followAgain: async () => Promise.resolve({ kind: 'detached' }),
     cancel: async () => Promise.resolve(),
+    sentRecord: async () => Promise.resolve({ kind: 'gone' }),
   };
 }
 
