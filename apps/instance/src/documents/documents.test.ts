@@ -314,6 +314,40 @@ describe('a link in a document (#4006)', () => {
     expect(render('[up](..\\..\\x.md)')).toBe('<p>up</p>');
   });
 
+  it('gives no link for a relative target a URL parser would strip of whitespace, so it cannot climb (#4226)', () => {
+    // A URL parser drops every tab, LF and CR, and trims C0 controls and
+    // spaces from both ends, so each of these is `..` or `../..` to a browser
+    // while `resolvePath` would read a name.
+    for (const target of [
+      '.\t./x.md',
+      '.\n./x.md',
+      '.\r./x.md',
+      '../.\t./x.md',
+      '.. ',
+      '../.. ',
+      ' ..',
+      '..\u0000',
+      '\u001f../..',
+      'x.md#a\tb',
+    ]) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A space inside a name is no climb: a browser keeps it, escaped.
+    expect(documentLink('docs/privacy-policy.md', 'a b.md')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs/a b.md`,
+    );
+  });
+
+  it('gives no link for a target with no path, only a query (#4226)', () => {
+    for (const target of ['?x', '?', '?a#b', '']) {
+      expect(documentLink('docs/privacy-policy.md', target), JSON.stringify(target)).toBeNull();
+    }
+    // A query after a path is kept, as before.
+    expect(documentLink('docs/privacy-policy.md', 'hosted/..?x')).toBe(
+      `${REPOSITORY_URL}/blob/main/docs?x`,
+    );
+  });
+
   it('reads %2e as a dot in a segment, as a browser does, so an encoded .. cannot climb out of the repository (#4052)', () => {
     const climb = Array.from({ length: 6 }, () => '%2e%2e').join('/');
     expect(documentLink('docs/privacy-policy.md', `${climb}/x`)).toBeNull();
@@ -412,6 +446,8 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
       `${REPOSITORY_URL}/blob/main/${draft}/.`,
       'https://exa mple.org/consumer-health-data?x',
       '/x%/consumer-health-data',
+      // Any site's path with that ending, as its doc comment says (#4226).
+      'https://other.example/notes/consumer-health-data',
     ]) {
       expect(linksToConsumerHealthData(url), url).toBe(true);
     }
@@ -422,6 +458,9 @@ describe('a page while the Consumer Health Data page is off (#4052, #4083)', () 
       '/consumer-health-data%',
       `${REPOSITORY_URL}/blob/main/docs/privacy-policy.md#consumer-health-data`,
       'mailto:consumer-health-data@example.org',
+      // Neither resolves to the file, and the doc comment says they stay links (#4226).
+      `${CONSUMER_HEALTH_DATA_PATH}//`,
+      '/consumer%252Dhealth%252Ddata',
     ]) {
       expect(linksToConsumerHealthData(url), url).toBe(false);
     }
