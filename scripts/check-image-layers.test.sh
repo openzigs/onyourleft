@@ -173,15 +173,18 @@ assert_says 'as LAYER001' 'LAYER001 oyl:test'
 
 # --- LAYER002 ----------------------------------------------------------------------
 
+# The value holds a `-`, which no `mktemp` name does, so the archive's path in
+# the message cannot contain it by chance (#4225: `/tmp/tmp.abcXEnoh2o` once did).
+secret_value='oyl-secret-value-7f3c9e'
 for variable in CLOUDFLARE_TUNNEL_TOKEN OYL_INSTANCE_SECRET_KEY OYL_INSTANCE_OWNER_KEY DB_PASSWORD; do
   new_fixture
   add_layer base usr/bin/env
-  config_env="\"PATH=/usr/bin\",\"${variable}=abc\""
+  config_env="\"PATH=/usr/bin\",\"${variable}=${secret_value}\""
   pack
   run_archive
   assert_exit "an image that sets ${variable} fails" 1
   assert_says 'as LAYER002, naming the variable' "${variable}"
-  assert_not_says 'and never its value' 'abc'
+  assert_not_says 'and never its value' "${secret_value}"
 done
 
 # --- LAYER004 (#4112) --------------------------------------------------------------
