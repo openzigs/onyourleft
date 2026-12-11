@@ -844,6 +844,48 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6)', (
     ).toBeNull();
   });
 
+  it('reads a consent given to the shared key at an old origin as not given (#4106)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    // Left by a consent write that raced the operator's change of service.
+    await w.freshRead((store) =>
+      store.putHostedConsent({
+        athleteId: rider.athleteId,
+        origin: 'https://old-operator.example',
+        recordedAt: 9,
+        shared: true,
+      }),
+    );
+    const read = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(read.key?.setBy).toBe('instance-shared');
+    expect(read.consent).toBeNull();
+    expect(await w.freshRead((store) => store.getHostedConsent(rider.athleteId))).toBeUndefined();
+  });
+
+  it('never counts two origins it cannot read as one (#4106)', async () => {
+    const { w, rider } = await sharedWorld(true);
+    // Neither is an `https:` origin: each is no hosted origin at all.
+    await w.freshRead(async (store) => {
+      await store.putHostedModelKey((await store.getHostedModelKey())!.athleteId, {
+        url: 'http://operator.example/v1',
+        model: 'operators',
+        iv: new Uint8Array(12),
+        ciphertext: new Uint8Array([1]),
+        setAt: 6,
+      });
+      await store.putHostedConsent({
+        athleteId: rider.athleteId,
+        origin: 'http://operator.example',
+        recordedAt: 9,
+        shared: true,
+      });
+    });
+    const read = (await w.call('GET', '/v1/analysis/hosted', { token: rider.token }))
+      .body as HostedStatus;
+    expect(read.key?.setBy).toBe('instance-shared');
+    expect(read.consent).toBeNull();
+  });
+
   it('records no consent as the shared key’s where Share mode is off (#3991)', async () => {
     const { w, rider } = await sharedWorld(false);
     await w.call('POST', '/v1/analysis/hosted/consent', {
