@@ -353,6 +353,22 @@ describe('a notice outside the app when the username is set or changed (#4149)',
     expect(w.notices.slice(before)).toHaveLength(2);
   });
 
+  it('a rider switching names mails at most three notices a day, and the next day tells again', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    const before = w.notices.length;
+    for (const name of ['anna_a', 'anna_b', 'anna_c', 'anna_d', 'anna_e']) {
+      expect((await setName(w, anna, name)).reply?.status).toBe(200);
+      w.clock.ms += 60_000;
+    }
+    expect(w.notices.slice(before)).toHaveLength(3);
+    w.clock.ms += 24 * 60 * 60_000;
+    expect((await setName(w, anna, 'anna_f')).reply?.status).toBe(200);
+    expect(w.notices.slice(before)).toHaveLength(4);
+  });
+
   it('a notice owed for a username is sent later with its line', async () => {
     const w = await start({ usernames: 'on' });
     const anna = await register(w);

@@ -261,6 +261,14 @@ export interface IdentityLimits {
    */
   readonly recoveryMailsPerAthletePerDay: number;
   /**
+   * How many notices of a username set or changed (#4149) one athlete may
+   * queue in a day. A count, keyed by athlete id, over its own limiter: a
+   * notice is delivered at the whole daily mail budget's share, so a rider
+   * switching between two names must not be able to spend the day's budget
+   * and the recovery codes' share with it.
+   */
+  readonly usernameNoticesPerAthletePerDay: number;
+  /**
    * How many links one athlete may have mailed to one address. Keyed by the
    * PAIR, so one athlete cannot use up another's share: Mallory asking for
    * Anna's address as often as she likes leaves Anna's own requests untouched.
@@ -372,6 +380,9 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   // mail was slow or went to spam; three a day is far under the recovery
   // codes' share, so a few accounts cannot spend it.
   recoveryMailsPerAthletePerDay: 3,
+  // Chosen (#4149): a rider tries a name or two and corrects one; three a day
+  // tells them each time and bounds what one account can spend of the budget.
+  usernameNoticesPerAthletePerDay: 3,
   confirmationsPerAthleteAddress: { limit: 3, windowMs: 60 * 60_000 },
   confirmationsPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   firstLinksPerAddress: { limit: 3, windowMs: 60 * 60_000 },
@@ -1205,6 +1216,10 @@ export function createIdentity(options: IdentityOptions): Identity {
     { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
     now,
   );
+  const usernameNoticesToday = createRateLimiter(
+    { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
+    now,
+  );
   const confirmationsPerPair = createRateLimiter(limits.confirmationsPerAthleteAddress, now);
   const confirmationsPerAddress = createRateLimiter(limits.confirmationsPerAddress, now);
   const firstLinksPerAddress = createRateLimiter(limits.firstLinksPerAddress, now);
@@ -1671,6 +1686,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     sessionlessSealed,
     noticesPerAddress,
     usernameChecks,
+    usernameNoticesToday,
     signInMailsPerUsername,
     // #3918: a billing try's client address, swept as every other key is.
     billingRedemptions,
@@ -1698,6 +1714,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.confirmationRequestsPerAthlete,
       { limit: limits.confirmationRequestsPerAthletePerDay, windowMs: DAY_MS },
       { limit: limits.recoveryMailsPerAthletePerDay, windowMs: DAY_MS },
+      { limit: limits.usernameNoticesPerAthletePerDay, windowMs: DAY_MS },
       limits.confirmationsPerAthleteAddress,
       limits.confirmationsPerAddress,
       limits.firstLinksPerAddress,
@@ -2218,10 +2235,14 @@ export function createIdentity(options: IdentityOptions): Identity {
         // #4149: a sign-in name set or changed is told outside the app too, at
         // every address established now, as a recovery is (#3743). The name
         // itself is in no mail: the notice says what happened and when.
-        const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
-          .filter((held) => isEstablished(held, heldSince()))
-          .map((held) => held.address);
-        queueNotices(caller.athleteId, noticeTo, ['username_set'], at);
+        // Over its own daily cap per athlete: the change is made and shown in
+        // the app's log either way, only the mail stops.
+        if (usernameNoticesToday.allow(caller.athleteId)) {
+          const noticeTo = (await store.listRecoveryEmails(caller.athleteId))
+            .filter((held) => isEstablished(held, heldSince()))
+            .map((held) => held.address);
+          queueNotices(caller.athleteId, noticeTo, ['username_set'], at);
+        }
       }
       return { ok: true, value: { username: given.value } };
     },
