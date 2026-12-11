@@ -334,6 +334,30 @@ run_verify "${IMAGE}"
 assert_exit 'a provenance statement file holding two JSON values fails, though its last one passes' 1
 assert_says 'as DHI007, naming it' "DHI007 the SLSA provenance attestation ${PROV} is not about this image: its statement could not be fetched as one JSON value"
 
+# #4245: the two fixtures above put the failing value first, so a check that
+# judged only the first value, or took any number of values that each pass,
+# was caught by one message. These two catch each on its own.
+new_fixture
+second_vex "${SECOND_DOC}"
+{
+  cat "${tmp}/fake/statement-${VEX2#sha256:}.json"
+  printf '{"_type":"https://in-toto.io/Statement/v0.1","predicateType":"https://cyclonedx.org/bom/v1.6","subject":[{"digest":{"sha256":"%s"}}],"predicate":{"@context":"https://openvex.dev/ns/v0.2.0","statements":[{"vulnerability":{"name":"CVE-2026-0009"},"status":"not_affected"}]}}\n' \
+    "${OTHER_PLATFORM#sha256:}"
+} > "${tmp}/fake/two-values" && mv "${tmp}/fake/two-values" "${tmp}/fake/statement-${VEX2#sha256:}.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a VEX statement file whose first value passes and last fails, fails' 1
+assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
+new_fixture
+second_vex "${SECOND_DOC}"
+cat "${tmp}/fake/statement-${VEX2#sha256:}.json" "${tmp}/fake/statement-${VEX2#sha256:}.json" > "${tmp}/fake/two-values" &&
+  mv "${tmp}/fake/two-values" "${tmp}/fake/statement-${VEX2#sha256:}.json"
+run_verify --vex-dir "${tmp}/vex" "${IMAGE}"
+assert_exit 'a VEX statement file holding two values that each pass fails' 1
+assert_says 'as DHI004, naming it' "DHI004 the VEX document ${VEX2} could not be fetched as JSON"
+if [ -e "${tmp}/vex/node.vex.json" ]; then bad 'and nothing is kept for the scan'; else ok 'and nothing is kept for the scan'; fi
+
 for broken in 'not json' '{"@context":"https://openvex.dev/ns/v0.2.0","statements":{"vulnerability":{"name":"CVE-2026-0002"}}}' \
   '{"@context":"https://openvex.dev/ns/v0.2.0","statements":["CVE-2026-0002"]}'; do
   new_fixture
@@ -396,6 +420,17 @@ printf '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/caddy"
   > "${tmp}/fake/payload"
 run_verify "${IMAGE}"
 assert_exit 'one matching signature among several passes' 0
+
+# #4245: cosign prints ONE JSON list per image. Output holding two is not
+# that, whichever of them names this image.
+new_fixture
+printf '%s\n' '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/caddy"}},"optional":{"tags":"dhi/caddy:2"}}]' \
+  '[{"critical":{"identity":{"docker-reference":"index.docker.io/dhi/node"}},"optional":{"tags":"dhi/node:26.14.0-debian13"}}]' \
+  > "${tmp}/fake/payload"
+run_verify "${IMAGE}"
+assert_exit 'signature output holding two JSON values fails, though its last one names this image' 1
+assert_says 'as DHI006' "FAIL ${IMAGE}: DHI006"
+assert_not_asked 'and its attestations are not read' 'regctl artifact list'
 
 new_fixture
 signed_as 'index.docker.io/dhi/node' 'dhi/node:26'

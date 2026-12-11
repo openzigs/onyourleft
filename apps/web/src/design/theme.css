@@ -7124,9 +7124,21 @@ select.oyl-input {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/*
+ * #3587: two tiles only while each is at least 10 rem wide. A media query's
+ * rem is the browser's initial 16 px, not the page's, so at 200 % text an
+ * 800 px tablet kept two 8.5 rem tiles and a one-word name wider than what a
+ * tile leaves beside its radio broke inside the word — "Bellwet / her" in a
+ * wider system face. This track's rem is the page's: larger text, fewer
+ * tiles. The narrowest two-tile row at the default size is 11.25 rem (a
+ * 1024×768 window), so no default layout changes. `max(…, 34%)` is more than
+ * a third, so never three; `auto-fill` keeps the second track when there is
+ * one route, which stays half the row; `min(100%, …)` never widens a track
+ * past the row, which is 0 px in the wide chooser at 200 % (#4235).
+ */
 @media (min-width: 37.5rem) and (min-height: 30rem) {
   .oyl-chooser__cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(10rem, 34%)), 1fr));
   }
 }
 
@@ -7142,8 +7154,25 @@ select.oyl-input {
    between the name and the drawing, so the drawing and the band stay at the
    foot of every tile. */
 .oyl-chooser__card {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
+}
+
+/*
+ * #3587: the name and the chosen mark are one wrapping row, not two grid
+ * columns. As a third `auto` column the mark kept its width in a narrow tile
+ * and the name broke anywhere in what was left: "Bell / wet / her / Loo / p"
+ * on a 1032 px iPad, where the cards' column beside the loadout holds two
+ * tiles. Here the name asks for its whole width first (a flex item's basis is
+ * its max-content), so the mark goes UNDER it whenever the two do not fit on
+ * one line, and the name then has the row to itself and wraps between words:
+ * `anywhere` breaks inside a word only when that word is wider than the tile.
+ * The name GROWS, so a mark that does fit beside it stays at the tile's end,
+ * where the third column put it. `pre-ride.browser.spec.ts` §"#3587" reads
+ * the line boxes.
+ */
+.oyl-chooser__name {
+  flex: 1 1 auto;
 }
 
 .oyl-chooser__chosen {
@@ -7418,14 +7447,24 @@ select.oyl-input {
  * `oyl-button--ride` and is on `RIDE_TIME_CONTROLS`. The button is the tile's
  * width, as *Ride* is the lead's, so a long route name ends in an ellipsis
  * rather than widening the page at 320 px.
+ *
+ * #3628: and every other stepper in the loadout — the pacer's intensity, the
+ * group's speed and the wind's two — takes the same 48 px, so the group's
+ * setup is 48 px targets throughout. ⚠️ **A step is 48 px wide whatever the
+ * text size, not 3rem.** Its glyph is a 20 px icon that does not grow with
+ * the text, so a step that did grew only its empty sides: at twice the size
+ * the group's two 88 px steps (2.75rem) left its speed box 70 px of a 390 px
+ * phone, which cut the number in it by 8.5 px, and 3rem cut it by 24.5
+ * (`ride-hud-group.browser.spec.ts` §"#3628"). Its height still follows the
+ * text, as the box beside it does.
  */
-.oyl-chooser__preview .oyl-stepper__step,
-.oyl-chooser__preview .oyl-stepper > input {
+.oyl-chooser__loadout .oyl-stepper__step,
+.oyl-chooser__loadout .oyl-stepper > input {
   min-block-size: 3rem;
 }
 
-.oyl-chooser__preview .oyl-stepper__step {
-  min-inline-size: 3rem;
+.oyl-chooser__loadout .oyl-stepper__step {
+  min-inline-size: 48px;
 }
 
 .oyl-chooser__preview .oyl-segmented__options > label {
@@ -7466,6 +7505,20 @@ select.oyl-input {
  */
 .oyl-game__ai-pacer label:has(> input[type='checkbox']),
 .oyl-game__ai-pacer .oyl-button {
+  min-height: 3rem;
+}
+
+/*
+ * #3628: the group ride's setup is 48 px targets throughout — its two switch
+ * rows (*Ride with a group*, *Fade the coaching*) and its buttons (the
+ * suggested speed, the walkthrough's two) here, its stepper's two steps and
+ * box with the loadout's other steppers (§"#1992, PR #2113's ruling"); its
+ * four selects are 49 px already. `ride-hud-group.browser.spec.ts` §"#3628"
+ * measures all but the suggested speed's button, which needs a solo pace the
+ * harness's port does not hold; the walkthrough's two it does.
+ */
+.oyl-game__group-ride label:has(> input[type='checkbox']),
+.oyl-game__group-ride .oyl-button {
   min-height: 3rem;
 }
 

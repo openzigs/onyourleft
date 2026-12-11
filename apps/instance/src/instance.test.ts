@@ -19,7 +19,7 @@ import { join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 
-import { MASK_PLACEHOLDER } from '@onyourleft/analysis';
+import { MASK_PLACEHOLDER, SIDE_CAMERA_FIGURES_LEAD } from '@onyourleft/analysis';
 import { PLANTED_DETAILS, PLANTED_GUARD, personalDetailFaults } from '@onyourleft/analysis/testing';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
@@ -47,6 +47,7 @@ import { startSmtpFake } from './mail/testing/smtp-fake.ts';
 import { OWED_NOTICE_MAX_AGE_SECONDS, type Caller } from './auth/identity.ts';
 import { RIDE_INPUT } from './analysis/agent-testing.ts';
 import { MASKING_ITEM_KEY, type MaskingItemBody } from './analysis/hosted.ts';
+import { SIDE_CAMERA_FIGURES_NOT_KEPT } from './analysis/sent-log.ts';
 import { importSecretKey, sealHostedKey } from './analysis/hosted-key.ts';
 import { secretText } from './analysis/hosted-key-testing.ts';
 import { HOSTED_TEST_QUESTION, HOSTED_TEST_SYSTEM } from './analysis/hosted-test.ts';
@@ -2443,6 +2444,12 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     readonly share?: boolean;
     /** Remove the rider's own key right after the job is queued, before it runs (#3513). */
     readonly dropOwnKeyAfterQueue?: boolean;
+    /**
+     * The rider's own key gone in the same transaction as the job is queued,
+     * so before it runs, and nothing else touched: their consent and list
+     * stay as they were (#4032).
+     */
+    readonly ownKeyGoneOnQueue?: boolean;
     /** After the job, ask for a hosted side-camera look at the same service (#3512, #3513). */
     readonly look?: boolean;
     /**
@@ -2556,6 +2563,19 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           database.close();
         }
       }
+      if (options.ownKeyGoneOnQueue === true) {
+        // Removed by the job's own insert: queued on the rider's own key,
+        // unmetered, and finding it gone when it runs, with no race.
+        const database = openDatabase(path);
+        try {
+          database.exec(
+            `CREATE TRIGGER own_key_gone_on_queue AFTER INSERT ON analysis_job
+             BEGIN DELETE FROM athlete_hosted_key; END`,
+          );
+        } finally {
+          database.close();
+        }
+      }
       if (options.sweepFails === true) {
         const database = openDatabase(path);
         try {
@@ -2614,6 +2634,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
           testRequests: [],
           looked: undefined,
           lookSent: [],
+          record: undefined,
         };
       }
       if (options.dropOwnKeyAfterQueue === true) await instance.hostedSettings()?.clearKey(caller);
@@ -2621,6 +2642,8 @@ describe('a hosted analysis job on the running instance — #1223', () => {
       const stream = await jobs.events(caller, started.value.jobId, null);
       const events = parseStream((await stream?.text()) ?? '').events;
       const sent = { bodies: [...bodies], requests: [...model.requests] };
+      // #1741: what the job recorded it sent, read as the route reads it.
+      const record = await jobs.sent(caller, started.value.jobId);
       // #1251: then the test question, through the running instance's own
       // settings — which must pass the gate that job just did.
       const tested = await instance.hostedSettings()?.testQuestion(caller);
@@ -2645,6 +2668,7 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         refused: undefined,
         metered: await metered(),
         events,
+        record,
         ...sent,
         tested,
         testRequests,
@@ -2675,6 +2699,30 @@ describe('a hosted analysis job on the running instance — #1223', () => {
     // The goal did reach the model, masked rather than dropped.
     const last = JSON.stringify(requests.at(-1));
     for (const placeholder of Object.values(MASK_PLACEHOLDER)) expect(last).toContain(placeholder);
+  });
+
+  it('records each request as it was sent, after masking, the side camera’s figures left out (#1741)', async () => {
+    const { record, requests } = await hostedJob({ consent: true, masking: GUARD_BODY });
+    expect(record?.source).toBe('instance-hosted');
+    // One record per request the service was sent, and none more.
+    expect(record?.requests).toHaveLength(requests.length);
+    expect(requests).toHaveLength(2);
+    for (const [index, kept] of (record?.requests ?? []).entries()) {
+      const wire = requests[index] as { messages: { role: string; content?: unknown }[] };
+      // The record is what was sent: no planted detail, the same messages
+      // (the wire adds the system prompt as one), the same system prompt.
+      expect(personalDetailFaults(JSON.stringify(kept))).toStrictEqual([]);
+      expect(kept.request.messages).toHaveLength(wire.messages.length - 1);
+      expect(wire.messages[0]?.content).toBe(kept.request.system);
+    }
+    // The goal reached the record as it reached the service: masked.
+    const last = JSON.stringify(record?.requests.at(-1));
+    for (const placeholder of Object.values(MASK_PLACEHOLDER)) expect(last).toContain(placeholder);
+    // The service was sent the side camera's figures; the record says only that they were.
+    const first = JSON.stringify(record?.requests[0]);
+    expect(JSON.stringify(requests[0])).toContain(`${SIDE_CAMERA_FIGURES_LEAD}{\\"differences\\"`);
+    expect(first).toContain(`${SIDE_CAMERA_FIGURES_LEAD}${SIDE_CAMERA_FIGURES_NOT_KEPT}`);
+    expect(first).not.toContain('differences');
   });
 
   it('sends the test question through the same sources as the job, and only its two sentences (#1251)', async () => {
@@ -2901,6 +2949,26 @@ describe('a hosted analysis job on the running instance — #1223', () => {
         share: true,
         dropOwnKeyAfterQueue: true,
       });
+      expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
+      expect(requests).toStrictEqual([]);
+      expect(bodies).toStrictEqual([]);
+      expect(metered.month).toEqual({ reserved: 0, spent: 0 });
+    });
+
+    it('refuses that job under a consent given to the shared key, with the list in place: no reservation, never the operator’s key, nothing sent (#4032, the Fable review of #3979)', async () => {
+      const { events, requests, bodies, metered } = await hostedJob({
+        consent: true,
+        consentTo: 'shared',
+        masking: GUARD_BODY,
+        key: 'both',
+        athleteId: RIDER,
+        allowance: { ...ALLOWANCE, freeWriteUps: 0 },
+        share: true,
+        ownKeyGoneOnQueue: true,
+      });
+      // The consent and the list are good for the shared key: only the job's
+      // missing reservation on it, which `jobHostedKeyState` checks, refuses
+      // it. With that the one gate (#4032), this is its test on the instance.
       expect(events.at(-1)?.data).toEqual({ status: 'failed', failure: 'hosted_unavailable' });
       expect(requests).toStrictEqual([]);
       expect(bodies).toStrictEqual([]);

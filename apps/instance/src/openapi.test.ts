@@ -318,6 +318,11 @@ const HAPPY_CALLS: Readonly<Record<string, HappyCall>> = {
     const { token, jobId } = await finishedJob(world);
     return send(world, 'GET', `/v1/analysis/jobs/${jobId}`, token);
   },
+  // #1741: a local job's record, which says it sent nothing.
+  getAnalysisJobSent: async (world) => {
+    const { token, jobId } = await finishedJob(world);
+    return send(world, 'GET', `/v1/analysis/jobs/${jobId}/sent`, token);
+  },
   streamAnalysisJob: async (world) => {
     const { device, token, jobId } = await finishedJob(world);
     const sealed = await sealFor(world, {

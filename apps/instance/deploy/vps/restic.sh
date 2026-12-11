@@ -178,7 +178,10 @@ env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 # Where the shell is, it asks the kernel, with the external /bin/pwd -P
 # (#4148): bash's builtin `pwd -P` resolves the path `cd` stored, so
 # pre-deploy/ swapped for a symlink and back between the cd and the check
-# would pass the check while the shell sits in the symlink's target.
+# would pass the check while the shell sits in the symlink's target. Its
+# output is compared with an x printed after it (#4258): `$(...)` drops
+# trailing newlines, so a sibling folder named pre-deploy and a newline
+# would otherwise compare equal to pre-deploy.
 prune_pre_deploy() {
   local base folder name taken now old=() left=0 undated=0 listed='' status=0
   base="$(cd -P -- "$1" 2> /dev/null && pwd -P)" || {
@@ -217,7 +220,7 @@ prune_pre_deploy() {
     else
       undated=$((undated + 1))
     fi
-  done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P)" = "${folder}" ] &&
+  done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P; printf x)" = "${folder}"$'\n'x ] &&
     find . -mindepth 1 -maxdepth 1 -print0 2> /dev/null && printf 'listed\0')
   if [ "${#old[@]}" -gt 0 ]; then
     # Removed, then read back, in one subshell inside the folder checked to
@@ -225,7 +228,7 @@ prune_pre_deploy() {
     # Never read back through the path, which a symlink swapped in since the
     # check would send somewhere else. No count (the check failed, so rm was
     # skipped) is every one left.
-    left="$(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P)" = "${folder}" ] || exit 1
+    left="$(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P; printf x)" = "${folder}"$'\n'x ] || exit 1
       rm -rf -- "${old[@]}" > /dev/null 2>&1
       n=0
       for name in "${old[@]}"; do

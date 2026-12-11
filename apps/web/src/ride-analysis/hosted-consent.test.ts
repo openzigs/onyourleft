@@ -59,6 +59,8 @@ describe('the hosted consent (#1104 B1), as drafted for the owner', () => {
         'Your key is held by your instance, encrypted, and is sent only to https://api.example.com. It is never sent back to this device and is never put in a file the app or your instance exports. Whoever runs your instance holds the secret your key is encrypted with, so they could read your key. If that is not you, only use a key you are willing to let them see.',
         "When you press 'Send a test question', your instance sends it one test question, containing none of your data, to check it answers.",
         "If the service's address changes, you are asked again before anything is sent to the new one.",
+        // #1741: the record of what was sent, a draft for the owner.
+        "Your instance keeps a record of what it sends this service for each ride analysis — every request, after masking, and when — with that analysis, and you can read it on the ride's page. The side camera's measurements are not kept in it: it says only that they were sent. The record is in your account's export there, and is erased with the analysis.",
       ],
       notNeeded:
         'You do not need this. Everything else in the app works without it, and a model your instance runs on its own machine or its own private network can write the same analysis without sending anything to a service.',

@@ -10,6 +10,7 @@
  * `fitness-machine-simulator.test.ts`; neither needs hardware.
  */
 
+import type { GradePercent, MetresPerSecond, ResistanceLevel, Watts } from '@onyourleft/domain';
 import { gradePercent, metresPerSecond, resistanceLevel, watts } from '@onyourleft/domain';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -27,7 +28,9 @@ import {
   MAX_ENCODABLE_RESISTANCE_LEVEL,
   MAX_PLAUSIBLE_GRADE_PERCENT,
   type ControlLossReason,
+  type ControlRequest,
   type FitnessMachineChannel,
+  type SimulationParameters,
   type TrainerControlOptions,
 } from './fitness-machine-control';
 import {
@@ -1364,7 +1367,7 @@ describe('a listener can stop listening', () => {
 });
 
 describe('the simulation parameters this client refuses to write', () => {
-  it('refuses a wind speed the sint16 field cannot carry', async () => {
+  it('refuses a wind speed far beyond any the sint16 field can carry', async () => {
     const trainer = control();
     await trainer.requestControl();
     const writes = machine.writes.length;
@@ -1391,6 +1394,106 @@ describe('the simulation parameters this client refuses to write', () => {
     await expect(
       trainer.setSimulationParameters({ grade: gradePercent(0), windResistanceCoefficient: -1 }),
     ).rejects.toThrow(SensorError);
+  });
+
+  // #4281: `x > max` is false for NaN, so each bound used to let NaN through to
+  // the encoder, which wrote it as 0 — a Cw of 0 is no air resistance at all.
+  // The domain constructors refuse NaN, so the casts stand for a caller that
+  // reached here without one. A confirmed ERG target is the witness that the
+  // CLIENT refused it: the encoder's own refusal comes after the target was
+  // already given up, so without the client's check the target reads `unknown`.
+  const notFinite: readonly (readonly [string, (value: number) => SimulationParameters])[] = [
+    ['grade', (value) => ({ grade: value as GradePercent })],
+    ['windSpeed', (value) => ({ grade: gradePercent(0), windSpeed: value as MetresPerSecond })],
+    [
+      'rollingResistanceCoefficient',
+      (value) => ({ grade: gradePercent(0), rollingResistanceCoefficient: value }),
+    ],
+    [
+      'windResistanceCoefficient',
+      (value) => ({ grade: gradePercent(0), windResistanceCoefficient: value }),
+    ],
+  ];
+
+  it.each(notFinite)('refuses a non-finite %s before it gives up the ERG target', async (_, of) => {
+    const trainer = control();
+    await trainer.requestControl();
+    await trainer.setTargetPower(watts(250));
+    const writes = machine.writes.length;
+
+    for (const value of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const refusal = await trainer.setSimulationParameters(of(value)).catch((e: unknown) => e);
+      expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    }
+    expect(machine.writes).toHaveLength(writes);
+    expect(trainer.targetPower()).toStrictEqual({ kind: 'confirmed', target: 250 });
+  });
+
+  it('simulates a gale and refuses a wind beyond it, in either direction', async () => {
+    const trainer = control();
+    await trainer.requestControl();
+
+    await trainer.setSimulationParameters({
+      grade: gradePercent(0),
+      windSpeed: metresPerSecond(20),
+    });
+    const written = machine.writes.at(-1) ?? new Uint8Array();
+    expect(new DataView(written.buffer, written.byteOffset).getInt16(1, true)).toBe(20_000);
+
+    const writes = machine.writes.length;
+    for (const wind of [20.5, -20.5]) {
+      const refusal = await trainer
+        .setSimulationParameters({ grade: gradePercent(0), windSpeed: wind as MetresPerSecond })
+        .catch((e: unknown) => e);
+      expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    }
+    expect(machine.writes).toHaveLength(writes);
+  });
+});
+
+describe('the encoder refuses a value that is not a number, rather than writing 0 (#4281)', () => {
+  const requests: readonly (readonly [string, ControlRequest])[] = [
+    ['a target power', { opCode: 'set-target-power', target: Number.NaN as Watts }],
+    [
+      'a target resistance level',
+      { opCode: 'set-target-resistance', level: Number.NaN as ResistanceLevel },
+    ],
+    [
+      'a gradient',
+      { opCode: 'set-simulation-parameters', parameters: { grade: Number.NaN as GradePercent } },
+    ],
+    [
+      'a wind speed',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), windSpeed: Number.NaN as MetresPerSecond },
+      },
+    ],
+    [
+      'a rolling resistance coefficient',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), rollingResistanceCoefficient: Number.NaN },
+      },
+    ],
+    [
+      'a wind resistance coefficient',
+      {
+        opCode: 'set-simulation-parameters',
+        parameters: { grade: gradePercent(0), windResistanceCoefficient: Number.POSITIVE_INFINITY },
+      },
+    ],
+  ];
+
+  it.each(requests)('refuses %s', (what, request) => {
+    let refusal: unknown;
+    try {
+      encodeControlRequest(request);
+    } catch (error) {
+      refusal = error;
+    }
+    expect(isSensorError(refusal, 'control-out-of-range')).toBe(true);
+    expect(refusal).toHaveProperty('message', expect.stringContaining(`${what} of`));
   });
 });
 

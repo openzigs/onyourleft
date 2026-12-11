@@ -20,19 +20,22 @@
  *   `unavailable` before it is read, and never stored in clear.
  * - **The consent**: the ORIGIN it names (`hosted-key.ts` §`hostedOriginOf`)
  *   and when. A key stored at ANOTHER origin withdraws it, in the store's
- *   own transaction (`sql-store.ts` §`putAthleteHostedKey`); a key rotated at
- *   the same origin keeps it.
+ *   own transaction (`sql-store.ts` §`putAthleteHostedKey`), with the masking
+ *   list (#4213); a key rotated at the same origin keeps both, unless the
+ *   consent was given to the shared key (#4032), which goes with its list.
  * - **Not the masking list**, which is a sync item (`hosted.ts`
  *   §`MASKING_ITEM_KEY`) — but it goes with these. The owner's ruling of
  *   2026-10-26 on #1104 (B1-a, C-9): withdrawing the consent, or removing the
  *   key, **deletes** it, and so does a key at another origin, because that
  *   withdraws the consent, and so does a consent its use refuses, withdrawn
- *   where it is read (#4156). It is tombstoned as a sync delete is. A
- *   withdrawn consent takes it in the same transaction (#4277), so a consent
- *   and list the rider sends meanwhile are never split; otherwise AFTER the
- *   key is gone: in between, no hosted job can run, so nothing is sent
- *   unmasked if the second write fails. The app sends it again when the rider
- *   next agrees.
+ *   where it is read (#4156). It is tombstoned as a sync delete is: in the
+ *   same store transaction where the consent is withdrawn (a key at another
+ *   origin, a consent refused where it is read: #4213; the rider's own
+ *   withdrawal: #4277), so a consent and list the rider sends meanwhile are
+ *   never split; else AFTER the key is gone, and a request that failed in
+ *   between tombstones it when it is sent again. Either way no hosted job can
+ *   run without the consent, so nothing is sent unmasked. The app sends it
+ *   again when the rider next agrees.
  *
  * ⚠️ **Every route that reaches this is sealed-only** (ADR 0047 D-7, D-13;
  * `sealed/phase-one.ts`): a pasted key is accepted from anywhere, but only
@@ -186,6 +189,7 @@ export interface HostedSettingsOptions {
     | 'putHostedConsent'
     | 'getHostedConsent'
     | 'clearHostedConsent'
+    | 'withdrawRefusedConsent'
     | 'deleteSyncItem'
   >;
   /** The instance's secret, or `undefined` when it has none. */
@@ -208,6 +212,13 @@ export interface HostedSettingsOptions {
   readonly allowance?: Pick<HostedAllowance, 'status'>;
 }
 
+/**
+ * How many times storing a key reads the rider's rows before it gives up on
+ * withdrawing a consent it hides (#4213): each read that ends in a withdrawal
+ * answering `false` saw a row change under it, which only another write in
+ * the same few milliseconds does. The author's choice, not a measurement.
+ */
+const REQUIRED_READS = 3;
 const KEY_FIELDS = ['url', 'model', 'key'] as const;
 /** The key request's one optional field: a whole number of tokens, or null for none (#1268). */
 const REASONING_FIELD = 'reasoningTokens';
@@ -265,12 +276,16 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
    * (the Fable review of #4088): a consent its use refuses is WITHDRAWN here,
    * with the masking list, not only hidden, so no later write (a key of the
    * rider's own at its origin keeps a consent) can bring back as given a
-   * consent the rider was shown as not given. Only that row: one recorded
-   * since it was read is kept. `required`: a withdrawal that fails throws.
+   * consent the rider was shown as not given. Only as read: a key or a
+   * consent written since it was read is kept (#4213, `sql-store.ts`
+   * §`withdrawRefusedConsent`). `required`: a withdrawal that fails throws,
+   * and one that found a row changed reads again, up to
+   * {@link REQUIRED_READS} reads in all (`reads` counts them), then throws.
    */
   async function standing(
     athleteId: string,
     required = false,
+    reads = 1,
   ): Promise<Pick<HostedStatus, 'key' | 'consent'>> {
     const own = await store.getAthleteHostedKey(athleteId);
     const operators = own === undefined ? await store.getHostedModelKey() : undefined;
@@ -311,18 +326,34 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     // as its use reads it (`hosted-key.ts` §`jobHostedKeyState`): to the shared
     // key, at its origin. One its use refuses reads as none, so the rider is
     // asked again rather than shown as agreed with every job refused.
+    // Only the shared key refuses a consent, and only `operators` is it.
+    const shared = key?.setBy === 'instance-shared' ? operators : undefined;
     const given =
-      key?.setBy !== 'instance-shared' ||
-      (consent.shared === true && sameHostedOrigin(consent.origin, operators?.url ?? ''));
+      shared === undefined ||
+      (consent.shared === true && sameHostedOrigin(consent.origin, shared.url));
     if (!given) {
-      // #4277: with the list, in the consent's own transaction, so a consent
-      // and list the rider sends since are kept whole.
-      const withdrawing = store.clearHostedConsent(athleteId, consent, {
-        at: Math.floor(options.now() / 1000),
-      });
+      // #4213 (the Fable reviews of #4204, #4205): withdrawn with its list in
+      // one store transaction, and only while the rider's key, the operator's
+      // key and the consent are all still as read here, so neither a key nor
+      // a consent written since is undone, and no list outlives its consent.
+      const withdrawing = store.withdrawRefusedConsent(
+        athleteId,
+        { consent, operator: shared },
+        Math.floor(options.now() / 1000),
+      );
       // Where it is only read, a withdrawal that fails leaves it hidden, for
-      // the next read or key to withdraw; storing a key does not go on without it.
-      await (required ? withdrawing : withdrawing.catch(() => undefined));
+      // the next read or key to withdraw.
+      if (!required) await withdrawing.catch(() => false);
+      // Storing a key does not go on without it (#4156): one that answers
+      // `false` found a row changed since the read (the operator's key moved,
+      // say: the Fable review of #4251), so the rider's rows are read again
+      // and decided again, a bounded number of times, and then it throws.
+      else if (!(await withdrawing)) {
+        if (reads >= REQUIRED_READS) {
+          throw new Error('A hidden hosted consent changed on every read: no key was stored.');
+        }
+        return standing(athleteId, true, reads + 1);
+      }
       return { key, consent: null };
     }
     return { key, consent: { origin: consent.origin, recordedAt: consent.recordedAt } };
@@ -371,7 +402,7 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
       }
       // #4156: read as the rider reads it first, so a consent hidden as not
       // given is withdrawn BEFORE the put, which keeps one at the key's origin.
-      const agreed = (await standing(caller.athleteId, true)).consent;
+      await standing(caller.athleteId, true);
       const sealed = await sealHostedKey(secret, {
         athleteId: caller.athleteId,
         url: url.url.href,
@@ -386,10 +417,10 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
         setAt: Math.floor(options.now() / 1000),
       });
       if (put.outcome === 'no-athlete') return { ok: false, code: 'not_found' };
-      const now = await status(caller.athleteId);
-      // The store withdrew a consent naming another origin: its list goes with it.
-      if (agreed !== null && now.consent === null) await forgetMasking(caller.athleteId);
-      return { ok: true, value: now };
+      // A consent naming another origin, or one given to the shared key at
+      // this origin (#4032), was withdrawn with its list in the put's own
+      // transaction (#4213, #4265).
+      return { ok: true, value: await status(caller.athleteId) };
     },
 
     async clearKey(caller) {
@@ -436,9 +467,9 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async withdrawConsent(caller) {
-      // #4277: one transaction, as `standing`'s is: never the list of a
-      // consent recorded between the two.
-      await store.clearHostedConsent(caller.athleteId, undefined, {
+      // #4277: one transaction, as a refused consent's is: never the list of
+      // a consent recorded between the two.
+      await store.clearHostedConsent(caller.athleteId, {
         at: Math.floor(options.now() / 1000),
       });
       return status(caller.athleteId);

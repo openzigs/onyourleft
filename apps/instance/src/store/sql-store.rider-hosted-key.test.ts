@@ -16,6 +16,7 @@ import { openSqlStore } from './open-sql-store.ts';
 import {
   ATHLETE_A,
   ATHLETE_B,
+  ATHLETE_C,
   createStoreHarness,
   registrationFixture,
   type StoreHarness,
@@ -121,23 +122,27 @@ describe('a rider’s own hosted consent (#1199, ADR 0046 Q10)', () => {
     ).toEqual({ outcome: 'no-athlete' });
   });
 
-  it('is withdrawn with `only` while it is still that consent, and kept once another replaced it (#4156)', async () => {
+  it('is withdrawn as a status read found it for its athlete alone (#4156, #4213)', async () => {
     harness = await registered();
-    const read = { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt };
-    await harness.write((store) => store.putHostedConsent(CONSENT));
-    // Each of the three differs: the consent recorded since is kept.
-    for (const since of [
-      { ...CONSENT, origin: 'https://elsewhere.example' },
-      { ...CONSENT, recordedAt: CONSENT.recordedAt + 1 },
-      { ...CONSENT, shared: true },
-    ]) {
-      await harness.write((store) => store.putHostedConsent(since));
-      expect(await harness.write((store) => store.clearHostedConsent(ATHLETE_A, read))).toBe(false);
-      expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(since);
-    }
-    await harness.write((store) => store.putHostedConsent(CONSENT));
-    expect(await harness.write((store) => store.clearHostedConsent(ATHLETE_A, read))).toBe(true);
+    await harness.write(async (store) => {
+      await store.registerAthlete(registrationFixture(ATHLETE_C));
+      await store.putHostedModelKey(ATHLETE_C, SEALED);
+      await store.putHostedConsent(CONSENT);
+      await store.putHostedConsent({ ...CONSENT, athleteId: ATHLETE_B });
+    });
+    const read = {
+      consent: { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt },
+      operator: { athleteId: ATHLETE_C, url: SEALED.url },
+    };
+    const withdraw = () =>
+      harness!.write((store) => store.withdrawRefusedConsent(ATHLETE_A, read, 8));
+    expect(await withdraw()).toBe(true);
+    expect(await withdraw()).toBe(false);
     expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual({
+      ...CONSENT,
+      athleteId: ATHLETE_B,
+    });
   });
 
   it('survives a key rotated at the same origin, and is withdrawn by a key at another', async () => {
@@ -204,7 +209,7 @@ describe('a withdrawn consent takes the masking list in its own transaction (#42
 
   it('withdraws the consent and tombstones its athlete’s list alone, scrubbed', async () => {
     harness = await listed();
-    expect(await clear(ATHLETE_A, undefined, { at: AT })).toBe(true);
+    expect(await clear(ATHLETE_A, { at: AT })).toBe(true);
     expect(
       statements.filter((each) => /secure_delete\s*=\s*on/i.test(each)),
       'the list’s body is scrubbed as a sync delete’s is',
@@ -215,24 +220,11 @@ describe('a withdrawn consent takes the masking list in its own transaction (#42
     expect(await listDeletedAt(harness, ATHLETE_B)).toBeNull();
   });
 
-  it('without `only`, tombstones the list even with no consent to withdraw, as a rider’s own withdrawal does', async () => {
+  it('tombstones the list even with no consent to withdraw, as a rider’s own withdrawal does', async () => {
     harness = await listed();
     await clear(ATHLETE_A);
     expect(await listDeletedAt(harness, ATHLETE_A), 'the control: no list asked for').toBeNull();
-    expect(await clear(ATHLETE_A, undefined, { at: AT })).toBe(false);
-    expect(await listDeletedAt(harness, ATHLETE_A)).toBe(AT);
-  });
-
-  it('with `only`, tombstones the list only when that consent was withdrawn', async () => {
-    harness = await listed();
-    const read = { origin: CONSENT.origin, recordedAt: CONSENT.recordedAt - 1 };
-    expect(await clear(ATHLETE_A, read, { at: AT })).toBe(false);
-    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(CONSENT);
-    expect(await listDeletedAt(harness, ATHLETE_A)).toBeNull();
-    expect(await clear(ATHLETE_A, { ...read, recordedAt: CONSENT.recordedAt }, { at: AT })).toBe(
-      true,
-    );
-    expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toBeUndefined();
+    expect(await clear(ATHLETE_A, { at: AT })).toBe(false);
     expect(await listDeletedAt(harness, ATHLETE_A)).toBe(AT);
   });
 
@@ -249,7 +241,7 @@ describe('a withdrawn consent takes the masking list in its own transaction (#42
     } finally {
       raw.close();
     }
-    await expect(clear(ATHLETE_A, undefined, { at: AT })).rejects.toThrow();
+    await expect(clear(ATHLETE_A, { at: AT })).rejects.toThrow();
     expect(await harness.read((store) => store.getHostedConsent(ATHLETE_A))).toEqual(CONSENT);
     expect(await listDeletedAt(harness, ATHLETE_A)).toBeNull();
   });
