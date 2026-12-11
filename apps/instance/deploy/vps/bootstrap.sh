@@ -372,15 +372,21 @@ cap() {
   # a step that fails leaves the old cap, or the new one, in place.
   # A head that is already the wanted rules is kept, with its counts, and
   # nothing is inserted (a retry after a failed delete adds nothing); and a
-  # chain holding more than twice n rules of ours is first trimmed back to
-  # the first n of them, never to none, so rules do not grow past 3n on
-  # repeated failures and the first run that works leaves the wanted ones.
+  # chain holding more than twice n rules of ours first loses every rule of
+  # ours that is a word-for-word copy of one above it (#4274). That keeps one
+  # of each distinct rule, the highest, so it never removes the only rule of
+  # its kind (a working /48 rule while a new one cannot go in), and the rules
+  # do not grow past the distinct ones plus 2n on repeated failures. The chain
+  # is read back after the trim, and a copy still there stops the run before
+  # it inserts anything: a delete that reports success is not taken on trust.
   if ! head_ok "\${have}"; then
-    if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ]; then
-      echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; trimming to \${n}" >&2
-      nums "\${have}" | sed "1,\${n}d" | sort -rn | while IFS= read -r num; do
+    if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ] && [ -n "\$(copies "\${have}")" ]; then
+      echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; removing their copies" >&2
+      copies "\${have}" | sort -rn | while IFS= read -r num; do
         "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
       done || return 1
+      have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+      [ -z "\$(copies "\${have}")" ] || return 1
     fi
     i=1
     printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
@@ -409,6 +415,12 @@ head_ok() {
 nums() {
   printf '%s\n' "\$1" | grep -- '^-A ' \\
     | grep -nE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' | cut -d: -f1
+}
+# copies <chain>: the numbers of its rules that carry the cap's comment and are
+# a word-for-word copy of one such rule above them, in order.
+copies() {
+  printf '%s\n' "\$1" | grep -- '^-A ' \\
+    | awk -v re='--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' '\$0 ~ re && seen[\$0]++ { print NR }'
 }
 # ours <chain>: how many of its rules carry the cap's comment.
 ours() {
