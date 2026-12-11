@@ -523,15 +523,59 @@ describe('a sign-in mail asked for by a username, counted per requester (#4190)'
     expect(new Set(w.mail.map((each) => each.address))).toEqual(new Set(['anna@example.org']));
   });
 
+  it('spends none of the name’s allowances on an ask refused for the client address’s own limit (#4288)', async () => {
+    const perClient = signInMailsPerRequester.limit;
+    const w = await start({
+      limits: { ...DEFAULT_LIMITS, challengePerAddress: { limit: perClient, windowMs: 60_000 } },
+    });
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    // The start of an hour, so the client address's minute ends inside the
+    // hour the name's counts are taken in.
+    w.clock.ms =
+      (Math.floor(w.clock.ms / signInMailsPerUsername.windowMs) + 1) *
+      signInMailsPerUsername.windowMs;
+    const mailedBefore = w.mail.length;
+    // The stranger's address spends its minute on names nobody holds.
+    for (let i = 0; i < perClient; i += 1) {
+      expect((await askFrom(w, `nobody-${i}`, STRANGER)).status).toBe(204);
+    }
+    for (let i = 0; i < signInMailsPerRequester.limit; i += 1) {
+      expect(codeIn(await askFrom(w, 'anna', STRANGER))).toBe('rate_limited');
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore);
+
+    // The next minute, the same hour: the requester's allowance for the name
+    // is whole, because nothing refused above was counted against it.
+    w.clock.ms += 60_000;
+    for (let i = 0; i < signInMailsPerRequester.limit; i += 1) {
+      const asked = await askFrom(w, 'anna', STRANGER);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore + signInMailsPerRequester.limit);
+    expect(w.mail.at(-1)!.address).toBe('anna@example.org');
+  });
+
   it('forgets the requester it counted once the hour ends, with no further request', async () => {
     const w = await start();
+    // The start of an hour, so the client address's minute has ended before
+    // the hour does (#4288).
+    w.clock.ms =
+      (Math.floor(w.clock.ms / signInMailsPerRequester.windowMs) + 1) *
+      signInMailsPerRequester.windowMs;
     expect((await askFrom(w, 'anna', STRANGER)).status).toBe(204);
     const hourEnd =
       (Math.floor(w.clock.ms / signInMailsPerRequester.windowMs) + 1) *
       signInMailsPerRequester.windowMs;
     w.clock.ms = hourEnd - 1;
     w.identity.sweepRateLimits();
-    expect(w.identity.heldRateLimitKeys()).toBeGreaterThan(0);
+    // #4288: exactly the two hour-long keys the ask counted, the requester's
+    // ask of the name and the name: one held by a limiter the identity does
+    // not list is neither counted here nor swept. The client address's
+    // minute-long count has already gone.
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
     w.clock.ms = hourEnd;
     w.identity.sweepRateLimits();
     expect(w.identity.heldRateLimitKeys()).toBe(0);
