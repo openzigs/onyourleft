@@ -1101,6 +1101,45 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     expect(alive).toBe(false);
   });
 
+  it('with no timer given, the production watchdog still kills a hung copier and the run ends failed (#4280)', async () => {
+    const paths = await migratedAlone();
+    const onBox = join(paths.root, 'on-box');
+    const offBox = join(paths.root, 'off-box');
+    const quiet = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    try {
+      // No `timer`: the default is the wall clock. The outcome is the same
+      // whether the kill lands before or after the copier starts, so this
+      // does not race the clock; were the default a no-op, the run would hang.
+      const taken = await backup(paths, onBox, {
+        keep: 1,
+        copyTo: offBox,
+        now: () => new Date('2026-09-01T00:00:00Z'),
+        offBoxWatchdog: {
+          floorMs: 300,
+          bytesPerSecond: Number.MAX_SAFE_INTEGER,
+          copier: HUNG,
+        },
+      });
+      expect(taken).toMatchObject({ offBox: 'failed', recorded: true, copiedTo: null });
+    } finally {
+      quiet.mockRestore();
+    }
+    // The copier is gone, if it ever started.
+    const names = await readdir(offBox).catch(() => [] as string[]);
+    const pidFile = names.find((name) => name.endsWith('.pid'));
+    if (pidFile !== undefined) {
+      const pid = Number(await readFile(join(offBox, pidFile), 'utf8'));
+      let alive = true;
+      try {
+        process.kill(pid, 0);
+        process.kill(pid, 'SIGKILL');
+      } catch (error) {
+        alive = (error as { readonly code?: unknown }).code !== 'ESRCH';
+      }
+      expect(alive).toBe(false);
+    }
+  });
+
   /** The wall-clock timer, with what was done to it written into `timers`. */
   function recorded(timers: string[]) {
     return (ms: number, fire: () => void): (() => void) => {
