@@ -187,6 +187,10 @@ case "$(basename "$0")" in
           rm "${S}/$(basename "$0")-fails-insert"
           exit 1
         fi
+        # ${S}/<family>-fails-insert-always: every -I at the position the file
+        # holds fails, on every run (#4157).
+        f_at="${S}/$(basename "$0")-fails-insert-always"
+        [ -e "${f_at}" ] && [ "$(cat "${f_at}")" = "${n}" ] && exit 1
         # ${S}/<family>-rewords-inserts: the kernel prints the rule back with
         # another last word, so it never reads back as the wanted one.
         r="-A DOCKER-USER $*"
@@ -524,9 +528,10 @@ check "first run: nothing in DOCKER-USER logs" '! grep -qE -- "-j (LOG|NFLOG|ULO
 check "first run: the cap's unit runs after Docker, with it, and is enabled" \
   'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "After=docker.service" "$u" && grep -qx "PartOf=docker.service" "$u" && grep -qx "WantedBy=docker.service" "$u" && grep -qx "ExecStart=/usr/local/sbin/onyourleft-connection-cap" "$u" && grep -q "^onyourleft-connection-cap.service enabled" "${S}/units" && [ -x "${ROOT}/usr/local/sbin/onyourleft-connection-cap" ]'
 check "first run: the cap step passes, as changed" 'grep -qx "PASS per-source connection cap on 80 and 443 (changed)" <<< "${out}"'
-# A failure is retried until it works (#4157): every 30 s, with no start
-# limit that would leave the unit failed for good.
-check "first run: the cap's unit retries on failure, every 30 s, with no start limit" \
+# A failure is retried until it works (#4157): after 30 s at first, backing
+# off to 5 min (the case further down), with no start limit that would leave
+# the unit failed for good.
+check "first run: the cap's unit retries on failure, from 30 s backing off to 5 min, with no start limit" \
   'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "Restart=on-failure" "$u" && grep -qx "RestartSec=30s" "$u" && grep -qx "StartLimitIntervalSec=0" "$u"'
 
 # --- a second run changes nothing ----------------------------------------------
@@ -682,17 +687,58 @@ run_cap_unit
 check "the cap's unit: once the -D works again, one run leaves exactly the wanted rules" \
   '[ "${code}" -eq 0 ] && capped_chains'
 
-# Inserts that never read back as the wanted rules: the chain stops taking
-# more once it holds more than twice n rules of ours.
+# Inserts that never read back as the wanted rules: a run that finds more
+# than twice n rules of ours trims them back to n before it inserts, so the
+# chain never holds more than 3n, and never none.
+# fault_runs <count>: the unit run that many times; codes and counts kept.
+fault_runs() {
+  codes=""
+  counts=""
+  for _ in $(seq "$1"); do run_cap_unit; codes="${codes}${code} "; counts="${counts}$(ours6) "; done
+}
+# bounded <most>: every run failed, and no count was above most or zero.
+bounded() {
+  ! grep -q "0 " <<< "${codes}" && ! tr ' ' '\n' <<< "${counts}" | grep -qx 0 \
+    && [ "$(tr ' ' '\n' <<< "${counts}" | sort -n | tail -n 1)" -le "$1" ]
+}
 new_box
 run_bootstrap
 printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
 : > "${S}/ip6tables-rewords-inserts"
-for _ in 1 2 3 4 5 6; do run_cap_unit; done
-: > "${S}/actions"
+fault_runs 9
+check "the cap's unit: inserts that never read back, nine runs: each fails, and the chain holds at most 3n rules of ours" \
+  'bounded 6 && [ "$(ours6)" -eq 6 ]'
+# The fault clears with the chain over the bound: one run repairs it.
+rm "${S}/ip6tables-rewords-inserts"
 run_cap_unit
-check "the cap's unit: inserts that never read back stop at a bound, and the run still fails" \
-  '[ "${code}" -ne 0 ] && [ "$(ours6)" -eq 6 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
+check "the cap's unit: after the bound was reached, once the inserts work again, one run leaves exactly the wanted rules" \
+  '[ "${code}" -eq 0 ] && capped_chains'
+
+# The second IPv6 -I fails on every run, so each run leaves the first one
+# in: the count stays bounded, and the first run that works heals it.
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
+printf '2\n' > "${S}/ip6tables-fails-insert-always"
+fault_runs 8
+check "the cap's unit: the second -I failing on every run, eight runs: each fails, and the chain holds at most 3n rules of ours" \
+  'bounded 6 && [ "$(ours6)" -gt 4 ]'
+rm "${S}/ip6tables-fails-insert-always"
+run_cap_unit
+check "the cap's unit: once the second -I works again, one run leaves exactly the wanted rules" \
+  '[ "${code}" -eq 0 ] && capped_chains'
+
+# A rule not ours at the head, with stale copies of ours below it, more than
+# twice n of them: repaired in one run, and never without a cap on the way.
+new_box
+run_bootstrap
+{ printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n'; cap_rule 64 32; cap_rule 128 32; cap_rule 256 32; } > "${S}/iptables"
+printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n' > "${S}/ip6tables"
+rm -f "${S}/iptables-cap-counts" "${S}/ip6tables-cap-counts"
+run_cap_unit
+check "the cap's unit: a RETURN at the head over three stale rules of ours: one run leaves the cap at the head, the RETURN after it" \
+  '[ "${code}" -eq 0 ] && capped_chains "-A DOCKER-USER -j RETURN"'
+check "the cap's unit: a RETURN over three stale rules of ours: the chain is never without a cap on the way" 'no_window'
 
 # Deletes by number trust one read of the chain: a final read-back decides.
 new_box

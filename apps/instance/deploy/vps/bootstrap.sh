@@ -337,8 +337,8 @@ EOF
 #
 # The rules do not survive a reboot or a Docker restart on their own, so a
 # oneshot unit, started after Docker and with it, puts them back, retrying
-# every 30 s until it works (#4157), and this step reads them back from the
-# kernel for both families.
+# until it works (#4157), after 30 s at first and every 5 min in the end, and
+# this step reads them back from the kernel for both families.
 CONN_CAP_SCRIPT=/usr/local/sbin/onyourleft-connection-cap
 CONN_CAP_UNIT=onyourleft-connection-cap.service
 
@@ -372,12 +372,15 @@ cap() {
   # a step that fails leaves the old cap, or the new one, in place.
   # A head that is already the wanted rules is kept, with its counts, and
   # nothing is inserted (a retry after a failed delete adds nothing); and a
-  # chain already holding more than twice n rules of ours gets no more, so
-  # rules do not grow on repeated failures.
+  # chain holding more than twice n rules of ours is first trimmed back to
+  # the first n of them, never to none, so rules do not grow past 3n on
+  # repeated failures and the first run that works leaves the wanted ones.
   if ! head_ok "\${have}"; then
     if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ]; then
-      echo "\${ipt}: DOCKER-USER already holds \$(ours "\${have}") rules of the cap; not adding more" >&2
-      return 1
+      echo "\${ipt}: DOCKER-USER holds \$(ours "\${have}") rules of the cap; trimming to \${n}" >&2
+      nums "\${have}" | sed "1,\${n}d" | sort -rn | while IFS= read -r num; do
+        "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
+      done || return 1
     fi
     i=1
     printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
@@ -390,11 +393,9 @@ cap() {
   fi
   # Already the head of the chain, word for word, with no other copy: done.
   [ "\$(ours "\${have}")" -eq "\${n}" ] && return 0
-  printf '%s\n' "\${have}" | grep -- '^-A ' \\
-    | grep -nE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' | cut -d: -f1 \\
-    | awk -v n="\${n}" '\$1 > n' | sort -rn | while IFS= read -r num; do
-      "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
-    done || return 1
+  nums "\${have}" | awk -v n="\${n}" '\$1 > n' | sort -rn | while IFS= read -r num; do
+    "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
+  done || return 1
   # The numbers came from one read of the chain: read it once more, and
   # succeed only when it holds exactly the wanted rules of ours.
   have="\$("\${ipt}" -S DOCKER-USER)" || return 1
@@ -403,6 +404,11 @@ cap() {
 # head_ok <chain>: its first n rules are \${want}, word for word.
 head_ok() {
   [ "\$(printf '%s\n' "\$1" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ]
+}
+# nums <chain>: the numbers of its rules that carry the cap's comment, in order.
+nums() {
+  printf '%s\n' "\$1" | grep -- '^-A ' \\
+    | grep -nE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' | cut -d: -f1
 }
 # ours <chain>: how many of its rules carry the cap's comment.
 ours() {
