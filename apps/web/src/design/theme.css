@@ -1706,6 +1706,54 @@ ul.oyl-sections.oyl-game-courses__list {
   max-width: var(--oyl-measure);
 }
 
+/*
+ * The Instance screen is a list–detail route once connected (#3650). Before
+ * that it is one flow, laid out as it was while the route was `sections`: its
+ * view marks the flow `.oyl-instance-flow`, and `main` takes the two rules
+ * above for it.
+ */
+.oyl-main--list-detail:has(> .oyl-instance-flow) {
+  max-width: none;
+  container: oyl-pane / inline-size;
+}
+
+.oyl-main--list-detail:has(> .oyl-instance-flow)
+  > :is(p, details, .oyl-note, [data-oyl-kept-visible]) {
+  max-width: var(--oyl-measure);
+}
+
+/*
+ * A section names addresses — a model service's, a server's — that have no
+ * place to break: at 390 px with the text twice its size the hosted-model
+ * section's consent headline was 423 px wide (#3650, measured in
+ * `list-detail.browser.spec.ts`). Such a word breaks where it must.
+ */
+[data-oyl-instance-section] {
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Owner ruling 2026-12-10 (#3650): a section is headed by its panel's own
+ * heading, not its label above it. Inside the panel's padding that heading sat
+ * 24 px below the list's heading beside it (#730,
+ * `list-detail.browser.spec.ts`), so a section's panels lose their own chrome,
+ * as Settings' do inside its card (§`.oyl-settings-card .oyl-panel`), and sit
+ * on the pane's `surface` as every other list–detail route's detail does. A
+ * rule in `border` divides one panel from the next.
+ */
+[data-oyl-instance-section] > .oyl-panel {
+  background: none;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+}
+
+[data-oyl-instance-section] > .oyl-panel + .oyl-panel {
+  border-top: 1px solid var(--oyl-color-border);
+  margin-top: var(--oyl-space-md);
+  padding-top: var(--oyl-space-md);
+}
+
 .oyl-list-detail__detail {
   container: oyl-pane / inline-size;
 }

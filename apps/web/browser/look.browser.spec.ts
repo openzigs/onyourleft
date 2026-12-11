@@ -59,9 +59,18 @@ import {
 } from '../src/design/tokens';
 import { ALL_ROUTES, hrefFor, type RouteDefinition } from '../src/shell/routes';
 
-/** Every element drawn as a filled tile. A panel inside a Settings card is the card's. */
+/**
+ * A panel that is not drawn as a tile of its own: one inside a Settings card
+ * is the card's, and one heading an Instance section sits on the detail pane's
+ * surface (#3650, owner ruling 2026-12-10; `theme.css`
+ * §`[data-oyl-instance-section] > .oyl-panel`).
+ */
+const PANEL_TILE =
+  '.oyl-panel:not(.oyl-settings-card .oyl-panel, [data-oyl-instance-section] > .oyl-panel)';
+
+/** Every element drawn as a filled tile. */
 const TILES = [
-  'main .oyl-panel:not(.oyl-settings-card .oyl-panel)',
+  `main ${PANEL_TILE}`,
   'main .oyl-pane-list__item',
   'main .oyl-empty-state',
   'main .oyl-settings-card',
@@ -255,7 +264,7 @@ for (const theme of THEMES) {
 
 /** Every tile kind, for the forced-colours edge (#996's review). */
 const FORCED_TILES = [
-  '.oyl-panel:not(.oyl-settings-card .oyl-panel)',
+  PANEL_TILE,
   '.oyl-pane-list__item',
   '.oyl-empty-state',
   '.oyl-settings-card',

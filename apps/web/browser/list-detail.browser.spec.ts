@@ -342,9 +342,11 @@ async function paneHeadingTops(
   page: Page,
 ): Promise<{ readonly list: number | null; readonly detail: number | null }> {
   return page.evaluate(() => {
+    // The first heading DRAWN: Instance keeps every section mounted and
+    // `hidden` but the chosen one (#3650), and a hidden heading has no box.
     const top = (pane: string): number | null =>
-      document
-        .querySelector(`[data-oyl-pane="${pane}"]:not([hidden]) :is(h2, h3)`)
+      [...document.querySelectorAll(`[data-oyl-pane="${pane}"]:not([hidden]) :is(h2, h3)`)]
+        .find((heading) => heading.closest('[hidden]') === null)
         ?.getBoundingClientRect().top ?? null;
     return { list: top('list'), detail: top('detail') };
   });
@@ -1173,6 +1175,11 @@ test.describe('#723 — two panes scroll on their own', () => {
           bounds.faults.some((fault) => fault.includes('does not scroll on its own')),
           `${route.id}: the pre-#723 panes passed the bounds assertion — ${bounds.lines.join('; ')}`,
         ).toBe(true);
+        // #3650: Instance's list is eight rows at most, which never scroll on
+        // their own — the layout's own walk above skips it for that — and
+        // under this control the page's range is its detail's, so a wheel to
+        // the list's end scrolls the whole list off the screen.
+        if (route.id === 'instance') continue;
         const found = await independentScrollFaults(page, route, lines);
         if (found === undefined) continue;
         measured += 1;
@@ -1819,6 +1826,7 @@ test.describe('#1072 — a card carried into its detail', { tag: NIGHTLY }, () =
       await open(page, viewport);
       expect(LIST_DETAIL.map((route) => route.id).sort()).toEqual([
         'activities',
+        'instance',
         'routes',
         'settings',
         'transfer',
@@ -2717,6 +2725,136 @@ test.describe('#3648 — Files’ jobs', () => {
     );
     test.info().annotations.push({ type: 'files-heights', description: heights.join('; ') });
     expect(sideways, 'Files scrolls sideways at 390 px').toEqual([]);
+  });
+});
+
+/**
+ * The connected Instance screen as a list of sections beside the chosen one —
+ * #3650, as Settings (#3642) and Files (#3648) are.
+ *
+ * - **Two panes on the tablet, one on the phone**: on the tablet, with the
+ *   fixture's account changes unread, Your devices is beside the list; on the
+ *   phone the list is the page, with what the server receives under it.
+ * - **The rows are thumb targets**: every row at least 48 px tall, measured.
+ * - **Nothing scrolls sideways** at 390 px with the text twice its size, on
+ *   the list and in every section.
+ * - **Each section's height is published** at 1280×800 (its pane's scroll
+ *   height), 390×844 and 390×844 with the text twice its size (the page's),
+ *   beside the one page's before-figures measured in this harness on `main`
+ *   at `6d82eec0c` over the same fixture: 4,919 px at 1280×800 (6.1 screens),
+ *   9,108 px at 390×844 (10.8) and 35,651 px at twice the text size (42.2),
+ *   where that page was 423 px wide in 390.
+ */
+const INSTANCE_SECTIONS_3650 = ['connection', 'name', 'devices', 'card', 'hosted-model'] as const;
+
+/** The smallest row #3650 allows in the Instance screen's list of sections. */
+const INSTANCE_ROW_FLOOR_PIXELS = 48;
+
+test.describe('#3650 — the connected Instance screen’s sections', () => {
+  for (const [viewport, panes] of [
+    [TABLET_IN_THE_SHELL, '2'],
+    [PHONE, '1'],
+  ] as const) {
+    test(`${panes === '2' ? 'two panes' : 'one pane'} at ${viewport.name}`, async ({ page }) => {
+      await open(page, viewport);
+      const instance = routeById('instance');
+      await visit(page, instance, hrefFor(instance));
+      const read = await page.evaluate(() => {
+        const receives = [...document.querySelectorAll('main h2')].find(
+          (heading) => heading.textContent === 'What the server receives from this app',
+        );
+        return {
+          panes: document.querySelector('main [data-oyl-panes]')?.getAttribute('data-oyl-panes'),
+          rows: document.querySelectorAll('main .oyl-instance-sections > li').length,
+          heading: document.querySelector('main #oyl-selected-heading')?.textContent ?? null,
+          receives:
+            receives !== undefined &&
+            receives.closest('[hidden]') === null &&
+            receives.getBoundingClientRect().height > 0,
+        };
+      });
+      expect(read.panes).toBe(panes);
+      expect(read.rows).toBe(INSTANCE_SECTIONS_3650.length);
+      expect(read.receives, 'what the server receives is not drawn').toBe(true);
+      expect(read.heading).toBe(panes === '2' ? 'Your devices on this instance' : null);
+    });
+  }
+
+  for (const viewport of [PHONE, TABLET_IN_THE_SHELL]) {
+    test(`every row of the list is at least ${String(INSTANCE_ROW_FLOOR_PIXELS)} px tall at ${viewport.name}`, async ({
+      page,
+    }) => {
+      await open(page, viewport);
+      await visit(page, routeById('instance'), hrefFor(routeById('instance')));
+      const rows = await page.evaluate(() =>
+        [...document.querySelectorAll('main .oyl-instance-sections > li')].map((row) => ({
+          text: row.querySelector('a')?.textContent ?? '',
+          height: row.getBoundingClientRect().height,
+        })),
+      );
+      console.log(
+        `[#3650] rows at ${viewport.name}: ` +
+          rows.map((row) => `${row.text} ${row.height.toFixed(0)}`).join(', '),
+      );
+      expect(rows).toHaveLength(INSTANCE_SECTIONS_3650.length);
+      for (const row of rows) {
+        expect(row.height, row.text).toBeGreaterThanOrEqual(INSTANCE_ROW_FLOOR_PIXELS);
+      }
+    });
+  }
+
+  test('nothing scrolls sideways at 390 px with the text twice its size, and each section’s height is published', async ({
+    page,
+  }) => {
+    const heights: string[] = [];
+    const sideways: string[] = [];
+    for (const [name, viewport, large] of [
+      ['1280×800', TABLET_IN_THE_SHELL, false],
+      ['390×844', PHONE, false],
+      ['390×844, text 200 %', PHONE, true],
+    ] as const) {
+      await open(page, viewport);
+      if (large) {
+        await page.evaluate(() => {
+          document.documentElement.style.fontSize = '200%';
+        });
+      }
+      const instance = routeById('instance');
+      for (const hash of [
+        hrefFor(instance),
+        ...INSTANCE_SECTIONS_3650.map((section) => hrefForSelection(instance, section)),
+      ]) {
+        await visit(page, instance, hash);
+        const read = await page.evaluate(() => {
+          const detail = document.querySelector<HTMLElement>(
+            'main [data-oyl-pane="detail"]:not([hidden])',
+          );
+          return {
+            two: document.querySelector('[data-oyl-panes="2"]') !== null,
+            pane: detail?.scrollHeight ?? 0,
+            page: document.documentElement.scrollHeight,
+            wide: document.documentElement.scrollWidth,
+            width: document.documentElement.clientWidth,
+            screen: window.innerHeight,
+          };
+        });
+        const height = read.two ? read.pane : read.page;
+        heights.push(
+          `${name} ${hash}: ${String(Math.round(height))} px, ` +
+            `${(height / read.screen).toFixed(1)} screens`,
+        );
+        if (viewport === PHONE && read.wide > read.width + 0.5) {
+          sideways.push(`${name} ${hash}: ${String(read.wide)} px wide in ${String(read.width)}`);
+        }
+      }
+    }
+    console.log(
+      '[#3650] Instance, before (one page, connected): 4,919 px (6.1 screens) at 1280×800, ' +
+        '9,108 px (10.8) at 390×844, 35,651 px (42.2) at twice the text size. After, each ' +
+        `section:\n  ${heights.join('\n  ')}`,
+    );
+    test.info().annotations.push({ type: 'instance-heights', description: heights.join('; ') });
+    expect(sideways, 'Instance scrolls sideways at 390 px').toEqual([]);
   });
 });
 
