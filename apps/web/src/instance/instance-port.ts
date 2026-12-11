@@ -7,7 +7,7 @@
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method on
  * a port interface (WIRE003) and every export of this file (WIRE002). The
  * production implementation, {@link createInstancePort}, is exported from HERE
- * rather than from a module beside it, so that `main.tsx` is the only
+ * rather than from a module beside it, so that `late-ports.ts` is the only
  * production code that names it — and deleting that wiring is a red
  * `check:wiring`, not a screen that quietly says "not available".
  *
@@ -1646,14 +1646,14 @@ function rememberedSignIn(storage: InstanceStorage): InstanceStorage {
   };
 }
 
-/** The production {@link InstancePort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link InstancePort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createInstancePort(dependencies: InstancePortDependencies): InstancePort {
   const { storage } = dependencies;
   const kit = sealingKit(dependencies);
   const { crypto } = kit;
   /**
    * #3753: the codes shown and not yet typed back. The port is built once
-   * for the app (`main.tsx`), so they outlive the Instance screen; they are
+   * for the app (`late-ports.ts`), so they outlive the Instance screen; they are
    * in memory only, and never written to `storage`.
    */
   let unkeptCodes: readonly string[] | undefined;

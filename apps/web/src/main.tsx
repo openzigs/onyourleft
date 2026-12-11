@@ -24,7 +24,6 @@ import {
   recordingSessionId,
   riderChoiceOf,
   routeId,
-  webCryptoSha256,
   type AthleteRecord,
 } from '@onyourleft/store';
 
@@ -74,7 +73,9 @@ import { readMusicAndMaster } from './game/audio-mix';
 import { readMenuSoundPreference } from './shell/menu-sound-preference';
 import { sharedCueOutput } from './game/web-audio';
 import { deviceStorage } from './game/hud/announce-preference';
-import { preloadViewGroups } from './shell/lazy-view';
+import { preloadViewGroups, viewsAlsoWaitFor } from './shell/lazy-view';
+import { lateSlot, lateSlots, loadOnce } from './shell/late-slot';
+import type { LateParts, SealedPorts, StoredPorts } from './late-ports';
 import { FirstRender, launchRelease, launchRootOptions } from './shell/launch';
 import { endIntro, INTRO_ID, LESS_MOTION_QUERY } from './shell/intro';
 import { hrefFor, matchHash, routeById } from './shell/routes';
@@ -99,22 +100,9 @@ import {
 } from './camera/browser-camera';
 import { readAnalysisEndpoint } from './camera/analysis-endpoint';
 import { riderAnalysisPort, riderAnalysisSource } from './camera/analysis-transport';
-import {
-  createInstanceAnalysis,
-  instanceAnalysisEraser,
-  pendingJobForgetter,
-} from './ride-analysis/instance-analysis';
-import type { InstanceAnalysisPort } from './ride-analysis/instance-analysis-port';
-import {
-  createHostedSettingsPort,
-  readHostedOffer,
-  sendMaskingGuard,
-} from './ride-analysis/hosted-settings';
-import type { HostedSettingsPort } from './ride-analysis/hosted-settings-port';
+import { instanceAnalysisEraser, pendingJobForgetter } from './ride-analysis/instance-analysis';
 import { jobSessionOf } from './ride-analysis/instance-job';
 import { createReplanPort, type ReplanPort } from './workout/replan-port';
-import { createModelTacticsPort, type ModelTacticsPort } from './game/lap-race/model-tactics-port';
-import { readMaskingGuard } from '@onyourleft/analysis';
 import { keepThisRide } from './camera/keep';
 import { discardKeptFramesWithTheRide } from './camera/kept-frame-discard';
 import {
@@ -125,23 +113,11 @@ import {
 import { shellCameraNotice } from './camera/shell-camera';
 import { CameraController } from './camera/session';
 import { documentForeground, SecureWindow, shellSecureWindowPort } from './camera/secure-window';
-import { workerPoseEstimator } from './camera/pose-estimator';
-import { chooseSideAnalyser, readSideAnalyserOnComputer } from './camera/side-analyser';
-import {
-  instancePoseEstimator,
-  readSideInstanceChoice,
-  sideInstanceHostedService,
-  sidePictureSessionOf,
-} from './camera/instance-pose';
-import type { SideInstancePicturesPort } from './camera/side-instance-port';
-import type { SidePoseEstimator } from './camera/side-analysis-port';
-import { hostedKeyServiceReader } from './instance/hosted-service';
-import { SideAnalysis } from './camera/side-analysis';
 import { sideReportKeeper } from './camera/side-report-keeper';
 import { sideSnapshotKeeper } from './camera/snapshot-keeper';
 import type { SideSnapshotPort } from './camera/side-snapshot-port';
 import type { RideSnapshotsPort } from './detail/ride-snapshots-port';
-import { sidePairingPort } from './camera/side-link';
+import type { SidePairingPort } from './camera/side-pairing-port';
 import { sideLinkAvailable } from './camera/side-link-transport';
 import type { SignalStrengthPort } from './ride/signal-port';
 import type { BatteryLevelPort } from './ride/battery-port';
@@ -165,7 +141,6 @@ import type { MatchPort } from './segments/match-port';
 import type { SegmentPort } from './segments/store-port';
 import type { RoutePort } from './routes/store-port';
 import type { WorkoutPort } from './workouts/store-port';
-import { raceRouteOf } from './detail/race-consent';
 import type { DetailPort } from './detail/store-port';
 import { browserBasemapConfig } from './map/basemap';
 import { readMapTilesChoice } from './map/tiles-preference';
@@ -185,31 +160,14 @@ import type { CalorieInputsPort } from './athlete/calorie-inputs-port';
 import { calorieRiderFor } from './athlete/calorie-inputs';
 import type { WorkoutGoalsPort } from './workout-goals/workout-goals-port';
 import type { RiderTextPort } from './rider-text/rider-text-port';
-import {
-  createInstancePort,
-  heldInstanceSession,
-  heldSealedSession,
-  instanceEraser,
-  type InstancePort,
-} from './instance/instance-port';
+import { heldInstanceSession, heldSealedSession, instanceEraser } from './instance/instance-port';
 import { loadedFromShell, type LoadedFrom } from './instance/instance-pin';
-import { readInstanceAccount } from './instance/sign-in';
-import { createModerationPort, type ModerationPort } from './instance/moderation-port';
-import { createOperatePort, type OperatePort } from './instance/operate-port';
-import { createStatementsPort, type StatementsPort } from './instance/statements-port';
-import { createBlocksPort, type BlocksPort } from './instance/blocks-port';
-import { createSyncPort, type SyncPort } from './instance/sync-port';
-import { createGhostPort, type GhostPort } from './instance/ghost-port';
-import { createPacerPort, type PacerPort } from './instance/pacer-port';
-import { createLeaderboardPort, type LeaderboardPort } from './instance/leaderboard-port';
+import type { GhostPort } from './instance/ghost-port';
+import type { PacerPort } from './instance/pacer-port';
 import { createRoutingPort, type RoutingPort } from './instance/routing-port';
 import { browserRoutingGraphConfig } from './routing/browser-graph';
 import { routingTiers } from './routing/tiers';
 import { valhallaBrowserProvider } from './routing/valhalla-browser-provider';
-import { rideSummaryOf } from './ride-analysis/ride-summary';
-import { documentForegroundPort } from './net/foreground-port';
-import { createRoomPort, type RoomPort } from './net/room-port';
-import { createRoomsPort, type RoomsPort } from './net/rooms-port';
 import type { AthleteMassPort } from './athlete/store-port';
 
 const found = document.getElementById('root');
@@ -906,10 +864,10 @@ async function loadGameRenderer(): Promise<GameRenderer> {
 function buildGamePort(
   rideController: RideController | undefined,
   ghosts: GhostPort | undefined,
+  pacers: PacerPort | undefined,
   corridors: WorldCorridorPort,
 ): GamePort {
   const store = localStore();
-  const pacers = buildPacerPort();
   return {
     // #2712, ADR 0072: the AI pacer, only through the instance. No instance,
     // no choice: `pacers` is undefined or says it is not offered. ⚠️ An
@@ -1292,35 +1250,6 @@ function buildReplanPort(): ReplanPort | undefined {
   });
 }
 
-/**
- * AI bots in a lap race (#2710, ADR 0071): the ONE production place the
- * tactics port is built, so `check:wiring` reports `createModelTacticsPort` if
- * this goes. Over the sealed session the Connect screen keeps (#1192) and the
- * one instance module (ADR 0036 D-3 (a)): the tactics routes are sealed-only,
- * so a device with no sealed session sends nothing, and its races are seeded.
- *
- * `undefined` where there is no `localStorage` or no WebCrypto, as the
- * re-plan port beside it.
- */
-function buildTacticsPort(): ModelTacticsPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const sealed = heldSealedSession({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-  return createModelTacticsPort({
-    session: async () => {
-      const held = await sealed();
-      return held.kind === 'open'
-        ? { kind: 'open', channel: held.sealed, token: held.token }
-        : { kind: 'closed' };
-    },
-  });
-}
-
 /** The workout goals panel's port (#1237): the local store, scoped to the local athlete. */
 function buildWorkoutGoalsPort(): WorkoutGoalsPort {
   return {
@@ -1328,27 +1257,6 @@ function buildWorkoutGoalsPort(): WorkoutGoalsPort {
     athleteId: LOCAL_ATHLETE,
     now: () => unixSeconds(Math.floor(Date.now() / 1000)),
   };
-}
-
-/**
- * The Connect screen's port (#777): the ONE production place an instance port
- * is built, so `check:wiring` reports `createInstancePort` if this goes.
- *
- * `undefined` where there is no `localStorage` to keep a sign-in in, or no
- * WebCrypto to sign with: the screen then says it cannot connect here rather
- * than offering a Connect button that cannot work.
- */
-function buildInstancePort(): InstancePort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createInstancePort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    ensureLocalAthlete: () =>
-      ensureLocalAthlete(localStore(), unixSeconds(Math.floor(Date.now() / 1000))),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
 }
 
 /**
@@ -1361,51 +1269,31 @@ function loadedFrom(): LoadedFrom {
 }
 
 /**
- * The Instance screen's sync port (#1195): the ONE production place a sync
- * port is built, so `check:wiring` reports `createSyncPort` — and through it
- * `syncWithInstance` and `admitDeviceKey` — if this goes. Over the sealed
- * session the Connect screen keeps, through the one instance module (ADR 0036
- * D-3 (a)); a device with no instance sees no sync and sends nothing, and one
- * with no card sends nothing either (ADR 0047 D-14 Q1, Q7).
- *
- * The ride summary is bound ONCE here, so its cache outlives a sync (#928's
- * review). `undefined` where there is no `localStorage` or no WebCrypto.
+ * What each of `late-ports.ts`' sealed ports is called if it is read before it
+ * arrives (`shell/late-slot.ts`). Every key of {@link SealedPorts}, or this
+ * does not compile.
  */
-function buildSyncPort(): SyncPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createSyncPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    store: localStore,
-    athleteId: LOCAL_ATHLETE,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    rideSummary: rideSummaryOf(localStore(), LOCAL_ATHLETE),
-    newDocumentId: () => globalThis.crypto.randomUUID(),
-    // #331: the race offer is decided here, against this device's zones.
-    raceRoute: raceRouteOf(localStore(), LOCAL_ATHLETE, webCryptoSha256),
-  });
-}
+const SEALED_PORTS = {
+  instance: 'instance',
+  moderation: 'moderation',
+  operate: 'operate',
+  statements: 'statements',
+  blocks: 'blocks',
+  sync: 'sync',
+  hostedSettings: 'hosted settings',
+  instanceAnalysis: 'instance write-up',
+  sidePictures: 'side camera pictures',
+  boards: 'leaderboard',
+  ghosts: 'rider ghost',
+  pacers: 'AI pacer',
+  tactics: 'lap race tactics',
+} as const satisfies { readonly [K in keyof SealedPorts]-?: string };
 
-/**
- * The trainer game's way to the AI pacer (#2712, ADR 0072): the ONE production
- * place a pacer port is built, so `check:wiring` reports `createPacerPort` if
- * this goes. Over the sealed session the Connect screen keeps, through the one
- * instance module (ADR 0036 D-3 (a)); a device with no instance is offered no
- * AI pacer and sends nothing.
- */
-function buildPacerPort(): PacerPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createPacerPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
+/** {@link SEALED_PORTS}, for the room ports. */
+const STORED_PORTS = {
+  room: 'room',
+  rooms: 'rooms',
+} as const satisfies { readonly [K in keyof StoredPorts]-?: string };
 
 /**
  * The route planner's roads (#2008): the ONE production place a routing port
@@ -1445,172 +1333,6 @@ function buildRouting(): RoutingProvider | undefined {
     instance: buildRoutingPort(),
     browser: graph === undefined ? undefined : () => valhallaBrowserProvider({ graph, mapTilesOn }),
     heights: buildRouteHeights(),
-  });
-}
-
-/**
- * The trainer game's way to another rider's ghost (#331): the ONE production
- * place a ghost port is built, so `check:wiring` reports `createGhostPort` if
- * this goes. Over the sealed session the Connect screen keeps, through the one
- * instance module (ADR 0036 D-3 (a)); a device with no instance is offered no
- * such ghost and sends nothing.
- */
-function buildGhostPort(): GhostPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createGhostPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The segment screens' way to the rider's instance's segments and boards
- * (#68): the ONE production place a leaderboard port is built, so
- * `check:wiring` reports `createLeaderboardPort` if this goes. Over the sealed
- * session the Connect screen keeps, through the one instance module (ADR 0036
- * D-3 (a)); a device with no instance is offered none of it and sends nothing.
- */
-function buildLeaderboardPort(): LeaderboardPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createLeaderboardPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    store: localStore,
-    athleteId: LOCAL_ATHLETE,
-  });
-}
-
-/**
- * The Moderation screen's port (#955): the ONE production place a moderation
- * port is built, so `check:wiring` reports `createModerationPort` if this goes.
- * Over the session the Connect screen keeps, through the one instance module
- * (ADR 0036 D-3 (a)); a device signed in to nothing sends nothing.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildModerationPort(): ModerationPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  // Every moderator route is sealed and signed by this device's key (#1192).
-  return createModerationPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The Operate area's port (#2603): the ONE production place an operate port
- * is built, so `check:wiring` reports `createOperatePort` if this goes. Over
- * the session the Connect screen keeps, sealed, through the one instance
- * module (ADR 0036 D-3 (a)); a device signed in to nothing sends nothing.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildOperatePort(): OperatePort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  // Every Operate route is sealed and signed by this device's key (#2602).
-  return createOperatePort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The statements of reasons about this rider's account (#910): the ONE
- * production place a statements port is built, so `check:wiring` reports
- * `createStatementsPort` if this goes. Over the instance this device
- * connected to, through the one instance module (ADR 0036 D-3 (a)); a device
- * connected to none sends nothing. It signs a suspended rider's way-out
- * session with this device's key, as signing in does.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildStatementsPort(): StatementsPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createStatementsPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    ensureLocalAthlete: () =>
-      ensureLocalAthlete(localStore(), unixSeconds(Math.floor(Date.now() / 1000))),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The riders this rider blocked (#1529): the ONE production place a blocks
- * port is built, so `check:wiring` reports `createBlocksPort` if this goes.
- * Over the session the Connect screen keeps, sealed and signed by this
- * device's key, through the one instance module (ADR 0036 D-3 (a)); a device
- * signed in to nothing sends nothing.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildBlocksPort(): BlocksPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  return createBlocksPort({
-    storage: localStorage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The game's room port (#782, #783): the ONE production place a room port is
- * built, so `check:wiring` reports `createRoomPort` if this goes. Over the
- * instance this device signed in to (`instance/instance-port.ts`), through the
- * one instance module (ADR 0036 D-3 (a)); a device signed in to none sends
- * nothing and rides alone. A joined room holds the ride controller's
- * foreground service in the Android shell, so the socket survives the screen
- * going off (#524). The page's own visibility and `online` are its app state
- * (#3750): a room looks at its link when the app comes back to the front.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildRoomPort(rideController: RideController | undefined): RoomPort | undefined {
-  if (typeof localStorage === 'undefined') return undefined;
-  return createRoomPort({
-    storage: localStorage,
-    // #1210: the ticket is sealed, signed by this device's key (ADR 0047 D-7 phase 2).
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    foreground: documentForegroundPort({ document, window }),
-    ...(rideController === undefined ? {} : { keepAlive: () => rideController.keepAliveForRoom() }),
-  });
-}
-
-/**
- * A rider's rooms (#784, #785): making one on your own route, joining one by
- * its code, starting a race and reading its result — the ONE production place
- * a rooms port is built, so `check:wiring` reports `createRoomsPort` if this
- * goes. Over the instance this device signed in to, through the one instance
- * module (ADR 0036 D-3 (a)); the privacy zones a route is checked against are
- * read from this device's store, before anything is sent.
- *
- * `undefined` where there is no `localStorage` to read a sign-in from.
- */
-function buildRoomsPort(): RoomsPort | undefined {
-  if (typeof localStorage === 'undefined') return undefined;
-  return createRoomsPort({
-    storage: localStorage,
-    // #1210: every room route is sealed, signed by this device's key (ADR 0047 D-7 phase 2).
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    zones: () => localStore().listPrivacyZones(LOCAL_ATHLETE),
   });
 }
 
@@ -1672,142 +1394,6 @@ async function buildRiderAnalysis(): Promise<() => ReturnType<typeof riderAnalys
     async () => (await import('@onyourleft/mobile')).capacitorAnalysisPost(),
     readAnalysisEndpoint,
   );
-}
-
-/**
- * A write-up asked of the rider's instance (#1102, ADR 0046 D-1): the ONE
- * production place it is built, so `check:wiring` reports
- * `createInstanceAnalysis` if this goes. Over the sealed session the Connect
- * screen keeps (#1192), through the one instance module (ADR 0036 D-3 (a)); a
- * device signed in to nothing is told so and sends nothing.
- *
- * The camera's consent is read at the press, as `buildRideAnalysis` reads it.
- * The recording is watched so the page lets go of a job while a ride is
- * recorded (ADR 0035 D-8), and the job carries on on the instance.
- *
- * `undefined` where there is no `localStorage` or no WebCrypto, as the
- * Connect screen's port.
- */
-function buildInstanceAnalysis(
-  camera: CameraController | undefined,
-  rideController: RideController | undefined,
-): InstanceAnalysisPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const storage = localStorage;
-  const sealed = heldSealedSession({
-    storage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-  return createInstanceAnalysis({
-    store: localStore(),
-    athleteId: LOCAL_ATHLETE,
-    connected: () => heldInstanceSession(storage) !== undefined,
-    session: async () => jobSessionOf(await sealed()),
-    cameraConsented: () => camera?.state().consent.local ?? false,
-    now: () => unixSeconds(Math.floor(Date.now() / 1000)),
-    pending: storage,
-    syncBase: localStore(),
-    // #1251: hosted is offered only where the instance last said it holds the
-    // rider's own key and their consent naming it, and its masking list is
-    // made current before every hosted job.
-    hosted: {
-      endpoint: () => readHostedOffer(storage, readInstanceAccount(storage)?.origin),
-      sendGuard: (session) =>
-        sendMaskingGuard(session.channel, session.token, () =>
-          readMaskingGuard(localStore(), LOCAL_ATHLETE),
-        ),
-    },
-    ...(rideController === undefined
-      ? {}
-      : {
-          ride: {
-            inProgress: () => rideInProgress(rideController.getSnapshot().phase),
-            subscribe: (listener) => rideController.subscribe(listener),
-          },
-        }),
-  });
-}
-
-/**
- * A hosted model service on the rider's own key, held by their instance
- * (#1251): the ONE production place its port is built, so `check:wiring`
- * reports `createHostedSettingsPort` if this goes. Over the sealed session the
- * Connect screen keeps (#1192) and the one instance module (ADR 0036 D-3 (a)):
- * every route it calls is sealed-only, so a device with no sealed session
- * sends nothing and the section says why.
- *
- * `undefined` where there is no `localStorage` or no WebCrypto, as the
- * Connect screen's port.
- */
-function buildHostedSettings(): HostedSettingsPort | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const storage = localStorage;
-  return createHostedSettingsPort({
-    session: heldSealedSession({
-      storage,
-      loadedFrom: loadedFrom(),
-      signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-    }),
-    storage,
-    guard: () => readMaskingGuard(localStore(), LOCAL_ATHLETE),
-  });
-}
-
-/**
- * The rider's instance, for the side camera's pictures (#1106): what the
- * Camera page asks about it, and the estimator that sends it a picture. The
- * ONE production place either is built.
- *
- * ⚠️ **What holds each hand-off, and the one nothing does.** The port's two
- * methods are watched by `check:wiring` (`side-instance-port.ts`), so a view
- * that stops calling one is a red run. The estimator reaches a pairing through
- * `chooseSideAnalyser`'s REQUIRED `instance` key, so leaving it out does not
- * compile. `shell/AppShell.test.tsx` holds the shell handing the port on to
- * the Camera page. **This file handing the port to the shell is held by
- * nothing but a reader**: `sidePictures` is an optional prop, as
- * `sidePairing` beside it is.
- *
- * ⚠️ **Sealed, or nothing.** Both go through the sealed session the Connect
- * screen keeps (`heldSealedSession`, #1192) and the one instance module (ADR
- * 0036 D-3 (a)): there is no plaintext call here to fall back to, so a device
- * with no sealed session sends no picture and the screen says so.
- *
- * `undefined` where there is no `localStorage` or no WebCrypto, as the
- * Connect screen's port.
- */
-function buildSidePictures():
-  | { readonly port: SideInstancePicturesPort; readonly estimator: () => SidePoseEstimator }
-  | undefined {
-  if (typeof localStorage === 'undefined' || globalThis.crypto?.subtle === undefined) {
-    return undefined;
-  }
-  const storage = localStorage;
-  const sealed = heldSealedSession({
-    storage,
-    loadedFrom: loadedFrom(),
-    signingKey: () => ensureDeviceSigningKey(localStore(), LOCAL_ATHLETE),
-  });
-  // The instance signed in to NOW: what the rider agreed to is stored against
-  // its address, so it does not carry over to another instance.
-  const origin = (): string | undefined =>
-    heldInstanceSession(storage) === undefined ? undefined : readInstanceAccount(storage)?.origin;
-  return {
-    port: {
-      sideInstanceOrigin: origin,
-      askHostedPictureService: hostedKeyServiceReader(sealed),
-    },
-    estimator: () =>
-      instancePoseEstimator({
-        // Read for every picture: switching it off stops the next one.
-        choice: () => readSideInstanceChoice(origin()),
-        session: async () => sidePictureSessionOf(await sealed()),
-      }),
-  };
 }
 
 /**
@@ -1932,30 +1518,13 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
   // ride's snapshots, so the snapshots hold it with no camera at all.
   const secureWindow = await buildSecureWindow();
   const camera = await buildCameraController(riderAnalysis, secureWindow);
-  // #529. One per tab, like the camera: the tablet's pairing is held by the
-  // port so that leaving the Camera screen to ride does not end it. None
-  // where there is no WebRTC — both side-camera screens then say so.
-  //
-  // #530. Each pairing's pictures are looked at on THIS device by the pose
-  // model in a worker, made on the first picture — so a pairing that never
-  // films loads no model — and the framing reference is the local athlete's
-  // (ADR 0033 D-7). ⚠️ The `analyse` option is optional, so leaving it out
-  // here is well typed and `check:wiring` cannot see it (§Limits' third
-  // entry): the pairing would carry pictures that nothing looked at.
-  // `camera/side-link.test.ts` §"pictures" is what drives the option; this
-  // line is what supplies it.
   const platform = await buildPlatform(capabilities, camera);
   const rideController = platform.rideController;
   // #1539: after the ride controller, whose recording stops a corridor read.
   const worldCorridorPort = buildWorldCorridorPort(rideController);
-  // #1102: built once, after the ride controller it watches.
-  const instanceAnalysis = buildInstanceAnalysis(camera, rideController);
-  // #388. Each pairing's post-ride report, saved with the ride it filmed —
-  // the ride controller is what says which ride that is, which is why the
-  // pairing is built after it. ⚠️ `reports` is optional too, so leaving it out
-  // is green in `check:wiring` for the same reason `analyse` is:
-  // `camera/side-analysis.test.ts` §"the post-ride report" drives the option,
-  // and this line is what supplies it.
+  // #388. Each side-camera pairing's post-ride report, saved with the ride it
+  // filmed — the ride controller is what says which ride that is, which is
+  // why the pairing (`late-ports.ts`) is built after it and handed this.
   // With no ride controller there is no ride to save a report with, so none
   // is made.
   const sideReports =
@@ -1991,67 +1560,61 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           newFrameId: () => globalThis.crypto.randomUUID(),
           now: browserClock,
         });
-  // #1106: built once, so every pairing asks the same sealed session.
-  const sidePictures = buildSidePictures();
-  const sidePairing = sideLinkAvailable()
-    ? sidePairingPort({
-        // #557: the tablet stays awake while it pairs and while it is paired.
-        screenLock: browserScreenLockSource(platformWakeLock()),
-        analyse: (control) => {
-          // #553, ADR 0033 D-11: the rider's computer instead of this tablet's
-          // model, only when the rider switched the side camera over to it AND
-          // their computer is saved and switched on. Chosen once per pairing,
-          // and re-read for every picture so switching off stops the next one.
-          // #1106: or the rider's instance, sealed, when they switched the
-          // side camera over to it and this device is signed in to one.
-          const analyser = chooseSideAnalyser({
-            onComputer: () => readSideAnalyserOnComputer(),
-            computer: riderAnalysis,
-            tablet: () => workerPoseEstimator(),
-            onInstance: () =>
-              readSideInstanceChoice(sidePictures?.port.sideInstanceOrigin()) !== undefined,
-            instance: sidePictures?.estimator,
-          });
-          return new SideAnalysis({
-            control,
-            estimator: analyser.estimator,
-            place: analyser.place,
-            // #2175: the screen names the hosted service pictures go on to.
-            hostedService:
-              analyser.place === 'instance'
-                ? () =>
-                    sideInstanceHostedService(
-                      readSideInstanceChoice(sidePictures?.port.sideInstanceOrigin()),
-                    )
-                : undefined,
-            references: { store: localStore(), athleteId: LOCAL_ATHLETE },
-            reports: sideReports,
-          });
-        },
-      })
-    : undefined;
   // Read once: two calls would be two reads of a global for one prop.
   const storage = platformStorage();
-  // Built once: a port per render would make the Connect screen re-read the instance on every draw.
-  const instance = buildInstancePort();
-  // #955: built once, for the Connect screen's reason above.
-  const moderation = buildModerationPort();
-  // #2603: built once, for the Connect screen's reason above.
-  const operate = buildOperatePort();
-  // #910: what a moderator decided about this rider's account, and why.
-  const statements = buildStatementsPort();
-  // #1529: the riders this rider blocked, to undo a block by.
-  const blocks = buildBlocksPort();
-  // #1195: built once, so a second press joins the sync already running.
-  const sync = buildSyncPort();
-  // #1251: built once, for the Connect screen's reason above.
-  const hostedSettings = buildHostedSettings();
-  // #782: built once, for the Connect screen's reason above.
-  const room = buildRoomPort(rideController);
-  // #784, #785: built once, for the same reason.
-  const rooms = buildRoomsPort();
-  // #2710: AI bots, built once, for the same reason.
-  const tactics = buildTacticsPort();
+  // #4147: what only a lazily loaded view reads is built in a chunk of its own
+  // (`late-ports.ts` says what and why), after the first paint. `AppShell` is
+  // handed a stand-in for each port now (`shell/late-slot.ts`), and every view
+  // group's load waits for that chunk, so no view reads a stand-in before it
+  // is filled. Which exist is decided here and now, because `AppShell` is
+  // given a stand-in or nothing: the sealed ports where there is a
+  // `localStorage` to keep a sign-in in and WebCrypto to sign with, the room
+  // ports where there is a `localStorage`, and the side camera's pairing where
+  // there is WebRTC — #529, and both side-camera screens say so where there is
+  // none.
+  const signInStorage = typeof localStorage === 'undefined' ? undefined : localStorage;
+  const lateParts: LateParts = {
+    sealed: globalThis.crypto?.subtle === undefined ? undefined : signInStorage,
+    stored: signInStorage,
+    sidePairing: sideLinkAvailable(),
+  };
+  const sealed = lateParts.sealed === undefined ? undefined : lateSlots<SealedPorts>(SEALED_PORTS);
+  const stored = lateParts.stored === undefined ? undefined : lateSlots<StoredPorts>(STORED_PORTS);
+  const sidePairingSlot = lateParts.sidePairing
+    ? lateSlot<SidePairingPort>('side camera pairing')
+    : undefined;
+  viewsAlsoWaitFor(
+    loadOnce(async () => {
+      const late = await import('./late-ports');
+      const built = late.buildLatePorts(
+        {
+          store: localStore,
+          loadedFrom: loadedFrom(),
+          camera,
+          rideController,
+          riderAnalysis,
+          sideReports,
+        },
+        lateParts,
+      );
+      if (built.sealed !== undefined) sealed?.fill(built.sealed);
+      if (built.stored !== undefined) stored?.fill(built.stored);
+      if (built.sidePairing !== undefined) sidePairingSlot?.fill(built.sidePairing);
+    }),
+  );
+  const instance = sealed?.ports.instance;
+  const moderation = sealed?.ports.moderation;
+  const operate = sealed?.ports.operate;
+  const statements = sealed?.ports.statements;
+  const blocks = sealed?.ports.blocks;
+  const sync = sealed?.ports.sync;
+  const hostedSettings = sealed?.ports.hostedSettings;
+  const instanceAnalysis = sealed?.ports.instanceAnalysis;
+  const sidePictures = sealed?.ports.sidePictures;
+  const tactics = sealed?.ports.tactics;
+  const room = stored?.ports.room;
+  const rooms = stored?.ports.rooms;
+  const sidePairing = sidePairingSlot?.port;
   // #946: the menus' sounds, over the ONE audio output the ride's sounds use
   // (one context for the app). The rider's choice is read at each press, so
   // Settings' switch is heard on the very next one.
@@ -2120,7 +1683,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           {...(sidePairing === undefined ? {} : { sidePairing })}
           {...(sideSnapshots === undefined ? {} : { sideSnapshots })}
           rideSnapshots={buildRideSnapshotsPort(secureWindow)}
-          {...(sidePictures === undefined ? {} : { sidePictures: sidePictures.port })}
+          {...(sidePictures === undefined ? {} : { sidePictures })}
           otherPlayer={platform.otherPlayer}
           settings={buildUnitsPort()}
           athleteMass={buildAthleteMassPort()}
@@ -2180,8 +1743,13 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           ridingPlace={async () => ridingPlace(localStore(), LOCAL_ATHLETE)}
           workouts={buildWorkoutPort()}
           efforts={buildEffortPort()}
-          boards={buildLeaderboardPort()}
-          game={buildGamePort(rideController, buildGhostPort(), worldCorridorPort)}
+          boards={sealed?.ports.boards}
+          game={buildGamePort(
+            rideController,
+            sealed?.ports.ghosts,
+            sealed?.ports.pacers,
+            worldCorridorPort,
+          )}
           gameTrainer={buildGameTrainerPort(rideController)}
           gameRenderer={loadGameRenderer}
           screenLock={browserScreenLockSource(platformWakeLock())}

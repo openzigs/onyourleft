@@ -11,7 +11,7 @@
  * it — can cancel it, picks it up again after a dropped connection or a
  * reopened page, and, when it succeeds, screens the write-up on this device,
  * saves it and tells the instance so. `instance-analysis.ts` §
- * `createInstanceAnalysis` implements it and `main.tsx` builds it.
+ * `createInstanceAnalysis` implements it and `late-ports.ts` builds it.
  *
  * ## Why a `*-port.ts`
  *

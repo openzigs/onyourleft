@@ -249,7 +249,7 @@ function codeOf(body: unknown): unknown {
   return record(record(body)?.error)?.code;
 }
 
-/** The production {@link StatementsPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link StatementsPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createStatementsPort(dependencies: StatementsPortDependencies): StatementsPort {
   const accountSession = heldAccountSession(dependencies);
   const wayOut = sessionlessSealed(dependencies);

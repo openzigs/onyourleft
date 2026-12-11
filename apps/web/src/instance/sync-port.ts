@@ -15,7 +15,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method of
  * {@link SyncPort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createSyncPort}.
+ * `late-ports.ts` is the only production code that names {@link createSyncPort}.
  *
  * ## Nothing for a rider with no instance
  *
@@ -73,7 +73,7 @@ import {
 export type SyncPortStore = SyncStore & Pick<ActivityStore, 'putTrustedDeviceKey'>;
 
 export interface SyncPortDependencies extends SealingDependencies {
-  /** The local store, asked for at each use: `localStore()` in `main.tsx`. */
+  /** The local store, asked for at each use: `localStore()` in `main.tsx`, handed to `late-ports.ts`. */
   readonly store: () => SyncPortStore;
   readonly athleteId: AthleteId;
   /** The zone a pulled ride is imported in when its record names none it can use. */
@@ -87,7 +87,7 @@ export interface SyncPortDependencies extends SealingDependencies {
   readonly newDocumentId: () => string;
   /**
    * The route a ride is offered to be raced on, or `null` (#331) —
-   * `detail/race-consent.ts` §`raceRouteOf`, bound in `main.tsx`.
+   * `detail/race-consent.ts` §`raceRouteOf`, bound in `late-ports.ts`.
    */
   readonly raceRoute: (activityId: ActivityId) => Promise<string | null>;
 }
@@ -167,7 +167,7 @@ export function answeringTransport(transport: SyncTransport): SyncTransport {
   };
 }
 
-/** The production {@link SyncPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link SyncPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
   const session = heldSealedSession(dependencies);
   const now = (): number => (dependencies.now ?? (() => Date.now()))();

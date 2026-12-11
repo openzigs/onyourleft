@@ -6,7 +6,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method
  * of {@link PacerPort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createPacerPort}.
+ * `late-ports.ts` is the only production code that names {@link createPacerPort}.
  *
  * ## What leaves, and what comes back
  *
@@ -180,7 +180,7 @@ export function parsePacerReply(status: number, body: unknown): PacerReply {
   return REFUSALS.has(code) ? { kind: 'refused' } : { kind: 'failed' };
 }
 
-/** The production {@link PacerPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link PacerPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createPacerPort(dependencies: PacerPortDependencies): PacerPort {
   const session = heldSealedSession(dependencies);
 
