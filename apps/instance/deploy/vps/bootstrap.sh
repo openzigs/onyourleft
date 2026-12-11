@@ -357,7 +357,7 @@ connection_cap() {
 # cap on concurrent connections to 80 and 443, at the head of Docker's
 # DOCKER-USER chain: ${VPS_CONNECTION_CAP} from one IPv4 address; ${VPS_CONNECTION_CAP} from one IPv6 /64
 # and ${VPS_CONNECTION_CAP_48} from one /48. Run by ${CONN_CAP_UNIT} after Docker starts.
-# Logs nothing.
+# Logs no packet and no address.
 set -uf
 # cap <iptables|ip6tables> <its rules, as \`-S\` prints them, one a line>
 cap() {
@@ -365,32 +365,55 @@ cap() {
   want="\$2"
   n="\$((\$(printf '%s\n' "\${want}" | wc -l)))"
   have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-  # Already the head of the chain, word for word, with no other copy: done.
-  if [ "\$(printf '%s\n' "\${have}" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ] \\
-    && [ "\$(printf '%s\n' "\${have}" | grep -cE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)')" -eq "\${n}" ]; then
-    return 0
-  fi
-  # Otherwise the wanted ones go in at the head, in order, FIRST; only once
-  # the kernel shows them there does every other rule of ours go (an older
-  # cap, one pushed down the chain, a copy), by its number, from the bottom
-  # up so that no number moves. So the chain is never without a cap (#4157):
+  # Unless they head it already, the wanted ones go in at the head, in order,
+  # FIRST; only once the kernel shows them there does every other rule of
+  # ours go (an older cap, one pushed down the chain, a copy), by its number,
+  # from the bottom up so that no number moves. So the chain is never without a cap (#4157):
   # a step that fails leaves the old cap, or the new one, in place.
-  i=1
-  printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
-    # shellcheck disable=SC2086 # the rule's words, as iptables prints them
-    "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
-    i=\$((i + 1))
-  done || return 1
-  have="\$("\${ipt}" -S DOCKER-USER)" || return 1
-  [ "\$(printf '%s\n' "\${have}" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ] || return 1
+  # A head that is already the wanted rules is kept, with its counts, and
+  # nothing is inserted (a retry after a failed delete adds nothing); and a
+  # chain already holding more than twice n rules of ours gets no more, so
+  # rules do not grow on repeated failures.
+  if ! head_ok "\${have}"; then
+    if [ "\$(ours "\${have}")" -gt "\$((2 * n))" ]; then
+      echo "\${ipt}: DOCKER-USER already holds \$(ours "\${have}") rules of the cap; not adding more" >&2
+      return 1
+    fi
+    i=1
+    printf '%s\n' "\${want}" | sed -n 's/^-A DOCKER-USER //p' | while IFS= read -r rule; do
+      # shellcheck disable=SC2086 # the rule's words, as iptables prints them
+      "\${ipt}" -I DOCKER-USER "\${i}" \${rule} || exit 1
+      i=\$((i + 1))
+    done || return 1
+    have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+    head_ok "\${have}" || return 1
+  fi
+  # Already the head of the chain, word for word, with no other copy: done.
+  [ "\$(ours "\${have}")" -eq "\${n}" ] && return 0
   printf '%s\n' "\${have}" | grep -- '^-A ' \\
     | grep -nE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)' | cut -d: -f1 \\
     | awk -v n="\${n}" '\$1 > n' | sort -rn | while IFS= read -r num; do
       "\${ipt}" -D DOCKER-USER "\${num}" || exit 1
-    done
+    done || return 1
+  # The numbers came from one read of the chain: read it once more, and
+  # succeed only when it holds exactly the wanted rules of ours.
+  have="\$("\${ipt}" -S DOCKER-USER)" || return 1
+  head_ok "\${have}" && [ "\$(ours "\${have}")" -eq "\${n}" ]
 }
-cap iptables '$(vps_connection_cap_rules 4)' \\
-  && cap ip6tables '$(vps_connection_cap_rules 6)'
+# head_ok <chain>: its first n rules are \${want}, word for word.
+head_ok() {
+  [ "\$(printf '%s\n' "\$1" | grep -- '^-A ' | sed -n "1,\${n}p")" = "\${want}" ]
+}
+# ours <chain>: how many of its rules carry the cap's comment.
+ours() {
+  printf '%s\n' "\$1" | grep -cE -- '--comment ${VPS_CONNECTION_CAP_COMMENT}( |\$)'
+}
+# Both families, each whatever the other's outcome: one family's failure
+# never leaves the other without its cap.
+rc=0
+cap iptables '$(vps_connection_cap_rules 4)' || rc=1
+cap ip6tables '$(vps_connection_cap_rules 6)' || rc=1
+exit "\${rc}"
 EOF
   put_file "/etc/systemd/system/${CONN_CAP_UNIT}" 0644 << EOF && wrote=1
 # Written by apps/instance/deploy/vps/bootstrap.sh (#3814).
@@ -409,6 +432,11 @@ RemainAfterExit=yes
 ExecStart=${CONN_CAP_SCRIPT}
 Restart=on-failure
 RestartSec=30s
+# Each retry waits longer, from 30 s up to 5 min (systemd 254 and later), and
+# a run that hangs is ended after a minute and retried like a failure.
+RestartSteps=4
+RestartMaxDelaySec=5min
+TimeoutStartSec=60s
 
 [Install]
 WantedBy=docker.service

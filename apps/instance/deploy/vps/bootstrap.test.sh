@@ -187,7 +187,11 @@ case "$(basename "$0")" in
           rm "${S}/$(basename "$0")-fails-insert"
           exit 1
         fi
-        { head -n "${n}" "${f}"; printf '%s\n' "-A DOCKER-USER $*"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
+        # ${S}/<family>-rewords-inserts: the kernel prints the rule back with
+        # another last word, so it never reads back as the wanted one.
+        r="-A DOCKER-USER $*"
+        [ -e "${S}/$(basename "$0")-rewords-inserts" ] && r="${r% *} other"
+        { head -n "${n}" "${f}"; printf '%s\n' "${r}"; tail -n +"$((n + 1))" "${f}"; } > "${f}.new" && mv "${f}.new" "${f}"
         cap_count
         ;;
       -D)
@@ -198,6 +202,10 @@ case "$(basename "$0")" in
           rm "${S}/$(basename "$0")-fails-delete"
           exit 1
         fi
+        # ${S}/<family>-fails-delete-always: every -D fails (#4157).
+        [ -e "${S}/$(basename "$0")-fails-delete-always" ] && exit 1
+        # ${S}/<family>-loses-deletes: -D reports success and deletes nothing.
+        [ -e "${S}/$(basename "$0")-loses-deletes" ] && exit 0
         # As the real one does: -D DOCKER-USER <number> deletes that rule
         # (line 1 is the chain's -N), and -D DOCKER-USER <rule> the first
         # rule that matches it; neither there is an error.
@@ -654,6 +662,58 @@ older6 > "${S}/ip6tables"
 run_cap_unit
 check "the cap's unit: inserts the kernel did not take are its non-zero exit, and the older cap stays" \
   '[ "${code}" -ne 0 ] && ! grep -q "^ip6tables ip6tables -D " "${S}/actions" && [ "$(cat "${S}/ip6tables")" = "$(older6)" ]'
+
+# Rules no longer grow on repeated failures (#4157). The unit retries a
+# failed run; a retry after a failed delete finds the new cap at the head
+# already, and inserts nothing.
+# ours6: how many rules of the cap the IPv6 chain holds.
+ours6() { grep -c -- '--comment onyourleft-connection-cap' "${S}/ip6tables"; }
+new_box
+run_bootstrap
+older6 > "${S}/ip6tables"
+: > "${S}/ip6tables-fails-delete-always"
+: > "${S}/actions"
+codes=""
+for _ in 1 2 3 4; do run_cap_unit; codes="${codes}${code} "; done
+check "the cap's unit: a -D that keeps failing, run four times: each run fails, and only the first inserts" \
+  '! grep -q "0 " <<< "${codes}" && [ "$(grep -c "^ip6tables ip6tables -I " "${S}/actions")" -eq 2 ] && [ "$(ours6)" -eq 4 ]'
+rm "${S}/ip6tables-fails-delete-always"
+run_cap_unit
+check "the cap's unit: once the -D works again, one run leaves exactly the wanted rules" \
+  '[ "${code}" -eq 0 ] && capped_chains'
+
+# Inserts that never read back as the wanted rules: the chain stops taking
+# more once it holds more than twice n rules of ours.
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' > "${S}/ip6tables"
+: > "${S}/ip6tables-rewords-inserts"
+for _ in 1 2 3 4 5 6; do run_cap_unit; done
+: > "${S}/actions"
+run_cap_unit
+check "the cap's unit: inserts that never read back stop at a bound, and the run still fails" \
+  '[ "${code}" -ne 0 ] && [ "$(ours6)" -eq 6 ] && ! grep -q "^ip6tables ip6tables -I " "${S}/actions"'
+
+# Deletes by number trust one read of the chain: a final read-back decides.
+new_box
+run_bootstrap
+older6 > "${S}/ip6tables"
+: > "${S}/ip6tables-loses-deletes"
+run_cap_unit
+check "the cap's unit: deletes the kernel did not take are its non-zero exit" \
+  '[ "${code}" -ne 0 ] && [ "$(sed -n 2,3p "${S}/ip6tables")" = "$(cap_rule 256 64; cap_rule 1024 48)" ]'
+
+# One family failing does not stop the other from being capped.
+new_box
+run_bootstrap
+printf -- '-N DOCKER-USER\n' | tee "${S}/iptables" > "${S}/ip6tables"
+: > "${S}/iptables-broken"
+run_cap_unit
+check "the cap's unit: IPv4 failing still caps IPv6, and the run fails" \
+  '[ "${code}" -ne 0 ] && [ "$(cat "${S}/ip6tables")" = "$(printf -- "-N DOCKER-USER\n"; cap_rule 256 64; cap_rule 1024 48)" ]'
+
+check "first run: the cap's unit backs off to 5 min and times out a hung run" \
+  'u="${ROOT}/etc/systemd/system/onyourleft-connection-cap.service"; grep -qx "RestartSteps=4" "$u" && grep -qx "RestartMaxDelaySec=5min" "$u" && grep -qx "TimeoutStartSec=60s" "$u"'
 
 out="$(code_lines "${BOOTSTRAP}" | grep -nE -- '-j (LOG|NFLOG|ULOG)|--log-prefix')"
 check "static: the cap logs nothing" '[ -z "${out}" ]'
