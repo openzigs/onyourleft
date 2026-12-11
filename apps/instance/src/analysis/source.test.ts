@@ -13,7 +13,7 @@ import { PLANTED_GUARD } from '@onyourleft/analysis/testing';
 import type { HostedKeyState } from './hosted-key.ts';
 import { MARKER_KEY } from './hosted-key-testing.ts';
 import type { ModelConnection } from './model-turn.ts';
-import { modelForSource } from './source.ts';
+import { modelForSource, type SourceOptions } from './source.ts';
 
 /** A recorded consent naming `origin` (Q10; the store's `athlete_hosted_consent` row on a running instance, #1199). */
 const consentTo =
@@ -389,16 +389,18 @@ describe('the operator’s key offered to other riders (#3512, ADR 0105 D-6.1)',
     expect(forgot).not.toHaveBeenCalled();
   });
 
-  it('refuses the shared key for a job that was not admitted on the project’s key, and for no job at all', async () => {
+  it('refuses the shared key for a job its key says was not admitted on the project’s key, and for no job at all: the key is the one gate (#4032)', async () => {
     const behindMasking = vi.fn(() => LOCAL);
-    const options = {
+    const options: SourceOptions = {
       local: LOCAL,
-      hostedKey: () => Promise.resolve(OPERATORS),
+      // As `jobHostedKeyState` answers: the operator's key only for the job
+      // the admission reserved under.
+      hostedKey: (_athleteId, jobId) =>
+        Promise.resolve(jobId === 'metered' ? OPERATORS : { kind: 'unadmitted' }),
       recordedConsent: consentTo(ORIGIN),
       guard: () => Promise.resolve(PLANTED_GUARD),
       behindMasking,
-      sharedOperatorKey: (_athleteId: string, jobId: string | undefined) =>
-        Promise.resolve(jobId === 'metered' ? 'op' : undefined),
+      sharedOperatorKey: () => Promise.resolve('op'),
     };
     expect(await modelForSource('instance-hosted', 'b', options, 'unmetered')).toEqual({
       ok: false,
