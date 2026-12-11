@@ -410,7 +410,7 @@ describe('the Connect screen — #777, #778', () => {
     return found;
   }
 
-  it('hands focus to the connected screen’s heading once the codes are put away, not to the page (#4209)', async () => {
+  it('hands focus to the list’s heading at one pane once the codes are put away, not to the page (#4209)', async () => {
     const scripted = scriptedInstance({
       connectAnswer: { kind: 'connected', recoveryCodes: ['aaaa-bbbb', 'cccc-dddd'] },
     });
@@ -1702,6 +1702,71 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
       mounted.unmount();
       mounted = undefined;
     }
+  });
+
+  it('hands focus to the chosen section’s heading in its own detail once the codes are put away (#4267)', async () => {
+    twoPanes();
+    // Another element with the selected-heading id, earlier in the page than
+    // the screen: a lookup across the whole page finds it first.
+    const elsewhere = document.createElement('h2');
+    elsewhere.id = SELECTED_HEADING_ID;
+    elsewhere.tabIndex = -1;
+    elsewhere.textContent = 'Not this screen’s';
+    document.body.prepend(elsewhere);
+    try {
+      const scripted = scriptedInstance({ connected: true });
+      scripted.port.holdRecoveryCodes(['aaaa-bbbb', 'cccc-dddd']);
+      mounted = await mount(<InstanceView port={scripted.port} selection="name" />);
+      await settle();
+      await typeInto(
+        fieldLabelled<HTMLInputElement>(RECOVERY_CODES_TEXT.typeBackLabel),
+        'aaaa-bbbb',
+      );
+      await activateWithKeyboard(button(RECOVERY_CODES_TEXT.done));
+      await settle();
+      expect(text()).not.toContain('cccc-dddd');
+      expect(document.activeElement).not.toBe(elsewhere);
+      expect(document.activeElement?.textContent).toBe(CHANGE_NAME_TEXT.heading);
+      expect(document.activeElement?.closest('[data-oyl-instance-section="name"]')).not.toBeNull();
+    } finally {
+      elsewhere.remove();
+    }
+  });
+
+  it('keeps focus on the section when its panel’s heading replaces the label that held it (#4267)', async () => {
+    twoPanes();
+    let answer: ((outcome: Awaited<ReturnType<BlocksPort['read']>>) => void) | undefined;
+    const reading: BlocksPort = {
+      read: () =>
+        new Promise((resolve) => {
+          answer = resolve;
+        }),
+      unblock: () => Promise.resolve({ kind: 'unblocked' }),
+    };
+    mounted = await mount(
+      <InstanceView
+        port={scriptedInstance({ connected: true }).port}
+        blocks={reading}
+        selection="blocked"
+      />,
+    );
+    await settle();
+    // Still reading: the section is headed by its label, and focus is handed there.
+    const label = document.getElementById(SELECTED_HEADING_ID);
+    expect(label?.textContent).toBe(
+      INSTANCE_SECTIONS.find((section) => section.id === 'blocked')?.label,
+    );
+    act(() => label?.focus());
+    expect(document.activeElement).toBe(label);
+    await act(async () => {
+      answer?.({ kind: 'blocks', blocks: [] });
+      await Promise.resolve();
+    });
+    await settle();
+    // The panel's heading now heads the section, and holds focus: not the page.
+    expect(label?.isConnected).toBe(false);
+    expect(document.activeElement?.textContent).toBe(BLOCKS_TEXT.heading);
+    expect(document.activeElement?.id).toBe(SELECTED_HEADING_ID);
   });
 
   it('shows freshly issued recovery codes above the panes on every section, until they are put away', async () => {
