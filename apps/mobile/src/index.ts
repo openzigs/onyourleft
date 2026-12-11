@@ -73,6 +73,11 @@ export {
 } from './secure-window/secure-window';
 export type { SecureWindowPlugin } from './secure-window/secure-window';
 export {
+  capacitorSensitiveClipboardPlugin,
+  copySensitive,
+} from './sensitive-clipboard/sensitive-clipboard';
+export type { SensitiveClipboardPlugin } from './sensitive-clipboard/sensitive-clipboard';
+export {
   capacitorOtherPlayer,
   capacitorOtherPlayerPlugin,
   OTHER_PLAYER_CALL_DEADLINE_MILLISECONDS,

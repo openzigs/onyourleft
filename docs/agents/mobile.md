@@ -86,6 +86,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         (#2357), read back from its own setting by
                         `AutoplayPlugin.java`: the one flag that lets the
                         menus' music start with no tap in the app
+    src/sensitive-clipboard/ the recovery codes' Copy marked sensitive (#3788):
+                        Android's `EXTRA_IS_SENSITIVE`
+                        (`SensitiveClipboardPlugin.java`), iOS's local-only,
+                        expiring pasteboard (`SensitiveClipboardPlugin.swift`);
+                        it takes the text and answers nothing
     src/http/           the ONE native HTTP request the shell makes (#553): a
                         picture to the rider's own computer, outside the
                         WebView that blocks it as mixed content. What limits

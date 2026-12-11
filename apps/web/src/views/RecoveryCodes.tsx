@@ -2,10 +2,13 @@
 
 import { useId, useState, type JSX } from 'react';
 
+import type * as Mobile from '@onyourleft/mobile';
+
 import { Button } from '../design/Button';
 import { KeptVisible } from '../design/KeptVisible';
 import { StatusMessage } from '../design/StatusMessage';
 import { KEEP_CODES_ON_PAPER_TEXT, typedCode } from '../instance/recovery-review';
+import { platformCapacitor, shellKind, type CapacitorGlobal } from '../support/capacitor';
 import { saveWithAnchor } from '../transfer/browser';
 
 /**
@@ -65,11 +68,45 @@ export interface CodesOut {
   share?: ((text: string) => Promise<void>) | undefined;
 }
 
-/** The browser's own: the clipboard, a `download` anchor, and the share sheet where there is one. */
-export function browserCodesOut(): CodesOut {
+/**
+ * The two things a sensitive copy needs from `@onyourleft/mobile`. The TYPE is
+ * named, which the compiler erases; the functions arrive through `load`, an
+ * `import()`, so a browser downloads no line of Capacitor.
+ */
+export type ShellClipboardModule = Pick<
+  typeof Mobile,
+  'capacitorSensitiveClipboardPlugin' | 'copySensitive'
+>;
+
+const loadShellClipboard = async (): Promise<ShellClipboardModule> => import('@onyourleft/mobile');
+
+/**
+ * The platform's own: the clipboard, a `download` anchor, and the share sheet
+ * where there is one.
+ *
+ * **Copy, inside a shell, is marked sensitive** — #3788. A browser's
+ * `navigator.clipboard.writeText` cannot say the codes are a secret, so a
+ * clipboard history, a synced clipboard or a keyboard's suggestions keep them.
+ * In the Android and iOS shells the copy goes through each shell's
+ * `SensitiveClipboard` plugin instead (`apps/mobile/src/sensitive-clipboard/`):
+ * Android's `EXTRA_IS_SENSITIVE`, iOS's local-only, expiring pasteboard. A
+ * plugin that fails is a copy that failed — the panel says so — never a quiet
+ * fall back to an unmarked copy. A native shell naming neither platform is a
+ * browser here (`support/capacitor.ts` §`shellKind`).
+ */
+export function browserCodesOut(
+  capacitor: CapacitorGlobal | undefined = platformCapacitor(),
+  load: () => Promise<ShellClipboardModule> = loadShellClipboard,
+): CodesOut {
   const nav = globalThis.navigator as Partial<Navigator> | undefined;
+  const inShell = shellKind(capacitor) !== undefined;
   return {
     copy: async (text) => {
+      if (inShell) {
+        const mobile = await load();
+        await mobile.copySensitive(mobile.capacitorSensitiveClipboardPlugin(), text);
+        return;
+      }
       if (nav?.clipboard === undefined) throw new Error('no clipboard');
       await nav.clipboard.writeText(text);
     },
