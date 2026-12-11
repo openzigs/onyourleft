@@ -669,6 +669,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   clearHostedConsent: {
     notAScopedRead: 'a write; scoping is sql-store.rider-hosted-key.test.ts’s (#1199)',
   },
+  withdrawRefusedConsent: {
+    notAScopedRead:
+      'a write, of the named athlete’s consent and masking list only; scoping is sql-store.rider-hosted-key.test.ts’s (#4213)',
+  },
   putTacticsConsent: {
     notAScopedRead: 'a write; scoping is analysis/tactics.test.ts’s (#2709)',
   },
