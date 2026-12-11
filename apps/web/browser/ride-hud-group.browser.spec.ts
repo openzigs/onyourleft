@@ -630,6 +630,10 @@ for (const viewport of GROUP_SETUP_PHONES) {
       if (scale !== 1) await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
       await page.getByRole('switch', { name: 'Ride with a group' }).click();
       await expect(page.getByLabel(/^Group average speed/)).toBeVisible();
+      // The walkthrough's two buttons come once the plan under them is solved: wait for them,
+      // so the buttons the group's setup holds are measured (#3628's review).
+      await expect(page.getByRole('button', { name: /^Show me how it works/ })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Skip' })).toBeVisible();
       const controls = page.locator(
         '.oyl-game__group-ride :is(input, select, button):not([type="hidden"])',
       );
@@ -712,8 +716,10 @@ for (const viewport of GROUP_SETUP_PHONES) {
       console.log(
         `#3628 ${scale === 1 ? 'default' : 'twice'} ${viewport.name}: the page ${String(widths.width)} px wide in ${String(widths.viewport)}; ${seen.join('; ')}`,
       );
-      // The switch, the speed's box and its two steps, and the four selects at least.
-      expect(count).toBeGreaterThanOrEqual(8);
+      // The switch, the speed's box and its two steps, the four selects, the walkthrough's two
+      // buttons and the fade's switch: eleven (the suggested speed's button needs a solo pace
+      // the harness's port does not hold, so it is not here).
+      expect(count).toBeGreaterThanOrEqual(11);
       expect(faults).toEqual([]);
       expect(widths.width, 'the page scrolls sideways').toBeLessThanOrEqual(widths.viewport);
     });

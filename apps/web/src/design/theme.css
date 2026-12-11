@@ -7485,7 +7485,8 @@ select.oyl-input {
  * suggested speed, the walkthrough's two) here, its stepper's two steps and
  * box with the loadout's other steppers (§"#1992, PR #2113's ruling"); its
  * four selects are 49 px already. `ride-hud-group.browser.spec.ts` §"#3628"
- * measures each.
+ * measures all but the suggested speed's button, which needs a solo pace the
+ * harness's port does not hold; the walkthrough's two it does.
  */
 .oyl-game__group-ride label:has(> input[type='checkbox']),
 .oyl-game__group-ride .oyl-button {
