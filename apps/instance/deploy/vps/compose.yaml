@@ -126,6 +126,12 @@ services:
       # is deliberately absent: no admin sign-in comes through Caddy, which
       # answers /admin and /setup 404.
       OYL_INSTANCE_ADMIN_LOOPBACK_PORT: '8788'
+      # #3815: and it reads a connection from the HOST's own end of this
+      # network alone, the networks' fixed gateways below, which is where the
+      # SSH forward arrives from. Any other container here (alloy, backup) is
+      # closed unread, so until the setup is done its code is not the only
+      # thing between them and /setup.
+      OYL_INSTANCE_ADMIN_LOOPBACK_PEERS: 172.30.90.1,fd6f:796c:7670::1
       OYL_INSTANCE_ADMIN_PAGES: ${OYL_INSTANCE_ADMIN_PAGES:-off}
       # #3913: refuse classical sealed requests early, off unless .env says on.
       OYL_INSTANCE_REFUSE_CLASSICAL_SEALING: ${OYL_INSTANCE_REFUSE_CLASSICAL_SEALING:-off}
@@ -372,13 +378,18 @@ networks:
   # A fixed subnet in each family, so Caddy's and the instance's addresses can
   # be fixed, with IPv6 on so Caddy can reach the instance over either and
   # the rider's address is kept on both. Change a subnet only if it is
-  # already in use on the box, and every address above with it.
+  # already in use on the box, and every address above with it. The gateways
+  # are the host's own addresses on the network, named rather than left to
+  # Docker because the instance's OYL_INSTANCE_ADMIN_LOOPBACK_PEERS names
+  # them (#3815).
   default:
     enable_ipv6: true
     ipam:
       config:
         - subnet: 172.30.90.0/24
+          gateway: 172.30.90.1
         - subnet: fd6f:796c:7670::/64
+          gateway: fd6f:796c:7670::1
 
 volumes:
   # The SQLite database and the blobs: what the backup copies.

@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createRoom, type Outbound } from '../room/core/room.ts';
 import { FLAT_COURSE, helloText, reportText } from '../room/core/room-testing.ts';
 import { roomSettings } from '../room/core/settings.ts';
-import { TICKET_LIFETIME_MS } from './tickets.ts';
+import { DEFAULT_LIMITS } from './identity.ts';
+import { createTicketBook, TICKET_LIFETIME_MS, UNSPENT_TICKETS_PER_ATHLETE } from './tickets.ts';
 import { startIdentityInstance, testDevice, type IdentityInstance } from './identity-testing.ts';
 
 let world: IdentityInstance | undefined;
@@ -22,8 +23,10 @@ afterEach(async () => {
 
 const ROOM = 'room-1';
 
-async function withRoom(): Promise<IdentityInstance> {
-  world = await startIdentityInstance();
+async function withRoom(
+  options: Parameters<typeof startIdentityInstance>[0] = {},
+): Promise<IdentityInstance> {
+  world = await startIdentityInstance(options);
   await world.freshRead(async (store) => {
     for (const id of [ROOM, 'room-2']) {
       await store.putRoom({
@@ -224,6 +227,101 @@ describe('a ticket’s rejoin token (#3793)', () => {
     const late = await mintedFor(w, anna.token, 70);
     w.clock.ms += TICKET_LIFETIME_MS;
     expect(w.identity.rejoinerOf(ROOM, late.rejoinToken), 'expired').toBeUndefined();
+  });
+});
+
+describe('what one athlete can make the book hold (#3815)', () => {
+  const admission = (athleteId: string) => ({
+    athleteId,
+    declaredMassKilograms: 70,
+    displayName: athleteId,
+  });
+  function book() {
+    const clock = { ms: 1_000_000 };
+    let next = 0;
+    return {
+      clock,
+      tickets: createTicketBook(
+        () => clock.ms,
+        () => `token-${String((next += 1))}`,
+      ),
+    };
+  }
+
+  it('holds at most UNSPENT_TICKETS_PER_ATHLETE of one athlete’s, dropping the oldest, and leaves another athlete’s alone', () => {
+    const { tickets } = book();
+    const bea = tickets.mint(ROOM, admission('bea'));
+    const anna = Array.from({ length: UNSPENT_TICKETS_PER_ATHLETE + 2 }, () =>
+      tickets.mint(ROOM, admission('anna')),
+    );
+    expect(tickets.size).toBe(UNSPENT_TICKETS_PER_ATHLETE + 1);
+    const admit = tickets.admitterFor(ROOM);
+    // The two oldest are gone, their rejoin tokens with them.
+    for (const dropped of anna.slice(0, 2)) {
+      expect(tickets.holderOf(ROOM, dropped.rejoinToken)).toBeUndefined();
+      expect(admit(dropped.ticket)).toBeUndefined();
+    }
+    // The newest still admit, and so does the other athlete's.
+    for (const kept of anna.slice(2)) {
+      expect(tickets.holderOf(ROOM, kept.rejoinToken)).toBe('anna');
+      expect(admit(kept.ticket)?.athleteId).toBe('anna');
+    }
+    expect(admit(bea.ticket)?.athleteId).toBe('bea');
+    expect(tickets.size).toBe(0);
+  });
+
+  it('counts only what is unspent: spending one makes room without dropping another', () => {
+    const { tickets } = book();
+    const held = Array.from({ length: UNSPENT_TICKETS_PER_ATHLETE }, () =>
+      tickets.mint(ROOM, admission('anna')),
+    );
+    const admit = tickets.admitterFor(ROOM);
+    expect(admit(held[0]?.ticket ?? '')?.athleteId).toBe('anna');
+    tickets.mint(ROOM, admission('anna'));
+    for (const kept of held.slice(1)) expect(admit(kept.ticket)?.athleteId).toBe('anna');
+  });
+
+  it('sweeps on a mint every ticket that has expired, and none that has not', () => {
+    const { clock, tickets } = book();
+    for (const athlete of ['a', 'b', 'c']) tickets.mint(ROOM, admission(athlete));
+    clock.ms += TICKET_LIFETIME_MS / 2;
+    const later = ['d', 'e'].map((athlete) => tickets.mint(ROOM, admission(athlete)));
+    clock.ms += TICKET_LIFETIME_MS / 2;
+    // The first three have expired; the two minted later have not.
+    tickets.mint(ROOM, admission('f'));
+    expect(tickets.size).toBe(3);
+    const admit = tickets.admitterFor(ROOM);
+    for (const kept of later) expect(admit(kept.ticket)).toBeDefined();
+  });
+});
+
+describe('the ticket route’s per-athlete limit (#3815)', () => {
+  it('answers rate_limited past the limit, for that athlete only, until the window ends', async () => {
+    const w = await withRoom({
+      limits: { ...DEFAULT_LIMITS, ticketsPerAthlete: { limit: 2, windowMs: 60_000 } },
+    });
+    w.clock.ms = Math.floor(w.clock.ms / 60_000) * 60_000;
+    const device = await testDevice();
+    const first = await w.signIn(device, { displayName: 'Anna' });
+    const second = await w.signIn(device);
+    // Two sessions of ONE athlete: the sealed limit counts each on its own.
+    expect(second.body.athleteId).toBe(first.body.athleteId);
+    expect(second.body.sessionToken).not.toBe(first.body.sessionToken);
+    const anna = { token: first.body.sessionToken as string };
+    const annaAgain = second.body.sessionToken as string;
+    const bea = await rider(w, 'Bea');
+    const mint = (token: string) =>
+      w.call('POST', `/v1/rooms/${ROOM}/ticket`, { token, body: { declaredMassKilograms: 70 } });
+    expect((await mint(anna.token)).status).toBe(200);
+    expect((await mint(anna.token)).status).toBe(200);
+    const over = await mint(anna.token);
+    expect(over.status).toBe(429);
+    expect((over.body as { error: { code: string } }).error.code).toBe('rate_limited');
+    // Her other session is the same athlete, and so the same allowance.
+    expect((await mint(annaAgain)).status).toBe(429);
+    expect((await mint(bea.token)).status).toBe(200);
+    w.clock.ms += 60_000;
+    expect((await mint(anna.token)).status).toBe(200);
   });
 });
 

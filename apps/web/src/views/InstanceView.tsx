@@ -129,8 +129,8 @@ export const PUBLIC_ROOMS_ADULTS_ONLY =
 export const VOICE_CHAT_IS_DISCORD =
   'Voice chat in a room, where an instance offers it, happens on Discord, a separate service you ' +
   'choose to use: Discord receives your voice, and other riders in the voice channel see your ' +
-  'Discord username and picture. If you link your Discord account, the instance keeps your ' +
-  'Discord id with your account.';
+  'Discord username and picture. Linking your Discord account is not in this version, so the ' +
+  'instance keeps no Discord id of yours.';
 
 /**
  * Shared devices — #3744. Kept visible, before sign-in and after it: a family

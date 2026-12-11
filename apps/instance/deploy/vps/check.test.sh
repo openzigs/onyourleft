@@ -1654,6 +1654,29 @@ snapshot_at 2026-12-06T07:00:00+02:00
 run_inside
 expect "inside: a positive offset moves the time back (05:00:00Z)" "${RESTIC_AGE_NAME}"
 
+# Dated ahead of the clock (#3877, #4120): lib.sh's VPS_CLOCK_SKEW_SECONDS,
+# 5 minutes, is skew and passes; that much ahead or more is not a snapshot
+# taken, for restic's newest and for the local one it copies alike.
+new_inside
+snapshot_at 2026-12-06T12:04:59Z
+run_inside
+expect "inside: a restic snapshot 4 min 59 s ahead of the clock passes"
+
+new_inside
+snapshot_at 2026-12-06T12:05:00Z
+run_inside
+expect "inside: a restic snapshot 5 minutes ahead of the clock fails" "${RESTIC_AGE_NAME}"
+
+new_inside
+mkdir "${ROOT}/srv/backups/snapshot-2026-12-06T12-04-59-000Z"
+run_inside
+expect "inside: a local snapshot 4 min 59 s ahead of the clock passes"
+
+new_inside
+mkdir "${ROOT}/srv/backups/snapshot-2026-12-06T12-05-00-000Z"
+run_inside
+expect "inside: a local snapshot 5 minutes ahead of the clock fails" "${RESTIC_AGE_NAME}"
+
 new_inside
 printf '[]\n' | put restic-snapshots
 run_inside
@@ -1858,6 +1881,13 @@ new_inside
 printf 'NOTHING_TO_SEE=fixture-restic-password\n' >> "${F}/container-c3.env"
 run_inside
 expect "inside: the restic password's value under another name in the backup's environment" "${BACKUP_ENV_NAME}"
+
+# #3856: Alloy's remote-write token is in Alloy's secrets folder alone, and the
+# scan reads that folder too.
+new_inside
+printf 'NOTHING_TO_SEE=fixture-remote-write-token\n' >> "${F}/container-c1.env"
+run_inside
+expect "inside: Alloy's remote-write token under another name in a container's environment" "${STACK_ENV_NAME}"
 
 new_inside
 edit "${F}/restic-config" 's#^      RESTIC_CACHE_DIR: /cache$#      RESTIC_CACHE_DIR: /cache\n      AWS_SECRET_ACCESS_KEY: fixture-application-key-value#'

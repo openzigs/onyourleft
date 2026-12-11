@@ -323,6 +323,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
       'validation_failed',
       'not_eligible',
       'not_found',
+      'rate_limited',
     ],
     response: {
       contentType: 'application/json',

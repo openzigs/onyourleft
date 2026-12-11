@@ -346,6 +346,15 @@ export interface IdentityLimits {
    * whether or not the name exists.
    */
   readonly signInMailsPerUsername: RateLimit;
+  /**
+   * Room tickets minted by one athlete (#3815): `POST /v1/rooms/{roomId}/ticket`
+   * reads the store several times and holds a ticket in memory for each, and
+   * {@link sealedPerSession} counts per session, so an athlete with several
+   * sessions had several allowances. Keyed by the athlete, never an address.
+   * Over it the answer is `rate_limited`. The book itself also holds no more
+   * than `UNSPENT_TICKETS_PER_ATHLETE` of one athlete's (`tickets.ts`).
+   */
+  readonly ticketsPerAthlete: RateLimit;
 }
 
 export const DEFAULT_LIMITS: IdentityLimits = {
@@ -381,6 +390,10 @@ export const DEFAULT_LIMITS: IdentityLimits = {
   usernameChecksPerAddress: { limit: 10, windowMs: 60 * 60_000 },
   // Chosen (#3509): as email recovery's per address.
   signInMailsPerUsername: { limit: 3, windowMs: 60 * 60_000 },
+  // Chosen (#3815): a rider mints one ticket to join a room and one more for
+  // each reconnect; thirty a minute is far over a flaky connection's
+  // reconnects and bounds a loop.
+  ticketsPerAthlete: { limit: 30, windowMs: 60_000 },
 };
 
 /**
@@ -1197,6 +1210,7 @@ export function createIdentity(options: IdentityOptions): Identity {
   // write lock. The same ceiling as an emailed confirmation's.
   const billingRedemptions = createRateLimiter(limits.confirmationsPerAddress, now);
   const signInMailsPerUsername = createRateLimiter(limits.signInMailsPerUsername, now);
+  const ticketsPerAthlete = createRateLimiter(limits.ticketsPerAthlete, now);
   const usernames = options.usernames ?? DEFAULT_USERNAMES;
   const linkBase = mailLinkBase(origin, options.tlsEndsOnBox === true);
   /** A mail's link to `path` for `token`, or `undefined` where D-2.3 allows none (#3509). */
@@ -1654,6 +1668,7 @@ export function createIdentity(options: IdentityOptions): Identity {
     billingRedemptions,
     ownerClaimLimiters.perAddress,
     ownerClaimLimiters.overall,
+    ticketsPerAthlete,
   ];
 
   return {
@@ -1689,6 +1704,7 @@ export function createIdentity(options: IdentityOptions): Identity {
       limits.confirmationsPerAddress,
       ownerClaimLimits.perAddress,
       ownerClaimLimits.overall,
+      limits.ticketsPerAthlete,
     ]),
 
     sweepRateLimits() {
@@ -1934,6 +1950,8 @@ export function createIdentity(options: IdentityOptions): Identity {
     },
 
     async ticket(caller, roomId, declaredMass) {
+      // #3815: counted first, before the store is read or anything is held.
+      if (!ticketsPerAthlete.allow(caller.athleteId)) return refuse('rate_limited');
       if (typeof declaredMass !== 'number' || !declaredMassAdmissible(declaredMass)) {
         return invalid('declaredMassKilograms', 'must be a mass a room admits, in kilograms');
       }
