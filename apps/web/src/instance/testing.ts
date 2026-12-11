@@ -49,6 +49,7 @@ import type {
   RecoverOutcome,
   RecoveryAddress,
   RenameOutcome,
+  SignInMailOutcome,
   SignUpAsks,
 } from './instance-port';
 import {
@@ -225,6 +226,8 @@ export interface ScriptedInstanceOptions {
   readonly ownerSignInAnswer?: ConnectOutcome;
   /** What `recover` answers (#3742), when not a plain success. */
   readonly recoverAnswer?: RecoverOutcome;
+  /** What `requestSignInMail` answers (#3908), when not `asked`. */
+  readonly signInMailAnswer?: SignInMailOutcome;
   /** The devices the instance holds, when not {@link SCRIPTED_DEVICES}. */
   readonly devices?: readonly InstanceDevice[];
   /** The recovery addresses it holds (#3742); none unless given. */
@@ -452,11 +455,17 @@ export function scriptedInstance(options: ScriptedInstanceOptions = {}): Scripte
         scripted.held.displayName = name;
         return Promise.resolve({ kind: 'renamed', displayName: name } as const);
       },
-      recover: (card, recoveryCode, reset) => {
-        calls.push(`recover ${card} ${recoveryCode}${reset ? ' reset' : ''}`);
+      recover: (card, recoveryCode, reset, mailed) => {
+        calls.push(
+          `recover ${card} ${recoveryCode}${reset ? ' reset' : ''}${mailed === true ? ' mailed' : ''}`,
+        );
         const answer: RecoverOutcome = options.recoverAnswer ?? { kind: 'connected' };
         if (answer.kind === 'connected') scripted.held.connected = true;
         return Promise.resolve(answer);
+      },
+      requestSignInMail: (card, nameOrAddress) => {
+        calls.push(`requestSignInMail ${card} ${nameOrAddress}`);
+        return Promise.resolve(options.signInMailAnswer ?? { kind: 'asked' });
       },
       addRecoveryAddress: (address) => {
         calls.push(`addRecoveryAddress ${address}`);

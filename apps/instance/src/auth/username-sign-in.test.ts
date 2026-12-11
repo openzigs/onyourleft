@@ -18,6 +18,7 @@ import {
   ATHLETE_A,
   ATHLETE_B,
   createStoreHarness,
+  deviceKeyFixture,
   registrationFixture,
   type StoreHarness,
 } from '../store/testing/index.ts';
@@ -36,6 +37,7 @@ import {
   type TestDevice,
 } from './identity-testing.ts';
 import { startModerationWorld } from '../moderation/moderation-testing.ts';
+import { sealedHandlerCall } from '../sealed/sealed-testing.ts';
 import { PAGE_MAIN_ID } from '../html.ts';
 import { MAIL_LINK_PAGE_HEADERS, PAGE_SCRIPT, PAGE_SCRIPT_SHA256 } from './mail-link-page.ts';
 import {
@@ -438,6 +440,145 @@ describe('sign in by email on a new device (#3509, ADR 0105 D-2.3)', () => {
         'validation_failed',
       );
     }
+  });
+});
+
+describe('a sign-in mail asked for by a username, counted per requester (#4190)', () => {
+  /** `POST /v1/auth/recover/email` for `username`, sealed, through the real handler from `client`. */
+  async function askFrom(w: IdentityInstance, username: string, client: string): Promise<Answer> {
+    const answer = await sealedHandlerCall(
+      w,
+      { method: 'POST', path: '/v1/auth/recover/email', body: { username }, signer: null },
+      client,
+    );
+    return { status: answer.reply?.status ?? answer.status, body: answer.body };
+  }
+
+  const STRANGER = '203.0.113.7';
+  const RIDER = '198.51.100.1';
+  const { signInMailsPerRequester, signInMailsPerUsername } = DEFAULT_LIMITS;
+
+  it('still mails the rider when a stranger has spent their own allowance on the name, and the code adds the rider’s key', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    // More tries than the account's own allowance, from one address: past
+    // the requester's limit each is refused, and none of those is counted
+    // against the account.
+    const tries = signInMailsPerUsername.limit + 2;
+    const answers: unknown[] = [];
+    for (let i = 0; i < tries; i += 1) answers.push(codeIn(await askFrom(w, 'anna', STRANGER)));
+    expect(answers.filter((code) => code === 'rate_limited')).toHaveLength(
+      tries - signInMailsPerRequester.limit,
+    );
+    await w.identity.mailSettled();
+    const strangers = w.mail.length;
+    expect(strangers).toBe(signInMailsPerRequester.limit);
+
+    const asked = await askFrom(w, 'ANNA', RIDER);
+    expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(strangers + 1);
+    const mailed = w.mail.at(-1)!;
+    expect(mailed.address).toBe('anna@example.org');
+    // Read back through the route a new device uses: the code adds a key.
+    const recovered = await recoverWith(w, mailed.token);
+    expect(recovered.status, JSON.stringify(recovered.body)).toBe(200);
+    expect(await w.freshRead((store) => store.listDeviceKeys(anna.athleteId))).toHaveLength(2);
+  });
+
+  it('bounds the mails one account is sent across every requester, until the hour moves on', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    for (let i = 0; i < signInMailsPerUsername.limit; i += 1) {
+      expect((await askFrom(w, 'anna', `192.0.2.${i + 1}`)).status).toBe(204);
+    }
+    // A requester that has asked nothing yet is refused: the account's is spent.
+    expect(codeIn(await askFrom(w, 'anna', RIDER))).toBe('rate_limited');
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(signInMailsPerUsername.limit);
+
+    w.clock.ms =
+      (Math.floor(w.clock.ms / signInMailsPerUsername.windowMs) + 1) *
+      signInMailsPerUsername.windowMs;
+    expect((await askFrom(w, 'anna', RIDER)).status).toBe(204);
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(signInMailsPerUsername.limit + 1);
+  });
+
+  it('answers a name nobody holds exactly as a held one, under each limit, and mails nobody for it', async () => {
+    const w = await start();
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    const known: Answer[] = [];
+    const unknown: Answer[] = [];
+    for (let i = 0; i < signInMailsPerRequester.limit + 1; i += 1) {
+      known.push(await askFrom(w, 'anna', STRANGER));
+      unknown.push(await askFrom(w, 'nobody-here', STRANGER));
+    }
+    expect(codeIn(known.at(-1)!)).toBe('rate_limited');
+    expect(unknown).toEqual(known);
+    await w.identity.mailSettled();
+    expect(new Set(w.mail.map((each) => each.address))).toEqual(new Set(['anna@example.org']));
+  });
+
+  it('spends none of the name’s allowances on an ask refused for the client address’s own limit (#4288)', async () => {
+    const perClient = signInMailsPerRequester.limit;
+    const w = await start({
+      limits: { ...DEFAULT_LIMITS, challengePerAddress: { limit: perClient, windowMs: 60_000 } },
+    });
+    const anna = await register(w, { username: 'anna' });
+    await establish(w, anna, 'anna@example.org');
+    // The start of an hour, so the client address's minute ends inside the
+    // hour the name's counts are taken in.
+    w.clock.ms =
+      (Math.floor(w.clock.ms / signInMailsPerUsername.windowMs) + 1) *
+      signInMailsPerUsername.windowMs;
+    const mailedBefore = w.mail.length;
+    // The stranger's address spends its minute on names nobody holds.
+    for (let i = 0; i < perClient; i += 1) {
+      expect((await askFrom(w, `nobody-${i}`, STRANGER)).status).toBe(204);
+    }
+    for (let i = 0; i < signInMailsPerRequester.limit; i += 1) {
+      expect(codeIn(await askFrom(w, 'anna', STRANGER))).toBe('rate_limited');
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore);
+
+    // The next minute, the same hour: the requester's allowance for the name
+    // is whole, because nothing refused above was counted against it.
+    w.clock.ms += 60_000;
+    for (let i = 0; i < signInMailsPerRequester.limit; i += 1) {
+      const asked = await askFrom(w, 'anna', STRANGER);
+      expect(asked.status, JSON.stringify(asked.body)).toBe(204);
+    }
+    await w.identity.mailSettled();
+    expect(w.mail).toHaveLength(mailedBefore + signInMailsPerRequester.limit);
+    expect(w.mail.at(-1)!.address).toBe('anna@example.org');
+  });
+
+  it('forgets the requester it counted once the hour ends, with no further request', async () => {
+    const w = await start();
+    // The start of an hour, so the client address's minute has ended before
+    // the hour does (#4288).
+    w.clock.ms =
+      (Math.floor(w.clock.ms / signInMailsPerRequester.windowMs) + 1) *
+      signInMailsPerRequester.windowMs;
+    expect((await askFrom(w, 'anna', STRANGER)).status).toBe(204);
+    const hourEnd =
+      (Math.floor(w.clock.ms / signInMailsPerRequester.windowMs) + 1) *
+      signInMailsPerRequester.windowMs;
+    w.clock.ms = hourEnd - 1;
+    w.identity.sweepRateLimits();
+    // #4288: exactly the two hour-long keys the ask counted, the requester's
+    // ask of the name and the name: one held by a limiter the identity does
+    // not list is neither counted here nor swept. The client address's
+    // minute-long count has already gone.
+    expect(w.identity.heldRateLimitKeys()).toBe(2);
+    w.clock.ms = hourEnd;
+    w.identity.sweepRateLimits();
+    expect(w.identity.heldRateLimitKeys()).toBe(0);
   });
 });
 
@@ -858,7 +999,11 @@ describe('the billing token (#3509, ADR 0105 D-2.3, ADR 0106 D-5.1)', () => {
     const anna = await register(w);
     await establish(w, anna, 'anna@example.org');
     // A name kept from when usernames were on.
-    expect(await w.freshRead((store) => store.setUsername(anna.athleteId, 'anna', 1))).toBe('set');
+    expect(
+      await w.freshRead((store) =>
+        store.setUsername(anna.athleteId, 'anna', 1, anna.device.publicKey),
+      ),
+    ).toBe('set');
     const asked = await w.call('POST', '/v1/billing/mail', {
       body: { username: 'anna' },
       plain: true,
@@ -968,13 +1113,22 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
       await store.registerAthlete(registrationFixture(ATHLETE_A));
       await store.registerAthlete(registrationFixture(ATHLETE_B));
     });
-    expect(await harness.write((store) => store.setUsername(ATHLETE_B, ATHLETE_A, 9))).toBe(
+    const bKey = deviceKeyFixture(ATHLETE_B).publicKey;
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, ATHLETE_A, 9, bKey))).toBe(
       'taken',
     );
-    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 9))).toBe('set');
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 9, bKey))).toBe(
+      'set',
+    );
     expect(await harness.read((store) => store.findAthleteByUsername('bea'))).toBe(ATHLETE_B);
     expect(await harness.read((store) => store.findAthleteByUsername(ATHLETE_B))).toBeUndefined();
-    expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9))).toBe('not_found');
+    // #4149: the name already held changes nothing, and says so, so nobody is mailed of it.
+    expect(await harness.write((store) => store.setUsername(ATHLETE_B, 'bea', 10, bKey))).toBe(
+      'unchanged',
+    );
+    expect(await harness.write((store) => store.setUsername('nobody', 'zed', 9, bKey))).toBe(
+      'not_found',
+    );
   });
 
   it('refuses, in the schema itself, a name that is not folded or not of the alphabet', async () => {
@@ -983,9 +1137,14 @@ describe('the store holds a username to its rules (#3509, migration 0055)', () =
     // A name starting with - or _ too (#3918, migration 0057).
     for (const name of ['Upper', 'has space', 'ab', 'a'.repeat(31), '-abc', '_abc']) {
       await expect(
-        harness.write((store) => store.setUsername(ATHLETE_A, name, 9)),
+        harness.write((store) =>
+          store.setUsername(ATHLETE_A, name, 9, deviceKeyFixture(ATHLETE_A).publicKey),
+        ),
         name,
       ).rejects.toThrow();
     }
+    // #3931: the entry is written in the same transaction, so a refused name logs nothing.
+    const logged = await harness.read((store) => store.listAccountChanges(ATHLETE_A));
+    expect(logged.filter((entry) => entry.kind === 'username_set')).toEqual([]);
   });
 });

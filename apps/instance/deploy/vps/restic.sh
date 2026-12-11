@@ -175,6 +175,13 @@ env_value() { sed -n "s/^$1=//p" "${HERE}/.env" 2> /dev/null | tail -n 1; }
 # the clock, or anything that is not a folder). Such an entry is left, since
 # root does not remove what it cannot identify, but the 30-day bound no
 # longer holds for it, so it is a FAIL and the check is not pinged.
+# Where the shell is, it asks the kernel, with the external /bin/pwd -P
+# (#4148): bash's builtin `pwd -P` resolves the path `cd` stored, so
+# pre-deploy/ swapped for a symlink and back between the cd and the check
+# would pass the check while the shell sits in the symlink's target. Its
+# output is compared with an x printed after it (#4258): `$(...)` drops
+# trailing newlines, so a sibling folder named pre-deploy and a newline
+# would otherwise compare equal to pre-deploy.
 prune_pre_deploy() {
   local base folder name taken now old=() left=0 undated=0 listed='' status=0
   base="$(cd -P -- "$1" 2> /dev/null && pwd -P)" || {
@@ -186,9 +193,15 @@ prune_pre_deploy() {
     printf 'FAIL pre-deploy -- pre-deploy/ is a symlink, not a folder: nothing was removed\n'
     return 1
   fi
-  if [ ! -d "${folder}" ]; then
+  if [ ! -e "${folder}" ]; then
     pass 'pre-deploy -- no pre-deploy/ folder yet: nothing to remove'
     return 0
+  fi
+  # A plain file, or anything else that is not a folder (#3998): not "none
+  # yet", since what is there is not the folder meant and nothing was pruned.
+  if [ ! -d "${folder}" ]; then
+    printf 'FAIL pre-deploy -- pre-deploy is not a folder: nothing was removed\n'
+    return 1
   fi
   now="$(date +%s)"
   # NUL-separated, so a name holding a newline is one name. Every name find
@@ -207,14 +220,22 @@ prune_pre_deploy() {
     else
       undated=$((undated + 1))
     fi
-  done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(pwd -P)" = "${folder}" ] &&
+  done < <(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P; printf x)" = "${folder}"$'\n'x ] &&
     find . -mindepth 1 -maxdepth 1 -print0 2> /dev/null && printf 'listed\0')
   if [ "${#old[@]}" -gt 0 ]; then
-    (cd -P -- "${folder}" && [ "$(pwd -P)" = "${folder}" ] && rm -rf -- "${old[@]}") > /dev/null 2>&1
-    # Read back: what is still there failed, whatever rm said.
-    for name in "${old[@]}"; do
-      [ ! -e "${folder}/${name}" ] || left=$((left + 1))
-    done
+    # Removed, then read back, in one subshell inside the folder checked to
+    # be the one meant (#3998): what is still there failed, whatever rm said.
+    # Never read back through the path, which a symlink swapped in since the
+    # check would send somewhere else. No count (the check failed, so rm was
+    # skipped) is every one left.
+    left="$(cd -P -- "${folder}" 2> /dev/null && [ "$(/bin/pwd -P; printf x)" = "${folder}"$'\n'x ] || exit 1
+      rm -rf -- "${old[@]}" > /dev/null 2>&1
+      n=0
+      for name in "${old[@]}"; do
+        [ ! -e "${name}" ] && [ ! -L "${name}" ] || n=$((n + 1))
+      done
+      printf '%s\n' "${n}")"
+    [[ "${left}" =~ ^[0-9]+$ ]] || left="${#old[@]}"
     if [ "${left}" -gt 0 ]; then
       printf 'FAIL pre-deploy -- %s of %s snapshot(s) taken %s days ago or more could not be removed\n' \
         "${left}" "${#old[@]}" "${VPS_PRE_DEPLOY_KEEP_DAYS}"
@@ -268,9 +289,9 @@ backup() {
   [ $(($(date +%s) - taken)) -lt "${VPS_LOCAL_SNAPSHOT_MAX_AGE_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is over 7 hours old: the backup service has stopped (docker compose ps backup)'
   # And not one named in the future (#3877), which would sort newest for
-  # good: the lower bound check.sh's local-snapshot line has, 5 minutes of
-  # clock skew and no more.
-  [ $(($(date +%s) - taken)) -gt -300 ] ||
+  # good: the lower bound check.sh's local-snapshot line has, lib.sh's
+  # VPS_CLOCK_SKEW_SECONDS of clock skew and no more.
+  [ $(($(date +%s) - taken)) -gt "-${VPS_CLOCK_SKEW_SECONDS}" ] ||
     stop 'backup -- the newest local snapshot is dated ahead of the clock, so it is not one the backup service took: docs/self-hosting/vps.md section 8'
   WORK="$(mktemp -d)" || stop 'backup -- could not make a work directory'
   clear_leftovers

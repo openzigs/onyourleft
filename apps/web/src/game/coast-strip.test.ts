@@ -16,7 +16,7 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { metres, type RouteProfile } from '@onyourleft/domain';
+import { elevationAt, metres, type RouteProfile } from '@onyourleft/domain';
 import type { LandUseFeature } from '@onyourleft/map-features';
 
 import {
@@ -43,6 +43,8 @@ import {
   MAPPED_LAKE_FAR_METRES,
   MAPPED_LAKE_MIN_PIECE_METRES,
   MAPPED_LAKE_NEAR_METRES,
+  MAPPED_STRIP_METRES,
+  MAPPED_STRIP_RELEASE_METRES,
   waterShaping,
   waterways,
 } from './waterways';
@@ -583,6 +585,137 @@ describe('#4065 the map’s water beside the way home from a turning point', () 
       }
     }
     // The case is not empty: the place's relief does rise over this water.
+    expect(rises).toBeGreaterThan(0);
+  });
+});
+
+describe('#4072 the strip of land between a coast road and its sea', () => {
+  /**
+   * The shape measured where #4072 was seen, as arithmetic: a town on a strip
+   * 80 m wide between the road and the sea, and a road falling 1 in 100, so
+   * the sea, under the lowest road within 100 m of it, lies 1.8 m under the
+   * road beside it. Until #4072 the strip was drawn at the road's height out
+   * to one bank short of the shore, and the chase camera, 2 m over the road,
+   * saw the land and the far sea, not the sea from its shore: the first 30 m
+   * of water were under its line of sight to the strip's edge.
+   */
+  const SHORE = 80;
+  const SLOPING = northRoute(3_000, (along) => 40 - along * 0.01);
+  const SLOPING_ORIGIN = corridorOrigin(SLOPING);
+  const TOWN_STRIP = landClassMask({
+    ...corridorOf([
+      landBeside(SLOPING, SLOPING_ORIGIN, 'landuse', 'residential', 400, 2_600, 4, SHORE),
+      landBeside(SLOPING, SLOPING_ORIGIN, 'water', 'ocean', 400, 2_600, SHORE, 600),
+    ]),
+    origin: SLOPING_ORIGIN,
+  });
+  const ALONG = 1_200;
+
+  /** The drawn ground's and water's heights out on the right at `along`, a frame of their own. */
+  function drawnAt(
+    profile: RouteProfile,
+    land: LandClassMask,
+    along: number,
+  ): { groundAt: (lateral: number) => number; waterAt: (lateral: number) => number } {
+    const origin = corridorOrigin(profile);
+    const frame = frameAt(profile, along, land);
+    const water = frame.water.surface;
+    const ground = frame.terrain.mesh;
+    const at = (lateral: number) => besideRoad(profile, origin, along, lateral);
+    return {
+      groundAt: (lateral) => drawnTop(ground.vertices, ground.indices, ...at(lateral)),
+      waterAt: (lateral) => drawnTop(water.vertices, water.indices, ...at(lateral)),
+    };
+  }
+
+  it('lets the chase camera see the sea from its shore, over the town between', () => {
+    const { groundAt, waterAt } = drawnAt(SLOPING, TOWN_STRIP, ALONG);
+    const road = groundAt(3.6);
+    const eye = road + CAMERA_ABOVE_METRES;
+    // The precondition: the sea lies more than the level road's 0.8 m under this road.
+    expect(road - waterAt(SHORE + 3)).toBeGreaterThan(1.5);
+    for (const target of [SHORE + 3, SHORE + 10, 120, 200]) {
+      const surface = waterAt(target);
+      expect(surface, `the sea drawn ${String(target)} m out`).toBeGreaterThan(groundAt(target));
+      for (let lateral = 4; lateral < target; lateral += 0.5) {
+        const sight = eye + ((surface - eye) * (lateral - 3.6)) / (target - 3.6);
+        expect(
+          groundAt(lateral),
+          `${String(lateral)} m out, looking ${String(target)} m out`,
+        ).toBeLessThan(sight);
+      }
+    }
+  });
+
+  it('falls no lower than the sea on the strip, and keeps the road’s edge at the road', () => {
+    const { groundAt, waterAt } = drawnAt(SLOPING, TOWN_STRIP, ALONG);
+    const road = groundAt(3.6);
+    const sea = waterAt(SHORE + 3);
+    expect(road).toBeCloseTo(elevationAt(SLOPING, ALONG) - SLOPING_ORIGIN.elevation, 1);
+    // The ground's own columns on the strip (`TERRAIN_COLUMN_OFFSETS`), short
+    // of the bank: it falls from the road towards the sea and stays over it.
+    let last = road;
+    for (const lateral of [18, 27, 40, 60]) {
+      const ground = groundAt(lateral);
+      expect(ground, `${String(lateral)} m out`).toBeLessThan(last);
+      expect(ground, `${String(lateral)} m out`).toBeGreaterThan(sea);
+      last = ground;
+    }
+  });
+
+  it('stands a thing on the strip where the drawn ground is', () => {
+    const seed = scatterSeed(SLOPING);
+    const { groundAt } = drawnAt(SLOPING, TOWN_STRIP, ALONG);
+    for (const lateral of [18, 27, 40, 60]) {
+      expect(
+        terrainHeightAt(SLOPING, SLOPING_ORIGIN, seed, ALONG, lateral, TOWN_STRIP),
+        `${String(lateral)} m out`,
+      ).toBeCloseTo(groundAt(lateral), 1);
+    }
+  });
+
+  it('puts no fall on the land before a wetland, which has no open water to see', () => {
+    const marsh = landClassMask({
+      ...corridorOf([
+        landBeside(SLOPING, SLOPING_ORIGIN, 'landuse', 'wetland', 400, 2_600, SHORE, 600),
+      ]),
+      origin: SLOPING_ORIGIN,
+    });
+    const ways = waterways(SLOPING, 1, marsh);
+    // The precondition: the wetland is drawn, as a lake of its own.
+    expect(ways.lakes.some((lake) => lake.wetland === true)).toBe(true);
+    const road = elevationAt(SLOPING, ALONG) - SLOPING_ORIGIN.elevation;
+    for (const lateral of [27, 40, 60]) {
+      // Its bank's ceiling only, released this far from the wetland's edge.
+      const { ceiling } = waterShaping(ways, SLOPING, SLOPING_ORIGIN, ALONG, lateral, road);
+      expect(ceiling, `${String(lateral)} m out`).toBeGreaterThan(road);
+    }
+    // The control: before the sea at the same place, the strip's ceiling falls under the road.
+    const sea = waterways(SLOPING, 1, TOWN_STRIP);
+    for (const lateral of [27, 40, 60]) {
+      const { ceiling } = waterShaping(sea, SLOPING, SLOPING_ORIGIN, ALONG, lateral, road);
+      expect(ceiling, `${String(lateral)} m out`).toBeLessThan(road);
+    }
+  });
+
+  it('lets the fall go before a sea further out, whose land keeps its relief', () => {
+    // A sea from 250 m out, past `MAPPED_STRIP_METRES` and its release: the
+    // land before it rises where the relief rises, as before #4072.
+    const far = 250;
+    expect(far - 3.5).toBeGreaterThan(MAPPED_STRIP_METRES + MAPPED_STRIP_RELEASE_METRES);
+    const land = landClassMask(
+      corridorOf([landBeside(LEVEL, ORIGIN, 'water', 'ocean', 400, 2_600, far, 600)]),
+    );
+    // The precondition: the sea there is drawn, as a lake beside the land.
+    expect(waterways(LEVEL, 1, land).lakes.some((lake) => lake.side === 1)).toBe(true);
+    let rises = 0;
+    for (const along of [900, 1_100, 1_300, 1_500]) {
+      const { groundAt } = drawnAt(LEVEL, land, along);
+      const road = groundAt(3.6);
+      for (const lateral of [60, 90, 135]) {
+        if (groundAt(lateral) > road + 0.5) rises += 1;
+      }
+    }
     expect(rises).toBeGreaterThan(0);
   });
 });

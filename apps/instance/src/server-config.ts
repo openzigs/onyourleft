@@ -44,6 +44,7 @@ export interface RawServerConfig {
   readonly sealedRefuseV1?: string | undefined;
   readonly refuseHostedReplans?: string | undefined;
   readonly adminLoopbackPort?: string | undefined;
+  readonly adminLoopbackPeers?: string | undefined;
   readonly adminAddresses?: string | undefined;
   /** The SMTP mailer's variables and password file (#3734): `mail/smtp-settings.ts` reads them. */
   readonly mail?: RawSmtpSettings | undefined;
@@ -166,6 +167,17 @@ export interface ServerConfig {
    * admin pages off, and `/admin` only ever with them on.
    */
   readonly adminLoopbackPort: number | undefined;
+  /**
+   * `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815): when not empty, the ONLY
+   * peers the loopback listener reads a byte from; a connection from any
+   * other is closed unread, as a trusted proxy's always is. It narrows who
+   * reaches the listener and grants nothing: a listed peer is answered as
+   * any peer was before, and what it may do is still the setup code's and
+   * the sign-in's to decide (ADR 0069 D-5, ADR 0080 D-1). The VPS compose
+   * file names the host's own end of its network, so only the operator's
+   * SSH forward reaches it and no other container does. Empty: any peer.
+   */
+  readonly adminLoopbackPeers: readonly string[];
   /**
    * `OYL_INSTANCE_ADMIN_ADDRESSES` (#2643, ADR 0069 D-5): the only client
    * addresses a tunnel admin sign-in is taken from; empty, any.
@@ -332,6 +344,20 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
     }
   }
 
+  const adminLoopbackPeers: string[] = [];
+  if (present(raw.adminLoopbackPeers)) {
+    for (const entry of raw.adminLoopbackPeers.split(',').map((each) => each.trim())) {
+      if (isAddress(entry)) {
+        adminLoopbackPeers.push(normalisedAddress(entry));
+      } else {
+        problems.push(
+          'OYL_INSTANCE_ADMIN_LOOPBACK_PEERS must be IP addresses separated by commas, each written exactly as the connection reports it.',
+        );
+        break;
+      }
+    }
+  }
+
   const adminAddresses: string[] = [];
   if (present(raw.adminAddresses)) {
     for (const entry of raw.adminAddresses.split(',').map((each) => each.trim())) {
@@ -485,6 +511,7 @@ export function readServerConfig(raw: RawServerConfig, cores: number): ServerCon
       sealedRefuseV1,
       refuseHostedReplans,
       adminLoopbackPort,
+      adminLoopbackPeers,
       adminAddresses,
       mail: mail.settings,
     },

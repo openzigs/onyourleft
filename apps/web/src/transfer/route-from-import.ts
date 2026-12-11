@@ -85,10 +85,14 @@ export function courseOffers(
   return offers;
 }
 
-/** What became of the attempt. Always a message the rider can act on. */
+/**
+ * What became of the attempt. Always a message the rider can act on, and —
+ * when the route importer gave one — its `detail`, for the screen to put
+ * behind a Details toggle as the Routes screen does (#4017, #4126).
+ */
 export type CourseImportOutcome =
   | { readonly status: 'saved'; readonly record: RouteRecord }
-  | { readonly status: 'refused'; readonly message: string };
+  | { readonly status: 'refused'; readonly message: string; readonly detail?: string };
 
 /** What a rider is told when the file could not be read off the disk again. */
 export const COURSE_UNREADABLE =
@@ -143,9 +147,12 @@ export async function routeFromImportedFile(
     now: unixSeconds(Math.floor(options.now)),
   });
   if (outcome.status === 'refused') {
-    // The importer's own message names the problem — "no route points", "no
-    // elevation anywhere" — so it is passed through rather than replaced.
-    return { status: 'refused', message: outcome.refusal.message };
+    // The importer's refusal is passed through rather than replaced: since
+    // #4017 its message is the plain sentence, and its detail — the format the
+    // bytes were read as and the parser's own words — is kept for the Details
+    // toggle (#4126), not dropped.
+    const { message, detail } = outcome.refusal;
+    return { status: 'refused', message, ...(detail === undefined ? {} : { detail }) };
   }
 
   try {

@@ -153,6 +153,7 @@ const server = readServerConfig(
     sealedRefuseV1: process.env.OYL_INSTANCE_REFUSE_CLASSICAL_SEALING,
     refuseHostedReplans: process.env.OYL_INSTANCE_REFUSE_HOSTED_REPLANS,
     adminLoopbackPort: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PORT,
+    adminLoopbackPeers: process.env.OYL_INSTANCE_ADMIN_LOOPBACK_PEERS,
     adminAddresses: process.env.OYL_INSTANCE_ADMIN_ADDRESSES,
     mail: {
       host: process.env.OYL_INSTANCE_SMTP_HOST,

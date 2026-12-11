@@ -996,6 +996,12 @@ export interface HostedAiReservationTable {
   readonly reserved: number;
   /** Unix milliseconds. */
   readonly created_at: number;
+  /**
+   * On a free write-up's reservation, what its admission raised and by how
+   * much, as JSON (#3987, migration 0065): see `FreeWriteUpRaise` in
+   * `sql-store.ts`. `null` on every other reservation.
+   */
+  readonly free_write_up_raised: string | null;
 }
 
 /**
@@ -1017,6 +1023,22 @@ export interface HostedAiRiderMonthTable {
 /** How many of a new account's free write-ups a rider has used (#3513, migration 0060). */
 export interface HostedAiFreeWriteUpsTable {
   readonly athlete_id: string;
+  readonly used: number;
+}
+
+/** The one key every address is hashed with for the free write-ups (#3987, migration 0065). */
+export interface HostedAiFreeWriteUpKeyTable {
+  readonly id: number;
+  readonly key: Uint8Array;
+}
+
+/**
+ * How many free write-ups an address has used (#3987, migration 0065), by its
+ * HMAC under {@link HostedAiFreeWriteUpKeyTable}'s key. No athlete: it
+ * outlives the account, so erasing one does not give them back.
+ */
+export interface HostedAiFreeWriteUpAddressTable {
+  readonly address_hmac: string;
   readonly used: number;
 }
 
@@ -1155,6 +1177,22 @@ export interface AnalysisEventTable {
   readonly at: number;
 }
 
+/**
+ * One request a hosted analysis sent (#1741, migration 0064), numbered per
+ * job from 1: the request after masking, as the service was handed it, with
+ * the side camera's figures left out (ADR 0046 Q2). Kept and deleted with its
+ * job row: with the write-up when there is one, otherwise after 7 days.
+ */
+export interface AnalysisSentTable {
+  readonly job_id: string;
+  readonly athlete_id: string;
+  readonly seq: number;
+  /** `analysis/sent-log.ts` §`SentRequest`, as JSON. */
+  readonly body: string;
+  /** Unix milliseconds: when it was handed to the service. */
+  readonly at: number;
+}
+
 /** Every table, by name. */
 export interface InstanceDatabase {
   readonly athlete: AthleteTable;
@@ -1201,6 +1239,7 @@ export interface InstanceDatabase {
   readonly account_change_mark: AccountChangeMarkTable;
   readonly analysis_job: AnalysisJobTable;
   readonly analysis_event: AnalysisEventTable;
+  readonly analysis_sent: AnalysisSentTable;
   readonly athlete_hosted_key: AthleteHostedKeyTable;
   readonly athlete_hosted_consent: AthleteHostedConsentTable;
   readonly athlete_tactics_consent: AthleteTacticsConsentTable;
@@ -1215,6 +1254,8 @@ export interface InstanceDatabase {
   readonly hosted_ai_reservation: HostedAiReservationTable;
   readonly hosted_ai_rider_month: HostedAiRiderMonthTable;
   readonly hosted_ai_free_write_ups: HostedAiFreeWriteUpsTable;
+  readonly hosted_ai_free_write_up_key: HostedAiFreeWriteUpKeyTable;
+  readonly hosted_ai_free_write_up_address: HostedAiFreeWriteUpAddressTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly athlete_username: AthleteUsernameTable;
   readonly billing_token: BillingTokenTable;

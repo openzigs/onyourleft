@@ -24,7 +24,7 @@
  * assertions are about which commands a file names, which text answers.
  */
 
-import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -114,6 +114,59 @@ const codeOf = (spec: string): string =>
   read(BROWSER, spec)
     .replace(/\/\*[\s\S]*?\*\//g, '')
     .replace(/(^|\s)\/\/.*$/gm, '$1');
+
+/**
+ * What drives the ride harness's page — #2376, #2394: its URL, or one of the
+ * two helpers that open it. A spec drives it when its own code says so, or
+ * the code of a local module it imports does (@see reachesRideHarness).
+ */
+const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b/;
+
+/**
+ * The local modules a browser file imports or re-exports for their values,
+ * each `./name` resolved to the first of `name`, `name.ts` and `name.tsx` that
+ * exists. `import type` brings no code to the page, so it is not followed.
+ */
+function localImports(code: string, exists: (name: string) => boolean): string[] {
+  const named = [
+    ...code.matchAll(
+      /^\s*(?:import|export)\s+(?!type\b)[^;]*?from\s+'\.\/([\w.-]+)'|\bimport\(\s*'\.\/([\w.-]+)'\s*\)/gm,
+    ),
+  ].map((match) => String(match[1] ?? match[2]));
+  return named
+    .map((name) => [name, `${name}.ts`, `${name}.tsx`].find(exists))
+    .filter((name): name is string => name !== undefined);
+}
+
+/**
+ * Whether a spec drives the ride harness: its code, or that of any module it
+ * reaches through local value imports, matches {@link RIDE_HARNESS}. Until
+ * #2394 only the spec's own code was read, so a spec that opened the page
+ * through a helper (`ride-corridor.ts`, `ai-pacer-line.ts`) was missed unless
+ * it also named `./ride-stage`. ⚠️ It still misses a page name BUILT at run
+ * time (`` `/${'ride'}.html` ``), which no reading of the text can see; a spec
+ * written that way is out of what this holds.
+ */
+function reachesRideHarness(spec: string, moduleOf: (name: string) => string | undefined): boolean {
+  const exists = (name: string): boolean => moduleOf(name) !== undefined;
+  const seen = new Set<string>();
+  const queue = [spec];
+  while (queue.length > 0) {
+    const file = queue.pop() ?? '';
+    if (seen.has(file)) continue;
+    seen.add(file);
+    const code = moduleOf(file) ?? '';
+    if (RIDE_HARNESS.test(code)) return true;
+    queue.push(...localImports(code, exists));
+  }
+  return false;
+}
+
+/** A module of the browser directory by file name, comments out; undefined when there is none. */
+const browserModule = (name: string): string | undefined =>
+  existsSync(join(BROWSER, name)) && statSync(join(BROWSER, name)).isFile()
+    ? codeOf(name)
+    : undefined;
 
 /** Every describe tagged nightly, as `spec › title`, read from the sources. */
 function taggedDescribes(): string[] {
@@ -637,8 +690,8 @@ describe('the browser gate is split into a required run and a nightly one — #8
     // shards — #2376"). So the shard that holds them names no spec that
     // drives `ride.html`, read from the spec's own code rather than a list.
     const demos = ['shell-demo.browser.spec.ts', 'demo-world.browser.spec.ts'];
-    const RIDE_HARNESS = /ride\.html|\bopenRide\b|\bsharedRide\b|from '\.\/ride-stage'/;
-    expect(SPECS.filter((spec) => RIDE_HARNESS.test(codeOf(spec))).length).toBeGreaterThan(0);
+    const ridesHarness = (spec: string): boolean => reachesRideHarness(spec, browserModule);
+    expect(SPECS.filter(ridesHarness).length).toBeGreaterThan(0);
     for (const demo of demos) {
       const homes = shardScripts().filter(([, script]) => script.includes(` /${demo}`));
       expect(homes, demo).toHaveLength(1);
@@ -647,10 +700,52 @@ describe('the browser gate is split into a required run and a nightly one — #8
         .split(/\s+/)
         .filter((one) => one.startsWith('/'));
       const riders = SPECS.filter(
-        (spec) =>
-          filters.some((filter) => selects(filter, spec)) && RIDE_HARNESS.test(codeOf(spec)),
+        (spec) => filters.some((filter) => selects(filter, spec)) && ridesHarness(spec),
       );
       expect(riders, demo).toEqual([]);
+    }
+  });
+
+  it('catches a spec that reaches the ride harness through a module it imports, and says what it misses — #2394', () => {
+    // A synthetic browser directory, so each road is a case of its own.
+    const files = new Map<string, string>([
+      ['direct.browser.spec.ts', "await page.goto('/ride.html');"],
+      ['opener.browser.spec.ts', "import { openRide } from './ride-harness-client';"],
+      ['indirect.browser.spec.ts', "import { rideStage } from './stage';\nrideStage(page);"],
+      [
+        'stage.ts',
+        "import { RIDE_URL } from './urls';\nexport const rideStage = (page) => page.goto(RIDE_URL);",
+      ],
+      ['urls.ts', "export const RIDE_URL = '/ride.html?room=1';"],
+      ['looped.browser.spec.ts', "import { a } from './loop-a';"],
+      ['loop-a.ts', "import { b } from './loop-b';"],
+      ['loop-b.ts', "import { a } from './loop-a';"],
+      ['typed.browser.spec.ts', "import type { Harness } from './urls';"],
+      ['other.browser.spec.ts', "await page.goto('/rideview.html');"],
+      // What it misses, by design: a name built at run time.
+      ['built.browser.spec.ts', "await page.goto(`/${'ride'}.html`);"],
+    ]);
+    const lookup = (name: string): string | undefined => files.get(name);
+    const caught = [...files.keys()]
+      .filter((name) => name.endsWith('.spec.ts'))
+      .filter((name) => reachesRideHarness(name, lookup));
+    expect(caught.sort()).toEqual([
+      'direct.browser.spec.ts',
+      'indirect.browser.spec.ts',
+      'opener.browser.spec.ts',
+    ]);
+    // And on the real directory: every spec importing a helper that drives
+    // `ride.html` is caught, though its own code names none of the forms.
+    const helpers = readdirSync(BROWSER).filter(
+      (name) => /\.tsx?$/.test(name) && !name.includes('.spec.') && !name.includes('.test.'),
+    );
+    const driving = helpers.filter((name) => RIDE_HARNESS.test(codeOf(name)));
+    expect(driving).toContain('ride-stage.ts');
+    for (const spec of SPECS) {
+      const imports = localImports(codeOf(spec), (name) => browserModule(name) !== undefined);
+      if (imports.some((name) => driving.includes(name))) {
+        expect(reachesRideHarness(spec, browserModule), spec).toBe(true);
+      }
     }
   });
 
@@ -1416,6 +1511,13 @@ describe('the required check is one job over every shard — #1285', () => {
       'bash scripts/check-capacitor-generated.test.sh',
       'bash scripts/check-third-party-notices.test.sh',
       'pnpm run check:notices',
+      // #3879: later than #1285's base, and pinned here too, so neither can
+      // leave every shard: the pull-request text suite (#3726), until now
+      // held only through `check:repo`, and the compose image checker and its
+      // suite (#3729), held by nothing.
+      'bash scripts/check-pr-text.test.sh',
+      'bash scripts/check-compose-images.sh',
+      'bash scripts/check-compose-images.test.sh',
       // #2154: the one Vitest command is a command per Vitest shard.
       ...requiredShardScripts().map((name) => `pnpm run ${name}`),
       // #2207: the headless shell and nothing from apt, @see the case below.
@@ -1473,6 +1575,15 @@ describe('the required check is one job over every shard — #1285', () => {
         ),
         id,
       ).toEqual([]);
+      // #3879: and no action beyond the checkout and, in `vps`, the box-git
+      // cache (#3884). A `uses:` step is no `run:` line, so the filter above
+      // cannot see one: a setup action added here installs as surely.
+      expect(
+        [...uncommented(job).matchAll(/^ +(?:- )?uses: ([^@\s]+)@/gm)].map((match) =>
+          String(match[1]),
+        ),
+        id,
+      ).toEqual(id === 'vps' ? ['actions/checkout', 'actions/cache'] : ['actions/checkout']);
       // A shard like the others, with no condition: `rules` needs it (the case
       // above), and the concurrency runner's suite runs in `checks`, which
       // `rules` needs as well.
@@ -1507,36 +1618,32 @@ describe('the required check is one job over every shard — #1285', () => {
       .filter((name) => name.endsWith('.test.sh'))
       .map((name) => `apps/instance/deploy/vps/${name}`);
     expect(suites.length).toBeGreaterThanOrEqual(5);
-    // The deploy and release suites run under the box's own git (#3871):
-    // that wrapper, exactly, is the one prefix a suite may carry.
+    // #3879: the whole command list, exactly. A prefix match let a suite run
+    // as `bash …/deploy.test.sh || true`, or with an argument that selects no
+    // case, and stay green. So each suite runs as `bash <suite>` and nothing
+    // else, with two known forms: the checklist suite as its three parts
+    // (#3731), and the deploy and release suites under the box's own git
+    // (#3871) -- which pins the suites that may carry that wrapper, too.
     const BOX_GIT = 'bash scripts/with-box-git.sh ';
-    const vps = commandsOf(jobs.get('vps') ?? '').map((command) =>
-      command.startsWith(BOX_GIT) ? command.slice(BOX_GIT.length) : command,
-    );
-    for (const suite of suites) {
-      expect(
-        vps.filter(
-          (command) => command === `bash ${suite}` || command.startsWith(`bash ${suite} `),
-        ),
-        suite,
-      ).not.toEqual([]);
+    const PARTS: Record<string, readonly string[]> = {
+      'check.test.sh': ['host', 'backup', 'outside'],
+    };
+    const UNDER_BOX_GIT = ['deploy.test.sh', 'oyl-release.test.sh'];
+    for (const name of [...Object.keys(PARTS), ...UNDER_BOX_GIT]) {
+      expect(suites, name).toContain(`apps/instance/deploy/vps/${name}`);
     }
-    expect(vps).toContain('shellcheck apps/instance/deploy/vps/*.sh');
-    // The checklist suite runs as its three parts (#3731), each exactly once
-    // and nothing else: a dropped part, or a whole run beside them, would
-    // still pass the prefix match above.
-    const CHECKLIST = 'bash apps/instance/deploy/vps/check.test.sh';
-    expect(
-      vps.filter((command) => command === CHECKLIST || command.startsWith(`${CHECKLIST} `)).sort(),
-    ).toEqual(['host', 'backup', 'outside'].map((part) => `${CHECKLIST} --part ${part}`).sort());
-    // Only the hosted box's: a suite from elsewhere slows its long pole, the
-    // checklist suite, which is why `bare-clone` is a runner of its own.
-    expect(
-      vps.filter(
-        (command) =>
-          command.startsWith('bash ') && !command.startsWith(`bash apps/instance/deploy/vps/`),
-      ),
-    ).toEqual([]);
+    const expected = suites.flatMap((suite) => {
+      const name = suite.slice(suite.lastIndexOf('/') + 1);
+      const runs = (PARTS[name] ?? ['']).map((part) =>
+        part === '' ? `bash ${suite}` : `bash ${suite} --part ${part}`,
+      );
+      return UNDER_BOX_GIT.includes(name) ? runs.map((run) => `${BOX_GIT}${run}`) : runs;
+    });
+    // The CPU line, and the folded `run: >-` whose commands are unfolded.
+    const vps = commandsOf(jobs.get('vps') ?? '').filter(
+      (command) => command !== '>-' && !command.startsWith('lscpu '),
+    );
+    expect(vps.sort()).toEqual(['shellcheck apps/instance/deploy/vps/*.sh', ...expected].sort());
     // And no other shard names the directory in a command.
     for (const [id, job] of working) {
       if (id === 'vps') continue;
@@ -1678,6 +1785,63 @@ describe('the required check is one job over every shard — #1285', () => {
       expect(slowest, id).toBeGreaterThan(60);
       expect(stop - slowest, id).toBeGreaterThanOrEqual(300);
     }
+  });
+
+  it('raises no stop: every job’s and step’s `timeout-minutes` at most what it is today — #3879', () => {
+    // The case above is a lower bound only: a stop raised to clear a slow row
+    // passes it. CLAUDE.md and the owner's rule of 2026-11-12 say a stop is
+    // not raised to make a gate pass, so each is pinned here, in the order the
+    // job states them (the job's own, then each step's). Lowering one is free;
+    // raising one, or adding a job or a step stop, is a red case that names
+    // the job. The answer to a red row is the "what is next" of
+    // docs/agents/ci.md §4c, not a larger number here.
+    const STOPS: Record<string, readonly number[]> = {
+      checks: [12],
+      lint: [12],
+      'tests-1': [16],
+      'tests-2': [16],
+      'tests-3': [16],
+      'tests-4': [16],
+      'browser-1': [25, 10, 14],
+      'browser-2': [25, 10, 14],
+      'browser-3': [25, 10, 14],
+      'browser-4': [25, 10, 14],
+      'browser-5': [25, 10, 14],
+      changes: [5],
+      ios: [25, 10, 8],
+      'bare-clone': [12],
+      vps: [12],
+      rules: [5],
+    };
+    expect([...jobs.keys()].sort()).toEqual(Object.keys(STOPS).sort());
+    for (const [id, job] of jobs) {
+      const stops = [...job.matchAll(/^ +timeout-minutes: (\d+)$/gm)].map((match) =>
+        Number(match[1]),
+      );
+      const pinned = STOPS[id] ?? [];
+      expect(stops, id).toHaveLength(pinned.length);
+      stops.forEach((stop, at) => {
+        expect(stop, `${id}, stop ${String(at + 1)}`).toBeLessThanOrEqual(pinned[at] ?? 0);
+      });
+    }
+  });
+
+  it('checks out with no persisted token, under a workflow token that only reads — #3879', () => {
+    // Nothing in this workflow pushes, so no checkout leaves the token in
+    // .git/config for a later step to reach; and the token itself is
+    // `contents: read` for the whole workflow (the `rules` job adds
+    // `actions: read` alone, held by the #3924 case above).
+    expect(/^permissions:\n((?: {2}.+\n)+)/m.exec(uncommented(workflow))?.[1]).toBe(
+      '  contents: read\n',
+    );
+    let checkouts = 0;
+    for (const [id, job] of jobs) {
+      for (const step of stepsOf(job).filter((one) => /uses: actions\/checkout@/.test(one))) {
+        checkouts += 1;
+        expect(step, id).toMatch(/^ {8}with:\n(?: {10}.+\n)*? {10}persist-credentials: false\n/m);
+      }
+    }
+    expect(checkouts).toBeGreaterThanOrEqual(jobs.size);
   });
 
   it('reports inside fifteen minutes of the push on every run measured — #1285', () => {

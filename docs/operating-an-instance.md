@@ -678,7 +678,13 @@ one the rider cancelled after it started) keeps its whole worst case. **With the
 quota is zero**, and a price of `0` stops the instance starting. Whose key a job runs on is decided
 in one place (`hosted-key.ts` §`jobKeyHolder`) for the admission and the run alike, and at run time
 the operator's key is opened only for a job that holds a reservation on it. The reservations and
-counters are in the database (migration 0060), so a restart keeps them.
+counters are in the database (migration 0060), so a restart keeps them. A new account's free
+write-ups follow the rider's confirmed recovery addresses as well as the account
+([#3987](https://github.com/openzigs/onyourleft/issues/3987), migration 0065): the instance keeps an
+HMAC of each address that used one, under a key it makes in the database the first time, with the
+count and nothing else, and erasing the account leaves that row, so registering again with the same
+address gives none back. An open reservation holds the fingerprint of an address cleared mid-job until
+the job settles.
 `OYL_INSTANCE_AI_RIDE_MINUTES_PER_MONTH` ([#4004](https://github.com/openzigs/onyourleft/issues/4004))
 is the monthly minutes of the AI pacer and AI bots on the operator's key, read only with Share mode
 on (below): each of their calls is admitted on its own, reserving its worst case (a 32,888-token
@@ -701,7 +707,12 @@ it with `operator model-key clear`, withdraws every consent to the old one of ev
 of their own and deletes their masking lists; rotating it at the same origin withdraws nothing.
 Setting it **for the first time**, or at a new origin, withdraws the same way every consent to that
 origin of every rider with no key of their own but yours, on any instance, Share mode or not: none
-was given while your key was on offer there. Setting it again at the same origin **for another
+was given while your key was on offer there. With Share mode off such a consent could serve no job,
+so withdrawing it sends nothing anywhere; it costs a rider who agreed before storing a key of their
+own at that origin one more agreement when they do. It runs on every instance because `operator
+model-key set` runs apart from the instance and is not told whether Share mode is on, and so that a
+consent given before your key was on offer is never there to read when Share mode is later turned on
+(#4032). Setting it again at the same origin **for another
 athlete** (the owner key changed) withdraws the former holder's consent, unless they hold a key of
 their own (#3991). Each start with Share mode on withdraws every consent to your key's origin of a
 rider with no key of their own, but yours, that was not given to the shared key, with their masking
@@ -710,7 +721,8 @@ withdrawal is tidying: a job runs on your key for anybody but you only on a cons
 shared key at its origin, so a start whose withdrawal fails lets no other consent through. A
 rider who removes a key of their own and falls back to the shared key loses the consent they gave to
 their own key's service, and is asked for the shared consent; one who stores a key of their own
-at the shared key's origin is asked for it again if they later fall back to it. Riders read only the shared key's
+loses a consent they gave to the shared key, at its origin too, and is asked again under the words
+for a key of their own (#4032), and is asked for the shared consent again if they later fall back to it. Riders read only the shared key's
 origin and model, never its full URL. The test question never runs on the shared key, and a
 side-camera picture never goes on it. **Leave `OYL_INSTANCE_HOSTED` empty on any other instance.**
 
@@ -885,7 +897,11 @@ of them goes in this repository, and a pushed commit is permanent whatever a lat
   the project's real hostname there, and on that hostname anywhere in source and tests. The one
   exception is the hosted instance's card the app compiles in, `apps/web/hosted-instance.card`:
   the hostname is admitted there on the file's one card line, when that line is a well-formed card,
-  and nowhere else in it (#3965). A file
+  and nowhere else in it (#3965). The rule checks that line's shape and keeps deployment values out
+  of every other line and file, but **it does not check which host the card names** (#3978). What
+  does is the release step in `apps/mobile/RELEASE.md` §8 (#3510), which compares the committed card
+  with the one the live box itself prints before every release build, and the app, which refuses a
+  card whose key does not match the instance's loudly (ADR 0047 D-6). A file
   there that is not plain UTF-8 text (UTF-16, as a PowerShell `>` writes it, or any file with a NUL
   byte) is refused too, because no pattern can read it. Write a
   placeholder (`<machine>`, `${TS_CERT_DOMAIN}`, `your-tailnet`). Pipe a pull request's text
@@ -1164,11 +1180,17 @@ address. At most 100 mails wait; one more is dropped, logged as `refused` `queue
 still waiting after that is lost with the process.
 
 **A notice outside the app on recovery (#3743, NIST SP 800-63B-4).** When a key is added to an
-account by recovery (a recovery code or a mailed code), or the account's recovery codes are replaced
-(the full reset, or a recovery that chose it), every address that was established at that moment
+account by recovery (a recovery code or a mailed code), the account's recovery codes are replaced
+(the full reset, or a recovery that chose it), or its username is set or changed (#4149: a sign-in
+name; the mail does not carry it, and setting the name it already has mails nobody), every address
+that was established at that moment
 gets a mail saying what happened and when, in UTC. That includes the addresses a reset has just
 removed. It carries no code and no link. Each notice counts against the daily budget, and may use the
-tenth of it nothing else can reach. A notice the budget still refuses is not lost: it is kept in the
+tenth of it nothing else can reach, except a notice of a username alone, which stops where a recovery
+code does so that ordinary renames cannot spend that tenth. **Only the first three renames of an
+account in a UTC day are mailed** (`usernameNoticesPerAthletePerDay`): a fourth that day is made and
+shown in the app's account-change log, but mailed to nobody and not owed either. The count is kept in
+memory, so a restart starts it again. A notice the budget still refuses is not lost: it is kept in the
 database as owed, with the moment of the change, and sent when the budget allows (the instance tries
 every hour, so at the latest within the first hour of the next UTC day). Erasing the account erases
 what it was owed. **A notice still owed after 7 days is deleted unsent** (#3781), with SMTP turned off
@@ -1235,7 +1257,10 @@ a POST, and a session that reaches billing alone.
 a rider choose a username — 3 to 30 of `a-z 0-9 - _`, unique here compared case-folded, never a
 reserved word — and ask for a sign-in mail by it (`POST /v1/auth/recover/email` with `username`),
 which mails a recovery code to each established address of that account and answers the same whether
-or not the name exists. `required` is the project's hosted sign-up: a new rider must give a username, an
+or not the name exists. Those requests are limited to three an hour from one client address for one
+name, and ten an hour for the name from every address together, a refused request counting against
+neither (#4190): a stranger who knows the name spends their own three and not the rider's, though
+enough addresses still spend the ten. `required` is the project's hosted sign-up: a new rider must give a username, an
 email address, the 18+ declaration and the consent to health data. The username is a sign-in name and
 never shown to another rider; the one answer that says a name exists, sign-up's `username_taken`, is
 rate-limited per client address, which slows a list of names and does not stop it (ADR 0105 D-2.2).
@@ -2233,6 +2258,10 @@ has the instance's name, how you signed in and through which listener, the secti
   `cloudflared` runs on the same machine as the instance (not in a container), it arrives from
   `127.0.0.1` like your browser, so do not list `127.0.0.1` there: your own connections would be
   reset.
+- **Peers.** `OYL_INSTANCE_ADMIN_LOOPBACK_PEERS` (#3815), when set, is the only list of peers whose
+  connection the listener reads: any other is closed unread. It grants nothing a peer did not have.
+  The home compose file leaves it empty. The VPS compose file sets it to the host's own end of its
+  network, which is where the operator's SSH forward arrives from.
 - **Allowlist.** `OYL_INSTANCE_ADMIN_ADDRESSES` limits tunnel sign-ins to the addresses it names.
   An IPv6 entry is matched by its /64, as the rate limits do, so it admits the whole /64.
 - **Not settled.** The owner has not yet ruled on the departures from ADR 0069 recorded in its

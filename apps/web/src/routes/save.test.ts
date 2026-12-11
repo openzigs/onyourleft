@@ -136,6 +136,28 @@ describe('importing a route — #73 criterion 4', () => {
     expect(`${outcome.refusal.message} ${outcome.refusal.detail ?? ''}`).not.toMatch(/40\.01|-75/);
   });
 
+  it('keeps a route with a height no road is at, and drops that height — #4284', () => {
+    // Before #4284, ±1e308 overflowed the profile to NaN and the UnitError that
+    // followed was rethrown here, out of the import screen. The owner ruled on
+    // PR #4294 that such a height is treated as missing, not as a bad file.
+    const record = imported(gpx(2000, 2000).replace('<ele>30</ele>', '<ele>1e308</ele>'));
+    expect(Math.max(...record.profile.elevations)).toBe(30);
+  });
+
+  it('refuses a route with no plausible height as having no elevation, naming no height — #4284', () => {
+    const outcome = routeFromGpx(gpx(2000, 2000).replaceAll('<ele>30</ele>', '<ele>-32768</ele>'), {
+      id: routeId('route-1'),
+      owner: ATHLETE,
+      fileName: 'void.gpx',
+      now: NOW,
+    });
+    expect(outcome.status).toBe('refused');
+    if (outcome.status !== 'refused') return;
+    expect(outcome.refusal.code).toBe('not-a-route');
+    expect(outcome.refusal.detail).toContain('no point in this route carries an elevation');
+    expect(outcome.refusal.detail).not.toContain('32768');
+  });
+
   it('refuses a file that is not readable at all in a plain sentence, the parser’s words as the detail — #4017', () => {
     const outcome = routeFromGpx('<gpx><rte><rtept lat="1"', {
       id: routeId('route-1'),

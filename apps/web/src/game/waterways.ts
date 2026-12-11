@@ -454,6 +454,31 @@ export const LAKE_DEPTH_METRES = 1.5;
 export const LAKE_BANK_METRES = 14;
 
 /**
+ * #4072: the widest strip of land between the road's edge and a mapped
+ * lake's near shore that falls to the lake's water, in metres: **100**
+ * ({@link stripCeiling}). Past it the fall lets go, over
+ * {@link MAPPED_STRIP_RELEASE_METRES}, and the land before a sea further out
+ * keeps the relief it had before #4072.
+ *
+ * Until #4072 the whole strip was drawn at the road's height to one
+ * {@link LAKE_BANK_METRES} short of the shore, and the chase camera, 2 m over
+ * the road (`camera.ts` §`CAMERA_ABOVE_METRES`), saw the land and not the sea
+ * behind it. Measured on 2026-12-10 on the owner's coastal route from its
+ * kept corridor (the place is not named): a town on a strip 75 to 80 m wide,
+ * its sea 1.5 m under the road, and the share of the forward view that is
+ * water was 1.2 %, where the minimap draws the sea on that side.
+ */
+export const MAPPED_STRIP_METRES = 100;
+
+/**
+ * #4072: over how much more strip the fall to the water lets go, in metres:
+ * **50**. A sea's near shore moves out to its middle over its tapered ends
+ * ({@link MAPPED_LAKE_TAPER_METRES}), so this is also how the fall ends along
+ * the road, as a slope over rows rather than a step between two.
+ */
+export const MAPPED_STRIP_RELEASE_METRES = 50;
+
+/**
  * How far past a bank's top the ceiling keeps climbing before it lets go of
  * the ground altogether, as a multiple of the bank: **3**. @see bankCeiling
  */
@@ -1649,6 +1674,13 @@ export function waterShaping(
       origin.elevation;
     const bank = lateral < shore.near ? nearBank(lake, shore.near) : LAKE_BANK_METRES;
     ceiling = Math.min(ceiling, bankCeiling(bed, road, outside, bank));
+    // #4072: and the land between the road and a mapped sea falls to its water.
+    if (lake.shores !== undefined && lake.wetland !== true && lateral < shore.near) {
+      ceiling = Math.min(
+        ceiling,
+        stripCeiling(road, water - origin.elevation, lateral, shore.near),
+      );
+    }
     relief = Math.min(relief, smoothstep(LAKE_BANK_METRES, LAKE_BANK_METRES * 4, outside));
     wet(shoreWeight(outside), water - origin.elevation);
   }
@@ -1666,6 +1698,41 @@ export function waterShaping(
 function nearBank(lake: Lake, near: number): number {
   if (lake.shores === undefined) return LAKE_BANK_METRES;
   return Math.max(1, Math.min(LAKE_BANK_METRES, near - ROAD_HALF_WIDTH_METRES));
+}
+
+/**
+ * The ceiling on the strip of land between the road's edge and a mapped open
+ * water's near shore `near`, `lateral` from the centreline — #4072: a straight
+ * fall from the road at its edge to the water's `surface` at the shore, so
+ * the chase camera's line of sight to the shore passes over all of it. The
+ * {@link LAKE_BANK_METRES} bank still takes the ground on down to the bed in
+ * the last metres, where it lies under this.
+ *
+ * ⚠️ **To the water, not to the bed, and from the road's edge, not by
+ * widening the bank.** A bank as wide as the strip ({@link nearBank}) shows
+ * more of the sea, but falls the lake's depth as well, along a smoothstep
+ * half as steep again at its middle, and it broke four earlier guarantees:
+ * the lots on a bank (#2761, `shore-houses.test.ts`), the seam at a
+ * turnaround on a coast (#3122, `turnaround-coast.test.ts`), the town beside
+ * a shore 85 m out (#2658, `mapped-water.test.ts`), and more mapped
+ * footprints dropped as too steep. This falls only as far as the water lies
+ * under the road, 0.8 m where the road is level (`LAKE_BELOW_ROAD_METRES`),
+ * and keeps all four. A fall that starts further out, past the lots, has to
+ * be steeper to reach the water by the shore, and shows less: measured on
+ * 2026-12-10 on the owner's coastal route (#4072's PR).
+ *
+ * Not on a wetland, which has no open water to see, nor beside an invented
+ * lake. Lets go past {@link MAPPED_STRIP_METRES} of strip.
+ */
+function stripCeiling(road: number, surface: number, lateral: number, near: number): number {
+  const width = near - ROAD_HALF_WIDTH_METRES;
+  const share = Math.max(0, lateral - ROAD_HALF_WIDTH_METRES) / width;
+  return (
+    road +
+    (surface - road) * share +
+    CEILING_RELEASE_METRES *
+      smoothstep(MAPPED_STRIP_METRES, MAPPED_STRIP_METRES + MAPPED_STRIP_RELEASE_METRES, width)
+  );
 }
 
 /**

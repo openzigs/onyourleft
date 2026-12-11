@@ -65,6 +65,10 @@ describe('a notice (#1193 draft wording)', () => {
     expect(text({ kind: 'link_code_minted' })).toBe(
       'On day 900 the key added on day 200 made a link code. If that was not you, revoke that key.',
     );
+    // #3931: the name itself is in no entry, so the notice names none.
+    expect(text({ kind: 'username_set' })).toBe(
+      'On day 900 the key added on day 200 changed your username. If that was not you, revoke that key.',
+    );
     expect(text({ kind: 'key_revoked', subjectKey: 'october', subjectAddedAt: 300 })).toBe(
       'On day 900 the key added on day 200 revoked the key added on day 300. If that was not you, revoke that key.',
     );

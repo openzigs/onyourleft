@@ -192,6 +192,36 @@ case "$(basename "$0")" in
   systemctl)
     printf 'systemctl %s\n' "$*" >> "${F}/calls"
     ;;
+  # Linked by a case only (#3998): the real find, then pre-deploy/ swapped
+  # for a symlink to a whole copy of itself, between the prune's listing and
+  # its rm. The listing is printed after the swap, so every name the prune
+  # reads is already there through the symlink.
+  find)
+    PATH="${OYL_FAKE_PATH}" find "$@" > "${F}/find-out"
+    status=$?
+    if [ -e "${F}/find-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      rm -f "${F}/find-swaps"
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      cp -R "${OYL_FAKE_BACKUPS}/pre-deploy.moved" "${F}/pre-deploy.copy"
+      ln -s "${F}/pre-deploy.copy" "${OYL_FAKE_BACKUPS}/pre-deploy"
+    fi
+    cat "${F}/find-out"
+    exit "${status}"
+    ;;
+  # Linked by a case only (#3998): the prune's rm removes nothing, and
+  # pre-deploy/ becomes a symlink to an empty folder, so a read-back that
+  # looks through the path finds every name gone.
+  rm)
+    if [ "${1:-}" = -rf ] && [ "${2:-}" = -- ] && [ -e "${F}/rm-swaps" ]; then
+      PATH="${OYL_FAKE_PATH}"
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      mkdir -p "${F}/empty"
+      ln -s "${F}/empty" "${OYL_FAKE_BACKUPS}/pre-deploy"
+      exit 0
+    fi
+    PATH="${OYL_FAKE_PATH}" exec rm "$@"
+    ;;
 esac
 FAKE
   chmod +x "${tmp}/bin/fake"
@@ -509,6 +539,160 @@ if [ -d "${tmp}/target/${P_MONTHS}" ] && grep -q ' restic backup ' <<< "$(calls)
   ok "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
 else
   bad "backup: a pre-deploy symlink is never followed, the backup still runs, nothing is pinged"
+fi
+
+# A plain file named pre-deploy is not "no folder yet" (#3998): something is
+# there that is not the folder meant, and nothing was pruned.
+new_case
+rm -rf "${B:?}/pre-deploy"
+printf 'not a folder\n' > "${B}/pre-deploy"
+run backup
+expect "backup: a plain file named pre-deploy is a FAIL at the end, and the check is not pinged" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if grep -qxF 'FAIL pre-deploy -- pre-deploy is not a folder: nothing was removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -f "${B}/pre-deploy" ] &&
+  grep -q ' restic backup ' <<< "$(calls)" && [ ! -e "${F}/pinged" ]; then
+  ok "backup: a plain file named pre-deploy is said, left, the backup still runs, nothing is pinged"
+else
+  bad "backup: a plain file named pre-deploy is said, left, the backup still runs, nothing is pinged"
+fi
+
+# The read-back proves what rm did (#3998). pre-deploy/ swapped for a
+# symlink after the listing: rm is skipped (the folder is not the one meant)
+# and that is a FAIL, never a PASS.
+pre_deploy_case
+ln -s fake "${tmp}/bin/find"
+: > "${F}/find-swaps"
+run backup
+expect "backup: pre-deploy/ swapped for a symlink after the listing is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] &&
+  [ -d "${F}/pre-deploy.copy/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: a skipped rm is counted as not removed, and nothing is removed through the symlink"
+else
+  bad "backup: a skipped rm is counted as not removed, and nothing is removed through the symlink"
+fi
+# And swapped after rm ran: the read-back is made inside the folder rm ran
+# in, not through a path that now leads somewhere empty.
+pre_deploy_case
+ln -s fake "${tmp}/bin/rm"
+: > "${F}/rm-swaps"
+run backup
+if [ "${code}" -eq 1 ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the read-back is made in the folder rm ran in, not through a path that now leads elsewhere"
+else
+  bad "backup: the read-back is made in the folder rm ran in, not through a path that now leads elsewhere"
+fi
+
+# The guard asks the kernel where the shell is (#4148). Bash's builtin
+# `pwd -P` resolves the path `cd` stored, not the folder the shell is in, so
+# pre-deploy/ swapped for a symlink and back between `cd -P` and `pwd -P`
+# passes it while the shell sits in the symlink's target. That race is inside
+# `cd` itself and no test can time it, so run_cd_moves gives restic.sh a `cd`,
+# imported from the environment, that leaves the same state every time: after
+# the Nth cd into pre-deploy/ (N in ${F}/cd-moves), the folder the shell is
+# in is moved aside to pre-deploy.moved/ and a folder put at the old path, a
+# copy of it ("copy") or an empty one ("empty"). The stored path then names
+# the new folder and the kernel the moved one, as the race leaves them. A
+# third word "newline" moves it aside to pre-deploy and a newline instead
+# (#4258), the sibling whose name `$(...)` would cut back to pre-deploy.
+run_cd_moves() {
+  local real_path="${PATH}"
+  out="$(
+    # shellcheck disable=SC2329 # invoked by restic.sh, which imports it
+    cd() {
+      builtin cd "$@" || return
+      local target n how to moved="${OYL_FAKE_BACKUPS}/pre-deploy.moved"
+      for target; do :; done
+      [ "${target##*/}" = pre-deploy ] && [ -e "${OYL_FAKE_FIX:-}/cd-moves" ] || return 0
+      read -r n how to < "${OYL_FAKE_FIX}/cd-moves"
+      if [ "${n}" -gt 1 ]; then
+        printf '%s %s %s\n' $((n - 1)) "${how}" "${to}" > "${OYL_FAKE_FIX}/cd-moves"
+        return 0
+      fi
+      command rm -f "${OYL_FAKE_FIX}/cd-moves"
+      [ "${to}" = newline ] && moved="${OYL_FAKE_BACKUPS}/pre-deploy"$'\n'
+      mv "${OYL_FAKE_BACKUPS}/pre-deploy" "${moved}"
+      if [ "${how}" = copy ]; then
+        cp -R "${moved}" "${OYL_FAKE_BACKUPS}/pre-deploy"
+      else
+        mkdir "${OYL_FAKE_BACKUPS}/pre-deploy"
+      fi
+    }
+    # Exported, so it is every bash child's `cd` in the run, not only restic.sh's.
+    export -f cd
+    OYL_FAKE_PATH="${real_path}" PATH="${tmp}/bin:${PATH}" OYL_FAKE_FIX="${F}" OYL_FAKE_BACKUPS="${B}" \
+      OYL_VPS_TEST_ROOT="${tmp}/root" bash "${V}/restic.sh" "$@" 2> /dev/null
+  )"
+  code=$?
+}
+
+# The rm's guard: the shell moved out of pre-deploy/ after its cd, so rm is
+# skipped and nothing is removed anywhere. With the builtin, rm ran in the
+# moved folder and the read-back there said PASS, while the folder at the
+# path kept every one.
+pre_deploy_case
+printf '2 copy\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved out of pre-deploy/ before rm is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy/${P_MONTHS}" ] &&
+  [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the rm's guard asks the kernel where the shell is, not the path cd stored"
+else
+  bad "backup: the rm's guard asks the kernel where the shell is, not the path cd stored"
+fi
+# The listing's guard: the shell moved out of pre-deploy/ before find, so
+# nothing is listed. With the builtin, find listed the moved folder and its
+# names were then looked up in the empty one.
+pre_deploy_case
+printf '1 empty\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved out of pre-deploy/ before find is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken 21 days ago or more may still be there' <<< "${out}" &&
+  ! grep -q 'could not be dated' <<< "${out}" && ! grep -q '^PASS pre-deploy' <<< "${out}" &&
+  [ -d "${B}/pre-deploy.moved/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the listing's guard asks the kernel where the shell is, not the path cd stored"
+else
+  bad "backup: the listing's guard asks the kernel where the shell is, not the path cd stored"
+fi
+
+# Both guards keep the trailing newline (#4258). The shell is moved into a
+# sibling named pre-deploy and a newline: `$(/bin/pwd -P)` alone drops that
+# newline and compares equal, so rm ran there and its read-back said PASS,
+# and find listed it and its names were looked up in the empty pre-deploy/.
+pre_deploy_case
+printf '2 copy newline\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved to pre-deploy and a newline before rm is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- 3 of 3 snapshot(s) taken 21 days ago or more could not be removed' <<< "${out}" &&
+  ! grep -q '^PASS pre-deploy' <<< "${out}" && [ -d "${B}/pre-deploy/${P_MONTHS}" ] &&
+  [ -d "${B}/pre-deploy"$'\n'"/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the rm's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+else
+  bad "backup: the rm's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+fi
+pre_deploy_case
+printf '1 empty newline\n' > "${F}/cd-moves"
+run_cd_moves backup
+expect "backup: the shell moved to pre-deploy and a newline before find is a FAIL at the end" 1 \
+  '^FAIL backup -- done, but pre-deploy/ was not pruned'
+if [ ! -e "${F}/cd-moves" ] &&
+  grep -qxF 'FAIL pre-deploy -- pre-deploy/ could not be listed, so one taken 21 days ago or more may still be there' <<< "${out}" &&
+  ! grep -q 'could not be dated' <<< "${out}" && ! grep -q '^PASS pre-deploy' <<< "${out}" &&
+  [ -d "${B}/pre-deploy"$'\n'"/${P_MONTHS}" ] && [ ! -e "${F}/pinged" ]; then
+  ok "backup: the listing's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
+else
+  bad "backup: the listing's guard tells pre-deploy/ from a sibling named pre-deploy and a newline"
 fi
 
 # A snapshot that cannot be removed: read back, not taken from rm's word.
