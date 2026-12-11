@@ -594,6 +594,21 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   listAnalysisResults: {
     probe: (store, athleteId) => store.listAnalysisResults(athleteId),
   },
+  // #1741: what a hosted job sent, asked for by EVERY athlete's job id, and whole.
+  listAnalysisSent: {
+    probe: async (store, athleteId) => [
+      ...(await store.listAnalysisSent(athleteId)),
+      ...(
+        await Promise.all(
+          ATHLETES.map((owner) => store.listAnalysisSent(athleteId, analysisJobIdFixture(owner))),
+        )
+      ).flat(),
+    ],
+  },
+  appendAnalysisSent: {
+    notAScopedRead:
+      'a write, to a running job of the named athlete only (sql-store.analysis-sent.test.ts)',
+  },
   createAnalysisJob: {
     notAScopedRead: 'a write; its one-job-per-athlete rule is analysis/jobs.test.ts’s',
   },
@@ -653,6 +668,10 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   },
   clearHostedConsent: {
     notAScopedRead: 'a write; scoping is sql-store.rider-hosted-key.test.ts’s (#1199)',
+  },
+  withdrawRefusedConsent: {
+    notAScopedRead:
+      'a write, of the named athlete’s consent and masking list only; scoping is sql-store.rider-hosted-key.test.ts’s (#4213)',
   },
   putTacticsConsent: {
     notAScopedRead: 'a write; scoping is analysis/tactics.test.ts’s (#2709)',

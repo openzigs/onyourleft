@@ -172,6 +172,8 @@ export const PHASE_ONE_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   only('GET', '/v1/analysis/jobs/{jobId}/events', JOB_ROW),
   only('POST', '/v1/analysis/jobs/{jobId}/cancel', JOB_ROW),
   only('POST', '/v1/analysis/jobs/{jobId}/ack', JOB_ROW),
+  // #1741: what a job sent a hosted service — its masked input — travels as the job's input does.
+  only('GET', '/v1/analysis/jobs/{jobId}/sent', JOB_ROW),
   // A rider's own hosted key and consent (#1199, ADR 0047 D-13): born sealed.
   only('GET', '/v1/analysis/hosted', `${KEY_ROW}; ${CONSENT_ROW}`),
   only('POST', '/v1/analysis/hosted/key', KEY_ROW),

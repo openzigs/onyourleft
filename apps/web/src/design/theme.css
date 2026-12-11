@@ -7124,9 +7124,21 @@ select.oyl-input {
   grid-template-columns: minmax(0, 1fr);
 }
 
+/*
+ * #3587: two tiles only while each is at least 10 rem wide. A media query's
+ * rem is the browser's initial 16 px, not the page's, so at 200 % text an
+ * 800 px tablet kept two 8.5 rem tiles and a one-word name wider than what a
+ * tile leaves beside its radio broke inside the word — "Bellwet / her" in a
+ * wider system face. This track's rem is the page's: larger text, fewer
+ * tiles. The narrowest two-tile row at the default size is 11.25 rem (a
+ * 1024×768 window), so no default layout changes. `max(…, 34%)` is more than
+ * a third, so never three; `auto-fill` keeps the second track when there is
+ * one route, which stays half the row; `min(100%, …)` never widens a track
+ * past the row, which is 0 px in the wide chooser at 200 % (#4235).
+ */
 @media (min-width: 37.5rem) and (min-height: 30rem) {
   .oyl-chooser__cards {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, max(10rem, 34%)), 1fr));
   }
 }
 
@@ -7142,8 +7154,25 @@ select.oyl-input {
    between the name and the drawing, so the drawing and the band stay at the
    foot of every tile. */
 .oyl-chooser__card {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: auto 1fr auto;
+}
+
+/*
+ * #3587: the name and the chosen mark are one wrapping row, not two grid
+ * columns. As a third `auto` column the mark kept its width in a narrow tile
+ * and the name broke anywhere in what was left: "Bell / wet / her / Loo / p"
+ * on a 1032 px iPad, where the cards' column beside the loadout holds two
+ * tiles. Here the name asks for its whole width first (a flex item's basis is
+ * its max-content), so the mark goes UNDER it whenever the two do not fit on
+ * one line, and the name then has the row to itself and wraps between words:
+ * `anywhere` breaks inside a word only when that word is wider than the tile.
+ * The name GROWS, so a mark that does fit beside it stays at the tile's end,
+ * where the third column put it. `pre-ride.browser.spec.ts` §"#3587" reads
+ * the line boxes.
+ */
+.oyl-chooser__name {
+  flex: 1 1 auto;
 }
 
 .oyl-chooser__chosen {

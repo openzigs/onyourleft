@@ -21,7 +21,7 @@ import {
   type StoreHarness,
 } from './testing/index.ts';
 import { MASKING_ITEM_KEY } from '../analysis/masking-item.ts';
-import { MASKING_SYNC_KEY, type SealedHostedModelKey } from './sql-store.ts';
+import { MASKING_SYNC_KEY, type SealedHostedModelKey, type SqlStore } from './sql-store.ts';
 
 let harness: StoreHarness | undefined;
 afterEach(async () => {
@@ -421,5 +421,138 @@ describe('a rider removing their own key in Share mode (#3512, the reviews of #3
     expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_C))).toBeDefined();
     expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
     expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+});
+
+/** Every masking list delete in `h`'s database refused, as a failed write would be. */
+function refuseMaskingDeletes(h: StoreHarness): void {
+  const raw = new DatabaseSync(h.path);
+  try {
+    raw.exec(
+      `CREATE TRIGGER refuse_masking_delete BEFORE DELETE ON sync_item
+       WHEN old.kind = 'masking' BEGIN SELECT RAISE(ABORT, 'refused'); END`,
+    );
+  } finally {
+    raw.close();
+  }
+}
+
+describe('a consent the shared key refuses, withdrawn as a status read found it (#4156, #4213)', () => {
+  const AT = 1_790_000_500;
+  /** B's consent and the operator's key, as `hosted-settings.ts` §`standing` reads them in `world()`. */
+  const READ = {
+    consent: { origin: OLD, recordedAt: 5 },
+    operator: { athleteId: ATHLETE_A, url: `${OLD}/v1` },
+  } as const;
+
+  it('withdraws it with the list, and nobody else’s', async () => {
+    harness = await world();
+    const h = harness;
+    expect(await h.write((store) => store.withdrawRefusedConsent(ATHLETE_B, READ, AT))).toBe(true);
+    expect(await consentOf(h, ATHLETE_B)).toBeUndefined();
+    expect(await listHeld(h, ATHLETE_B)).toBe(false);
+    const tombstone = await h.read((store) =>
+      store.getSyncItem(ATHLETE_B, 'masking', MASKING_SYNC_KEY),
+    );
+    expect(tombstone?.deletedAt).toBe(AT);
+    for (const other of [ATHLETE_A, ATHLETE_C]) {
+      expect(await consentOf(h, other)).toBe(OLD);
+      expect(await listHeld(h, other)).toBe(true);
+    }
+  });
+
+  it.each([
+    [
+      'the rider stored a key of their own at its origin',
+      (store: SqlStore) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${OLD}/v1`, 3)),
+    ],
+    [
+      'the operator’s key is now held for the rider',
+      (store: SqlStore) => store.putHostedModelKey(ATHLETE_B, sealed(`${OLD}/v1`, 4)),
+    ],
+    [
+      'the operator’s key moved to another URL at the same origin',
+      (store: SqlStore) => store.putHostedModelKey(ATHLETE_A, sealed(`${OLD}/v2`, 5)),
+    ],
+    [
+      'the rider recorded a consent at another time',
+      (store: SqlStore) =>
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 6 }),
+    ],
+    [
+      'the rider recorded a consent to the shared key',
+      (store: SqlStore) =>
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 5, shared: true }),
+    ],
+    [
+      'the rider recorded a consent at another origin',
+      (store: SqlStore) =>
+        store.putHostedConsent({ athleteId: ATHLETE_B, origin: NEW, recordedAt: 5 }),
+    ],
+  ] as const)('keeps the consent and the list where %s since the read', async (_since, since) => {
+    harness = await world();
+    const h = harness;
+    await h.write(since);
+    const before = await h.read((store) => store.getHostedConsent(ATHLETE_B));
+    expect(before).toBeDefined();
+    expect(await h.write((store) => store.withdrawRefusedConsent(ATHLETE_B, READ, AT))).toBe(false);
+    expect(await h.read((store) => store.getHostedConsent(ATHLETE_B))).toEqual(before);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('withdraws the consent and the list in one transaction: a list delete that fails keeps both', async () => {
+    harness = await world();
+    const h = harness;
+    refuseMaskingDeletes(h);
+    await expect(
+      h.write((store) => store.withdrawRefusedConsent(ATHLETE_B, READ, AT)),
+    ).rejects.toThrow();
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+});
+
+describe('a rider’s own key at another origin (Q10, #4213)', () => {
+  it('withdraws a consent given to the shared key at another origin with its list, in its own transaction (#4265)', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) =>
+      store.putHostedConsent({ athleteId: ATHLETE_B, origin: OLD, recordedAt: 9, shared: true }),
+    );
+    // The list delete refused: nothing at all is written, so it ran in the put's own transaction.
+    refuseMaskingDeletes(h);
+    await expect(
+      h.write((store) => store.putAthleteHostedKey(ATHLETE_B, sealed(`${NEW}/v1`, 8))),
+    ).rejects.toThrow();
+    expect(await h.read((store) => store.getAthleteHostedKey(ATHLETE_B))).toBeUndefined();
+    expect(await consentOf(h, ATHLETE_B)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_B)).toBe(true);
+  });
+
+  it('withdraws their consent and their list in one transaction: a list delete that fails keeps the key, the consent and the list', async () => {
+    harness = await world();
+    const h = harness;
+    refuseMaskingDeletes(h);
+    await expect(
+      h.write((store) => store.putAthleteHostedKey(ATHLETE_C, sealed(`${NEW}/v1`, 8))),
+    ).rejects.toThrow();
+    expect((await h.read((store) => store.getAthleteHostedKey(ATHLETE_C)))?.url).toBe(`${OLD}/v1`);
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+  });
+
+  it('tombstones the list at the key’s time, and keeps both for a key at the same origin', async () => {
+    harness = await world();
+    const h = harness;
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_C, sealed(`${OLD}/v2`, 8)));
+    expect(await consentOf(h, ATHLETE_C)).toBe(OLD);
+    expect(await listHeld(h, ATHLETE_C)).toBe(true);
+    const moved = sealed(`${NEW}/v1`, 9);
+    await h.write((store) => store.putAthleteHostedKey(ATHLETE_C, moved));
+    expect(await consentOf(h, ATHLETE_C)).toBeUndefined();
+    const tombstone = await h.read((store) =>
+      store.getSyncItem(ATHLETE_C, 'masking', MASKING_SYNC_KEY),
+    );
+    expect(tombstone?.deletedAt).toBe(moved.setAt);
   });
 });

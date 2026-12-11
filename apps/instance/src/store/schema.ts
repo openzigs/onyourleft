@@ -1155,6 +1155,22 @@ export interface AnalysisEventTable {
   readonly at: number;
 }
 
+/**
+ * One request a hosted analysis sent (#1741, migration 0064), numbered per
+ * job from 1: the request after masking, as the service was handed it, with
+ * the side camera's figures left out (ADR 0046 Q2). Kept and deleted with its
+ * job row: with the write-up when there is one, otherwise after 7 days.
+ */
+export interface AnalysisSentTable {
+  readonly job_id: string;
+  readonly athlete_id: string;
+  readonly seq: number;
+  /** `analysis/sent-log.ts` §`SentRequest`, as JSON. */
+  readonly body: string;
+  /** Unix milliseconds: when it was handed to the service. */
+  readonly at: number;
+}
+
 /** Every table, by name. */
 export interface InstanceDatabase {
   readonly athlete: AthleteTable;
@@ -1201,6 +1217,7 @@ export interface InstanceDatabase {
   readonly account_change_mark: AccountChangeMarkTable;
   readonly analysis_job: AnalysisJobTable;
   readonly analysis_event: AnalysisEventTable;
+  readonly analysis_sent: AnalysisSentTable;
   readonly athlete_hosted_key: AthleteHostedKeyTable;
   readonly athlete_hosted_consent: AthleteHostedConsentTable;
   readonly athlete_tactics_consent: AthleteTacticsConsentTable;
