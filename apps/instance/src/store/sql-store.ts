@@ -2257,8 +2257,15 @@ export interface SqlStore {
   withdrawUnsharedConsents(at: number): Promise<number>;
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
-  /** Withdraw `athleteId`'s hosted consent: `true` if there was one. */
-  clearHostedConsent(athleteId: string): Promise<boolean>;
+  /**
+   * Withdraw `athleteId`'s hosted consent: `true` if there was one.
+   *
+   * With `masking` (#4277), the athlete's masking list is tombstoned at
+   * `masking.at`, Unix seconds, SCRUBBED as {@link deleteSyncItem} is, in the
+   * withdrawal's own transaction, so no consent and list the rider sends
+   * between the two can lose the list while the consent stands.
+   */
+  clearHostedConsent(athleteId: string, masking?: { readonly at: number }): Promise<boolean>;
   /**
    * Withdraw the consent a status read found the shared key refuses (#4156),
    * and tombstone `athleteId`'s masking list at `at`, Unix seconds, in ONE
@@ -10193,14 +10200,21 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId) =>
-      exclusive(async () => {
-        const result = await db
-          .deleteFrom('athlete_hosted_consent')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
-        return Number(result.numDeletedRows) > 0;
-      }),
+    clearHostedConsent: (athleteId, masking) => {
+      const withdraw = () =>
+        db.transaction().execute(async (trx) => {
+          const result = await trx
+            .deleteFrom('athlete_hosted_consent')
+            .where('athlete_id', '=', athleteId)
+            .executeTakeFirst();
+          // #4277: the list goes in the consent's own transaction, so a
+          // consent and list sent since cannot fall between the two.
+          if (masking !== undefined) await tombstoneMaskingList(trx, athleteId, masking.at);
+          return Number(result.numDeletedRows) > 0;
+        });
+      // A list holds privacy zones: its body is scrubbed as a sync delete's is (#1796).
+      return exclusive(() => (masking === undefined ? withdraw() : scrubbing(withdraw)));
+    },
 
     withdrawRefusedConsent: (athleteId, read, at) =>
       exclusive(() =>

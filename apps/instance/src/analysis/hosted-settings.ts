@@ -29,12 +29,13 @@
  *   key, **deletes** it, and so does a key at another origin, because that
  *   withdraws the consent, and so does a consent its use refuses, withdrawn
  *   where it is read (#4156). It is tombstoned as a sync delete is: in the
- *   same store transaction where the store withdraws the consent (a key at
- *   another origin, a consent refused where it is read: #4213), else AFTER
- *   the consent or the key is gone, and a request that failed in between
- *   tombstones it when it is sent again. Either way no hosted job can run
- *   without the consent, so nothing is sent unmasked. The app sends it again
- *   when the rider next agrees.
+ *   same store transaction where the consent is withdrawn (a key at another
+ *   origin, a consent refused where it is read: #4213; the rider's own
+ *   withdrawal: #4277), so a consent and list the rider sends meanwhile are
+ *   never split; else AFTER the key is gone, and a request that failed in
+ *   between tombstones it when it is sent again. Either way no hosted job can
+ *   run without the consent, so nothing is sent unmasked. The app sends it
+ *   again when the rider next agrees.
  *
  * ⚠️ **Every route that reaches this is sealed-only** (ADR 0047 D-7, D-13;
  * `sealed/phase-one.ts`): a pasted key is accepted from anywhere, but only
@@ -466,8 +467,11 @@ export function createHostedSettings(options: HostedSettingsOptions): HostedSett
     },
 
     async withdrawConsent(caller) {
-      await store.clearHostedConsent(caller.athleteId);
-      await forgetMasking(caller.athleteId);
+      // #4277: one transaction, as a refused consent's is: never the list of
+      // a consent recorded between the two.
+      await store.clearHostedConsent(caller.athleteId, {
+        at: Math.floor(options.now() / 1000),
+      });
       return status(caller.athleteId);
     },
 
