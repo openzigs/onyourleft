@@ -33,6 +33,7 @@ import {
   offBoxLimitMs,
   PARTIAL_AGE_MS,
   renameRetrying,
+  startTimer,
   UNRECORDED_ALLOWANCE,
   type DataPaths,
   type Manifest,
@@ -1005,8 +1006,34 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     '-e',
     "const fs = require('node:fs'); fs.mkdirSync(process.argv[2]); fs.writeFileSync(process.argv[2] + '.pid', String(process.pid)); setInterval(() => {}, 1 << 30);",
   ];
-  /** A limit of 200 ms, whatever the snapshot's size: the watchdog's parameter, not a test timeout. */
-  const QUICK = { floorMs: 200, bytesPerSecond: Number.MAX_SAFE_INTEGER, copier: HUNG };
+  /**
+   * The watchdog's timer for the hung copier (#4280): it fires once the
+   * copier has written its pid, not when a span of wall clock has passed, so
+   * a machine under load cannot kill the copier before it has started. It
+   * keeps the limit it was given, for the case to read.
+   */
+  function onceStarted(offBox: string, limits: number[]) {
+    return (ms: number, fire: () => void): (() => void) => {
+      limits.push(ms);
+      let cancelled = false;
+      void (async () => {
+        while (!cancelled) {
+          const names = await readdir(offBox).catch(() => [] as string[]);
+          const pidFile = names.find((name) => name.endsWith('.pid'));
+          const pid =
+            pidFile === undefined
+              ? ''
+              : await readFile(join(offBox, pidFile), 'utf8').catch(() => '');
+          if (/^\d+$/.test(pid)) break;
+          await new Promise((resolve) => setTimeout(resolve, 10));
+        }
+        if (!cancelled) fire();
+      })();
+      return () => {
+        cancelled = true;
+      };
+    };
+  }
 
   it('ends the run, records off-box failed, keeps the snapshot on the box and prunes nothing off it', async () => {
     const { world: on, paths, backups } = await started();
@@ -1014,11 +1041,18 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     const older = await restorePoints(offBox);
     const stop = new AbortController();
     const reports: unknown[] = [];
+    const limits: number[] = [];
     const result = await backupLoop(paths, backups, {
       intervalSeconds: 3600,
       keep: 1,
       copyTo: offBox,
-      offBoxWatchdog: QUICK,
+      // A limit of 200 ms whatever the snapshot's size, fired by `onceStarted`.
+      offBoxWatchdog: {
+        floorMs: 200,
+        bytesPerSecond: Number.MAX_SAFE_INTEGER,
+        copier: HUNG,
+        timer: onceStarted(offBox, limits),
+      },
       now: () => new Date(on.clock.ms),
       signal: stop.signal,
       wait: (ms) => {
@@ -1029,6 +1063,8 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
       report: (line) => reports.push(line),
     });
     expect(result.runs).toBe(1);
+    // One copy, given the watchdog's floor: the snapshot's size adds nothing at this rate.
+    expect(limits).toEqual([200]);
     expect(reports).toEqual([expect.objectContaining({ offBox: 'failed', recorded: true })]);
     // Read back as the owner reads it: the run is done, and its copy failed.
     const body = await backupsOf(on);
@@ -1065,7 +1101,20 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
     expect(alive).toBe(false);
   });
 
+  /** The wall-clock timer, with what was done to it written into `timers`. */
+  function recorded(timers: string[]) {
+    return (ms: number, fire: () => void): (() => void) => {
+      timers.push('started');
+      const cancel = startTimer(ms, fire);
+      return () => {
+        timers.push('cancelled');
+        cancel();
+      };
+    };
+  }
+
   it('records off-box failed and removes the partial copy when the copier exits with an error', async () => {
+    const timers: string[] = [];
     const paths = await migratedAlone();
     const onBox = join(paths.root, 'on-box');
     const offBox = join(paths.root, 'off-box');
@@ -1084,9 +1133,12 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
             '-e',
             "require('node:fs').mkdirSync(process.argv[2]); process.exit(3);",
           ],
+          timer: recorded(timers),
         },
       });
       expect(taken).toMatchObject({ offBox: 'failed', recorded: true, copiedTo: null });
+      // The copier's exit cancels the watchdog, which would otherwise outlive the run.
+      expect(timers).toEqual(['started', 'cancelled']);
     } finally {
       quiet.mockRestore();
     }
@@ -1095,6 +1147,7 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
   });
 
   it('records off-box failed and prunes nothing when the copier cannot be started', async () => {
+    const timers: string[] = [];
     const paths = await migratedAlone();
     const onBox = join(paths.root, 'on-box');
     const offBox = join(paths.root, 'off-box');
@@ -1109,14 +1162,32 @@ describe('backup: a hung off-box copy is stopped by its watchdog (#2626)', () =>
           ...OFF_BOX_WATCHDOG,
           // No such program: the spawn fails, and Node emits `error` with no `exit`.
           copier: [join(paths.root, 'no-such-copier')],
+          timer: recorded(timers),
         },
       });
       expect(taken).toMatchObject({ offBox: 'failed', recorded: true, copiedTo: null });
+      expect(timers).toEqual(['started', 'cancelled']);
     } finally {
       quiet.mockRestore();
     }
     expect((await readdir(offBox)).sort()).toEqual(older);
     expect(await readdir(onBox)).toEqual(['snapshot-2026-09-01T00-00-00-000Z']);
+  });
+
+  it('fires the wall-clock timer once its limit has passed, and never once cancelled', () => {
+    vi.useFakeTimers();
+    try {
+      const fired: string[] = [];
+      startTimer(200, () => fired.push('kept'));
+      const cancel = startTimer(200, () => fired.push('cancelled'));
+      vi.advanceTimersByTime(199);
+      expect(fired).toEqual([]);
+      cancel();
+      vi.advanceTimersByTime(1);
+      expect(fired).toEqual(['kept']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('gives the copy the snapshot’s size at the watchdog’s rate, and never less than its floor', () => {
