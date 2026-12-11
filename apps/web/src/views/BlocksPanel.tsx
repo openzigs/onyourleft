@@ -13,16 +13,21 @@ import type { BlocksPort, HeldBlock } from '../instance/blocks-port';
  * The device never holds another rider's athlete id, so a block is listed and
  * undone by the instance's opaque handle for it (`instance/blocks-port.ts`).
  * A press asks first, as blocking does (`rooms/RaceResult.tsx`): unblocking
- * lets the two meet again. A rider with no block, or no instance, sees
- * nothing here.
+ * lets the two meet again. A rider with no instance sees nothing here; a
+ * rider signed in with no block is told so (#4208), since the Instance screen
+ * lists this section whenever the device is signed in and an empty one reads
+ * as a list that did not load.
  *
- * The owner's approved wording (2026-10-26, on #1529).
+ * The owner's approved wording (2026-10-26, on #1529); {@link BLOCKS_TEXT.none}
+ * is #4208's draft, for the owner's approval.
  */
 export const BLOCKS_TEXT = {
   heading: 'Riders you blocked',
   intro:
     'Neither of you is named to the other in a race, and a public room keeps you apart. ' +
     'Unblocking does not tell them.',
+  /** #4208: the list, read from the instance, is empty. */
+  none: 'You have not blocked anyone. To block a rider, choose Block beside their name in a race’s result.',
   /** A block the instance kept no name for: made before it kept names, or the rider deleted their account. */
   unnamed: 'A rider whose name was not kept',
   blockedOn: (date: string): string => `blocked ${date}`,
@@ -73,7 +78,7 @@ export function BlocksPanel({ port }: { readonly port: BlocksPort }): JSX.Elemen
     if (said !== undefined) answer.current?.focus();
   }, [said]);
 
-  if (blocks === undefined || (blocks.length === 0 && said === undefined)) return null;
+  if (blocks === undefined) return null;
 
   const unblock = (block: HeldBlock): void => {
     setUndoing({ handle: block.handle, kind: 'sending' });
@@ -92,13 +97,16 @@ export function BlocksPanel({ port }: { readonly port: BlocksPort }): JSX.Elemen
   return (
     <section className="oyl-panel" aria-labelledby="oyl-instance-blocks">
       <h2 id="oyl-instance-blocks">{BLOCKS_TEXT.heading}</h2>
-      <p>{BLOCKS_TEXT.intro}</p>
+      {/* #4208: what a block does is said over a list to undo, not over an empty one. */}
+      {blocks.length === 0 ? null : <p>{BLOCKS_TEXT.intro}</p>}
       {said === undefined ? null : (
         <p ref={answer} tabIndex={-1} role="status">
           {said}
         </p>
       )}
-      {blocks.length === 0 ? null : (
+      {blocks.length === 0 ? (
+        <p>{BLOCKS_TEXT.none}</p>
+      ) : (
         <ul className="oyl-moderation__list">
           {blocks.map((block) => {
             const { subject, object } = riderOf(block);

@@ -30,7 +30,7 @@ import {
 } from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
-import type { PacerReply } from '../instance/pacer-port';
+import { parsePacerReply, type PacerReply } from '../instance/pacer-port';
 import { ALWAYS_SPOKEN, announce, INITIAL_ANNOUNCER, PRIORITY } from './hud/announce';
 import { DEFAULT_ANNOUNCEMENTS } from './hud/announce-preference';
 import type { TraceSample } from './hud/recent-trace';
@@ -406,6 +406,19 @@ describe('the AI pacer during a ride — #2712, ADR 0072 D-7; #2835, ADR 0083', 
     expect(records.map((each) => each.outcome)).toEqual(['refused']);
     expect(pacerDirectionAt(pacer.log(), 100 + MODEL_PACER_LAPSE_S - 0.05)).toEqual(HOLD);
     expect(pacerDirectionAt(pacer.log(), 100 + MODEL_PACER_LAPSE_S)).toBeUndefined();
+  });
+
+  it('stops asking once the hosted sign-up holds the account, as after a refusal (#4020)', async () => {
+    const { link, asked } = heldLink();
+    const { frame, records } = ride(link);
+    frame(100);
+    asked[0]?.answer(parsePacerReply(403, { error: { code: 'account_unconfirmed' } }));
+    await flush();
+    frame(101);
+    frame(101 + MODEL_PACER_DECIDE_EVERY_S * 4);
+    frame(101 + MODEL_PACER_SAY_MOST_S * 2);
+    expect(asked).toHaveLength(1);
+    expect(records.map((each) => each.outcome)).toEqual(['refused']);
   });
 
   it('lets the slot go once at the end, and asks nothing after', async () => {
