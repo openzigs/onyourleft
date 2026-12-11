@@ -56,6 +56,17 @@ fail() {
   exit 1
 }
 
+# A name read from the image (a path in a layer, a variable in its
+# configuration) is untrusted, and the Actions runner reads a log line as a
+# workflow command when it starts with `::` after any leading space, or holds
+# `##[` anywhere (#4158). So every character outside the allowlist
+# scan-image-cves.sh uses is replaced with `?`, byte by byte, and each finding
+# is printed after a fixed prefix: `check-image-layers: RULE NAME`.
+NAME_CHARS='A-Za-z0-9._:+~@/, -'
+findings() {
+  LC_ALL=C sed "s|[^${NAME_CHARS}]|?|g" | LC_ALL=C sort -u | sed "s|^|check-image-layers: $1 |" >&2
+}
+
 work="$(mktemp -d)"
 trap 'rm -rf "${work}"' EXIT
 
@@ -102,7 +113,7 @@ done
 
 if [ "${#found[@]}" -gt 0 ]; then
   printf 'check-image-layers: LAYER001 %s carries files a deploy keeps secret:\n' "${label}" >&2
-  printf '  %s\n' "${found[@]}" | sort -u >&2
+  printf '%s\n' "${found[@]}" | findings LAYER001
   exit 1
 fi
 
@@ -138,7 +149,7 @@ if [ -n "${config}" ] && [ -f "${work}/${config}" ]; then
   secrets="$(printf '%s\n' "${names}" | grep -E 'TOKEN|SECRET|PASSWORD|PASSWD|KEY' || true)"
   if [ -n "${secrets}" ]; then
     printf 'check-image-layers: LAYER002 %s sets a secret in its configuration:\n' "${label}" >&2
-    printf '  %s\n' "${secrets}" >&2
+    printf '%s\n' "${secrets}" | findings LAYER002
     exit 1
   fi
 else
@@ -147,15 +158,19 @@ fi
 
 # #4112: no setuid or setgid bit and no file capability, in any layer: a file
 # a later layer deletes or re-modes is still in the image, as above. Each
-# finding is a path, with every non-printing character as `?`, and what it
-# carries. A layer that does not read fails as LAYER003, never as a pass.
+# finding is a path and what it carries, the path filtered to NAME_CHARS as
+# findings() does above (by character here, not by byte) and printed after the
+# same prefix. A layer that does not read fails as LAYER003, never as a pass.
 #
 # tarfile reads a plain, gzip, bzip2 or xz layer itself, but not zstd until
 # Python 3.14, and the Docker Hardened Image bases ship zstd layers: those are
 # decompressed with `zstd` first, the tool GNU tar's `-tf` above uses for them.
 PRIVILEGE_SCAN='
+import re
 import sys
 import tarfile
+
+outside = re.compile("[^%s]" % sys.argv[1])
 
 try:
     with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as archive:
@@ -168,8 +183,8 @@ try:
             if any(key.endswith("xattr.security.capability") for key in member.pax_headers):
                 carries.append("a file capability")
             if carries:
-                name = "".join(c if c.isprintable() else "?" for c in member.name)
-                print("%s (%s)" % (name, ", ".join(carries)))
+                name = outside.sub("?", member.name)
+                print("check-image-layers: LAYER004 %s (%s)" % (name, ", ".join(carries)))
 except (tarfile.TarError, OSError, EOFError, ValueError):
     sys.exit(1)
 '
@@ -179,13 +194,13 @@ for layer in "${layers[@]}"; do
     28b52ffd) decompress=(zstd -dcq) ;;
     *) decompress=(cat) ;;
   esac
-  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -c "${PRIVILEGE_SCAN}")" ||
+  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}")" ||
     fail "LAYER003 a layer of ${label} could not be read for its file modes: ${layer}"
   [ -n "${carried}" ] && privileged+="${carried}"$'\n'
 done
 if [ -n "${privileged}" ]; then
   printf 'check-image-layers: LAYER004 %s carries a setuid or setgid file, or a file capability:\n' "${label}" >&2
-  printf '%s' "${privileged}" | sort -u | sed 's/^/  /' >&2
+  printf '%s' "${privileged}" | LC_ALL=C sort -u >&2
   exit 1
 fi
 

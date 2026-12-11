@@ -102,6 +102,11 @@ async function start(
     migrationPollMs: 50,
   });
   await running.opened;
+  // The card is drawn from the keys the first keys pass makes, which runs
+  // after `opened` and races the first request: on a fresh file the Keys page
+  // read before it ends says no keys yet (#4137). Wait on that pass, as every
+  // other test of a running instance that reads the keys does.
+  await running.keysMaintained;
   const loopback = running.adminLoopback === undefined ? 0 : portOf(running.adminLoopback);
   return { instance: running, path, loopback };
 }
