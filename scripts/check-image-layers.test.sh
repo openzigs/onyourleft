@@ -443,5 +443,210 @@ code=$?
 assert_exit 'no image at all fails' 1
 assert_says 'as LAYER003' 'name an image'
 
+# --- The manifest and the configuration, read as JSON (#4276) ----------------------
+#
+# write_json FILE JSON -- replace one file in the fixture and pack the archive again.
+write_json() {
+  printf '%s\n' "$2" > "${tmp}/image/$1"
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+}
+CLEAN_CONFIG='{"config":{"Env":["PATH=/usr/bin"]}}'
+
+# Every entry of a manifest is read, not only the last one a pattern matched.
+new_fixture
+add_layer leak srv/.env
+add_layer base usr/bin/env
+pack
+write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/leak"]},
+  {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'an env file in the first of two manifest entries fails' 1
+assert_says 'as LAYER001' 'check-image-layers: LAYER001 ./srv/.env'
+
+new_fixture
+add_layer base usr/bin/env
+config_env='"OYL_INSTANCE_SECRET_KEY=x"'
+pack
+write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},
+  {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a secret in the first of two configurations fails' 1
+assert_says 'as LAYER002' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
+
+new_fixture
+add_layer base usr/bin/env
+pack
+write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},
+  {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'two clean entries sharing a layer pass' 0
+assert_says 'reading the shared layer once' '1 layers read'
+
+# The Config path is guarded like a layer's: never outside the archive.
+for config in '../config' '/etc/config' 'blobs/../../config'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json manifest.json "[{\"Config\":\"${config}\",\"Layers\":[\"blobs/sha256/base\"]}]"
+  run_archive
+  assert_exit "a Config of ${config} fails" 1
+  assert_says 'as LAYER003' "LAYER003 ${tmp}/image.tar's manifest names a config outside the archive: ${config}"
+done
+
+# Keys match the way Go's encoding/json matches them, which Docker and
+# containerd read an image with: without regard to case.
+for config in '{"config":{"ENV":["OYL_INSTANCE_SECRET_KEY=x"]}}' \
+  '{"CONFIG":{"Env":["OYL_INSTANCE_SECRET_KEY=x"]}}' \
+  '{"Container_Config":{"env":["OYL_INSTANCE_SECRET_KEY=x"]}}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json blobs/sha256/config "${config}"
+  run_archive
+  assert_exit "a secret in ${config} fails" 1
+  assert_says 'as LAYER002' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
+done
+
+new_fixture
+add_layer base usr/bin/env srv/.env
+pack
+write_json manifest.json '[{"config":"blobs/sha256/config","LAYERS":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a manifest whose keys are in another case is still read' 1
+assert_says 'as LAYER001' 'check-image-layers: LAYER001 ./srv/.env'
+
+# Two keys that match the same name are refused: which one a runtime keeps
+# depends on their order, so neither can be trusted to be the one it reads.
+for config in '{"config":{"Env":["PATH=/usr/bin"],"ENV":["OYL_INSTANCE_SECRET_KEY=x"]}}' \
+  '{"config":{"Env":["PATH=/usr/bin"]},"Config":{"Env":["PATH=/usr/bin"]}}' \
+  '{"config":{"Env":["PATH=/usr/bin"],"Env":["PATH=/usr/bin"]}}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json blobs/sha256/config "${config}"
+  run_archive
+  assert_exit "a configuration of ${config} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read'
+done
+
+new_fixture
+add_layer base usr/bin/env
+pack
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"],"layers":[]}]'
+run_archive
+assert_exit 'a manifest entry with two Layers keys fails' 1
+assert_says 'as LAYER003' "manifest.json does not read"
+
+# A configuration of the wrong shape fails; one that sets no environment passes.
+for config in '[]' '{"config":"PATH=/usr/bin"}' '{"config":{"Env":"OYL_INSTANCE_SECRET_KEY=x"}}' \
+  '{"config":{"Env":[1]}}' '{"config":{"Env":["PATH=/usr/bin"]},"container_config":[]}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json blobs/sha256/config "${config}"
+  run_archive
+  assert_exit "a configuration of ${config} fails" 1
+  assert_says 'as LAYER003' 'configuration (blobs/sha256/config) does not read'
+  assert_no_workflow_command 'and prints only its own lines'
+done
+
+for config in '{"config":{"Env":null}}' '{"config":null}' '{"architecture":"amd64"}'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json blobs/sha256/config "${config}"
+  run_archive
+  assert_exit "a configuration of ${config} passes" 0
+done
+
+# A manifest of the wrong shape fails rather than passing unread.
+for manifest in '{}' '[]' '[{"Layers":["blobs/sha256/base"]}]' '[{"Config":"blobs/sha256/config"}]' \
+  '[{"Config":"blobs/sha256/config","Layers":"blobs/sha256/base"}]' \
+  '[{"Config":"blobs/sha256/config","Layers":[]}]' \
+  '[{"Config":"blobs/sha256/config","Layers":[7]}]' \
+  '[{"Config":"","Layers":["blobs/sha256/base"]}]' \
+  '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base\nblobs/sha256/other"]}]' \
+  '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]}' \
+  '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},"x"]'; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json manifest.json "${manifest}"
+  run_archive
+  assert_exit "a manifest of ${manifest} fails" 1
+  assert_says 'as LAYER003' "manifest.json does not read"
+  assert_no_workflow_command 'and prints only its own lines'
+done
+
+# Nesting deeper than Python's parser goes fails as LAYER003, with no
+# traceback printed after it.
+deep="$(printf '[%.0s' $(seq 1 20000))"
+for file in manifest.json blobs/sha256/config; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  write_json "${file}" "{\"config\":${deep}"
+  run_archive
+  assert_exit "a ${file} nested 20000 deep fails" 1
+  assert_no_workflow_command 'and prints only its own lines'
+  assert_says 'as LAYER003' 'does not read as JSON'
+done
+
+# A secret variable is found whatever the case of its name. The value holds a
+# `-`, which no `mktemp` name does, so the archive's path cannot hold it (#4225).
+for variable in oyl_secret_key Db_Password cloudflare_tunnel_token; do
+  new_fixture
+  add_layer base usr/bin/env
+  config_env="\"PATH=/usr/bin\",\"${variable}=lower-case-secret-value\""
+  pack
+  run_archive
+  assert_exit "an image that sets ${variable} fails" 1
+  assert_says 'as LAYER002, naming the variable' "check-image-layers: LAYER002 ${variable}"
+  assert_not_says 'and never its value' 'lower-case-secret-value'
+done
+
+# A name from the manifest in a LAYER003 message goes through the same filter
+# as a finding (#4158), so it cannot become a workflow command.
+new_fixture
+add_layer base usr/bin/env
+pack
+write_json manifest.json '[{"Config":"blobs/##[error]x","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a configuration missing under an odd name fails' 1
+assert_no_workflow_command 'and its name is printed filtered'
+assert_says 'with ##[ shown as ???' 'configuration (blobs/???error?x) is not in the archive'
+
+new_fixture
+add_layer base usr/bin/env
+pack
+printf '{' > "${tmp}/image/blobs/sha256/##[x]"
+write_json manifest.json '[{"Config":"blobs/sha256/##[x]","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a configuration that does not read under an odd name fails' 1
+assert_no_workflow_command 'and its name is printed filtered'
+assert_says 'with ##[ shown as ???' 'configuration (blobs/sha256/???x?) does not read'
+
+new_fixture
+add_layer base usr/bin/env
+pack
+printf 'not a tar' > "${tmp}/image/blobs/sha256/##[x]"
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/##[x]"]}]'
+run_archive
+assert_exit 'a layer that does not list under an odd name fails' 1
+assert_no_workflow_command 'and its name is printed filtered'
+assert_says 'with ##[ shown as ???' 'could not be listed: blobs/sha256/???x?'
+
+new_fixture
+add_layer base usr/bin/env
+pack
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["../##[error]x"]}]'
+run_archive
+assert_exit 'a layer outside the archive under an odd name fails' 1
+assert_no_workflow_command 'and its name is printed filtered'
+assert_says 'with ##[ shown as ???' 'names a layer outside the archive: ../???error?x'
+
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]
