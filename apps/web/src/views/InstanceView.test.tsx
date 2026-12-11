@@ -1250,6 +1250,20 @@ describe('deleting the account on the instance from the Instance screen — #906
     await settle();
     expect(text()).not.toContain(ERASE_ACCOUNT_TEXT.heading);
   });
+
+  it('hands focus to “Keep my account” when the confirmation replaces the press, not to the page (#4214)', async () => {
+    const scripted = scriptedInstance({ connected: true });
+    const statements = erasing(scripted, { kind: 'erased' });
+    mounted = await mount(<InstanceView port={scripted.port} statements={statements.port} />);
+    await settle();
+    // Drawn without moving focus: nothing was pressed yet.
+    expect(document.activeElement).toBe(document.body);
+    await activateWithKeyboard(button(ERASE_ACCOUNT_TEXT.erase));
+    await settle();
+    // The press is gone; the safe answer has focus, so Enter pressed twice keeps the account.
+    expect(document.activeElement).toBe(button(ERASE_ACCOUNT_TEXT.keep));
+    expect(statements.asked()).toBe(0);
+  });
 });
 
 describe('changing the name other riders see, from the Instance screen — #906 item 2', () => {

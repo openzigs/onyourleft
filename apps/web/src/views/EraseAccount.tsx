@@ -77,9 +77,12 @@ export function EraseAccountControl({
           >
             {words.confirmErase}
           </Button>{' '}
+          {/* The safe answer takes focus (#4214): it replaces the press that
+              opened the confirmation, and Enter pressed twice keeps the account. */}
           <Button
             variant="secondary"
             unavailable={busy}
+            focusOnMount
             onClick={() => {
               // The DELETE is already sent: the confirmation stays until its
               // answer, so *Keep* can never be followed by "deleted".
