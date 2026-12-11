@@ -90,6 +90,9 @@ export interface OwedRecoveryNotice {
   readonly at: number;
 }
 
+/** What `setUsername` did (#3509; `unchanged` since #4149). */
+export type SetUsernameOutcome = 'set' | 'unchanged' | 'taken' | 'not_found';
+
 /** One job's admission on the project's key (#3513, migration 0060). Amounts in micro-dollars. */
 export interface HostedAiReservation {
   readonly jobId: string;
@@ -2015,6 +2018,15 @@ export interface AnalysisEvent {
   readonly at: number;
 }
 
+/** One request a hosted analysis sent (#1741): `analysis/sent-log.ts` §`SentRequest` as JSON. */
+export interface AnalysisSent {
+  readonly jobId: string;
+  readonly athleteId: string;
+  readonly seq: number;
+  readonly body: string;
+  readonly at: number;
+}
+
 /** How a job ended: its status, and the `result` event that says so. */
 export interface AnalysisJobEnding {
   readonly status: Exclude<AnalysisJobStatus, 'queued' | 'running'>;
@@ -2122,14 +2134,15 @@ export interface SqlStore {
    * checks it is free: `taken` when another athlete holds it, and nothing
    * written; `not_found` when the athlete is gone. A name set or changed logs
    * `username_set` by `actorKey` in the same transaction (#3931); setting the
-   * name the athlete already has changes nothing and logs nothing.
+   * name the athlete already has changes nothing, logs nothing and answers
+   * `unchanged`, so the caller mails no notice of it (#4149).
    */
   setUsername(
     athleteId: string,
     username: string,
     at: number,
     actorKey: string,
-  ): Promise<'set' | 'taken' | 'not_found'>;
+  ): Promise<SetUsernameOutcome>;
   /** Keep a mailed billing token's SHA-256 (#3509). */
   putBillingToken(token: BillingTokenWrite): Promise<void>;
   /**
@@ -2205,10 +2218,13 @@ export interface SqlStore {
    * Hold `athleteId`'s OWN hosted model key (#1199: bring-your-own), sealed.
    * One statement that writes only if the athlete exists, replacing any key
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
-   * consent names withdraws that consent**, in the same transaction (Q10: a
-   * changed endpoint is not consented to); a key rotated at the same origin
-   * keeps it, as a consent to the rider's own key: no longer the shared
-   * key's (#3991).
+   * consent names withdraws that consent**, and tombstones their masking list
+   * at `key.setAt` (#4213), in the same transaction (Q10: a changed endpoint
+   * is not consented to); a key rotated at the same origin keeps it, as a
+   * consent to the rider's own key. ⚠️ **A consent given to the shared key**
+   * (`shared`, #3991) is withdrawn whatever its origin, and the masking list
+   * tombstoned at `key.setAt`, in the same transaction (#4032): its words
+   * were the shared key's, not the rider's own key's.
    */
   putAthleteHostedKey(athleteId: string, key: SealedHostedModelKey): Promise<HostedKeyPut>;
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
@@ -2226,8 +2242,13 @@ export interface SqlStore {
    * Record `athleteId`'s hosted consent naming `origin` (#1199, ADR 0046
    * Q10), and whether it was given to the shared key (#3991), replacing any
    * they had: `no-athlete` and nothing written for an athlete who is not here.
+   * With `shareMode` (#4106), `consent.shared` is not read: it is decided in
+   * the write's own transaction, true only where the athlete holds no key of
+   * their own and the operator's one key is held for ANOTHER athlete at
+   * `consent.origin`, so no key written between a check and the write can
+   * make a consent the shared key's that the rider did not give to it.
    */
-  putHostedConsent(consent: HostedConsent): Promise<HostedKeyPut>;
+  putHostedConsent(consent: HostedConsent, shareMode?: boolean): Promise<HostedKeyPut>;
   /**
    * At a start in Share mode (#3991, the Fable review of #3979): every consent
    * naming the origin of the operator's one key, of every rider with no key of
@@ -2241,14 +2262,32 @@ export interface SqlStore {
   /** `athleteId`'s recorded hosted consent, or `undefined`. */
   getHostedConsent(athleteId: string): Promise<HostedConsent | undefined>;
   /**
-   * Withdraw `athleteId`'s hosted consent: `true` if there was one. With
-   * `only` (#4156), only while the row is still that consent (its origin,
-   * when, and whether it was the shared key's): a consent recorded since it
-   * was read is kept.
+   * Withdraw `athleteId`'s hosted consent: `true` if there was one.
+   *
+   * With `masking` (#4277), the athlete's masking list is tombstoned at
+   * `masking.at`, Unix seconds, SCRUBBED as {@link deleteSyncItem} is, in the
+   * withdrawal's own transaction, so no consent and list the rider sends
+   * between the two can lose the list while the consent stands.
    */
-  clearHostedConsent(
+  clearHostedConsent(athleteId: string, masking?: { readonly at: number }): Promise<boolean>;
+  /**
+   * Withdraw the consent a status read found the shared key refuses (#4156),
+   * and tombstone `athleteId`'s masking list at `at`, Unix seconds, in ONE
+   * transaction (#4213), and only while every row the read decided on is
+   * still as it read it: the athlete holds no key of their own, the
+   * operator's one key is still held for `read.operator.athleteId` at
+   * `read.operator.url`, and the consent row is still `read.consent` (its
+   * origin, when, and whether it was the shared key's). A key or a consent
+   * written since is kept, with the list: the next read decides again.
+   * `true` when withdrawn.
+   */
+  withdrawRefusedConsent(
     athleteId: string,
-    only?: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>,
+    read: {
+      readonly consent: Pick<HostedConsent, 'origin' | 'recordedAt' | 'shared'>;
+      readonly operator: Pick<HeldHostedModelKey, 'athleteId' | 'url'>;
+    },
+    at: number,
   ): Promise<boolean>;
   /**
    * Record `athleteId`'s consent to model-chosen bot tactics naming
@@ -3322,6 +3361,23 @@ export interface SqlStore {
    * export's, and what another device reads.
    */
   listAnalysisResults(athleteId: string): Promise<readonly AnalysisResult[]>;
+  /**
+   * Record one request a hosted analysis is about to send (#1741), against a
+   * RUNNING job of this athlete: its number, or `undefined` when the job is
+   * not running — then nothing is written, and the caller sends nothing.
+   * Kept and deleted with the job row ({@link pruneAnalysisJobs}).
+   */
+  appendAnalysisSent(
+    athleteId: string,
+    jobId: string,
+    body: string,
+    at: number,
+  ): Promise<number | undefined>;
+  /**
+   * What this athlete's hosted analyses sent, in order (#1741): one job's
+   * when `jobId` is given, every job's otherwise (the account export's).
+   */
+  listAnalysisSent(athleteId: string, jobId?: string): Promise<readonly AnalysisSent[]>;
 
   // --- Segments and leaderboards (#68, migration 0038) ----------------------
 
@@ -3547,6 +3603,160 @@ const analysisEventFrom = (row: Selectable<AnalysisEventTable>): AnalysisEvent =
   at: row.at,
 });
 
+/**
+ * Each recovery address the athlete holds, as its HMAC-SHA-256 under the
+ * instance's free-write-up key, in hex (#3987, migration 0065). The address
+ * itself is never written beside its count; this is the only form it takes.
+ *
+ * The key is made, from the platform's cryptographic random source, the
+ * first time a write (`make`) needs it. A read finds none before then, and
+ * then no address can have a count, so it answers none.
+ */
+async function freeWriteUpAddresses(
+  db: Kysely<InstanceDatabase>,
+  athleteId: string,
+  make: boolean,
+): Promise<readonly string[]> {
+  const held = await db
+    .selectFrom('recovery_email')
+    .select('address')
+    .where('athlete_id', '=', athleteId)
+    .execute();
+  if (held.length === 0) return [];
+  if (make) {
+    await db
+      .insertInto('hosted_ai_free_write_up_key')
+      .values({ id: 1, key: crypto.getRandomValues(new Uint8Array(32)) })
+      .onConflict((oc) => oc.column('id').doNothing())
+      .execute();
+  }
+  const row = await db
+    .selectFrom('hosted_ai_free_write_up_key')
+    .select('key')
+    .where('id', '=', 1)
+    .executeTakeFirst();
+  if (row === undefined) return [];
+  const { key } = row;
+  const hmac = await crypto.subtle.importKey(
+    'raw',
+    new Uint8Array(key),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const encoder = new TextEncoder();
+  return Promise.all(
+    held.map(async ({ address }) =>
+      Array.from(
+        new Uint8Array(await crypto.subtle.sign('HMAC', hmac, encoder.encode(address))),
+        (byte) => byte.toString(16).padStart(2, '0'),
+      ).join(''),
+    ),
+  );
+}
+
+/**
+ * How many free write-ups an athlete has used (#3987): the
+ * most of their account's own count and the count of each address they hold,
+ * so an address an erased account used them under brings that count with it.
+ */
+async function freeWriteUpsUsed(
+  db: Kysely<InstanceDatabase>,
+  athleteId: string,
+  addresses: readonly string[],
+): Promise<number> {
+  const own = await db
+    .selectFrom('hosted_ai_free_write_ups')
+    .select('used')
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirst();
+  const byAddress =
+    addresses.length === 0
+      ? undefined
+      : await db
+          .selectFrom('hosted_ai_free_write_up_address')
+          .select((eb) => eb.fn.max('used').as('used'))
+          .where('address_hmac', 'in', addresses)
+          .executeTakeFirst();
+  return Math.max(own?.used ?? 0, byAddress?.used ?? 0);
+}
+
+/**
+ * Raise the count of each address in `addresses` to at least `used`, inside
+ * `trx` (#3987). Asked only with a count above zero, so an address that never
+ * used a free write-up leaves no trace.
+ */
+async function raiseFreeWriteUpAddresses(
+  trx: Transaction<InstanceDatabase>,
+  addresses: readonly string[],
+  used: number,
+): Promise<void> {
+  for (const address_hmac of addresses) {
+    await trx
+      .insertInto('hosted_ai_free_write_up_address')
+      .values({ address_hmac, used })
+      .onConflict((oc) =>
+        oc.column('address_hmac').doUpdateSet({ used: sql`max(used, excluded.used)` }),
+      )
+      .execute();
+  }
+}
+
+/**
+ * What one admitted free write-up raised (#3987, migration 0065), kept on its
+ * reservation as `free_write_up_raised`: the count it raised each row to
+ * (`to`), by how much the account's own count went up, and each address's by
+ * its HMAC. A release lowers exactly these rows and touches no other count.
+ *
+ * A raise past an inherited count carries that count with it, so the amount
+ * can be above 1. A release lowers a row by the whole amount only while the
+ * row still reads `to`; once a later admission has raised it past `to`, that
+ * admission's count was built on this one's, and the release lowers it by 1,
+ * so the inherited part stays (the Fable review of `b8bfa4059`, finding 2).
+ */
+interface FreeWriteUpRaise {
+  readonly to: number;
+  readonly own: number;
+  readonly addresses: Readonly<Record<string, number>>;
+}
+
+/**
+ * Raise the account's own count and each address it holds to `to`, inside
+ * `trx`, for an admitted free write-up (#3987), and say by how much each went
+ * up. `to` is one more than the most of them, so every one goes up.
+ */
+async function raiseFreeWriteUps(
+  trx: Transaction<InstanceDatabase>,
+  athleteId: string,
+  to: number,
+): Promise<FreeWriteUpRaise> {
+  const own = await trx
+    .selectFrom('hosted_ai_free_write_ups')
+    .select('used')
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirst();
+  await trx
+    .insertInto('hosted_ai_free_write_ups')
+    .values({ athlete_id: athleteId, used: to })
+    .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: to }))
+    .execute();
+  const addresses: Record<string, number> = {};
+  for (const address_hmac of await freeWriteUpAddresses(trx, athleteId, true)) {
+    const row = await trx
+      .selectFrom('hosted_ai_free_write_up_address')
+      .select('used')
+      .where('address_hmac', '=', address_hmac)
+      .executeTakeFirst();
+    await trx
+      .insertInto('hosted_ai_free_write_up_address')
+      .values({ address_hmac, used: to })
+      .onConflict((oc) => oc.column('address_hmac').doUpdateSet({ used: to }))
+      .execute();
+    addresses[address_hmac] = to - (row?.used ?? 0);
+  }
+  return { to, own: to - (own?.used ?? 0), addresses };
+}
+
 /** The next sequence number of a job's stream, inside `trx`. */
 /**
  * Settle one hosted-AI reservation inside `trx` (#3513): the reservation
@@ -3576,11 +3786,37 @@ async function settleReservation(
   // call in the same minute may have been sent, and the minute counts once.
   if (settlement === 'released' && row.counter !== 'ride-minutes') {
     if (row.counter === 'free-write-ups') {
+      // #3987: lower what this reservation's own admission raised, and
+      // nothing else: not an address confirmed since, and still an address
+      // cleared since. By what it raised it while the row still reads what
+      // it raised it to, and by 1 once a later admission has raised it past
+      // that (`FreeWriteUpRaise`). One admitted before migration 0065
+      // recorded nothing and raised the account's count by one; `to: 0`
+      // lowers it by one either way.
+      const raised: FreeWriteUpRaise =
+        row.free_write_up_raised === null
+          ? { to: 0, own: 1, addresses: {} }
+          : (JSON.parse(row.free_write_up_raised) as FreeWriteUpRaise);
+      const lowered = (by: number) =>
+        sql<number>`max(0, used - (case when used > ${raised.to} then 1 else ${by} end))`;
       await trx
         .updateTable('hosted_ai_free_write_ups')
-        .set({ used: sql`max(0, used - 1)` })
+        .set({ used: lowered(raised.own) })
         .where('athlete_id', '=', row.athlete_id)
         .execute();
+      for (const [address_hmac, by] of Object.entries(raised.addresses)) {
+        await trx
+          .updateTable('hosted_ai_free_write_up_address')
+          .set({ used: lowered(by) })
+          .where('address_hmac', '=', address_hmac)
+          .execute();
+        // An address back at 0 never used one, so it leaves nothing.
+        await trx
+          .deleteFrom('hosted_ai_free_write_up_address')
+          .where('address_hmac', '=', address_hmac)
+          .where('used', '=', 0)
+          .execute();
+      }
     } else {
       const column = row.counter === 'write-ups' ? 'write_ups' : 're_plans';
       await trx
@@ -5087,7 +5323,7 @@ function storeOver(
 
     setUsername: (athleteId, username, at, actorKey) =>
       exclusive(() =>
-        db.transaction().execute(async (trx): Promise<'set' | 'taken' | 'not_found'> => {
+        db.transaction().execute(async (trx): Promise<SetUsernameOutcome> => {
           const athlete = await trx
             .selectFrom('athlete')
             .select('id')
@@ -5101,7 +5337,7 @@ function storeOver(
             .executeTakeFirst();
           if (holder !== undefined && holder.athlete_id !== athleteId) return 'taken';
           // Already this athlete's name: nothing changes, so nothing is logged.
-          if (holder !== undefined) return 'set';
+          if (holder !== undefined) return 'unchanged';
           // #3931: a sign-in name changed is an account-security change.
           await logAccountChange(trx, { athleteId, at, kind: 'username_set', actorKey });
           await trx
@@ -8783,6 +9019,21 @@ function storeOver(
               .where('ended_at', 'is not', null)
               .where('ended_at', '<', endedBefore);
             await trx.deleteFrom('analysis_event').where('job_id', 'in', old).execute();
+            // #1741: what a job sent goes with its row, and only with it: a
+            // job that holds a write-up keeps it (ADR 0046 D-12).
+            await trx
+              .deleteFrom('analysis_sent')
+              .where(
+                'job_id',
+                'in',
+                trx
+                  .selectFrom('analysis_job')
+                  .select('id')
+                  .where('ended_at', 'is not', null)
+                  .where('ended_at', '<', endedBefore)
+                  .where('candidate', 'is', null),
+              )
+              .execute();
             const deleted = await trx
               .deleteFrom('analysis_job')
               .where('ended_at', 'is not', null)
@@ -8813,6 +9064,52 @@ function storeOver(
           templateVersion: row.template_version,
           endedAt: row.ended_at ?? 0,
           writeUp: row.candidate ?? '',
+        })),
+      ),
+
+    appendAnalysisSent: (athleteId, jobId, body, at) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const running = await trx
+            .selectFrom('analysis_job')
+            .select('id')
+            .where('athlete_id', '=', athleteId)
+            .where('id', '=', jobId)
+            .where('status', '=', 'running')
+            .executeTakeFirst();
+          if (running === undefined) return undefined;
+          const last = await trx
+            .selectFrom('analysis_sent')
+            .select((eb) => eb.fn.max('seq').as('seq'))
+            .where('job_id', '=', jobId)
+            .executeTakeFirst();
+          const seq = Number(last?.seq ?? 0) + 1;
+          await trx
+            .insertInto('analysis_sent')
+            .values({ job_id: jobId, athlete_id: athleteId, seq, body, at })
+            .execute();
+          return seq;
+        }),
+      ),
+
+    listAnalysisSent: (athleteId, jobId) =>
+      exclusive(async () =>
+        (
+          await db
+            .selectFrom('analysis_sent')
+            .selectAll()
+            .where('athlete_id', '=', athleteId)
+            .$if(jobId !== undefined, (query) => query.where('job_id', '=', jobId ?? ''))
+            .orderBy('at')
+            .orderBy('job_id')
+            .orderBy('seq')
+            .execute()
+        ).map((row) => ({
+          jobId: row.job_id,
+          athleteId: row.athlete_id,
+          seq: row.seq,
+          body: row.body,
+          at: row.at,
         })),
       ),
 
@@ -8875,6 +9172,26 @@ function storeOver(
                   .where('athlete_id', '=', athleteId),
               )
               .execute();
+            // #3987: what the account used of a new account's free write-ups
+            // stays with each address it holds, as an HMAC and a count and
+            // nothing else, so registering again with one gives none back.
+            // It covers what was used before the address was confirmed. Read
+            // from the account's own count, which only an admission raises:
+            // an account that used none itself, even one holding an address
+            // with an erased account's count, makes no key and leaves no row.
+            const own = await trx
+              .selectFrom('hosted_ai_free_write_ups')
+              .select('used')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            const freeUsed = own?.used ?? 0;
+            if (freeUsed > 0) {
+              await raiseFreeWriteUpAddresses(
+                trx,
+                await freeWriteUpAddresses(trx, athleteId, true),
+                freeUsed,
+              );
+            }
             for (const table of await athleteTablesInErasureOrder(trx)) {
               // Every table here has `athlete_id`: the derivation refuses one that does not.
               await trx
@@ -8949,7 +9266,9 @@ function storeOver(
             // `at` of a rider with no key of their own was recorded while it
             // was not, so it never saw the shared key's consent: withdrawn,
             // list and all. The key's own athlete keeps theirs: for them it
-            // is their own key (the owner's ruling of 2026-10-09).
+            // is their own key (the owner's ruling of 2026-10-09). On every
+            // instance, Share mode or not: the operator's command that sets
+            // the key is not told which (#4032, `docs/operating-an-instance.md`).
             if (at !== undefined && was !== at) {
               await withdrawOperatorOriginConsents(trx, at, key.setAt, { except: athleteId });
             }
@@ -9475,12 +9794,13 @@ function storeOver(
             newMinute = row?.ride_last_minute !== minute;
             used = row?.ride_minutes ?? 0;
           } else if (r.counter === 'free-write-ups') {
-            const row = await trx
-              .selectFrom('hosted_ai_free_write_ups')
-              .select('used')
-              .where('athlete_id', '=', r.athleteId)
-              .executeTakeFirst();
-            used = row?.used ?? 0;
+            // #3987: the most of the account's count and its addresses' counts.
+            // Read without making the key, so a refusal writes nothing.
+            used = await freeWriteUpsUsed(
+              trx,
+              r.athleteId,
+              await freeWriteUpAddresses(trx, r.athleteId, false),
+            );
           } else {
             const row = await trx
               .selectFrom('hosted_ai_rider_month')
@@ -9498,6 +9818,7 @@ function storeOver(
             .executeTakeFirst();
           const committed = (month?.reserved ?? 0) + (month?.spent ?? 0);
           if (committed + r.amount > r.budget) return 'ceiling';
+          let freeWriteUpRaised: string | null = null;
           if (r.counter === 'ride-minutes') {
             const counted = newMinute ? 1 : 0;
             await trx
@@ -9518,11 +9839,11 @@ function storeOver(
               )
               .execute();
           } else if (r.counter === 'free-write-ups') {
-            await trx
-              .insertInto('hosted_ai_free_write_ups')
-              .values({ athlete_id: r.athleteId, used: 1 })
-              .onConflict((oc) => oc.column('athlete_id').doUpdateSet({ used: sql`used + 1` }))
-              .execute();
+            // #3987: the account and every address it holds now count what
+            // the person has used, so clearing an address before an erase,
+            // or registering again with it, gives none back. What it raised
+            // goes on the reservation, for a release to lower.
+            freeWriteUpRaised = JSON.stringify(await raiseFreeWriteUps(trx, r.athleteId, used + 1));
           } else {
             const writeUps = r.counter === 'write-ups' ? 1 : 0;
             await trx
@@ -9559,6 +9880,7 @@ function storeOver(
               counter: r.counter,
               reserved: r.amount,
               created_at: r.at,
+              free_write_up_raised: freeWriteUpRaised,
             })
             .execute();
           return 'reserved';
@@ -9612,11 +9934,12 @@ function storeOver(
 
     hostedAiUsage: (athleteId, month) =>
       exclusive(async () => {
-        const free = await db
-          .selectFrom('hosted_ai_free_write_ups')
-          .select('used')
-          .where('athlete_id', '=', athleteId)
-          .executeTakeFirst();
+        // #3987: what the admission counts, the addresses' counts included.
+        const free = await freeWriteUpsUsed(
+          db,
+          athleteId,
+          await freeWriteUpAddresses(db, athleteId, false),
+        );
         const counted = await db
           .selectFrom('hosted_ai_rider_month')
           .select(['write_ups', 're_plans', 'ride_minutes'])
@@ -9625,7 +9948,7 @@ function storeOver(
           .executeTakeFirst();
         return {
           athleteId,
-          freeWriteUps: free?.used ?? 0,
+          freeWriteUps: free,
           writeUps: counted?.write_ups ?? 0,
           rePlans: counted?.re_plans ?? 0,
           rideMinutes: counted?.ride_minutes ?? 0,
@@ -9730,20 +10053,30 @@ function storeOver(
                 reasoning_tokens = excluded.reasoning_tokens
               returning athlete_id`.execute(trx);
             if (written.rows.length === 0) return { outcome: 'no-athlete' } as const;
-            // Q10: a consent names an origin, and a key at another one is not consented to.
-            await trx
+            // Q10: a consent names an origin, and a key at another one is not
+            // consented to. Its masking list goes with it, in this transaction
+            // (#4213): never a consent gone and the list left behind.
+            const withdrawn = await trx
               .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
-              .execute();
-            // #3991 (the Fable review of #3999): the consent kept now stands
-            // for the rider's own key, and is never again the shared key's:
-            // a rider who later removes this key agrees to the shared key anew.
-            await trx
-              .updateTable('athlete_hosted_consent')
-              .set({ shared: 0 })
+              .executeTakeFirst();
+            // #4032 (the Fable review of #3979): a consent given to the SHARED
+            // key, under its words (whose key it is, the free write-ups), is
+            // no consent to the rider's own key at the same origin: withdrawn,
+            // with their list, so the app shows the own-key consent unticked.
+            // Every consent kept was given under the own-key words, so it is
+            // never the shared key's (#3991): a rider who later removes this
+            // key agrees to the shared key anew.
+            const shared = await trx
+              .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
-              .execute();
+              .where('shared', '=', 1)
+              .executeTakeFirst();
+            // Either withdrawal takes the list with it, here (#4213, #4265).
+            if (Number(withdrawn.numDeletedRows) + Number(shared.numDeletedRows) > 0) {
+              await tombstoneMaskingList(trx, athleteId, key.setAt);
+            }
             return { outcome: 'stored' } as const;
           }),
         ),
@@ -9802,19 +10135,40 @@ function storeOver(
         ),
       ),
 
-    putHostedConsent: (consent) =>
-      exclusive(async () => {
-        const written = await sql<{ athlete_id: string }>`
-          insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
-          select id, ${consent.origin}, ${consent.recordedAt}, ${consent.shared === true ? 1 : 0}
-          from athlete where id = ${consent.athleteId}
-          on conflict (athlete_id) do update set
-            origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
-          returning athlete_id`.execute(db);
-        return written.rows.length > 0
-          ? ({ outcome: 'stored' } as const)
-          : ({ outcome: 'no-athlete' } as const);
-      }),
+    putHostedConsent: (consent, shareMode) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          let shared = consent.shared === true;
+          if (shareMode !== undefined) {
+            const own = await trx
+              .selectFrom('athlete_hosted_key')
+              .select('athlete_id')
+              .where('athlete_id', '=', consent.athleteId)
+              .executeTakeFirst();
+            const operators = await trx
+              .selectFrom('hosted_model_key')
+              .select(['url', 'athlete_id'])
+              .where('slot', '=', 1)
+              .executeTakeFirst();
+            shared =
+              shareMode &&
+              own === undefined &&
+              operators !== undefined &&
+              operators.athlete_id !== consent.athleteId &&
+              originOf(operators.url) === consent.origin;
+          }
+          const written = await sql<{ athlete_id: string }>`
+            insert into athlete_hosted_consent (athlete_id, origin, recorded_at, shared)
+            select id, ${consent.origin}, ${consent.recordedAt}, ${shared ? 1 : 0}
+            from athlete where id = ${consent.athleteId}
+            on conflict (athlete_id) do update set
+              origin = excluded.origin, recorded_at = excluded.recorded_at, shared = excluded.shared
+            returning athlete_id`.execute(trx);
+          return written.rows.length > 0
+            ? ({ outcome: 'stored' } as const)
+            : ({ outcome: 'no-athlete' } as const);
+        }),
+      ),
 
     getHostedConsent: (athleteId) =>
       exclusive(async () => {
@@ -9850,18 +10204,55 @@ function storeOver(
         }),
       ),
 
-    clearHostedConsent: (athleteId, only) =>
-      exclusive(async () => {
-        let deleting = db.deleteFrom('athlete_hosted_consent').where('athlete_id', '=', athleteId);
-        if (only !== undefined) {
-          deleting = deleting
-            .where('origin', '=', only.origin)
-            .where('recorded_at', '=', only.recordedAt)
-            .where('shared', '=', only.shared === true ? 1 : 0);
-        }
-        const result = await deleting.executeTakeFirst();
-        return Number(result.numDeletedRows) > 0;
-      }),
+    clearHostedConsent: (athleteId, masking) => {
+      const withdraw = () =>
+        db.transaction().execute(async (trx) => {
+          const result = await trx
+            .deleteFrom('athlete_hosted_consent')
+            .where('athlete_id', '=', athleteId)
+            .executeTakeFirst();
+          // #4277: the list goes in the consent's own transaction, so a
+          // consent and list sent since cannot fall between the two.
+          if (masking !== undefined) await tombstoneMaskingList(trx, athleteId, masking.at);
+          return Number(result.numDeletedRows) > 0;
+        });
+      // A list holds privacy zones: its body is scrubbed as a sync delete's is (#1796).
+      return exclusive(() => (masking === undefined ? withdraw() : scrubbing(withdraw)));
+    },
+
+    withdrawRefusedConsent: (athleteId, read, at) =>
+      exclusive(() =>
+        scrubbing(() =>
+          db.transaction().execute(async (trx) => {
+            // #4213: the key rows the read decided on, pinned as the consent is.
+            const own = await trx
+              .selectFrom('athlete_hosted_key')
+              .select('athlete_id')
+              .where('athlete_id', '=', athleteId)
+              .executeTakeFirst();
+            if (own !== undefined) return false;
+            const operators = await trx
+              .selectFrom('hosted_model_key')
+              .select('athlete_id')
+              .where('slot', '=', 1)
+              .where('athlete_id', '=', read.operator.athleteId)
+              .where('url', '=', read.operator.url)
+              .executeTakeFirst();
+            if (operators === undefined) return false;
+            const withdrawn = await trx
+              .deleteFrom('athlete_hosted_consent')
+              .where('athlete_id', '=', athleteId)
+              .where('origin', '=', read.consent.origin)
+              .where('recorded_at', '=', read.consent.recordedAt)
+              .where('shared', '=', read.consent.shared === true ? 1 : 0)
+              .executeTakeFirst();
+            if (Number(withdrawn.numDeletedRows) === 0) return false;
+            // The list goes in the same transaction: no consent gone with it left behind.
+            await tombstoneMaskingList(trx, athleteId, at);
+            return true;
+          }),
+        ),
+      ),
 
     putTacticsConsent: (consent) =>
       exclusive(async () => {

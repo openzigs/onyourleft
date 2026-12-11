@@ -110,6 +110,7 @@ import { pictureFaults, readRideInput } from './job-input.ts';
 import type { ReplanFailure } from './replan-agent.ts';
 import { readReplanInput, type ReplanInput } from './replan-input.ts';
 import { REPLAN_TEMPLATE } from './replan-template.ts';
+import { parseSentRequest, type SentRequest } from './sent-log.ts';
 import { hostedOriginOf } from './hosted-key.ts';
 import type { AnalysisSource, SourceFailure } from './source.ts';
 import type { RaceHold } from './tactics-hold.ts';
@@ -294,6 +295,7 @@ export type JobStore = Pick<
   | 'interruptAnalysisJobs'
   | 'pruneAnalysisJobs'
   | 'listActivityRecords'
+  | 'listAnalysisSent'
 >;
 
 export interface AnalysisJobsOptions {
@@ -365,6 +367,16 @@ export interface JobView {
   readonly failure: string | null;
 }
 
+/**
+ * What a job sent a hosted service (#1741): its source, and each request in
+ * order, as it was recorded (`sent-log.ts`). A job on the instance's own
+ * model sent nothing, and says so with no request.
+ */
+export interface SentView {
+  readonly source: AnalysisSource;
+  readonly requests: readonly { readonly at: number; readonly request: SentRequest }[];
+}
+
 export interface AnalysisJobs {
   /** Queue a job for the caller; `{ jobId }`, or why not. */
   start(
@@ -387,6 +399,8 @@ export interface AnalysisJobs {
   ): Promise<Outcome<{ warming: boolean }>>;
   /** The caller's job, or `undefined`. */
   read(caller: Caller, jobId: string): Promise<JobView | undefined>;
+  /** What the caller's job sent a hosted service (#1741), or `undefined` when it is not theirs. */
+  sent(caller: Caller, jobId: string): Promise<SentView | undefined>;
   /** The caller's job's stream after `lastEventId`, or `undefined` when it is not theirs. */
   events(caller: Caller, jobId: string, lastEventId: string | null): Promise<Response | undefined>;
   /** Cancel the caller's job: its status afterwards, or `undefined` when it is not theirs. */
@@ -1021,6 +1035,18 @@ export function createAnalysisJobs(options: AnalysisJobsOptions): AnalysisJobs {
             endedAt: job.endedAt,
             failure: job.failure,
           };
+    },
+
+    async sent(caller, id) {
+      const job = await store.getAnalysisJob(caller.athleteId, id);
+      // A re-plan's requests are not recorded (`sent-log.ts` §"Only a
+      // write-up"), so it has no record to show, not an empty one.
+      if (job === undefined || job.templateVersion === REPLAN_TEMPLATE.version) return undefined;
+      const requests = (await store.listAnalysisSent(caller.athleteId, id)).flatMap((row) => {
+        const request = parseSentRequest(row.body);
+        return request === undefined ? [] : [{ at: row.at, request }];
+      });
+      return { source: job.source, requests };
     },
 
     async events(caller, id, lastEventId) {

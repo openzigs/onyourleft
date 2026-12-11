@@ -129,9 +129,9 @@ const stopped = (): GameSensors => ({
 
 /**
  * #4084's review: a rider whose only sensor is a power meter, at 200 W. No
- * speed and no cadence reach the recorder, which counts only those as
- * movement (`recording/channels.ts` §`isMovingReading`), so its auto-pause
- * never wakes for them.
+ * speed and no cadence reach the recorder, which until #4101 counted only
+ * those as movement, so its auto-pause never woke for them. The recorder's
+ * half is `recording/recorder.test.ts` (#4101); this is the game's.
  */
 const powerOnly = (): GameSensors => ({
   rider: { power: watts(200), live: true, paired: true },
@@ -484,7 +484,7 @@ describe('what the auto-pause and a resume may not hold — #4084’s review', (
     await ride({ trainer: under.port, sensors: powerOnly }, 40);
     const riderBefore = odometer();
     expect(riderBefore).toBeGreaterThan(20);
-    // As the recorder does ten seconds in: power is not movement, so nothing wakes it.
+    // As the recorder did ten seconds in before #4101, when power was not movement.
     await act(async () => {
       under.autoPause(true);
       await Promise.resolve();

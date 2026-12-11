@@ -79,6 +79,7 @@ import {
   type StreamChannel,
 } from './activity-file.ts';
 import { parseMaskingItem } from '../analysis/masking-item.ts';
+import { parseSentRequest, type SentRequest } from '../analysis/sent-log.ts';
 import { createContentLock } from './content-lock.ts';
 import { ghostSpeed, type RiderGhost } from './race-ghost.ts';
 
@@ -354,6 +355,17 @@ export interface AccountExport {
     readonly templateVersion: string;
     readonly endedAt: number;
     readonly writeUp: string;
+  }[];
+  /**
+   * What each of this athlete's write-up jobs sent a hosted service (#1741,
+   * ADR 0046 D-10, D-12), for every job the instance still keeps: each
+   * request after masking, in order, with when it was sent. The side camera's
+   * figures are left out of the record, which says they were sent.
+   */
+  readonly analysisSent: readonly {
+    readonly jobId: string;
+    readonly at: number;
+    readonly request: SentRequest;
   }[];
   /**
    * {@link HOSTED_KEY_HELD} when the instance holds a hosted model key for
@@ -692,6 +704,10 @@ export function createSync(options: SyncOptions): Sync {
             endedAt: result.endedAt,
             writeUp: result.writeUp,
           })),
+          analysisSent: (await store.listAnalysisSent(caller.athleteId)).flatMap((row) => {
+            const request = parseSentRequest(row.body);
+            return request === undefined ? [] : [{ jobId: row.jobId, at: row.at, request }];
+          }),
           hostedModelKey:
             (await store.getAthleteHostedKey(caller.athleteId)) !== undefined ||
             (await store.getHostedModelKey())?.athleteId === caller.athleteId

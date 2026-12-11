@@ -439,6 +439,11 @@ const BEFORE_3648 = join(
   dirname(fileURLToPath(import.meta.url)),
   'route-sentences.transfer-before-3648.json',
 );
+/** #3650: Instance's two records as they stood on `main` at `6d82eec0c`, before the move. */
+const BEFORE_3650 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.instance-before-3650.json',
+);
 const RECORDING = process.env['OYL_RECORD_ROUTE_SENTENCES'] === '1';
 
 let mounted: Mounted | undefined;
@@ -510,7 +515,7 @@ async function sentencesFor(
   // #3642, #3648: a route whose list is its own parts — Settings' groups,
   // Files' jobs — has every part walked by `selectionSentences`, each under its
   // own key, so the fixture's one selection is not added here.
-  if (everySelection(route) !== undefined) return sentences;
+  if (everySelection(route, data === 'populated') !== undefined) return sentences;
   // #670: on a list–detail route an item's own sentences — its facts, its
   // actions — render on the SAME route once it is selected, where they used
   // to be columns of the list. The union is what the route renders.
@@ -533,7 +538,7 @@ function selectionKey(route: RouteDefinition, data: 'empty' | 'populated', id: s
 /** Every part key of every route {@link everySelection} walks, both ways. */
 function selectionKeys(data: 'empty' | 'populated'): string[] {
   return ALL_ROUTES.flatMap((route) =>
-    (everySelection(route) ?? []).map((id) => selectionKey(route, data, id)),
+    (everySelection(route, data === 'populated') ?? []).map((id) => selectionKey(route, data, id)),
   );
 }
 
@@ -555,13 +560,17 @@ async function selectionSentences(
 ): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
   const main = await open(route, data === 'populated');
-  await visitEverySelection(route, (id) => {
-    const detail = main.querySelector('[data-oyl-pane="detail"]');
-    if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
-    const shown = detail.cloneNode(true) as Element;
-    for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
-    record[selectionKey(route, data, id)] = sentencesIn(shown);
-  });
+  await visitEverySelection(
+    route,
+    (id) => {
+      const detail = main.querySelector('[data-oyl-pane="detail"]');
+      if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
+      const shown = detail.cloneNode(true) as Element;
+      for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+      record[selectionKey(route, data, id)] = sentencesIn(shown);
+    },
+    data === 'populated',
+  );
   return record;
 }
 
@@ -575,6 +584,22 @@ async function unmountWalk(): Promise<void> {
 }
 
 /**
+ * Run one walk and take it down, whether it read its sentences or threw.
+ *
+ * ⚠️ #4197: a walk runs in a `beforeAll`. When it throws after the mount, its
+ * suite runs no case, so the file's `afterEach` does not run either, and the
+ * next suite mounted over the shell left behind: a probe that threw on one
+ * route got 21 false "lost sentence" failures on others.
+ */
+async function walkThenUnmount<T>(walk: () => Promise<T>): Promise<T> {
+  try {
+    return await walk();
+  } finally {
+    await unmountWalk();
+  }
+}
+
+/**
  * One route over one fixture, collected by {@link sentencesFor}: its own
  * record and, on a route whose list is its own parts, each part's (#3642,
  * #3648), in the order the record keeps them.
@@ -583,11 +608,11 @@ async function recordRoute(
   route: RouteDefinition,
   data: 'empty' | 'populated',
 ): Promise<Record<string, string[]>> {
-  const record: Record<string, string[]> = { [key(route, data)]: await sentencesFor(route, data) };
-  await unmountWalk();
-  if (everySelection(route) !== undefined) {
-    Object.assign(record, await selectionSentences(route, data));
-    await unmountWalk();
+  const record: Record<string, string[]> = {
+    [key(route, data)]: await walkThenUnmount(() => sentencesFor(route, data)),
+  };
+  if (everySelection(route, data === 'populated') !== undefined) {
+    Object.assign(record, await walkThenUnmount(() => selectionSentences(route, data)));
   }
   return record;
 }
@@ -631,6 +656,45 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   const record: Record_ = RECORDING ? {} : readRecord();
 
   /*
+   * #4197: each walk is done once, by whichever hook asks for it first. A
+   * route's own suite asks for its walk, and so does each case below that
+   * reads a route outside its suite — so a run filtered with `-t` to one of
+   * those cases, which skips the route suites and their hooks, still fills
+   * `now` rather than failing on an empty one. In a whole-file run the route
+   * suites ask first and the later hooks find the walk done.
+   */
+  const walks = new Map<string, Promise<void>>();
+
+  function walkOnce(id: string, walk: () => Promise<Record<string, string[]>>): Promise<void> {
+    let pending = walks.get(id);
+    if (pending === undefined) {
+      pending = walk().then((sentences) => {
+        Object.assign(now, sentences);
+      });
+      walks.set(id, pending);
+    }
+    return pending;
+  }
+
+  function walkRoute(route: RouteDefinition, data: 'empty' | 'populated'): Promise<void> {
+    return walkOnce(key(route, data), () => recordRoute(route, data));
+  }
+
+  function walkFaultedImport(): Promise<void> {
+    return walkOnce(FAULTED_IMPORT_KEY, async () => ({
+      [FAULTED_IMPORT_KEY]: await walkThenUnmount(faultedImportSentences),
+    }));
+  }
+
+  /** A hook per route and fixture (#3636's budget each), then the faulted import's. */
+  function walkEveryRouteBeforeAll(): void {
+    for (const data of ['empty', 'populated'] as const) {
+      for (const route of ALL_ROUTES) beforeAll(() => walkRoute(route, data));
+    }
+    beforeAll(walkFaultedImport);
+  }
+
+  /*
    * #3636: one hook per route and fixture, each walking only its own. One
    * hook used to walk every route, about 9 s alone, and under a loaded
    * parallel run it passed its 10 s and failed with every case skipped. Each
@@ -642,9 +706,7 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   for (const data of ['empty', 'populated'] as const) {
     for (const route of ALL_ROUTES) {
       describe(`${route.id}, ${data}`, () => {
-        beforeAll(async () => {
-          Object.assign(now, await recordRoute(route, data));
-        });
+        beforeAll(() => walkRoute(route, data));
 
         if (RECORDING) {
           // A suite with no case runs no hook, so the walk needs one here.
@@ -667,7 +729,7 @@ describe('#666 — every sentence a route rendered on main still renders on it',
 
         // #3642, #3648: each Settings group and each Files job, held to its
         // own record as a route is.
-        for (const id of everySelection(route) ?? []) {
+        for (const id of everySelection(route, data === 'populated') ?? []) {
           const part = selectionKey(route, data, id);
           it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
             const rendered = new Set(now[part]);
@@ -682,10 +744,7 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   // #4082: the Import job after a file imported with faults, walked in its
   // own hook as a route is (#3636).
   describe('transfer → import, a file imported with faults, populated', () => {
-    beforeAll(async () => {
-      now[FAULTED_IMPORT_KEY] = await faultedImportSentences();
-      await unmountWalk();
-    });
+    beforeAll(walkFaultedImport);
 
     if (RECORDING) {
       it('walks the faulted import', () => {
@@ -702,8 +761,11 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   });
 
   if (RECORDING) {
-    it('records every route’s sentences', () => {
-      writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`);
+    describe('the whole record', () => {
+      walkEveryRouteBeforeAll();
+      it('records every route’s sentences', () => {
+        writeFileSync(SNAPSHOT, `${JSON.stringify(now, null, 2)}\n`);
+      });
     });
     return;
   }
@@ -728,7 +790,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   function renderedAnywhere(route: RouteDefinition, data: 'empty' | 'populated'): Set<string> {
     return new Set([
       ...(now[key(route, data)] ?? []),
-      ...(everySelection(route) ?? []).flatMap((id) => now[selectionKey(route, data, id)] ?? []),
+      ...(everySelection(route, data === 'populated') ?? []).flatMap(
+        (id) => now[selectionKey(route, data, id)] ?? [],
+      ),
     ]);
   }
 
@@ -751,21 +815,46 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   };
 
   for (const data of ['empty', 'populated'] as const) {
-    it(`transfer, ${data}: every sentence of the one page before #3648 renders in the list or a job`, () => {
-      const route = routeById('transfer');
+    describe(`transfer, ${data}, before #3648`, () => {
+      beforeAll(() => walkRoute(routeById('transfer'), data));
+      it(`transfer, ${data}: every sentence of the one page before #3648 renders in the list or a job`, () => {
+        const route = routeById('transfer');
+        const before = (
+          JSON.parse(readFileSync(BEFORE_3648, 'utf8')) as Record<string, readonly string[]>
+        )[key(route, data)];
+        expect(before?.length, 'the record before #3648 is empty').toBeGreaterThan(70);
+        const rendered = renderedAnywhere(route, data);
+        const lost = (before ?? []).filter(
+          (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3648),
+        );
+        expect(lost, 'sentences Files rendered before #3648 and no longer does').toEqual([]);
+        for (const [old, reworded] of Object.entries(REWORDED_BY_3648)) {
+          expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+          expect(rendered.has(reworded), `“${reworded}” does not render`).toBe(true);
+        }
+      });
+    });
+  }
+
+  /*
+   * #3650's move, held for good, written before the move: every sentence the
+   * Instance screen rendered as one page on `main` at `6d82eec0c` —
+   * `route-sentences.instance-before-3650.json`, that commit's two records
+   * copied unchanged but for #903's one rewording on `main` since (the
+   * Discord id sentence, as `route-sentences.snapshot.json` took it) —
+   * renders on Instance now: in the list, in some section, or in what the
+   * server receives under them. #3650 reworded nothing.
+   */
+  for (const data of ['empty', 'populated'] as const) {
+    it(`instance, ${data}: every sentence of the one page before #3650 renders in the list or a section`, () => {
+      const route = routeById('instance');
       const before = (
-        JSON.parse(readFileSync(BEFORE_3648, 'utf8')) as Record<string, readonly string[]>
+        JSON.parse(readFileSync(BEFORE_3650, 'utf8')) as Record<string, readonly string[]>
       )[key(route, data)];
-      expect(before?.length, 'the record before #3648 is empty').toBeGreaterThan(70);
+      expect(before?.length, 'the record before #3650 is empty').toBeGreaterThan(40);
       const rendered = renderedAnywhere(route, data);
-      const lost = (before ?? []).filter(
-        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED_BY_3648),
-      );
-      expect(lost, 'sentences Files rendered before #3648 and no longer does').toEqual([]);
-      for (const [old, reworded] of Object.entries(REWORDED_BY_3648)) {
-        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
-        expect(rendered.has(reworded), `“${reworded}” does not render`).toBe(true);
-      }
+      const lost = (before ?? []).filter((sentence) => !rendered.has(sentence));
+      expect(lost, 'sentences Instance rendered before #3650 and no longer does').toEqual([]);
     });
   }
 
@@ -823,20 +912,23 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   };
 
   for (const data of ['empty', 'populated'] as const) {
-    it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
-      const before = (
-        JSON.parse(readFileSync(BEFORE_3642, 'utf8')) as Record<string, readonly string[]>
-      )[key(routeById('settings'), data)];
-      expect(before?.length, 'the record before #3642 is empty').toBeGreaterThan(300);
-      const rendered = renderedAnywhere(routeById('settings'), data);
-      const lost = (before ?? []).filter(
-        (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
-      );
-      expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
-      // Each rewording names a line that really is gone, or it excuses nothing.
-      for (const old of Object.keys(REWORDED)) {
-        expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
-      }
+    describe(`settings, ${data}, before #3642`, () => {
+      beforeAll(() => walkRoute(routeById('settings'), data));
+      it(`settings, ${data}: every sentence of the one page before #3642 renders in the list or a group`, () => {
+        const before = (
+          JSON.parse(readFileSync(BEFORE_3642, 'utf8')) as Record<string, readonly string[]>
+        )[key(routeById('settings'), data)];
+        expect(before?.length, 'the record before #3642 is empty').toBeGreaterThan(300);
+        const rendered = renderedAnywhere(routeById('settings'), data);
+        const lost = (before ?? []).filter(
+          (sentence) => !rendered.has(sentence) && !(sentence in REWORDED),
+        );
+        expect(lost, 'sentences Settings rendered before #3642 and no longer does').toEqual([]);
+        // Each rewording names a line that really is gone, or it excuses nothing.
+        for (const old of Object.keys(REWORDED)) {
+          expect(rendered.has(old), `“${old}” still renders, so it is not reworded`).toBe(false);
+        }
+      });
     });
   }
 
@@ -844,11 +936,14 @@ describe('#666 — every sentence a route rendered on main still renders on it',
    * #3665: the one line the Workouts card split, held for good — the old
    * line is gone and each of its two parts renders on the same walk.
    */
-  it('#3665’s split line: the card’s length and hardest share render as two lines', () => {
-    const rendered = new Set(now[key(routeById('workouts'), 'populated')]);
-    expect(rendered.has('30 min · hardest: 90% of threshold')).toBe(false);
-    expect(rendered.has('30 min')).toBe(true);
-    expect(rendered.has('Hardest 90% of threshold')).toBe(true);
+  describe('workouts, populated, #3665', () => {
+    beforeAll(() => walkRoute(routeById('workouts'), 'populated'));
+    it('#3665’s split line: the card’s length and hardest share render as two lines', () => {
+      const rendered = new Set(now[key(routeById('workouts'), 'populated')]);
+      expect(rendered.has('30 min · hardest: 90% of threshold')).toBe(false);
+      expect(rendered.has('30 min')).toBe(true);
+      expect(rendered.has('Hardest 90% of threshold')).toBe(true);
+    });
   });
 
   // #746: the recorder and the reader are one collection, so a re-record
@@ -856,7 +951,26 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   // route is red here until the record is taken again — which is the point:
   // a record that lags the screens stops protecting what they gained, and a
   // re-record that would quietly drop a line is seen in the same diff.
-  it('is exactly what the recorder would write on this tree', () => {
-    expect(now).toEqual(record);
+  describe('the whole record', () => {
+    walkEveryRouteBeforeAll();
+    it('is exactly what the recorder would write on this tree', () => {
+      expect(now).toEqual(record);
+    });
+  });
+});
+
+describe('#4197 — a walk that throws after the mount', () => {
+  it('takes the shell and the store down, so the next walk mounts on nothing', async () => {
+    const thrown = new Error('a walk that failed after the mount');
+    await expect(
+      walkThenUnmount(async () => {
+        await open(routeById('transfer'), true);
+        expect(document.querySelector('main')).not.toBeNull();
+        throw thrown;
+      }),
+    ).rejects.toBe(thrown);
+    expect(mounted).toBeUndefined();
+    expect(harness).toBeUndefined();
+    expect(document.querySelector('main')).toBeNull();
   });
 });

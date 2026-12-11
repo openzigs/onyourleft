@@ -135,9 +135,11 @@ export function confirmationMailText(
 /**
  * What a notice of recovery reports (#3743): a key added by recovery, every
  * other key signed out with it, and the codes replaced (which also removes
- * every recovery address).
+ * every recovery address). Since #4149 also the account's username set or
+ * changed: a sign-in name (ADR 0105 D-2.2), never named in the mail.
  */
-export type RecoveryChange = 'key_added' | 'other_keys_signed_out' | 'codes_replaced';
+export type RecoveryChange =
+  'key_added' | 'other_keys_signed_out' | 'username_set' | 'codes_replaced';
 
 /** When a notice says a change happened: "5 December 2026 at 14:03 UTC". */
 export function mailMoment(unixSeconds: number): string {
@@ -160,6 +162,7 @@ export function mailMoment(unixSeconds: number): string {
 const CHANGE_LINES: Readonly<Record<RecoveryChange, string>> = {
   key_added: '- a new device was added to the account, by recovery;',
   other_keys_signed_out: '- every other device was signed out of the account;',
+  username_set: '- the account’s username, a name it can be signed in with, was set or changed;',
   codes_replaced:
     '- the account’s recovery codes were replaced, and its recovery addresses, this one among them, were removed.',
 };
@@ -180,7 +183,9 @@ export function recoveryNoticeText(
   return {
     subject: changes.includes('key_added')
       ? 'Your On Your Left account was recovered'
-      : 'Your On Your Left recovery codes were replaced',
+      : changes.includes('codes_replaced')
+        ? 'Your On Your Left recovery codes were replaced'
+        : 'Your On Your Left username was set or changed',
     text: [
       'The On Your Left account that uses this address for recovery has changed.',
       '',

@@ -78,17 +78,39 @@ export const MOVEMENT_SPEED_THRESHOLD_METRES_PER_SECOND = 0.5;
  */
 export const MOVEMENT_CADENCE_THRESHOLD_RPM = 1;
 
+/**
+ * At or below what power the rider counts as stopped, in watts — #4101.
+ *
+ * Nought, because that is the game's own line: a solo ride rides a rider on
+ * under the recorder's pause while their power is live and above nought
+ * (`game/GameView.tsx` §`soloRideStands`, #4084). A recording that stopped
+ * Moving time below the game's line would save a ride the rider was shown
+ * riding as one they stood still for.
+ */
+export const MOVEMENT_POWER_THRESHOLD_WATTS = 0;
+
 /** How long without a movement signal before the recorder pauses itself. */
 export const DEFAULT_AUTO_PAUSE_AFTER_SECONDS = 10;
 
 /**
  * Whether a reading is evidence the rider is moving.
  *
- * Deliberately **not** power: an ERG-mode trainer reports a power target while
- * a rider is off the bike getting a drink, and a crank-based meter reports the
- * torque of a bike being wheeled. Speed and cadence are the two signals that
- * mean movement, and either alone is enough — a trainer supplies one and a
- * bare crank sensor the other.
+ * Speed, cadence and power are the three signals that mean movement, and any
+ * one alone is enough — a trainer supplies speed, a bare crank sensor cadence,
+ * and a rider whose only sensor is a power meter has nothing but power.
+ *
+ * ⚠️ **Power since #4101.** Until then power was deliberately left out, for
+ * an ERG-mode trainer holding a target at an empty bike; so a power-only rider
+ * was auto-paused ten seconds in while pedalling, and their *Moving* stopped
+ * while the game rode them on (#4084). A trainer that holds an ERG target at
+ * an empty bike also reports its flywheel's speed, which already counted, so
+ * leaving power out never paused that ride: the camera does
+ * ({@link presenceAwareMovement}, #390), and it takes power away as it takes
+ * the other two.
+ *
+ * "Live" is the engine's to judge, not this function's: a meter that goes
+ * quiet sends no reading at all, and the engine pauses ten seconds after the
+ * last one that was movement.
  */
 export function isMovingReading(reading: RideReading): boolean {
   switch (reading.channel) {
@@ -96,6 +118,8 @@ export function isMovingReading(reading: RideReading): boolean {
       return reading.value > MOVEMENT_SPEED_THRESHOLD_METRES_PER_SECOND;
     case 'cadence':
       return reading.value >= MOVEMENT_CADENCE_THRESHOLD_RPM;
+    case 'power':
+      return reading.value > MOVEMENT_POWER_THRESHOLD_WATTS;
     default:
       return false;
   }
@@ -128,7 +152,8 @@ export type RiderPresence = 'present' | 'absent' | 'unknown';
  * The defect it answers is `docs/agents/toolchain.md` §8's converse: an ERG-mode trainer
  * holds a power target at a rider who is not there, and reports a speed that
  * is the flywheel it is spinning, so {@link isMovingReading} says "moving" for
- * as long as the rider is off getting a drink.
+ * as long as the rider is off getting a drink — and since #4101, for the
+ * power too.
  *
  * - `absent` → no reading is movement. The engine pauses after its own
  *   interval, and an automatic pause is not woken by the trainer's speed.

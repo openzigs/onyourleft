@@ -766,7 +766,18 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     };
     expect(accountChangesFrom([good])).toEqual([good]);
     for (const bad of [
-      { kind: 'key_stolen' },
+      // #4149: a kind is skipped only when it is a name; anything else in it is the wrong shape.
+      { kind: 7 },
+      { kind: null },
+      { kind: '' },
+      { kind: 'Key_Added' },
+      { kind: '../session' },
+      { kind: 'key stolen' },
+      { kind: `k${'_'.repeat(40)}` },
+      // An unknown kind with any other field wrong is still the wrong shape.
+      { kind: 'key_stolen', id: -1 },
+      { kind: 'key_stolen', actorKey: 'not a key' },
+      { kind: 'key_stolen', via: 'carrier_pigeon' },
       { id: -1 },
       { id: 1.5 },
       { at: '1790000000' },
@@ -779,6 +790,14 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
       expect(accountChangesFrom([good, { ...good, ...bad }])).toBeUndefined();
     }
     expect(accountChangesFrom({ 0: good })).toBeUndefined();
+    // #4149: a well-formed entry of a kind this app does not know is skipped, and the rest read.
+    const later = { ...good, id: 4, kind: 'key_stolen', address: null };
+    expect(accountChangesFrom([good, later, { ...good, id: 5 }])).toEqual([
+      good,
+      { ...good, id: 5 },
+    ]);
+    expect(accountChangesFrom([later])).toEqual([]);
+    expect(accountChangesFrom([{ ...later, kind: `k${'_'.repeat(39)}` }])).toEqual([]);
     // An address no screen may be handed is read as none, not shown.
     expect(accountChangesFrom([{ ...good, address: 'a\u202Eb@example.org' }])).toEqual([
       { ...good, address: null },
