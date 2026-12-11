@@ -1310,14 +1310,14 @@ test.describe('#2331 — the built-in circuits disclosure is drawn as a control'
  * many-word name), and the *Chosen* mark: on the screen, inside its tile, and
  * clear of the name's box.
  *
- * At #940's three sizes, #1011's upright tablet and the iPad at the default
- * text size, and at 200 % text (`html { font-size: 200% }`, which doubles
- * every rem and moves no media query) wherever the chooser is one column.
- * ⚠️ Not the WIDE chooser at 200 % (`theme.css` §"Wide", from 60 rem: the
- * iPad, the landscape tablet): there the loadout's `minmax(20rem, 32rem)`
- * takes the whole row and the cards' column is 0 px wide, so every card's
- * name, chosen or not, is one letter to a line whatever the tile does with
- * its mark. That is the chooser's grid, not the tile's, and #4235's to fix.
+ * At #940's three sizes, #1011's upright tablet, the iPad and #940's review's
+ * 1024×768, each at the default text size and at 200 % text
+ * (`html { font-size: 200% }`, which doubles every rem and moves no media
+ * query). #4235: at 200 % the WIDE chooser (`theme.css` §"Wide", from 60 rem:
+ * the iPad, 1024×768, the landscape tablet) gave the cards' column 0 px, the
+ * loadout's `minmax(20rem, 32rem)` taking the whole row, and every card's
+ * name was one letter to a line; the cards now go beside the loadout only
+ * where the chooser holds 50 rem, so there it is one column.
  *
  * The name is drawn in the SYSTEM face, so whether a word fits is the host's:
  * a Linux runner's is wider, and at 200 % on the upright tablet two tiles left
@@ -1326,9 +1326,11 @@ test.describe('#2331 — the built-in circuits disclosure is drawn as a control'
  * tiles share a row only while each is at least 10 rem (`theme.css` §"#3587:
  * two tiles only while…").
  *
- * ⚠️ **The control** puts the pre-#3587 tile back (`CHOSEN_MARK_BESIDE_THE_NAME`)
- * at the iPad's size and requires a word broken, or this measures cards wide
- * enough that nothing could break.
+ * ⚠️ **Two controls**, or this measures cards wide enough that nothing could
+ * break. The first puts the pre-#3587 tile back (`CHOSEN_MARK_BESIDE_THE_NAME`)
+ * at the iPad's size and requires a word broken. The second puts the pre-#4235
+ * wide grid back (`WIDE_GRID_AT_ANY_TEXT_SIZE`) at the iPad's size at 200 %
+ * and requires a word broken.
  */
 const CHOSEN_NAME_VIEWPORTS: readonly ChooserViewport[] = [
   {
@@ -1339,6 +1341,7 @@ const CHOSEN_NAME_VIEWPORTS: readonly ChooserViewport[] = [
   },
   ...CHOOSER_VIEWPORTS,
   { name: 'a tablet upright — 800×1280', width: 800, height: 1280, insets: false },
+  { name: 'a small tablet in landscape — 1024×768', width: 1024, height: 768, insets: false },
 ];
 
 /**
@@ -1348,6 +1351,25 @@ const CHOSEN_NAME_VIEWPORTS: readonly ChooserViewport[] = [
 const CHOSEN_MARK_BESIDE_THE_NAME = `
   .oyl-chooser__head { flex-wrap: nowrap !important; }
   .oyl-chooser__chosen { flex-shrink: 0 !important; }`;
+
+/**
+ * The wide chooser before #4235, in effect: `theme.css` §"Wide"'s grid on the
+ * media query alone, whatever the text size, so at 200 % the loadout's track
+ * takes the whole row again.
+ */
+const WIDE_GRID_AT_ANY_TEXT_SIZE = `
+  .oyl-chooser {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 32rem) !important;
+    grid-template-areas: 'lead lead' 'heading loadout' 'cards loadout' !important;
+    grid-template-rows: auto auto 1fr !important;
+    column-gap: var(--oyl-space-lg) !important;
+    align-items: start !important;
+  }
+  .oyl-chooser > .oyl-chooser__lead { grid-area: lead !important; }
+  .oyl-chooser > h2 { grid-area: heading !important; }
+  .oyl-chooser > .oyl-chooser__routes { grid-area: cards !important; }
+  .oyl-chooser > .oyl-chooser__loadout { grid-area: loadout !important; }`;
 
 interface ChosenNameRead {
   readonly name: string;
@@ -1466,9 +1488,7 @@ async function readEveryChosenName(page: Page): Promise<ChosenNameRead[]> {
 
 test.describe('#3587 — a chosen card’s name breaks only between words', () => {
   for (const viewport of CHOSEN_NAME_VIEWPORTS) {
-    // `theme.css` §"Wide" is `min-width: 60rem`, 960 px: see the header's ⚠️.
-    const wide = viewport.width >= 960;
-    for (const text of wide ? (['default'] as const) : (['default', '200 %'] as const)) {
+    for (const text of ['default', '200 %'] as const) {
       test(`text ${text} — ${viewport.name}`, async ({ page }) => {
         await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
         if (text === '200 %') {
@@ -1512,24 +1532,35 @@ test.describe('#3587 — a chosen card’s name breaks only between words', () =
     }
   }
 
-  test('the wide chooser at 200 % — a tile is never wider than its row', async ({ page }) => {
-    // The 10 rem floor is capped at the row (`min(100%, …)`): in the wide
-    // chooser at 200 % the row is 0 px (#4235), and an uncapped 10 rem track
-    // would spill the tiles over the loadout beside them.
-    const viewport = CHOSEN_NAME_VIEWPORTS[0] as ChooserViewport;
-    await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
-    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+  test('text 250 % in a 600×800 window — a tile is never wider than its row', async ({ page }) => {
+    // The 10 rem floor is capped at the row (`min(100%, …)`): where the text
+    // outgrows the window the row is under 10 rem, and an uncapped 10 rem
+    // track would spill the tile past the chooser's edge. Since #4235 the
+    // wide chooser never leaves a row that narrow, so this is the narrowest
+    // window the two-tile rule admits (37.5 rem), at 250 % text: a 300 px row
+    // against a 400 px floor. The row is required under 10 rem first, or the
+    // case could not fail.
+    await openChooser(
+      page,
+      { name: '600×800', width: 600, height: 800, insets: false },
+      'chooser',
+      'promise',
+      '&circuits=shipped',
+    );
+    await page.addStyleTag({ content: 'html { font-size: 250% !important; }' });
     const rows = await page.evaluate(() =>
       [...document.querySelectorAll<HTMLElement>('.oyl-chooser__cards')].map((cards) => ({
         row: cards.getBoundingClientRect().width,
         tracks: getComputedStyle(cards)
           .gridTemplateColumns.split(' ')
           .map((track) => Number.parseFloat(track)),
+        rem: Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
       })),
     );
     expect(rows.length, 'the cards’ rows').toBeGreaterThan(0);
-    for (const { row, tracks } of rows) {
-      console.log(`#3587 wide, text 200 %: row ${row} px, tiles ${tracks.join(' + ')} px`);
+    for (const { row, tracks, rem } of rows) {
+      console.log(`#3587 600×800, text 250 %: row ${row} px, tiles ${tracks.join(' + ')} px`);
+      expect(row / rem, 'the row, in rem').toBeLessThan(10);
       expect(Math.max(...tracks), 'a tile, against its row').toBeLessThanOrEqual(
         row + SUBPIXEL_TOLERANCE,
       );
@@ -1547,6 +1578,18 @@ test.describe('#3587 — a chosen card’s name breaks only between words', () =
       console.log(`#3587 control, ${viewport.name}: ${read.lines.join(' / ')}`);
     }
     expect(reads.some((read) => read.broken.length > 0)).toBe(true);
+  });
+
+  test('the control — the wide grid at 200 % text breaks the chosen name on the iPad (#4235)', async ({
+    page,
+  }) => {
+    const viewport = CHOSEN_NAME_VIEWPORTS[0] as ChooserViewport;
+    await openChooser(page, viewport, 'chooser', 'promise', '&circuits=shipped');
+    await page.addStyleTag({ content: 'html { font-size: 200% !important; }' });
+    await page.addStyleTag({ content: WIDE_GRID_AT_ANY_TEXT_SIZE });
+    const read = await readChosenName(page);
+    console.log(`#4235 control, ${viewport.name}: ${read.lines.join(' / ')}`);
+    expect(read.broken.length).toBeGreaterThan(0);
   });
 });
 
