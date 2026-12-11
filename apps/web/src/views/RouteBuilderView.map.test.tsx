@@ -790,3 +790,81 @@ describe('a closed loop’s start and finish on the map — #2102', () => {
     ).toEqual(['1', '2', '3', '4']);
   });
 });
+
+describe('a tap on a marker selects it, and Delete is beside the map — #3183', () => {
+  it('rings the tapped waypoint on the map and presses its row in the list', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    await gesture(planner, (map) => {
+      map.selectWaypoint?.('w2');
+    });
+    expect(
+      planner
+        .map()
+        .waypoints.at(-1)
+        ?.map(({ label, selected }) => [label, selected === true]),
+    ).toEqual([
+      ['1', false],
+      ['2', true],
+      ['3', false],
+    ]);
+    expect(buttonNamed(planner.view, 'Waypoint 2').getAttribute('aria-pressed')).toBe('true');
+    // Selecting is not an edit: the route is as it was.
+    expect(waypoints(planner)).toEqual([A, B, C]);
+  });
+
+  it('offers Delete for the selected waypoint under the map, and deletes that one', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    const actions = (): Element | null =>
+      planner.view.container.querySelector('.oyl-planner__actions');
+    expect(actions()?.textContent).not.toContain('Delete waypoint');
+    await gesture(planner, (map) => {
+      map.selectWaypoint?.('w2');
+    });
+    const offered = queryAll<HTMLButtonElement>(actions()!, 'button').find(
+      (button) => button.textContent === 'Delete waypoint 2',
+    );
+    expect(offered).toBeDefined();
+    await activateWithKeyboard(offered!);
+    await settle();
+    expect(waypoints(planner)).toEqual([A, C]);
+    // Nothing is selected once it has gone, so no Delete is left on the row.
+    expect(actions()?.textContent).not.toContain('Delete waypoint');
+  });
+
+  it('puts the buttons that appear as a route grows under the map, so the map does not move', async () => {
+    const planner = await open();
+    for (const point of [A, B, C]) {
+      await gesture(planner, (map) => {
+        map.tap(point);
+      });
+    }
+    const map = planner.view.container.querySelector('.oyl-map');
+    const row = buttonNamed(planner.view, 'Close the loop').parentElement;
+    expect(map).not.toBeNull();
+    expect(row?.classList.contains('oyl-planner__actions')).toBe(true);
+    for (const label of ['Add a waypoint', 'Undo', 'Reverse', 'Close the loop', 'Clear']) {
+      const button = buttonNamed(planner.view, label);
+      expect(
+        map!.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
+        `${label} comes after the map`,
+      ).toBeTruthy();
+    }
+    await activateWithKeyboard(buttonNamed(planner.view, 'Clear'));
+    await settle();
+    const warning = [...planner.view.container.querySelectorAll('.oyl-status__label')].find(
+      (element) => element.textContent?.includes('Clear the whole route?'),
+    );
+    expect(warning).toBeDefined();
+    expect(map!.compareDocumentPosition(warning!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+});

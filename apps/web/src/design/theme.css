@@ -6031,6 +6031,34 @@ select.oyl-input {
 }
 
 /*
+ * #3183: on a phone the one row wrapped once the distance read "At least
+ * 1.2 km", and the map dropped 25 px between the first tap and the second.
+ * Where the strip is too narrow for one row of its longest figures, it is
+ * three lines tall from the start, whatever it holds: the two figures one
+ * above the other, each on one line across the strip's whole width, and
+ * *Routing…* on a line of its own below them that is kept while it is empty.
+ * With *Routing…* beside the figures, as at first, a long distance wrapped in
+ * the narrower column on CI's fonts and the map still dropped a line (the
+ * owner's ruling of 2026-12-11, option 1).
+ */
+.oyl-planner__summary {
+  container: oyl-planner-summary / inline-size;
+}
+
+@container oyl-planner-summary (max-width: 32rem) {
+  .oyl-planner__summary > dl {
+    flex: 1 1 100%;
+    flex-direction: column;
+    min-inline-size: 0;
+  }
+
+  .oyl-planner__routing {
+    flex: 1 1 100%;
+    min-block-size: 1lh;
+  }
+}
+
+/*
  * #4014: the place search and *Go to where you ride*, one row above the
  * strip that wraps on a phone, and the search's answers as a row of buttons
  * spaced as the map's own. The status line takes no room while it is empty.
@@ -6061,6 +6089,51 @@ select.oyl-input {
   list-style: none;
   margin-block: var(--oyl-space-sm);
   padding: 0;
+}
+
+/*
+ * #3183: the planner is drawn on with a finger, and every control on it is
+ * a 48 px target — the owner's ruling for targets, which the UI evaluation
+ * measured it under: buttons 45 px, the selects 44 and the name field 42.
+ * Declared here for the planner and nothing else, as #2710 declares the AI
+ * bots' four; the shared floors above stay at 44 everywhere else. Neighbours
+ * are held 8 px apart (`--oyl-space-sm`): the toolbar under the map, a
+ * waypoint's row (*Waypoint N* and *Delete waypoint N* touched), one row and
+ * the next, and a leg's two buttons. `controls-first.browser.spec.ts`
+ * §"#3183" measures every button, select and input on the planner.
+ */
+.oyl-planner .oyl-button,
+.oyl-planner select,
+.oyl-planner input:not([type='checkbox'], [type='radio']) {
+  min-height: 3rem;
+}
+
+.oyl-planner .oyl-button {
+  min-width: 3rem;
+}
+
+.oyl-planner__actions,
+.oyl-planner__waypoints > li,
+.oyl-planner__leg-actions {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--oyl-space-sm);
+}
+
+.oyl-planner__actions {
+  margin-block: var(--oyl-space-sm);
+}
+
+/* One leg's buttons and the next row's: the cells' own padding left 4 px. */
+.oyl-planner__leg-actions {
+  margin-block: var(--oyl-space-xs);
+}
+
+.oyl-planner__waypoints {
+  display: flex;
+  flex-direction: column;
+  gap: var(--oyl-space-sm);
 }
 
 /* The strip sits on the map, so the map's own gap above it is the strip's. */
@@ -8066,25 +8139,52 @@ select.oyl-input {
  * Its position is set by `map/maplibre.ts` §`markerElement`. Each carries its
  * number in the list (#2006's owner review), in `accentInk` on `accent` — a
  * declared pair in both palettes.
+ *
+ * #3183: the element is the marker's whole hit area, and on the tablet a
+ * 28 px disc was too small a target: a drag begun 20 px from its centre
+ * panned the map. So the element is 3rem (48 px, the owner's ruling for
+ * targets) and transparent, and the 1.75rem disc is drawn inside it by
+ * `::before`, under the number (`isolation` keeps the disc's negative
+ * `z-index` inside the marker). MapLibre centres the element on the point,
+ * so the disc stays where it was. A tap on it selects the waypoint
+ * (`views/RouteBuilderView.tsx`), drawn as a ring in the focus token round the
+ * disc. `controls-first.browser.spec.ts` §"#3183" drags from 20 px off centre.
  */
 .oyl-map__waypoint {
   align-items: center;
-  background: var(--oyl-color-accent);
-  border: 2px solid var(--oyl-color-surface);
-  border-radius: 50%;
   box-sizing: border-box;
   color: var(--oyl-color-accent-ink);
   cursor: grab;
   display: flex;
   font-size: var(--oyl-font-size-sm);
   font-weight: 700;
-  height: 1.75rem;
+  height: 3rem;
+  isolation: isolate;
   justify-content: center;
   line-height: 1;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
+  width: 3rem;
+}
+
+.oyl-map__waypoint::before {
+  background: var(--oyl-color-accent);
+  border: 2px solid var(--oyl-color-surface);
+  border-radius: 50%;
+  box-sizing: border-box;
+  content: '';
+  height: 1.75rem;
+  left: 50%;
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
   width: 1.75rem;
+  z-index: -1;
+}
+
+.oyl-map__waypoint--selected::before {
+  box-shadow: 0 0 0 3px var(--oyl-color-focus);
 }
 
 .oyl-map__waypoint--new {
@@ -8235,6 +8335,11 @@ html:has(.oyl-open-world__go) {
   border-radius: 0;
   height: 2.75rem;
   width: 2.0625rem;
+}
+
+/* The pin is its own graphic, with no disc behind it (#3183's disc is the numbered marker's). */
+.oyl-map__waypoint--pin::before {
+  content: none;
 }
 
 .oyl-map__waypoint--pin svg {
