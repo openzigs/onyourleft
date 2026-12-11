@@ -207,7 +207,7 @@ for earlier in '"OPTS=[a]"' '"OPTS=a,b"'; do
   pack
   run_archive
   assert_exit "a secret variable after ${earlier} fails" 1
-  assert_says 'as LAYER002, naming the variable' '  OYL_INSTANCE_SECRET_KEY'
+  assert_says 'as LAYER002, naming the variable' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
 done
 
 # A name is everything before the first `=`: a value is never read as one.
