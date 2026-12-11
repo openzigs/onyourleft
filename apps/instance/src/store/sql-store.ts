@@ -2207,8 +2207,10 @@ export interface SqlStore {
    * they held, scrubbed. ⚠️ **A key at another ORIGIN than their recorded
    * consent names withdraws that consent**, in the same transaction (Q10: a
    * changed endpoint is not consented to); a key rotated at the same origin
-   * keeps it, as a consent to the rider's own key: no longer the shared
-   * key's (#3991).
+   * keeps it, as a consent to the rider's own key. ⚠️ **A consent given to the
+   * shared key** (`shared`, #3991) is withdrawn whatever its origin, and the
+   * masking list tombstoned at `key.setAt`, in the same transaction (#4032):
+   * its words were the shared key's, not the rider's own key's.
    */
   putAthleteHostedKey(athleteId: string, key: SealedHostedModelKey): Promise<HostedKeyPut>;
   /** `athleteId`'s own key, sealed, or `undefined`. Never another athlete's. */
@@ -8954,7 +8956,9 @@ function storeOver(
             // `at` of a rider with no key of their own was recorded while it
             // was not, so it never saw the shared key's consent: withdrawn,
             // list and all. The key's own athlete keeps theirs: for them it
-            // is their own key (the owner's ruling of 2026-10-09).
+            // is their own key (the owner's ruling of 2026-10-09). On every
+            // instance, Share mode or not: the operator's command that sets
+            // the key is not told which (#4032, `docs/operating-an-instance.md`).
             if (at !== undefined && was !== at) {
               await withdrawOperatorOriginConsents(trx, at, key.setAt, { except: athleteId });
             }
@@ -9741,14 +9745,21 @@ function storeOver(
               .where('athlete_id', '=', athleteId)
               .where('origin', '!=', new URL(key.url).origin)
               .execute();
-            // #3991 (the Fable review of #3999): the consent kept now stands
-            // for the rider's own key, and is never again the shared key's:
-            // a rider who later removes this key agrees to the shared key anew.
-            await trx
-              .updateTable('athlete_hosted_consent')
-              .set({ shared: 0 })
+            // #4032 (the Fable review of #3979): a consent given to the SHARED
+            // key, under its words (whose key it is, the free write-ups), is
+            // no consent to the rider's own key at the same origin: withdrawn,
+            // with their list, so the app shows the own-key consent unticked.
+            // Every consent kept was given under the own-key words, so it is
+            // never the shared key's (#3991): a rider who later removes this
+            // key agrees to the shared key anew.
+            const shared = await trx
+              .deleteFrom('athlete_hosted_consent')
               .where('athlete_id', '=', athleteId)
-              .execute();
+              .where('shared', '=', 1)
+              .executeTakeFirst();
+            if (Number(shared.numDeletedRows) > 0) {
+              await tombstoneMaskingList(trx, athleteId, key.setAt);
+            }
             return { outcome: 'stored' } as const;
           }),
         ),
