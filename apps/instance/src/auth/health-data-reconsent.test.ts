@@ -224,6 +224,10 @@ describe('which consent supersedes which (#3982)', () => {
     expect(real.supersedesHealthDataConsent('2026-12-08', '2027-03-01', list)).toBe(false);
     // A consent given before migration 0059 recorded a version.
     expect(real.supersedesHealthDataConsent('2026-12-08', null, list)).toBe(true);
+    // A version this instance does not list, recorded by a later release
+    // before a rollback: kept, whichever listed version is agreed to.
+    expect(real.supersedesHealthDataConsent('2027-06-01', '2027-09-01', list)).toBe(false);
+    expect(real.supersedesHealthDataConsent('2026-12-08', '2027-09-01', list)).toBe(false);
     // The real list, by default: its one wording does not supersede itself.
     expect(real.supersedesHealthDataConsent(FIRST, FIRST)).toBe(false);
   });
@@ -256,6 +260,29 @@ describe('the store’s side of a consent given again (#3982)', () => {
         supersededAt: 1_800_000_000,
       },
     ]);
+  });
+
+  it('keeps a consent to a version this instance does not list, after a rollback', async () => {
+    const real = await vi.importActual<typeof consentModule>('./health-data-consent.ts');
+    harness = await createStoreHarness();
+    const store = harness;
+    // Recorded by a later release that knew a wording this one does not.
+    const UNLISTED = '2099-06-01';
+    await store.write((s) =>
+      s.registerAthlete({ ...registrationFixture(ATHLETE_A), healthDataConsentVersion: UNLISTED }),
+    );
+    const before = await store.read((s) => s.accountDetails(ATHLETE_A));
+    expect(before.healthDataConsentVersion).toBe(UNLISTED);
+
+    expect(
+      await store.write((s) =>
+        s.agreeToHealthData(ATHLETE_A, LATER, 1_800_000_000, (stored) =>
+          real.supersedesHealthDataConsent(LATER, stored, [FIRST, LATER]),
+        ),
+      ),
+    ).toBe('kept');
+    expect(await store.read((s) => s.accountDetails(ATHLETE_A))).toEqual(before);
+    expect(await store.read((s) => s.listEarlierHealthDataConsents(ATHLETE_A))).toEqual([]);
   });
 
   it('keeps the stored consent when it is not superseded, and answers not_found for no athlete', async () => {

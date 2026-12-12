@@ -33,7 +33,10 @@ export function isKnownHealthDataConsentVersion(version: unknown): version is st
  * with no version (given before migration 0059 kept one) is superseded by any,
  * and a versioned one only by a version listed after it. So an older app that
  * still shows an older wording cannot put a rider back on it, and agreeing
- * again to the same words changes nothing.
+ * again to the same words changes nothing. A stored version this instance does
+ * not list (one a later release recorded, before a rollback) is never
+ * superseded: nothing here can say which of the two is newer, so the answer
+ * the rider gave is kept.
  */
 export function supersedesHealthDataConsent(
   version: string,
@@ -41,5 +44,7 @@ export function supersedesHealthDataConsent(
   versions: readonly string[] = HEALTH_DATA_CONSENT_VERSIONS,
 ): boolean {
   if (stored === null) return true;
-  return versions.indexOf(stored) < versions.indexOf(version);
+  const storedAt = versions.indexOf(stored);
+  if (storedAt === -1) return false;
+  return storedAt < versions.indexOf(version);
 }
