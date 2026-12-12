@@ -13,7 +13,7 @@
  * shell that ALSO added the insets scrolled by exactly their sum.
  *
  * ⚠️ **How the insets get in, and why this and not a custom property.**
- * `theme.css` §`--oyl-safe-top` reads Capacitor's injected
+ * `theme.css` §`--oyl-safe-top` reads Capacitor's (until #3594) injected
  * `--safe-area-inset-*` first and `env(safe-area-inset-*)` second.
  * `ride-harness.tsx` §`setSafeArea` already sets the first, which proves the
  * stylesheet honours a variable. This sets the SECOND, through the DevTools
