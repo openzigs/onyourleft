@@ -20,6 +20,7 @@
 		17650A012FF1000000000002 /* RideKeepAlivePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */; };
 		17650A022FF1000000000002 /* OnYourLeftBridgeViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */; };
 		17630A012FF2000000000002 /* RideRestorationCentral.swift in Sources */ = {isa = PBXBuildFile; fileRef = 17630A012FF2000000000001 /* RideRestorationCentral.swift */; };
+		36040A012FF3000000000002 /* AccessorySetupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 36040A012FF3000000000001 /* AccessorySetupPlugin.swift */; };
 		17630A032FF2000000000002 /* RideRestorationCore in Frameworks */ = {isa = PBXBuildFile; productRef = 17630A032FF2000000000001 /* RideRestorationCore */; };
 /* End PBXBuildFile section */
 
@@ -38,6 +39,7 @@
 		17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideKeepAlivePlugin.swift; sourceTree = "<group>"; };
 		17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnYourLeftBridgeViewController.swift; sourceTree = "<group>"; };
 		17630A012FF2000000000001 /* RideRestorationCentral.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RideRestorationCentral.swift; sourceTree = "<group>"; };
+		36040A012FF3000000000001 /* AccessorySetupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AccessorySetupPlugin.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
@@ -78,6 +80,7 @@
 				17650A022FF1000000000001 /* OnYourLeftBridgeViewController.swift */,
 				17650A012FF1000000000001 /* RideKeepAlivePlugin.swift */,
 				17630A012FF2000000000001 /* RideRestorationCentral.swift */,
+				36040A012FF3000000000001 /* AccessorySetupPlugin.swift */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -180,6 +183,7 @@
 				17650A022FF1000000000002 /* OnYourLeftBridgeViewController.swift in Sources */,
 				17650A012FF1000000000002 /* RideKeepAlivePlugin.swift in Sources */,
 				17630A012FF2000000000002 /* RideRestorationCentral.swift in Sources */,
+				36040A012FF3000000000002 /* AccessorySetupPlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

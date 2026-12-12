@@ -140,6 +140,25 @@ export const ONE_GESTURE_PER_DEVICE =
   'and there is no way to pair them all at once.';
 
 /**
+ * The second way to pair, where the first is Apple's accessory sheet — #3604,
+ * ADR 0111: the iOS app on iOS 18 and later. A row's own button opens the
+ * sheet for its kind; this one, the app's own list of the devices it can hear.
+ * Named per row, so a screen reader listing buttons hears which kind each is
+ * for (WCAG 2.2 SC 2.4.6). ⚠️ **Draft wording for the owner.**
+ */
+export function cannotFindWords(kind: string): string {
+  return `Can't find your ${kind.toLowerCase()}?`;
+}
+
+/**
+ * What the two ways to pair are, said once beside the one-gesture line where
+ * there are two — #3604. ⚠️ **Draft wording for the owner.**
+ */
+export const SHEET_OR_LIST =
+  'Each Pair button opens Apple’s accessory sheet for that kind of sensor. If yours is not in ' +
+  'it, the Can’t find button beneath opens this app’s own list of the devices it can hear.';
+
+/**
  * What a connection state means to somebody on a bike, in words — SC 1.4.1.
  *
  * `disconnected` says what to do, because on Web Bluetooth there is no silent
@@ -185,6 +204,12 @@ export interface PairingPanelProps {
    */
   readonly signal?: SignalStrengthPort | undefined;
   /**
+   * Whether each row also offers the platform's own list — #3604: `true` in
+   * the iOS app where Apple's accessory sheet is the preferred chooser (iOS
+   * 18 and later). Absent or `false`, a row has its one button, as before.
+   */
+  readonly listChooser?: boolean | undefined;
+  /**
    * What goes inside the disclosure ahead of the connection count. ⚠️ Must
    * render nothing focusable — see this file's header.
    */
@@ -197,6 +222,7 @@ export function PairingPanel({
   summary,
   limits,
   signal,
+  listChooser = false,
   children,
 }: PairingPanelProps): JSX.Element {
   const snapshot = useRideSnapshot(controller);
@@ -241,6 +267,7 @@ export function PairingPanel({
             sensors={snapshot.sensors.filter((sensor) => sensor.role === step.role)}
             controller={controller}
             signals={signals}
+            listChooser={listChooser}
             controlHeldElsewhere={
               step.role === 'trainer' &&
               snapshot.trainer.lost === 'permission-lost' &&
@@ -251,6 +278,7 @@ export function PairingPanel({
       </ul>
       <KeptVisible>
         <p>{ONE_GESTURE_PER_DEVICE}</p>
+        {listChooser ? <p>{SHEET_OR_LIST}</p> : null}
         {limits.map((limit) => (
           <p key={limit}>{limit}</p>
         ))}
@@ -278,12 +306,15 @@ function PairingRow({
   sensors,
   controller,
   signals,
+  listChooser,
   controlHeldElsewhere,
 }: {
   readonly step: (typeof PAIRING_STEPS)[number];
   readonly sensors: readonly PairedSensor[];
   readonly controller: RideController;
   readonly signals: ReadonlyMap<DeviceId, number>;
+  /** #3604: offer the platform's own list beside the sheet. */
+  readonly listChooser: boolean;
   /** The trainer row only: the machine said another app has its control. */
   readonly controlHeldElsewhere: boolean;
 }): JSX.Element {
@@ -325,6 +356,16 @@ function PairingRow({
         >
           {step.label}
         </Button>
+        {listChooser ? (
+          <Button
+            variant="secondary"
+            onClick={() => {
+              void controller.pair(step.role, 'list');
+            }}
+          >
+            {cannotFindWords(step.kind)}
+          </Button>
+        ) : null}
       </div>
     </li>
   );

@@ -159,6 +159,14 @@ export interface DiscoveryRequest {
    * prefix it cannot match.
    */
   readonly namePrefix?: string;
+  /**
+   * Which chooser to open, on a stack that has two — #3604. Absent, the
+   * stack's preferred one. `'list'` asks for the stack's own list of the
+   * devices it scanned, where the preferred chooser is a system sheet (the
+   * iOS app on iOS 18 and later, ADR 0111): the rider's way round a sensor
+   * the sheet did not show. A stack with one chooser ignores it.
+   */
+  readonly chooser?: 'list';
 }
 
 /**

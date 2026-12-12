@@ -27,6 +27,12 @@
  */
 
 import type {
+  AccessoryDescription,
+  AccessoryKind,
+  AccessorySetupPlugin,
+  ForegroundPage,
+} from './accessory-setup';
+import type {
   CapacitorBlePort,
   PluginDevice,
   PluginDeviceRequest,
@@ -472,3 +478,71 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
 
 /** The scripted device the port hands back when a test says nothing else. */
 export const SCRIPTED_DEVICE = DEFAULT_DEVICE;
+
+// #3604: Apple's accessory sheet, scripted, beside the plugin it hands over to.
+
+/** What the scripted Swift does. */
+export interface ScriptedSheet {
+  /** `activate`'s answer; `never` for one that does not come. */
+  readonly available?: boolean | 'never';
+  /** What the sheet sets up, in turn, one per `showPicker`. Absent: dismissed with none. */
+  readonly sets?: readonly (AccessoryDescription | undefined)[];
+  /** `showPicker` rejects with this `code`. */
+  readonly rejectsWith?: string;
+  readonly accessories?: readonly AccessoryDescription[];
+}
+
+export interface ScriptedAccessoryPlugin extends AccessorySetupPlugin {
+  readonly calls: string[];
+  readonly kinds: AccessoryKind[][];
+}
+
+export function scriptedSheetPlugin(script: ScriptedSheet = {}): ScriptedAccessoryPlugin {
+  const calls: string[] = [];
+  const kinds: AccessoryKind[][] = [];
+  const sets = [...(script.sets ?? [])];
+  return {
+    calls,
+    kinds,
+    activate() {
+      calls.push('activate');
+      if (script.available === 'never') {
+        return new Promise(() => undefined);
+      }
+      return Promise.resolve({ available: script.available ?? true });
+    },
+    showPicker(options) {
+      calls.push('showPicker');
+      kinds.push(options.kinds);
+      if (script.rejectsWith !== undefined) {
+        return Promise.reject(Object.assign(new Error('refused'), { code: script.rejectsWith }));
+      }
+      const accessory = sets.shift();
+      return Promise.resolve(accessory === undefined ? {} : { accessory });
+    },
+    accessories() {
+      calls.push('accessories');
+      return Promise.resolve({ accessories: [...(script.accessories ?? [])] });
+    },
+    remove(options) {
+      calls.push(`remove:${options.id}`);
+      return Promise.resolve();
+    },
+  };
+}
+
+/** A page whose visibility a test moves, as `document`'s does. */
+export function scriptedPage(state: 'visible' | 'hidden' = 'visible') {
+  const listeners: (() => void)[] = [];
+  const page = {
+    visibilityState: state as string,
+    addEventListener(_type: 'visibilitychange', listener: () => void) {
+      listeners.push(listener);
+    },
+    become(next: 'visible' | 'hidden') {
+      page.visibilityState = next;
+      for (const listener of listeners) listener();
+    },
+  };
+  return page satisfies ForegroundPage;
+}

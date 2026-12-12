@@ -319,6 +319,12 @@ interface ClientPlatform {
    */
   readonly signal: SignalStrengthPort | undefined;
   /**
+   * #3604: whether the Devices screen offers the plugin's own list beside
+   * Apple's accessory sheet — `true` in the iOS app on iOS 18 and later only,
+   * where the sheet is the transport's preferred chooser (ADR 0111).
+   */
+  readonly listChooser: boolean;
+  /**
    * #1436, inside the shell only: whether the rider has been told why Android
    * asks for Bluetooth, and the way to Android's settings after a denial.
    */
@@ -456,12 +462,22 @@ async function buildPlatform(
     // #2669. ONE memory, which the transport asks about, the controller
     // writes and *Erase everything* forgets (`deviceRememberedSensors`).
     const rememberedSensors = deviceRememberedSensors();
+    // #3604, ADR 0111: Apple's accessory sheet, in the iOS app only. Asked
+    // once, here, whether this iOS has it (18 and later); the transport asks
+    // the same object, so the screen's second button and the transport's
+    // choice of chooser cannot disagree.
+    const accessorySheet =
+      bluetooth === 'ios'
+        ? mobile.createAccessorySheet(mobile.capacitorAccessorySetupPlugin(), globalThis.document)
+        : undefined;
+    const listChooser = accessorySheet === undefined ? false : await accessorySheet.available();
     const transport = mobile.createCapacitorTransport({
       plugin,
       platform: bluetooth,
       profiles: rideProfiles(),
       now: browserClock,
       remembered: transportSeed(rememberedSensors),
+      accessorySheet,
     });
     // ⚠️ #284. `permissionNotice` and `mayShowDeviceList` are #87's answer to
     // "what does a rider see when Bluetooth will not work", and until this line
@@ -555,6 +571,7 @@ async function buildPlatform(
       rideController,
       shell,
       signal,
+      listChooser,
       bluetoothAsk: deviceBluetoothAsk(deviceStorage()),
       systemSettings,
       launch,
@@ -577,6 +594,7 @@ async function buildPlatform(
       rideController: undefined,
       shell: undefined,
       signal: undefined,
+      listChooser: false,
       bluetoothAsk: undefined,
       systemSettings: undefined,
       launch: NO_LAUNCH,
@@ -609,6 +627,7 @@ async function buildPlatform(
     // global.
     shell: undefined,
     signal: undefined,
+    listChooser: false,
     bluetoothAsk: undefined,
     systemSettings: undefined,
     launch: NO_LAUNCH,
@@ -2108,6 +2127,7 @@ async function render(athlete: AthleteRecord | undefined): Promise<void> {
           {...(storage === undefined ? {} : { storage })}
           {...(platform.shell === undefined ? {} : { shell: platform.shell })}
           {...(platform.signal === undefined ? {} : { signal: platform.signal })}
+          {...(platform.listChooser ? { listChooser: true } : {})}
           {...(platform.battery === undefined ? {} : { battery: platform.battery })}
           {...(platform.bluetoothAsk === undefined ? {} : { bluetoothAsk: platform.bluetoothAsk })}
           {...(platform.systemSettings === undefined

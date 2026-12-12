@@ -21,7 +21,7 @@ import { deviceId } from '@onyourleft/sensors';
 
 import { auditAccessibility, formatViolations, tabbableElements } from '../a11y/audit';
 import { servicesNotRead } from '../ride/pairing-words';
-import { PAIRING_STEPS } from '../ride/SensorPairing';
+import { cannotFindWords, PAIRING_STEPS } from '../ride/SensorPairing';
 import { ridingSnapshot, stubRideController } from '../ride/testing';
 import type { CapabilityProbe } from '../support/bluetooth-support';
 import { capacitorShellSupport } from '../support/shell-support';
@@ -92,6 +92,42 @@ describe('the Devices screen, pairing', () => {
     expect(document.querySelector('summary')?.textContent).toBe(
       'What this phone can and cannot do',
     );
+  });
+
+  it('passes the audit in the iOS app on iOS 18+, with a Can’t find button on every kind (#3604)', async () => {
+    const stub = busyController();
+    const shell = capacitorShellSupport(
+      {
+        availability: async () => Promise.resolve({ kind: 'available' }),
+        notice: (availability) => permissionNotice(availability, 'ios'),
+        mayShowDeviceList,
+      },
+      'ios',
+    );
+    mounted = await mount(
+      <main>
+        <h1>Devices</h1>
+        <DevicesView
+          capabilities={CAPABLE}
+          shell={shell}
+          controller={stub.controller}
+          listChooser
+        />
+      </main>,
+    );
+    await settle();
+    expectClean('Devices in the iOS app, Apple’s sheet with the list behind it');
+    // Each one is a control a keyboard reaches, and each is named for its kind.
+    const reached = tabbableElements(document).map((element) => element.textContent?.trim());
+    for (const step of PAIRING_STEPS) {
+      expect(reached).toContain(cannotFindWords(step.kind));
+    }
+    const cannotFind = [...document.querySelectorAll('button')].find(
+      (button) => button.textContent?.trim() === cannotFindWords('Power meter'),
+    );
+    if (cannotFind === undefined) throw new Error('no Can’t find button for the power meter');
+    await activateWithKeyboard(cannotFind);
+    expect(stub.calls.pair).toEqual(['power-meter:list']);
   });
 
   it('says a trainer whose services could not be read in words a rider can act on — #3713', async () => {

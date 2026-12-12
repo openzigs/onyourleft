@@ -1436,8 +1436,12 @@ export interface RideController {
    * and the transport record its chooser made is forgotten too, once every
    * forget of that device already in progress is done (#714's review) — so a
    * refused Pair resolves only then.
+   *
+   * `chooser` `'list'` is the Devices screen's *Can't find your sensor?*
+   * (#3604): the platform's own list of scanned devices, where its preferred
+   * chooser is Apple's accessory sheet. Absent, the preferred one.
    */
-  pair(role: PairingRole): Promise<void>;
+  pair(role: PairingRole, chooser?: 'list'): Promise<void>;
   /**
    * Forget a paired device — the Devices screen's *Forget* (#659). Recording
    * continues; its channels go unpaired. The transport's `forget`, so the
@@ -4801,7 +4805,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       };
     },
 
-    async pair(role): Promise<void> {
+    async pair(role, chooser): Promise<void> {
       pairingError = undefined;
       changed();
       // Every forget in progress now, and every one that starts before the
@@ -4815,6 +4819,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       try {
         const device = await transport.discover({
           capabilities: [...PAIRING_ROLE_CAPABILITIES[role]],
+          ...(chooser === undefined ? {} : { chooser }),
         });
         step = 'linking';
         chosen = device.name || chosen;

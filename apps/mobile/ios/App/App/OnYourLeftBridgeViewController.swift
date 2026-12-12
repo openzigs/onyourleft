@@ -19,5 +19,7 @@ class OnYourLeftBridgeViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(RideKeepAlivePlugin())
         // #1763: CoreBluetooth state restoration, `RideRestoration` to the web side.
         bridge?.registerPluginInstance(RideRestorationPlugin())
+        // #3604: Apple's accessory sheet on iOS 18+, `AccessorySetup` to the web side.
+        bridge?.registerPluginInstance(AccessorySetupPlugin())
     }
 }

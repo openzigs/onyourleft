@@ -117,6 +117,10 @@ const BUILT = Object.freeze({
     },
   },
   UILaunchStoryboardName: 'LaunchScreen',
+  NSAccessorySetupKitSupports: ['Bluetooth'],
+  NSAccessorySetupBluetoothServices: ['1826', '180D', '1818', '1816'],
+  NSAccessorySetupBluetoothNames: ['OYL-ASK-UNUSED'],
+  NSAccessorySetupBluetoothCompanyIdentifiers: ['FFFF'],
 });
 
 /** @param {Record<string, unknown>} change */
@@ -205,6 +209,27 @@ describe('the built Info.plist', () => {
     ).toHaveLength(2);
     expect(builtAppProblems(null)).toEqual(['the built Info.plist is not a dictionary']);
     expect(builtAppProblems([])).toEqual(['the built Info.plist is not a dictionary']);
+  });
+});
+
+describe('the AccessorySetupKit keys in the built Info.plist — #3604', () => {
+  it('refuses an empty or missing name or company-identifier list, which crashes the app', () => {
+    for (const key of [
+      'NSAccessorySetupBluetoothNames',
+      'NSAccessorySetupBluetoothCompanyIdentifiers',
+    ]) {
+      expect(builtAppProblems(built({ [key]: [] })), key).toHaveLength(1);
+      expect(builtAppProblems(built({ [key]: [' '] })), key).toHaveLength(1);
+      expect(builtAppProblems(built({ [key]: undefined })), key).toHaveLength(1);
+    }
+  });
+
+  it('holds the services to exactly the four the sheet lists, and the kind to Bluetooth', () => {
+    expect(
+      builtAppProblems(built({ NSAccessorySetupBluetoothServices: ['1826', '180D', '1818'] })),
+    ).toHaveLength(1);
+    expect(builtAppProblems(built({ NSAccessorySetupKitSupports: ['WiFi'] }))).toHaveLength(1);
+    expect(builtAppProblems(built({ NSAccessorySetupKitSupports: undefined }))).toHaveLength(1);
   });
 });
 
