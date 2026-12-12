@@ -15,7 +15,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method
  * of {@link ModerationPort} (WIRE003) and every export of this file (WIRE002),
- * and `main.tsx` is the only production code that names
+ * and `late-ports.ts` is the only production code that names
  * {@link createModerationPort}.
  *
  * ## Who is a moderator, and how the app finds out
@@ -841,7 +841,7 @@ function acceptedReason(reason: string): string | undefined {
 /** An invite code as `apps/instance` mints them: four groups of four. */
 const INVITE_CODE = /^[a-z2-9]{4}(?:-[a-z2-9]{4}){3}$/;
 
-/** The production {@link ModerationPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link ModerationPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createModerationPort(dependencies: ModerationPortDependencies): ModerationPort {
   const held = () => heldInstanceSession(dependencies.storage, dependencies.send);
   const sealedSession = heldSealedSession(dependencies);

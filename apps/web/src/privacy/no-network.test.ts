@@ -2198,7 +2198,7 @@ describe('the in-browser routing graph is disclosed — #2734', () => {
     const main = read('main.tsx');
     const builder = main.slice(
       main.indexOf('function buildRouting('),
-      main.indexOf('function buildGhostPort('),
+      main.indexOf('function buildUpdateWatcher('),
     );
     expect(builder).toMatch(/const graph = browserRoutingGraphConfig\(\);/);
     expect(builder).toMatch(/readMapTilesChoice\(deviceStorage\(\)\)/);

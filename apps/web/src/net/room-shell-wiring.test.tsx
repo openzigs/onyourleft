@@ -122,7 +122,7 @@ describe('a room reaches the game through the shell — #782 review (N1)', () =>
       sockets.push(url);
       return { send: () => undefined, close: () => undefined };
     };
-    // As `main.tsx` §`buildRoomPort` builds it: over this device's
+    // As `late-ports.ts` §`buildRoomPort` builds it: over this device's
     // `localStorage`, with only the network scripted.
     const room = createRoomPort({
       ...NO_CARD_DEVICE,

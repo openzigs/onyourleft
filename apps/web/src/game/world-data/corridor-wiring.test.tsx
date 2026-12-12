@@ -426,7 +426,7 @@ describe('main.tsx supplies the corridor to the game and to both route saves', (
       /loadWorldCorridor: \(route, signal, progress\) => corridors\.load\(route, signal, progress\)/,
     );
     expect(main).toMatch(
-      /game=\{buildGamePort\(rideController, buildGhostPort\(\), worldCorridorPort\)\}/,
+      /game=\{buildGamePort\(\s*rideController,\s*sealed\?\.ports\.ghosts,\s*sealed\?\.ports\.pacers,\s*worldCorridorPort,?\s*\)\}/,
     );
     expect(main).toMatch(/const worldCorridorPort = buildWorldCorridorPort\(rideController\);/);
   });

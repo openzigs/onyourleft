@@ -97,7 +97,7 @@ afterEach(async () => {
   await harness.destroy();
 });
 
-/** The port, built as `main.tsx` §`buildInstanceAnalysis` builds it, over the scripted instance. */
+/** The port, built as `late-ports.ts` §`buildInstanceAnalysis` builds it, over the scripted instance. */
 function builtAsMainBuildsIt(
   scripted: ScriptedJobs,
   connected = true,

@@ -19,7 +19,9 @@ import {
   ViewBoundary,
   ViewChunkError,
   ViewLoading,
+  viewsAlsoWaitFor,
 } from './lazy-view';
+import { loadOnce } from './late-slot';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -318,5 +320,105 @@ describe('a lazily loaded view — #674', () => {
     expect(groups[0]?.loaded()).toBe(VIEWS);
     expect(groups[1]?.loaded()).toBeUndefined();
     expect(rejections).toEqual([]);
+  });
+});
+
+/** A load the test settles by hand, counting how often it is asked for. */
+function heldLate(): {
+  readonly load: () => Promise<void>;
+  readonly resolve: () => void;
+  readonly reject: (error: unknown) => void;
+  readonly asks: () => number;
+} {
+  let resolve: () => void = () => undefined;
+  let reject: (error: unknown) => void = () => undefined;
+  let asks = 0;
+  return {
+    load: async () => {
+      asks += 1;
+      return new Promise<void>((yes, no) => {
+        resolve = yes;
+        reject = no;
+      });
+    },
+    resolve: () => {
+      resolve();
+    },
+    reject: (error) => {
+      reject(error);
+    },
+    asks: () => asks,
+  };
+}
+
+describe('a group held for the ports built after the first paint — #4147', () => {
+  let stop: (() => void) | undefined;
+
+  afterEach(() => {
+    stop?.();
+    stop = undefined;
+  });
+
+  it('is not rendered until the held load has arrived as well as its own chunk', async () => {
+    const late = heldLate();
+    stop = viewsAlsoWaitFor(late.load);
+    const chunk = held();
+    await render(shell(lazyView(viewGroup(chunk.load), (views) => views.First)));
+    expect(late.asks()).toBe(1);
+
+    await act(async () => {
+      chunk.resolve();
+      await Promise.resolve();
+    });
+    // Its own chunk is here; the ports a view reads are not.
+    expect(container?.textContent).toBe('Loading this page…');
+
+    await act(async () => {
+      late.resolve();
+      await Promise.resolve();
+    });
+    expect(container?.textContent).toBe('The view');
+  });
+
+  it('cannot be loaded when the held load fails, and asks for it again on the next load', async () => {
+    const late = heldLate();
+    stop = viewsAlsoWaitFor(loadOnce(late.load));
+    const chunk = held();
+    const group = viewGroup(chunk.load);
+    const first = group.load();
+    chunk.resolve();
+    late.reject(new TypeError('Failed to fetch dynamically imported module'));
+    await expect(first).rejects.toBeInstanceOf(ViewChunkError);
+    expect(group.loaded()).toBeUndefined();
+
+    const second = group.load();
+    expect(late.asks()).toBe(2);
+    chunk.resolve();
+    late.resolve();
+    await expect(second).resolves.toBe(VIEWS);
+    expect(group.loaded()).toBe(VIEWS);
+  });
+
+  it('asks one load for every group, not one each', async () => {
+    const late = heldLate();
+    stop = viewsAlsoWaitFor(loadOnce(late.load));
+    const one = held();
+    const two = held();
+    const loads = [viewGroup(one.load).load(), viewGroup(two.load).load()];
+    one.resolve();
+    two.resolve();
+    late.resolve();
+    await Promise.all(loads);
+    expect(late.asks()).toBe(1);
+  });
+
+  it('holds nothing once the test stops waiting', async () => {
+    const late = heldLate();
+    viewsAlsoWaitFor(late.load)();
+    const chunk = held();
+    const loading = viewGroup(chunk.load).load();
+    chunk.resolve();
+    await expect(loading).resolves.toBe(VIEWS);
+    expect(late.asks()).toBe(0);
   });
 });

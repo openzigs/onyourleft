@@ -446,7 +446,7 @@ export interface SidePairingOptions extends SideLinkTimers {
   readonly randomBytes?: ((length: number) => Uint8Array) | undefined;
   /**
    * What the tablet makes of a pairing's pictures — #530. Called once per
-   * offer, with that offer's control; `main.tsx` passes `side-analysis.ts`
+   * offer, with that offer's control; `late-ports.ts` passes `side-analysis.ts`
    * §`SideAnalysis` over the tablet's pose model. Without it the tablet
    * receives pictures and looks at none of them.
    */
@@ -460,7 +460,7 @@ export interface SidePairingOptions extends SideLinkTimers {
    * twice in the owner's first attempt; and the pairing outlives the screen so
    * the rider can ride (`side-pairing-port.ts` §`currentSideCamera`), so a
    * lock held by the screen would have let go the moment they left it.
-   * `main.tsx` passes the browser's own; without one, nothing is held.
+   * `late-ports.ts` passes the browser's own; without one, nothing is held.
    */
   readonly screenLock?: ScreenLockSource | undefined;
 }
@@ -494,7 +494,7 @@ function resolve(options: SidePairingOptions): Resolved {
   };
 }
 
-/** The pairing port over WebRTC. `main.tsx` builds one per tab. */
+/** The pairing port over WebRTC. `late-ports.ts` builds one per tab. */
 export function sidePairingPort(options: SidePairingOptions = {}): SidePairingPort {
   const resolved = resolve(options);
   let current: TabletSidePairing | undefined;

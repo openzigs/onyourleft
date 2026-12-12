@@ -199,11 +199,12 @@ apps/                 AGPL-3.0-or-later, without exception
                         inline palette script into every page Vite builds —
                         product and harness — straight after the charset, so
                         the first frame is in the right palette (#672)
-    tools/bundle/       two rules the product build checks about itself and
-                        fails on (#673, #674): the Lucide icon modules in the
-                        bundle are exactly the icons the source imports
-                        (ADR 0034 D-2), and no view `shell/lazy/` names is in
-                        the entry chunk's static graph
+    tools/bundle/       three rules the product build checks about itself and
+                        fails on (#673, #674, #4147): the Lucide icon modules
+                        in the bundle are exactly the icons the source imports
+                        (ADR 0034 D-2), no view `shell/lazy/` names is in
+                        the entry chunk's static graph, and the entry chunk
+                        is at most 140 kB gzip (`entry-size.ts`)
     tools/precache/     what the worker precaches, as a pure function over the
                         build's output (#406) — build-time code, so it lives
                         under `tools/` rather than in `src/`
@@ -535,8 +536,9 @@ apps/                 AGPL-3.0-or-later, without exception
                         socket, `instanceRoomSocket` — through it, never
                         beside it: ADR 0036 D-3), signing in with the device key
                         (#772's `sign-in.ts`), and `instance-port.ts`, whose
-                        `createInstancePort` only `main.tsx` names, so
-                        deleting that wiring is a red `check:wiring`. The
+                        `createInstancePort` only `late-ports.ts` names
+                        (#4147), so deleting that wiring is a red
+                        `check:wiring`. The
                         session token and the address are kept on the DEVICE,
                         not the athlete row (ADR 0020 D-2's question, answered
                         the other way in the port's header). The screen is
@@ -551,7 +553,7 @@ apps/                 AGPL-3.0-or-later, without exception
                         invitation is `cardFromPin`, never an instance answer
     src/net/            a race room, from the client's side (#782) —
                         `room-port.ts` (the port and `createRoomPort`, which
-                        only `main.tsx` names), `room-session.ts` (the hello
+                        only `late-ports.ts` names), `room-session.ts` (the hello
                         and its single-use ticket, a power report every
                         500 ms that is also the keepalive — never a position
                         — and reconnecting by itself with a fresh ticket on a
@@ -767,6 +769,12 @@ apps/                 AGPL-3.0-or-later, without exception
                         imported by name from the entry's graph fails
                         `pnpm run build` (`tools/bundle/entry-graph.ts`), and
                         the jsdom `mount`/`settle` wait for the loads.
+                        Since #4147 the ports only such a view reads are
+                        built in `src/late-ports.ts`, a chunk of its own:
+                        `AppShell` gets `late-slot.ts` stand-ins that throw
+                        if read before they are filled, and every group's
+                        load waits for that chunk (`viewsAlsoWaitFor`), so a
+                        port a view reads must be one Home never reads.
                         Since #946 `menu-sounds.ts` is the menus' sounds: every
                         press in the shell goes to it and it alone decides —
                         off by default (`oyl.menuSounds.v1`), never on a ride

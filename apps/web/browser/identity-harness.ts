@@ -201,7 +201,7 @@ window.__oylIdentity = {
     const ride = rideFor(LOCAL_ATHLETE);
     await store.putActivity(ride);
     await store.putStreamSet(streamSetFor(ride, { sampleCount: 3600 }));
-    // As `main.tsx` §`buildInstanceAnalysis` builds it.
+    // As `late-ports.ts` §`buildInstanceAnalysis` builds it.
     const sealed = heldSealedSession({
       storage: localStorage,
       loadedFrom: { native: false, href: location.href },

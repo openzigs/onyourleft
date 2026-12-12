@@ -7,7 +7,7 @@
  * listed, read the listing, and join one from it.
  *
  * A `*-port.ts` on purpose, as `room-port.ts` is: `check:wiring` watches every
- * method here, and `main.tsx` is the only production code that names
+ * method here, and `late-ports.ts` is the only production code that names
  * {@link createRoomsPort}.
  *
  * ## Through the one instance module — ADR 0036 D-3 (a)
@@ -366,7 +366,7 @@ function isRow(value: unknown): value is RaceResultRow {
   );
 }
 
-/** The production {@link RoomsPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link RoomsPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
   const accountSession = heldAccountSession({
     storage: options.storage,
