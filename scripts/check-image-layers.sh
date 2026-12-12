@@ -36,9 +36,9 @@
 # stage uses has the same libc6 and a setgid program, so a final stage moved
 # onto it, or a `COPY --chmod` or `chmod u+s` under /srv, would make the
 # statement false while the CVE scan stayed green (#4112). Modes and extended
-# attributes are read with Python's tarfile, which sees a PAX header's
-# `SCHILY.xattr.*` records on GNU and BSD systems alike; neither tar lists them
-# both.
+# attributes are read by a reader of the script's own, which follows Go's
+# archive/tar, the reader Docker and containerd unpack a layer with (#4125);
+# neither GNU nor BSD tar lists a PAX header's `SCHILY.xattr.*` records on both.
 #
 # Usage:
 #   bash scripts/check-image-layers.sh IMAGE             # `docker save IMAGE`
@@ -232,36 +232,222 @@ fi
 # findings() does above (by character here, not by byte) and printed after the
 # same prefix. A layer that does not read fails as LAYER003, never as a pass.
 #
-# tarfile reads a plain, gzip, bzip2 or xz layer itself, but not zstd until
-# Python 3.14, and the Docker Hardened Image bases ship zstd layers: those are
-# decompressed with `zstd` first, the tool GNU tar's `-tf` above uses for them.
+# #4125: a layer is read the way Docker and containerd read it, with Go's
+# archive/tar, not with Python's tarfile. The two disagree on input Go accepts:
+# tarfile read a mode field with a leading NUL as 0 where Go reads 04755, lost
+# its place on a size field with one and then stopped without an error, so
+# every entry after it went unread, and skipped a PAX record whose length is
+# written `+NN`, and with it a file capability. So the reader below walks the
+# headers itself, following Go's reader: parseNumeric, parseOctal and
+# parseString for the fields, the checksum, parsePAX and parsePAXRecord, a GNU
+# long name, which types carry data (an untyped entry whose name ends in `/` is
+# a folder and carries none), and two zero blocks as the end. Where Go refuses
+# a header it refuses it too, as LAYER003. It is stricter than Go in four
+# places, never looser: anything after the end must be NUL, an extended header
+# must have an entry after it, a layer must hold at least one block, and an old
+# GNU sparse entry (type S), which no image builder writes, is refused. Each
+# capability record of an extended header counts, not only the one Go keeps.
+#
+# A compressed layer is decompressed first, by the tool for its format, which
+# reads every stream of a file made of several joined end to end, as Docker
+# does: gzip, and zstd, which the Docker Hardened Image bases ship. A layer in
+# any other compression does not read as a tar, and fails as LAYER003.
 PRIVILEGE_SCAN='
 import re
 import sys
-import tarfile
 
 outside = re.compile("[^%s]" % sys.argv[1])
+stream = sys.stdin.buffer
+BLOCK = 512
+ZERO = bytes(BLOCK)
+ASCII = bytes(range(128))
+OCTAL = re.compile(rb"[0-7]+")
+DECIMAL = re.compile(rb"[+-]?[0-9]+")
+HEADER_ONLY = (b"1", b"2", b"3", b"4", b"5", b"6")
+SPECIAL_MAX = 1 << 20
+
+
+class Unreadable(Exception):
+    pass
+
+
+def read(size):
+    data = b""
+    while len(data) < size:
+        chunk = stream.read(size - len(data))
+        if not chunk:
+            break
+        data += chunk
+    return data
+
+
+def block():
+    data = read(BLOCK)
+    if data and len(data) < BLOCK:
+        raise Unreadable
+    return data
+
+
+def padded(size):
+    return size + -size % BLOCK
+
+
+def skip(size):
+    left = padded(size)
+    while left:
+        chunk = stream.read(min(left, 1 << 20))
+        if not chunk:
+            raise Unreadable
+        left -= len(chunk)
+
+
+def special(size):
+    if size > SPECIAL_MAX:
+        raise Unreadable
+    data = read(padded(size))
+    if len(data) < padded(size):
+        raise Unreadable
+    return data[:size]
+
+
+def string(field):
+    return field.split(b"\0", 1)[0]
+
+
+def octal(field):
+    digits = string(field.strip(b" \0"))
+    if not digits:
+        return 0
+    if not OCTAL.fullmatch(digits):
+        raise Unreadable
+    return int(digits, 8)
+
+
+def numeric(field):
+    if field[0] & 0x80:
+        invert = 0xFF if field[0] & 0x40 else 0
+        value = 0
+        for index, byte in enumerate(field):
+            byte ^= invert
+            if index == 0:
+                byte &= 0x7F
+            if value >> 56:
+                raise Unreadable
+            value = value << 8 | byte
+        if value >> 63:
+            raise Unreadable
+        return ~value if invert else value
+    return octal(field)
+
+
+def records(data):
+    found = []
+    start = 0
+    while start < len(data):
+        space = data.find(b" ", start)
+        if space < 0 or not DECIMAL.fullmatch(data, start, space):
+            raise Unreadable
+        end = start + int(data[start:space])
+        if end - start < 5 or end > len(data) or end <= space + 1:
+            raise Unreadable
+        record, newline, start = data[space + 1:end - 1], data[end - 1:end], end
+        if newline != b"\n":
+            raise Unreadable
+        key, equals, value = record.partition(b"=")
+        if not equals or not key:
+            raise Unreadable
+        if b"\0" in (value if key in (b"path", b"linkpath", b"uname", b"gname") else key):
+            raise Unreadable
+        found.append((key, value))
+    return found
+
+
+def shown(name):
+    return outside.sub("?", name.decode("utf-8", "surrogateescape"))
+
 
 try:
-    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as archive:
-        for member in archive:
-            carries = []
-            if member.mode & 0o4000:
-                carries.append("setuid")
-            if member.mode & 0o2000:
-                carries.append("setgid")
-            if any(key.endswith("xattr.security.capability") for key in member.pax_headers):
-                carries.append("a file capability")
-            if carries:
-                name = outside.sub("?", member.name)
-                print("check-image-layers: LAYER004 %s (%s)" % (name, ", ".join(carries)))
-except (tarfile.TarError, OSError, EOFError, ValueError):
+    pax, long_name, capability, pending, started = None, b"", False, False, False
+    while True:
+        header = block()
+        if not header:
+            if not started or pending:
+                raise Unreadable
+            break
+        started = True
+        if header == ZERO:
+            after = block()
+            if (after and after != ZERO) or pending:
+                raise Unreadable
+            while True:
+                rest = stream.read(1 << 20)
+                if not rest:
+                    break
+                if rest.strip(b"\0"):
+                    raise Unreadable
+            break
+        summed = header[:148] + b" " * 8 + header[156:]
+        unsigned = sum(summed)
+        if octal(header[148:156]) not in (unsigned, unsigned - 256 * len(summed.translate(None, ASCII))):
+            raise Unreadable
+        kind = header[156:157]
+        size = numeric(header[124:136])
+        if size < 0:
+            raise Unreadable
+        if kind in (b"x", b"g"):
+            found = records(special(size))
+            capability = capability or any(key.endswith(b"xattr.security.capability") for key, _ in found)
+            pax = dict(found) if kind == b"x" else None
+            if kind == b"g":
+                long_name = b""
+            pending = True
+            continue
+        if kind in (b"L", b"K"):
+            data = special(size)
+            if kind == b"L":
+                long_name = string(data)
+            pending = True
+            continue
+        if kind == b"S":
+            raise Unreadable
+        name = string(header[:100])
+        if header[257:263] == b"ustar\0":
+            prefix = string(header[345:500])
+            if prefix:
+                name = prefix + b"/" + name
+        if pax is not None:
+            name = pax.get(b"path", name)
+            if b"size" in pax:
+                if not DECIMAL.fullmatch(pax[b"size"]):
+                    raise Unreadable
+                size = int(pax[b"size"])
+        if long_name:
+            name = long_name
+        if kind == b"\0":
+            kind = b"5" if name.endswith(b"/") else b"0"
+        if size < 0 or size >> 63:
+            raise Unreadable
+        mode = numeric(header[100:108])
+        carries = []
+        if mode & 0o4000:
+            carries.append("setuid")
+        if mode & 0o2000:
+            carries.append("setgid")
+        if capability:
+            carries.append("a file capability")
+        if carries:
+            path = name.rstrip(b"/") if kind == b"5" else name
+            print("check-image-layers: LAYER004 %s (%s)" % (shown(path), ", ".join(carries)))
+        skip(0 if kind in HEADER_ONLY else size)
+        pax, long_name, capability, pending = None, b"", False, False
+except (Unreadable, OSError, ValueError, MemoryError):
     sys.exit(1)
 '
 privileged=''
 for layer in "${layers[@]}"; do
   case "$(head -c 4 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
     28b52ffd) decompress=(zstd -dcq) ;;
+    1f8b*) decompress=(gzip -dc) ;;
     *) decompress=(cat) ;;
   esac
   carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}")" ||

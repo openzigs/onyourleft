@@ -429,7 +429,7 @@ pack
 real_python3="$(command -v python3)"
 cat > "${tmp}/bin/python3" << FAKE
 #!/usr/bin/env bash
-case "\$3" in *tarfile*) cat > /dev/null; exit 1 ;; esac
+case "\$3" in *LAYER004*) cat > /dev/null; exit 1 ;; esac
 exec "${real_python3}" "\$@"
 FAKE
 chmod +x "${tmp}/bin/python3"
@@ -481,6 +481,214 @@ elif [ -n "${CI:-}" ]; then
 else
   printf 'skip the zstd layer cases: zstd is not installed\n'
 fi
+
+# --- LAYER004 reads a layer as Go's archive/tar does (#4125) -----------------------
+#
+# Docker and containerd unpack a layer with Go's archive/tar. Each layer below
+# is written byte by byte where Go and Python's tarfile, which the checker used
+# to read layers with, read it differently, so that Docker puts a setuid file or
+# a file capability on disk that tarfile never saw.
+#
+# add_raw_layer NAME CASE -- a layer of hand-written tar blocks, one per CASE.
+add_raw_layer() {
+  python3 - "${tmp}/image/blobs/sha256/$1" "$2" << 'PY'
+import gzip
+import io
+import sys
+import tarfile
+
+out, case = sys.argv[1:3]
+ZERO = bytes(512)
+END = ZERO * 2
+
+
+def header(name, mode=b"0000644\0", size=2, size_field=None, kind=b"0", checksum_off=0):
+    block = bytearray(512)
+    block[0:len(name)] = name
+    block[100:108] = mode
+    block[108:116] = b"0000000\0"
+    block[116:124] = b"0000000\0"
+    block[124:136] = size_field if size_field is not None else b"%011o\0" % size
+    block[136:148] = b"00000000000\0"
+    block[148:156] = b" " * 8
+    block[156:157] = kind
+    block[257:265] = b"ustar\x0000"
+    block[148:156] = b"%06o\0 " % (sum(block) + checksum_off)
+    return bytes(block)
+
+
+def data(content=b"x\n"):
+    return content + bytes(-len(content) % 512)
+
+
+# record KEY VALUE -- one PAX record, its length counting itself; `+NN` when plus.
+def record(key, value, plus=False):
+    body = b" " + key + b"=" + value + b"\n"
+    sign = b"+" if plus else b""
+    size = len(body) + len(sign) + 1
+    while len(sign + b"%d" % size) + len(body) != size:
+        size += 1
+    return sign + b"%d" % size + body
+
+
+def extended(records, kind=b"x"):
+    return header(b"PaxHeaders/entry", size=len(records), kind=kind) + data(records)
+
+
+# A tarfile archive: FORMAT, and whether its long-named file is setuid.
+def written(form, mode):
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=form) as archive:
+        folder = tarfile.TarInfo("srv/data")
+        folder.type = tarfile.DIRTYPE
+        folder.mode = 0o755
+        archive.addfile(folder)
+        long = tarfile.TarInfo("srv/" + "d" * 120 + "/tool")
+        long.mode = mode
+        long.size = 2
+        archive.addfile(long, io.BytesIO(b"x\n"))
+        for kind, name in ((tarfile.SYMTYPE, "srv/link"), (tarfile.LNKTYPE, "srv/hard")):
+            link = tarfile.TarInfo(name)
+            link.type = kind
+            link.linkname = "srv/data"
+            archive.addfile(link)
+    return buffer.getvalue()
+
+
+BENIGN = header(b"srv/a") + data()
+TOOL = header(b"srv/bin/tool", mode=b"0004755\0") + data()
+CAP = (b"SCHILY.xattr.security.capability", b"\x01\x00\x00\x02\x00\x20\x00\x00")
+PING = header(b"srv/bin/ping", mode=b"0000755\0") + data()
+LAYERS = {
+    # S1a: a leading NUL in the mode field. Go reads 04755; tarfile read 0.
+    "s1a": BENIGN + header(b"srv/bin/tool", mode=b"\x00" + b"004755" + b"\x00") + data() + END,
+    # S1b: a leading NUL in a size field. tarfile read 0, read the data as the
+    # next header, and stopped there without an error.
+    "s1b": header(b"srv/a", size_field=b"\x00" + b"0000000002" + b"\x00") + data() + TOOL + END,
+    # +NN: a PAX record whose length has a sign, which Go accepts and tarfile skipped.
+    "pax-plus": BENIGN + extended(record(*CAP, plus=True)) + PING + END,
+    # A base-256 mode whose first byte is not 0x80 or 0xff: Go reads it, and
+    # tarfile stopped at it without an error.
+    "base256": BENIGN + header(b"srv/bin/tool", mode=b"\x81\0\0\0\0\0\x09\xed") + data() + END,
+    # An untyped entry whose PAX path ends in / is a folder to Go and carries no
+    # data, so the block after it is the next header.
+    "untyped-folder": BENIGN + extended(record(b"path", b"srv/d/")) + header(b"srv/d", size=512, kind=b"\0") + TOOL + END,
+    # A PAX size replaces the header's: the setuid header here is a file's content.
+    "pax-size": BENIGN + extended(record(b"size", b"512")) + header(b"srv/big", size=0) + TOOL[:512] + END,
+    "capability": BENIGN + extended(record(*CAP)) + PING + END,
+    "global-capability": BENIGN + extended(record(*CAP), kind=b"g") + PING + END,
+    "empty": END,
+    "gnu": written(tarfile.GNU_FORMAT, 0o644),
+    "pax": written(tarfile.PAX_FORMAT, 0o644),
+    "gnu-setuid": written(tarfile.GNU_FORMAT, 0o4755),
+    "pax-setuid": written(tarfile.PAX_FORMAT, 0o4755),
+    "ustar-setuid": written(tarfile.USTAR_FORMAT, 0o4755),
+    # Each of these Go refuses, or the checker refuses as stricter than Go.
+    # One zero block and then an entry: Go refuses it, where tarfile stopped
+    # at the zero block. The entry is a folder, so no data after it is left to
+    # fail the check that what follows the end is NUL.
+    "zero-then-entry": BENIGN + ZERO + header(b"srv/bin/", mode=b"0004755\0", size=0, kind=b"5") + END,
+    "after-end": BENIGN + END + data(b"x"),
+    "truncated": header(b"srv/a", size=2048) + data(),
+    "checksum": BENIGN + header(b"srv/b", checksum_off=1) + data() + END,
+    "dangling": BENIGN + extended(record(b"path", b"srv/c")) + END,
+    "sparse": BENIGN + header(b"srv/s", kind=b"S") + data() + END,
+    "pax-unterminated": BENIGN + extended(record(b"path", b"srv/c")[:-1] + b"?") + PING + END,
+    "pax-huge": BENIGN + extended(record(b"comment", b"x" * (1 << 20))) + PING + END,
+}
+if case == "s2":
+    # S2: two gzip streams joined end to end. tarfile read only the first.
+    payload = gzip.compress(BENIGN) + gzip.compress(TOOL + END)
+else:
+    payload = LAYERS[case]
+with open(out, "wb") as handle:
+    handle.write(payload)
+PY
+  layers+=("blobs/sha256/$1")
+}
+
+# run_reader -- run the checker with a `tar` whose listing always succeeds and
+# lists nothing, so that LAYER001's GNU tar listing cannot fail first and the
+# layer reader alone decides: the case GNU tar refuses (`+NN`) is its, too.
+real_tar="$(command -v tar)"
+run_reader() {
+  cat > "${tmp}/bin/tar" << SHIM
+#!/usr/bin/env bash
+[ "\$1" = -tf ] && exit 0
+exec "${real_tar}" "\$@"
+SHIM
+  chmod +x "${tmp}/bin/tar"
+  out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+  code=$?
+}
+
+# The four of #4125: each fails as LAYER004 from the reader alone, and fails
+# end to end, where the host's tar may refuse it first as LAYER003 (GNU tar
+# refuses `+NN`).
+long_tool="srv/$(printf 'd%.0s' $(seq 1 120))/tool"
+for case in 's1a:srv/bin/tool (setuid)' 's1b:srv/bin/tool (setuid)' 's2:srv/bin/tool (setuid)' \
+  'pax-plus:srv/bin/ping (a file capability)'; do
+  IFS=: read -r name finding <<< "${case}"
+  new_fixture
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "the reader fails a ${name} layer" 1
+  assert_says 'as LAYER004, naming the path and what it carries' "check-image-layers: LAYER004 ${finding}"
+  run_archive
+  assert_exit 'and the checker fails it end to end' 1
+  if grep -qE '^check-image-layers: LAYER00[34] ' <<< "${out}"; then
+    ok 'as LAYER004, or as LAYER003 where the host tar refuses it'
+  else
+    bad 'as LAYER004, or as LAYER003 where the host tar refuses it'
+  fi
+done
+
+# Go's reading, where it differs from tarfile's or is easy to get wrong.
+for case in 'base256:srv/bin/tool (setuid)' 'untyped-folder:srv/bin/tool (setuid)' \
+  'capability:srv/bin/ping (a file capability)' 'global-capability:srv/bin/ping (a file capability)' \
+  "gnu-setuid:${long_tool} (setuid)" "pax-setuid:${long_tool} (setuid)" "ustar-setuid:${long_tool} (setuid)"; do
+  IFS=: read -r name finding <<< "${case}"
+  new_fixture
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "the reader fails a ${name} layer" 1
+  assert_says 'as LAYER004, naming the path and what it carries' "check-image-layers: LAYER004 ${finding}"
+done
+
+for name in pax-size empty gnu pax; do
+  new_fixture
+  add_layer base usr/bin/env
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "the reader passes a ${name} layer" 0
+  run_archive
+  assert_exit 'and so does the checker end to end' 0
+done
+
+# A layer Go refuses, or that the checker refuses as stricter than Go, fails
+# as LAYER003: never as a pass.
+for name in zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge; do
+  new_fixture
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "the reader fails a ${name} layer" 1
+  assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/app'
+done
+
+# A gzip layer with bytes after its last stream: gzip exits non-zero, and
+# that fails the layer even though the tar in it read whole.
+new_fixture
+add_layer base usr/bin/env
+gzip -c "${tmp}/image/blobs/sha256/base" > "${tmp}/base.gz" && printf 'junk' >> "${tmp}/base.gz" &&
+  mv "${tmp}/base.gz" "${tmp}/image/blobs/sha256/base"
+pack
+run_reader
+assert_exit 'a gzip layer with bytes after its last stream fails' 1
+assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/base'
 
 # --- LAYER003 ----------------------------------------------------------------------
 

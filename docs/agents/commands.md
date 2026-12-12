@@ -963,7 +963,7 @@ bash scripts/check-instance-image.test.sh
 # (LAYER001-003), and since #4112 for a setuid or setgid bit or a file
 # capability (LAYER004). The image check above runs it on its own build as IMG009;
 # instance-image.yml runs it with --archive on each platform it pushes. Both
-# suites are plain bash (the checker adds python3, and zstd for a zstd layer),
+# suites are plain bash (the checker adds python3, and gzip or zstd for a compressed layer),
 # need no Docker and run in the required `checks` shard.
 bash scripts/check-image-layers.sh onyourleft-instance
 bash scripts/check-image-layers.test.sh
