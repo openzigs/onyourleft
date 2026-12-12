@@ -191,7 +191,28 @@ describe('the storage limit on one rider (#4318)', () => {
 
   it('lets two uploads at once take only the room there is', async () => {
     const limit = await rideBytes(FIRST, 'ride-1');
-    const { world, riders } = await limitedWorld(1, { storageBytes: limit + 64 });
+    // Forced race: each file's write waits until both uploads have passed the
+    // handler's pre-check, so only the store's own count can refuse the second.
+    let arrived = 0;
+    let release: () => void = () => {};
+    const both = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { world, riders } = await limitedWorld(
+      1,
+      { storageBytes: limit + 64 },
+      {
+        blobStoreSeenBy: (blobs) => ({
+          ...blobs,
+          put: async (bytes, sha) => {
+            arrived += 1;
+            if (arrived === 2) release();
+            await both;
+            return blobs.put(bytes, sha);
+          },
+        }),
+      },
+    );
     const [rider] = riders;
     const [one, two] = await Promise.all([
       authorised(
@@ -249,6 +270,43 @@ describe('the storage limit on one rider (#4318)', () => {
     expect(put.status).toBe(200);
     const note = await authorised(world, rider!.token, 'POST', '/v1/sync/items/note/n', {
       body: 'x',
+    });
+    expect(codeOf(await note.json())).toBe('storage_limit_reached');
+  });
+
+  it('takes a masking item under any key but the guard into the count, so the exemption is one key and not a kind', async () => {
+    const { world, riders } = await limitedWorld(1, { storageBytes: 10 });
+    const [rider] = riders;
+    const body = JSON.stringify({ words: ['a word of mine'], zones: [] });
+    for (const key of ['k1', 'k2']) {
+      const put = await authorised(world, rider!.token, 'POST', `/v1/sync/items/masking/${key}`, {
+        body,
+      });
+      expect(put.status).toBe(409);
+      expect(codeOf(await put.json())).toBe('storage_limit_reached');
+    }
+    expect((await heldBy(world, rider!)).storage.bytes).toBe(0);
+  });
+
+  it('measures a ride synced before the file sizes were recorded when an item is put, not only a ride', async () => {
+    const limit = await rideBytes(FIRST, 'ride-1');
+    const { world, riders } = await limitedWorld(1, { storageBytes: limit + 10 });
+    const [rider] = riders;
+    const bytes = corpusFile(FIRST);
+    const content = await shaOf(FIRST);
+    world.blobs.set(content, bytes);
+    await world.freshRead(async (store) => {
+      const signedRecord = recordBytes(await signedRecordOf(rider!.device, bytes, 'ride-1'));
+      await store.ingestActivity({
+        athleteId: rider!.athleteId,
+        contentSha256: content,
+        signedRecord,
+        recordSha256: toHex(await sha256Bytes(signedRecord)),
+        now: Math.floor(world.clock.ms / 1000),
+      });
+    });
+    const note = await authorised(world, rider!.token, 'POST', '/v1/sync/items/note/n', {
+      body: 'x'.repeat(20),
     });
     expect(codeOf(await note.json())).toBe('storage_limit_reached');
   });

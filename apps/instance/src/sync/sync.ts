@@ -89,7 +89,7 @@ import {
   STREAM_CHANNELS,
   type StreamChannel,
 } from './activity-file.ts';
-import { parseMaskingItem } from '../analysis/masking-item.ts';
+import { MASKING_ITEM_KEY, parseMaskingItem } from '../analysis/masking-item.ts';
 import { parseSentRequest, type SentRequest } from '../analysis/sent-log.ts';
 import { createContentLock } from './content-lock.ts';
 import { ghostSpeed, type RiderGhost } from './race-ghost.ts';
@@ -921,11 +921,14 @@ export function createSync(options: SyncOptions): Sync {
       // Kept byte for byte: a write-up is the device's screened copy (#776).
       const bytes = new TextEncoder().encode(body);
       const digest = toHex(await sha256Bytes(bytes));
-      // #4318: the masking guard is never held to the storage limit. It is
-      // the privacy guard every hosted job is masked by (#1796), a few hundred
-      // bytes, and a refused guard would stop the rider's hosted write-ups
-      // rather than keep anything new.
-      const storageBytes = known === 'masking' ? undefined : options.limits?.storageBytes;
+      // #4318: the masking guard, and only it, is never held to the storage
+      // limit. It is the privacy guard every hosted job is masked by (#1796),
+      // a few hundred bytes, and a refused guard would stop the rider's hosted
+      // write-ups rather than keep anything new. Any other masking key is an
+      // ordinary item: the key is the rider's to choose, so exempting the kind
+      // would leave the limit open to as many items as they like.
+      const storageBytes =
+        known === 'masking' && key === MASKING_ITEM_KEY ? undefined : options.limits?.storageBytes;
       // #4318: every ride's file measured, so the store's count is whole.
       if (storageBytes !== undefined) await measured(caller.athleteId);
       const outcome = await store.putSyncItem({
