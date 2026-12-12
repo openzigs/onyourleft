@@ -24,12 +24,14 @@
  */
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 
 import { describe, expect, it } from 'vitest';
 
 import { DEFAULT_THEME_CHOICE, resolveTheme } from '../../../web/src/design/theme-selection';
 import { paletteColours } from '../../../web/src/design/tokens';
+import config from '../../capacitor.config';
 
 import { styleItems, valueResources } from './resources';
 
@@ -183,5 +185,64 @@ describe('the splash icon is named per palette, as the canvas is — #2052', () 
       undefined,
       undefined,
     ]);
+  });
+});
+
+/**
+ * `@drawable/splash`, the picture `@capacitor/splash-screen` draws when it is
+ * asked for its own splash view rather than the system's: its
+ * `resourceName`, `"splash"` unless `androidSplashResourceName` says otherwise
+ * — #968.
+ *
+ * Nothing in this app takes that path today. The launch is held through the
+ * system splash (`launch-splash.test.ts`), and below Android 12 what a rider
+ * sees is the launch window, `oyl_launch_window` (#2127). So the eleven
+ * pictures Capacitor's template shipped under this name were never shown, and
+ * they were its art, not the owner's. They are gone, and the name is an alias
+ * of the launch window in each palette, so a later `SplashScreen.show()` draws
+ * the logo on the canvas too, never the template's.
+ */
+describe('the plugin’s own splash picture is the logo on the canvas — #968', () => {
+  const pluginJava = join(
+    dirname(createRequire(import.meta.url).resolve('@capacitor/splash-screen/package.json')),
+    'android/src/main/java/com/capacitorjs/plugins/splashscreen',
+  );
+
+  it('is looked up as `splash`, which this app leaves at the plugin’s default', () => {
+    const java = readFileSync(join(pluginJava, 'SplashScreenConfig.java'), 'utf8');
+    expect(java).toContain('private String resourceName = "splash";');
+    expect(Object.keys(config.plugins.SplashScreen)).not.toContain('androidSplashResourceName');
+  });
+
+  it.each(MODES)('resolves to the launch window at every density in $mode mode', (device) => {
+    expect(pictures(device, '@drawable/splash')).toEqual({
+      mdpi: 'drawable/oyl_launch_window.xml',
+      hdpi: 'drawable/oyl_launch_window.xml',
+      xhdpi: 'drawable/oyl_launch_window.xml',
+      xxhdpi: 'drawable/oyl_launch_window.xml',
+      xxxhdpi: 'drawable/oyl_launch_window.xml',
+    });
+  });
+
+  it('is declared in both values files, as the splash icon is', () => {
+    for (const directory of ['values', 'values-night']) {
+      expect(declared(directory, 'drawable').get('splash'), directory).toBe(
+        '@drawable/oyl_launch_window',
+      );
+    }
+  });
+
+  it('leaves no picture under that name in any drawable directory', () => {
+    // A file wins over the alias for its own qualifiers: a portrait or a
+    // landscape one (the template's `drawable-port-*` and `drawable-land-*`)
+    // for every device held that way.
+    const files = readdirSync(RES)
+      .filter((directory) => directory.startsWith('drawable'))
+      .flatMap((directory) =>
+        readdirSync(join(RES, directory))
+          .filter((file) => /^splash\.\w+$/.test(file))
+          .map((file) => `${directory}/${file}`),
+      );
+    expect(files).toEqual([]);
   });
 });

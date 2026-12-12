@@ -29,4 +29,13 @@
       apps/mobile/src/android/splash-icon.test.ts resolves it in each.
     -->
     <drawable name="oyl_splash_icon">@drawable/oyl_splash_mark</drawable>
+    <!--
+      The picture @capacitor/splash-screen draws if it is ever asked for its
+      own splash view (SplashScreen.show(), or useDialog), which it looks up
+      by the name "splash" (#968): the launch window, so the canvas with the
+      logo, never Capacitor's template art, which is gone. Nothing calls it
+      today. apps/mobile/src/android/splash-icon.test.ts resolves it in each
+      palette.
+    -->
+    <drawable name="splash">@drawable/oyl_launch_window</drawable>
 </resources>

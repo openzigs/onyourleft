@@ -1578,13 +1578,14 @@ paint(zip_line, rgb=KIT.ZIP, roughness=KIT.ROUGHNESS["zip"])
 pockets = jersey & torso & (Y > torso_y) & (np.abs(X) < KIT.POCKETS_HALF_WIDTH) & (Z < hem_z + KIT.POCKET_DEPTH)
 paint(pockets & (Z > hem_z + KIT.POCKET_DEPTH - KIT.POCKET_BAND), shade_value=KIT.POCKET_BAND_SHADE)
 
-# The mark: the app's two chevrons, square on the upper back, white.
+# The mark: the owner's shield, with the rider and the arrow (#968), square on
+# the upper back in its own colours, printed on the main colour.
 mark_image = bpy.data.images.load(MARK_PNG)
 mark_image.colorspace_settings.name = "Non-Color"
 mark_size = mark_image.size[0]
 mark = np.empty(mark_size * mark_size * 4, dtype=np.float32)
 mark_image.pixels.foreach_get(mark)
-mark = mark.reshape(mark_size, mark_size, 4)[..., 0].astype(np.float64)
+mark = mark.reshape(mark_size, mark_size, 4).astype(np.float64)
 mark_z = float(hips_z + KIT.HEM_ABOVE_HIPS - KIT.HEM_BACK_DROP + KIT.MARK_HEIGHT_SHARE * (
     shoulders_z - (hips_z + KIT.HEM_ABOVE_HIPS - KIT.HEM_BACK_DROP)
 ))
@@ -1595,12 +1596,46 @@ mark_u = 0.5 - X / KIT.MARK_METRES
 mark_v = 0.5 + (Z - mark_z) / KIT.MARK_METRES
 on_back = jersey & torso & (Y > torso_y + 0.02)
 inside_mark = on_back & (mark_u >= 0) & (mark_u < 1) & (mark_v >= 0) & (mark_v < 1)
-coverage = np.zeros((PIXELS, PIXELS))
-mu = np.clip((mark_u * mark_size).astype(int), 0, mark_size - 1)
-mv = np.clip((mark_v * mark_size).astype(int), 0, mark_size - 1)
-coverage[inside_mark] = mark[mv[inside_mark], mu[inside_mark]]
-mark_cover = inside_mark & (coverage > 0.5)
-paint(mark_cover, rgb=KIT.WHITE)
+# The picture is far finer than the texels it lands on, so it is box-filtered
+# first, premultiplied and in linear light, by the power of two that leaves
+# about one of its pixels a texel (the texels inside the square, square-rooted),
+# then sampled bilinearly at each texel's centre.
+mark_texels_across = max(1.0, float(np.sqrt(inside_mark.sum())))
+mark_factor = 2 ** max(0, int(np.floor(np.log2(mark_size / mark_texels_across))))
+mark_side = mark_size // mark_factor
+mark_rgb = mark[..., :3]
+mark_rgb = np.where(mark_rgb <= 0.04045, mark_rgb / 12.92, ((mark_rgb + 0.055) / 1.055) ** 2.4)
+mark_alpha = mark[..., 3:4]
+mark_small = (
+    np.concatenate([mark_rgb * mark_alpha, mark_alpha], axis=-1)
+    .reshape(mark_side, mark_factor, mark_side, mark_factor, 4)
+    .mean(axis=(1, 3))
+)
+su = np.clip(mark_u[inside_mark] * mark_side - 0.5, 0, mark_side - 1)
+sv = np.clip(mark_v[inside_mark] * mark_side - 0.5, 0, mark_side - 1)
+u0 = np.minimum(np.floor(su).astype(int), mark_side - 2)
+v0 = np.minimum(np.floor(sv).astype(int), mark_side - 2)
+fu = (su - u0)[:, None]
+fv = (sv - v0)[:, None]
+sample = (
+    mark_small[v0, u0] * (1 - fu) * (1 - fv)
+    + mark_small[v0, u0 + 1] * fu * (1 - fv)
+    + mark_small[v0 + 1, u0] * (1 - fu) * fv
+    + mark_small[v0 + 1, u0 + 1] * fu * fv
+)
+mark_cover = np.zeros((PIXELS, PIXELS))
+mark_cover[inside_mark] = sample[:, 3]
+printed = mark_cover > 0
+# Its own colour where it is, at the kit's white for its white, and the main
+# colour's share cut by how much of the texel it covers: the composition below
+# multiplies the colour by what is left, so an antialiased edge is a blend of
+# the print and the main colour, never a halo.
+colour[printed] = (
+    sample[:, :3][mark_cover[inside_mark] > 0]
+    / mark_cover[printed][:, None]
+    * KIT.MARK_ALBEDO
+)
+mask[printed] = mask[printed] * (1 - mark_cover[printed])
 
 # The bib shorts, the leg grippers in the main colour, and the chamois.
 paint(bib, rgb=KIT.BIB, roughness=KIT.ROUGHNESS["bib"])
@@ -1715,7 +1750,10 @@ brow_texels = int((brow_alpha > 0.5).sum())
 # albedos. The first version stored the shade as white in the colour map and a
 # 0/1 mask in blue, and multiplied them: half-way across a hem, half white times
 # half the main colour drew a pale halo round every panel of the kit.
-colour[mask > 0] = 0.0
+# Since #968 the mask is fractional under the mark's antialiased edge: the
+# colour is the print's share of the texel, and the rest is the main colour's.
+# Everywhere else it is 0 or 1, and this is exactly the zeroing it replaced.
+colour = colour * (1 - mask)[..., None]
 main_share = shade * mask
 
 # --- 8. the relief and the creases -------------------------------------------

@@ -41,9 +41,9 @@
  * ## The rider reads a second source and a drawn mark — #623
  *
  * `process_rider.py` reads MakeHuman's repository AND MakeHuman's CC0 system
- * assets pack (a recipe's `alsoReads`), and the app's own two chevrons, which
- * this draws with `tools/icons/generate-icons.ts` §`drawMark` and hands it as a
- * PNG (a recipe's `mark`). `--only <file>` makes one output and whatever its
+ * assets pack (a recipe's `alsoReads`), and the app's mark, which this hands
+ * it as a PNG (a recipe's `mark`): since #968 the owner's shield, cut from the
+ * committed brand art by `tools/brand/jersey-mark.ts`. `--only <file>` makes one output and whatever its
  * run also writes, for working on one asset; a pull request quotes a full run.
  *
  * ## The pack's rider is posed from `bicycle.ts` — #2485
@@ -96,7 +96,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { drawMark, encodePng } from '../icons/generate-icons';
+import { committedJerseyMark } from '../brand/jersey-mark';
+import { encodePng } from '../icons/generate-icons';
 
 import { committedWordmark, encodeRgbaPng, rgbaDigest } from '../brand/game-wordmark';
 
@@ -267,11 +268,12 @@ function make(
   }
   const made = recipe.made ?? output.file;
   const report = join(stage, `${output.file}.report.json`);
-  // #623: the other sources' downloads, and the app's mark drawn for the run.
+  // #623: the other sources' downloads, and the app's mark for the run —
+  // since #968 the owner's shield, as an RGBA picture.
   const extra = (recipe.alsoReads ?? []).map((id) => join(RAW, id));
   if (recipe.mark !== undefined) {
     const mark = join(stage, `${output.file}.mark.png`);
-    writeFileSync(mark, encodePng(recipe.mark, drawMark(recipe.mark)));
+    writeFileSync(mark, encodeRgbaPng(committedJerseyMark(recipe.mark)));
     extra.push(mark);
   }
   // #2485: the joints the pack's rider is posed onto, from `bicycle.ts`.
