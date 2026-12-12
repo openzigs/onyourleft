@@ -2060,9 +2060,10 @@ export async function loadAccountsErase(paths: DataPaths) {
 
 /**
  * `account-erase [--confirm]` (#1802): ONE rider's account, erased when a
- * recovery code the rider sent — by email, the route
- * `docs/delete-your-account.md` gives a rider without the app — matches it.
- * The owner's ruling of 2026-10-27: the code proves the account is the
+ * recovery code the rider sent by email matches it. Only for an operator who
+ * chooses to take recovery codes by mail; the project's hosted instance never
+ * runs it (`docs/operating-an-instance.md`, `docs/self-hosting/vps-runbooks.md`
+ * §5). The owner's ruling of 2026-10-27: the code proves the account is the
  * sender's, never a display name, which is neither unique nor secret.
  *
  * The code is read from standard input (`input`), never the command line,

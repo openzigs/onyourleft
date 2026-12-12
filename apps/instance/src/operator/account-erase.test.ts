@@ -422,6 +422,17 @@ describe('account-erase — one rider’s account, by the recovery code they ema
     expect(athleteRows(w.path, anna.athleteId)).toEqual(before);
   });
 
+  it('names the hosted instance’s rule in its help line, before any lookup (#3982)', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'oyl-instance-account-erase-'));
+    const data = { database: join(directory, 'instance.sqlite'), blobs: join(directory, 'blobs') };
+    const help = await runHere(data, '', 'no-such-command');
+    expect(help.status).toBe(2);
+    expect(help.output).toMatch(
+      /account-erase \[--confirm\][^\n]*never on the project's hosted instance: vps-runbooks\.md §5/,
+    );
+    expect(existsSync(data.database)).toBe(false);
+  });
+
   it('refuses where there is no database, and creates none', async () => {
     directory = await mkdtemp(join(tmpdir(), 'oyl-instance-account-erase-'));
     const data = { database: join(directory, 'instance.sqlite'), blobs: join(directory, 'blobs') };

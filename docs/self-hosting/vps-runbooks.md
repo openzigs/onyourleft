@@ -324,6 +324,11 @@ handled the same way, whoever it seems to come from:
 A request that cannot be authenticated need not be acted on, as the project reads RCW
 19.373.040(1)(e) (a reading, not legal advice), so the fixed reply is the whole answer.
 
+**An appeal gets a second fixed text**, word for word the same for everyone, sent the same way: a new
+message, with nothing of the incoming mail quoted. *"An email cannot show that an account is the
+sender's, so our answer stands. If you disagree, you can complain to the Washington State Attorney
+General, at <https://www.atg.wa.gov/file-complaint>."*
+
 What the instance cannot reach is the
 copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data
 Act (RCW 19.373.040; a reading, not legal advice, and not yet checked by a lawyer), each processor
@@ -337,6 +342,9 @@ the data was shared with is to be told of each deletion request, and the hosted 
    received on that date, and that the copies they hold for the instance, backups included, are to
    be gone as their backups age out, and never more than six months after the request, as the
    hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
+   An emailed request that got only the fixed reply above is not one: nothing was deleted, so it
+   sends no notice of its own. A deletion the rider then makes in the app is covered by the monthly
+   notice below.
 2. **A rider's own deletion in the app tells you neither who nor, reliably, whether**, by design:
    the database keeps no record of it. On an instance that holds keys, as the hosted one does, the
    request reaches the server sealed, so the request log and the `oyl_http_requests_total` metric
