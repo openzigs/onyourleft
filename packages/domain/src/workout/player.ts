@@ -137,7 +137,13 @@
 
 import { seconds, watts, type Seconds, type Watts } from '../quantities';
 
-import { createErgRescue, type CadenceReading, type ErgRescueStep } from './erg-safety';
+import {
+  createErgRescue,
+  LOW_POWER_SHARE,
+  type CadenceReading,
+  type ErgRescueStep,
+  type PowerReading,
+} from './erg-safety';
 import {
   createHeartRateHold,
   holdEligible,
@@ -282,11 +288,26 @@ export interface PlayerOptions {
 export interface RiderSample {
   readonly cadence?: readonly CadenceReading[] | undefined;
   /**
+   * Measured power, stamped on the same clock as `now` and as `cadence` —
+   * #3620, the spiral rule's fallback over a window with no cadence in it.
+   * `undefined` means no power has been heard this ride, and judges nothing.
+   * Once it has been, a history that is empty or stale is a trainer gone
+   * quiet, which eases the target to the floor.
+   */
+  readonly power?: PowerSample | undefined;
+  /**
    * Heart rate, oldest first, stamped on the same clock as `now` (#1239).
    * `undefined` means there is no strap — a hold block then rides steady. A
    * strap that has gone quiet is an EMPTY or stale history, never a zero.
    */
   readonly heartRate?: readonly HeartRateSample[] | undefined;
+}
+
+/** @see RiderSample.power */
+export interface PowerSample {
+  readonly readings: readonly PowerReading[];
+  /** How long with no reading before the trainer counts as silent: the ride's stale limit. */
+  readonly silentAfter: Seconds;
 }
 
 export interface WorkoutPlayer {
@@ -441,6 +462,23 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
    */
   let lastAsked: Watts | undefined;
   let intent: PlayerIntent = { kind: 'hold' };
+  /**
+   * The earliest power reading the spiral rule's power fallback may judge
+   * against the workout's target — #3620. Moved on to `now` wherever the
+   * trainer may take a moment to reach what it is judged against: the first
+   * tick after a start, a pause or a free ride, a target that more than
+   * doubles the last one judged against, and a write that more than doubles
+   * the last one asked for (or follows a failed one, or the floor). Never
+   * moved by a target that lowers: readings under a higher target are not
+   * low against a lower one.
+   */
+  let powerFrom: Seconds | undefined;
+  /**
+   * The target the last tick judged power against, or `undefined` when the
+   * next tick's readings were not pedalled against one (a start, a pause, a
+   * free ride). @see powerFrom
+   */
+  let judgedAgainst: Watts | undefined;
   /** @see PlayerState.rescue */
   let inForce: WorkoutRescue | undefined;
   /**
@@ -523,6 +561,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       pending = undefined;
       held = undefined;
       lastAsked = undefined;
+      powerFrom = undefined;
+      judgedAgainst = undefined;
       intent = { kind: 'hold' };
       inForce = undefined;
       activeHold = undefined;
@@ -571,6 +611,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
         // only what this player knows: the block has no target of its own.
         pending = undefined;
         lastAsked = undefined;
+        // #3620: what the rider pedals here is not judged against a target.
+        judgedAgainst = undefined;
         inForce = undefined;
         activeHold = undefined;
         holdStatus = undefined;
@@ -592,12 +634,36 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // never fires. Found by wiring this into `apps/web/src/ride`, where the
       // clock is the ride's; every test here started at zero and could not see
       // it.
-      const step = rescue.judge(rider?.cadence, now);
+      //
+      // #3620: power is stamped on that same clock and judged at the same
+      // `now`, against the workout's own target — the one in force before any
+      // relief. ⚠️ Not the eased one: a rider held at 100 W under a 167 W
+      // relief of a 250 W block is still losing, and judged against the
+      // relief they would be "recovered" and handed the 250 W straight back.
+      const segment = segmentAt(timeline, seconds(elapsed));
+      const hold = segment === undefined ? undefined : holdFor(segment, now);
+      const against =
+        hold === undefined ? targetWattsOf(thresholdPower, share) : (rescueBase ?? hold.current());
+      if (judgedAgainst === undefined || against * LOW_POWER_SHARE > judgedAgainst) {
+        powerFrom = now;
+      }
+      judgedAgainst = against;
+      const power = rider?.power;
+      const step = rescue.judge(
+        rider?.cadence,
+        now,
+        power === undefined
+          ? undefined
+          : {
+              readings: power.readings,
+              silentAfter: power.silentAfter,
+              target: against,
+              since: powerFrom,
+            },
+      );
       // #585: before any early return below, so a `hold` tick still says why.
       inForce = step.kind === 'full' ? undefined : step;
 
-      const segment = segmentAt(timeline, seconds(elapsed));
-      const hold = segment === undefined ? undefined : holdFor(segment, now);
       if (step.kind === 'full') {
         rescueBase = undefined;
       } else if (hold !== undefined) {
@@ -676,6 +742,12 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
         return snapshot();
       }
 
+      // #3620: a target the trainer may take a moment to reach. A rise to
+      // under twice the last ask is not one: readings at the last ask are
+      // not under half of this one.
+      if (lastAsked === undefined || target * LOW_POWER_SHARE > lastAsked) {
+        powerFrom = now;
+      }
       pending = target;
       lastAsked = target;
       intent = {
@@ -726,6 +798,8 @@ export function createWorkoutPlayer(options: PlayerOptions): WorkoutPlayer {
       // is not holding it any more. A rider pressing resume should feel the
       // trainer pick up.
       lastAsked = undefined;
+      // #3620: and the power pedalled while paused is not judged against it.
+      judgedAgainst = undefined;
       // H11 reads "no state past its BLOCK", not past a pause. The hold settles
       // again, never starts higher than it was, and keeps an overshoot latch
       // (D-9: no failure raises a target).

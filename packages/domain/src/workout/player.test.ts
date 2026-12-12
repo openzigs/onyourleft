@@ -7,12 +7,17 @@ import { beatsPerMinute, revolutionsPerMinute, seconds, watts, type Seconds } fr
 import {
   CADENCE_SILENT_REASON,
   COLLAPSE_RPM,
+  LOW_POWER_REASON,
+  LOW_POWER_SECONDS,
+  NO_POWER_REASON,
   RECOVERING_REASON,
   RELIEF_SHARE,
+  TRAINER_SILENT_REASON,
   TREND_WINDOW,
   type CadenceReading,
+  type PowerReading,
 } from './erg-safety';
-import { createWorkoutPlayer, type PlayerIntent } from './player';
+import { createWorkoutPlayer, targetWattsOf, type PlayerIntent } from './player';
 import { expandWorkout } from './timeline';
 import { thresholdShare, type Workout, type WorkoutBlock } from './workout';
 
@@ -679,6 +684,220 @@ describe('a failed write is retried rather than forgotten', () => {
     subject.start(seconds(0));
     subject.tick(seconds(0));
     expect(subject.writeFailed().pending).toBeUndefined();
+  });
+});
+
+describe('with no cadence heard, the spiral rule reads power — #3620', () => {
+  /** The ride's stale limit, as `apps/web/src/ride/metrics.ts` has it. */
+  const SILENT_AFTER = seconds(3);
+  /** What the caller writes for a `release`: the machine's lowest target. */
+  const FLOOR = 25;
+  /** A wall clock, so nothing here passes for starting at zero. */
+  const T0 = 1_700_000_000;
+
+  interface Ridden {
+    readonly at: number;
+    readonly intent: PlayerIntent;
+    readonly rescue: ReturnType<ReturnType<typeof player>['state']>['rescue'];
+  }
+
+  /**
+   * Ride `subject` a second at a time from `from` to `to` (offsets from T0).
+   * The trainer answers every write at once, and reports `measured(at,
+   * holding)` — `undefined` for a second it sent nothing.
+   */
+  const ride = (
+    subject: ReturnType<typeof player>,
+    readings: PowerReading[],
+    from: number,
+    to: number,
+    measured: (at: number, holding: number | undefined) => number | undefined,
+    cadence?: (at: number) => readonly CadenceReading[],
+  ): Ridden[] => {
+    const ridden: Ridden[] = [];
+    for (let at = from; at <= to; at += 1) {
+      const value = measured(at, holding.get(subject));
+      if (value !== undefined) {
+        readings.push({ at: seconds(T0 + at), power: watts(value) });
+      }
+      // As the session hands it over: no power until some has been heard.
+      const state = subject.tick(seconds(T0 + at), {
+        ...(readings.length === 0 ? {} : { power: { readings, silentAfter: SILENT_AFTER } }),
+        ...(cadence === undefined ? {} : { cadence: cadence(at) }),
+      });
+      if (state.intent.kind === 'write-target') {
+        holding.set(subject, state.intent.watts);
+        subject.acknowledge(state.intent.watts);
+      } else if (state.intent.kind === 'release') {
+        holding.set(subject, FLOOR);
+      }
+      ridden.push({ at, intent: state.intent, rescue: state.rescue });
+    }
+    return ridden;
+  };
+  const holding = new WeakMap<object, number>();
+
+  const writes = (ridden: readonly Ridden[]) =>
+    ridden.flatMap(({ at, intent }) => (intent.kind === 'write-target' ? [{ at, intent }] : []));
+
+  /** One steady block of `share` × 250 W, ten minutes long. */
+  const oneBlock = (share = 1.0) => player(expandWorkout(workout([steady(600, share)])));
+
+  it('eases the target when power falls under half of it for five seconds', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const readings: PowerReading[] = [];
+    // At the target for 20 s; then the rider cannot turn the pedals against it.
+    const ridden = ride(subject, readings, 0, 40, (at, held) => (at <= 20 ? held : 100));
+    const eased = writes(ridden).filter(({ intent }) => intent.eased);
+    expect(eased.length).toBeGreaterThan(0);
+    const first = eased[0];
+    expect(first?.intent).toMatchObject({ watts: Math.round(250 * RELIEF_SHARE), share: 1.0 });
+    // Not before the readings have been under the line for the whole five seconds.
+    expect(first?.at).toBe(20 + 1 + LOW_POWER_SECONDS);
+    expect(ridden.find(({ at }) => at === first?.at)?.rescue?.reason).toBe(LOW_POWER_REASON);
+  });
+
+  it('keeps the relief on while power stays under half of the block’s own target', () => {
+    // 100 W under the 167 W relief is still a rider losing a 250 W block.
+    // Judged against the relief, they would be handed the 250 W back.
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const ridden = ride(subject, [], 0, 80, (at, held) => (at <= 20 ? held : 100));
+    const after = writes(ridden).filter(({ at }) => at > 20);
+    expect(after.map(({ intent }) => intent.watts)).toStrictEqual([Math.round(250 * RELIEF_SHARE)]);
+    expect(
+      ridden.filter(({ at }) => at >= 26).every(({ rescue }) => rescue?.kind === 'relief'),
+    ).toBe(true);
+  });
+
+  it('does not judge a target the caller keeps asking for again, as a ramp after a reconnect does', () => {
+    // The session holds the trainer under the block's target for ten
+    // seconds and tells the player each ask did not land (`writeFailed`), so
+    // it asks again every tick. Power is low because the TRAINER is held low.
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const readings: PowerReading[] = [];
+    for (let at = 0; at <= 12; at += 1) {
+      readings.push({ at: seconds(T0 + at), power: watts(30) });
+      const state = subject.tick(seconds(T0 + at), {
+        power: { readings, silentAfter: SILENT_AFTER },
+      });
+      expect(state.rescue).toBeUndefined();
+      subject.writeFailed();
+    }
+  });
+
+  it('eases to the floor when power falls to nothing', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const ridden = ride(subject, [], 0, 40, (at, held) => (at <= 20 ? held : 0));
+    const released = ridden.find(({ intent }) => intent.kind === 'release');
+    expect(released?.intent).toEqual({ kind: 'release', reason: NO_POWER_REASON });
+    expect(released?.rescue).toEqual({ kind: 'floor', reason: NO_POWER_REASON });
+  });
+
+  it('changes nothing while cadence is heard', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const steady90 = (at: number): readonly CadenceReading[] => [
+      { at: seconds(T0 + at - 1), cadence: revolutionsPerMinute(90) },
+      { at: seconds(T0 + at), cadence: revolutionsPerMinute(90) },
+    ];
+    // Power reads nought for half a minute, and then stops altogether.
+    const ridden = ride(subject, [], 0, 60, (at) => (at <= 30 ? 0 : undefined), steady90);
+    expect(writes(ridden).map(({ intent }) => intent)).toEqual([
+      { kind: 'write-target', watts: 250, share: 1.0, eased: false },
+    ]);
+    expect(ridden.every(({ rescue }) => rescue === undefined)).toBe(true);
+  });
+
+  it('eases to the floor and says why when the trainer goes quiet past the stale limit', () => {
+    // No pause comes: the rider switched auto-pause off, or something else
+    // is still reporting movement. The player eases on its own.
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const ridden = ride(subject, [], 0, 30, (at, held) => (at <= 10 ? held : undefined));
+    const released = ridden.find(({ intent }) => intent.kind === 'release');
+    expect(released?.at).toBe(10 + SILENT_AFTER + 1);
+    expect(released?.intent).toEqual({ kind: 'release', reason: TRAINER_SILENT_REASON });
+    // …and says so on every tick it lasts, writing nothing more.
+    const after = ridden.filter(({ at }) => at > 10 + SILENT_AFTER);
+    expect(after.every(({ rescue }) => rescue?.kind === 'floor')).toBe(true);
+    expect(writes(after)).toEqual([]);
+  });
+
+  it('judges nothing in a free-ride block, nor what was pedalled there against the next target', () => {
+    const subject = player(
+      expandWorkout(workout([steady(30, 1.0), freeRide(30), steady(60, 1.0)])),
+    );
+    subject.start(seconds(T0));
+    // Easy pedalling through the free ride, at the target either side of it.
+    const ridden = ride(subject, [], 0, 70, (at, held) => (at > 30 && at <= 60 ? 40 : held));
+    const free = ridden.filter(({ at }) => at >= 30 && at < 60);
+    expect(free.every(({ intent }) => intent.kind === 'release')).toBe(true);
+    expect(free.every(({ rescue }) => rescue === undefined)).toBe(true);
+    const next = writes(ridden).filter(({ at }) => at >= 60);
+    expect(next.map(({ intent }) => intent.eased)).toEqual([false]);
+  });
+
+  it('does not judge power pedalled while paused against the target on resume', () => {
+    const subject = oneBlock();
+    subject.start(seconds(T0));
+    const readings: PowerReading[] = [];
+    ride(subject, readings, 0, 10, (_at, held) => held);
+    subject.pause(seconds(T0 + 10));
+    // The trainer reports nought for the pause, which no tick judges.
+    for (let at = 11; at <= 30; at += 1) {
+      readings.push({ at: seconds(T0 + at), power: watts(0) });
+    }
+    subject.resume(seconds(T0 + 30));
+    // The trainer takes three seconds to come back up from its floor.
+    const ridden = ride(subject, readings, 31, 50, (at, held) => (at < 34 ? 0 : held));
+    expect(writes(ridden).map(({ intent }) => intent)).toEqual([
+      { kind: 'write-target', watts: 250, share: 1.0, eased: false },
+    ]);
+    expect(ridden.every(({ intent }) => intent.kind !== 'release')).toBe(true);
+  });
+
+  it('gives a trainer time to reach a target that more than doubles', () => {
+    const subject = player(expandWorkout(workout([steady(30, 0.4), steady(60, 1.0)])));
+    subject.start(seconds(T0));
+    // 100 W, then 250 W at 30 s, which the trainer reaches three seconds later.
+    let reached = 0;
+    const ridden = ride(subject, [], 0, 60, (at, held) => {
+      if (held === 250 && reached === 0) reached = at + 3;
+      return held === 250 && at < reached ? 100 : held;
+    });
+    expect(writes(ridden).every(({ intent }) => !intent.eased)).toBe(true);
+    expect(ridden.every(({ rescue }) => rescue === undefined)).toBe(true);
+  });
+
+  it('never writes a target above the one in force, through every rescue power can start', () => {
+    // A rider who fades, stops, comes back, and fades again across two
+    // blocks, with the trainer going quiet once: every write is at most the
+    // block's own target, and the ride reaches a relief and the floor.
+    const subject = player(expandWorkout(workout([steady(90, 0.8), steady(120, 1.0)])));
+    subject.start(seconds(T0));
+    const capacity = (at: number): number | undefined => {
+      if (at > 20 && at <= 30) return 60; // fading
+      if (at > 40 && at <= 50) return 0; // stopped
+      if (at > 70 && at <= 75) return undefined; // the trainer goes quiet
+      if (at > 120 && at <= 135) return 90; // fading in the harder block
+      return 1000;
+    };
+    const ridden = ride(subject, [], 0, 200, (at, held) => {
+      const can = capacity(at);
+      return can === undefined ? undefined : Math.min(can, held ?? can);
+    });
+    const written = writes(ridden);
+    expect(written.some(({ intent }) => intent.eased)).toBe(true);
+    expect(ridden.some(({ intent }) => intent.kind === 'release')).toBe(true);
+    for (const { intent } of written) {
+      expect(intent.watts).toBeLessThanOrEqual(targetWattsOf(THRESHOLD, intent.share));
+    }
+    // And every block ends on its own target again once the rider holds it.
+    expect(written.at(-1)?.intent).toMatchObject({ watts: 250, eased: false });
   });
 });
 

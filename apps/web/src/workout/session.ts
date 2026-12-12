@@ -115,6 +115,7 @@ import {
   type HeartRateHoldContext,
   type HeartRateSample,
   type PlayerPlan,
+  type PowerReading,
   type PlayerState,
   type Seconds,
   type ThresholdTest,
@@ -134,6 +135,7 @@ import {
   type TrainerRelease,
 } from '@onyourleft/sensors/protocol';
 import { TargetHeldBack } from '../ride/held-back';
+import { METRIC_STALE_AFTER_SECONDS } from '../ride/metrics';
 import { reliefAtFloorReason } from './rescue-text';
 import { ridesAsShortHard } from './short-hard-block';
 
@@ -279,6 +281,14 @@ export interface WorkoutSessionOptions {
    * silence — never a zero (ADR 0048 H7).
    */
   readonly heartRateStrap?: (() => boolean) | undefined;
+  /**
+   * How long with no power reading, once power has been heard, before the
+   * trainer counts as gone quiet and an ERG target is eased to the floor —
+   * #3620. The ride's own stale limit, so the target is eased when the
+   * metric grid stops showing power. Defaults to
+   * {@link METRIC_STALE_AFTER_SECONDS}.
+   */
+  readonly staleAfterSeconds?: number | undefined;
   /** Told what happened, so a screen can re-render. */
   readonly onChange?: ((state: WorkoutSessionState) => void) | undefined;
   /**
@@ -397,6 +407,13 @@ export interface WorkoutSession {
   /** One cadence reading, for the ERG spiral rule. */
   observeCadence(reading: CadenceReading): void;
   /**
+   * One power reading, for the ERG spiral rule's fallback when no cadence is
+   * heard (#3620). As with heart rate, a reading that did not arrive is not
+   * passed: once power has been heard, a history that goes stale is a
+   * trainer gone quiet, which eases the target to the floor.
+   */
+  observePower(reading: PowerReading): void;
+  /**
    * One heart-rate reading, for the hold (#1240). A dropped reading is NOT
    * passed — there is no reading to pass — so a strap that goes quiet leaves
    * a history that goes stale, which the hold reads as silence.
@@ -494,6 +511,10 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
   let cadence: CadenceReading[] = [];
   let heartRate: HeartRateSample[] = [];
+  /** #3620: kept as cadence is, and handed over only once any has arrived. */
+  let power: PowerReading[] = [];
+  let powerHeard = false;
+  const silentAfter = seconds(options.staleAfterSeconds ?? METRIC_STALE_AFTER_SECONDS);
   let lastFault: string | undefined;
   /**
    * A target of this workout was held back while the iOS app was in the
@@ -950,6 +971,7 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
     // is 3 600 readings scanned every tick to look at eight of them.
     const floor = now - CADENCE_HISTORY_SECONDS;
     cadence = cadence.filter((reading) => reading.at >= floor);
+    power = power.filter((reading) => reading.at >= floor);
     heartRate = heartRate.filter((reading) => reading.at >= now - HEART_RATE_HISTORY_SECONDS);
 
     // #3677: an effort the rider's press just ended is acted on as it
@@ -959,6 +981,8 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
         ? player.state()
         : player.tick(now, {
             cadence,
+            // #3620: no power heard is NO history; a quiet trainer is a stale one.
+            power: powerHeard ? { readings: power, silentAfter } : undefined,
             // #1240: no strap is NO history; a quiet strap is a stale one.
             heartRate: options.heartRateStrap?.() === true ? heartRate : undefined,
           });
@@ -1092,6 +1116,11 @@ export function createWorkoutSession(options: WorkoutSessionOptions): WorkoutSes
 
     observeCadence(reading: CadenceReading): void {
       cadence.push(reading);
+    },
+
+    observePower(reading: PowerReading): void {
+      power.push(reading);
+      powerHeard = true;
     },
 
     observeHeartRate(reading: HeartRateSample): void {

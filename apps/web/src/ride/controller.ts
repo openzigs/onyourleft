@@ -3303,6 +3303,13 @@ export function createRideController(options: RideControllerOptions): RideContro
       // #567: a hand-set target gets the same rule, from the same stream.
       manual?.erg.observeCadence(reading);
     }
+    // #3620: and power, the spiral rule's fallback when no cadence is heard,
+    // on the same clock and from the same call. Only a reading that ARRIVED is
+    // passed: a trainer gone quiet passes nothing, which the rule reads as
+    // silence past the stale limit.
+    if (measurement.capability === 'power') {
+      workout?.session.observePower({ at: seconds(measurement.at), power: measurement.power });
+    }
     // #1240: and heart rate, for the heart-rate hold — from the same call, for
     // the recorder's reason. Only a reading that ARRIVED is passed: a strap
     // that drops passes nothing, which the hold reads as silence and never as
@@ -5806,6 +5813,9 @@ export function createRideController(options: RideControllerOptions): RideContro
         powerCeiling: connection.powerRange.maximum,
         heartRateHold: holdContext,
         heartRateStrap: heartRateStrapPaired,
+        // #3620: a trainer gone quiet eases the target when the metric grid
+        // stops showing its power, by the same rule.
+        staleAfterSeconds,
         onChange: changed,
         // #3677: a threshold test is ridden by the test player, which ends
         // the effort on the first stall verdict or *Stop the test*.
