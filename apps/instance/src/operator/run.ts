@@ -43,7 +43,7 @@ const USAGE = `usage: node src/operator/cli.ts <command>
   instance-key init | show | rotate [--drop-old] [--serial-above <n>] [--hybrid] | rotate-identity [--compromised] | reset
   load-accounts add     (the public keys \`race-load keys\` printed, on standard input)
   load-accounts erase
-  account-erase [--confirm]   (the rider's recovery code on standard input)
+  account-erase [--confirm]   (the rider's recovery code on standard input; never on the project's hosted instance: vps-runbooks.md §5)
   analysis-settings clear | others on|off
   admin-code   (a one-time code for the admin pages, valid 10 minutes)
   admin-passkeys list | revoke <id> | confirm <id>   (the owner's passkeys for the admin pages)

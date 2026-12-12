@@ -194,6 +194,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
       return details.username === null ? [] : [{ athleteId: details.username }];
     },
   },
+  agreeToHealthData: {
+    notAScopedRead: 'a write; health-data-reconsent.test.ts holds it to its athlete (#3982)',
+  },
+  // #3982: seedWorld supersedes each athlete's sign-up consent once.
+  listEarlierHealthDataConsents: {
+    probe: (store, athleteId) => store.listEarlierHealthDataConsents(athleteId),
+  },
   findAthleteByUsername: {
     notAScopedRead: 'sign-in: the username is what names the athlete (#3509)',
   },

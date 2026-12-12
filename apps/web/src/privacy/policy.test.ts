@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { ERASE_ACCOUNT_TEXT } from '../views/EraseAccount';
+import { RECOVER_TEXT } from '../views/RecoverAccount';
 import {
   ACCOUNT_DELETION_PATH,
   ACCOUNT_DELETION_URL,
@@ -163,10 +164,21 @@ describe('the web page for requesting account deletion — #906 item 4', () => {
     expect(text).toContain(ERASE_ACCOUNT_TEXT.confirmErase);
     // The private route: `data-safety.test.ts` holds it to the Data Safety answer's address.
     expect(text).toContain('mailto:');
-    // An emailed request proves the account is the sender's with a recovery
-    // code, never a name, which is neither unique nor secret (owner, 2026-10-27).
-    expect(text).toContain('recovery codes you were shown');
-    expect(text).toContain('only when the code matches');
+    // #3982: the project's instances delete only from the app. A rider who
+    // lost their device signs in again by the app's own recovery, by the label
+    // its button carries; a recovery code is never mailed. Every sender of an
+    // email gets the same reply, which says nothing about whether an account
+    // exists, since a From address can be forged; no personal data goes by
+    // email, and the page says plainly who cannot be helped.
+    expect(text).toContain('deletes an account only from the app');
+    expect(text).toContain(RECOVER_TEXT.button);
+    expect(text).toContain('never email a recovery code');
+    expect(text).toMatch(
+      /every\s+sender\s+gets\s+the\s+same\s+reply,\s+whether\s+or\s+not\s+an\s+account\s+exists/,
+    );
+    expect(text).not.toMatch(/established\s+email\s+address/);
+    expect(text).toMatch(/no\s+personal\s+data\s+is\s+sent\s+by\s+email/);
+    expect(text).toMatch(/so\s+it\s+cannot\s+be\s+deleted\s+and\s+its\s+data\s+cannot\s+be\s+seen/);
     // What is deleted and what is kept, with the device's copy among the kept.
     expect(text).toContain('What is deleted, and what is kept');
     expect(text).toContain('moderation log');

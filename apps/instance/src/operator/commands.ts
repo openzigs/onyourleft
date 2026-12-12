@@ -75,7 +75,7 @@ import { createSync } from '../sync/sync.ts';
  * | `load-accounts erase` | every account `load-accounts add` made, erased as a rider's own erasure does it, and how many |
  * | `owner-claim reset` | the owner key the owner's claim recorded cleared, every claim code voided and every admin session ended (#2782, ADR 0080 D-3): the instance is unclaimed again. `OYL_INSTANCE_OWNER_KEY`, when set, still wins |
  * | `rider-tokens revoke` | every rider session ended and every unused invite and link code voided, in one transaction (#3886, #3889): what follows a restore from a compromise, since a token or invite code read on the old box still works on the restored copy. Riders sign in again with their device keys |
- * | `account-erase [--confirm]` | ONE rider's account, found by a recovery code on standard input that the rider emailed: its id and counts, and with `--confirm` erased as their own erasure does it (#1802) |
+ * | `account-erase [--confirm]` | ONE rider's account, found by a recovery code on standard input: its id and counts, and with `--confirm` erased as their own erasure does it (#1802) |
  *
  * ⚠️ `restore` ends by ROTATING the encryption key (#1189, ADR 0047 D-5),
  * once the data is checked and in place, so a restored instance never serves
@@ -2060,9 +2060,10 @@ export async function loadAccountsErase(paths: DataPaths) {
 
 /**
  * `account-erase [--confirm]` (#1802): ONE rider's account, erased when a
- * recovery code the rider sent — by email, the route
- * `docs/delete-your-account.md` gives a rider without the app — matches it.
- * The owner's ruling of 2026-10-27: the code proves the account is the
+ * recovery code the rider sent by email matches it. Only for an operator who
+ * chooses to take recovery codes by mail; the project's hosted instance never
+ * runs it (`docs/operating-an-instance.md`, `docs/self-hosting/vps-runbooks.md`
+ * §5). The owner's ruling of 2026-10-27: the code proves the account is the
  * sender's, never a display name, which is neither unique nor secret.
  *
  * The code is read from standard input (`input`), never the command line,
@@ -2095,7 +2096,7 @@ export async function accountErase(
     }
     if (code.usedAt !== null) {
       throw new CommandError(
-        'That recovery code was already used, so it no longer proves the account is the sender’s: ask them for one they have not used. Nothing was erased.',
+        'That recovery code was already used, so it no longer proves the account is the sender’s. If you take recovery codes by mail, ask them for one they have not used; the project’s hosted instance takes none (docs/self-hosting/vps-runbooks.md §5). Nothing was erased.',
       );
     }
     const { athleteId } = code;
