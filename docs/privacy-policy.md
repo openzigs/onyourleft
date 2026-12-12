@@ -1038,9 +1038,10 @@ backup, about blocking screenshots and the app-switcher preview, and about the a
 side camera's picture itself, in the Android app. What is different on an iPhone or iPad:
 
 - **It does not ask for your location.** iOS does not need a location permission for a Bluetooth
-  scan, so the iOS app asks only for Bluetooth and, when you turn the camera on, the camera. It
-  cannot read where your iPhone or iPad is. The positions a ride carries are the ones described
-  under **Location** above.
+  scan, so the iOS app asks only for Bluetooth, the camera when you turn it on, and, the first
+  time it sends a picture to your own computer, the local network. It cannot read where your
+  iPhone or iPad is. The positions a ride carries are the ones described under **Location**
+  above.
 - **Backups.** The iOS app does not ask iOS to leave what it keeps out of your device's backups, so
   an iCloud or computer backup of your iPhone or iPad may include it. To move your rides to a new
   device, use **Files → Take everything with you**, as above.

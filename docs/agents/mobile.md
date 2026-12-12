@@ -24,9 +24,11 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         apps/mobile/README.md §2a. Ours to maintain: the
                         Xcode project's settings (iPhone and iPad, iOS 17.0,
                         `dev.openzigs.onyourleft`, no team: CI builds it
-                        unsigned) and `App/App/Info.plist` (the Bluetooth and
-                        camera strings, `bluetooth-central` and no other
-                        background mode) and, since #1775,
+                        unsigned) and `App/App/Info.plist` (the Bluetooth,
+                        camera and local-network strings, ATS's
+                        `NSAllowsLocalNetworking` alone (#1774),
+                        `bluetooth-central` and no other background mode)
+                        and, since #1775,
                         `App/App/PrivacyInfo.xcprivacy` (no tracking, no
                         required-reason API, the collected data types).
                         `App/App/public`, `config.xml`,

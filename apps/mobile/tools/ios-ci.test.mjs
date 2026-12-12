@@ -105,6 +105,9 @@ const BUILT = Object.freeze({
   NSBluetoothAlwaysUsageDescription:
     'On Your Left connects to your smart trainer and sensors over Bluetooth.',
   NSCameraUsageDescription: 'On Your Left opens the camera only when you turn it on.',
+  NSLocalNetworkUsageDescription:
+    'On Your Left sends pictures to your own computer on this network only when you switch that on.',
+  NSAppTransportSecurity: { NSAllowsLocalNetworking: true },
   ITSAppUsesNonExemptEncryption: false,
   CFBundleSupportedPlatforms: ['iPhoneSimulator'],
   CFBundleIcons: {
@@ -156,6 +159,50 @@ describe('the built Info.plist', () => {
     expect(builtAppProblems(built({ NSCameraUsageDescription: undefined }))).toEqual([
       'NSCameraUsageDescription is missing',
     ]);
+  });
+
+  it('fails a missing local-network string — #1774, the native request to the rider’s computer', () => {
+    expect(builtAppProblems(built({ NSLocalNetworkUsageDescription: undefined }))).toEqual([
+      'NSLocalNetworkUsageDescription is missing',
+    ]);
+  });
+
+  it('fails unless ATS allows the local network and only that — #1774', () => {
+    // iOS 17's ATS refuses plain `http:` to an IP address without this key,
+    // and that is the one request the rider's computer is reached by.
+    expect(builtAppProblems(built({ NSAppTransportSecurity: undefined }))).toEqual([
+      'NSAppTransportSecurity.NSAllowsLocalNetworking is missing, not true',
+    ]);
+    expect(builtAppProblems(built({ NSAppTransportSecurity: {} }))).toEqual([
+      'NSAppTransportSecurity.NSAllowsLocalNetworking is missing, not true',
+    ]);
+    expect(
+      builtAppProblems(built({ NSAppTransportSecurity: { NSAllowsLocalNetworking: 'YES' } })),
+    ).toEqual(['NSAppTransportSecurity.NSAllowsLocalNetworking is "YES", not true']);
+    // Arbitrary loads would let the app reach any `http:` host, which is what
+    // App Review asks a justification for; present at all, even false, is refused.
+    for (const value of [true, false]) {
+      expect(
+        builtAppProblems(
+          built({
+            NSAppTransportSecurity: {
+              NSAllowsLocalNetworking: true,
+              NSAllowsArbitraryLoads: value,
+            },
+          }),
+        ),
+        String(value),
+      ).toEqual([
+        'NSAppTransportSecurity.NSAllowsArbitraryLoads is set: only local networking is allowed',
+      ]);
+    }
+  });
+
+  it('fails NSBonjourServices — the path refuses `.local` names, so nothing browses (#1774)', () => {
+    expect(builtAppProblems(built({ NSBonjourServices: ['_http._tcp'] }))).toEqual([
+      'NSBonjourServices is set: the app discovers nothing on the local network',
+    ]);
+    expect(builtAppProblems(built({ NSBonjourServices: [] }))).toHaveLength(1);
   });
 
   it('fails anything but iPhone and iPad (D-3)', () => {

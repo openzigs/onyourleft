@@ -1656,7 +1656,7 @@ function buildUpdateWatcher(
  * The rider's own computer, looked up on every call rather than once — #387,
  * and since #553 the transport it goes through.
  *
- * ⚠️ **Inside the Android shell the request is Capacitor's native HTTP**, not
+ * ⚠️ **Inside either native shell the request is Capacitor's native HTTP**, not
  * the WebView's `fetch`: validation 0002 Part AF measured the WebView blocking
  * plain `http:` to the rider's computer as mixed content, and the owner ruled
  * (#553) that it goes native, only to a private address written as numbers.
@@ -1668,7 +1668,7 @@ async function buildRiderAnalysis(): Promise<() => ReturnType<typeof riderAnalys
   // The shell-or-browser choice is `riderAnalysisSource`'s, where a test can
   // see it; this passes the platform read and nothing else.
   return riderAnalysisSource(
-    isNativeShell(platformCapacitor()),
+    platformCapacitor(),
     async () => (await import('@onyourleft/mobile')).capacitorAnalysisPost(),
     readAnalysisEndpoint,
   );

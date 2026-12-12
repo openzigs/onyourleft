@@ -174,13 +174,35 @@ export const ANALYSIS_FAILURE_TEXT: Readonly<Record<AnalysisFailure, string>> = 
   'address-not-numeric':
     'In this app on Android, your computer’s address has to be its private address written as ' +
     'numbers, such as http://192.168.1.20:8080. A name is not accepted here, and nothing was sent.',
+  'not-in-foreground':
+    'Nothing was sent, because this app was not on screen. Open it and try again.',
 };
+
+/**
+ * What the iOS app says when the rider's computer could not be reached —
+ * #1774. ⚠️ **Draft wording for the owner.**
+ *
+ * iOS asks the rider's leave before the app reaches a device on their own
+ * network, and a refusal reaches the page as an ordinary failure: Capacitor's
+ * HTTP plugin passes on the error's localised description and its domain,
+ * `NSURLErrorDomain`, and drops the number and the "Local network prohibited"
+ * reason that would tell a denial apart from a computer that is off. So this
+ * sentence names the permission, and where to turn it on, beside the other
+ * causes.
+ */
+export const IOS_UNREACHABLE_TEXT =
+  'Your computer could not be reached. On iPhone and iPad this app needs the Local Network ' +
+  'permission to reach it: turn on On Your Left in the Settings app on your iPhone or iPad: ' +
+  'Privacy & Security → Local Network. Then check that your computer is on, that the address ' +
+  'is right, that this device is on the same network, and that its model server allows this ' +
+  'app to connect.';
 
 /**
  * {@link ANALYSIS_FAILURE_TEXT}'s sentence for `failure`, in this shell —
  * #3239. The numbers-only rule is `analysis-transport.ts`
  * §`nativeAnalysisPort`'s, which holds in either native shell, so the iOS app
  * says it of itself rather than of Android. ⚠️ **Draft wording for the owner.**
+ * The iOS app's `unreachable` names its Local Network permission (#1774).
  *
  * @param kind read from the real Capacitor global unless a caller says
  */
@@ -188,6 +210,9 @@ export function analysisFailureText(
   failure: AnalysisFailure,
   kind: ShellKind | undefined = shellKind(platformCapacitor()),
 ): string {
+  if (failure === 'unreachable' && kind === 'ios') {
+    return IOS_UNREACHABLE_TEXT;
+  }
   if (failure === 'address-not-numeric' && kind === 'ios') {
     return (
       'In this app on iPhone and iPad, your computer’s address has to be its private address ' +
