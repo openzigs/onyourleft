@@ -1300,10 +1300,167 @@ for target in blobs/sha256/linked blobs/alias/base blobs/sha256/folder; do
   assert_says 'as LAYER003' 'LAYER003'
   assert_not_says 'and is not read' 'could not be read'
 done
+assert_says 'a folder, as not a file' 'manifest names a layer that is not a file: blobs/sha256/folder'
 write_json manifest.json '[{"Config":"blobs/sha256/linked","Layers":["blobs/sha256/base"]}]'
 run_archive
 assert_exit 'a configuration named through a link fails' 1
 assert_says 'as LAYER003' 'manifest names a config through a link: blobs/sha256/linked'
+
+# --- Files of the archive's own, and an OCI layout's index (#4125) -----------------
+
+# Every file the checker reads is a file with one link, reached through folders only.
+for name in manifest.json index.json oci-layout; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  cp "${tmp}/image/manifest.json" "${tmp}/image/real.json"
+  rm -f "${tmp}/image/${name}"
+  ln -s real.json "${tmp}/image/${name}"
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+  run_archive
+  assert_exit "an archive whose ${name} is a link fails" 1
+  assert_says 'as LAYER003, naming it' "archive holds a file through a link: ${name}"
+done
+
+new_fixture
+add_layer base usr/bin/env
+pack
+ln "${tmp}/image/blobs/sha256/base" "${tmp}/image/blobs/sha256/copy"
+tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+run_archive
+assert_exit 'a layer with a second hard link fails' 1
+assert_says 'as LAYER003, naming it' 'manifest names a layer with more than one link: blobs/sha256/base'
+
+# oci CASE -- add an OCI layout to the fixture pack wrote: an oci-layout, an
+# index.json and the blobs it names, as `docker save` with the containerd
+# image store writes them, shaped by CASE.
+oci() {
+  python3 - "${tmp}/image" "$1" << 'PY'
+import hashlib
+import io
+import json
+import os
+import sys
+import tarfile
+
+root, case = sys.argv[1:3]
+OCI = "application/vnd.oci.image."
+
+
+def put(data):
+    digest = hashlib.sha256(data).hexdigest()
+    with open(os.path.join(root, "blobs/sha256", digest), "wb") as handle:
+        handle.write(data)
+    return "sha256:" + digest
+
+
+def descriptor(kind, data, **extra):
+    return dict(mediaType=kind, digest=put(data), size=len(data), **extra)
+
+
+def image(config, layers, layer_kind=OCI + "layer.v1.tar"):
+    def read(name):
+        with open(os.path.join(root, name), "rb") as handle:
+            return handle.read()
+    body = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
+                       "config": descriptor(OCI + "config.v1+json", read(config)),
+                       "layers": [descriptor(layer_kind, read(layer)) for layer in layers]}).encode()
+    return body
+
+
+# The saved image under the names `docker save` gives its blobs: their digests.
+with open(os.path.join(root, "manifest.json")) as handle:
+    entry = json.load(handle)[0]
+for key in ("Config", "Layers"):
+    names = entry[key] if key == "Layers" else [entry[key]]
+    for index, name in enumerate(names):
+        with open(os.path.join(root, name), "rb") as handle:
+            names[index] = "blobs/sha256/" + put(handle.read())[7:]
+        os.remove(os.path.join(root, name))
+    if key == "Config":
+        entry[key] = names[0]
+with open(os.path.join(root, "manifest.json"), "w") as handle:
+    json.dump([entry], handle)
+saved = image(entry["Config"], entry["Layers"])
+platform = {"architecture": "amd64", "os": "linux"}
+
+# A setuid layer and a configuration that names it, beside the saved image.
+buffer = io.BytesIO()
+with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+    info = tarfile.TarInfo("srv/bin/tool")
+    info.mode, info.size = 0o4755, 2
+    archive.addfile(info, io.BytesIO(b"x\n"))
+other = buffer.getvalue()
+other_config = json.dumps({"config": {}, "rootfs": {"type": "layers",
+                           "diff_ids": ["sha256:" + hashlib.sha256(other).hexdigest()]}}).encode()
+with open(os.path.join(root, "blobs/sha256/other"), "wb") as handle:
+    handle.write(other)
+with open(os.path.join(root, "blobs/sha256/other-config"), "wb") as handle:
+    handle.write(other_config)
+unsaved = image("blobs/sha256/other-config", ["blobs/sha256/other"])
+
+intoto = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
+                     "config": descriptor(OCI + "config.v1+json", b"{}"),
+                     "layers": [descriptor("application/vnd.in-toto+json", b"{}")]}).encode()
+mixed = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
+                    "config": descriptor(OCI + "config.v1+json", other_config),
+                    "layers": [descriptor("application/vnd.in-toto+json", b"{}"),
+                               descriptor(OCI + "layer.v1.tar", other)]}).encode()
+empty = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
+                    "config": descriptor(OCI + "config.v1+json", other_config), "layers": []}).encode()
+attestation = {"vnd.docker.reference.type": "attestation-manifest"}
+absent = {"mediaType": OCI + "manifest.v1+json", "digest": "sha256:" + "0" * 64, "size": 2}
+
+
+def nested(*manifests):
+    body = json.dumps({"schemaVersion": 2, "mediaType": OCI + "index.v1+json", "manifests": list(manifests)}).encode()
+    return descriptor(OCI + "index.v1+json", body)
+
+
+top = {
+    "same": [descriptor(OCI + "manifest.v1+json", saved, platform=platform)],
+    "nested": [nested(descriptor(OCI + "manifest.v1+json", saved, platform=platform),
+                      dict(absent, platform={"architecture": "arm64", "os": "linux"}),
+                      descriptor(OCI + "manifest.v1+json", intoto, annotations=attestation))],
+    "dual": [descriptor(OCI + "manifest.v1+json", unsaved, platform=platform)],
+    "dual-nested": [nested(descriptor(OCI + "manifest.v1+json", saved), nested(descriptor(OCI + "manifest.v1+json", unsaved)))],
+    "mixed-attestation": [descriptor(OCI + "manifest.v1+json", saved),
+                          descriptor(OCI + "manifest.v1+json", mixed, annotations=attestation)],
+    "empty-attestation": [descriptor(OCI + "manifest.v1+json", saved),
+                          descriptor(OCI + "manifest.v1+json", empty, annotations=attestation)],
+    "absent-index": [dict(absent, mediaType=OCI + "index.v1+json")],
+    "wrong-digest": [dict(descriptor(OCI + "manifest.v1+json", saved), size=1, digest="sha256:" + "1" * 64)],
+    "other-type": [descriptor("application/vnd.example+json", saved)],
+}
+if case == "wrong-digest":
+    with open(os.path.join(root, "blobs/sha256", "1" * 64), "wb") as handle:
+        handle.write(saved)
+if case != "no-index":
+    with open(os.path.join(root, "index.json"), "w") as handle:
+        json.dump({"schemaVersion": 2, "manifests": top[case]}, handle)
+with open(os.path.join(root, "oci-layout"), "w") as handle:
+    handle.write('{"imageLayoutVersion":"1.0.0"}')
+PY
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+}
+
+for case in same nested; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  oci "${case}"
+  run_archive
+  assert_exit "an OCI layout whose index names the saved image (${case}) passes" 0
+done
+for case in dual dual-nested mixed-attestation empty-attestation absent-index wrong-digest other-type no-index; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  oci "${case}"
+  run_archive
+  assert_exit "an OCI layout (${case}) fails" 1
+  assert_says 'as LAYER003' "index.json names an image that manifest.json does not, or does not read"
+done
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

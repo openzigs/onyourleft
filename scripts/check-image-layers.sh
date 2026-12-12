@@ -70,6 +70,11 @@ findings() {
   LC_ALL=C sed "s|[^${NAME_CHARS}]|?|g" | LC_ALL=C sort -u | sed "s|^|check-image-layers: $1 |" >&2
 }
 
+# clean NAME -- a name from the manifest as a LAYER003 message prints it,
+# filtered to NAME_CHARS as findings() filters one (#4276): the manifest is as
+# untrusted as the layers it names.
+clean() { printf '%s\n' "$1" | LC_ALL=C sed "s|[^${NAME_CHARS}]|?|g"; }
+
 work="$(mktemp -d)"
 lists="$(mktemp -d)"
 trap 'rm -rf "${work}" "${lists}"' EXIT
@@ -87,8 +92,6 @@ else
   fail 'LAYER003 name an image, or --archive FILE.'
 fi
 
-[ -f "${work}/manifest.json" ] || fail "LAYER003 ${label} has no manifest.json."
-
 command -v python3 > /dev/null 2>&1 ||
   fail 'LAYER003 python3 is needed to read the image'"'"'s manifest and configuration, and its layers'"'"' file modes.'
 
@@ -103,6 +106,8 @@ command -v python3 > /dev/null 2>&1 ||
 # the filters below and fails under its own rule, not as LAYER003 (#4276).
 JSON_KEYS='
 import json
+import os
+import stat
 import sys
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -124,7 +129,57 @@ def field(obj, key):
 def load(path):
     with open(path, encoding="utf-8") as handle:
         return json.load(handle, object_pairs_hook=Pairs)
+
+
+# plain(ROOT, NAME) -- None when NAME, under ROOT, is a file with one link
+# reached through folders only; else why not: link, absent, file or links.
+def plain(root, name):
+    path = root
+    for part in name.split("/"):
+        path = os.path.join(path, part)
+        if os.path.islink(path):
+            return "link"
+    if not os.path.lexists(path):
+        return "absent"
+    info = os.lstat(path)
+    if not stat.S_ISREG(info.st_mode):
+        return "file"
+    if info.st_nlink != 1:
+        return "links"
+    return None
 '
+
+# Each KIND NAME pair after the root: the first that is not plain(), as
+# REASON<TAB>KIND<TAB>NAME, or nothing. An absent file is left to the step
+# that reads it, which says so in its own words.
+PLAIN='
+pairs = sys.argv[2:]
+for kind, name in zip(pairs[0::2], pairs[1::2]):
+    reason = plain(sys.argv[1], name)
+    if reason not in (None, "absent"):
+        print("%s\t%s\t%s" % (reason, kind, name))
+        break
+'
+
+# plain_files WHAT KIND NAME... -- fail as LAYER003 unless each NAME is a file
+# with one link, reached through folders only, so that nothing is read from
+# outside the archive or twice under two names. WHAT says who names it.
+plain_files() {
+  local what="$1" found reason kind name
+  shift
+  found="$(python3 -I -c "${JSON_KEYS}${PLAIN}" "${work}" "$@")" || fail "LAYER003 ${label} could not be read."
+  [ -n "${found}" ] || return 0
+  IFS=$'\t' read -r reason kind name <<< "${found}"
+  case "${reason}" in
+    link) fail "LAYER003 ${label}'s ${what} a ${kind} through a link: $(clean "${name}")" ;;
+    links) fail "LAYER003 ${label}'s ${what} a ${kind} with more than one link: $(clean "${name}")" ;;
+    *) fail "LAYER003 ${label}'s ${what} a ${kind} that is not a file: $(clean "${name}")" ;;
+  esac
+}
+
+# The files an archive is read from are plain files of its own, too.
+plain_files 'archive holds' file manifest.json file index.json file oci-layout
+[ -f "${work}/manifest.json" ] || fail "LAYER003 ${label} has no manifest.json."
 
 # Every entry of the manifest, not only the one a pattern happened to match
 # (#4276): `docker save` of several tags, or a hand-built archive, writes more
@@ -155,11 +210,6 @@ except (OSError, ValueError, RecursionError, MemoryError):
 names="$(python3 -I -c "${JSON_KEYS}${MANIFEST_NAMES}" "${work}/manifest.json")" ||
   fail "LAYER003 ${label}'s manifest.json does not read as JSON: a list of entries, each with a Config and its Layers."
 
-# clean NAME -- a name from the manifest as a LAYER003 message prints it,
-# filtered to NAME_CHARS as findings() filters one (#4276): the manifest is as
-# untrusted as the layers it names.
-clean() { printf '%s\n' "$1" | LC_ALL=C sed "s|[^${NAME_CHARS}]|?|g"; }
-
 layers=()
 configs=()
 while IFS=$'\t' read -r kind name; do
@@ -170,18 +220,101 @@ while IFS=$'\t' read -r kind name; do
     config) configs+=("${name}") ;;
     layer) layers+=("${name}") ;;
   esac
-  # A name the manifest gives is read from the archive as it was unpacked:
-  # every part of its path must be a folder or, at the end, a file, never a
-  # link, so that nothing is read from outside the archive.
-  path="${work}"
-  IFS=/ read -r -a parts <<< "${name}"
-  for part in "${parts[@]}"; do
-    path+="/${part}"
-    [ -L "${path}" ] && fail "LAYER003 ${label}'s manifest names a ${kind} through a link: $(clean "${name}")"
-  done
-  [ ! -e "${path}" ] || [ -f "${path}" ] ||
-    fail "LAYER003 ${label}'s manifest names a ${kind} that is not a file: $(clean "${name}")"
 done <<< "${names}"
+# A name the manifest gives is read from the archive as it was unpacked.
+pairs=()
+for config in "${configs[@]}"; do pairs+=(config "${config}"); done
+for layer in "${layers[@]}"; do pairs+=(layer "${layer}"); done
+plain_files 'manifest names' "${pairs[@]}"
+
+# An OCI layout (#4125): `docker save` with the containerd image store writes
+# an `index.json` and an `oci-layout` beside `manifest.json`, and Docker with
+# that store loads the image the index names, not the one manifest.json names.
+# So when either is there, the index is walked, nested indexes included, and
+# every image manifest it names that the archive holds must be one manifest.json
+# entry: the same configuration and the same layers in the same order, which
+# the checks below read and bind to the diff_ids of the configuration. A manifest
+# the archive does not hold is a platform that was not saved, and nothing of it
+# can be loaded from the archive. One that it holds but whose entry is not in
+# manifest.json fails, a platform saved only in part included. An attestation
+# manifest is let through only when it names at least one layer and every
+# layer it names is `application/vnd.in-toto+json`: containerd has no differ
+# for that media type, so nothing of it can be unpacked. Its
+# `vnd.docker.reference.type` annotation is not what decides, because
+# `docker save --platform` writes the descriptor without it. Any other
+# manifest is an image like any other. Every blob read is checked against its digest, and an index the
+# archive does not hold, a media type not named here, or more than eight
+# levels of index fail as LAYER003.
+OCI_INDEX='
+import hashlib
+import re
+
+INDEXES = ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+IMAGES = ("application/vnd.oci.image.manifest.v1+json", "application/vnd.docker.distribution.manifest.v2+json")
+root = sys.argv[1]
+
+
+def path_of(descriptor):
+    digest = field(descriptor, "digest")
+    if not isinstance(digest, str) or not re.fullmatch("sha256:[0-9a-f]{64}", digest):
+        raise ValueError(digest)
+    return "blobs/sha256/" + digest[7:]
+
+
+def blob(descriptor):
+    name = path_of(descriptor)
+    reason = plain(root, name)
+    if reason == "absent":
+        return None
+    if reason:
+        raise ValueError(name)
+    with open(os.path.join(root, name), "rb") as handle:
+        data = handle.read()
+    if "sha256:" + hashlib.sha256(data).hexdigest() != field(descriptor, "digest"):
+        raise ValueError(name)
+    value = json.loads(data.decode("utf-8"), object_pairs_hook=Pairs)
+    kind = field(value, "mediaType")
+    if kind is not None and kind != field(descriptor, "mediaType"):
+        raise ValueError(name)
+    return value
+
+
+def walk(descriptors, depth):
+    if depth > 8 or not isinstance(descriptors, list):
+        raise ValueError(depth)
+    for descriptor in descriptors:
+        kind = field(descriptor, "mediaType")
+        if kind in INDEXES:
+            index = blob(descriptor)
+            if index is None:
+                raise ValueError(kind)
+            walk(field(index, "manifests"), depth + 1)
+        elif kind in IMAGES:
+            image = blob(descriptor)
+            if image is None:
+                continue
+            layers = field(image, "layers")
+            if not isinstance(layers, list):
+                raise ValueError(kind)
+            if layers and all(field(layer, "mediaType") == "application/vnd.in-toto+json" for layer in layers):
+                continue
+            named = (path_of(field(image, "config")), [path_of(layer) for layer in layers])
+            if named not in entries:
+                raise ValueError(kind)
+        else:
+            raise ValueError(kind)
+
+
+try:
+    entries = [(field(entry, "Config"), field(entry, "Layers")) for entry in load(root + "/manifest.json")]
+    walk(field(load(root + "/index.json"), "manifests"), 0)
+except (OSError, ValueError, RecursionError, MemoryError, TypeError, UnicodeDecodeError):
+    sys.exit(1)
+'
+if [ -e "${work}/index.json" ] || [ -e "${work}/oci-layout" ]; then
+  python3 -I -c "${JSON_KEYS}${OCI_INDEX}" "${work}" ||
+    fail "LAYER003 ${label}'s index.json names an image that manifest.json does not, or does not read."
+fi
 
 # Every layer is read once, here, by the reader below: it writes the name of
 # every entry it reads to one list, which LAYER001 matches, and prints what
@@ -204,9 +337,12 @@ done <<< "${names}"
 # parseString for the fields, the checksum, parsePAX and parsePAXRecord, a GNU
 # long name, the name prefix of each header format readHeader knows, which
 # types carry data (an untyped entry whose name ends in `/` is a folder and
-# carries none), and two zero blocks as the end. Where Go refuses
-# a header it refuses it too, as LAYER003. It is stricter than Go in five
-# places, never looser: anything after the end must be NUL, an extended header
+# carries none), and two zero blocks as the end. Where Go refuses a header
+# for its framing, its checksum or a field it reads here, it refuses it too,
+# as LAYER003. It does not parse the uid, gid, mtime and device fields, so it
+# accepts a header whose fields there Go refuses; that fails safe, because
+# the runtime then refuses the layer. Beyond that it is stricter than Go in
+# five places: anything after the end must be NUL, an extended header
 # must have an entry after it, a layer must hold at least one block, and a GNU
 # sparse file, which no image builder writes, is refused, both an old one (type
 # S) and one an extended header describes (a `GNU.sparse.` record). Each
