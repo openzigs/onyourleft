@@ -7,7 +7,14 @@ import { Button } from '../design/Button';
 import { ConfirmDialog } from '../design/ConfirmDialog';
 import { StatusMessage } from '../design/StatusMessage';
 import type { SyncReport } from '../instance/sync';
-import { keyFingerprint, type SyncOutcome, type SyncPort } from '../instance/sync-port';
+import {
+  keyFingerprint,
+  type HealthDataConsentState,
+  type SyncOutcome,
+  type SyncPort,
+} from '../instance/sync-port';
+import { HEALTH_DATA_CONSENT } from '../privacy/health-data-consent';
+import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
 
 /**
  * The Instance screen's sync panel (#1195): the one control that syncs this
@@ -27,7 +34,9 @@ import { keyFingerprint, type SyncOutcome, type SyncPort } from '../instance/syn
  * confirm and from nowhere else, and the dialog opens on *Keep it untrusted*.
  *
  * Every sentence here is the wording the owner approved on 2026-10-09 (#1195),
- * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910).
+ * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910),
+ * and {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
+ * which the owner approved on 2026-12-12 (#4308).
  */
 
 /** The panel's heading. */
@@ -65,11 +74,46 @@ export const SYNC_UNCONFIRMED_TEXT =
   'this screen. If the code has expired, add the address there again for a new one. Everything ' +
   'is still on this device, and the next sync sends it.';
 
-/** What a sync that left something unsynced says: why, where the rider can act on it. */
-export function syncFailureNotice(failures: SyncReport['failures']): string {
-  return failures.some((failure) => failure.reason === 'account_unconfirmed')
-    ? SYNC_UNCONFIRMED_TEXT
-    : syncFailuresText(failures.length);
+/**
+ * #3974: the held sync's sentence when the account holds no consent to health
+ * data — one made before its instance asked for it at sign-up. It names the
+ * consent, offered just below it, and the address too, which the instance
+ * holds the sync for as well and this panel cannot see. Said in place of
+ * {@link SYNC_UNCONFIRMED_TEXT} only when the consent is missing.
+ * Owner-approved 2026-12-12 (#4308).
+ */
+export const SYNC_CONSENT_MISSING_TEXT =
+  'This instance keeps nothing you sync until you give your consent to health data, which you ' +
+  'can do just below, and your email address is confirmed. If you have not confirmed it, type ' +
+  'the code it mailed you under Recovery addresses on this screen. Everything is still on this ' +
+  'device, and the next sync sends it.';
+
+/**
+ * #3974: the consent offered where {@link SYNC_CONSENT_MISSING_TEXT} sends the
+ * rider. The box and the sentence beside it are the sign-up's own words
+ * (`privacy/health-data-consent.ts`), so the version the instance stores is
+ * the wording the rider read. Owner-approved 2026-12-12 (#4308).
+ */
+export const HEALTH_CONSENT_OFFER_TEXT = {
+  heading: 'Your consent to health data',
+  lead: 'This instance keeps rides only with this consent, and your account does not have it yet. You can give it here.',
+  control: 'Give my consent',
+  given: 'Your consent is recorded. Press Sync now to send what was held.',
+} as const;
+
+/**
+ * What a sync that left something unsynced says: why, where the rider can act
+ * on it. `consent` is what the account said of the consent to health data
+ * after a held sync (#3974): the consent is named only when it is `missing`.
+ */
+export function syncFailureNotice(
+  failures: SyncReport['failures'],
+  consent: HealthDataConsentState | undefined = undefined,
+): string {
+  if (!failures.some((failure) => failure.reason === 'account_unconfirmed')) {
+    return syncFailuresText(failures.length);
+  }
+  return consent === 'missing' ? SYNC_CONSENT_MISSING_TEXT : SYNC_UNCONFIRMED_TEXT;
 }
 
 /** The key question's heading and lead. */
@@ -193,6 +237,20 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
   const [confirming, setConfirming] = useState<string | undefined>(undefined);
   const [admitted, setAdmitted] = useState<readonly string[]>([]);
   const [admitRefusal, setAdmitRefusal] = useState<string | undefined>(undefined);
+  /** #3974: what the account said of the consent after a held sync; asked only then. */
+  const [consent, setConsent] = useState<HealthDataConsentState | undefined>(undefined);
+  /**
+   * #3974: whether this sync's account was read as `missing`, so the offer
+   * stays, saying the consent is recorded, after `consent` moves to `given`.
+   */
+  const [offered, setOffered] = useState(false);
+  /**
+   * #3974: the panel's own offer recorded the consent. Until the next sync,
+   * the held sync's warning is not shown: the panel cannot tell whether the
+   * address still holds the sync, so it says neither. The offer's own line
+   * says to sync again.
+   */
+  const gaveHere = offered && consent === 'given';
   const headingId = useId();
   const keysHeadingId = useId();
   const heading = usePanelHeading(headingId);
@@ -203,9 +261,21 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
   async function sync(): Promise<void> {
     setBusy(true);
     setAdmitRefusal(undefined);
+    setConsent(undefined);
+    setOffered(false);
+    // The last sync's report goes, so no held sentence shows while this one runs.
+    setOutcome(undefined);
     const next = await port.sync();
+    // #3974: held, the sentence names the consent only if it is what is
+    // missing, so the account is read before the sentence is shown.
+    const held =
+      next.kind === 'synced' &&
+      next.report.failures.some((failure) => failure.reason === 'account_unconfirmed');
+    const read = held ? await port.healthDataConsent() : undefined;
     setBusy(false);
     setOutcome(next);
+    setConsent(read);
+    setOffered(read === 'missing');
     setAdmitted([]);
   }
 
@@ -255,12 +325,21 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
                 ))}
               </ul>
             )}
-            {report === undefined || report.failures.length === 0 ? null : (
+            {report === undefined || report.failures.length === 0 || gaveHere ? null : (
               <StatusMessage tone="warning" label="Partly synced">
-                {syncFailureNotice(report.failures)}
+                {syncFailureNotice(report.failures, consent)}
               </StatusMessage>
             )}
           </div>
+          {offered ? (
+            <HealthConsentOffer
+              port={port}
+              onGiven={() => {
+                // The warning above is hidden until the next sync (`gaveHere`).
+                setConsent('given');
+              }}
+            />
+          ) : null}
           {report === undefined || report.keysToConfirm.length === 0 ? null : (
             <section aria-labelledby={keysHeadingId}>
               <h3 id={keysHeadingId}>{KEYS_HEADING}</h3>
@@ -303,6 +382,98 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
           >
             <p>{ADMIT_CONFIRM_BODY}</p>
           </ConfirmDialog>
+        </>
+      )}
+    </section>
+  );
+}
+
+/**
+ * #3974: the consent to health data, offered after a held sync to an account
+ * that has none. A separate, unticked box in the sign-up's own words, with the
+ * Consumer Health Data page beside it, as at sign-up (#3515): the control sends
+ * nothing until the rider ticks it. What it says once given is the instance's
+ * answer, read back by the port.
+ */
+function HealthConsentOffer({
+  port,
+  onGiven,
+}: {
+  readonly port: SyncPort;
+  /** Called once the instance recorded the consent. */
+  readonly onGiven: () => void;
+}): JSX.Element {
+  const [ticked, setTicked] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [given, setGiven] = useState(false);
+  const [refusal, setRefusal] = useState<string | undefined>(undefined);
+  const offerHeadingId = useId();
+  const hintId = useId();
+
+  async function give(): Promise<void> {
+    setSending(true);
+    const answer = await port.consentToHealthData();
+    setSending(false);
+    if (answer.kind === 'given') {
+      setGiven(true);
+      setRefusal(undefined);
+      onGiven();
+    } else {
+      setRefusal(answer.text);
+    }
+  }
+
+  return (
+    <section aria-labelledby={offerHeadingId}>
+      <h3 id={offerHeadingId}>{HEALTH_CONSENT_OFFER_TEXT.heading}</h3>
+      {given ? (
+        <StatusMessage tone="success" label="Consent recorded" live>
+          {HEALTH_CONSENT_OFFER_TEXT.given}
+        </StatusMessage>
+      ) : (
+        <>
+          <p>{HEALTH_CONSENT_OFFER_TEXT.lead}</p>
+          <p className="oyl-connect__field">
+            <label className="oyl-connect__check">
+              <input
+                type="checkbox"
+                aria-describedby={hintId}
+                checked={ticked}
+                onChange={(event) => setTicked(event.target.checked)}
+              />{' '}
+              {HEALTH_DATA_CONSENT.label}
+            </label>
+            <br />
+            <span className="oyl-muted" id={hintId}>
+              {HEALTH_DATA_CONSENT.hint}
+            </span>
+          </p>
+          <p className="oyl-connect__field">
+            <a
+              className="oyl-button oyl-button--secondary"
+              href={CONSUMER_HEALTH_DATA_URL}
+              target="_blank"
+              rel="noreferrer"
+            >
+              {HEALTH_DATA_CONSENT.pageLink}
+            </a>
+          </p>
+          <p className="oyl-ride__actions">
+            <Button
+              variant="primary"
+              disabled={!ticked || sending}
+              onClick={() => {
+                void give();
+              }}
+            >
+              {HEALTH_CONSENT_OFFER_TEXT.control}
+            </Button>
+          </p>
+          {refusal === undefined ? null : (
+            <StatusMessage tone="danger" label="Consent not recorded" live>
+              {refusal}
+            </StatusMessage>
+          )}
         </>
       )}
     </section>

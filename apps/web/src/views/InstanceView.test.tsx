@@ -1571,6 +1571,8 @@ describe('once connected, a list of sections beside the chosen one — #3650', (
     availability: () => ({ kind: 'offered' }),
     sync: () => Promise.reject(new Error('no sync in this test')),
     admitKey: () => Promise.resolve({ kind: 'admitted' }),
+    healthDataConsent: () => Promise.resolve('given'),
+    consentToHealthData: () => Promise.resolve({ kind: 'given' }),
   };
 
   it('is not used before connecting: no list, and the flow’s controls in the order they were', async () => {
