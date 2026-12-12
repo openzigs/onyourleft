@@ -569,6 +569,7 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'the operator’s own throwaway load-run accounts, for its erase command (#1383)',
   },
   confirmAdult: { notAScopedRead: 'a write; registration.test.ts' },
+  recordHealthDataConsent: { notAScopedRead: 'a write; health-data-consent-later.test.ts' },
   mintInviteCode: { notAScopedRead: 'a moderator’s write, logged with it (#775)' },
   // #1095: a job, and its events, asked for by EVERY athlete's job id as the caller.
   getAnalysisJob: {

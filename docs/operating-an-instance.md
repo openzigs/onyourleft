@@ -1272,11 +1272,12 @@ start and says so (#3918), since every sign-up would otherwise be refused.
 > syncing, segments, rooms, AI write-ups and coaching, and the side camera all answer
 > `account_unconfirmed`. A moderator needs the consent and not the address. Switching an instance that
 > already has riders to `required` holds each of them that lacks either. A missing address a rider can
-> add and confirm under Recovery addresses. A missing consent there is not yet a way to give after
-> sign-up ([#3974](https://github.com/openzigs/onyourleft/issues/3974)), and an account made under
-> `off` or `on` usually has none, so for most of them the only way forward is to export their data,
-> delete the account and sign up again. Their rides stay on their own devices, and they can still
-> read, export, make private and delete what this instance already holds.
+> add and confirm under Recovery addresses. A missing consent, which an account made under `off` or
+> `on` usually lacks, the rider gives on the Instance screen: after a sync the instance held, the sync
+> panel offers it, in the sign-up's own words (`POST /v1/auth/health-data-consent`,
+> [#3974](https://github.com/openzigs/onyourleft/issues/3974)). Until both are there their rides stay
+> on their own devices, and they can still read, export, make private and delete what this instance
+> already holds.
 
 Who can learn that a name is taken depends on the registration mode (#3918). The count of tries is
 kept in memory, so **a restart resets it** ([#3514](https://github.com/openzigs/onyourleft/issues/3514)).

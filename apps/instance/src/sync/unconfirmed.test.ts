@@ -454,6 +454,114 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
     expect(await manifestOf(w, cat)).toEqual([]);
   });
 
+  it('lets an account made before the switch through once it gives the consent after sign-up (#3974)', async () => {
+    const w = await start();
+    const device = await testDevice();
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead((store) =>
+      store.registerAthlete({
+        athlete: {
+          id: 'later-consent',
+          displayName: 'Rider',
+          createdAt: at,
+          registrationState: 'active',
+        },
+        key: {
+          publicKey: device.publicKey,
+          athleteId: 'later-consent',
+          addedAt: at,
+          revokedAt: null,
+        },
+        recoveryCodeSha256s: [],
+      }),
+    );
+    const signed = await w.signIn(device);
+    expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+    const dan: Rider = {
+      device,
+      token: signed.body.sessionToken as string,
+      athleteId: 'later-consent',
+      recoveryCodes: [],
+    };
+    const consent = () =>
+      w.call('POST', '/v1/auth/health-data-consent', {
+        token: dan.token,
+        body: {
+          consentsToHealthData: true,
+          healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+        },
+      });
+
+    // The consent alone is half: the address is still to be confirmed.
+    const given = await consent();
+    expect(given.status, JSON.stringify(given.body)).toBe(200);
+    expect(await codeOf(await ingest(w, dan))).toBe('account_unconfirmed');
+    expect(await manifestOf(w, dan)).toEqual([]);
+
+    const added = await w.call('POST', '/v1/auth/recovery-email', {
+      token: dan.token,
+      body: { address: 'dan@example.org' },
+    });
+    expect(added.status, JSON.stringify(added.body)).toBe(204);
+    await confirmMailed(w, dan);
+
+    const kept = await ingest(w, dan);
+    expect(kept.status, await kept.clone().text()).toBe(200);
+    expect((await manifestOf(w, dan)).map((item) => item.kind)).toContain('activity');
+  });
+
+  it('lets a rider with a confirmed address through once the consent is given, in that order too (#3974)', async () => {
+    const w = await start();
+    const device = await testDevice();
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead((store) =>
+      store.registerAthlete({
+        athlete: {
+          id: 'address-first',
+          displayName: 'Rider',
+          createdAt: at,
+          registrationState: 'active',
+        },
+        key: {
+          publicKey: device.publicKey,
+          athleteId: 'address-first',
+          addedAt: at,
+          revokedAt: null,
+        },
+        recoveryCodeSha256s: [],
+      }),
+    );
+    const signed = await w.signIn(device);
+    const eve: Rider = {
+      device,
+      token: signed.body.sessionToken as string,
+      athleteId: 'address-first',
+      recoveryCodes: [],
+    };
+    expect(
+      (
+        await w.call('POST', '/v1/auth/recovery-email', {
+          token: eve.token,
+          body: { address: 'eve@example.org' },
+        })
+      ).status,
+    ).toBe(204);
+    await confirmMailed(w, eve);
+    expect(await codeOf(await ingest(w, eve))).toBe('account_unconfirmed');
+
+    const given = await w.call('POST', '/v1/auth/health-data-consent', {
+      token: eve.token,
+      body: {
+        consentsToHealthData: true,
+        healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+      },
+    });
+    expect(given.status, JSON.stringify(given.body)).toBe(200);
+    const kept = await ingest(w, eve);
+    expect(kept.status, await kept.clone().text()).toBe(200);
+    expect((await manifestOf(w, eve)).map((item) => item.kind)).toContain('activity');
+  });
+
   it('holds a moderator to the consent half only: no address needed, a consent date is', async () => {
     const owner = await testDevice();
     const w = await start({ moderators: { owner: owner.publicKey } });

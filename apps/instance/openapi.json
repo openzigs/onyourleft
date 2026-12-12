@@ -4984,6 +4984,156 @@
         }
       }
     },
+    "/v1/auth/health-data-consent": {
+      "post": {
+        "operationId": "consentToHealthData",
+        "summary": "Give the explicit consent to health data after sign-up (ADR 0105 D-4.5): for an account made before the instance asked for it at sign-up, which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Only `true`, with the wording the app showed — a version this instance knows, as at sign-up. The first consent and its wording are kept; a later one changes neither. Answers the account, read back.",
+        "security": [
+          {
+            "session": []
+          }
+        ],
+        "x-oyl-sealed": "only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "consentsToHealthData": {
+                    "type": "boolean"
+                  },
+                  "healthDataConsentVersion": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "consentsToHealthData",
+                  "healthDataConsentVersion"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "athleteId": {
+                      "type": "string"
+                    },
+                    "displayName": {
+                      "type": "string"
+                    },
+                    "registrationState": {
+                      "type": "string",
+                      "enum": [
+                        "active",
+                        "pending"
+                      ]
+                    },
+                    "adultConfirmedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "moderatorRole": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "publicRooms": {
+                      "type": "object",
+                      "properties": {
+                        "eligible": {
+                          "type": "boolean"
+                        },
+                        "reasons": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "eligible",
+                        "reasons"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "username": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentedAt": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "healthDataConsentVersion": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "athleteId",
+                    "displayName",
+                    "registrationState",
+                    "adultConfirmedAt",
+                    "moderatorRole",
+                    "publicRooms",
+                    "username",
+                    "healthDataConsentedAt",
+                    "healthDataConsentVersion"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/validation_failed"
+          },
+          "401": {
+            "$ref": "#/components/responses/unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/sealed_required"
+          },
+          "404": {
+            "$ref": "#/components/responses/not_found"
+          },
+          "405": {
+            "$ref": "#/components/responses/method_not_allowed"
+          },
+          "413": {
+            "$ref": "#/components/responses/payload_too_large"
+          },
+          "429": {
+            "$ref": "#/components/responses/rate_limited"
+          },
+          "500": {
+            "$ref": "#/components/responses/internal"
+          },
+          "503": {
+            "$ref": "#/components/responses/unavailable"
+          }
+        }
+      }
+    },
     "/v1/auth/leave-session": {
       "post": {
         "operationId": "createLeaveSession",

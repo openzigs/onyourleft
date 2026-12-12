@@ -788,6 +788,18 @@ export interface Identity {
   /** Record the caller's confirmation that they are 18 or over (#775). */
   confirmAdult(caller: Caller, confirmed: unknown): Promise<Outcome<Account>>;
   /**
+   * Record the caller's explicit consent to health data after sign-up (#3974,
+   * ADR 0105 D-4.5): only `true`, and only with a wording this instance knows
+   * (#3515). The first consent and its wording are kept. An account made
+   * before the instance asked for it has no other way to give it, and
+   * {@link writesHeld} holds it until it does.
+   */
+  consentToHealthData(
+    caller: Caller,
+    consents: unknown,
+    version: unknown,
+  ): Promise<Outcome<Account>>;
+  /**
    * Whether the caller's writes are held (#3910, ADR 0105 D-7) — every route
    * `held` `whileUnconfirmed`: only where the sign-up requires usernames
    * (`required`, the hosted instance), and there until the account has a
@@ -1972,6 +1984,21 @@ export function createIdentity(options: IdentityOptions): Identity {
       // is nothing to un-state — the first date is kept. No birth date is asked.
       if (confirmed !== true) return invalid('confirmed', 'must be true');
       await store.confirmAdult(caller.athleteId, seconds());
+      const held = await account(caller.athleteId);
+      return held === undefined ? refuse('not_found') : { ok: true, value: held };
+    },
+
+    async consentToHealthData(caller, consents, version) {
+      // As at sign-up (#3509, #3515): a consent is a statement the rider makes,
+      // and is evidence only with the words they were shown.
+      if (consents !== true) return invalid('consentsToHealthData', 'must be true');
+      if (!isKnownHealthDataConsentVersion(version)) {
+        return invalid(
+          'healthDataConsentVersion',
+          'this instance does not know that wording of the health-data consent',
+        );
+      }
+      await store.recordHealthDataConsent(caller.athleteId, seconds(), version);
       const held = await account(caller.athleteId);
       return held === undefined ? refuse('not_found') : { ok: true, value: held };
     },

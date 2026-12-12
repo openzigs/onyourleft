@@ -12,10 +12,20 @@
 import { act } from 'react';
 import { afterEach, describe, expect, it } from 'vitest';
 
+import { auditAccessibility, formatViolations } from '../a11y/audit';
 import type { SyncReport } from '../instance/sync';
-import type { SyncPort } from '../instance/sync-port';
+import {
+  SYNC_REFUSAL_TEXT,
+  type HealthDataConsentOutcome,
+  type HealthDataConsentState,
+  type SyncPort,
+} from '../instance/sync-port';
+import { HEALTH_DATA_CONSENT } from '../privacy/health-data-consent';
+import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import {
+  HEALTH_CONSENT_OFFER_TEXT,
+  SYNC_CONSENT_MISSING_TEXT,
   SYNC_CONTROL_LABEL,
   SYNC_UNCONFIRMED_TEXT,
   SyncPanel,
@@ -84,6 +94,8 @@ describe('the held sync’s sentence (#3910)', () => {
       availability: () => ({ kind: 'offered' }),
       sync: () => Promise.resolve({ kind: 'synced', report: { ...NOTHING, failures: HELD } }),
       admitKey: () => Promise.resolve({ kind: 'admitted' }),
+      healthDataConsent: () => Promise.resolve('given'),
+      consentToHealthData: () => Promise.reject(new Error('not offered')),
     };
     mounted = await mount(<SyncPanel port={port} />);
     const control = queryAll<HTMLButtonElement>(document.body, 'button').find(
@@ -98,5 +110,139 @@ describe('the held sync’s sentence (#3910)', () => {
     const status = document.querySelector('[role="status"]');
     expect(status?.textContent).toContain(SYNC_UNCONFIRMED_TEXT);
     expect(status?.textContent).not.toContain(syncFailuresText(HELD.length));
+  });
+});
+
+/** A sync port whose sync answers `failures`, and whose account says `consent` (#3974). */
+function heldPort(
+  failures: SyncReport['failures'],
+  consent: HealthDataConsentState,
+  answer: HealthDataConsentOutcome = { kind: 'given' },
+) {
+  const asked = { reads: 0, consents: 0 };
+  const port: SyncPort = {
+    availability: () => ({ kind: 'offered' }),
+    sync: () => Promise.resolve({ kind: 'synced', report: { ...NOTHING, failures } }),
+    admitKey: () => Promise.resolve({ kind: 'admitted' }),
+    healthDataConsent: () => {
+      asked.reads += 1;
+      return Promise.resolve(consent);
+    },
+    consentToHealthData: () => {
+      asked.consents += 1;
+      return Promise.resolve(answer);
+    },
+  };
+  return { port, asked };
+}
+
+function button(text: string): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(document.body, 'button').find(
+    (each) => (each.textContent ?? '').trim() === text,
+  );
+}
+
+async function press(control: HTMLButtonElement | undefined): Promise<void> {
+  expect(control).toBeDefined();
+  await act(async () => {
+    control?.click();
+    await Promise.resolve();
+  });
+  await settle();
+}
+
+/** The panel in a page of its own, so the audit reads a whole page (one `main`, one `h1`). */
+async function syncOnce(port: SyncPort): Promise<void> {
+  mounted = await mount(
+    <main>
+      <h1>Instance</h1>
+      <SyncPanel port={port} />
+    </main>,
+  );
+  await press(button(SYNC_CONTROL_LABEL));
+}
+
+const consentBox = (): HTMLInputElement | null =>
+  document.querySelector<HTMLInputElement>('input[type="checkbox"]');
+
+describe('the consent to health data after sign-up (#3974)', () => {
+  it('names the consent only when a held sync’s account has none', () => {
+    expect(syncFailureNotice(HELD, 'missing')).toBe(SYNC_CONSENT_MISSING_TEXT);
+    expect(syncFailureNotice(HELD, 'given')).toBe(SYNC_UNCONFIRMED_TEXT);
+    // An account that could not be read is not said to lack the consent.
+    expect(syncFailureNotice(HELD, 'unknown')).toBe(SYNC_UNCONFIRMED_TEXT);
+    // Nothing held: the consent is not this sync's problem.
+    const other = [{ kind: 'activity', key: 'ride-2', reason: 'no-answer' }] as const;
+    expect(syncFailureNotice(other, 'missing')).toBe(syncFailuresText(1));
+  });
+
+  it('asks the account only after a held sync', async () => {
+    const { port, asked } = heldPort(
+      [{ kind: 'activity', key: 'ride-2', reason: 'no-answer' }],
+      'missing',
+    );
+    await syncOnce(port);
+    expect(asked.reads).toBe(0);
+    expect(document.body.textContent).not.toContain(HEALTH_CONSENT_OFFER_TEXT.heading);
+  });
+
+  it('keeps the address sentence, and offers no consent, when the account has it', async () => {
+    const { port, asked } = heldPort(HELD, 'given');
+    await syncOnce(port);
+    expect(asked.reads).toBe(1);
+    const status = document.querySelector('[role="status"]');
+    expect(status?.textContent).toContain(SYNC_UNCONFIRMED_TEXT);
+    expect(document.body.textContent).not.toContain(HEALTH_CONSENT_OFFER_TEXT.heading);
+    expect(consentBox()).toBeNull();
+  });
+
+  it('names the consent and offers it, in the sign-up’s words, unticked, and sends it only once ticked', async () => {
+    const { port, asked } = heldPort(HELD, 'missing');
+    await syncOnce(port);
+    const status = document.querySelector('[role="status"]');
+    expect(status?.textContent).toContain(SYNC_CONSENT_MISSING_TEXT);
+    expect(status?.textContent).not.toContain(SYNC_UNCONFIRMED_TEXT);
+    expect(document.body.textContent).toContain(HEALTH_CONSENT_OFFER_TEXT.heading);
+    expect(document.body.textContent).toContain(HEALTH_DATA_CONSENT.label);
+    expect(document.body.textContent).toContain(HEALTH_DATA_CONSENT.hint);
+    const link = queryAll<HTMLAnchorElement>(document.body, 'a').find(
+      (each) => each.textContent === HEALTH_DATA_CONSENT.pageLink,
+    );
+    expect(link?.getAttribute('href')).toBe(CONSUMER_HEALTH_DATA_URL);
+    const violations = auditAccessibility(document);
+    expect(formatViolations(violations)).toBe('');
+
+    // Unticked, the control sends nothing.
+    expect(consentBox()?.checked).toBe(false);
+    expect(button(HEALTH_CONSENT_OFFER_TEXT.control)?.disabled).toBe(true);
+    await press(button(HEALTH_CONSENT_OFFER_TEXT.control));
+    expect(asked.consents).toBe(0);
+
+    await act(async () => {
+      consentBox()?.click();
+      await Promise.resolve();
+    });
+    expect(button(HEALTH_CONSENT_OFFER_TEXT.control)?.disabled).toBe(false);
+    await press(button(HEALTH_CONSENT_OFFER_TEXT.control));
+    expect(asked.consents).toBe(1);
+    expect(document.body.textContent).toContain(HEALTH_CONSENT_OFFER_TEXT.given);
+    expect(button(HEALTH_CONSENT_OFFER_TEXT.control)).toBeUndefined();
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('says why when the instance did not record it, and keeps the offer', async () => {
+    const { port } = heldPort(HELD, 'missing', {
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['consent-not-given'],
+    });
+    await syncOnce(port);
+    await act(async () => {
+      consentBox()?.click();
+      await Promise.resolve();
+    });
+    await press(button(HEALTH_CONSENT_OFFER_TEXT.control));
+    expect(document.body.textContent).toContain(SYNC_REFUSAL_TEXT['consent-not-given']);
+    expect(document.body.textContent).not.toContain(HEALTH_CONSENT_OFFER_TEXT.given);
+    expect(button(HEALTH_CONSENT_OFFER_TEXT.control)).toBeDefined();
   });
 });

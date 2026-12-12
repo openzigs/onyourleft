@@ -311,3 +311,75 @@ describe('admitting a key (#1195, #898)', () => {
     expect(net.seen).toEqual([]);
   });
 });
+
+describe('the consent to health data, after sign-up (#3974)', () => {
+  it('reads the account’s consent, gives it sealed, and reads it back', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    net.seen.length = 0;
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+    expect(await on.sync.consentToHealthData()).toEqual({ kind: 'given' });
+    expect(await on.sync.healthDataConsent()).toBe('given');
+    // Sealed, every request: the account and the consent are D-7's.
+    expect(new Set(net.seen)).toEqual(new Set(['GET /v1/instance/keys', 'POST /v1/sealed']));
+  });
+
+  it('says it was not recorded when the instance does not answer', async () => {
+    const w = await world();
+    const net = wire(w);
+    const on = await device(net.send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    net.resetCount();
+    net.drop.add(1);
+    expect(await on.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['consent-not-given'],
+    });
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+  });
+
+  it('says it was not recorded when something else answers in the instance’s place', async () => {
+    const w = await world();
+    const net = wire(w);
+    let refuseConsent = false;
+    // A proxy's 503 for the sealed request, where the instance would have answered.
+    const send: InstanceSend = (url, init) =>
+      refuseConsent && init.method === 'POST' && new URL(url).pathname === '/v1/sealed'
+        ? Promise.resolve(new Response('Service Unavailable', { status: 503 }))
+        : net.send(url, init);
+    const on = await device(send);
+    await importRides(on.harness, []);
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refuseConsent = true;
+    expect(await on.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['consent-not-given'],
+    });
+    refuseConsent = false;
+    expect(await on.sync.healthDataConsent()).toBe('missing');
+  });
+
+  it('sends nothing from a copy a website served', async () => {
+    const w = await world();
+    const net = wire(w);
+    const local = await device(net.send);
+    await importRides(local.harness, []);
+    await local.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    const website = await device(net.send, LOADED_FROM_A_WEBSITE);
+    for (const key of [INSTANCE_ACCOUNT_STORAGE_KEY, INSTANCE_SESSION_STORAGE_KEY]) {
+      const value = local.storage.getItem(key);
+      if (value !== null) website.storage.setItem(key, value);
+    }
+    net.seen.length = 0;
+    expect(await website.sync.healthDataConsent()).toBe('unknown');
+    expect(await website.sync.consentToHealthData()).toEqual({
+      kind: 'refused',
+      text: WEB_BUILD_TEXT,
+    });
+    expect(net.seen).toEqual([]);
+  });
+});

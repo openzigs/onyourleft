@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs';
 
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from './auth/health-data-consent.ts';
 import { errorBody, ERROR_CODES } from './errors.ts';
 import { LINK_PURPOSE, RECOVER_PURPOSE } from '@onyourleft/domain';
 
@@ -352,6 +353,11 @@ const HAPPY_CALLS: Readonly<Record<string, HappyCall>> = {
     send(world, 'GET', '/v1/auth/account', (await signedIn(world)).token),
   confirmAdult: async (world) =>
     send(world, 'POST', '/v1/auth/adult', (await signedIn(world)).token, { confirmed: true }),
+  consentToHealthData: async (world) =>
+    send(world, 'POST', '/v1/auth/health-data-consent', (await signedIn(world)).token, {
+      consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+    }),
   listPendingRegistrations: async (world) => {
     await pendingAthlete(world);
     return send(world, 'GET', '/v1/moderation/registrations', await moderatorToken(world));

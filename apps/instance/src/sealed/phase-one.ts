@@ -100,6 +100,8 @@ export const PHASE_ONE_SEALED_ROUTES: readonly PhaseOneRoute[] = [
   only('POST', '/v1/auth/recover/email', 'Asking for a mailed token'),
   // #3509 (ADR 0105 D-2.2): born sealed.
   only('POST', '/v1/auth/username', 'Choosing a username'),
+  // #3974 (ADR 0105 D-4.5): born sealed.
+  only('POST', '/v1/auth/health-data-consent', 'Giving the consent to health data'),
   // Registering a new athlete (`POST /v1/auth/session` for a new key) was
   // phase 1's; phase 2 seals every sign-in, so the route is on its list.
   only('POST', '/v1/auth/recovery-email', 'Giving a recovery address'),

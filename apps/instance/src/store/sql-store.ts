@@ -3216,6 +3216,13 @@ export interface SqlStore {
 
   /** Record that the athlete confirmed they are 18 or over (#775). The first date is kept. */
   confirmAdult(athleteId: string, at: number): Promise<boolean>;
+  /**
+   * Record the athlete's explicit consent to health data after sign-up
+   * (#3974, ADR 0105 D-4.5), with the wording they agreed to — a version the
+   * identity has already checked. The first consent is kept, its date and its
+   * wording together: a later one changes neither.
+   */
+  recordHealthDataConsent(athleteId: string, at: number, version: string): Promise<void>;
   /** The moderators' approval queue: every athlete awaiting approval, oldest first (#775). */
   listPendingAthletes(): Promise<readonly AthleteRecord[]>;
   /** How many athletes are in each standing, rooms are open and jobs wait or run (#2604). Counts only. */
@@ -8290,6 +8297,18 @@ function storeOver(
           .where('id', '=', athleteId)
           .executeTakeFirst();
         return updated.numUpdatedRows > 0n;
+      }),
+
+    recordHealthDataConsent: (athleteId, at, version) =>
+      exclusive(async () => {
+        // Both columns or neither, and only where none is held: the date a
+        // rider consented stays beside the words they consented to.
+        await db
+          .updateTable('athlete')
+          .set({ health_data_consented_at: at, health_data_consent_version: version })
+          .where('id', '=', athleteId)
+          .where('health_data_consented_at', 'is', null)
+          .execute();
       }),
 
     listPendingAthletes: () =>

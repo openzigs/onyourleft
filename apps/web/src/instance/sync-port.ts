@@ -56,6 +56,7 @@ import type { ActivityId, ActivityStore, AthleteId } from '@onyourleft/store';
 import { webCryptoSha256, webCryptoVerifier } from '@onyourleft/store';
 
 import { heldInstanceSession, heldSealedSession, type SealingDependencies } from './instance-port';
+import { HEALTH_DATA_CONSENT_VERSION } from '../privacy/health-data-consent';
 import { sealedRouteGate } from './instance-pin';
 import { readInstanceAccount } from './sign-in';
 import {
@@ -108,6 +109,15 @@ export type SyncOutcome =
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
 
+/**
+ * Whether the account holds the consent to health data (#3974), from
+ * `GET /v1/auth/account`: `unknown` when it could not be read.
+ */
+export type HealthDataConsentState = 'given' | 'missing' | 'unknown';
+
+export type HealthDataConsentOutcome =
+  { readonly kind: 'given' } | { readonly kind: 'refused'; readonly text: string };
+
 /** What the sync panel may ask. */
 export interface SyncPort {
   /** Whether to draw a sync control at all — from this device's storage, sending nothing. */
@@ -119,6 +129,18 @@ export interface SyncPort {
    * the screen only after the rider confirmed it; never from what an instance said.
    */
   admitKey(publicKey: string): Promise<AdmitOutcome>;
+  /**
+   * Whether the account holds the consent to health data (#3974), sealed:
+   * asked only after the instance held a sync (`account_unconfirmed`), so the
+   * panel names the consent only when it is what is missing.
+   */
+  healthDataConsent(): Promise<HealthDataConsentState>;
+  /**
+   * Give the consent to health data after sign-up (#3974, ADR 0105 D-4.5),
+   * sealed, in the wording the panel showed: called only from the rider's
+   * own press of the panel's consent control.
+   */
+  consentToHealthData(): Promise<HealthDataConsentOutcome>;
 }
 
 /**
@@ -133,6 +155,10 @@ export const SYNC_REFUSAL_TEXT = {
     'and connect again.',
   other: 'The instance refused to sync, so nothing was synced. Nothing on this device was changed.',
   'not-a-key': 'That is not a device key this app can trust.',
+  /** #3974: the consent to health data was not recorded. ⚠️ DRAFT wording for the owner. */
+  'consent-not-given':
+    'The instance did not record your consent, so it still keeps nothing you sync. Try again ' +
+    'when it is running and this device is online.',
 } as const;
 
 /** A key, shortened to what a rider can compare by eye — as the Instance screen shows it. */
@@ -221,6 +247,41 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
         running = undefined;
       });
       return running;
+    },
+    healthDataConsent: async () => {
+      try {
+        const held = await session();
+        if (held.kind === 'closed') return 'unknown';
+        const answer = await held.sealed.call('GET', '/v1/auth/account', { token: held.token });
+        if (answer.status !== 200) return 'unknown';
+        const at = (answer.body as { healthDataConsentedAt?: unknown } | null)
+          ?.healthDataConsentedAt;
+        return typeof at === 'number' ? 'given' : at === null ? 'missing' : 'unknown';
+      } catch {
+        return 'unknown';
+      }
+    },
+    consentToHealthData: async () => {
+      const refused = { kind: 'refused', text: SYNC_REFUSAL_TEXT['consent-not-given'] } as const;
+      try {
+        const held = await session();
+        if (held.kind === 'closed') return { kind: 'refused', text: held.text };
+        const answer = await held.sealed.call('POST', '/v1/auth/health-data-consent', {
+          token: held.token,
+          body: {
+            consentsToHealthData: true,
+            healthDataConsentVersion: HEALTH_DATA_CONSENT_VERSION,
+          },
+        });
+        if (answer.status === 401)
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        // Read back from the instance's answer: a 200 that holds no date is not a consent.
+        const at = (answer.body as { healthDataConsentedAt?: unknown } | null)
+          ?.healthDataConsentedAt;
+        return answer.status === 200 && typeof at === 'number' ? { kind: 'given' } : refused;
+      } catch {
+        return refused;
+      }
     },
     admitKey: async (publicKey) => {
       if (!isHexOfLength(publicKey, 32)) {
