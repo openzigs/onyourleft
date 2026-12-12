@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
@@ -125,9 +126,10 @@ export function EraseAccountPanel({
   readonly port: Pick<StatementsPort, 'eraseAccount'>;
   readonly onErased: () => void;
 }): JSX.Element {
+  const heading = usePanelHeading('oyl-instance-erase');
   return (
-    <section className="oyl-panel" aria-labelledby="oyl-instance-erase">
-      <h2 id="oyl-instance-erase">{ERASE_ACCOUNT_TEXT.heading}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{ERASE_ACCOUNT_TEXT.heading}</h2>
       <p>{ERASE_ACCOUNT_TEXT.intro}</p>
       <EraseAccountControl port={port} words={ERASE_ACCOUNT_TEXT} onErased={onErased} />
     </section>

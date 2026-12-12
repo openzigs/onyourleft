@@ -137,6 +137,29 @@ describe('#2293 — the built-in circuits in the chooser', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 
+  it('mark a chosen circuit as chosen: the radio says checked, and the tick and word stay out of its name — #3587', async () => {
+    await game([OUT]);
+    const radio = circuitRadio();
+    expect(radio).toBeDefined();
+    if (radio === undefined) return;
+    await activateWithKeyboard(radio);
+    await settle();
+    const chosen = circuitRadio();
+    expect(chosen?.checked).toBe(true);
+    // The name a screen reader announces is the circuit's alone…
+    const label = document.querySelector(`label[for="${chosen?.id ?? ''}"]`);
+    expect(label?.textContent).toBe(FIXTURE.name);
+    // …and the mark beside or under it is for the eye: in the chosen card,
+    // hidden from assistive technology, outside the heading that names it.
+    const card = chosen?.closest('.oyl-chooser__card');
+    const mark = card?.querySelector('.oyl-chooser__chosen');
+    expect(mark?.textContent).toBe('Chosen');
+    expect(mark?.getAttribute('aria-hidden')).toBe('true');
+    expect(card?.querySelector('h3')?.contains(mark ?? null)).toBe(false);
+    expect(queryAll(document.body, '.oyl-chooser__chosen')).toHaveLength(1);
+    expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
   it('carry the OpenStreetMap credit, and a link to the licence that says where it goes', async () => {
     await game([OUT]);
     const credit = document.querySelector('[data-credit="circuits"]');

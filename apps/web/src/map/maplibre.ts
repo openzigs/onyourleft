@@ -93,6 +93,11 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { Protocol } from 'pmtiles';
 
 import { BASEMAP_SOURCE_ID, TRACK_LAYER_ID, TRACK_SOURCE_ID } from './basemap';
+import {
+  DIRECTION_ARROW_IMAGE,
+  directionArrowImage,
+  directionArrowLayer,
+} from './direction-arrows';
 import type {
   MapCreateOptions,
   MapPanDirection,
@@ -182,6 +187,7 @@ function fullStyle(
   options: MapViewOptions,
   track: TrackFeature | undefined,
   editable = false,
+  arrows = false,
 ): StyleSpecification {
   return {
     ...options.style,
@@ -214,6 +220,8 @@ function fullStyle(
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': options.trackColour, 'line-width': 3 },
       },
+      // #3183: which way the line runs, on a map a route is drawn on.
+      ...(arrows ? [directionArrowLayer(TRACK_SOURCE_ID, options.trackColour)] : []),
     ],
   } as StyleSpecification;
 }
@@ -304,6 +312,9 @@ const TRACK_HIT_LAYER_ID = 'oyl-track-hit';
 
 /** The class every planner marker carries (#2006), and what a tap on one is told apart by. */
 const WAYPOINT_CLASS = 'oyl-map__waypoint';
+
+/** The selected waypoint's marker (#3183): `theme.css` rings it. */
+const SELECTED_CLASS = `${WAYPOINT_CLASS}--selected`;
 
 function positionOf(lngLat: LngLat): GeographicPosition {
   return geographicPosition(degreesLatitude(lngLat.lat), degreesLongitude(lngLat.lng));
@@ -490,6 +501,7 @@ function editing(
             held.getElement().setAttribute('aria-label', waypoint.label);
           } else {
             held.getElement().textContent = waypoint.label;
+            held.getElement().classList.toggle(SELECTED_CLASS, waypoint.selected === true);
           }
           continue;
         }
@@ -523,6 +535,7 @@ function editing(
           }
         } else {
           element.textContent = waypoint.label;
+          element.classList.toggle(SELECTED_CLASS, waypoint.selected === true);
         }
         const marker = new Marker({
           element,
@@ -534,6 +547,15 @@ function editing(
         marker.on('dragend', () => {
           handlers?.moveWaypoint(waypoint.id, positionOf(marker.getLngLat()));
         });
+        // #3183: a tap on a numbered waypoint selects it. MapLibre takes the
+        // marker out of hit testing while it is dragged, so a drag never
+        // reaches this; the map's own `click` above ignores the marker.
+        if (!pin) {
+          const id = waypoint.id;
+          marker.on('click', () => {
+            handlers?.selectWaypoint?.(id);
+          });
+        }
         markers.set(waypoint.id, marker);
       }
     },
@@ -546,13 +568,15 @@ const renderer: MapRenderer = {
     let current: TrackFeature | undefined;
     const editable = options.explorable === true && options.editable === true;
     const direct = editable ? options.direct : undefined;
+    /** The planner's and the editor's map show which way the line runs (#3183). */
+    const arrows = editable && direct === undefined;
     const map = new MapLibreMap({
       container,
       // The style is built by `basemap.ts` from configuration and is never
       // fetched from a URL. `basemap.test.ts` asserts every origin it names is
       // the configured one; a `style: 'https://…/style.json'` here would put
       // that back outside the assertion's reach.
-      style: fullStyle(options, current, editable),
+      style: fullStyle(options, current, editable, arrows),
       ...(direct !== undefined
         ? DIRECT
         : options.explorable === true
@@ -598,6 +622,18 @@ const renderer: MapRenderer = {
     });
     /** The planner's pointer, on an editable map only (#2006). */
     const edit = editable ? editing(map, direct !== undefined) : undefined;
+    // #3183: the chevron is made here rather than fetched (`direction-arrows.ts`),
+    // and asked for again by a style handed over later. ⚠️ A resolver, not a
+    // `styleimagemissing` listener: in MapLibre 6 that event fires only after
+    // the request has been answered, so an image added from it is too late for
+    // the tile that asked and the chevrons were never drawn (found by
+    // `map.browser.spec.ts` §"direction chevrons").
+    if (arrows) {
+      map.setMissingStyleImageResolver((id) => {
+        if (id !== DIRECTION_ARROW_IMAGE || map.hasImage(DIRECTION_ARROW_IMAGE)) return;
+        map.addImage(DIRECTION_ARROW_IMAGE, directionArrowImage(), { sdf: true });
+      });
+    }
 
     /**
      * The line, handed over before the style had loaded, waiting for it.
@@ -719,7 +755,7 @@ const renderer: MapRenderer = {
         // URL, is kept rather than rebuilt. Before the first
         // style has loaded MapLibre cannot diff, warns once, and rebuilds
         // from this object instead — which still carries the line.
-        map.setStyle(fullStyle(next, current, editable));
+        map.setStyle(fullStyle(next, current, editable, arrows));
       },
       destroy(): void {
         map.remove();

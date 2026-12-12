@@ -82,6 +82,7 @@ import {
   analysisJobRequest,
   cancelJob,
   followJob,
+  readSentRecord,
   startJob,
   type InstanceJobSource,
   type JobEvent,
@@ -109,6 +110,9 @@ export interface RideAnalysisStore extends RideInputStore {
 
 /** Where this device notes the jobs it started and has not seen end (#1102). Ids only. */
 export const PENDING_JOBS_STORAGE_KEY = 'oyl.analysis.pending-jobs.v1';
+
+/** A job id the store keeps with a write-up (#1741, `@onyourleft/store` §`rideWriteUpProblem`). */
+const STORED_JOB_ID = /^[0-9a-f]{32}$/;
 
 /**
  * What *Erase everything* does about the pending-job note: removes it. The note
@@ -525,6 +529,10 @@ export function createInstanceAnalysis(options: InstanceAnalysisOptions): Instan
         includedPose: job.includedPose,
         missingSections: [],
         writtenAt: options.now(),
+        // #1741: so the ride's page can ask what the job sent. An id the store
+        // would refuse — an instance that mints its own kind — is left off,
+        // rather than losing the write-up for it.
+        ...(STORED_JOB_ID.test(job.jobId) ? { instanceJobId: job.jobId } : {}),
       });
     } catch {
       // Still pending: opening the ride again replays the job and tries again.
@@ -738,6 +746,12 @@ export function createInstanceAnalysis(options: InstanceAnalysisOptions): Instan
       const session = await options.session();
       if (session.kind === 'closed') return;
       await cancelJob(session, job.jobId);
+    },
+
+    async sentRecord(jobId) {
+      const session = await options.session();
+      if (session.kind === 'closed') return { kind: 'unreadable' };
+      return readSentRecord(session, jobId);
     },
   };
 }

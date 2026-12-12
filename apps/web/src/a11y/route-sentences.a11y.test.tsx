@@ -439,6 +439,11 @@ const BEFORE_3648 = join(
   dirname(fileURLToPath(import.meta.url)),
   'route-sentences.transfer-before-3648.json',
 );
+/** #3650: Instance's two records as they stood on `main` at `6d82eec0c`, before the move. */
+const BEFORE_3650 = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'route-sentences.instance-before-3650.json',
+);
 const RECORDING = process.env['OYL_RECORD_ROUTE_SENTENCES'] === '1';
 
 let mounted: Mounted | undefined;
@@ -510,7 +515,7 @@ async function sentencesFor(
   // #3642, #3648: a route whose list is its own parts — Settings' groups,
   // Files' jobs — has every part walked by `selectionSentences`, each under its
   // own key, so the fixture's one selection is not added here.
-  if (everySelection(route) !== undefined) return sentences;
+  if (everySelection(route, data === 'populated') !== undefined) return sentences;
   // #670: on a list–detail route an item's own sentences — its facts, its
   // actions — render on the SAME route once it is selected, where they used
   // to be columns of the list. The union is what the route renders.
@@ -533,7 +538,7 @@ function selectionKey(route: RouteDefinition, data: 'empty' | 'populated', id: s
 /** Every part key of every route {@link everySelection} walks, both ways. */
 function selectionKeys(data: 'empty' | 'populated'): string[] {
   return ALL_ROUTES.flatMap((route) =>
-    (everySelection(route) ?? []).map((id) => selectionKey(route, data, id)),
+    (everySelection(route, data === 'populated') ?? []).map((id) => selectionKey(route, data, id)),
   );
 }
 
@@ -555,13 +560,17 @@ async function selectionSentences(
 ): Promise<Record<string, string[]>> {
   const record: Record<string, string[]> = {};
   const main = await open(route, data === 'populated');
-  await visitEverySelection(route, (id) => {
-    const detail = main.querySelector('[data-oyl-pane="detail"]');
-    if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
-    const shown = detail.cloneNode(true) as Element;
-    for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
-    record[selectionKey(route, data, id)] = sentencesIn(shown);
-  });
+  await visitEverySelection(
+    route,
+    (id) => {
+      const detail = main.querySelector('[data-oyl-pane="detail"]');
+      if (detail === null) throw new Error(`${route.id} → ${id}: no detail pane`);
+      const shown = detail.cloneNode(true) as Element;
+      for (const hidden of shown.querySelectorAll('[hidden]')) hidden.remove();
+      record[selectionKey(route, data, id)] = sentencesIn(shown);
+    },
+    data === 'populated',
+  );
   return record;
 }
 
@@ -602,7 +611,7 @@ async function recordRoute(
   const record: Record<string, string[]> = {
     [key(route, data)]: await walkThenUnmount(() => sentencesFor(route, data)),
   };
-  if (everySelection(route) !== undefined) {
+  if (everySelection(route, data === 'populated') !== undefined) {
     Object.assign(record, await walkThenUnmount(() => selectionSentences(route, data)));
   }
   return record;
@@ -720,7 +729,7 @@ describe('#666 — every sentence a route rendered on main still renders on it',
 
         // #3642, #3648: each Settings group and each Files job, held to its
         // own record as a route is.
-        for (const id of everySelection(route) ?? []) {
+        for (const id of everySelection(route, data === 'populated') ?? []) {
           const part = selectionKey(route, data, id);
           it(`${part.replace(` ${data}/`, ' → ')}, ${data}`, () => {
             const rendered = new Set(now[part]);
@@ -781,7 +790,9 @@ describe('#666 — every sentence a route rendered on main still renders on it',
   function renderedAnywhere(route: RouteDefinition, data: 'empty' | 'populated'): Set<string> {
     return new Set([
       ...(now[key(route, data)] ?? []),
-      ...(everySelection(route) ?? []).flatMap((id) => now[selectionKey(route, data, id)] ?? []),
+      ...(everySelection(route, data === 'populated') ?? []).flatMap(
+        (id) => now[selectionKey(route, data, id)] ?? [],
+      ),
     ]);
   }
 
@@ -822,6 +833,28 @@ describe('#666 — every sentence a route rendered on main still renders on it',
           expect(rendered.has(reworded), `“${reworded}” does not render`).toBe(true);
         }
       });
+    });
+  }
+
+  /*
+   * #3650's move, held for good, written before the move: every sentence the
+   * Instance screen rendered as one page on `main` at `6d82eec0c` —
+   * `route-sentences.instance-before-3650.json`, that commit's two records
+   * copied unchanged but for #903's one rewording on `main` since (the
+   * Discord id sentence, as `route-sentences.snapshot.json` took it) —
+   * renders on Instance now: in the list, in some section, or in what the
+   * server receives under them. #3650 reworded nothing.
+   */
+  for (const data of ['empty', 'populated'] as const) {
+    it(`instance, ${data}: every sentence of the one page before #3650 renders in the list or a section`, () => {
+      const route = routeById('instance');
+      const before = (
+        JSON.parse(readFileSync(BEFORE_3650, 'utf8')) as Record<string, readonly string[]>
+      )[key(route, data)];
+      expect(before?.length, 'the record before #3650 is empty').toBeGreaterThan(40);
+      const rendered = renderedAnywhere(route, data);
+      const lost = (before ?? []).filter((sentence) => !rendered.has(sentence));
+      expect(lost, 'sentences Instance rendered before #3650 and no longer does').toEqual([]);
     });
   }
 

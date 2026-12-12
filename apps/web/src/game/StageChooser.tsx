@@ -1851,27 +1851,30 @@ function RouteCard(props: {
           props.onPick(route.id);
         }}
       />
-      <h3 className="oyl-chooser__name tw:my-sm tw:mx-0 tw:text-md tw:wrap-anywhere">
-        <label htmlFor={radioId} className="tw:cursor-pointer">
-          {route.name}
-        </label>
-      </h3>
-      {/*
-        ⚠️ #1011: the chosen tile is told by more than colour — the
-        radio's dot, the doubled border, and THIS: a tick and a word.
-        Hidden from assistive technology, because the radio already
-        says "checked"; it is for the eye, and it survives a forced
-        palette, which flattens the border's colour.
-      */}
-      {props.chosen ? (
-        <span
-          className="oyl-chooser__chosen tw:inline-flex tw:items-center tw:gap-xs tw:mr-md tw:text-accent-text"
-          aria-hidden="true"
-        >
-          <Check focusable="false" />
-          Chosen
-        </span>
-      ) : undefined}
+      {/* #3587: the name and the chosen mark share one row only while the whole name fits beside it. */}
+      <div className="oyl-chooser__head tw:flex tw:flex-wrap tw:items-center tw:gap-x-sm tw:gap-y-xs tw:py-sm tw:pr-md">
+        <h3 className="oyl-chooser__name tw:m-0 tw:text-md tw:wrap-anywhere">
+          <label htmlFor={radioId} className="tw:cursor-pointer">
+            {route.name}
+          </label>
+        </h3>
+        {/*
+          ⚠️ #1011: the chosen tile is told by more than colour — the
+          radio's dot, the doubled border, and THIS: a tick and a word.
+          Hidden from assistive technology, because the radio already
+          says "checked"; it is for the eye, and it survives a forced
+          palette, which flattens the border's colour.
+        */}
+        {props.chosen ? (
+          <span
+            className="oyl-chooser__chosen tw:inline-flex tw:items-center tw:gap-xs tw:text-accent-text"
+            aria-hidden="true"
+          >
+            <Check focusable="false" />
+            Chosen
+          </span>
+        ) : undefined}
+      </div>
       <ProfileShape
         className="oyl-chooser__shape tw:col-span-full tw:block tw:w-full"
         profile={route.profile}

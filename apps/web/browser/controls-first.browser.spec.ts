@@ -2632,6 +2632,229 @@ test.describe('#3134 — the route planner’s map moves by touch on the landsca
     // A drag is not a tap: it picked no second place, so there is still no B.
     expect(Object.keys(await markers(page))).toEqual([label]);
   });
+
+  /**
+   * #3183 — the UI evaluation of PR 3149 on the tablet: a 28 px marker whose
+   * element was its whole hit area, so a drag begun 20 px from its centre
+   * panned the map; a row of buttons above the map that wrapped as the route
+   * grew, so the map dropped 45 px between one tap and the next; and no way to
+   * select a waypoint on the map. Measured here on the same tablet, by touch.
+   */
+  test.describe('#3183 — the planner’s markers and map on a touch screen', () => {
+    /** Where the canvas's top is on the PAGE, so a scroll does not read as a move. */
+    async function canvasTopOnPage(page: Page): Promise<number> {
+      return page.evaluate(() => {
+        const canvas = document.querySelector('main .oyl-map canvas');
+        if (canvas === null) throw new Error('no map canvas');
+        return canvas.getBoundingClientRect().top + globalThis.scrollY;
+      });
+    }
+
+    test('a marker is a 48 px target round its 28 px disc', async ({ page }) => {
+      await plannerWithOne(page);
+      const seen = await page.evaluate(() => {
+        const marker = document.querySelector('main .oyl-map .oyl-map__waypoint');
+        if (marker === null) throw new Error('no marker');
+        const box = marker.getBoundingClientRect();
+        const disc = getComputedStyle(marker, '::before');
+        return { width: box.width, height: box.height, disc: [disc.width, disc.height] };
+      });
+      console.log(`[#3183] marker ${JSON.stringify(seen)}`);
+      expect(seen.width).toBeGreaterThanOrEqual(48);
+      expect(seen.height).toBeGreaterThanOrEqual(48);
+      expect(seen.disc).toEqual(['28px', '28px']);
+    });
+
+    test('a drag begun 20 px from a marker’s centre moves the waypoint, not the map', async ({
+      page,
+    }) => {
+      const { canvas, before } = await plannerWithOne(page);
+      await page.touchscreen.tap(
+        canvas.x + canvas.width / 2 - 120,
+        canvas.y + canvas.height / 2 - 60,
+      );
+      await expect(onMap(page)).toHaveCount(2);
+      const second = await settled(page, '2');
+      const drag = { x: 60, y: 70 };
+      const from = { x: canvas.x + before.x + 20, y: canvas.y + before.y };
+      await touch(page, [from], [{ x: from.x + drag.x, y: from.y + drag.y }]);
+      const moved = await settled(page, '1');
+      const stayed = await settled(page, '2');
+      console.log(
+        `[#3183] 20 px off centre: marker 1 ${JSON.stringify(before)} → ${JSON.stringify(moved)}, ` +
+          `marker 2 ${JSON.stringify(second)} → ${JSON.stringify(stayed)}`,
+      );
+      const carried = { x: before.x + drag.x, y: before.y + drag.y };
+      expect(apart(moved, carried), 'the waypoint did not follow the finger').toBeLessThan(5);
+      expect(apart(stayed, second), 'the map moved under the waypoint').toBeLessThan(3);
+      await expect(listed(page)).toHaveCount(2);
+    });
+
+    /*
+     * At the tablet and at the phone. The tablet is where the evaluation saw
+     * it, on the tablet's fonts; in this Chromium the old row wraps only in the
+     * phone's narrower column, so the phone is where the old layout fails here.
+     */
+    /*
+     * And at the phone with the strip's text drawn wider, as CI's Linux fonts
+     * draw it wider than a Mac's: there the distance once wrapped in a column
+     * beside *Routing…* and the map dropped a line, while the plain phone
+     * passed on a Mac (owner's ruling of 2026-12-11). Letter spacing widens
+     * the text on any machine, where a named font would exist on only some.
+     */
+    for (const [viewport, wide] of [
+      [landscape, false],
+      [PHONE, false],
+      [PHONE, true],
+    ] as const) {
+      test(`the map stays where it is as Undo, Reverse and Close the loop appear, at a ${viewport?.name ?? 'missing viewport'}${wide ? ', its text drawn wider' : ''}`, async ({
+        page,
+      }) => {
+        if (viewport === undefined) throw new Error('no landscape tablet');
+        await open(page, viewport, 'data=empty');
+        if (wide) {
+          await page.addStyleTag({
+            content: '.oyl-planner__summary { letter-spacing: 0.12em; }',
+          });
+        }
+        await visit(page, routeById('route-builder'));
+        await expect(page.locator('main .oyl-map canvas')).toHaveCount(1);
+        await page.locator('main .oyl-map').scrollIntoViewIfNeeded();
+        const canvas = await mapCanvas(page);
+        const top = await canvasTopOnPage(page);
+        const taps = [
+          { x: canvas.width / 2 + 110, y: canvas.height / 2 + 50 },
+          { x: canvas.width / 2 - 120, y: canvas.height / 2 - 60 },
+          { x: canvas.width / 2 + 100, y: canvas.height / 2 - 90 },
+        ];
+        const tops: number[] = [];
+        for (const [index, aimed] of taps.entries()) {
+          // Aimed where the canvas was before the first tap: the rider does not re-aim.
+          await page.touchscreen.tap(canvas.x + aimed.x, canvas.y + aimed.y);
+          await expect(onMap(page)).toHaveCount(index + 1);
+          tops.push(await canvasTopOnPage(page));
+        }
+        await expect(
+          page.locator('main').getByRole('button', { name: 'Close the loop' }),
+        ).toHaveCount(1);
+        // The third marker is where the third tap was aimed: the map had not moved under it.
+        const third = await settled(page, '3');
+        console.log(
+          `[#3183] ${viewport.name}: canvas top ${top.toFixed(1)} → ` +
+            `${tops.map((each) => each.toFixed(1)).join(', ')}; third marker ${JSON.stringify(third)}`,
+        );
+        for (const each of tops) expect(Math.abs(each - top), 'the map moved').toBeLessThan(0.5);
+        expect(apart(third, taps[2]!), 'the third waypoint from its tap').toBeLessThan(3);
+        if (viewport === PHONE) {
+          // *Routing…* never shows here, so its line is measured empty: a line
+          // tall, so the map does not drop when a leg is out (owner, 2026-12-11).
+          const routing = await page.evaluate(() => {
+            const slot = document.querySelector('main .oyl-planner__routing');
+            if (slot === null) throw new Error('no Routing… slot');
+            return {
+              text: slot.textContent,
+              height: slot.getBoundingClientRect().height,
+              line: Number.parseFloat(getComputedStyle(slot).lineHeight),
+            };
+          });
+          expect(routing.text, 'Routing… is not showing').toBe('');
+          expect(routing.height, 'the empty Routing… line keeps its height').toBeGreaterThanOrEqual(
+            routing.line - 0.5,
+          );
+        }
+      });
+    }
+
+    test('a tap on a marker, or 20 px off it, selects it and offers Delete beside the map', async ({
+      page,
+    }) => {
+      const { canvas, before } = await plannerWithOne(page);
+      const actions = page.locator('main .oyl-planner__actions');
+      await expect(actions.getByRole('button', { name: 'Delete waypoint 1' })).toHaveCount(0);
+      await page.touchscreen.tap(canvas.x + before.x + 20, canvas.y + before.y);
+      await expect(actions.getByRole('button', { name: 'Delete waypoint 1' })).toHaveCount(1);
+      await expect(onMap(page)).toHaveCount(1);
+      // The list's own rows: `listed` counts every Delete, and the toolbar has one now.
+      await expect(page.locator('main .oyl-planner__waypoints > li')).toHaveCount(1);
+      await expect(page.locator('main .oyl-map .oyl-map__waypoint--selected')).toHaveCount(1);
+      await expect(
+        page.locator('main').getByRole('button', { name: 'Waypoint 1', exact: true }),
+      ).toHaveAttribute('aria-pressed', 'true');
+      await actions.getByRole('button', { name: 'Delete waypoint 1' }).tap();
+      await expect(onMap(page)).toHaveCount(0);
+    });
+  });
+});
+
+/**
+ * #3183 — every control on the route planner is a 48 px target, 8 px from its
+ * neighbours. The UI evaluation measured buttons at 45 px, the selects at 44
+ * and the name field at 42, and *Waypoint N* touching *Delete waypoint N*.
+ * Measured as the evaluation measured it — `getBoundingClientRect` on every
+ * `button`, `select` and `input` in the planner — over the populated fixture's
+ * draft with a waypoint selected, so its moves are on the screen too.
+ */
+test.describe('#3183 — the route planner’s controls are 48 px and apart', () => {
+  /** `--oyl-space-sm`, 0.5rem, less a pixel's rounding. */
+  const LEAST_GAP_PIXELS = 7.5;
+  /** The owner's ruling for targets, less a rounding. */
+  const LEAST_TARGET_PIXELS = 47.5;
+
+  for (const viewport of [PHONE, ...TABLETS]) {
+    test(`at a ${viewport.name}`, async ({ page }) => {
+      await open(page, viewport, 'data=populated');
+      await visit(page, routeById('route-builder'));
+      await page.locator('main').getByRole('button', { name: 'Waypoint 1', exact: true }).click();
+      await expect(
+        page.locator('main').getByRole('button', { name: 'Move waypoint 1 north' }),
+      ).toBeVisible();
+      const controls = await page
+        .locator('main .oyl-planner')
+        .locator('button, select, input')
+        .evaluateAll((elements) =>
+          elements.flatMap((element) => {
+            const box = element.getBoundingClientRect();
+            // A closed `<details>`' content has a full-size box and is not drawn (#666).
+            if (box.width === 0 || box.height === 0 || !element.checkVisibility()) return [];
+            const name =
+              element instanceof HTMLButtonElement
+                ? (element.textContent ?? '').trim()
+                : `${element.tagName.toLowerCase()} ${element.id}`;
+            return [
+              {
+                name,
+                left: box.left,
+                right: box.right,
+                top: box.top,
+                bottom: box.bottom,
+                height: box.height,
+              },
+            ];
+          }),
+        );
+      const small = controls
+        .filter((control) => control.height < LEAST_TARGET_PIXELS)
+        .map((control) => `${control.name}: ${control.height.toFixed(1)} px`);
+      const touching: string[] = [];
+      for (const [index, a] of controls.entries()) {
+        for (const b of controls.slice(index + 1)) {
+          const across = Math.max(b.left - a.right, a.left - b.right);
+          const down = Math.max(b.top - a.bottom, a.top - b.bottom);
+          const gap = Math.max(across, down);
+          if (gap < LEAST_GAP_PIXELS)
+            touching.push(`${a.name} and ${b.name}: ${gap.toFixed(1)} px`);
+        }
+      }
+      console.log(
+        `[#3183] ${viewport.name}: ${String(controls.length)} controls` +
+          `${small.length === 0 ? '' : `; under 48: ${small.join('; ')}`}` +
+          `${touching.length === 0 ? '' : `; touching: ${touching.join('; ')}`}`,
+      );
+      expect(controls.length, 'controls measured').toBeGreaterThan(10);
+      expect(small, 'controls under 48 px').toEqual([]);
+      expect(touching, 'controls closer than --oyl-space-sm').toEqual([]);
+    });
+  }
 });
 
 /**

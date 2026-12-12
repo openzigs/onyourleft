@@ -74,7 +74,8 @@ async function open(
   connected = true,
   state?: InstanceState,
 ): Promise<void> {
-  globalThis.location.hash = '#/settings/instance';
+  // #3650: once connected, the section that holds the panel; before, the one flow.
+  globalThis.location.hash = '#/settings/instance/selected/hosted-model';
   mounted = await mount(
     <AppShell
       capabilities={NO_BLUETOOTH}
