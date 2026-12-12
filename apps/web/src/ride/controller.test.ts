@@ -5563,6 +5563,122 @@ describe('no trainer control while a timed-out forget is still running — #718'
   });
 });
 
+// #4282: two defence-in-depth items from a trainer-control audit.
+describe('taking control back, and the one-writer rule, are bounded — #4282', () => {
+  const REQUEST_CONTROL = 0x00;
+  const SIMULATION = 0x11;
+  const opcodes = (rig: Bench): number[] => rig.written.map((octets) => octets[0] ?? -1);
+  const THRESHOLD = watts(250);
+  const twoIntervals = (): WorkoutRecord => ({
+    id: workoutId('w4282'),
+    createdBy: ATHLETE_A,
+    name: 'Two intervals',
+    workout: {
+      name: 'Two intervals',
+      blocks: [
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(1.0) },
+      ],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  /** Another app on the trainer's other channel takes the machine once. */
+  async function anotherAppTakesIt(rig: Bench): Promise<number[]> {
+    rig.written.length = 0;
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    return opcodes(rig);
+  }
+
+  it('takes control back by itself twice a ride, then waits for the rider’s press', async () => {
+    const rig = benchWith({ reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+
+    // The third time the two apps would go on taking it from each other.
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+    expect(rig.trainerControl()?.hasControl()).toBe(false);
+    expect(rig.controller.getSnapshot().trainer.lost).toBe('permission-lost');
+    // Nor does a gradient take it back: the client refuses it unsent.
+    await expect(
+      rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(4) }),
+    ).rejects.toThrow();
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // The rider's press is what takes it back, and is not limited.
+    rig.written.length = 0;
+    await rig.controller.requestTrainerControl();
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+    // …and gives no allowance back.
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+    rig.controller.dispose();
+  });
+
+  it('gives the allowance back when the next ride starts', async () => {
+    const rig = benchWith({ reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    await anotherAppTakesIt(rig);
+    await anotherAppTakesIt(rig);
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    rig.controller.dispose();
+  });
+
+  it('refuses a gradient through a handle taken before the workout began', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const road = rig.controller.simulationControl();
+    if (road === undefined) {
+      throw new Error('no simulation control');
+    }
+    expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(true);
+    await flushMicrotasks(20);
+    rig.written.length = 0;
+
+    const write = road.setSimulationParameters({ grade: gradePercent(6) });
+    await expect(write).rejects.toBeInstanceOf(TargetHeldBack);
+    await expect(write).rejects.toHaveProperty('hold', 'workout-running');
+    await flushMicrotasks(20);
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // What the game's own loop tells the rider, over the real handle.
+    const session = createGradientSession({ profile: risingRoad(), control: road });
+    session.sample(seconds(0), 500);
+    await flushMicrotasks(20);
+    expect(session.state().fault).toBe(
+      'The hills are not being sent while a workout is driving the trainer.',
+    );
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // Lifts when the workout ends: the same handle writes again.
+    rig.controller.endWorkout();
+    await flushMicrotasks(20);
+    await road.setSimulationParameters({ grade: gradePercent(6) });
+    expect(opcodes(rig)).toContain(SIMULATION);
+    rig.controller.dispose();
+  });
+});
+
 describe('a paused ride eases the workout to the trainer’s OWN floor — #441', () => {
   it('writes the minimum the trainer reported, as a 0x05, and no Stop', async () => {
     // ⚠️ Through the controller's own composition, because the floor is the

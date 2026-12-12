@@ -4,7 +4,7 @@
  * A setpoint the ride controller held back rather than sent — #721, #722's
  * review, #724, #728.
  *
- * Five holds throw it, each named by {@link TargetHeldBack.hold}:
+ * Six holds throw it, each named by {@link TargetHeldBack.hold}:
  *
  * - `ride/controller.ts` §`mustWaitForForget` (`'forget-running'`) refuses an
  *   ERG target, a workout's target or a game's gradient while a trainer's
@@ -16,6 +16,8 @@
  * - and once its trainer has been detached — forgotten, or its pairing
  *   undone — so the client it wrote through is closed (`'disconnected'`,
  *   #732),
+ * - and while a workout runs, which owns the control point
+ *   (`'workout-running'`, #4282),
  * - and, in the iOS app, while it is in the background
  *   (`'in-background'`, #1764, `ride/foreground-trainer.ts`).
  *
@@ -77,6 +79,9 @@ export class TargetHeldBack extends Error {
    *   Thrown by `ride/foreground-trainer.ts`, not by the controller. Lifts by
    *   itself when the app comes back, and the next write is the one that
    *   describes the ride then — never a replay of what was held.
+   * - `'workout-running'` — #4282: a workout owns the control point, and the
+   *   game's gradient handle was taken before it began. Lifts when the
+   *   workout ends.
    *
    * `game/gradient.ts` §`faultText` words each one for the road;
    * `workout/session.ts` §`faultText` says a `'forget-running'` message
@@ -84,7 +89,12 @@ export class TargetHeldBack extends Error {
    * `'forget-running'` today.
    */
   readonly hold:
-    'forget-running' | 'letting-go-to-forget' | 'let-go' | 'disconnected' | 'in-background';
+    | 'forget-running'
+    | 'letting-go-to-forget'
+    | 'let-go'
+    | 'disconnected'
+    | 'in-background'
+    | 'workout-running';
 
   constructor(hold: TargetHeldBack['hold'], reason: string) {
     super(reason);
