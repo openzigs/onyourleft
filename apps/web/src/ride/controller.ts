@@ -2845,6 +2845,14 @@ export function createRideController(options: RideControllerOptions): RideContro
    * {@link STEP_DOWN_UNCONFIRMED} on {@link TrainerSnapshot.releaseFault},
    * ahead of anything the Stop said.
    */
+  /** Drop the Stop an ended ride owes, when `client` is the owing trainer's. */
+  const clearOwedStop = (client: TrainerControl): void => {
+    for (const [id, entry] of sensors) {
+      if (id === stopOwedTo && entry.trainer?.control === client) {
+        stopOwedTo = undefined;
+      }
+    }
+  };
   const beginRelease = (
     client: TrainerControl,
     stepDown?: { readonly to: Watts; readonly floor: Watts },
@@ -2889,6 +2897,12 @@ export function createRideController(options: RideControllerOptions): RideContro
             : undefined;
         // A setpoint the rider asked for can no longer be answered.
         requested = undefined;
+        // #4297: a Stop that landed pays the debt, whoever sent it — the
+        // end of a ride, or the one a Forget sends first. Left in place it
+        // would take the machine back on the next reconnect.
+        if (outcome.kind === 'stopped') {
+          clearOwedStop(client);
+        }
         return outcome;
       },
       (error: unknown) => {
@@ -6085,6 +6099,9 @@ export function createRideController(options: RideControllerOptions): RideContro
           askedForByTheRider.add(client);
         }
         controlLost = undefined;
+        // #4297: nothing is owed to a trainer the rider has taken back — a
+        // reconnect must not ask it for control and a Stop they did not press.
+        clearOwedStop(client);
         // Control is the rider's again; a notice about the last release would
         // now be describing a machine this client is driving.
         releaseFault = undefined;

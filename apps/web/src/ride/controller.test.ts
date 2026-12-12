@@ -5859,6 +5859,65 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
     rig.controller.dispose();
   });
 
+  it('owes nothing once a Stop has landed, such as the one a Forget sends: pairing again asks for nothing', async () => {
+    const rig = await rideWithTheAllowanceSpent();
+    rig.anotherAppKeepsControl(true);
+    await endTheRide(rig);
+    // The client holds control again by a way that is not the rider's press
+    // (a game handle's, say), and the trainer is forgotten: the Forget's own
+    // release lands a Stop.
+    rig.anotherAppKeepsControl(false);
+    await rig.trainerControl()?.requestControl();
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+    rig.written.length = 0;
+    await rig.controller.unpair(TRAINER);
+    expect(opcodes(rig)).toContain(STOP);
+
+    rig.written.length = 0;
+    await rig.controller.pair('trainer');
+    await flushMicrotasks(40);
+    expect(opcodes(rig)).toEqual([]);
+    expect(rig.trainerControl()?.hasControl()).toBe(false);
+    rig.controller.dispose();
+  });
+
+  it('asks for nothing while a trainer’s forget holds control back — #721', async () => {
+    const rig = benchWith({ devices: 'two-trainers', reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    for (let grab = 0; grab < 3; grab += 1) {
+      rig.permissionLost();
+      await flushMicrotasks(20);
+    }
+    expect(rig.trainerControl()?.hasControl()).toBe(false);
+
+    // The NEO, paired as a power meter, is forgotten; its forget times out and
+    // so holds every trainer's control back.
+    const discover = rig.transport.discover.bind(rig.transport);
+    vi.spyOn(rig.transport, 'discover').mockImplementationOnce((request) =>
+      discover({ ...request, namePrefix: 'NEO' }),
+    );
+    await rig.controller.pair('power-meter');
+    const forget = rig.transport.forget.bind(rig.transport);
+    vi.spyOn(rig.transport, 'forget').mockImplementationOnce(async (id) => {
+      await forget(id);
+      throw new ForgetUnconfirmedError('forget-timed-out', 'late', {
+        deviceId: id,
+        holding: 'permission',
+        stillRunning: new Promise<void>(() => undefined),
+      });
+    });
+    await rig.controller.unpair(deviceId('neo'));
+    rig.written.length = 0;
+
+    await endTheRide(rig);
+
+    expect(opcodes(rig)).toEqual([]);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+    rig.controller.dispose();
+  });
+
   it('sends the Stop when a discarded ride ends too', async () => {
     const rig = await rideWithTheAllowanceSpent();
     rig.controller.armStop();

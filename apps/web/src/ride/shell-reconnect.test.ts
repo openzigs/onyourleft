@@ -745,6 +745,28 @@ describe('#4297 — a ride ended while its trainer is away sends its Stop when i
     app.controller.dispose();
   });
 
+  it('owes nothing once the rider takes control back: the next return is asked for nothing', async () => {
+    // The trainer's second Request Control, the debt's own, is refused: the
+    // Stop stays owed. The rider's, the third, is granted.
+    const app = openApp(deviceStorage(), { chooses: KICKR }, undefined, 2);
+    const { comeBack } = await rideEndedWhileAway(app);
+    comeBack();
+    await waitForTheNextTry(app);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+
+    await app.controller.requestTrainerControl();
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(true);
+
+    // The link goes again and comes back: nothing is owed to it any more.
+    const before = app.plugin.writes.length;
+    app.plugin.dropLink();
+    await settle();
+    await waitForTheNextTry(app);
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(false);
+    app.controller.dispose();
+  });
+
   it('asks the trainer for nothing when the next ride has started before it is back', async () => {
     const app = openApp(deviceStorage(), { chooses: KICKR });
     const { before, comeBack } = await rideEndedWhileAway(app);
