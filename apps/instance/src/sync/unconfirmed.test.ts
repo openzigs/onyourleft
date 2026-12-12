@@ -491,6 +491,32 @@ describe('the hosted sign-up holds sync until the address is confirmed (#3910)',
     expect(await manifestOf(w, moderator)).toEqual([]);
   });
 
+  it('releases that moderator once they give the consent on their own account (#3982)', async () => {
+    const owner = await testDevice();
+    const w = await start({ moderators: { owner: owner.publicKey } });
+    const signed = await w.signIn(owner);
+    expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+    const moderator: Rider = {
+      device: owner,
+      token: signed.body.sessionToken as string,
+      athleteId: signed.body.athleteId as string,
+      recoveryCodes: [],
+    };
+    expect(await codeOf(await ingest(w, moderator))).toBe('account_unconfirmed');
+    // Open while the account is held: the consent is what releases it.
+    const agreed = await w.call('POST', '/v1/auth/health-data-consent', {
+      token: moderator.token,
+      body: {
+        consentsToHealthData: true,
+        healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+      },
+    });
+    expect(agreed.status, JSON.stringify(agreed.body)).toBe(200);
+    const sent = await ingest(w, moderator);
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    expect((await manifestOf(w, moderator)).map((item) => item.kind)).toEqual(['activity']);
+  });
+
   it('holds a segment from a held rider, and lists it once the address is confirmed', async () => {
     const w = await start();
     const fay = await signUp(w, HOSTED_FIELDS('fay'));

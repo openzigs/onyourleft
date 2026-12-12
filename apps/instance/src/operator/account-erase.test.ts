@@ -373,7 +373,9 @@ describe('account-erase — one rider’s account, by the recovery code they ema
         );
         return `${used}\n`;
       },
-      /already used/,
+      // Asking for another code is only for an operator who takes codes by
+      // mail; the hosted instance's runbook takes none (#3982).
+      /already used.*If you take recovery codes by mail.*vps-runbooks\.md §5/,
     ],
   ];
   it.each(refusals)(
@@ -418,6 +420,17 @@ describe('account-erase — one rider’s account, by the recovery code they ema
       expect(leaks(refused.output, code), refused.args).toBe(false);
     }
     expect(athleteRows(w.path, anna.athleteId)).toEqual(before);
+  });
+
+  it('names the hosted instance’s rule in its help line, before any lookup (#3982)', async () => {
+    directory = await mkdtemp(join(tmpdir(), 'oyl-instance-account-erase-'));
+    const data = { database: join(directory, 'instance.sqlite'), blobs: join(directory, 'blobs') };
+    const help = await runHere(data, '', 'no-such-command');
+    expect(help.status).toBe(2);
+    expect(help.output).toMatch(
+      /account-erase \[--confirm\][^\n]*never on the project's hosted instance: vps-runbooks\.md §5/,
+    );
+    expect(existsSync(data.database)).toBe(false);
   });
 
   it('refuses where there is no database, and creates none', async () => {

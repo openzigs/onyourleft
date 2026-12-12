@@ -12,9 +12,7 @@
  *   those are measured from their files the first time an instance with a
  *   limit counts that rider (`sync.ts` §`measured`), and written back.
  *
- * Numbered 0067, after 0066 (#4309, an open pull request at the time of
- * writing): the migrator refuses a migration named before one it has run, so
- * 0066 must reach `main` first, or this is renumbered.
+ * Numbered 0067, after 0066 (#3982, the earlier health-data consent).
  *
  * `down` drops the column: nothing else reads it, and a rider's storage is
  * then not counted, as before.

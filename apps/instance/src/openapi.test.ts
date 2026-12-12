@@ -45,6 +45,7 @@ import { jobBody } from './analysis/jobs-testing.ts';
 import { replanBody } from './analysis/replan-testing.ts';
 import type { AnalysisEngine } from './analysis/jobs.ts';
 import type { ScreenedWriteUp } from '@onyourleft/analysis';
+import { CURRENT_HEALTH_DATA_CONSENT_VERSION } from './auth/health-data-consent.ts';
 import { logEvent } from './log.ts';
 import { openApiDocument, openApiText } from './openapi.ts';
 import { roomShortCode } from './operate/operate.ts';
@@ -897,6 +898,11 @@ const HAPPY_CALLS: Readonly<Record<string, HappyCall>> = {
   requestEmailRecovery: (world) =>
     send(world, 'POST', '/v1/auth/recover/email', undefined, { address: 'anna@example.org' }),
   // #3509: a username, where the instance takes them.
+  agreeToHealthData: async (world) =>
+    send(world, 'POST', '/v1/auth/health-data-consent', (await signedIn(world)).token, {
+      consentsToHealthData: true,
+      healthDataConsentVersion: CURRENT_HEALTH_DATA_CONSENT_VERSION,
+    }),
   setUsername: async (world) =>
     send(world, 'POST', '/v1/auth/username', (await signedIn(world)).token, {
       username: 'happy-rider',
