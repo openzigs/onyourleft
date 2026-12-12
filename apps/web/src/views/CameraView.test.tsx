@@ -1136,7 +1136,9 @@ describe('your own computer — #387', () => {
       const text = document.body.textContent ?? '';
       expect(text).toContain('could not be reached');
       expect(text).toContain('Local Network');
-      expect(text).toContain('Settings → Privacy & Security → Local Network');
+      expect(text).toContain(
+        'the Settings app on your iPhone or iPad: Privacy & Security → Local Network',
+      );
       // Nothing of the native error reaches the screen, and no address either.
       expect(text).not.toContain('appears to be offline');
       expect(text).not.toContain('NSURLErrorDomain');

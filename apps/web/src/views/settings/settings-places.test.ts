@@ -53,13 +53,6 @@ function arrowPlaces(text: string): string[] {
   return [...text.matchAll(/Settings → ([^\n]*)/gu)].map((match) => match[1] ?? '');
 }
 
-/**
- * Places in the phone's own Settings app, which a sentence may send the rider
- * to: not this app's groups. #1774: iOS's Local Network permission is under
- * Settings → Privacy & Security.
- */
-const SYSTEM_SETTINGS_PLACES: readonly string[] = ['Privacy & Security'];
-
 /** Whether `place` begins with one of `labels`, as a whole word. */
 function namesAGroup(place: string, labels: readonly string[]): boolean {
   return labels.some(
@@ -78,7 +71,7 @@ describe('#3651 — "Settings → <place>" names a group that exists', () => {
   it('every arrow names a group label from views/settings/groups.ts', () => {
     const wrong = sourceFiles().flatMap((file) =>
       arrowPlaces(readFileSync(file, 'utf8'))
-        .filter((place) => !namesAGroup(place, [...LABELS, ...SYSTEM_SETTINGS_PLACES]))
+        .filter((place) => !namesAGroup(place, LABELS))
         .map((place) => `${relative(WEB, file)}: Settings → ${place.slice(0, 40)}`),
     );
     expect(wrong, `groups are: ${LABELS.join(', ')}`).toEqual([]);
@@ -91,13 +84,6 @@ describe('#3651 — "Settings → <place>" names a group that exists', () => {
     expect(namesAGroup('Ride HUD sets it', LABELS)).toBe(false);
     expect(namesAGroup('Mapsearch', LABELS)).toBe(false);
     expect(namesAGroup('You-know-what', LABELS)).toBe(false);
-  });
-
-  it('admits the phone’s own Settings places, and only those named', () => {
-    const admitted = [...LABELS, ...SYSTEM_SETTINGS_PLACES];
-    expect(namesAGroup('Privacy & Security → Local Network', admitted)).toBe(true);
-    expect(namesAGroup('Privacy & Security → Local Network', LABELS)).toBe(false);
-    expect(namesAGroup('General → About', admitted)).toBe(false);
   });
 
   it('finds every arrow on a line, and the place after each', () => {

@@ -192,9 +192,10 @@ export const ANALYSIS_FAILURE_TEXT: Readonly<Record<AnalysisFailure, string>> = 
  */
 export const IOS_UNREACHABLE_TEXT =
   'Your computer could not be reached. On iPhone and iPad this app needs the Local Network ' +
-  'permission to reach it: turn on On Your Left in Settings → Privacy & Security → Local ' +
-  'Network. Then check that your computer is on, that the address is right, that this device ' +
-  'is on the same network, and that its model server allows this app to connect.';
+  'permission to reach it: turn on On Your Left in the Settings app on your iPhone or iPad: ' +
+  'Privacy & Security → Local Network. Then check that your computer is on, that the address ' +
+  'is right, that this device is on the same network, and that its model server allows this ' +
+  'app to connect.';
 
 /**
  * {@link ANALYSIS_FAILURE_TEXT}'s sentence for `failure`, in this shell —
