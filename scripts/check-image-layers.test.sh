@@ -117,10 +117,35 @@ PY
   layers+=("blobs/sha256/$1")
 }
 
+# diff_ids -- each layer's diff_id, as a JSON list: the sha256 of its bytes,
+# decompressed by the tool for its format as the checker decompresses them.
+diff_ids() {
+  python3 - "${tmp}/image" ${layers[@]+"${layers[@]}"} << 'PY'
+import hashlib
+import json
+import subprocess
+import sys
+
+ids = []
+for layer in sys.argv[2:]:
+    with open(sys.argv[1] + "/" + layer, "rb") as handle:
+        data = handle.read()
+    if data[:3] == b"\x1f\x8b\x08":
+        data = subprocess.run(["gzip", "-dc"], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    elif data[:4] == b"\x28\xb5\x2f\xfd" or (data[:1] in b"PQRSTUVWXYZ[\\]^_" and data[1:4] == b"\x2a\x4d\x18"):
+        data = subprocess.run(["zstd", "-dcq"], input=data, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout
+    ids.append("sha256:" + hashlib.sha256(data).hexdigest())
+print(json.dumps(ids))
+PY
+}
+
+# with_rootfs JSON -- a configuration object, with the rootfs diff_ids pack writes.
+with_rootfs() { printf '%s,"rootfs":{"type":"layers","diff_ids":%s}}' "${1%\}}" "$(diff_ids)"; }
+
 # pack -- write the config and the manifest, and the archive both forms read.
 pack() {
-  printf '{"architecture":"amd64","config":{"Env":[%s],"User":"node"}}' "${config_env}" \
-    > "${tmp}/image/blobs/sha256/config"
+  printf '{"architecture":"amd64","config":{"Env":[%s],"User":"node"},"rootfs":{"type":"layers","diff_ids":%s}}' \
+    "${config_env}" "$(diff_ids)" > "${tmp}/image/blobs/sha256/config"
   local joined=''
   for layer in ${layers[@]+"${layers[@]}"}; do
     joined+="${joined:+,}\"${layer}\""
@@ -273,7 +298,7 @@ for absent in '{"config":{"Env":null}}' '{"config":null,"container_config":{}}' 
   new_fixture
   add_layer base usr/bin/env
   pack
-  write_config "${absent}"
+  write_config "$(with_rootfs "${absent}")"
   run_archive
   assert_exit "a configuration ${absent} sets nothing and passes" 0
 done
@@ -614,6 +639,8 @@ LAYERS = {
     "clean-dot": BENIGN + extended(record(b"path", b"app/.env/.")) + header(b"srv/a") + data() + END,
     "clean-slashes": BENIGN + extended(record(b"path", b"app/.env//")) + header(b"srv/a") + data() + END,
     "clean-dotdot": BENIGN + extended(record(b"path", b"srv/.env/x/..")) + header(b"srv/a") + data() + END,
+    # A plain tar whose first bytes are the gzip magic with another method.
+    "gzip-magic-other": header(b"\x1f\x8b\x00") + data() + END,
     "pax-empty-path": BENIGN + extended(record(b"path", b"")) + header(b"srv/d/", size=512, kind=b"\0") + header(b"srv/bin/tool", mode=b"0004755\0", size=0) + END,
     # A base-256 mode of all 0xff bytes is -1 to Go, which carries setuid.
     "negative-mode": BENIGN + header(b"srv/bin/tool", mode=b"\xff" * 8) + data() + END,
@@ -872,6 +899,13 @@ fi
 
 # --- LAYER003 ----------------------------------------------------------------------
 
+# A layer starting with 1f 8b and another method than deflate is not gzip.
+new_fixture
+add_raw_layer app gzip-magic-other
+pack
+run_archive
+assert_exit 'a plain tar starting 1f 8b 00 passes' 0
+
 new_fixture
 pack
 run_archive
@@ -936,7 +970,7 @@ new_fixture
 add_layer leak srv/.env
 add_layer base usr/bin/env
 pack
-write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json blobs/sha256/config2 "$(with_rootfs "${CLEAN_CONFIG}")"
 write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/leak"]},
   {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
 run_archive
@@ -947,7 +981,7 @@ new_fixture
 add_layer base usr/bin/env
 config_env='"OYL_INSTANCE_SECRET_KEY=x"'
 pack
-write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json blobs/sha256/config2 "$(with_rootfs "${CLEAN_CONFIG}")"
 write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},
   {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
 run_archive
@@ -957,7 +991,7 @@ assert_says 'as LAYER002' 'check-image-layers: LAYER002 OYL_INSTANCE_SECRET_KEY'
 new_fixture
 add_layer base usr/bin/env
 pack
-write_json blobs/sha256/config2 "${CLEAN_CONFIG}"
+write_json blobs/sha256/config2 "$(with_rootfs "${CLEAN_CONFIG}")"
 write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},
   {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
 run_archive
@@ -1036,7 +1070,7 @@ for config in '{"config":{"Env":null}}' '{"config":null}' '{"architecture":"amd6
   new_fixture
   add_layer base usr/bin/env
   pack
-  write_json blobs/sha256/config "${config}"
+  write_json blobs/sha256/config "$(with_rootfs "${config}")"
   run_archive
   assert_exit "a configuration of ${config} passes" 0
 done
@@ -1186,6 +1220,90 @@ run_archive
 assert_exit 'a layer outside the archive under an odd name fails' 1
 assert_no_workflow_command 'and its name is printed filtered'
 assert_says 'with ##[ shown as ???' 'names a layer outside the archive: ../???error?x'
+
+# --- The layers are the ones the configuration names (diff_ids), read from files --
+
+# Each layer's bytes, decompressed, must be the configuration's diff_id for it.
+# write_diff_ids JSON -- replace the configuration's rootfs.diff_ids.
+write_diff_ids() {
+  printf '{"config":{"Env":["PATH=/usr/bin"]},"rootfs":{"type":"layers","diff_ids":%s}}' "$1" \
+    > "${tmp}/image/blobs/sha256/config"
+  tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
+}
+new_fixture
+add_layer base usr/bin/env
+add_layer app srv/main.ts
+pack
+ids="$(diff_ids)"
+base_id="${ids:2:71}"
+write_diff_ids "[\"${base_id}\",\"${base_id}\"]"
+run_archive
+assert_exit 'a layer whose bytes are not its diff_id fails' 1
+assert_says 'as LAYER003, naming it' 'does not match its diff_id in the configuration: blobs/sha256/app'
+for wrong in "[\"${base_id}\"]" "${ids%]},\"${base_id}\"]" '[]' "[\"${base_id}\",\"sha256:$(printf 'A%.0s' $(seq 1 64))\"]" \
+  "[\"${base_id}\",\"sha512:${base_id#sha256:}\"]" "[\"${base_id}\",1]" '"x"'; do
+  new_fixture
+  add_layer base usr/bin/env
+  add_layer app srv/main.ts
+  pack
+  write_diff_ids "${wrong}"
+  run_archive
+  assert_exit "diff_ids of ${wrong:0:20}... fail" 1
+  assert_says 'as LAYER003' 'configuration does not give one rootfs.diff_ids entry'
+done
+new_fixture
+add_layer base usr/bin/env
+pack
+write_config '{"config":{"Env":["PATH=/usr/bin"]}}'
+run_archive
+assert_exit 'a configuration with no rootfs fails' 1
+assert_says 'as LAYER003' 'configuration does not give one rootfs.diff_ids entry'
+
+# The diff_id covers every byte the layer holds once decompressed, the zero
+# blocks after the end of the tar included, as containerd hashes it.
+new_fixture
+add_layer base usr/bin/env
+pack
+ids="$(diff_ids)"
+head -c 1024 /dev/zero >> "${tmp}/image/blobs/sha256/base"
+write_diff_ids "${ids}"
+run_archive
+assert_exit 'a layer with more zero blocks than its diff_id covers fails' 1
+assert_says 'as LAYER003, naming it' 'does not match its diff_id in the configuration: blobs/sha256/base'
+write_diff_ids "$(diff_ids)"
+run_archive
+assert_exit 'and passes with the diff_id of all its bytes' 0
+
+# Two manifest entries that give one layer two diff_ids fail.
+new_fixture
+add_layer base usr/bin/env
+pack
+printf '{"config":{"Env":[]},"rootfs":{"type":"layers","diff_ids":["sha256:%s"]}}' "$(printf '0%.0s' $(seq 1 64))" \
+  > "${tmp}/image/blobs/sha256/config2"
+write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha256/base"]},
+  {"Config":"blobs/sha256/config2","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a layer given two diff_ids fails' 1
+assert_says 'as LAYER003' 'configuration does not give one rootfs.diff_ids entry'
+
+# A name the manifest gives is never read through a link, or as anything but a file.
+new_fixture
+add_layer base usr/bin/env
+pack
+ln -s /etc/hosts "${tmp}/image/blobs/sha256/linked"
+ln -s sha256 "${tmp}/image/blobs/alias"
+mkdir "${tmp}/image/blobs/sha256/folder"
+for target in blobs/sha256/linked blobs/alias/base blobs/sha256/folder; do
+  write_json manifest.json "[{\"Config\":\"blobs/sha256/config\",\"Layers\":[\"${target}\"]}]"
+  run_archive
+  assert_exit "a layer named ${target} fails" 1
+  assert_says 'as LAYER003' 'LAYER003'
+  assert_not_says 'and is not read' 'could not be read'
+done
+write_json manifest.json '[{"Config":"blobs/sha256/linked","Layers":["blobs/sha256/base"]}]'
+run_archive
+assert_exit 'a configuration named through a link fails' 1
+assert_says 'as LAYER003' 'manifest names a config through a link: blobs/sha256/linked'
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

@@ -25,9 +25,10 @@
 #   LAYER002  the image's configuration sets a variable whose name says it is a
 #             secret (TOKEN, SECRET, PASSWORD, KEY, in any case)
 #   LAYER003  the image could not be read: no archive, no layers, or a layer
-#             that does not read, or a manifest or configuration that does
+#             that does not read, or whose bytes do not match its diff_id
+#             in the configuration, or a manifest or configuration that does
 #             not read as JSON, or a manifest that names a file outside the
-#             archive
+#             archive, or a link or anything but a file
 #   LAYER004  a layer holds an entry with a setuid or setgid bit, or a file
 #             capability (a `security.capability` extended attribute)
 #
@@ -169,6 +170,17 @@ while IFS=$'\t' read -r kind name; do
     config) configs+=("${name}") ;;
     layer) layers+=("${name}") ;;
   esac
+  # A name the manifest gives is read from the archive as it was unpacked:
+  # every part of its path must be a folder or, at the end, a file, never a
+  # link, so that nothing is read from outside the archive.
+  path="${work}"
+  IFS=/ read -r -a parts <<< "${name}"
+  for part in "${parts[@]}"; do
+    path+="/${part}"
+    [ -L "${path}" ] && fail "LAYER003 ${label}'s manifest names a ${kind} through a link: $(clean "${name}")"
+  done
+  [ ! -e "${path}" ] || [ -f "${path}" ] ||
+    fail "LAYER003 ${label}'s manifest names a ${kind} that is not a file: $(clean "${name}")"
 done <<< "${names}"
 
 # Every layer is read once, here, by the reader below: it writes the name of
@@ -219,11 +231,25 @@ done <<< "${names}"
 # `.env.*`, `*.env`, `*.env.*`), a `.deployed`, the Discord bot token's
 # file, or anything in or named `secrets`.
 PRIVILEGE_SCAN='
+import hashlib
 import re
 import sys
 
 outside = re.compile("[^%s]" % sys.argv[1])
-stream = sys.stdin.buffer
+
+
+# Every byte read is hashed: the diff_id of a layer is the sha256 of all of it.
+class Hashed:
+    def __init__(self, raw):
+        self.raw, self.sum = raw, hashlib.sha256()
+
+    def read(self, size):
+        data = self.raw.read(size)
+        self.sum.update(data)
+        return data
+
+
+stream = Hashed(sys.stdin.buffer)
 BLOCK = 512
 ZERO = bytes(BLOCK)
 ASCII = bytes(range(128))
@@ -457,10 +483,14 @@ try:
             print("check-image-layers: LAYER004 %s (%s)" % (shown(path), ", ".join(carries)))
         skip(0 if kind in HEADER_ONLY else size)
         pax, long_name, capability, pending = None, b"", False, False
+    while stream.read(1 << 20):
+        pass
+    print("sha256:" + stream.sum.hexdigest())
 except (Unreadable, OSError, ValueError, MemoryError):
     sys.exit(1)
 '
 privileged=''
+digests=()
 # 0 when the first block on stdin is a tar header: Go's checksum, unsigned or
 # signed, over a block of 512 bytes.
 TAR_HEADER='
@@ -481,7 +511,7 @@ print("tar" if value in (sum(summed), signed) else "no")
 for layer in "${layers[@]}"; do
   case "$(head -c 6 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
     28b52ffd* | 5[0-9a-f]2a4d18*) decompress=(zstd -dcq) ;;
-    1f8b*) decompress=(gzip -dc) ;;
+    1f8b08*) decompress=(gzip -dc) ;;
     425a68* | fd377a585a00*) decompress=(false) ;;
     *) decompress=(cat) ;;
   esac
@@ -491,6 +521,8 @@ for layer in "${layers[@]}"; do
   carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null |
     python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}" "${lists}/secret-names")" ||
     fail "LAYER003 a layer of ${label} could not be read: $(clean "${layer}")"
+  digests+=("${carried##*$'\n'}")
+  carried="$(printf '%s\n' "${carried}" | sed '$d')"
   [ -n "${carried}" ] && privileged+="${carried}"$'\n'
 done
 
@@ -546,6 +578,45 @@ if [ -n "${secrets}" ]; then
   printf '%s\n' "${secrets}" | findings LAYER002
   exit 1
 fi
+
+# Each layer's bytes, as decompressed and read above, must be what the
+# configuration says they are: the i-th of its rootfs.diff_ids, each
+# `sha256:` and 64 hex digits, one for each layer its manifest entry names.
+# containerd checks the same when it unpacks a layer, so a layer whose bytes
+# differ is not the layer a runtime unpacks. It prints the diff_id of each
+# layer in the order the manifest names them, as the list above has them.
+DIFF_IDS='
+import re
+try:
+    manifest = load(sys.argv[1])
+    expected = {}
+    for entry in manifest:
+        image = load(sys.argv[2] + "/" + field(entry, "Config"))
+        rootfs = field(image, "rootfs")
+        diff_ids = None if rootfs is None else field(rootfs, "diff_ids")
+        layers = field(entry, "Layers")
+        if not isinstance(diff_ids, list) or isinstance(diff_ids, Pairs) or len(diff_ids) != len(layers):
+            sys.exit(1)
+        for layer, diff_id in zip(layers, diff_ids):
+            if not isinstance(diff_id, str) or not re.fullmatch("sha256:[0-9a-f]{64}", diff_id):
+                sys.exit(1)
+            if expected.setdefault(layer, diff_id) != diff_id:
+                sys.exit(1)
+    for layer in expected:
+        print(expected[layer])
+except (OSError, ValueError, RecursionError, MemoryError, TypeError):
+    sys.exit(1)
+'
+expected="$(python3 -I -c "${JSON_KEYS}${DIFF_IDS}" "${work}/manifest.json" "${work}")" ||
+  fail "LAYER003 ${label}'s configuration does not give one rootfs.diff_ids entry, sha256: and 64 hex digits, for each layer its manifest names."
+diff_ids=()
+while IFS= read -r diff_id; do
+  diff_ids+=("${diff_id}")
+done <<< "${expected}"
+for index in "${!layers[@]}"; do
+  [ "${digests[${index}]}" = "${diff_ids[${index}]:-}" ] ||
+    fail "LAYER003 a layer of ${label} does not match its diff_id in the configuration: $(clean "${layers[${index}]}")"
+done
 
 if [ -n "${privileged}" ]; then
   printf 'check-image-layers: LAYER004 %s carries a setuid or setgid file, or a file capability:\n' "${label}" >&2
