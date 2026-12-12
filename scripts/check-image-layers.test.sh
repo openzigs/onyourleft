@@ -436,7 +436,7 @@ chmod +x "${tmp}/bin/python3"
 out="$(PATH="${tmp}/bin:${PATH}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
 code=$?
 assert_exit 'a layer python3 cannot read fails' 1
-assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/base'
+assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/base'
 
 # Compressed layers: the Docker Hardened Image bases ship zstd ones, which
 # tarfile reads only from Python 3.14, and a registry's are gzip.
@@ -494,6 +494,8 @@ add_raw_layer() {
   python3 - "${tmp}/image/blobs/sha256/$1" "$2" << 'PY'
 import gzip
 import io
+import struct
+import subprocess
 import sys
 import tarfile
 
@@ -613,10 +615,35 @@ LAYERS = {
     "sparse": BENIGN + header(b"srv/s", kind=b"S") + data() + END,
     "pax-unterminated": BENIGN + extended(record(b"path", b"srv/c")[:-1] + b"?") + PING + END,
     "pax-huge": BENIGN + extended(record(b"comment", b"x" * (1 << 20))) + PING + END,
+    # A line break in a name: LAYER001 reads the name as one line.
+    "newline-name": BENIGN + extended(record(b"path", b"srv/x\n.env")) + header(b"srv/a") + data() + END,
+    # A name that is not UTF-8: LAYER001 matches it as bytes.
+    "latin1-name": BENIGN + header(b"srv/caf\xe9.env") + data() + END,
+    # Plain tars whose first bytes are the bzip2 and xz magic numbers.
+    "bzip2-magic": header(b"BZh91AY&SY") + data() + END,
+    "xz-magic": header(b"\xfd7zXZ") + data() + END,
+}
+
+
+# zstd-skippable: a zstd layer that starts with a skippable frame.
+def skippable(magic, inner):
+    frame = subprocess.run(["zstd", "-qc"], input=inner, stdout=subprocess.PIPE, check=True).stdout
+    pad = -len(frame) % 512
+    if pad and pad < 8:
+        pad += 512
+    body = frame + (struct.pack("<II", 0x184D2A50, pad - 8) + bytes(pad - 8) if pad else b"")
+    return header(struct.pack("<II", magic, 504), size=len(body)) + body
+
+
+RAW_ZSTD = {
+    "zstd-skippable": lambda: skippable(0x184D2A50, header(b"bin/su", mode=b"0004755\0", size=0) + END),
+    "zstd-skippable-env": lambda: skippable(0x184D2A5F, header(b"app/.env") + data() + END),
 }
 if case == "s2":
     # S2: two gzip streams joined end to end. tarfile read only the first.
     payload = gzip.compress(BENIGN) + gzip.compress(TOOL + END)
+elif case in RAW_ZSTD:
+    payload = RAW_ZSTD[case]()
 else:
     payload = LAYERS[case]
 with open(out, "wb") as handle:
@@ -626,8 +653,8 @@ PY
 }
 
 # run_reader -- run the checker with a `tar` whose listing always succeeds and
-# lists nothing, so that LAYER001's GNU tar listing cannot fail first and the
-# layer reader alone decides: the case GNU tar refuses (`+NN`) is its, too.
+# lists nothing, so that the host's tar can decide nothing about a layer and
+# the checker's reader alone decides, for LAYER001 as for LAYER004.
 real_tar="$(command -v tar)"
 run_reader() {
   cat > "${tmp}/bin/tar" << SHIM
@@ -695,7 +722,7 @@ for name in negative-size zero-then-entry after-end truncated checksum dangling 
   pack
   run_reader
   assert_exit "the reader fails a ${name} layer" 1
-  assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/app'
+  assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/app'
 done
 
 # A gzip layer with bytes after its last stream: gzip exits non-zero, and
@@ -707,7 +734,62 @@ gzip -c "${tmp}/image/blobs/sha256/base" > "${tmp}/base.gz" && printf 'junk' >> 
 pack
 run_reader
 assert_exit 'a gzip layer with bytes after its last stream fails' 1
-assert_says 'as LAYER003, naming it' 'could not be read for its file modes: blobs/sha256/base'
+assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/base'
+
+# LAYER001 lists a layer with the same reader as LAYER004, not the host's tar.
+new_fixture
+add_layer base usr/bin/env
+add_layer app srv/apps/instance/src/main.ts srv/.env
+pack
+run_reader
+assert_exit 'an env file the host tar does not list still fails' 1
+assert_says 'as LAYER001, naming the path' 'check-image-layers: LAYER001 ./srv/.env'
+
+new_fixture
+add_raw_layer app newline-name
+pack
+run_reader
+assert_exit 'an env file whose name holds a line break fails' 1
+assert_says 'as LAYER001, naming it as one line' 'check-image-layers: LAYER001 srv/x?.env'
+
+# Under a UTF-8 locale where there is one, where grep would take the name as binary.
+new_fixture
+add_raw_layer app latin1-name
+pack
+locale_utf8="$(locale -a 2> /dev/null | grep -iE '^(C|en_US)\.utf-?8$' | head -n 1)"
+out="$(LC_ALL="${locale_utf8:-C}" bash "${CHECK}" --archive "${tmp}/image.tar" 2>&1)"
+code=$?
+assert_exit 'an env file whose name is not UTF-8 fails' 1
+assert_says 'as LAYER001, naming it filtered' 'check-image-layers: LAYER001 srv/caf?.env'
+
+# Docker's own reader takes a layer starting with the bzip2 or xz magic as
+# compressed; the checker refuses one rather than reading it as a plain tar.
+for name in bzip2-magic xz-magic; do
+  new_fixture
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "a ${name} layer fails" 1
+  assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/app'
+done
+
+# zstd-skippable: a zstd layer that starts with a skippable frame is read as zstd.
+if command -v zstd > /dev/null 2>&1; then
+  for case in 'zstd-skippable:LAYER004 bin/su (setuid)' 'zstd-skippable-env:LAYER001 app/.env'; do
+    IFS=: read -r name finding <<< "${case}"
+    new_fixture
+    add_layer base usr/bin/env
+    add_raw_layer app "${name}"
+    pack
+    run_archive
+    assert_exit "a ${name} layer fails" 1
+    assert_says 'naming the entry in its zstd frame' "check-image-layers: ${finding}"
+  done
+elif [ -n "${CI:-}" ]; then
+  bad 'zstd is not installed, so no zstd-skippable case ran'
+else
+  printf 'skip the zstd-skippable cases: zstd is not installed\n'
+fi
 
 # --- LAYER003 ----------------------------------------------------------------------
 
@@ -724,7 +806,7 @@ printf 'not a tar' > "${tmp}/image/blobs/sha256/base"
 tar -cf "${tmp}/image.tar" -C "${tmp}/image" .
 run_archive
 assert_exit 'a layer that does not list fails' 1
-assert_says 'as LAYER003, naming it' 'could not be listed: blobs/sha256/base'
+assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/base'
 
 new_fixture
 add_layer base usr/bin/env
@@ -1015,7 +1097,7 @@ write_json manifest.json '[{"Config":"blobs/sha256/config","Layers":["blobs/sha2
 run_archive
 assert_exit 'a layer that does not list under an odd name fails' 1
 assert_no_workflow_command 'and its name is printed filtered'
-assert_says 'with ##[ shown as ???' 'could not be listed: blobs/sha256/???x?'
+assert_says 'with ##[ shown as ???' 'could not be read: blobs/sha256/???x?'
 
 new_fixture
 add_layer base usr/bin/env

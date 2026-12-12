@@ -15,7 +15,8 @@
 # a later layer deletes is gone from the container and still in the image,
 # where anybody who pulls it can read it. So it lists each layer the archive's
 # `manifest.json` names, and a layer it cannot list fails rather than passing
-# unread.
+# unread. LAYER001 and LAYER004 list a layer with the same reader, below, so
+# both see the entries Docker unpacks.
 #
 # Rules:
 #   LAYER001  a layer holds an env file (`.env`, `.env.*`, `*.env`,
@@ -24,9 +25,9 @@
 #   LAYER002  the image's configuration sets a variable whose name says it is a
 #             secret (TOKEN, SECRET, PASSWORD, KEY, in any case)
 #   LAYER003  the image could not be read: no archive, no layers, or a layer
-#             that does not list, or whose file modes do not read, or a
-#             manifest or configuration that does not read as JSON, or a
-#             manifest that names a file outside the archive
+#             that does not read, or a manifest or configuration that does
+#             not read as JSON, or a manifest that names a file outside the
+#             archive
 #   LAYER004  a layer holds an entry with a setuid or setgid bit, or a file
 #             capability (a `security.capability` extended attribute)
 #
@@ -69,7 +70,8 @@ findings() {
 }
 
 work="$(mktemp -d)"
-trap 'rm -rf "${work}"' EXIT
+lists="$(mktemp -d)"
+trap 'rm -rf "${work}" "${lists}"' EXIT
 
 if [ "${1:-}" = '--archive' ]; then
   [ -n "${2:-}" ] && [ -f "$2" ] || fail "LAYER003 there is no archive at ${2:-(none given)}."
@@ -169,63 +171,11 @@ while IFS=$'\t' read -r kind name; do
   esac
 done <<< "${names}"
 
-found=()
-for layer in "${layers[@]}"; do
-  listing="$(tar -tf "${work}/${layer}" 2>/dev/null)" ||
-    fail "LAYER003 a layer of ${label} could not be listed: $(clean "${layer}")"
-  while IFS= read -r path; do
-    [ -n "${path}" ] && found+=("${path}")
-  done < <(printf '%s\n' "${listing}" |
-    grep -E '(^|/)(\.env|[^/]*\.env|[^/]*\.env\.[^/]*|\.deployed|discord-bot-token)/?$|(^|/)secrets(/|$)' || true)
-done
-
-if [ "${#found[@]}" -gt 0 ]; then
-  printf 'check-image-layers: LAYER001 %s carries files a deploy keeps secret:\n' "${label}" >&2
-  printf '%s\n' "${found[@]}" | findings LAYER001
-  exit 1
-fi
-
-# The configuration's environment, from the archive rather than `docker
-# inspect`, so the two forms above ask the same question. It is read as JSON
-# (#4227): a `]`, `,` or `"` inside a value once ended or split a list read by a
-# pattern, and hid the secret variable after it. A name is everything before
-# an entry's first `=`, with every non-printing character as `?`. Both
-# `config` and the older `container_config` are read: either is in the image.
-# A section or an Env that is null is read as absent, as Go reads it; any other
-# value that is not an object, or not a list of strings, is refused (#4276).
-ENV_NAMES='
-try:
-    image = load(sys.argv[1])
-    for section in ("config", "container_config"):
-        settings = field(image, section)
-        env = None if settings is None else field(settings, "Env")
-        if env is None:
-            continue
-        if not isinstance(env, list) or isinstance(env, Pairs) or not all(isinstance(entry, str) for entry in env):
-            sys.exit(1)
-        for entry in env:
-            name = entry.split("=", 1)[0]
-            print("".join(c if c.isprintable() else "?" for c in name))
-except (OSError, ValueError, RecursionError, MemoryError):
-    sys.exit(1)
-'
-env_names=''
-for config in "${configs[@]}"; do
-  [ -f "${work}/${config}" ] ||
-    fail "LAYER003 ${label}'s configuration ($(clean "${config}")) is not in the archive."
-  names="$(python3 -I -c "${JSON_KEYS}${ENV_NAMES}" "${work}/${config}")" ||
-    fail "LAYER003 ${label}'s configuration ($(clean "${config}")) does not read as JSON with an Env list of strings."
-  env_names+="${names}"$'\n'
-done
-# Without regard to case (#4276): `oyl_secret_key` holds a secret as surely as
-# `OYL_SECRET_KEY` does. LC_ALL=C, so the match is the same on every runner.
-secrets="$(printf '%s' "${env_names}" | LC_ALL=C grep -iE 'TOKEN|SECRET|PASSWORD|PASSWD|KEY' || true)"
-if [ -n "${secrets}" ]; then
-  printf 'check-image-layers: LAYER002 %s sets a secret in its configuration:\n' "${label}" >&2
-  printf '%s\n' "${secrets}" | findings LAYER002
-  exit 1
-fi
-
+# Every layer is read once, here, by the reader below: it writes the name of
+# every entry it reads to one list, which LAYER001 matches, and prints what
+# LAYER004 reports. So both rules read the entries Docker unpacks, and no
+# difference between the host's tar and Go's reader can hide one from either.
+#
 # #4112: no setuid or setgid bit and no file capability, in any layer: a file
 # a later layer deletes or re-modes is still in the image, as above. Each
 # finding is a path and what it carries, the path filtered to NAME_CHARS as
@@ -250,8 +200,15 @@ fi
 #
 # A compressed layer is decompressed first, by the tool for its format, which
 # reads every stream of a file made of several joined end to end, as Docker
-# does: gzip, and zstd, which the Docker Hardened Image bases ship. A layer in
-# any other compression does not read as a tar, and fails as LAYER003.
+# does: gzip, and zstd, which the Docker Hardened Image bases ship. A layer is
+# taken as zstd on every frame type containerd's DecompressStream takes as
+# zstd: a Zstandard frame, or a skippable frame (magic 0x184D2A50 to
+# 0x184D2A5F). A bzip2 or xz layer, which Docker's own reader also accepts and
+# no image builder here writes, is refused, and a layer in any other
+# compression does not read as a tar: each fails as LAYER003.
+#
+# An entry's name goes to the list with each line break in it as `?`, so a
+# name is one line.
 PRIVILEGE_SCAN='
 import re
 import sys
@@ -365,6 +322,7 @@ def shown(name):
 
 
 try:
+    listed = open(sys.argv[2], "ab")
     pax, long_name, capability, pending, started = None, b"", False, False, False
     while True:
         header = block()
@@ -425,6 +383,7 @@ try:
             kind = b"5" if name.endswith(b"/") else b"0"
         if size < 0 or size >> 63:
             raise Unreadable
+        listed.write(name.replace(b"\n", b"?") + b"\n")
         mode = numeric(header[100:108])
         carries = []
         if mode & 0o4000:
@@ -442,16 +401,76 @@ except (Unreadable, OSError, ValueError, MemoryError):
     sys.exit(1)
 '
 privileged=''
+: > "${lists}/entries"
 for layer in "${layers[@]}"; do
-  case "$(head -c 4 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
-    28b52ffd) decompress=(zstd -dcq) ;;
+  case "$(head -c 6 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
+    28b52ffd* | 5[0-9a-f]2a4d18*) decompress=(zstd -dcq) ;;
     1f8b*) decompress=(gzip -dc) ;;
+    425a68* | fd377a585a00*) decompress=(false) ;;
     *) decompress=(cat) ;;
   esac
-  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null | python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}")" ||
-    fail "LAYER003 a layer of ${label} could not be read for its file modes: $(clean "${layer}")"
+  carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null |
+    python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}" "${lists}/entries")" ||
+    fail "LAYER003 a layer of ${label} could not be read: $(clean "${layer}")"
   [ -n "${carried}" ] && privileged+="${carried}"$'\n'
 done
+
+# LAYER001, from the reader's list. LC_ALL=C and -a: a name is bytes, not
+# text in the locale's encoding, and a line grep took for binary would be
+# dropped.
+found=()
+while IFS= read -r path; do
+  [ -n "${path}" ] && found+=("${path}")
+done < <(LC_ALL=C grep -aE '(^|/)(\.env|[^/]*\.env|[^/]*\.env\.[^/]*|\.deployed|discord-bot-token)/?$|(^|/)secrets(/|$)' \
+  "${lists}/entries" || true)
+
+if [ "${#found[@]}" -gt 0 ]; then
+  printf 'check-image-layers: LAYER001 %s carries files a deploy keeps secret:\n' "${label}" >&2
+  printf '%s\n' "${found[@]}" | findings LAYER001
+  exit 1
+fi
+
+# The configuration's environment, from the archive rather than `docker
+# inspect`, so the two forms above ask the same question. It is read as JSON
+# (#4227): a `]`, `,` or `"` inside a value once ended or split a list read by a
+# pattern, and hid the secret variable after it. A name is everything before
+# an entry's first `=`, with every non-printing character as `?`. Both
+# `config` and the older `container_config` are read: either is in the image.
+# A section or an Env that is null is read as absent, as Go reads it; any other
+# value that is not an object, or not a list of strings, is refused (#4276).
+ENV_NAMES='
+try:
+    image = load(sys.argv[1])
+    for section in ("config", "container_config"):
+        settings = field(image, section)
+        env = None if settings is None else field(settings, "Env")
+        if env is None:
+            continue
+        if not isinstance(env, list) or isinstance(env, Pairs) or not all(isinstance(entry, str) for entry in env):
+            sys.exit(1)
+        for entry in env:
+            name = entry.split("=", 1)[0]
+            print("".join(c if c.isprintable() else "?" for c in name))
+except (OSError, ValueError, RecursionError, MemoryError):
+    sys.exit(1)
+'
+env_names=''
+for config in "${configs[@]}"; do
+  [ -f "${work}/${config}" ] ||
+    fail "LAYER003 ${label}'s configuration ($(clean "${config}")) is not in the archive."
+  names="$(python3 -I -c "${JSON_KEYS}${ENV_NAMES}" "${work}/${config}")" ||
+    fail "LAYER003 ${label}'s configuration ($(clean "${config}")) does not read as JSON with an Env list of strings."
+  env_names+="${names}"$'\n'
+done
+# Without regard to case (#4276): `oyl_secret_key` holds a secret as surely as
+# `OYL_SECRET_KEY` does. LC_ALL=C, so the match is the same on every runner.
+secrets="$(printf '%s' "${env_names}" | LC_ALL=C grep -iE 'TOKEN|SECRET|PASSWORD|PASSWD|KEY' || true)"
+if [ -n "${secrets}" ]; then
+  printf 'check-image-layers: LAYER002 %s sets a secret in its configuration:\n' "${label}" >&2
+  printf '%s\n' "${secrets}" | findings LAYER002
+  exit 1
+fi
+
 if [ -n "${privileged}" ]; then
   printf 'check-image-layers: LAYER004 %s carries a setuid or setgid file, or a file capability:\n' "${label}" >&2
   printf '%s' "${privileged}" | LC_ALL=C sort -u >&2
