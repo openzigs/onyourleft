@@ -67,6 +67,20 @@ export interface AthleteTable {
 }
 
 /**
+ * A consent to health data that a later one superseded (#3982), moved here
+ * from the athlete's columns in the transaction that recorded the later one:
+ * the evidence of what the rider agreed to until then. Added by migration 0066.
+ */
+export interface EarlierHealthDataConsentTable {
+  readonly id: Generated<number>;
+  readonly athlete_id: string;
+  /** The wording's version, or `null` for a consent given before migration 0059 kept one. */
+  readonly version: string | null;
+  readonly consented_at: number;
+  readonly superseded_at: number;
+}
+
+/**
  * An athlete's username (#3509, ADR 0105 D-2.2), case-folded and unique on
  * the instance. Its own table, so no read of an athlete carries it to another
  * rider. Added by migration 0055.
@@ -1258,6 +1272,7 @@ export interface InstanceDatabase {
   readonly hosted_ai_free_write_up_address: HostedAiFreeWriteUpAddressTable;
   readonly owed_recovery_notice: OwedRecoveryNoticeTable;
   readonly athlete_username: AthleteUsernameTable;
+  readonly earlier_health_data_consent: EarlierHealthDataConsentTable;
   readonly billing_token: BillingTokenTable;
   readonly billing_session: BillingSessionTable;
   readonly notice: NoticeTable;

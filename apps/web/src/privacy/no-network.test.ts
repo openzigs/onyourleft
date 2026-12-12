@@ -1828,14 +1828,15 @@ describe('the instance is disclosed, class by class — #778', () => {
       expect(whole, claim).not.toContain(claim);
     }
     // What IS true: erasing the account from the app (#906), and asking the
-    // operator — the maintainer, for the project's own instance, through the
-    // policy's contact route — for that and for what the app cannot do.
+    // operator — for the project's own instances, which erase only from the
+    // app (#3982), through the policy's contact route — for what the app cannot do.
     expect(section).not.toContain('disconnecting is all this version of the app can do');
     expect(section).toContain('you can erase your account on an instance from the app');
     expect(section).toContain(normalised(`press *${ERASE_ACCOUNT_TEXT.erase}*`));
     expect(section).toContain('nothing on this device is deleted');
     expect(section).toContain("ask the instance's operator");
-    expect(section).toContain("for the project's own instance, that is this project's maintainer");
+    expect(section).toContain("the project's own instances erase an account only from the app");
+    expect(section).toContain('never email a recovery code');
     expect(section).toContain('as described under contact below');
     // #886/#887: a request about a rider's own data goes to the project's privacy
     // address, never a public issue; the issue tracker is for what is not personal.

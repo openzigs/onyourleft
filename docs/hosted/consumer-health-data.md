@@ -4,7 +4,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2026-12-09.**
+**Last updated: 2026-12-12.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
@@ -192,10 +192,19 @@ about you:
 - **In the app**, on the Instance screen, while you are signed in to the hosted instance: the account
   export, and *Delete my account on this instance*.
 - **By email**, if you cannot use the app: write to the contact address on the hosted instance's
-  legal page (`/legal`). Say which right you are using. Include one of your recovery codes, or write
-  from the email address on your account, so that we can tell the account is yours; we never ask
-  you to create an account to make a request. Do not put a request about your own data in a public
-  issue.
+  legal page (`/legal`). Say which right you are using. Every sender gets the same reply, whether or
+  not an account exists, pointing to **Recover my account** in the app, so that nobody else gets an
+  answer about your data. We do nothing on proof offered by email,
+  such as an ID, ride details or a name, and we never send your personal data by email: to see what
+  we hold, use the account export in the app, after recovering your account if you need to. We
+  delete an account only from the app, signed in to it: a deletion cannot be undone, and an email
+  cannot show that the account is yours. If you lost your device, sign in again with **Recover my
+  account** on the app's Connect screen, with a recovery code typed into the app or a code mailed to
+  that address once it is past its first week, and delete it there. Without the app on any device, a
+  recovery code, or an email address on the account that the app can mail a code to, nobody can show
+  the account is yours, so it cannot be deleted and its data cannot be seen. Never email a recovery
+  code: it is a key to your account. We never ask you to create an account to make a request. Do not
+  put a request about your own data in a public issue.
 
 **When we answer.** Within **45 days** of your request. If we need longer, we tell you why within
 those 45 days, and answer within 45 more.
@@ -229,7 +238,11 @@ out, as its Health Breach Notification Rule asks, under a written runbook
 
 This file is version-controlled: its history is the change log, and every change is a public commit.
 The date at the top is the date of the last change that matters. A new version of the consent's
-words is added above, and the old ones stay.
+words is added above, and the old ones stay. When a new version only rewords the consent, your
+consent to the old words stands. When it adds a purpose, a kind of data or a company that receives
+it, we ask you to agree to the new words before the hosted instance uses your data that way;
+your account then keeps both consents, the old one with when it was replaced, and both are in your
+export.
 
 ---
 

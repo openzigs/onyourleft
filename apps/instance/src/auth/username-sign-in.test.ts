@@ -348,6 +348,7 @@ describe('the username is never shown to another rider (#3509, D-2.2)', () => {
     expect(naming.sort()).toEqual([
       'GET /v1/auth/account',
       'POST /v1/auth/adult',
+      'POST /v1/auth/health-data-consent',
       'POST /v1/auth/username',
     ]);
   });

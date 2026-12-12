@@ -157,7 +157,10 @@ import {
   verifyEd25519,
 } from './crypto.ts';
 import { HIDDEN_DISPLAY_NAME, publicAthlete, type PublicAthlete } from './public-athlete.ts';
-import { isKnownHealthDataConsentVersion } from './health-data-consent.ts';
+import {
+  isKnownHealthDataConsentVersion,
+  supersedesHealthDataConsent,
+} from './health-data-consent.ts';
 import { DEFAULT_HISTORY_SEARCHES } from '../history/history.ts';
 import { clientKey, createRateLimiter, sweepPeriodMs, type RateLimit } from './rate-limit.ts';
 import { createTicketBook, type MintedTicket } from './tickets.ts';
@@ -787,6 +790,14 @@ export interface Identity {
   account(caller: Caller): Promise<Outcome<Account>>;
   /** Record the caller's confirmation that they are 18 or over (#775). */
   confirmAdult(caller: Caller, confirmed: unknown): Promise<Outcome<Account>>;
+  /**
+   * Record the caller's consent to health data, to the wording the app showed
+   * them (#3982): how a rider who already has an account agrees again when a
+   * new wording adds a purpose, a category or a processor, or gives a consent
+   * they never gave. A newer wording supersedes the stored one, which is kept
+   * as an earlier consent; the same or an older one changes nothing.
+   */
+  agreeToHealthData(caller: Caller, consents: unknown, version: unknown): Promise<Outcome<Account>>;
   /**
    * Whether the caller's writes are held (#3910, ADR 0105 D-7) — every route
    * `held` `whileUnconfirmed`: only where the sign-up requires usernames
@@ -1972,6 +1983,27 @@ export function createIdentity(options: IdentityOptions): Identity {
       // is nothing to un-state — the first date is kept. No birth date is asked.
       if (confirmed !== true) return invalid('confirmed', 'must be true');
       await store.confirmAdult(caller.athleteId, seconds());
+      const held = await account(caller.athleteId);
+      return held === undefined ? refuse('not_found') : { ok: true, value: held };
+    },
+
+    async agreeToHealthData(caller, consents, version) {
+      // Only `true`: withdrawing this consent is deleting the account
+      // (`docs/hosted/consumer-health-data.md`), not a value set here.
+      if (consents !== true) return invalid('consentsToHealthData', 'must be true');
+      if (!isKnownHealthDataConsentVersion(version)) {
+        return invalid(
+          'healthDataConsentVersion',
+          'this instance does not know that wording of the health-data consent',
+        );
+      }
+      const recorded = await store.agreeToHealthData(
+        caller.athleteId,
+        version,
+        seconds(),
+        (stored) => supersedesHealthDataConsent(version, stored),
+      );
+      if (recorded === 'not_found') return refuse('not_found');
       const held = await account(caller.athleteId);
       return held === undefined ? refuse('not_found') : { ok: true, value: held };
     },
