@@ -364,6 +364,48 @@ describe('the storage limit on one rider (#4318)', () => {
     expect((await heldBy(world, anna!)).storage).toEqual({ bytes: limit, unmeasured: [] });
     expect((await heldBy(world, ben!)).storage.unmeasured).toEqual([content]);
   });
+
+  it('records a ride synced before the file sizes were recorded whose file is gone as holding nothing, so it is asked for once', async () => {
+    const asked: string[] = [];
+    const { world, riders } = await limitedWorld(
+      1,
+      { storageBytes: 1_000_000 },
+      {
+        blobStoreSeenBy: (blobs) => ({
+          ...blobs,
+          get: (sha) => {
+            asked.push(sha);
+            return blobs.get(sha);
+          },
+        }),
+      },
+    );
+    const [rider] = riders;
+    // A pre-0067 row whose file the blob store does not have.
+    const bytes = corpusFile(FIRST);
+    const content = await shaOf(FIRST);
+    const signedRecord = recordBytes(await signedRecordOf(rider!.device, bytes, 'ride-1'));
+    await world.freshRead(async (store) => {
+      await store.ingestActivity({
+        athleteId: rider!.athleteId,
+        contentSha256: content,
+        signedRecord,
+        recordSha256: toHex(await sha256Bytes(signedRecord)),
+        now: Math.floor(world.clock.ms / 1000),
+      });
+    });
+    for (const key of ['n1', 'n2', 'n3']) {
+      const note = await authorised(world, rider!.token, 'POST', `/v1/sync/items/note/${key}`, {
+        body: 'x',
+      });
+      expect(note.ok).toBe(true);
+    }
+    // Asked for once across three requests, and recorded as holding nothing.
+    expect(asked.filter((sha) => sha === content)).toEqual([content]);
+    const held = await heldBy(world, rider!);
+    expect(held.storage.unmeasured).toEqual([]);
+    expect(held.records).toEqual([content]);
+  });
 });
 
 describe('the rides a month on one rider (#4318)', () => {

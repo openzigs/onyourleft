@@ -708,7 +708,9 @@ the rider synced before stays, the device keeps its copy and sends it again late
 held answers as the duplicate it is, the masking guard every hosted job needs is always taken, and
 deleting, reading and exporting are never refused. A ride's
 file size is recorded with it (migration 0067); a ride synced before that is measured from its file
-the first time an instance with a storage limit counts that rider.
+the first time an instance with a storage limit counts that rider; one whose file is gone is
+recorded as holding nothing. The count leaves out a rider's tombstones (deleted items), the derived
+history index, analysis job rows and room routes: each is small or capped elsewhere.
 
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted

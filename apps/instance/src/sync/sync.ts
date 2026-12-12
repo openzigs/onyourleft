@@ -604,16 +604,18 @@ export function createSync(options: SyncOptions): Sync {
   /**
    * #4318: what the athlete's synced rides and items hold, in bytes — a ride
    * ingested before migration 0067 measured from its file first, and its size
-   * recorded, so it is read once and counted from then on.
+   * recorded, so it is read once and counted from then on. A file the blob
+   * store no longer has holds nothing, and is recorded as `0` bytes so it is
+   * asked for once too, not on every request.
    */
   const measured = async (athleteId: string): Promise<number> => {
     const storage = await store.riderStorage(athleteId);
     let bytes = storage.bytes;
     for (const contentSha256 of storage.unmeasured) {
       const file = await blobs.get(contentSha256);
-      if (file === undefined) continue;
-      await store.setActivityFileBytes(athleteId, contentSha256, file.byteLength);
-      bytes += file.byteLength;
+      const size = file?.byteLength ?? 0;
+      await store.setActivityFileBytes(athleteId, contentSha256, size);
+      bytes += size;
     }
     return bytes;
   };

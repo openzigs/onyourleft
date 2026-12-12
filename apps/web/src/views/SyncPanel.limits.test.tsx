@@ -39,6 +39,10 @@ describe('the sentence for a sync over the instance’s limits (#4318)', () => {
     expect(syncFailureNotice([FULL])).toBe(SYNC_STORAGE_FULL_TEXT);
     expect(syncFailureNotice([OTHER, FULL, MONTH])).toBe(SYNC_STORAGE_FULL_TEXT);
     expect(SYNC_STORAGE_FULL_TEXT).toContain('Everything is still on this device');
+    // The owner-approved wording (2026-12-12, #4324): what makes room, not a wait.
+    expect(SYNC_STORAGE_FULL_TEXT).toContain(
+      'To make room, delete rides you no longer need from the instance; the next sync then sends the rest.',
+    );
   });
 
   it('says the month’s rides are used for a ride-count refusal', () => {

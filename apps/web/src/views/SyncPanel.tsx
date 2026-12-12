@@ -69,18 +69,20 @@ export const SYNC_UNCONFIRMED_TEXT =
  * #4318 (ADR 0105 D-3.4): the instance refused something this sync sent
  * because the rider holds as much as it keeps for each rider
  * (`storage_limit_reached`). Nothing was lost on either side, and waiting
- * does not help, so it says that rather than that the next sync tries again.
- * ⚠️ Draft wording for the owner's approval (#4318).
+ * does not help on its own, so it says what makes room (deleting rides from
+ * the instance) rather than that the next sync tries again. Owner-approved
+ * 2026-12-12 (#4324).
  */
 export const SYNC_STORAGE_FULL_TEXT =
   'Your instance already holds as much as it keeps for each rider, so it did not take everything ' +
   'this sync sent. Everything is still on this device, and everything the instance held before ' +
-  'is still there. The next sync sends the rest once there is room.';
+  'is still there. To make room, delete rides you no longer need from the instance; the next ' +
+  'sync then sends the rest.';
 
 /**
  * #4318: the instance takes a set number of rides from each rider a month,
- * and this month's are used (`ride_limit_reached`). ⚠️ Draft wording for the
- * owner's approval (#4318).
+ * and this month's are used (`ride_limit_reached`). Owner-approved 2026-12-12
+ * (#4324).
  */
 export const SYNC_RIDE_LIMIT_TEXT =
   'You have synced as many rides this month as your instance takes from each rider, so some ' +
