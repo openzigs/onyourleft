@@ -331,8 +331,6 @@ def numeric(field):
             byte ^= invert
             if index == 0:
                 byte &= 0x7F
-            if value >> 56:
-                raise Unreadable
             value = value << 8 | byte
         if value >> 63:
             raise Unreadable
@@ -416,7 +414,7 @@ try:
             if prefix:
                 name = prefix + b"/" + name
         if pax is not None:
-            name = pax.get(b"path", name)
+            name = pax.get(b"path") or name
             if b"size" in pax:
                 if not DECIMAL.fullmatch(pax[b"size"]):
                     raise Unreadable

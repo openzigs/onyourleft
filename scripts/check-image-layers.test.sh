@@ -555,6 +555,15 @@ def written(form, mode):
     return buffer.getvalue()
 
 
+# The same header with its checksum summed over signed bytes, as old tars did.
+def signed(block):
+    block = bytearray(block)
+    block[148:156] = b" " * 8
+    total = sum(b if b < 128 else b - 256 for b in block)
+    block[148:156] = b"%06o\0 " % total
+    return bytes(block)
+
+
 BENIGN = header(b"srv/a") + data()
 TOOL = header(b"srv/bin/tool", mode=b"0004755\0") + data()
 CAP = (b"SCHILY.xattr.security.capability", b"\x01\x00\x00\x02\x00\x20\x00\x00")
@@ -575,6 +584,15 @@ LAYERS = {
     "untyped-folder": BENIGN + extended(record(b"path", b"srv/d/")) + header(b"srv/d", size=512, kind=b"\0") + TOOL + END,
     # A PAX size replaces the header's: the setuid header here is a file's content.
     "pax-size": BENIGN + extended(record(b"size", b"512")) + header(b"srv/big", size=0) + TOOL[:512] + END,
+    # An empty PAX path is skipped by Go, which keeps the header's name: a
+    # folder here, so the block after it is the next header.
+    "pax-empty-path": BENIGN + extended(record(b"path", b"")) + header(b"srv/d/", size=512, kind=b"\0") + header(b"srv/bin/tool", mode=b"0004755\0", size=0) + END,
+    # A base-256 mode of all 0xff bytes is -1 to Go, which carries setuid.
+    "negative-mode": BENIGN + header(b"srv/bin/tool", mode=b"\xff" * 8) + data() + END,
+    # A header whose checksum was summed over signed bytes: Go accepts it.
+    "signed-checksum": signed(header(b"srv/caf\xe9")) + data() + END,
+    # An extended header with a negative size: Go refuses it.
+    "negative-size": BENIGN + header(b"PaxHeaders/entry", size_field=b"\xff" * 12, kind=b"x") + PING + END,
     "capability": BENIGN + extended(record(*CAP)) + PING + END,
     "global-capability": BENIGN + extended(record(*CAP), kind=b"g") + PING + END,
     "empty": END,
@@ -646,6 +664,7 @@ done
 
 # Go's reading, where it differs from tarfile's or is easy to get wrong.
 for case in 'base256:srv/bin/tool (setuid)' 'untyped-folder:srv/bin/tool (setuid)' \
+  'pax-empty-path:srv/bin/tool (setuid)' 'negative-mode:srv/bin/tool (setuid, setgid)' \
   'capability:srv/bin/ping (a file capability)' 'global-capability:srv/bin/ping (a file capability)' \
   "gnu-setuid:${long_tool} (setuid)" "pax-setuid:${long_tool} (setuid)" "ustar-setuid:${long_tool} (setuid)"; do
   IFS=: read -r name finding <<< "${case}"
@@ -657,7 +676,7 @@ for case in 'base256:srv/bin/tool (setuid)' 'untyped-folder:srv/bin/tool (setuid
   assert_says 'as LAYER004, naming the path and what it carries' "check-image-layers: LAYER004 ${finding}"
 done
 
-for name in pax-size empty gnu pax; do
+for name in pax-size signed-checksum empty gnu pax; do
   new_fixture
   add_layer base usr/bin/env
   add_raw_layer app "${name}"
@@ -670,7 +689,7 @@ done
 
 # A layer Go refuses, or that the checker refuses as stricter than Go, fails
 # as LAYER003: never as a pass.
-for name in zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge; do
+for name in negative-size zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge; do
   new_fixture
   add_raw_layer app "${name}"
   pack
