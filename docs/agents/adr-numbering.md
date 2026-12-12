@@ -44,7 +44,12 @@ It has the same authority as the root file. Where the text below says "this file
   claimed by an open pull request (0098 later merged, see its entry). ⚠️ **0110 is claimed by the open
   pull request #4044** ([#4004](https://github.com/openzigs/onyourleft/issues/4004)), Accepted
   2026-12-09: the AI pacer and the AI bots on the hosted instance's key, superseding ADR 0071 D-5.1 and
-  ADR 0072 D-8.1 in part. The next free number is **0111**.
+  ADR 0072 D-8.1 in part. The next free number was then **0111**, which ADR 0111 below took.
+  ⚠️ **0111 is [ADR 0111](../adr/0111-ios-18-pairs-sensors-through-accessorysetupkit.md)**, taken by
+  [#3604](https://github.com/openzigs/onyourleft/issues/3604) on 2026-12-12, **Proposed**: iOS 18 and
+  later pairs sensors through AccessorySetupKit's sheet, with the plugin's list as fallback,
+  superseding the owner's D-7 on #15 for iOS pairing only. No open pull request claimed 0111. The
+  next free number is **0112**.
   ⚠️ **0107 is [ADR 0107](../adr/0107-quaternius-cc0-kits-are-admitted-for-the-animals-in-the-fields.md)**,
   taken by [#3475](https://github.com/openzigs/onyourleft/issues/3475) on 2026-11-29: Quaternius CC0
   kits are admitted for the animals in the fields, on the owner's ruling of 2026-11-28 on #3384.

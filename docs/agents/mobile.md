@@ -26,7 +26,8 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         `dev.openzigs.onyourleft`, no team: CI builds it
                         unsigned) and `App/App/Info.plist` (the Bluetooth and
                         camera strings, `bluetooth-central` and no other
-                        background mode) and, since #1775,
+                        background mode; since #3604 the four
+                        AccessorySetupKit keys, none empty) and, since #1775,
                         `App/App/PrivacyInfo.xcprivacy` (no tracking, no
                         required-reason API, the collected data types).
                         `App/App/public`, `config.xml`,
@@ -80,7 +81,10 @@ From the layout tree of CLAUDE.md §2, under `apps/`:
                         Android side of the FTMS control point — the write
                         that is acknowledged, and the sibling that is not;
                         since #1825 an OpenBikeControl steering controller's
-                        client, every plugin call bounded, beside the transport
+                        client, every plugin call bounded, beside the transport;
+                        since #3604 Apple's accessory sheet on iOS 18+
+                        (`accessory-setup.ts`, ADR 0111), the transport's
+                        preferred chooser there, the plugin's list behind it
     src/permission/     what a rider is told when Bluetooth will not work (#87)
     src/autoplay/       whether the WebView lets media start with no press
                         (#2357), read back from its own setting by

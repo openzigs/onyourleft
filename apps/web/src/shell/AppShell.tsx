@@ -275,6 +275,11 @@ export interface AppShellProps {
    */
   readonly signal?: SignalStrengthPort | undefined;
   /**
+   * #3604: the Devices screen offers the platform's own list beside Apple's
+   * accessory sheet — the iOS app on iOS 18 and later.
+   */
+  readonly listChooser?: boolean | undefined;
+  /**
    * Each connected sensor's battery on Home's sensors module — #2047.
    * Present in a browser, where the Web Bluetooth transport reads the Battery
    * Service; absent inside the shell, whose plugin reads none yet.
@@ -952,6 +957,7 @@ function viewFor(
           capabilities={props.capabilities}
           {...(props.shell === undefined ? {} : { shell: props.shell })}
           {...(props.signal === undefined ? {} : { signal: props.signal })}
+          {...(props.listChooser === true ? { listChooser: true } : {})}
           {...(props.bluetoothAsk === undefined ? {} : { bluetoothAsk: props.bluetoothAsk })}
           {...(props.systemSettings === undefined ? {} : { settings: props.systemSettings })}
           {...(props.steering === undefined ? {} : { steering: props.steering })}

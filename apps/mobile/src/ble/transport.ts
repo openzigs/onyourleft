@@ -61,6 +61,7 @@ import type { GattProfile, MeasurementSink } from '@onyourleft/sensors/protocol'
 
 import { seconds, unixSeconds, type Seconds, type UnixSeconds } from '@onyourleft/domain';
 
+import { accessoryKindsFor, type AccessorySheet } from './accessory-setup';
 import type { CapacitorBlePort, PluginDevice } from './plugin-port';
 
 /**
@@ -193,6 +194,15 @@ export interface CapacitorTransportOptions {
    * @see CapacitorRememberedDevice
    */
   readonly remembered?: (() => readonly CapacitorRememberedDevice[]) | undefined;
+  /**
+   * Apple's accessory sheet — #3604, ADR 0111, in the iOS app only. Where it
+   * is available (iOS 18 and later), `discover` opens it rather than the
+   * plugin's list, unless the request asks for the list (`chooser: 'list'`,
+   * the Devices screen's *Can't find your sensor?*), and `forget` lets go of
+   * the accessory. Where it is not (iOS 17), or absent (Android), nothing
+   * changes. @see AccessorySheet
+   */
+  readonly accessorySheet?: AccessorySheet | undefined;
 }
 
 /**
@@ -330,7 +340,7 @@ interface Link {
  * rejection by construction rather than by discipline.
  */
 export function createCapacitorTransport(options: CapacitorTransportOptions): SensorTransport {
-  const { plugin, profiles, now } = options;
+  const { plugin, profiles, now, accessorySheet } = options;
   const traits = traitsFor(options.platform);
   const answerWindow = options.initializeAnswerWindow ?? INITIALIZE_ANSWER_WINDOW;
   const schedule = options.schedule ?? defaultSchedule;
@@ -508,6 +518,62 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
     return [...services];
   };
 
+  /**
+   * A device a chooser answered with — the plugin's list or, since #3604,
+   * Apple's sheet — adopted and given its link.
+   */
+  const remember = (found: PluginDevice, wanted: readonly SensorCapability[]): SensorDevice => {
+    const device = adopt(found, wanted);
+    seen.add(found.deviceId);
+    // Chosen again: the link made below replaces what `knownDevices` held.
+    known.delete(device.identity.id);
+    // ⚠️ Only a device this transport does not already hold (#659's
+    // review). Chosen again while it is connected — the ride controller's
+    // "already paired" path — an overwrite put a fresh `disconnected`
+    // session over the live one and orphaned every observer of the old,
+    // so the link said *disconnected* while its notifications ran on.
+    if (!links.has(device.identity.id)) {
+      links.set(device.identity.id, {
+        session: createDeviceSession(device),
+        pluginId: found.deviceId,
+        notifying: new Map(),
+      });
+    }
+    return device;
+  };
+
+  /**
+   * The services Apple's sheet lists for a request — #3604. A request that
+   * names a control (the trainer's `trainer-control`) is for the kind that
+   * can be controlled, so the sheet lists trainers alone; the plugin's list
+   * shows everything that reports the measurements too, and it is still
+   * there behind *Can't find your sensor?* for a trainer that serves no
+   * FTMS. Any other request lists what {@link servicesFor} filters on.
+   */
+  const sheetServicesFor = (capabilities: readonly SensorCapability[]): string[] => {
+    const controlling = profiles
+      .filter((profile) =>
+        (profile.controls ?? []).some((control) =>
+          (capabilities as readonly string[]).includes(control),
+        ),
+      )
+      .map((profile) => profile.service);
+    return controlling.length > 0 ? [...new Set(controlling)] : servicesFor(capabilities);
+  };
+
+  /**
+   * Whether this `discover` opens Apple's sheet, and for which kinds — #3604.
+   * `undefined` for the plugin's list: no sheet, the sheet not available on
+   * this iOS, the rider asked for the list, or no kind the sheet can show.
+   */
+  const sheetKindsFor = async (request: DiscoveryRequest) => {
+    if (accessorySheet === undefined || request.chooser === 'list') {
+      return undefined;
+    }
+    const kinds = accessoryKindsFor(sheetServicesFor(request.capabilities));
+    return kinds.length > 0 && (await accessorySheet.available()) ? kinds : undefined;
+  };
+
   return {
     traits,
 
@@ -525,10 +591,22 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
         return { kind: isSensorError(error, 'not-permitted') ? 'not-permitted' : 'unsupported' };
       }
       try {
-        return (await plugin.isEnabled()) ? { kind: 'available' } : { kind: 'adapter-unavailable' };
+        if (await plugin.isEnabled()) {
+          return { kind: 'available' };
+        }
       } catch {
         return { kind: 'adapter-unavailable' };
       }
+      // ⚠️ #3604: on iOS 18 and later CoreBluetooth reads off until the
+      // first accessory is set up through Apple's sheet (spike 0045 §2.3),
+      // so "off" with none set up is not the radio, and the sheet is the
+      // way to the first one. With one set up, off is off.
+      if (accessorySheet !== undefined && (await accessorySheet.available())) {
+        if ((await accessorySheet.count()) === 0) {
+          return { kind: 'available' };
+        }
+      }
+      return { kind: 'adapter-unavailable' };
     },
 
     async discover(request: DiscoveryRequest): Promise<SensorDevice> {
@@ -537,6 +615,26 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       // had denied a permission was told they had cancelled a dialog that never
       // opened.
       await ensureInitialized();
+
+      const sheetKinds = await sheetKindsFor(request);
+      if (sheetKinds !== undefined && accessorySheet !== undefined) {
+        // #3604: Apple's sheet. Its refusals are already `SensorError`s.
+        const chosen = await accessorySheet.choose(sheetKinds);
+        // ⚠️ The hand-off: the plugin connects only to a peripheral it has
+        // been given, and a sheet's accessory never passed through its scan.
+        // `getDevices` is `retrievePeripherals(withIdentifiers:)`, the call
+        // Apple's own sample makes with the identifier (spike 0045 §2.2). An
+        // answer of nothing is left to `connect`, whose *"Device not found"*
+        // is what a sensor held by another device says (#3605). A rejection
+        // goes through `discoveryError` like the list's, so the controller
+        // meets a `SensorError` and never a raw bridge error.
+        try {
+          await plugin.getDevices([chosen.deviceId]);
+        } catch (error) {
+          throw discoveryError(error);
+        }
+        return remember(chosen, request.capabilities);
+      }
 
       const services = servicesFor(request.capabilities);
       let found: PluginDevice;
@@ -552,23 +650,7 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       } catch (error) {
         throw discoveryError(error);
       }
-      const device = adopt(found, request.capabilities);
-      seen.add(found.deviceId);
-      // Chosen again: the link made below replaces what `knownDevices` held.
-      known.delete(device.identity.id);
-      // ⚠️ Only a device this transport does not already hold (#659's
-      // review). Chosen again while it is connected — the ride controller's
-      // "already paired" path — an overwrite put a fresh `disconnected`
-      // session over the live one and orphaned every observer of the old,
-      // so the link said *disconnected* while its notifications ran on.
-      if (!links.has(device.identity.id)) {
-        links.set(device.identity.id, {
-          session: createDeviceSession(device),
-          pluginId: found.deviceId,
-          notifying: new Map(),
-        });
-      }
-      return device;
+      return remember(found, request.capabilities);
     },
 
     async knownDevices(): Promise<readonly SensorDevice[]> {
@@ -701,18 +783,30 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
       const unlinked = known.get(id);
       known.delete(id);
       const link = links.get(id);
-      seen.delete(link?.pluginId ?? unlinked?.pluginId ?? '');
+      const pluginId = link?.pluginId ?? unlinked?.pluginId;
+      seen.delete(pluginId ?? '');
+      // #3604: and Apple's accessory, on iOS 18 and later, once the link is
+      // let go: an accessory the app still holds is one the sheet no longer
+      // offers, so the rider could not choose it again there. Never rejects.
+      const letGoOfAccessory = (): void => {
+        if (pluginId !== undefined && accessorySheet !== undefined) {
+          void accessorySheet.release(pluginId);
+        }
+      };
       if (link === undefined) {
+        letGoOfAccessory();
         return;
       }
       links.delete(id);
       if (link.session.state === 'disconnected') {
+        letGoOfAccessory();
         return;
       }
       const letGo = (async () => {
         await teardown(link, 'disconnected');
         await plugin.disconnect(link.pluginId);
       })();
+      letGo.then(letGoOfAccessory, letGoOfAccessory);
       // ⚠️ What went unconfirmed here is the LINK, never a grant — #718's
       // review. The rejection says so (`holding: 'link'`), because the Web
       // Bluetooth adapter's is about a permission, and a rider told to "remove
