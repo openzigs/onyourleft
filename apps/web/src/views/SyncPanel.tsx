@@ -36,7 +36,7 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  * Every sentence here is the wording the owner approved on 2026-10-09 (#1195),
  * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910),
  * and {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
- * DRAFT wording for the owner (#3974).
+ * which the owner approved on 2026-12-12 (#4308).
  */
 
 /** The panel's heading. */
@@ -80,7 +80,7 @@ export const SYNC_UNCONFIRMED_TEXT =
  * consent, offered just below it, and the address too, which the instance
  * holds the sync for as well and this panel cannot see. Said in place of
  * {@link SYNC_UNCONFIRMED_TEXT} only when the consent is missing.
- * ⚠️ DRAFT wording for the owner (#3974).
+ * Owner-approved 2026-12-12 (#4308).
  */
 export const SYNC_CONSENT_MISSING_TEXT =
   'This instance keeps nothing you sync until you give your consent to health data, which you ' +
@@ -92,7 +92,7 @@ export const SYNC_CONSENT_MISSING_TEXT =
  * #3974: the consent offered where {@link SYNC_CONSENT_MISSING_TEXT} sends the
  * rider. The box and the sentence beside it are the sign-up's own words
  * (`privacy/health-data-consent.ts`), so the version the instance stores is
- * the wording the rider read. ⚠️ DRAFT wording for the owner (#3974).
+ * the wording the rider read. Owner-approved 2026-12-12 (#4308).
  */
 export const HEALTH_CONSENT_OFFER_TEXT = {
   heading: 'Your consent to health data',

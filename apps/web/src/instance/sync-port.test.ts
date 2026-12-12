@@ -41,6 +41,7 @@ import { LOADED_FROM_A_WEBSITE, LOADED_LOCALLY } from './testing';
 interface IdentityInstance {
   readonly instance: { handler(request: Request): Promise<Response> };
   readonly instanceKeys: { show(): Promise<{ readonly card: string }> };
+  answeringAs(path: string, answer: () => Response): (request: Request) => Promise<Response>;
   close(): Promise<void>;
 }
 
@@ -362,6 +363,31 @@ describe('the consent to health data, after sign-up (#3974)', () => {
     refuseConsent = false;
     expect(await on.sync.healthDataConsent()).toBe('missing');
   });
+
+  // The instance's own 200, sealed back, whose body holds no date: a 200 is not a consent.
+  for (const [named, body] of [
+    ['a null date', { healthDataConsentedAt: null }],
+    ['no date at all', {}],
+  ] as const) {
+    it(`says it was not recorded when the instance answers 200 with ${named}`, async () => {
+      const w = await world();
+      const net = wire(w);
+      let answerConsent = false;
+      const answered = w.answeringAs('/v1/auth/health-data-consent', () => Response.json(body));
+      const send: InstanceSend = (url, init) =>
+        answerConsent ? answered(new Request(url, init)) : net.send(url, init);
+      const on = await device(send);
+      await importRides(on.harness, []);
+      await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+      answerConsent = true;
+      expect(await on.sync.consentToHealthData()).toEqual({
+        kind: 'refused',
+        text: SYNC_REFUSAL_TEXT['consent-not-given'],
+      });
+      answerConsent = false;
+      expect(await on.sync.healthDataConsent()).toBe('missing');
+    });
+  }
 
   it('sends nothing from a copy a website served', async () => {
     const w = await world();

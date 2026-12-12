@@ -155,7 +155,7 @@ export const SYNC_REFUSAL_TEXT = {
     'and connect again.',
   other: 'The instance refused to sync, so nothing was synced. Nothing on this device was changed.',
   'not-a-key': 'That is not a device key this app can trust.',
-  /** #3974: the consent to health data was not recorded. ⚠️ DRAFT wording for the owner. */
+  /** #3974: the consent to health data was not recorded. Owner-approved 2026-12-12 (#4308). */
   'consent-not-given':
     'The instance did not record your consent, so it still keeps nothing you sync. Try again ' +
     'when it is running and this device is online.',
