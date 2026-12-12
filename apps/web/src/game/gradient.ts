@@ -135,6 +135,7 @@ import {
   type SimulationSink,
   type SimulationWriter,
 } from '@onyourleft/sensors/protocol';
+import { isSensorError } from '@onyourleft/sensors';
 
 import type { GradientTrainer } from './trainer-port';
 import { TargetHeldBack } from '../ride/held-back';
@@ -595,6 +596,14 @@ const HELD_IN_BACKGROUND_ROAD =
   'The hills were not sent while On Your Left was in the background. The road you are on now is sent when you come back.';
 
 /**
+ * A workout owns the control point, so the road is not sent under it — #4282.
+ * Unreachable while the game is handed no gradient control during a workout;
+ * worded so that it stays true if routing ever lets one through. Lifts when
+ * the workout ends. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_FOR_A_WORKOUT = 'The hills are not being sent while a workout is driving the trainer.';
+
+/**
  * What a rider is told about a refused gradient.
  *
  * Deliberately not the raw error: a `SensorError` message names a GATT
@@ -628,13 +637,20 @@ function faultText(error: unknown, grade?: number): string {
         return HELD_AFTER_DISCONNECT;
       case 'in-background':
         return HELD_IN_BACKGROUND_ROAD;
+      case 'workout-running':
+        return HELD_FOR_A_WORKOUT;
     }
   }
   const message = error instanceof Error ? error.message : String(error);
   if (message.includes('control-not-permitted') || message.includes('Control Not Permitted')) {
     return 'The trainer stopped accepting the road. Take control again on the Ride screen.';
   }
-  if (message.includes('control-not-held')) {
+  // #4297: by the code, never the words. The client's message for a write it
+  // refused unsent does not contain the code, so this matched nothing and the
+  // rider read "The trainer refused that gradient" — which is every gradient
+  // once a ride's automatic re-acquires are spent (#4282). A machine's `0x05`
+  // carries the same code and is told above, by its words, first.
+  if (isSensorError(error, 'control-not-held')) {
     return 'The trainer has not granted control, so the hills are not reaching it.';
   }
   if (message.includes('timed out') || message.includes('timeout')) {
