@@ -193,10 +193,11 @@ done <<< "${names}"
 # long name, the name prefix of each header format readHeader knows, which
 # types carry data (an untyped entry whose name ends in `/` is a folder and
 # carries none), and two zero blocks as the end. Where Go refuses
-# a header it refuses it too, as LAYER003. It is stricter than Go in four
+# a header it refuses it too, as LAYER003. It is stricter than Go in five
 # places, never looser: anything after the end must be NUL, an extended header
-# must have an entry after it, a layer must hold at least one block, and an old
-# GNU sparse entry (type S), which no image builder writes, is refused. Each
+# must have an entry after it, a layer must hold at least one block, and a GNU
+# sparse file, which no image builder writes, is refused, both an old one (type
+# S) and one an extended header describes (a `GNU.sparse.` record). Each
 # capability record of an extended header counts, not only the one Go keeps.
 #
 # A compressed layer is decompressed first, by the tool for its format, which
@@ -206,10 +207,17 @@ done <<< "${names}"
 # zstd: a Zstandard frame, or a skippable frame (magic 0x184D2A50 to
 # 0x184D2A5F). A bzip2 or xz layer, which Docker's own reader also accepts and
 # no image builder here writes, is refused, and a layer in any other
-# compression does not read as a tar: each fails as LAYER003.
+# compression does not read as a tar: each fails as LAYER003. So does a layer
+# taken as compressed whose first block is also a valid tar header: a layer
+# that `docker save` or skopeo's docker-archive wrote already decompressed is
+# a tar, and decompressing it again would read something else.
 #
-# An entry's name goes to the list with each line break in it as `?`, so a
-# name is one line.
+# LAYER001: the reader matches each name, cleaned as Go's path.Clean cleans
+# it (no `//`, no `.` or trailing `/`, `..` resolved), so that `app/.env/.`
+# is `app/.env`, and writes each name that matches to a list, as it is in the
+# layer with each line break as `?`. Its pattern: an env file (`.env`,
+# `.env.*`, `*.env`, `*.env.*`), a `.deployed`, the Discord bot token's
+# file, or anything in or named `secrets`.
 PRIVILEGE_SCAN='
 import re
 import sys
@@ -222,6 +230,9 @@ ASCII = bytes(range(128))
 OCTAL = re.compile(rb"[0-7]+")
 DECIMAL = re.compile(rb"[+-]?[0-9]+")
 HEADER_ONLY = (b"1", b"2", b"3", b"4", b"5", b"6")
+SECRET = re.compile(
+    rb"(?:\A|/)(?:\.env|[^/]*\.env|[^/]*\.env\.[^/]*|\.deployed|discord-bot-token)/?\Z|(?:\A|/)secrets(?:/|\Z)"
+)
 SPECIAL_MAX = 1 << 20
 
 
@@ -342,8 +353,27 @@ def records(data):
             raise Unreadable
         if b"\0" in (value if key in (b"path", b"linkpath", b"uname", b"gname") else key):
             raise Unreadable
+        if key.startswith(b"GNU.sparse."):
+            raise Unreadable
         found.append((key, value))
     return found
+
+
+def clean(name):
+    rooted = name.startswith(b"/")
+    parts = []
+    for part in name.split(b"/"):
+        if part in (b"", b"."):
+            continue
+        if part == b"..":
+            if parts and parts[-1] != b"..":
+                parts.pop()
+            elif not rooted:
+                parts.append(part)
+            continue
+        parts.append(part)
+    path = b"/".join(parts)
+    return b"/" + path if rooted else path or b"."
 
 
 def shown(name):
@@ -411,7 +441,9 @@ try:
             kind = b"5" if name.endswith(b"/") else b"0"
         if size < 0 or size >> 63:
             raise Unreadable
-        listed.write(name.replace(b"\n", b"?") + b"\n")
+        line = name.replace(b"\n", b"?")
+        if SECRET.search(clean(line)):
+            listed.write(line + b"\n")
         mode = numeric(header[100:108])
         carries = []
         if mode & 0o4000:
@@ -429,7 +461,23 @@ except (Unreadable, OSError, ValueError, MemoryError):
     sys.exit(1)
 '
 privileged=''
-: > "${lists}/entries"
+# 0 when the first block on stdin is a tar header: Go's checksum, unsigned or
+# signed, over a block of 512 bytes.
+TAR_HEADER='
+import re
+import sys
+
+header = sys.stdin.buffer.read(512)
+digits = header[148:156].strip(b" \0").split(b"\0", 1)[0]
+if len(header) < 512 or (digits and not re.fullmatch(rb"[0-7]+", digits)):
+    print("no")
+    sys.exit()
+value = int(digits, 8) if digits else 0
+summed = header[:148] + b" " * 8 + header[156:]
+signed = sum(byte - 256 if byte > 127 else byte for byte in summed)
+print("tar" if value in (sum(summed), signed) else "no")
+'
+: > "${lists}/secret-names"
 for layer in "${layers[@]}"; do
   case "$(head -c 6 "${work}/${layer}" | od -An -tx1 | tr -d ' \n')" in
     28b52ffd* | 5[0-9a-f]2a4d18*) decompress=(zstd -dcq) ;;
@@ -437,20 +485,20 @@ for layer in "${layers[@]}"; do
     425a68* | fd377a585a00*) decompress=(false) ;;
     *) decompress=(cat) ;;
   esac
+  if [ "${decompress[0]}" != cat ] && [ "$(head -c 512 "${work}/${layer}" | python3 -I -c "${TAR_HEADER}")" != no ]; then
+    fail "LAYER003 a layer of ${label} could not be read: $(clean "${layer}")"
+  fi
   carried="$("${decompress[@]}" < "${work}/${layer}" 2> /dev/null |
-    python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}" "${lists}/entries")" ||
+    python3 -I -c "${PRIVILEGE_SCAN}" "${NAME_CHARS}" "${lists}/secret-names")" ||
     fail "LAYER003 a layer of ${label} could not be read: $(clean "${layer}")"
   [ -n "${carried}" ] && privileged+="${carried}"$'\n'
 done
 
-# LAYER001, from the reader's list. LC_ALL=C and -a: a name is bytes, not
-# text in the locale's encoding, and a line grep took for binary would be
-# dropped.
+# LAYER001, from the names the reader matched above.
 found=()
 while IFS= read -r path; do
   [ -n "${path}" ] && found+=("${path}")
-done < <(LC_ALL=C grep -aE '(^|/)(\.env|[^/]*\.env|[^/]*\.env\.[^/]*|\.deployed|discord-bot-token)/?$|(^|/)secrets(/|$)' \
-  "${lists}/entries" || true)
+done < "${lists}/secret-names"
 
 if [ "${#found[@]}" -gt 0 ]; then
   printf 'check-image-layers: LAYER001 %s carries files a deploy keeps secret:\n' "${label}" >&2

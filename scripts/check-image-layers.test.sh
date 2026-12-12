@@ -498,6 +498,7 @@ import struct
 import subprocess
 import sys
 import tarfile
+import zlib
 
 out, case = sys.argv[1:3]
 ZERO = bytes(512)
@@ -604,6 +605,15 @@ LAYERS = {
     # A header with the star trailer: its prefix is 131 bytes, and its times must parse.
     "star-prefix": BENIGN + header(b"tool", mode=b"0004755\0", magic=b"ustar\x0000", at=((345, b"srv/" + b"p" * 127), (476, b"00000000000\0" * 2), (508, b"tar\0"))) + data() + END,
     "star-times": BENIGN + header(b"srv/a", at=((476, b"zz"), (508, b"tar\0"))) + data() + END,
+    # A GNU sparse file an extended header describes: refused, as type S is.
+    "pax-sparse": BENIGN + extended(
+        record(b"GNU.sparse.numblocks", b"1") + record(b"GNU.sparse.map", b"0,2")
+        + record(b"GNU.sparse.name", b"srv/c") + record(b"GNU.sparse.realsize", b"2")
+    ) + header(b"srv/a") + data() + END,
+    # Names that Go's path.Clean makes an env file.
+    "clean-dot": BENIGN + extended(record(b"path", b"app/.env/.")) + header(b"srv/a") + data() + END,
+    "clean-slashes": BENIGN + extended(record(b"path", b"app/.env//")) + header(b"srv/a") + data() + END,
+    "clean-dotdot": BENIGN + extended(record(b"path", b"srv/.env/x/..")) + header(b"srv/a") + data() + END,
     "pax-empty-path": BENIGN + extended(record(b"path", b"")) + header(b"srv/d/", size=512, kind=b"\0") + header(b"srv/bin/tool", mode=b"0004755\0", size=0) + END,
     # A base-256 mode of all 0xff bytes is -1 to Go, which carries setuid.
     "negative-mode": BENIGN + header(b"srv/bin/tool", mode=b"\xff" * 8) + data() + END,
@@ -641,19 +651,41 @@ LAYERS = {
 }
 
 
+def zstd(inner):
+    return subprocess.run(["zstd", "-qc"], input=inner, stdout=subprocess.PIPE, check=True).stdout
+
+
 # zstd-skippable: a zstd layer that starts with a skippable frame.
 def skippable(magic, inner):
-    frame = subprocess.run(["zstd", "-qc"], input=inner, stdout=subprocess.PIPE, check=True).stdout
-    pad = -len(frame) % 512
-    if pad and pad < 8:
-        pad += 512
-    body = frame + (struct.pack("<II", 0x184D2A50, pad - 8) + bytes(pad - 8) if pad else b"")
-    return header(struct.pack("<II", magic, 504), size=len(body)) + body
+    return struct.pack("<II", magic, 600) + bytes(600) + zstd(inner)
+
+
+# A compressed layer whose first block is also a valid tar header. LEAD(n)
+# gives its first bytes, after which the stream ignores n - len(LEAD) bytes
+# before TAIL.
+def tar_header_first(lead, tail, sign=False):
+    size = len(tail) + -len(tail) % 512
+    start = 3 * 512 + size - len(tail)
+    first = header(lead(start), size=0)
+    return ((signed(first) if sign else first) + header(b"srv/bin/tool", mode=b"0004755\0", size=0)
+            + header(b"srv/b", size=size) + bytes(size - len(tail)) + tail)
+
+
+def gzip_tail(inner):
+    packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+    return packer.compress(inner) + packer.flush() + struct.pack("<II", zlib.crc32(inner), len(inner))
 
 
 RAW_ZSTD = {
     "zstd-skippable": lambda: skippable(0x184D2A50, header(b"bin/su", mode=b"0004755\0", size=0) + END),
     "zstd-skippable-env": lambda: skippable(0x184D2A5F, header(b"app/.env") + data() + END),
+    "zstd-tar-header": lambda: tar_header_first(
+        lambda start: struct.pack("<II", 0x184D2A50, start - 8), zstd(BENIGN + END)),
+    "gzip-tar-header": lambda: tar_header_first(
+        lambda start: b"\x1f\x8b\x08\x04\0\0\0\0\0\x03" + struct.pack("<H", start - 12), gzip_tail(BENIGN + END)),
+    # The same, its checksum summed over signed bytes.
+    "gzip-tar-header-signed": lambda: tar_header_first(
+        lambda start: b"\x1f\x8b\x08\x04\0\0\0\0\0\x03" + struct.pack("<H", start - 12), gzip_tail(BENIGN + END), True),
 }
 if case == "s2":
     # S2: two gzip streams joined end to end. tarfile read only the first.
@@ -734,7 +766,7 @@ done
 # A layer Go refuses, or that the checker refuses as stricter than Go, fails
 # as LAYER003: never as a pass.
 for name in negative-size zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge \
-  star-times; do
+  star-times pax-sparse; do
   new_fixture
   add_raw_layer app "${name}"
   pack
@@ -780,6 +812,28 @@ code=$?
 assert_exit 'an env file whose name is not UTF-8 fails' 1
 assert_says 'as LAYER001, naming it filtered' 'check-image-layers: LAYER001 srv/caf?.env'
 
+# A name is matched as Go's path.Clean leaves it, and printed as it is in the layer.
+for case in 'clean-dot:app/.env/.' 'clean-slashes:app/.env//' 'clean-dotdot:srv/.env/x/..'; do
+  IFS=: read -r name finding <<< "${case}"
+  new_fixture
+  add_raw_layer app "${name}"
+  pack
+  run_reader
+  assert_exit "a ${name} layer fails" 1
+  assert_says 'as LAYER001, naming the path as it is in the layer' "check-image-layers: LAYER001 ${finding}"
+done
+
+# A compressed layer whose first block is also a valid tar header fails.
+for name in gzip-tar-header gzip-tar-header-signed; do
+  new_fixture
+  add_layer base usr/bin/env
+  add_raw_layer app "${name}"
+  pack
+  run_archive
+  assert_exit "a ${name} layer fails" 1
+  assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/app'
+done
+
 # Docker's own reader takes a layer starting with the bzip2 or xz magic as
 # compressed; the checker refuses one rather than reading it as a plain tar.
 for name in bzip2-magic xz-magic; do
@@ -803,6 +857,13 @@ if command -v zstd > /dev/null 2>&1; then
     assert_exit "a ${name} layer fails" 1
     assert_says 'naming the entry in its zstd frame' "check-image-layers: ${finding}"
   done
+  new_fixture
+  add_layer base usr/bin/env
+  add_raw_layer app zstd-tar-header
+  pack
+  run_archive
+  assert_exit 'a zstd-tar-header layer fails' 1
+  assert_says 'as LAYER003, naming it' 'could not be read: blobs/sha256/app'
 elif [ -n "${CI:-}" ]; then
   bad 'zstd is not installed, so no zstd-skippable case ran'
 else
