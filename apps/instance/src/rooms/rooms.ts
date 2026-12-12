@@ -387,6 +387,13 @@ export interface RoomsOptions {
    * none is made and no route is stored — `instance_full`. Absent is never.
    */
   readonly full?: () => boolean;
+  /**
+   * #4318: the operator's `OYL_INSTANCE_ROOMS_PER_DAY` — at most this many
+   * rooms, private and public together, made by one rider in any 24 hours,
+   * counted by the store in the transaction that writes. Over it no room is
+   * made and no route is stored: `room_limit_reached`. Absent: no limit.
+   */
+  readonly roomsPerDay?: number;
 }
 
 const refuse = (code: ErrorCode, fields?: readonly FieldProblem[]): Outcome<never> =>
@@ -705,13 +712,21 @@ export function createRooms(options: RoomsOptions): Rooms {
                   },
                 }
               : {}),
+            ...(options.roomsPerDay === undefined
+              ? {}
+              : {
+                  dailyCap: {
+                    limit: options.roomsPerDay,
+                    sinceSeconds: createdAt - 24 * 60 * 60,
+                  },
+                }),
           });
-          if (written === 'rate-limited') {
+          if (written === 'rate-limited' || written === 'day-limit') {
             // Nothing was written: the route goes unless another open room rides it.
             if ((await store.countOpenPrivateRoomsWithRoute(routeSha256, roomId)) === 0) {
               await routes.delete(routeSha256);
             }
-            return refuse('rate_limited');
+            return refuse(written === 'day-limit' ? 'room_limit_reached' : 'rate_limited');
           }
           if (written === 'created') {
             // A public room's code is never shown: it is joined from the listing.

@@ -25,6 +25,7 @@ import {
 } from './mail/smtp-settings.ts';
 import { DEFAULT_ROOM_CAPACITY } from './room/core/settings.ts';
 import { UNRIDDEN_ROOM_LIFETIME_MS } from './rooms/rooms.ts';
+import { readRiderLimits } from './rider-limits.ts';
 import { readServerConfig } from './server-config.ts';
 
 const read = (path: string): string => readFileSync(new URL(path, import.meta.url), 'utf8');
@@ -420,6 +421,23 @@ describe('deploy/vps/compose.yaml — the instance’s settings (#3729)', () => 
     expect(instance.get('OYL_INSTANCE_MAX_ROOMS_RUNNING')).toBe('30');
     // The fourth ruling is every room's own default, which nothing here overrides.
     expect(DEFAULT_ROOM_CAPACITY).toBe(50);
+  });
+
+  it('holds each rider to 2 GB of storage, and leaves the rides a month and rooms a day unset until ADR 0105 Q5 (#4318)', () => {
+    expect(instance.get('OYL_INSTANCE_STORAGE_PER_RIDER_MB')).toBe('2000');
+    // Read by the server under the name the compose file sets.
+    expect(SERVE).toContain('storagePerRiderMb: process.env.OYL_INSTANCE_STORAGE_PER_RIDER_MB,');
+    const problems: string[] = [];
+    expect(
+      readRiderLimits(
+        { storagePerRiderMb: instance.get('OYL_INSTANCE_STORAGE_PER_RIDER_MB') },
+        problems,
+      ),
+    ).toEqual({ storageBytes: 2_000_000_000 });
+    expect(problems).toEqual([]);
+    // Built, and not set here: no figure is ruled yet.
+    expect(instance.has('OYL_INSTANCE_RIDES_PER_MONTH')).toBe(false);
+    expect(instance.has('OYL_INSTANCE_ROOMS_PER_DAY')).toBe(false);
   });
 
   it('lets caddy and the instance hold at least 4 096 open files', () => {

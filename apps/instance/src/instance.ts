@@ -927,6 +927,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               syncIndexed.schedule();
             },
             ghostRider: nameFor,
+            // #4318: the operator's limits on each rider; unset, none.
+            ...(options.config.riderLimits === undefined
+              ? {}
+              : { limits: options.config.riderLimits }),
           })
         : undefined;
       // #68: published segments and their boards, beside sync and for its
@@ -982,6 +986,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         ...(roomsVoice === undefined ? {} : { voice: roomsVoice }),
         ...(options.roomId === undefined ? {} : { roomId: options.roomId }),
         full: () => router.roomsFull(),
+        // #4318: the operator's rooms a day per rider; unset, none.
+        ...(options.config.riderLimits?.roomsPerDay === undefined
+          ? {}
+          : { roomsPerDay: options.config.riderLimits.roomsPerDay }),
       });
       // #2612: the owner's Rooms, from the workers, ended through the router.
       operateRooms = {

@@ -575,6 +575,8 @@ export async function startIdentityInstance(
       history.schedule();
     },
     ghostRider: nameFor,
+    // #4318: the configuration's limits, as `instance.ts` hands them.
+    ...(config?.riderLimits === undefined ? {} : { limits: config.riderLimits }),
   });
   // #68: over the same store and clock, as `instance.ts` builds it.
   const segments = createSegments({ store, now: () => clock.ms });
@@ -599,6 +601,9 @@ export async function startIdentityInstance(
       return held?.ok === true && held.value.publicRooms.eligible;
     },
     ...(voice === undefined ? {} : { voice }),
+    ...(config?.riderLimits?.roomsPerDay === undefined
+      ? {}
+      : { roomsPerDay: config.riderLimits.roomsPerDay }),
   });
   /** The origin the keys state (#2613): Operate's rotation makes them over the log's transaction with it. */
   const keyOrigin: { value?: string } = {};

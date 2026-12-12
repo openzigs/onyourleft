@@ -159,6 +159,12 @@ export interface ActivityRecordTable {
    * reaches a shared leaderboard.
    */
   readonly visibility: Generated<ActivityVisibility>;
+  /**
+   * The byte length of the original file (#4318, migration 0067), counted
+   * against the rider's storage limit; `null` on a row from before it, until
+   * an instance with a limit measures the file.
+   */
+  readonly file_bytes: Generated<number | null>;
 }
 
 /** ADR 0004 decision A's three values (#68). */

@@ -381,7 +381,13 @@ export const SYNC_ROUTES: readonly Route[] = [
       'Store a write-up, a side-camera report (its pose summary inside), a goal, a note or a reference document, exactly as the device sends it. The device’s copy is canonical: a later put replaces it.',
     ...SESSION,
     request: object({ body: string }),
-    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'validation_failed',
+      'not_found',
+      'storage_limit_reached',
+    ],
     response: {
       contentType: 'application/json',
       schema: object({ digest: string, receivedAt: integer, unchanged: { type: 'boolean' } }),
@@ -447,7 +453,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
-      'Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and stored only if every check passes. The same file sent again answers the first record.',
+      'Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and, where the operator set them, that it fits the rider’s storage and rides this month — and stored only if every check passes. The same file sent again answers the first record.',
     ...SESSION,
     request: object({ record: recordSchema, file: string }),
     errors: [
@@ -462,6 +468,8 @@ export const SYNC_ROUTES: readonly Route[] = [
       'record_content_mismatch',
       'record_not_your_key',
       'record_key_revoked',
+      'storage_limit_reached',
+      'ride_limit_reached',
     ],
     response: {
       contentType: 'application/json',

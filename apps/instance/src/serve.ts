@@ -90,6 +90,10 @@ const http = readConfig({
   // #3512: the hosted instance, and the operator's key offered to other riders.
   hosted: process.env.OYL_INSTANCE_HOSTED,
   shareModelKey: process.env.OYL_INSTANCE_SHARED_MODEL,
+  // #4318: what one rider may keep and make. Unset on a self-hosted instance.
+  storagePerRiderMb: process.env.OYL_INSTANCE_STORAGE_PER_RIDER_MB,
+  ridesPerMonth: process.env.OYL_INSTANCE_RIDES_PER_MONTH,
+  roomsPerDay: process.env.OYL_INSTANCE_ROOMS_PER_DAY,
   origin: process.env.OYL_INSTANCE_ORIGIN,
 });
 // #2781 (ADR 0080 D-4): the secrets from the environment, else from their

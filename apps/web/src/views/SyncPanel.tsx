@@ -65,11 +65,34 @@ export const SYNC_UNCONFIRMED_TEXT =
   'this screen. If the code has expired, add the address there again for a new one. Everything ' +
   'is still on this device, and the next sync sends it.';
 
+/**
+ * #4318 (ADR 0105 D-3.4): the instance refused something this sync sent
+ * because the rider holds as much as it keeps for each rider
+ * (`storage_limit_reached`). Nothing was lost on either side, and waiting
+ * does not help, so it says that rather than that the next sync tries again.
+ * ⚠️ Draft wording for the owner's approval (#4318).
+ */
+export const SYNC_STORAGE_FULL_TEXT =
+  'Your instance already holds as much as it keeps for each rider, so it did not take everything ' +
+  'this sync sent. Everything is still on this device, and everything the instance held before ' +
+  'is still there. The next sync sends the rest once there is room.';
+
+/**
+ * #4318: the instance takes a set number of rides from each rider a month,
+ * and this month's are used (`ride_limit_reached`). ⚠️ Draft wording for the
+ * owner's approval (#4318).
+ */
+export const SYNC_RIDE_LIMIT_TEXT =
+  'You have synced as many rides this month as your instance takes from each rider, so some ' +
+  'were not sent. They are still on this device, and a sync next month sends them.';
+
 /** What a sync that left something unsynced says: why, where the rider can act on it. */
 export function syncFailureNotice(failures: SyncReport['failures']): string {
-  return failures.some((failure) => failure.reason === 'account_unconfirmed')
-    ? SYNC_UNCONFIRMED_TEXT
-    : syncFailuresText(failures.length);
+  const said = (reason: string): boolean => failures.some((failure) => failure.reason === reason);
+  if (said('account_unconfirmed')) return SYNC_UNCONFIRMED_TEXT;
+  if (said('storage_limit_reached')) return SYNC_STORAGE_FULL_TEXT;
+  if (said('ride_limit_reached')) return SYNC_RIDE_LIMIT_TEXT;
+  return syncFailuresText(failures.length);
 }
 
 /** The key question's heading and lead. */

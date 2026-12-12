@@ -117,6 +117,22 @@ describe('making a room — #784', () => {
     expect(instance.seen).toHaveLength(1);
   });
 
+  it('takes the operator’s rooms a day as its own refusal, not a 4xx in general — #4318', async () => {
+    const instance = new ScriptedInstance();
+    instance.created = {
+      status: 409,
+      body: { error: { code: 'room_limit_reached', message: 'No room was made.' } },
+    };
+    const answer = await port(instance).create({
+      kind: 'group',
+      ridingPosition: 'hoods',
+      drafting: true,
+      route: ROUTE,
+    });
+    expect(answer).toEqual({ kind: 'refused', reason: 'room-limit' });
+    expect(instance.seen).toHaveLength(1);
+  });
+
   it('sends nothing for a device signed in nowhere', async () => {
     const instance = new ScriptedInstance();
     const empty = createRoomsPort({
