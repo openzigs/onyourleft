@@ -190,8 +190,9 @@ done <<< "${names}"
 # written `+NN`, and with it a file capability. So the reader below walks the
 # headers itself, following Go's reader: parseNumeric, parseOctal and
 # parseString for the fields, the checksum, parsePAX and parsePAXRecord, a GNU
-# long name, which types carry data (an untyped entry whose name ends in `/` is
-# a folder and carries none), and two zero blocks as the end. Where Go refuses
+# long name, the name prefix of each header format readHeader knows, which
+# types carry data (an untyped entry whose name ends in `/` is a folder and
+# carries none), and two zero blocks as the end. Where Go refuses
 # a header it refuses it too, as LAYER003. It is stricter than Go in four
 # places, never looser: anything after the end must be NUL, an extended header
 # must have an entry after it, a layer must hold at least one block, and an old
@@ -295,6 +296,34 @@ def numeric(field):
     return octal(field)
 
 
+def parses(field):
+    try:
+        numeric(field)
+    except Unreadable:
+        return False
+    return True
+
+
+# The prefix Go puts before the name in a header, as readHeader finds it: a
+# USTAR prefix; the shorter one of a header with the star trailer, whose times
+# must then parse or Go refuses it; or, in a GNU header whose access or change
+# time does not parse, those bytes read as a USTAR prefix when they are ASCII,
+# as Go reads tars that Go before 1.8 wrote.
+def prefix_of(header):
+    if header[257:263] == b"ustar\0":
+        if header[508:512] == b"tar\0":
+            if not (parses(header[476:488]) and parses(header[488:500])):
+                raise Unreadable
+            return string(header[345:476])
+        return string(header[345:500])
+    if header[257:265] == b"ustar  \0":
+        if not all(parses(field) for field in (header[345:357], header[357:369]) if field[0]):
+            old = string(header[345:500])
+            if old.isascii():
+                return old
+    return b""
+
+
 def records(data):
     found = []
     start = 0
@@ -367,10 +396,9 @@ try:
         if kind == b"S":
             raise Unreadable
         name = string(header[:100])
-        if header[257:263] == b"ustar\0":
-            prefix = string(header[345:500])
-            if prefix:
-                name = prefix + b"/" + name
+        prefix = prefix_of(header)
+        if prefix:
+            name = prefix + b"/" + name
         if pax is not None:
             name = pax.get(b"path") or name
             if b"size" in pax:

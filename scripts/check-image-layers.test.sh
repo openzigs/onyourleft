@@ -504,7 +504,7 @@ ZERO = bytes(512)
 END = ZERO * 2
 
 
-def header(name, mode=b"0000644\0", size=2, size_field=None, kind=b"0", checksum_off=0):
+def header(name, mode=b"0000644\0", size=2, size_field=None, kind=b"0", checksum_off=0, magic=b"ustar\x0000", at=()):
     block = bytearray(512)
     block[0:len(name)] = name
     block[100:108] = mode
@@ -514,7 +514,9 @@ def header(name, mode=b"0000644\0", size=2, size_field=None, kind=b"0", checksum
     block[136:148] = b"00000000000\0"
     block[148:156] = b" " * 8
     block[156:157] = kind
-    block[257:265] = b"ustar\x0000"
+    block[257:265] = magic
+    for offset, value in at:
+        block[offset:offset + len(value)] = value
     block[148:156] = b"%06o\0 " % (sum(block) + checksum_off)
     return bytes(block)
 
@@ -570,6 +572,7 @@ BENIGN = header(b"srv/a") + data()
 TOOL = header(b"srv/bin/tool", mode=b"0004755\0") + data()
 CAP = (b"SCHILY.xattr.security.capability", b"\x01\x00\x00\x02\x00\x20\x00\x00")
 PING = header(b"srv/bin/ping", mode=b"0000755\0") + data()
+GNU = b"ustar  \0"
 LAYERS = {
     # S1a: a leading NUL in the mode field. Go reads 04755; tarfile read 0.
     "s1a": BENIGN + header(b"srv/bin/tool", mode=b"\x00" + b"004755" + b"\x00") + data() + END,
@@ -588,6 +591,19 @@ LAYERS = {
     "pax-size": BENIGN + extended(record(b"size", b"512")) + header(b"srv/big", size=0) + TOOL[:512] + END,
     # An empty PAX path is skipped by Go, which keeps the header's name: a
     # folder here, so the block after it is the next header.
+    # gnu-old-prefix: a GNU header whose time fields do not parse as numbers,
+    # which Go reads as a USTAR prefix (tars Go wrote before 1.8): an untyped
+    # entry named srv/d/ here, a folder, so the block after it is the next header.
+    "gnu-old-prefix": BENIGN + header(b"", size=512, kind=b"\0", magic=GNU, at=((345, b"srv/d"),)) + TOOL[:512] + END,
+    # The same with times that parse, a change time only, a GNU magic with
+    # another version, or a prefix that is not ASCII: Go keeps the empty name,
+    # and the block after it is data.
+    "gnu-times": BENIGN + header(b"", size=512, kind=b"\0", magic=GNU, at=((345, b"00000000000\0"), (357, b"\0zz"))) + TOOL[:512] + END,
+    "gnu-version": BENIGN + header(b"", size=512, kind=b"\0", magic=b"ustar x\0", at=((345, b"srv/d"),)) + TOOL[:512] + END,
+    "gnu-non-ascii": BENIGN + header(b"", size=512, kind=b"\0", magic=GNU, at=((345, b"srv/d\xe9"),)) + TOOL[:512] + END,
+    # A header with the star trailer: its prefix is 131 bytes, and its times must parse.
+    "star-prefix": BENIGN + header(b"tool", mode=b"0004755\0", magic=b"ustar\x0000", at=((345, b"srv/" + b"p" * 127), (476, b"00000000000\0" * 2), (508, b"tar\0"))) + data() + END,
+    "star-times": BENIGN + header(b"srv/a", at=((476, b"zz"), (508, b"tar\0"))) + data() + END,
     "pax-empty-path": BENIGN + extended(record(b"path", b"")) + header(b"srv/d/", size=512, kind=b"\0") + header(b"srv/bin/tool", mode=b"0004755\0", size=0) + END,
     # A base-256 mode of all 0xff bytes is -1 to Go, which carries setuid.
     "negative-mode": BENIGN + header(b"srv/bin/tool", mode=b"\xff" * 8) + data() + END,
@@ -691,6 +707,7 @@ done
 
 # Go's reading, where it differs from tarfile's or is easy to get wrong.
 for case in 'base256:srv/bin/tool (setuid)' 'untyped-folder:srv/bin/tool (setuid)' \
+  'gnu-old-prefix:srv/bin/tool (setuid)' "star-prefix:srv/$(printf 'p%.0s' $(seq 1 127))/tool (setuid)" \
   'pax-empty-path:srv/bin/tool (setuid)' 'negative-mode:srv/bin/tool (setuid, setgid)' \
   'capability:srv/bin/ping (a file capability)' 'global-capability:srv/bin/ping (a file capability)' \
   "gnu-setuid:${long_tool} (setuid)" "pax-setuid:${long_tool} (setuid)" "ustar-setuid:${long_tool} (setuid)"; do
@@ -703,7 +720,7 @@ for case in 'base256:srv/bin/tool (setuid)' 'untyped-folder:srv/bin/tool (setuid
   assert_says 'as LAYER004, naming the path and what it carries' "check-image-layers: LAYER004 ${finding}"
 done
 
-for name in pax-size signed-checksum empty gnu pax; do
+for name in pax-size signed-checksum empty gnu pax gnu-times gnu-version gnu-non-ascii; do
   new_fixture
   add_layer base usr/bin/env
   add_raw_layer app "${name}"
@@ -716,7 +733,8 @@ done
 
 # A layer Go refuses, or that the checker refuses as stricter than Go, fails
 # as LAYER003: never as a pass.
-for name in negative-size zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge; do
+for name in negative-size zero-then-entry after-end truncated checksum dangling sparse pax-unterminated pax-huge \
+  star-times; do
   new_fixture
   add_raw_layer app "${name}"
   pack
