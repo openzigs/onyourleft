@@ -1640,6 +1640,13 @@ have their account deleted — the route [`docs/delete-your-account.md`](delete-
 them, "Ask for it to be deleted, without the app". A rider who still has the app deletes their own
 account from it; this command is not for that, and not for an account you have only a name for.
 
+⚠️ **The project's own instances no longer take this route** (#3982): a mailed recovery code is a live
+credential sitting in two mailboxes, so they delete only from the app, and a rider who lost their
+device signs in again with *Recover my account* first
+([`vps-runbooks.md` §5](self-hosting/vps-runbooks.md#5-a-deletion-request)). The command stays for an
+operator who chooses to take codes by mail; if you do, tell the rider to replace their codes once
+they can, and delete the mail.
+
 **The rider's recovery code proves the account is theirs** (the owner's ruling of 2026-10-27), never
 a display name, which is neither unique nor secret. The command reads the code from **standard
 input**, one line, in either case, with or without its hyphens or spaces. It refuses a code given on
@@ -1706,7 +1713,8 @@ never becomes ready. `deploy.sh --rollback` does the same by hand. Every migrati
 (#3918): it drops every rider's username and the date each gave the explicit consent to health data,
 which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
 below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
-agreed to (#3515): back up and keep the backup before anything migrates below 0059.
+agreed to (#3515): back up and keep the backup before anything migrates below 0059. **So does
+0066's** for each consent a rider gave before agreeing again to a later wording (#3982).
 
 ## Shutting down, sleeping and rebooting
 

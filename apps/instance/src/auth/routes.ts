@@ -689,6 +689,34 @@ export const IDENTITY_ROUTES: readonly Route[] = [
   },
   {
     method: 'POST',
+    path: '/v1/auth/health-data-consent',
+    sealed: 'only',
+    operationId: 'agreeToHealthData',
+    // A consent is half of what releases a hosted account's held writes (#3910).
+    whileUnconfirmed: 'open',
+    reaches: 'own',
+    admitsPending: true,
+    summary:
+      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing. Withdrawing the consent is deleting the account.',
+    identity: true,
+    auth: 'session',
+    request: object({
+      consentsToHealthData: { type: 'boolean' },
+      healthDataConsentVersion: string,
+    }),
+    errors: ['unauthenticated', 'validation_failed'],
+    response: { contentType: 'application/json', schema: accountSchema },
+    handle: async (context) =>
+      answer(
+        await identityOf(context).agreeToHealthData(
+          callerOf(context),
+          context.json.consentsToHealthData,
+          context.json.healthDataConsentVersion,
+        ),
+      ),
+  },
+  {
+    method: 'POST',
     path: '/v1/auth/recovery-email',
     sealed: 'only',
     operationId: 'setRecoveryEmail',

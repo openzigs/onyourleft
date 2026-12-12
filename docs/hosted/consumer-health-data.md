@@ -192,10 +192,14 @@ about you:
 - **In the app**, on the Instance screen, while you are signed in to the hosted instance: the account
   export, and *Delete my account on this instance*.
 - **By email**, if you cannot use the app: write to the contact address on the hosted instance's
-  legal page (`/legal`). Say which right you are using. Include one of your recovery codes, or write
-  from the email address on your account, so that we can tell the account is yours; we never ask
-  you to create an account to make a request. Do not put a request about your own data in a public
-  issue.
+  legal page (`/legal`). Say which right you are using. We answer only to the confirmed email
+  address on your account, never to another, so that nobody else gets an answer about your data. We
+  delete an account only from the app, signed in to it: a deletion cannot be undone, and an email
+  cannot show that the account is yours. If you lost your device, sign in again with **Recover my
+  account** on the app's Connect screen, with a recovery code typed into the app or a code mailed to
+  that address, and delete it there. Never email a recovery code: it is a key to your account. We
+  never ask you to create an account to make a request. Do not put a request about your own data in
+  a public issue.
 
 **When we answer.** Within **45 days** of your request. If we need longer, we tell you why within
 those 45 days, and answer within 45 more.
@@ -229,7 +233,11 @@ out, as its Health Breach Notification Rule asks, under a written runbook
 
 This file is version-controlled: its history is the change log, and every change is a public commit.
 The date at the top is the date of the last change that matters. A new version of the consent's
-words is added above, and the old ones stay.
+words is added above, and the old ones stay. When a new version only rewords the consent, your
+consent to the old words stands. When it adds a purpose, a kind of data or a company that receives
+it, we ask you to agree to the new words before the hosted instance uses your data that way;
+your account then keeps both consents, the old one with when it was replaced, and both are in your
+export.
 
 ---
 

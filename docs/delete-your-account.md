@@ -24,12 +24,17 @@ account**, on the same screen.
 
 If you no longer have the app, or it can no longer sign in to the instance:
 
-- **For the project's own instance**, email the project at
-  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**; the maintainer who runs it reads it. Include one of the recovery codes you were shown when you connected: the
-  maintainer deletes an account only when the code matches it, so nobody can have your account
-  deleted by knowing your name. If you no longer have a code either, say so, and the maintainer will
-  ask how else you can show the account is yours. Do not put a request about your own data in a
-  public issue.
+- **For the project's own instances**, the project deletes an account only from the app, signed in
+  to it. A deletion cannot be undone, and an email proves too little: the sender's address
+  can be forged, and a recovery code sent by email is a key to your account sitting in two mailboxes.
+  So **never email a recovery code**, and if you lose your device, sign in again first: install the
+  app and use **Recover my account** on its Connect screen, typing one of your recovery codes into
+  the app, or with a code mailed to the confirmed email address on your account. Then
+  delete it as above. If you cannot sign in at all, write to
+  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**: the maintainer answers only to the
+  confirmed email address on the account, never to another, and will tell you what can still be
+  done. If you sent a recovery code by email anyway, replace your recovery codes in the app. Do not
+  put a request about your own data in a public issue.
 - **For anybody else's instance**, ask whoever runs it. This project cannot reach another instance's
   data, and cannot delete it for you.
 

@@ -386,6 +386,8 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       2,
     );
     await store.putSession(sessionFixture(athlete));
+    // Migration 0066's (#3982): the sign-up consent, superseded by agreeing again.
+    await store.agreeToHealthData(athlete, '2026-12-08', 1_790_000_055, () => true);
     await store.putActivityRecord(activityRecordFixture(athlete));
     await store.putActivityRecord(activityRecordFixture(athlete, 'second-ride'));
     // Migration 0009's manifest (#37, #776): an ingested ride, and every other kind.

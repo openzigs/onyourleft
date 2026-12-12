@@ -302,8 +302,23 @@ pull request or your private notes; never the raw output.
 
 ## 5. A deletion request
 
-The instance deletes an account at once: a rider's own *Delete my account on this instance*, or
-`account-erase --confirm` for a request sent to the address on `/legal`. What it cannot reach is the
+The instance deletes an account at once, from the rider's own *Delete my account on this instance*.
+**On the hosted instance that is the only way an account is deleted** (#3982): a deletion cannot be
+undone, and an email proves too little — a From address can be forged, and a mailed recovery code is
+a live credential in two mailboxes. So, for a request that reaches the address on `/legal`:
+
+- **Answer only to the confirmed recovery address on the account**, never to the address the
+  request came from when the two differ, and say nothing about whether an account exists to anybody
+  else.
+- **Do not delete on an email.** Reply that the rider deletes the account in the app, and, if they
+  lost their device, signs in again first with *Recover my account* on the Connect screen, by a
+  recovery code typed into the app or a code mailed to that confirmed address. A rider without any
+  of the three cannot be authenticated, and the reply says so: a request that cannot be authenticated need not be acted on, as the
+  project reads RCW 19.373.040(1)(e) (a reading, not legal advice).
+- **Never ask for a recovery code, and never run `account-erase` on one that was mailed.** A rider
+  who mailed one anyway is told to replace their recovery codes in the app; delete the mail.
+
+What the instance cannot reach is the
 copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data
 Act (RCW 19.373.040; a reading, not legal advice, and not yet checked by a lawyer), each processor
 the data was shared with is to be told of each deletion request, and the hosted pages promise it

@@ -21,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 import { ERASE_ACCOUNT_TEXT } from '../views/EraseAccount';
+import { RECOVER_TEXT } from '../views/RecoverAccount';
 import {
   ACCOUNT_DELETION_PATH,
   ACCOUNT_DELETION_URL,
@@ -163,10 +164,14 @@ describe('the web page for requesting account deletion — #906 item 4', () => {
     expect(text).toContain(ERASE_ACCOUNT_TEXT.confirmErase);
     // The private route: `data-safety.test.ts` holds it to the Data Safety answer's address.
     expect(text).toContain('mailto:');
-    // An emailed request proves the account is the sender's with a recovery
-    // code, never a name, which is neither unique nor secret (owner, 2026-10-27).
-    expect(text).toContain('recovery codes you were shown');
-    expect(text).toContain('only when the code matches');
+    // #3982: the project's instances delete only from the app. A rider who
+    // lost their device signs in again by the app's own recovery, by the label
+    // its button carries; a recovery code is never mailed, and an email is
+    // answered only to the confirmed address, since a From address can be forged.
+    expect(text).toContain('deletes an account only from the app');
+    expect(text).toContain(RECOVER_TEXT.button);
+    expect(text).toContain('never email a recovery code');
+    expect(text).toContain('answers only to the confirmed email address on the account');
     // What is deleted and what is kept, with the device's copy among the kept.
     expect(text).toContain('What is deleted, and what is kept');
     expect(text).toContain('moderation log');
