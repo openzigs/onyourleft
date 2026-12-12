@@ -242,6 +242,44 @@ describe('the consent to health data after sign-up (#3974)', () => {
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 
+  it('shows no held sentence while the next sync runs', async () => {
+    const report = { ...NOTHING, failures: HELD };
+    let finish: (() => void) | undefined;
+    let syncs = 0;
+    const port: SyncPort = {
+      availability: () => ({ kind: 'offered' }),
+      sync: () => {
+        syncs += 1;
+        if (syncs === 1) return Promise.resolve({ kind: 'synced', report });
+        return new Promise((resolve) => {
+          finish = () => resolve({ kind: 'synced', report });
+        });
+      },
+      admitKey: () => Promise.resolve({ kind: 'admitted' }),
+      healthDataConsent: () => Promise.resolve('missing'),
+      consentToHealthData: () => Promise.resolve({ kind: 'given' }),
+    };
+    await syncOnce(port);
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      SYNC_CONSENT_MISSING_TEXT,
+    );
+
+    await press(button(SYNC_CONTROL_LABEL));
+    expect(syncs).toBe(2);
+    const running = document.querySelector('[role="status"]')?.textContent;
+    expect(running).not.toContain(SYNC_CONSENT_MISSING_TEXT);
+    expect(running).not.toContain(SYNC_UNCONFIRMED_TEXT);
+
+    await act(async () => {
+      finish?.();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      SYNC_CONSENT_MISSING_TEXT,
+    );
+  });
+
   it('keeps the address sentence, and offers no consent, when the account could not be read', async () => {
     const { port, asked } = heldPort(HELD, 'unknown');
     await syncOnce(port);

@@ -263,6 +263,8 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     setAdmitRefusal(undefined);
     setConsent(undefined);
     setOffered(false);
+    // The last sync's report goes, so no held sentence shows while this one runs.
+    setOutcome(undefined);
     const next = await port.sync();
     // #3974: held, the sentence names the consent only if it is what is
     // missing, so the account is read before the sentence is shown.
