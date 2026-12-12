@@ -568,6 +568,36 @@ describe('connecting', () => {
     expect(transport.connectionState(device.identity.id)).toBe('disconnected');
   });
 
+  // #3605: the plugin's own words for a known device it could not reach — both
+  // platforms' connect timer, iOS's and Android's "not found", and a "busy".
+  it.each([
+    'Connection timeout',
+    'Connection timeout.',
+    "Device not found. Call 'requestDevice', 'requestLEScan' or 'getDevices' first.",
+    'Device not found.',
+    'Device busy',
+  ])('reports "%s" as a device it could not reach, in words that name no device', async (said) => {
+    const { transport } = build({ connectRejectsWith: new Error(said) });
+    const device = await transport.discover({ capabilities: [] });
+    const failure: unknown = await transport.connect(device.identity.id).catch((e: unknown) => e);
+    expect(failure).toMatchObject({ code: 'device-unreachable', deviceId: device.identity.id });
+    // The plugin's text stays on `cause`; the message is ours.
+    expect((failure as Error).message).not.toContain(said);
+    expect((failure as Error).message).not.toContain(device.identity.id);
+    expect((failure as Error).cause).toBeInstanceOf(Error);
+    expect(transport.connectionState(device.identity.id)).toBe('disconnected');
+  });
+
+  it('keeps any other connect failure as the link not coming up (#3605)', async () => {
+    const { transport } = build({
+      connectRejectsWith: new Error('Connection failed with status 133 (GATT_ERROR).'),
+    });
+    const device = await transport.discover({ capabilities: [] });
+    await expect(transport.connect(device.identity.id)).rejects.toMatchObject({
+      code: 'adapter-unavailable',
+    });
+  });
+
   it('narrows the device’s capabilities to what its Feature characteristic declares', async () => {
     const noCadence = new DataView(new Uint8Array([0]).buffer);
     const { device } = await connected(

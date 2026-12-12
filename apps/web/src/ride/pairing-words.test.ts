@@ -16,6 +16,7 @@ import {
   CONTROL_REFUSED,
   CONTROL_UNANSWERED,
   controlRefusalWords,
+  heldElsewhere,
   linkNotMade,
   NO_BLUETOOTH_HERE,
   NOT_FOUND,
@@ -47,11 +48,28 @@ describe('pairingFailureWords', () => {
     ['capability-unsupported', 'linking', linkNotMade('KICKR 1F2A')],
     // #3713: never the plugin's "Characteristic not found.".
     ['services-unresolved', 'linking', servicesNotRead('KICKR 1F2A')],
+    // #3605: the kind of sensor, never its name.
+    ['device-unreachable', 'linking', heldElsewhere('trainer')],
   ] as const)('%s while %s says its own sentence', (code, step, words) => {
-    const said = pairingFailureWords(failure(code), step, 'KICKR 1F2A');
+    const said = pairingFailureWords(failure(code), step, 'KICKR 1F2A', 'trainer');
 
     expect(said).toBe(words);
     expect(said).not.toContain('00:11:22');
+  });
+
+  it('says a sensor it could not reach may be held elsewhere, naming the kind — #3605', () => {
+    // The issue's sentence, word for word, for a trainer.
+    expect(heldElsewhere('trainer')).toBe(
+      'This trainer may be connected to another device or app. Disconnect it there (or turn ' +
+        'the trainer off and on), then try again.',
+    );
+    expect(
+      pairingFailureWords(failure('device-unreachable'), 'linking', 'Polar H10 7E', 'heart-rate'),
+    ).toBe(heldElsewhere('heart-rate'));
+    expect(heldElsewhere('heart-rate')).toMatch(/^This heart rate strap may be connected/);
+    expect(heldElsewhere('power-meter')).toMatch(/^This power meter may be connected/);
+    expect(heldElsewhere('speed-cadence')).toMatch(/^This speed or cadence sensor may be/);
+    expect(heldElsewhere('heart-rate')).not.toContain('Polar');
   });
 
   it('names the chosen device when its link did not come up, and the one-controller cause', () => {
@@ -66,10 +84,10 @@ describe('pairingFailureWords', () => {
   });
 
   it('keeps the message of a failure that is not a sensor state', () => {
-    expect(pairingFailureWords(new Error('the store is full'), 'linking', 'X')).toBe(
+    expect(pairingFailureWords(new Error('the store is full'), 'linking', 'X', 'trainer')).toBe(
       'the store is full',
     );
-    expect(pairingFailureWords('odd', 'choosing', 'X')).toBe('odd');
+    expect(pairingFailureWords('odd', 'choosing', 'X', 'trainer')).toBe('odd');
   });
 
   it('gives each state a different sentence', () => {
@@ -83,6 +101,7 @@ describe('pairingFailureWords', () => {
       NOT_PAIRED_TRY_AGAIN,
       linkNotMade('X'),
       servicesNotRead('X'),
+      heldElsewhere('trainer'),
     ];
     expect(new Set(sentences).size).toBe(sentences.length);
   });
