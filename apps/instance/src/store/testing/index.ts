@@ -25,6 +25,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Kysely } from 'kysely';
+import { supersedesHealthDataConsent } from '../../auth/health-data-consent.ts';
 import { migrateToLatest } from '../migrate.ts';
 import { MIGRATIONS, type InstanceMigration } from '../migrations/index.ts';
 import { openKysely, openSqlStore } from '../open-sql-store.ts';
@@ -376,7 +377,12 @@ export async function seedAnalysisJob(store: SqlStore, athleteId: string): Promi
 export async function seedWorld(store: SqlStore): Promise<void> {
   await store.putRoom(SHARED_ROOM);
   for (const athlete of ATHLETES) {
-    await store.registerAthlete(registrationFixture(athlete));
+    // Signed up before migration 0059 kept the consent's version (#3982), so
+    // agreeing to the first wording below really supersedes it.
+    await store.registerAthlete({
+      ...registrationFixture(athlete),
+      healthDataConsentVersion: undefined,
+    });
     // Bound only by following the mailed link (#865).
     await store.confirmRecoveryEmail(
       athlete,
@@ -386,6 +392,11 @@ export async function seedWorld(store: SqlStore): Promise<void> {
       2,
     );
     await store.putSession(sessionFixture(athlete));
+    // Migration 0066's (#3982): the unversioned sign-up consent, superseded by
+    // agreeing to the first wording, as the identity's own rule decides.
+    await store.agreeToHealthData(athlete, '2026-12-08', 1_790_000_055, (stored) =>
+      supersedesHealthDataConsent('2026-12-08', stored),
+    );
     await store.putActivityRecord(activityRecordFixture(athlete));
     await store.putActivityRecord(activityRecordFixture(athlete, 'second-ride'));
     // Migration 0009's manifest (#37, #776): an ingested ride, and every other kind.

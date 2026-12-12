@@ -4,9 +4,11 @@
  * **The consent to health data, given after sign-up** (#3974, ADR 0105
  * D-4.5): an account made before its instance asked for the consent at
  * sign-up gives it through `POST /v1/auth/health-data-consent`, signed in.
- * Only `true`, only with a wording the instance knows (#3515), and the first
- * consent and its wording are kept. Each case is read back through
- * `GET /v1/auth/account`, the route the app reads.
+ * Only `true`, only with a wording the instance knows (#3515). The route is
+ * #3982's: a later listed wording supersedes the stored one, the same or an
+ * older one is kept, and so is a stored one the instance does not list
+ * (`health-data-reconsent.test.ts` holds those rules). Each case here is read
+ * back through `GET /v1/auth/account`, the route the app reads.
  *
  * That giving it lifts the hosted hold is `sync/unconfirmed.test.ts`'s, through
  * the sync route the hold refuses.
@@ -82,7 +84,7 @@ describe('giving the consent to health data after sign-up (#3974)', () => {
     expect(await accountOf(w, token)).toMatchObject(expected);
   });
 
-  it('keeps the first consent: a second changes neither its date nor its wording', async () => {
+  it('keeps the consent when the same wording is given again: its date does not move', async () => {
     const { w, token } = await riderWithoutConsent();
     const body = {
       consentsToHealthData: true,
@@ -97,7 +99,7 @@ describe('giving the consent to health data after sign-up (#3974)', () => {
     expect(await accountOf(w, token)).toMatchObject({ healthDataConsentedAt: first });
   });
 
-  it('keeps the consent given at sign-up: a later one does not move it', async () => {
+  it('keeps the consent given at sign-up when the same wording is given again later', async () => {
     const w = await startIdentityInstance({ usernames: 'off' });
     world = w;
     const signedUpAt = Math.floor(w.clock.ms / 1000);

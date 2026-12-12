@@ -657,6 +657,15 @@ export interface AccountDetails {
   readonly healthDataConsentVersion: string | null;
 }
 
+/** A consent to health data that a later one superseded (#3982). */
+export interface EarlierHealthDataConsent {
+  readonly athleteId: string;
+  /** The wording's version, or `null` for a consent given before migration 0059 kept one. */
+  readonly version: string | null;
+  readonly consentedAt: number;
+  readonly supersededAt: number;
+}
+
 /** A mailed billing token, as its SHA-256 (#3509, ADR 0106 D-5.1). */
 export interface BillingTokenWrite {
   readonly tokenSha256: string;
@@ -2125,6 +2134,23 @@ export interface SqlStore {
   /** The athlete's username and health-data consent (#3509): for the athlete alone. */
   accountDetails(athleteId: string): Promise<AccountDetails>;
   /**
+   * Record that the athlete agreed to the health-data consent's wording
+   * `version` at `at` (#3982), in one transaction. An athlete with no consent
+   * gets this one. One with a consent gets it only when `supersedes` says the
+   * stored version (`null` for a consent given before migration 0059) is
+   * older than `version`: the stored consent then moves to
+   * `earlier_health_data_consent`, so the evidence of it is kept. Otherwise
+   * nothing changes, and the first time stays. `not_found` for no athlete.
+   */
+  agreeToHealthData(
+    athleteId: string,
+    version: string,
+    at: number,
+    supersedes: (stored: string | null) => boolean,
+  ): Promise<'recorded' | 'kept' | 'not_found'>;
+  /** The athlete's consents a later one superseded, oldest first (#3982): for the athlete alone. */
+  listEarlierHealthDataConsents(athleteId: string): Promise<readonly EarlierHealthDataConsent[]>;
+  /**
    * The athlete holding a case-folded username, or `undefined` (#3509). A
    * sign-in lookup: its caller answers the same either way (ADR 0105 D-2.2).
    */
@@ -3216,13 +3242,6 @@ export interface SqlStore {
 
   /** Record that the athlete confirmed they are 18 or over (#775). The first date is kept. */
   confirmAdult(athleteId: string, at: number): Promise<boolean>;
-  /**
-   * Record the athlete's explicit consent to health data after sign-up
-   * (#3974, ADR 0105 D-4.5), with the wording they agreed to — a version the
-   * identity has already checked. The first consent is kept, its date and its
-   * wording together: a later one changes neither.
-   */
-  recordHealthDataConsent(athleteId: string, at: number, version: string): Promise<void>;
   /** The moderators' approval queue: every athlete awaiting approval, oldest first (#775). */
   listPendingAthletes(): Promise<readonly AthleteRecord[]>;
   /** How many athletes are in each standing, rooms are open and jobs wait or run (#2604). Counts only. */
@@ -5318,6 +5337,52 @@ function storeOver(
         healthDataConsentVersion: athlete?.health_data_consent_version ?? null,
       };
     },
+
+    agreeToHealthData: (athleteId, version, at, supersedes) =>
+      exclusive(() =>
+        db.transaction().execute(async (trx) => {
+          const athlete = await trx
+            .selectFrom('athlete')
+            .select(['health_data_consented_at', 'health_data_consent_version'])
+            .where('id', '=', athleteId)
+            .executeTakeFirst();
+          if (athlete === undefined) return 'not_found';
+          const consentedAt = athlete.health_data_consented_at;
+          if (consentedAt !== null) {
+            if (!supersedes(athlete.health_data_consent_version)) return 'kept';
+            await trx
+              .insertInto('earlier_health_data_consent')
+              .values({
+                athlete_id: athleteId,
+                version: athlete.health_data_consent_version,
+                consented_at: consentedAt,
+                superseded_at: at,
+              })
+              .execute();
+          }
+          await trx
+            .updateTable('athlete')
+            .set({ health_data_consented_at: at, health_data_consent_version: version })
+            .where('id', '=', athleteId)
+            .execute();
+          return 'recorded';
+        }),
+      ),
+
+    listEarlierHealthDataConsents: async (athleteId) =>
+      (
+        await db
+          .selectFrom('earlier_health_data_consent')
+          .select(['athlete_id', 'version', 'consented_at', 'superseded_at'])
+          .where('athlete_id', '=', athleteId)
+          .orderBy('id')
+          .execute()
+      ).map((row) => ({
+        athleteId: row.athlete_id,
+        version: row.version,
+        consentedAt: row.consented_at,
+        supersededAt: row.superseded_at,
+      })),
 
     findAthleteByUsername: async (username) =>
       (
@@ -8297,18 +8362,6 @@ function storeOver(
           .where('id', '=', athleteId)
           .executeTakeFirst();
         return updated.numUpdatedRows > 0n;
-      }),
-
-    recordHealthDataConsent: (athleteId, at, version) =>
-      exclusive(async () => {
-        // Both columns or neither, and only where none is held: the date a
-        // rider consented stays beside the words they consented to.
-        await db
-          .updateTable('athlete')
-          .set({ health_data_consented_at: at, health_data_consent_version: version })
-          .where('id', '=', athleteId)
-          .where('health_data_consented_at', 'is', null)
-          .execute();
       }),
 
     listPendingAthletes: () =>

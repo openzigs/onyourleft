@@ -81,6 +81,7 @@ import * as hostedRideMinutes from './0062-hosted-ride-minutes.ts';
 import * as accountChangeUsername from './0063-account-change-username.ts';
 import * as analysisSent from './0064-analysis-sent.ts';
 import * as freeWriteUpsByAddress from './0065-free-write-ups-by-address.ts';
+import * as earlierHealthDataConsent from './0066-earlier-health-data-consent.ts';
 
 /** A migration this repository accepts: both directions. */
 export interface InstanceMigration {
@@ -154,4 +155,5 @@ export const MIGRATIONS: Readonly<Record<string, InstanceMigration>> = {
   '0063-account-change-username': accountChangeUsername,
   '0064-analysis-sent': analysisSent,
   '0065-free-write-ups-by-address': freeWriteUpsByAddress,
+  '0066-earlier-health-data-consent': earlierHealthDataConsent,
 };

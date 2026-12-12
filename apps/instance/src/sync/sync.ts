@@ -224,6 +224,17 @@ export interface AccountExport {
     /** Which wording of that consent the rider agreed to, or `null` (#3515). */
     readonly healthDataConsentVersion: string | null;
   };
+  /**
+   * Every consent to health data a later one superseded (#3982), oldest
+   * first: the wording's version (`null` before migration 0059 kept one),
+   * when it was given and when it was superseded. The consent as it stands
+   * is `athlete.healthDataConsentedAt` and `healthDataConsentVersion`.
+   */
+  readonly earlierHealthDataConsents: readonly {
+    readonly version: string | null;
+    readonly consentedAt: number;
+    readonly supersededAt: number;
+  }[];
   readonly displayNameChanges: readonly {
     readonly previousName: string;
     readonly changedAt: number;
@@ -633,6 +644,13 @@ export function createSync(options: SyncOptions): Sync {
             activatedAt: athlete.activatedAt,
             ...(await store.accountDetails(caller.athleteId)),
           },
+          earlierHealthDataConsents: (
+            await store.listEarlierHealthDataConsents(caller.athleteId)
+          ).map((consent) => ({
+            version: consent.version,
+            consentedAt: consent.consentedAt,
+            supersededAt: consent.supersededAt,
+          })),
           displayNameChanges: (await store.listDisplayNameChanges(caller.athleteId)).map(
             (change) => ({ previousName: change.previousName, changedAt: change.changedAt }),
           ),

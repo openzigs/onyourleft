@@ -194,6 +194,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
       return details.username === null ? [] : [{ athleteId: details.username }];
     },
   },
+  agreeToHealthData: {
+    notAScopedRead: 'a write; health-data-reconsent.test.ts holds it to its athlete (#3982)',
+  },
+  // #3982: seedWorld supersedes each athlete's sign-up consent once.
+  listEarlierHealthDataConsents: {
+    probe: (store, athleteId) => store.listEarlierHealthDataConsents(athleteId),
+  },
   findAthleteByUsername: {
     notAScopedRead: 'sign-in: the username is what names the athlete (#3509)',
   },
@@ -569,7 +576,6 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
     notAScopedRead: 'the operator’s own throwaway load-run accounts, for its erase command (#1383)',
   },
   confirmAdult: { notAScopedRead: 'a write; registration.test.ts' },
-  recordHealthDataConsent: { notAScopedRead: 'a write; health-data-consent-later.test.ts' },
   mintInviteCode: { notAScopedRead: 'a moderator’s write, logged with it (#775)' },
   // #1095: a job, and its events, asked for by EVERY athlete's job id as the caller.
   getAnalysisJob: {

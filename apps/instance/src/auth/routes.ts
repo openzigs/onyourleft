@@ -690,15 +690,14 @@ export const IDENTITY_ROUTES: readonly Route[] = [
   {
     method: 'POST',
     path: '/v1/auth/health-data-consent',
-    // #3974: born sealed, as the sign-up that otherwise carries it is.
     sealed: 'only',
-    operationId: 'consentToHealthData',
-    // The way out of the hold (#3910): it must reach a held rider.
+    operationId: 'agreeToHealthData',
+    // A consent is half of what releases a hosted account's held writes (#3910).
     whileUnconfirmed: 'open',
     reaches: 'own',
     admitsPending: true,
     summary:
-      'Give the explicit consent to health data after sign-up (ADR 0105 D-4.5): for an account made before the instance asked for it at sign-up, which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Only `true`, with the wording the app showed — a version this instance knows, as at sign-up. The first consent and its wording are kept; a later one changes neither. Answers the account, read back.',
+      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing, and so does any wording where the account holds one this instance does not list. An account made before the instance asked for the consent at sign-up gives it here (#3974), which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Withdrawing the consent is deleting the account.',
     identity: true,
     auth: 'session',
     request: object({
@@ -709,7 +708,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     response: { contentType: 'application/json', schema: accountSchema },
     handle: async (context) =>
       answer(
-        await identityOf(context).consentToHealthData(
+        await identityOf(context).agreeToHealthData(
           callerOf(context),
           context.json.consentsToHealthData,
           context.json.healthDataConsentVersion,

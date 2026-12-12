@@ -1275,7 +1275,9 @@ start and says so (#3918), since every sign-up would otherwise be refused.
 > add and confirm under Recovery addresses. A missing consent, which an account made under `off` or
 > `on` usually lacks, the rider gives on the Instance screen: after a sync the instance held, the sync
 > panel offers it, in the sign-up's own words (`POST /v1/auth/health-data-consent`,
-> [#3974](https://github.com/openzigs/onyourleft/issues/3974)). Until both are there their rides stay
+> [#3974](https://github.com/openzigs/onyourleft/issues/3974)). The same route takes a later wording
+> (#3982): one this instance lists after the one held supersedes it, the same or an older one is kept,
+> and so is a held one this instance does not list. Until both are there their rides stay
 > on their own devices, and they can still read, export, make private and delete what this instance
 > already holds.
 
@@ -1631,15 +1633,27 @@ replace theirs with the full reset once they are back in ([the VPS runbooks](sel
 
 ## Erasing a rider's account when they email to ask
 
+⚠️ **On the project's hosted instance, never run this command**: follow
+[`vps-runbooks.md` §5](self-hosting/vps-runbooks.md#5-a-deletion-request), where a recovery code
+sent by mail is never looked up or used. What follows is only for an operator who chooses to take
+recovery codes by mail.
+
 ```bash
 node src/operator/cli.ts account-erase              # what it would erase; erases nothing
 node src/operator/cli.ts account-erase --confirm    # erases it
 ```
 
-**When to use it:** a rider who no longer has the app, or whose app can no longer sign in, emails to
-have their account deleted — the route [`docs/delete-your-account.md`](delete-your-account.md) gives
-them, "Ask for it to be deleted, without the app". A rider who still has the app deletes their own
-account from it; this command is not for that, and not for an account you have only a name for.
+**When to use it:** only if you choose to take recovery codes by mail, when a rider who no longer
+has the app, or whose app can no longer sign in, emails one to have their account deleted. A rider
+who still has the app deletes their own account from it; this command is not for that, and not for
+an account you have only a name for.
+
+⚠️ **The project's own instances no longer take this route** (#3982): a mailed recovery code is a live
+credential sitting in two mailboxes, so they delete only from the app, and a rider who lost their
+device signs in again with *Recover my account* first
+([`vps-runbooks.md` §5](self-hosting/vps-runbooks.md#5-a-deletion-request)). The command stays for an
+operator who chooses to take codes by mail; if you do, tell the rider to replace their codes once
+they can, and delete the mail.
 
 **The rider's recovery code proves the account is theirs** (the owner's ruling of 2026-10-27), never
 a display name, which is neither unique nor secret. The command reads the code from **standard
@@ -1664,10 +1678,9 @@ other rider also sent, then every row the account owns. The moderation log is ke
 erasure. It reads the account back as gone, and prints the same counts with `"erased": true`.
 
 A code that is not the shape of one, matches no account on this instance, or was already used
-**erases nothing**, and the command says which. Ask the rider for a code they have not used. If they
-have none left, the command cannot help: the delete page tells them the maintainer will ask how else
-they can show the account is theirs, and that is a judgement for you to make, not for this command.
-After an erasure the account's codes went with it, so the same code then matches nothing.
+**erases nothing**, and the command says which. If you take codes by mail, ask the rider for a code
+they have not used. If they have none left, the command cannot help. After an erasure the account's
+codes went with it, so the same code then matches nothing.
 
 **Stop the instance before `--confirm`.** Two locks the erasure relies on hold only inside one
 process: the one that orders ending a room against making one on the same route
@@ -1707,7 +1720,8 @@ never becomes ready. `deploy.sh --rollback` does the same by hand. Every migrati
 (#3918): it drops every rider's username and the date each gave the explicit consent to health data,
 which the privacy policy may have to show. Take a backup first, and keep it, before anything migrates
 below 0055. **Migration 0059's `down` does the same** for which wording of that consent each rider
-agreed to (#3515): back up and keep the backup before anything migrates below 0059.
+agreed to (#3515): back up and keep the backup before anything migrates below 0059. **So does
+0066's** for each consent a rider gave before agreeing again to a later wording (#3982).
 
 ## Shutting down, sleeping and rebooting
 
