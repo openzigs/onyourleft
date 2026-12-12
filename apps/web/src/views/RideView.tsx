@@ -83,6 +83,7 @@ import {
   KEEP_SCREEN_ON_LABEL,
   rideInProgress,
   RIDE_MAY_STOP_WITH_SCREEN_OFF,
+  type OpenThresholdOffer,
   type RideController,
   type RideSnapshot,
 } from '../ride/controller';
@@ -92,7 +93,7 @@ import { useRideBack } from '../shell/ride-back';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { RideResultCard } from '../ride/RideResultCard';
 import { ThresholdOffer } from '../ride/ThresholdOffer';
-import { rideResultOf } from '../ride/ride-result';
+import { rideResultOf, type SavedRide } from '../ride/ride-result';
 import { useRideScreenLock, useRideSnapshot } from '../ride/useRideController';
 import type { ScreenLockSource } from '../game/hud/wake-lock';
 import { SideCameraOnRide } from '../ride/SideCameraOnRide';
@@ -485,8 +486,9 @@ function LiveRide({
               />
             )
           }
-          // D3, #3835: a test with no estimate brings the screen's one primary.
-          offerLeads={cardRide?.thresholdTest?.estimate.kind === 'refused'}
+          // D3, #3835: a test with no estimate brings the screen's one primary;
+          // D2, #3834: so does an estimate, until it is answered.
+          offerLeads={offerLeads(cardRide, snapshot.thresholdOffer, analysis)}
           controller={controller}
           snapshot={snapshot}
           zoom={zoom}
@@ -555,6 +557,8 @@ function LiveRide({
               setOfferAnsweredHere(offerBeside.activityId);
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
+            // D2, #3834: beside a new ride *Stop* is the primary, so Set is not.
+            primary={false}
             onNotNow={() => {
               // #3626's re-review, WCAG 2.2 SC 2.4.3: the section goes with
               // focus in it, so focus moves first to the next heading in
@@ -934,6 +938,24 @@ function RecoveryOffer({
       {confirmation}
     </section>
   );
+}
+
+/**
+ * Whether the result card's threshold offer holds the screen's one primary,
+ * so the card's *Done* steps down (#668): a test with no estimate, whose way
+ * on leads (D3, #3835), and an estimate not yet answered, whose *Set my
+ * threshold to N W* leads (D2, #3834). Once it is answered, or where this
+ * browser has no store to write it to, *Set* is not drawn and *Done* leads.
+ */
+function offerLeads(
+  card: SavedRide | undefined,
+  offer: OpenThresholdOffer | undefined,
+  analysis: AnalysisPort | undefined,
+): boolean {
+  const test = card?.thresholdTest;
+  if (card === undefined || test === undefined) return false;
+  if (test.estimate.kind === 'refused') return true;
+  return analysis !== undefined && offer?.activityId === card.activityId && !offer.answered;
 }
 
 /** #1432: what the ride screen says while its touch lock is on. ⚠️ Draft wording for the owner. */

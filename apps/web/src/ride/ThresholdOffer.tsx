@@ -66,8 +66,20 @@ import {
  * never inferred from a power test. The Find your threshold screen's "From
  * your rides" card (#3683) writes through the same function.
  *
- * Both answers are secondary buttons: the result card's *Done* is the Ride
- * screen's one primary while the card is up (#668).
+ * ## The number big, and one primary — Owner decision D2, #3834
+ *
+ * The estimate is drawn at the ride's two-metre size (`Reading`'s `metric`,
+ * the metric cards' own), the largest number in the result, so it reads from
+ * the saddle; no new type scale. **Set my threshold to N W** is the one
+ * primary and **Keep N W** names the threshold the rider has now; the two
+ * stack on a phone (the ruling of 2026-11-07 (f)). D2 supersedes #3687's
+ * ruling, which had the result card's *Done* as the primary and both answers
+ * secondary: while the answers are up the card's *Done* is drawn secondary
+ * (`RideView.tsx`), and once one is given it is the primary again. The
+ * threshold is never set automatically. Beside a NEW ride (#3626) *Set* stays
+ * secondary, because *Stop* is that screen's primary ({@link
+ * ThresholdOfferProps.primary}). The saved ride's page draws this same offer
+ * (`views/ActivityDetailView.tsx`), through the same writer.
  *
  * ## No estimate: one primary, and the threshold as it stands — D3, #3835
  *
@@ -102,6 +114,12 @@ export interface ThresholdOfferProps {
    * lost silently. Absent under the card, which has *Done*.
    */
   readonly onNotNow?: (() => void) | undefined;
+  /**
+   * D2, #3834: whether *Set* is drawn as the screen's one primary — the
+   * result and the saved ride's page. `false` beside a new ride, where *Stop*
+   * is the primary (#668).
+   */
+  readonly primary?: boolean | undefined;
 }
 
 /** What the offer says. */
@@ -112,7 +130,9 @@ export const THRESHOLD_OFFER_TEXT = {
   howSureTerm: 'How sure',
   changesTerm: 'What it changes',
   accept: (power: Watts): string => `Set my threshold to ${String(power)} W`,
-  keep: 'Keep my threshold as it is',
+  /** D2: names the threshold the rider has now; with none, says it stays unset. */
+  keep: (current: Watts | undefined): string =>
+    current === undefined ? 'Leave my threshold unset' : `Keep ${String(current)} W`,
   notNow: 'Not now',
   accepted: (power: Watts): string =>
     `Your threshold power is now ${String(power)} W. Workouts and zones use it from now on.`,
@@ -161,6 +181,7 @@ export function ThresholdOffer({
   onAccepted,
   onAnswered,
   onNotNow,
+  primary = true,
 }: ThresholdOfferProps): JSX.Element {
   const headingId = useId();
   const [answer, setAnswer] = useState<Answer | undefined>(undefined);
@@ -237,21 +258,10 @@ export function ThresholdOffer({
       <p className="oyl-threshold-offer__reading" data-oyl-threshold-reading="">
         <span className="oyl-muted">{THRESHOLD_OFFER_TEXT.readingLabel}</span>{' '}
         {estimate.kind === 'at-least' ? 'at least' : 'about'}{' '}
-        <Reading value={String(power)} unit="W" />
+        {/* D2: the largest number in the result, at the metric cards' size. */}
+        <Reading value={String(power)} unit="W" size="metric" />
       </p>
       <p>{suggestionText(offer, shownCurrent)}</p>
-      <dl className="oyl-threshold-offer__facts">
-        <dt>{THRESHOLD_OFFER_TEXT.workedOutTerm}</dt>
-        <dd>{workedOutText(offer.test, estimate)}</dd>
-        {range === undefined ? null : (
-          <>
-            <dt>{THRESHOLD_OFFER_TEXT.howSureTerm}</dt>
-            <dd>{[range, ...estimate.caveats.map((caveat) => CAVEAT_TEXT[caveat])].join(' ')}</dd>
-          </>
-        )}
-        <dt>{THRESHOLD_OFFER_TEXT.changesTerm}</dt>
-        <dd>{changesText(power, shownCurrent)}</dd>
-      </dl>
       {answer !== undefined ? null : analysis === undefined ? (
         <p>{THRESHOLD_OFFER_TEXT.noStore}</p>
       ) : (
@@ -259,7 +269,7 @@ export function ThresholdOffer({
         // stacked on a phone, side by side where both fit (`theme.css`).
         <p className="oyl-threshold-offer__answers">
           <Button
-            variant="secondary"
+            variant={primary ? 'primary' : 'secondary'}
             type="button"
             onClick={() => {
               void accept(power);
@@ -276,7 +286,7 @@ export function ThresholdOffer({
               onAnswered?.();
             }}
           >
-            {THRESHOLD_OFFER_TEXT.keep}
+            {THRESHOLD_OFFER_TEXT.keep(current)}
           </Button>
         </p>
       )}
@@ -288,7 +298,6 @@ export function ThresholdOffer({
           </Button>
         </p>
       )}
-      <p className="oyl-muted">{estimate.kind === 'at-least' ? AT_LEAST_NEXT_TEXT : RETEST_TEXT}</p>
       {/*
         The answer to the rider's own press, so it is live (#445's rule). The
         owner's ruling of 2026-11-07 (b): Keep's and Set's answers are plain
@@ -306,6 +315,24 @@ export function ThresholdOffer({
           {THRESHOLD_OFFER_TEXT.failed}
         </StatusMessage>
       )}
+      {/*
+        D2, #3834: the facts that explain the number come after the two
+        answers, so *Set* is on the owner's tablet's first screen, under the
+        number it sets (`rideview.browser.spec.ts` measures it).
+      */}
+      <dl className="oyl-threshold-offer__facts">
+        <dt>{THRESHOLD_OFFER_TEXT.workedOutTerm}</dt>
+        <dd>{workedOutText(offer.test, estimate)}</dd>
+        {range === undefined ? null : (
+          <>
+            <dt>{THRESHOLD_OFFER_TEXT.howSureTerm}</dt>
+            <dd>{[range, ...estimate.caveats.map((caveat) => CAVEAT_TEXT[caveat])].join(' ')}</dd>
+          </>
+        )}
+        <dt>{THRESHOLD_OFFER_TEXT.changesTerm}</dt>
+        <dd>{changesText(power, shownCurrent)}</dd>
+      </dl>
+      <p className="oyl-muted">{estimate.kind === 'at-least' ? AT_LEAST_NEXT_TEXT : RETEST_TEXT}</p>
     </section>
   );
 }
