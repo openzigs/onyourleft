@@ -697,7 +697,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     reaches: 'own',
     admitsPending: true,
     summary:
-      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing. Withdrawing the consent is deleting the account.',
+      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing, and so does any wording where the account holds one this instance does not list. An account made before the instance asked for the consent at sign-up gives it here (#3974), which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Withdrawing the consent is deleting the account.',
     identity: true,
     auth: 'session',
     request: object({

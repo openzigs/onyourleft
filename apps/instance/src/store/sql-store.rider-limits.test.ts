@@ -171,4 +171,17 @@ describe('measuring a ride from before migration 0067 (#4318)', () => {
       false,
     );
   });
+
+  it('never overwrites a size already recorded, so a racing measurement of 0 loses nothing', async () => {
+    const opened = await world();
+    const unmeasured = ride(ANNA, 1);
+    await opened.write((store) => store.ingestActivity(unmeasured));
+    const content = unmeasured.contentSha256;
+    expect(await opened.write((store) => store.setActivityFileBytes(ANNA, content, 500))).toBe(
+      true,
+    );
+    // A second measurement that lost the race (the blob read as missing).
+    expect(await opened.write((store) => store.setActivityFileBytes(ANNA, content, 0))).toBe(false);
+    expect((await held(opened, ANNA)).storage).toEqual({ bytes: 510, unmeasured: [] });
+  });
 });

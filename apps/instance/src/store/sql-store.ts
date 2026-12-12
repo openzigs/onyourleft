@@ -2620,8 +2620,10 @@ export interface SqlStore {
   riderStorage(athleteId: string): Promise<RiderStorage>;
   /**
    * #4318: record the size of the file of a ride the athlete holds, measured
-   * from the blob for a row ingested before migration 0067. `false` when the
-   * athlete holds no record of it.
+   * from the blob for a row ingested before migration 0067. Only a row with
+   * no size yet is written, so a measurement racing a recorded size (a
+   * re-ingest, or another request's measurement) never overwrites it. `false`
+   * when the athlete holds no record of it, or its size is already recorded.
    */
   setActivityFileBytes(athleteId: string, contentSha256: string, bytes: number): Promise<boolean>;
   /**
@@ -6886,6 +6888,7 @@ function storeOver(
           .set({ file_bytes: bytes })
           .where('athlete_id', '=', athleteId)
           .where('content_sha256', '=', contentSha256)
+          .where('file_bytes', 'is', null)
           .executeTakeFirst();
         return Number(updated.numUpdatedRows) > 0;
       }),

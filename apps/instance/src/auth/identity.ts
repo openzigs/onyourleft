@@ -795,7 +795,10 @@ export interface Identity {
    * them (#3982): how a rider who already has an account agrees again when a
    * new wording adds a purpose, a category or a processor, or gives a consent
    * they never gave. A newer wording supersedes the stored one, which is kept
-   * as an earlier consent; the same or an older one changes nothing.
+   * as an earlier consent; the same or an older one changes nothing, and a
+   * stored wording this instance does not list is kept. An account made
+   * before the instance asked for the consent at sign-up gives it here
+   * (#3974), and {@link writesHeld} holds it until it does.
    */
   agreeToHealthData(caller: Caller, consents: unknown, version: unknown): Promise<Outcome<Account>>;
   /**

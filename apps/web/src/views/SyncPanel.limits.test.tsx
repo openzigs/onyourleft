@@ -15,6 +15,7 @@ import type { SyncReport } from '../instance/sync';
 import type { SyncPort } from '../instance/sync-port';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 import {
+  SYNC_CONSENT_MISSING_TEXT,
   SYNC_CONTROL_LABEL,
   SYNC_RIDE_LIMIT_TEXT,
   SYNC_STORAGE_FULL_TEXT,
@@ -54,6 +55,15 @@ describe('the sentence for a sync over the instance’s limits (#4318)', () => {
     expect(
       syncFailureNotice([FULL, { kind: 'note', key: 'n', reason: 'account_unconfirmed' }]),
     ).toBe(SYNC_UNCONFIRMED_TEXT);
+    // #4308's consent sentence still wins over a full store when the consent is missing.
+    expect(
+      syncFailureNotice(
+        [FULL, { kind: 'note', key: 'n', reason: 'account_unconfirmed' }],
+        'missing',
+      ),
+    ).toBe(SYNC_CONSENT_MISSING_TEXT);
+    // A consent read says nothing of a sync the account did not hold.
+    expect(syncFailureNotice([FULL], 'missing')).toBe(SYNC_STORAGE_FULL_TEXT);
     expect(syncFailureNotice([OTHER])).toBe(syncFailuresText(1));
   });
 
@@ -91,6 +101,9 @@ describe('the sentence for a sync over the instance’s limits (#4318)', () => {
       availability: () => ({ kind: 'offered' }),
       sync: () => Promise.resolve({ kind: 'synced', report }),
       admitKey: () => Promise.resolve({ kind: 'admitted' }),
+      // #4308's consent: asked of the account only after a held sync, never here.
+      healthDataConsent: () => Promise.reject(new Error('not asked after a full store')),
+      consentToHealthData: () => Promise.reject(new Error('not offered')),
     };
     mounted = await mount(<SyncPanel port={port} />);
     const control = queryAll<HTMLButtonElement>(document.body, 'button').find(
