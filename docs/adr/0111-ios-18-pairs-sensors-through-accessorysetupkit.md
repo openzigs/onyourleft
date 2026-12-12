@@ -1,9 +1,8 @@
 # ADR 0111: iOS 18 and later pairs sensors through AccessorySetupKit, with the plugin's list as fallback
 
-- **Status**: **Proposed (2026-12-12)**. The owner decided the direction on 2026-12-01 on
-  [#3604](https://github.com/openzigs/onyourleft/issues/3604); this record waits for the owner's
-  acceptance, and the issue's first criterion is that acceptance before the code merges. The
-  questions are under "Questions for the owner", each with a recommendation
+- **Status**: **Accepted (2026-12-12)**, by the owner, who on 2026-12-12 accepted the decision and
+  the recommended answer to each of the six questions under "Questions for the owner". The owner
+  decided the direction on 2026-12-01 on [#3604](https://github.com/openzigs/onyourleft/issues/3604)
 - **Date**: 2026-12-12
 - **Deciders**: **the owner**. The author writes the decision down
 - **Issue**: [#3604](https://github.com/openzigs/onyourleft/issues/3604), after spike
