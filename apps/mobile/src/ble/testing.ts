@@ -104,6 +104,8 @@ export interface ScriptedStack {
    * (or carried over in a backup) comes back as nothing, with no error.
    */
   readonly retrievable?: ReadonlySet<string>;
+  /** #3604: `getDevices` rejects with this, as a bridge that fails the hand-off. */
+  readonly getDevicesRejectsWith?: unknown;
   /** #1435: what `readRssi` answers, in dBm — or rejects with. */
   readonly rssi?: number;
   readonly rssiRejectsWith?: unknown;
@@ -285,6 +287,9 @@ export function scriptedPort(stack: ScriptedStack = {}): ScriptedPort {
       calls.push(`getDevices:${ids.join(',')}`);
       if (!started) {
         return notInitialized();
+      }
+      if (stack.getDevicesRejectsWith !== undefined) {
+        return reject(stack.getDevicesRejectsWith);
       }
       const found = ids.filter((id) => stack.retrievable?.has(id) ?? true);
       return Promise.resolve(found.map((id) => ({ deviceId: id })));

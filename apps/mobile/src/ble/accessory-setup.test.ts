@@ -123,23 +123,28 @@ describe('#3604 — the sheet module', () => {
     await expect(sheet.choose(['heart-rate'])).resolves.toEqual({ deviceId: STRAP });
   });
 
-  it('after a sheet refused for the background (550), opens none until the app is in the foreground again', async () => {
-    const plugin = scriptedSheetPlugin({ rejectsWith: 'restricted' });
-    const page = scriptedPage('visible');
-    const sheet = createAccessorySheet(plugin, page);
+  it('after a sheet refused as not active, asks again on the next press with no visibilitychange', async () => {
+    // The Swift answers `restricted` for 550 and while the app is merely
+    // inactive (Control Center, a banner), when WKWebView fires no
+    // `visibilitychange`. The page reads visible throughout.
+    const refusals = ['restricted'];
+    const plugin: AccessorySetupPlugin & { asked: number } = {
+      ...scriptedSheetPlugin(),
+      asked: 0,
+      showPicker() {
+        plugin.asked += 1;
+        const code = refusals.shift();
+        return code === undefined
+          ? Promise.resolve({ accessory: { id: STRAP } })
+          : Promise.reject(Object.assign(new Error('refused'), { code }));
+      },
+    };
+    const sheet = createAccessorySheet(plugin, scriptedPage('visible'));
     expect(await codeOf(sheet.choose(['heart-rate']))).toBe('user-gesture-required');
-    expect(plugin.calls.filter((call) => call === 'showPicker')).toHaveLength(1);
+    expect(plugin.asked).toBe(1);
 
-    // The page still reads visible, but iOS said the app was in the
-    // background: a second press opens no second sheet.
-    expect(await codeOf(sheet.choose(['heart-rate']))).toBe('user-gesture-required');
-    expect(plugin.calls.filter((call) => call === 'showPicker')).toHaveLength(1);
-
-    // Back in the foreground, it is asked again.
-    page.become('hidden');
-    page.become('visible');
-    expect(await codeOf(sheet.choose(['heart-rate']))).toBe('user-gesture-required');
-    expect(plugin.calls.filter((call) => call === 'showPicker')).toHaveLength(2);
+    await expect(sheet.choose(['heart-rate'])).resolves.toEqual({ deviceId: STRAP });
+    expect(plugin.asked).toBe(2);
   });
 
   it('opens no second sheet while one is up', async () => {
@@ -247,6 +252,18 @@ describe('#3604 — the iOS transport pairs through Apple’s sheet on iOS 18 an
     await transport.discover({ capabilities: ['heart-rate'] });
     expect(plugin.calls).toContain('requestDevice');
     expect(accessories.calls).not.toContain('showPicker');
+  });
+
+  it('passes a failed hand-off on as a SensorError, never a raw bridge error', async () => {
+    const { plugin, transport } = onIos(
+      { sets: [{ id: STRAP, name: 'Strap' }] },
+      { getDevicesRejectsWith: new Error('bridge went away') },
+    );
+    expect(await codeOf(transport.discover({ capabilities: ['heart-rate'] }))).toBe(
+      'adapter-unavailable',
+    );
+    expect(plugin.calls).toContain(`getDevices:${STRAP}`);
+    expect(plugin.calls).not.toContain('requestDevice');
   });
 
   it('passes the sheet’s refusal on, and opens no list behind it', async () => {

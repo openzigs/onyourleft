@@ -625,8 +625,14 @@ export function createCapacitorTransport(options: CapacitorTransportOptions): Se
         // `getDevices` is `retrievePeripherals(withIdentifiers:)`, the call
         // Apple's own sample makes with the identifier (spike 0045 §2.2). An
         // answer of nothing is left to `connect`, whose *"Device not found"*
-        // is what a sensor held by another device says (#3605).
-        await plugin.getDevices([chosen.deviceId]);
+        // is what a sensor held by another device says (#3605). A rejection
+        // goes through `discoveryError` like the list's, so the controller
+        // meets a `SensorError` and never a raw bridge error.
+        try {
+          await plugin.getDevices([chosen.deviceId]);
+        } catch (error) {
+          throw discoveryError(error);
+        }
         return remember(chosen, request.capabilities);
       }
 

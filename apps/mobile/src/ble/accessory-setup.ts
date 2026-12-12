@@ -17,11 +17,10 @@
  * ⚠️ **The foreground rule** (#3604's third point). Apple refuses a sheet
  * asked for while the app is in the background with `ASErrorDomain` 550
  * (*"Picker restricted due to application in background"*), and the spike saw
- * it twice. So no sheet is opened while the page is not visible, and after a
- * 550 none is opened until the page has been seen to come back to the
- * foreground: a `visibilitychange` to `visible`. The Swift refuses one too
- * while the app is not active, so the rule holds even if this module is
- * bypassed.
+ * it twice. So no sheet is opened while the page is not visible. The Swift
+ * refuses one too while the app is not active, so the rule holds even if this
+ * module is bypassed. A refusal holds nothing over: the rider's next press
+ * asks again (see `choose`).
  *
  * Every refusal is a {@link SensorError}, so the Devices screen's words
  * (`apps/web/src/ride/pairing-words.ts`) apply unchanged: a cancelled sheet is
@@ -109,7 +108,6 @@ export function capacitorAccessorySetupPlugin(): AccessorySetupPlugin {
 /** The page, for the foreground rule: `document` in the app. */
 export interface ForegroundPage {
   readonly visibilityState: string;
-  addEventListener(type: 'visibilitychange', listener: () => void): void;
 }
 
 /**
@@ -141,13 +139,6 @@ export function createAccessorySheet(
   let answer: Promise<boolean> | undefined;
   /** A sheet is up. */
   let open = false;
-  /** Refused for the background: none until the page comes back to the foreground. */
-  let held = false;
-  page.addEventListener('visibilitychange', () => {
-    if (page.visibilityState === 'visible') {
-      held = false;
-    }
-  });
 
   const available = async (): Promise<boolean> => {
     answer ??= (async () => {
@@ -173,7 +164,7 @@ export function createAccessorySheet(
     available,
 
     async choose(kinds): Promise<PluginDevice> {
-      if (held || page.visibilityState !== 'visible') {
+      if (page.visibilityState !== 'visible') {
         throw new SensorError(
           'user-gesture-required',
           'the accessory sheet opens only while the app is in the foreground',
@@ -188,8 +179,20 @@ export function createAccessorySheet(
         reply = await plugin.showPicker({ kinds: [...kinds] });
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;
+        // ⚠️ A refusal is not remembered. The Swift answers `restricted`
+        // for 550 and also whenever `applicationState` is not `.active`,
+        // which includes `.inactive`: Control Center, a banner, a system
+        // alert. WKWebView fires no `visibilitychange` for those, so a latch
+        // cleared only by one stuck until the rider backgrounded the app and
+        // came back. Each `choose` is a rider's press, and the words this
+        // refusal shows say *"Press it again"*, so the next press asks again;
+        // the Swift re-checks the app's state on every ask, so a press while
+        // still inactive is refused again and no sheet opens behind the app.
+        // Not a timer nor `focus`/`pageshow`: a timer makes the same press
+        // work or not by how quickly it came, and neither event is promised
+        // for those overlays in WKWebView. `open` still refuses a second sheet
+        // while one is up.
         if (code === 'restricted') {
-          held = true;
           throw new SensorError(
             'user-gesture-required',
             'the accessory sheet was refused while the app was in the background',
