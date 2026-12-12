@@ -307,14 +307,22 @@ The instance deletes an account at once, from the rider's own *Delete my account
 undone, and an email proves too little — a From address can be forged, and a mailed recovery code is
 a live credential in two mailboxes. So, for a request that reaches the address on `/legal`:
 
-- **Answer only to the confirmed recovery address on the account**, never to the address the
-  request came from when the two differ, and say nothing about whether an account exists to anybody
-  else.
+- **Answer about an account only at its established recovery address (past its first week)**,
+  never at the address the request came from when the two differ.
+- **To a request from any other sender, send one fixed reply**, word for word the same whether or
+  not an account exists, so that it says nothing about whether one does: *"We act on a request about
+  an account only in the app. Sign in to it with Recover my account on the app's Connect screen,
+  then delete your account or export your data on the Instance screen."*
+- **Do nothing on proof offered by email**: not an ID, not ride details, not a name. None of it shows
+  that the account is the sender's.
 - **Do not delete on an email.** Reply that the rider deletes the account in the app, and, if they
   lost their device, signs in again first with *Recover my account* on the Connect screen, by a
-  recovery code typed into the app or a code mailed to that confirmed address. A rider without any
-  of the three cannot be authenticated, and the reply says so: a request that cannot be authenticated need not be acted on, as the
-  project reads RCW 19.373.040(1)(e) (a reading, not legal advice).
+  recovery code typed into the app or a code mailed to an established address (past its first
+  week). A rider without any of the three cannot be authenticated, and the reply says so: a request
+  that cannot be authenticated need not be acted on, as the project reads RCW 19.373.040(1)(e) (a
+  reading, not legal advice).
+- **Never send personal data by email.** Answer a request for access by pointing to the account
+  export in the app, after *Recover my account* if the rider lost their device.
 - **Never ask for a recovery code, and never run `account-erase` on one that was mailed.** A rider
   who mailed one anyway is told to replace their recovery codes in the app; delete the mail.
 

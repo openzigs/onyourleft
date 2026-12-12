@@ -167,11 +167,19 @@ describe('the web page for requesting account deletion — #906 item 4', () => {
     // #3982: the project's instances delete only from the app. A rider who
     // lost their device signs in again by the app's own recovery, by the label
     // its button carries; a recovery code is never mailed, and an email is
-    // answered only to the confirmed address, since a From address can be forged.
+    // answered only at the established address, since a From address can be
+    // forged. Any other sender gets one fixed reply, which says nothing about
+    // whether an account exists, and no personal data goes by email.
     expect(text).toContain('deletes an account only from the app');
     expect(text).toContain(RECOVER_TEXT.button);
     expect(text).toContain('never email a recovery code');
-    expect(text).toContain('answers only to the confirmed email address on the account');
+    expect(text).toMatch(
+      /only\s+at\s+its\s+established\s+email\s+address\s+\(past\s+its\s+first\s+week\)/,
+    );
+    expect(text).toMatch(
+      /one\s+fixed\s+reply,\s+the\s+same\s+whether\s+or\s+not\s+an\s+account\s+exists/,
+    );
+    expect(text).toMatch(/no\s+personal\s+data\s+is\s+sent\s+by\s+email/);
     // What is deleted and what is kept, with the device's copy among the kept.
     expect(text).toContain('What is deleted, and what is kept');
     expect(text).toContain('moderation log');

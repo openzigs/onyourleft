@@ -1671,9 +1671,8 @@ erasure. It reads the account back as gone, and prints the same counts with `"er
 
 A code that is not the shape of one, matches no account on this instance, or was already used
 **erases nothing**, and the command says which. Ask the rider for a code they have not used. If they
-have none left, the command cannot help: the delete page tells them the maintainer will ask how else
-they can show the account is theirs, and that is a judgement for you to make, not for this command.
-After an erasure the account's codes went with it, so the same code then matches nothing.
+have none left, the command cannot help. After an erasure the account's codes went with it, so the
+same code then matches nothing.
 
 **Stop the instance before `--confirm`.** Two locks the erasure relies on hold only inside one
 process: the one that orders ending a room against making one on the same route

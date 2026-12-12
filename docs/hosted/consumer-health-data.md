@@ -4,7 +4,7 @@
 > It is not legal advice, and no lawyer has read it: the owner ruled on 2026-12-04 that the hosted
 > beta goes ahead without counsel (ADR 0105, amendment of 2026-12-04, point 2).
 
-**Last updated: 2026-12-09.**
+**Last updated: 2026-12-12.**
 
 This page is about **consumer health data** on the **project's hosted instance**: the On Your Left
 server that this project runs for riders who do not run their own. **Zylos Labs LLC** operates it
@@ -192,14 +192,18 @@ about you:
 - **In the app**, on the Instance screen, while you are signed in to the hosted instance: the account
   export, and *Delete my account on this instance*.
 - **By email**, if you cannot use the app: write to the contact address on the hosted instance's
-  legal page (`/legal`). Say which right you are using. We answer only to the confirmed email
-  address on your account, never to another, so that nobody else gets an answer about your data. We
+  legal page (`/legal`). Say which right you are using. We answer about an account only at its
+  established email address (past its first week), never at another, so that nobody else gets an
+  answer about your data. Any other sender gets one fixed reply, the same whether or not an account
+  exists, pointing to **Recover my account** in the app. We do nothing on proof offered by email,
+  such as an ID, ride details or a name, and we never send your personal data by email: to see what
+  we hold, use the account export in the app, after recovering your account if you need to. We
   delete an account only from the app, signed in to it: a deletion cannot be undone, and an email
   cannot show that the account is yours. If you lost your device, sign in again with **Recover my
   account** on the app's Connect screen, with a recovery code typed into the app or a code mailed to
-  that address, and delete it there. Never email a recovery code: it is a key to your account. We
-  never ask you to create an account to make a request. Do not put a request about your own data in
-  a public issue.
+  that address once it is past its first week, and delete it there. Never email a recovery code: it
+  is a key to your account. We never ask you to create an account to make a request. Do not put a
+  request about your own data in a public issue.
 
 **When we answer.** Within **45 days** of your request. If we need longer, we tell you why within
 those 45 days, and answer within 45 more.
