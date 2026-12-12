@@ -227,11 +227,18 @@ describe('the consent to health data after sign-up (#3974)', () => {
     expect(asked.consents).toBe(1);
     expect(document.body.textContent).toContain(HEALTH_CONSENT_OFFER_TEXT.given);
     expect(button(HEALTH_CONSENT_OFFER_TEXT.control)).toBeUndefined();
-    // The warning no longer tells the rider to give the consent just recorded:
-    // it says what the instance still holds the sync for, the address.
+    // The held warning is gone until the next sync: it no longer asks for the
+    // consent just recorded, and the panel cannot tell whether the address
+    // still holds the sync, so it does not claim that either.
     const after = document.querySelector('[role="status"]');
-    expect(after?.textContent).toContain(SYNC_UNCONFIRMED_TEXT);
     expect(after?.textContent).not.toContain(SYNC_CONSENT_MISSING_TEXT);
+    expect(after?.textContent).not.toContain(SYNC_UNCONFIRMED_TEXT);
+    expect(document.body.textContent).toContain(HEALTH_CONSENT_OFFER_TEXT.given);
+    // The next sync reads the account again and says what still holds it.
+    await press(button(SYNC_CONTROL_LABEL));
+    expect(document.querySelector('[role="status"]')?.textContent).toContain(
+      SYNC_CONSENT_MISSING_TEXT,
+    );
     expect(formatViolations(auditAccessibility(document))).toBe('');
   });
 

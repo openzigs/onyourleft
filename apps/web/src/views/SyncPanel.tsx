@@ -244,6 +244,13 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
    * stays, saying the consent is recorded, after `consent` moves to `given`.
    */
   const [offered, setOffered] = useState(false);
+  /**
+   * #3974: the panel's own offer recorded the consent. Until the next sync,
+   * the held sync's warning is not shown: the panel cannot tell whether the
+   * address still holds the sync, so it says neither. The offer's own line
+   * says to sync again.
+   */
+  const gaveHere = offered && consent === 'given';
   const headingId = useId();
   const keysHeadingId = useId();
   const heading = usePanelHeading(headingId);
@@ -316,7 +323,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
                 ))}
               </ul>
             )}
-            {report === undefined || report.failures.length === 0 ? null : (
+            {report === undefined || report.failures.length === 0 || gaveHere ? null : (
               <StatusMessage tone="warning" label="Partly synced">
                 {syncFailureNotice(report.failures, consent)}
               </StatusMessage>
@@ -326,7 +333,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
             <HealthConsentOffer
               port={port}
               onGiven={() => {
-                // The warning above stops naming a consent the account now has.
+                // The warning above is hidden until the next sync (`gaveHere`).
                 setConsent('given');
               }}
             />
