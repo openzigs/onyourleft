@@ -1408,6 +1408,10 @@ mixed = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
                                descriptor(OCI + "layer.v1.tar", other)]}).encode()
 empty = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
                     "config": descriptor(OCI + "config.v1+json", other_config), "layers": []}).encode()
+secret_config = json.dumps({"config": {"Env": ["OYL_SECRET_KEY=x"]}, "rootfs": {"type": "layers", "diff_ids": []}}).encode()
+secret_intoto = json.dumps({"schemaVersion": 2, "mediaType": OCI + "manifest.v1+json",
+                            "config": descriptor(OCI + "config.v1+json", secret_config),
+                            "layers": [descriptor("application/vnd.in-toto+json", b"{}")]}).encode()
 attestation = {"vnd.docker.reference.type": "attestation-manifest"}
 absent = {"mediaType": OCI + "manifest.v1+json", "digest": "sha256:" + "0" * 64, "size": 2}
 
@@ -1428,6 +1432,8 @@ top = {
                           descriptor(OCI + "manifest.v1+json", mixed, annotations=attestation)],
     "empty-attestation": [descriptor(OCI + "manifest.v1+json", saved),
                           descriptor(OCI + "manifest.v1+json", empty, annotations=attestation)],
+    "attestation-secret": [descriptor(OCI + "manifest.v1+json", saved),
+                           descriptor(OCI + "manifest.v1+json", secret_intoto, annotations=attestation)],
     "absent-index": [dict(absent, mediaType=OCI + "index.v1+json")],
     "wrong-digest": [dict(descriptor(OCI + "manifest.v1+json", saved), size=1, digest="sha256:" + "1" * 64)],
     "other-type": [descriptor("application/vnd.example+json", saved)],
@@ -1452,7 +1458,7 @@ for case in same nested; do
   run_archive
   assert_exit "an OCI layout whose index names the saved image (${case}) passes" 0
 done
-for case in dual dual-nested mixed-attestation empty-attestation absent-index wrong-digest other-type no-index; do
+for case in dual absent-index wrong-digest other-type no-index; do
   new_fixture
   add_layer base usr/bin/env
   pack
@@ -1461,6 +1467,26 @@ for case in dual dual-nested mixed-attestation empty-attestation absent-index wr
   assert_exit "an OCI layout (${case}) fails" 1
   assert_says 'as LAYER003' "index.json names an image that manifest.json does not, or does not read"
 done
+# Beside a manifest that is an entry, as a tag holding more than one platform saves.
+for case in dual-nested mixed-attestation empty-attestation; do
+  new_fixture
+  add_layer base usr/bin/env
+  pack
+  oci "${case}"
+  run_archive
+  assert_exit "an OCI layout (${case}) fails" 1
+  assert_says 'as LAYER003, saying to save one platform' \
+    "index.json names more images than manifest.json does, as a tag that holds more than one platform saves. Save one platform with docker save --platform to check it."
+done
+
+# The configuration of an attestation manifest is read by LAYER002 too.
+new_fixture
+add_layer base usr/bin/env
+pack
+oci attestation-secret
+run_archive
+assert_exit 'an attestation whose configuration sets a secret fails' 1
+assert_says 'as LAYER002, naming it' 'LAYER002 OYL_SECRET_KEY'
 
 printf '\n%d passed, %d failed\n' "${pass}" "${fail}"
 [ "${fail}" -eq 0 ]

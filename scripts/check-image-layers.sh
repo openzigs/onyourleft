@@ -233,18 +233,23 @@ plain_files 'manifest names' "${pairs[@]}"
 # So when either is there, the index is walked, nested indexes included, and
 # every image manifest it names that the archive holds must be one manifest.json
 # entry: the same configuration and the same layers in the same order, which
-# the checks below read and bind to the diff_ids of the configuration. A manifest
-# the archive does not hold is a platform that was not saved, and nothing of it
-# can be loaded from the archive. One that it holds but whose entry is not in
-# manifest.json fails, a platform saved only in part included. An attestation
-# manifest is let through only when it names at least one layer and every
-# layer it names is `application/vnd.in-toto+json`: containerd has no differ
-# for that media type, so nothing of it can be unpacked. Its
+# the checks below read and bind to the diff_ids of the configuration. A
+# manifest the archive does not hold under the file name of its digest is skipped,
+# as a platform that was not saved. --archive trusts the tool that wrote the
+# archive (skopeo or docker save) to name each blob by its digest, as both do;
+# containerd imports blobs by their content, whatever their file name. A
+# manifest the archive holds whose entry is not in manifest.json fails. When
+# the archive also holds a manifest that is an entry, as the save of a tag
+# holding more than one platform does, the message says to save one platform. An
+# attestation manifest is let through only when it names at least one layer
+# and every layer it names is `application/vnd.in-toto+json`: containerd has
+# no differ for that media type, so nothing of it can be unpacked. Its
+# configuration is still read by LAYER002 below. Its
 # `vnd.docker.reference.type` annotation is not what decides, because
 # `docker save --platform` writes the descriptor without it. Any other
-# manifest is an image like any other. Every blob read is checked against its digest, and an index the
-# archive does not hold, a media type not named here, or more than eight
-# levels of index fail as LAYER003.
+# manifest is an image like any other. Every blob read is checked against its
+# digest, and an index the archive does not hold, a media type not named
+# here, or more than eight levels of index fail as LAYER003.
 OCI_INDEX='
 import hashlib
 import re
@@ -297,23 +302,35 @@ def walk(descriptors, depth):
             if not isinstance(layers, list):
                 raise ValueError(kind)
             if layers and all(field(layer, "mediaType") == "application/vnd.in-toto+json" for layer in layers):
+                if blob(field(image, "config")) is not None:
+                    print(path_of(field(image, "config")))
                 continue
             named = (path_of(field(image, "config")), [path_of(layer) for layer in layers])
-            if named not in entries:
-                raise ValueError(kind)
+            found[named in entries] += 1
         else:
             raise ValueError(kind)
 
 
+found = {True: 0, False: 0}
 try:
     entries = [(field(entry, "Config"), field(entry, "Layers")) for entry in load(root + "/manifest.json")]
     walk(field(load(root + "/index.json"), "manifests"), 0)
 except (OSError, ValueError, RecursionError, MemoryError, TypeError, UnicodeDecodeError):
     sys.exit(1)
+if found[False]:
+    sys.exit(2 if found[True] else 1)
 '
 if [ -e "${work}/index.json" ] || [ -e "${work}/oci-layout" ]; then
-  python3 -I -c "${JSON_KEYS}${OCI_INDEX}" "${work}" ||
+  status=0
+  attested="$(python3 -I -c "${JSON_KEYS}${OCI_INDEX}" "${work}")" || status=$?
+  [ "${status}" != 2 ] ||
+    fail "LAYER003 ${label}'s index.json names more images than manifest.json does, as a tag that holds more than one platform saves. Save one platform with docker save --platform to check it."
+  [ "${status}" = 0 ] ||
     fail "LAYER003 ${label}'s index.json names an image that manifest.json does not, or does not read."
+  # The configuration of each attestation manifest is read by LAYER002 too.
+  while IFS= read -r config; do
+    [ -n "${config}" ] && configs+=("${config}")
+  done <<< "${attested}"
 fi
 
 # Every layer is read once, here, by the reader below: it writes the name of
