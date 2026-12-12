@@ -3583,13 +3583,13 @@ export function createRideController(options: RideControllerOptions): RideContro
         entry.release.push(
           connection.control.onControlLost((reason) => {
             controlLost = reason;
-            // #4297: taken from a ride whose rider had asked for control. The
-            // client reports a loss whether or not it held control, so a
-            // trainer the rider never took is not counted.
-            if (
-              (phase === 'recording' || phase === 'paused') &&
-              askedForByTheRider.has(connection.control)
-            ) {
+            // #4297: taken from a trainer whose rider had asked for control.
+            // The client reports a loss whether or not it held control, so a
+            // trainer the rider never took is not counted. No phase check:
+            // `start()` clears this, only `releaseAtTheEndOfTheRide` reads
+            // it, and both of its callers have set the phase to `stopped`
+            // first, so a loss outside a ride never reaches that read.
+            if (askedForByTheRider.has(connection.control)) {
               controlTakenDuringRide = id;
             }
             // ⚠️ The workout pauses and keeps everything, which is #14's
