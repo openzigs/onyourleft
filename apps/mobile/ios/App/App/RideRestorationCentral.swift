@@ -47,8 +47,9 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate, CBPeriph
     /// Sensors waiting out a failed connect's back-off, not asked again until it ends.
     private var waiting: Set<UUID> = []
     /// Whether iOS relaunched the app for this central with a ride holding
-    /// sensors, and the recording that hold named: the web side asks once,
-    /// and carries on that recording only (owner, 2026-12-01).
+    /// sensors, and the recording that hold named: the web side carries on
+    /// that recording only (owner, 2026-12-01), on each load of the web view
+    /// while the hold still names it (#3630).
     private var relaunched = Relaunch(relaunched: false, session: nil)
 
     /// Where the held list survives the app being terminated: Application
@@ -77,12 +78,13 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate, CBPeriph
     }
 
     /// Whether this launch is iOS bringing back a ride it ended, and which
-    /// recording, answered once: a web view that loads again later in the
-    /// same process (a reload, a crash of its content process) is not that
-    /// relaunch, and offers the ride back rather than carrying it on.
-    func takeRelaunch() -> Relaunch {
-        defer { relaunched = Relaunch(relaunched: false, session: nil) }
-        return relaunched
+    /// recording. Told to every load of the web view while the hold still
+    /// names that recording (#3630): a web view whose content process ended
+    /// in the background is loaded again, and that load must carry the ride
+    /// on too, not offer it back. `hold` and `release` end it
+    /// (`RideRestoration.relaunch(_:after:)`).
+    func currentRelaunch() -> Relaunch {
+        relaunched
     }
 
     /// A ride is active: hold exactly these sensors, for this recording (none
@@ -92,6 +94,7 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate, CBPeriph
     func hold(_ identifiers: [UUID], session: String?) {
         held = HeldRide(sensors: identifiers, session: session)
         persist()
+        relaunched = RideRestoration.relaunch(relaunched, after: held)
         // A ride with no sensors holds nothing, and creating the manager is
         // what raises iOS's Bluetooth permission prompt before the rider has
         // been asked (#3239).
@@ -106,6 +109,7 @@ final class RideRestorationCentral: NSObject, CBCentralManagerDelegate, CBPeriph
     func release() {
         held = .nothing
         persist()
+        relaunched = RideRestoration.relaunch(relaunched, after: held)
         reconcile()
     }
 
@@ -266,10 +270,11 @@ public class RideRestorationPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     /// Whether iOS relaunched the app to bring back a ride it ended, and the
-    /// recording its hold named (no `sessionId` when it named none), once.
+    /// recording its hold named (no `sessionId` when it named none), while
+    /// the hold still names it.
     @objc func relaunched(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            let relaunch = RideRestorationCentral.shared.takeRelaunch()
+            let relaunch = RideRestorationCentral.shared.currentRelaunch()
             var answer: [String: Any] = ["relaunched": relaunch.relaunched]
             if let session = relaunch.session {
                 answer["sessionId"] = session

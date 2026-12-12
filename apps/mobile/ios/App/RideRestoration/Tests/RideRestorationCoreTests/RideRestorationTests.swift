@@ -122,6 +122,45 @@ final class RideRestorationTests: XCTestCase {
             Relaunch(relaunched: true, session: nil))
     }
 
+    func testARelaunchIsToldToEveryLoadOfTheWebViewWhileTheHoldNamesItsRecording() {
+        // #3630: the web side carried the ride on and held again for it; the
+        // web view then loaded again in the same process, and must be told
+        // the same relaunch, or the ride is offered back rather than going on.
+        let relaunch = Relaunch(relaunched: true, session: "ride-1")
+        let strap = UUID()
+        XCTAssertEqual(
+            RideRestoration.relaunch(relaunch, after: HeldRide(sensors: [strap], session: "ride-1")),
+            relaunch)
+        // The rider forgot one of two sensors mid-ride: held again, same ride.
+        XCTAssertEqual(
+            RideRestoration.relaunch(
+                relaunch, after: HeldRide(sensors: [strap, UUID()], session: "ride-1")),
+            relaunch)
+    }
+
+    func testARelaunchEndsWhenTheHoldIsLetGoOrNamesAnotherRecording() {
+        let relaunch = Relaunch(relaunched: true, session: "ride-1")
+        let notOne = Relaunch(relaunched: false, session: nil)
+        // The ride was stopped (or saved, discarded, erased): let go of.
+        XCTAssertEqual(RideRestoration.relaunch(relaunch, after: .nothing), notOne)
+        // A ride the rider started, or another one continued, instead.
+        XCTAssertEqual(
+            RideRestoration.relaunch(relaunch, after: HeldRide(sensors: [UUID()], session: "ride-2")),
+            notOne)
+        // A joined room with no ride, which names no recording.
+        XCTAssertEqual(
+            RideRestoration.relaunch(relaunch, after: HeldRide(sensors: [UUID()], session: nil)),
+            notOne)
+        // A hold of no sensors holds nothing.
+        XCTAssertEqual(
+            RideRestoration.relaunch(relaunch, after: HeldRide(sensors: [], session: "ride-1")),
+            notOne)
+        // And a launch that was never a relaunch never becomes one.
+        XCTAssertEqual(
+            RideRestoration.relaunch(notOne, after: HeldRide(sensors: [UUID()], session: nil)),
+            notOne)
+    }
+
     func testTheHoldAndItsRecordingRoundTripThroughTheFile() {
         let held = HeldRide(sensors: [UUID(), UUID()], session: "3f2a9c1e-7b4d-4e0a-9c2b-1d5e6f7a8b9c")
         XCTAssertEqual(RideRestoration.decodeHeld(RideRestoration.encodeHeld(held)), held)

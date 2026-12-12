@@ -74,10 +74,21 @@ function restorationPath(): Record<string, boolean> {
       /^\s*RideRestorationCentral\.shared\.startAtLaunch\(launchOptions\)$/m.test(
         didFinish.split('\n').slice(1, 6).join('\n'),
       ),
-    'a relaunch for the central is told to the web side once':
+    // #3630: told to every load of the web view while the hold names its
+    // recording, so a page loaded again after its content process ended in
+    // the background carries the ride on too. Ended by `hold` and `release`
+    // through the tested pure function, and never by being read.
+    'a relaunch for the central is told to the web side while the hold names its recording':
       /relaunched = RideRestoration\.relaunch\(held: held, launchCentrals: centrals\)/.test(
         central,
-      ) && /defer \{ relaunched = Relaunch\(relaunched: false, session: nil\) \}/.test(central),
+      ) &&
+      [central.indexOf('func hold('), central.indexOf('func release(')].every((at) =>
+        /^[^}]*persist\(\)\s*relaunched = RideRestoration\.relaunch\(relaunched, after: held\)/.test(
+          central.slice(at),
+        ),
+      ) &&
+      /let relaunch = RideRestorationCentral\.shared\.currentRelaunch\(\)/.test(central) &&
+      /func currentRelaunch\(\) -> Relaunch \{\s*relaunched\s*\}/.test(central),
     // The owner's device check of 2026-12-01: a held connection with nothing
     // subscribed was not relaunched; spike #3602's subscribed central was.
     'the central subscribes to each held sensor’s ride data, so iOS has events to relaunch for':
