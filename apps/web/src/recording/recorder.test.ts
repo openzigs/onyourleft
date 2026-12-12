@@ -1324,6 +1324,77 @@ describe('the recorder as a sensor consumer', () => {
     expect(recovered?.channels.power?.[0]).toBe(240);
   });
 
+  it('places each measurement on its sensor clock, so late and bunched delivery leaves no second empty (#4129)', async () => {
+    // A trainer sending power and cadence in one notification and a strap
+    // sending heart rate, each about once a second, each delivered after a
+    // delay of up to most of a second. Stamped on arrival, that empties about
+    // one second in four of every channel. Synthetic throughout: no real ride.
+    const trainer = { id: deviceId('trainer-1'), transport: WEB_BLUETOOTH };
+    const strap = { id: deviceId('strap-1'), transport: WEB_BLUETOOTH };
+    const deliveries: { readonly at: number; readonly measurements: SensorMeasurement[] }[] = [];
+    let seed = 4129;
+    const random = (): number => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed / 2 ** 32;
+    };
+    const duration = 400;
+    for (const [device, phase] of [
+      [trainer, 0.5],
+      [strap, 0.3],
+    ] as const) {
+      let previous = 0;
+      for (let second = 0; second < duration; second += 1) {
+        const arrived = Math.max(previous, second + phase + random() * 0.95);
+        previous = arrived;
+        const stamp = at(arrived);
+        deliveries.push({
+          at: arrived,
+          measurements:
+            device === trainer
+              ? [
+                  { capability: 'power', device, at: stamp, power: watts(offeredWatt(second)) },
+                  { capability: 'cadence', device, at: stamp, cadence: revolutionsPerMinute(90) },
+                  { capability: 'speed', device, at: stamp, speed: RIDING_SPEED },
+                ]
+              : [{ capability: 'heart-rate', device, at: stamp, heartRate: beatsPerMinute(140) }],
+        });
+      }
+    }
+    deliveries.sort((a, b) => a.at - b.at);
+
+    const recorder = newRecorder();
+    await recorder.start(at(0));
+    let tick = 1;
+    for (const delivery of deliveries) {
+      while (tick <= delivery.at) {
+        await recorder.tick(at(tick));
+        tick += 1;
+      }
+      for (const measurement of delivery.measurements) {
+        expect(recorder.observe(measurement)).toBe('recorded');
+      }
+    }
+    await recorder.stop(at(duration));
+
+    await harness.discard();
+    const recovered = await harness.read(async (store) =>
+      store.recoverRecording(ATHLETE_A, recorder.sessionId),
+    );
+    // From the second minute on, once each sensor's clock has a window of
+    // arrivals: every second of every channel holds a reading, and each power
+    // reading is the one its second was sent with.
+    for (let second = 70; second < duration - 1; second += 1) {
+      expect(recovered?.channels.power?.[second], `power at ${String(second)} s`).toBe(
+        offeredWatt(second),
+      );
+      expect(recovered?.channels.cadence?.[second], `cadence at ${String(second)} s`).toBe(90);
+      expect(recovered?.channels.speed?.[second], `speed at ${String(second)} s`).toBe(9);
+      expect(recovered?.channels.heartRate?.[second], `heart rate at ${String(second)} s`).toBe(
+        140,
+      );
+    }
+  });
+
   it('refuses to record for an athlete that does not exist, without ending the ride', async () => {
     const recorder = createRecorder({
       store: harnessStore(),

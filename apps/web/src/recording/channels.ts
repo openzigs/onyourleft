@@ -38,7 +38,9 @@ export type RideChannel = ChannelOf<StreamChannelValue>;
  * `packages/sensors`' `MeasurementEnvelope` documents as the thing a recorder
  * should align samples on: almost nothing in BLE cycling telemetry carries an
  * absolute time, and the wrapping 1/1024 s counters CSC and CPS report are good
- * for an interval and useless as an instant.
+ * for an interval and useless as an instant. The reading keeps it unchanged;
+ * `recorder.ts` §`observe` places it on the sensor's clock before merging
+ * (#4129).
  *
  * The four capabilities map to four of the eight channels. Latitude, longitude,
  * altitude and temperature have no BLE source in this milestone — they arrive
