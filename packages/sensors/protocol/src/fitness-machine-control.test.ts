@@ -1441,7 +1441,8 @@ describe('the simulation parameters this client refuses to write', () => {
     expect(new DataView(written.buffer, written.byteOffset).getInt16(1, true)).toBe(20_000);
 
     const writes = machine.writes.length;
-    for (const wind of [20.5, -20.5]) {
+    // #4297: just past the bound, so a bound raised to 20.4 m/s goes red.
+    for (const wind of [20.001, -20.001]) {
       const refusal = await trainer
         .setSimulationParameters({ grade: gradePercent(0), windSpeed: wind as MetresPerSecond })
         .catch((e: unknown) => e);
