@@ -239,6 +239,11 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
   const [admitRefusal, setAdmitRefusal] = useState<string | undefined>(undefined);
   /** #3974: what the account said of the consent after a held sync; asked only then. */
   const [consent, setConsent] = useState<HealthDataConsentState | undefined>(undefined);
+  /**
+   * #3974: whether this sync's account was read as `missing`, so the offer
+   * stays, saying the consent is recorded, after `consent` moves to `given`.
+   */
+  const [offered, setOffered] = useState(false);
   const headingId = useId();
   const keysHeadingId = useId();
   const heading = usePanelHeading(headingId);
@@ -250,6 +255,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     setBusy(true);
     setAdmitRefusal(undefined);
     setConsent(undefined);
+    setOffered(false);
     const next = await port.sync();
     // #3974: held, the sentence names the consent only if it is what is
     // missing, so the account is read before the sentence is shown.
@@ -260,6 +266,7 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
     setBusy(false);
     setOutcome(next);
     setConsent(read);
+    setOffered(read === 'missing');
     setAdmitted([]);
   }
 
@@ -315,7 +322,15 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
               </StatusMessage>
             )}
           </div>
-          {consent === 'missing' ? <HealthConsentOffer port={port} /> : null}
+          {offered ? (
+            <HealthConsentOffer
+              port={port}
+              onGiven={() => {
+                // The warning above stops naming a consent the account now has.
+                setConsent('given');
+              }}
+            />
+          ) : null}
           {report === undefined || report.keysToConfirm.length === 0 ? null : (
             <section aria-labelledby={keysHeadingId}>
               <h3 id={keysHeadingId}>{KEYS_HEADING}</h3>
@@ -371,7 +386,14 @@ export function SyncPanel({ port }: { readonly port: SyncPort }): JSX.Element | 
  * nothing until the rider ticks it. What it says once given is the instance's
  * answer, read back by the port.
  */
-function HealthConsentOffer({ port }: { readonly port: SyncPort }): JSX.Element {
+function HealthConsentOffer({
+  port,
+  onGiven,
+}: {
+  readonly port: SyncPort;
+  /** Called once the instance recorded the consent. */
+  readonly onGiven: () => void;
+}): JSX.Element {
   const [ticked, setTicked] = useState(false);
   const [sending, setSending] = useState(false);
   const [given, setGiven] = useState(false);
@@ -386,6 +408,7 @@ function HealthConsentOffer({ port }: { readonly port: SyncPort }): JSX.Element 
     if (answer.kind === 'given') {
       setGiven(true);
       setRefusal(undefined);
+      onGiven();
     } else {
       setRefusal(answer.text);
     }

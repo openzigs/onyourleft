@@ -227,7 +227,23 @@ describe('the consent to health data after sign-up (#3974)', () => {
     expect(asked.consents).toBe(1);
     expect(document.body.textContent).toContain(HEALTH_CONSENT_OFFER_TEXT.given);
     expect(button(HEALTH_CONSENT_OFFER_TEXT.control)).toBeUndefined();
+    // The warning no longer tells the rider to give the consent just recorded:
+    // it says what the instance still holds the sync for, the address.
+    const after = document.querySelector('[role="status"]');
+    expect(after?.textContent).toContain(SYNC_UNCONFIRMED_TEXT);
+    expect(after?.textContent).not.toContain(SYNC_CONSENT_MISSING_TEXT);
     expect(formatViolations(auditAccessibility(document))).toBe('');
+  });
+
+  it('keeps the address sentence, and offers no consent, when the account could not be read', async () => {
+    const { port, asked } = heldPort(HELD, 'unknown');
+    await syncOnce(port);
+    expect(asked.reads).toBe(1);
+    const status = document.querySelector('[role="status"]');
+    expect(status?.textContent).toContain(SYNC_UNCONFIRMED_TEXT);
+    expect(status?.textContent).not.toContain(SYNC_CONSENT_MISSING_TEXT);
+    expect(document.body.textContent).not.toContain(HEALTH_CONSENT_OFFER_TEXT.heading);
+    expect(consentBox()).toBeNull();
   });
 
   it('says why when the instance did not record it, and keeps the offer', async () => {
