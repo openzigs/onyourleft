@@ -64,8 +64,12 @@ export const STEERING_CONTROLLER_BUTTONS: readonly number[] = [
   ...Object.keys(CONTROLLER_THROW_BUTTONS).map(Number),
 ];
 
-/** Why a pairing ended with nothing paired. */
-export type SteeringPairingFailure = 'not-chosen' | 'not-a-controller' | 'no-answer' | 'refused';
+/**
+ * Why a pairing ended with nothing paired. `services-unread` is #3740's:
+ * Android connected and could not list what the controller serves, twice.
+ */
+export type SteeringPairingFailure =
+  'not-chosen' | 'not-a-controller' | 'no-answer' | 'services-unread' | 'refused';
 
 export type SteeringControllerState =
   /** Nothing paired. `dropped` once a paired controller's link went. */
@@ -120,6 +124,8 @@ function failureOf(error: unknown): SteeringPairingFailure {
       return 'not-a-controller';
     case 'not-connected':
       return 'no-answer';
+    case 'services-unresolved':
+      return 'services-unread';
     default:
       return 'refused';
   }

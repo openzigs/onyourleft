@@ -81,6 +81,9 @@ export const CONTROLLER_FAILURE_WORDS: Readonly<Record<SteeringPairingFailure, s
   'not-a-controller': 'That device is not a steering controller, so nothing was paired.',
   'no-answer':
     'The controller did not answer in time, so nothing was paired. Press one of its buttons to wake it, then try again.',
+  // #3740: `pairing-words.ts` §`servicesNotRead`, said of the controller.
+  'services-unread':
+    'The controller connected, but Bluetooth could not read what it offers, so nothing was paired. Turn Bluetooth off and on again, then pair it again. If that does not help, turn the controller off and on as well.',
   refused: 'Pairing the controller was refused, so nothing was paired.',
 };
 
