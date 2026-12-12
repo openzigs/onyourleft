@@ -1337,7 +1337,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...cyclistsOf(withCyclistsOnWays(placedCyclists(input, corridor, riders), reached, input)),
     terrain: {
       mesh: ground,
-      horizon: horizonRelief(input.profile, input.origin, seed),
+      // #4065: and no hill where the map's open water runs on past the ground.
+      horizon: horizonRelief(
+        input.profile,
+        input.origin,
+        seed,
+        input.landClass ?? NO_LAND_CLASS,
+        camera,
+      ),
       // #2699: and each overpass's embankment, in the ground's own material.
       embankments: crossings.embankments,
     },
