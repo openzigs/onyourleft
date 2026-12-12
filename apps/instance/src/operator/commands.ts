@@ -2095,7 +2095,7 @@ export async function accountErase(
     }
     if (code.usedAt !== null) {
       throw new CommandError(
-        'That recovery code was already used, so it no longer proves the account is the sender’s: ask them for one they have not used. Nothing was erased.',
+        'That recovery code was already used, so it no longer proves the account is the sender’s. If you take recovery codes by mail, ask them for one they have not used; the project’s hosted instance takes none (docs/self-hosting/vps-runbooks.md §5). Nothing was erased.',
       );
     }
     const { athleteId } = code;

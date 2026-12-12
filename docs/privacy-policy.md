@@ -461,10 +461,11 @@ an account only from the app (#3982): a deletion cannot be undone, and an email 
 account is yours, so if you lost your device, sign in again first with *Recover my account* on the
 Connect screen, and never email a recovery code. If you cannot sign in at all, ask privately by
 email, to **privacy@openzigs.com**, as described under **Contact** below and not in a public issue;
-the answer goes only to your account's established email address (past its first week) and carries
-none of your data, which you get from the account export in the app. Any other sender gets one fixed
-reply, the same whether or not an account exists, pointing to *Recover my account*. For anybody
-else's instance, ask whoever runs it.
+every sender gets the same reply, whether or not an account exists, pointing to *Recover my
+account*, and none of your data is sent by email: you get it from the account export in the app.
+Without the app on any device, a recovery code, or an email address on the account that the app can
+mail a code to, nobody can show the account is yours, so it cannot be deleted and its data cannot be
+seen. For anybody else's instance, ask whoever runs it.
 The page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says both ways, for anybody who no longer has the app.
 
 **Erasing your account from the app.** On the Instance screen, while this device is signed in to the

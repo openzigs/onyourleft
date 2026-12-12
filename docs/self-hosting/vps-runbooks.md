@@ -305,26 +305,24 @@ pull request or your private notes; never the raw output.
 The instance deletes an account at once, from the rider's own *Delete my account on this instance*.
 **On the hosted instance that is the only way an account is deleted** (#3982): a deletion cannot be
 undone, and an email proves too little — a From address can be forged, and a mailed recovery code is
-a live credential in two mailboxes. So, for a request that reaches the address on `/legal`:
+a live credential in two mailboxes. So every request that reaches the address on `/legal` is
+handled the same way, whoever it seems to come from:
 
-- **Answer about an account only at its established recovery address (past its first week)**,
-  never at the address the request came from when the two differ.
-- **To a request from any other sender, send one fixed reply**, word for word the same whether or
-  not an account exists, so that it says nothing about whether one does: *"We act on a request about
-  an account only in the app. Sign in to it with Recover my account on the app's Connect screen,
-  then delete your account or export your data on the Instance screen."*
+- **Every sender gets one fixed reply**, word for word the same whether or not an account exists and
+  whatever the mail says or offers, so that it says nothing about whether one does: *"We act on a
+  request about an account only in the app. Sign in to it with Recover my account on the app's
+  Connect screen, then delete your account or export your data on the Instance screen. If you sent a
+  recovery code by email, replace your codes in the app."*
+- **The reply is always a new message** to the address the request came from. Never press Reply,
+  never write to a Reply-To address, and never quote the incoming mail.
 - **Do nothing on proof offered by email**: not an ID, not ride details, not a name. None of it shows
-  that the account is the sender's.
-- **Do not delete on an email.** Reply that the rider deletes the account in the app, and, if they
-  lost their device, signs in again first with *Recover my account* on the Connect screen, by a
-  recovery code typed into the app or a code mailed to an established address (past its first
-  week). A rider without any of the three cannot be authenticated, and the reply says so: a request
-  that cannot be authenticated need not be acted on, as the project reads RCW 19.373.040(1)(e) (a
-  reading, not legal advice).
-- **Never send personal data by email.** Answer a request for access by pointing to the account
-  export in the app, after *Recover my account* if the rider lost their device.
-- **Never ask for a recovery code, and never run `account-erase` on one that was mailed.** A rider
-  who mailed one anyway is told to replace their recovery codes in the app; delete the mail.
+  that the account is the sender's. Delete nothing on an email, and send no personal data by email:
+  a rider sees what the instance holds through the account export in the app.
+- **A recovery code sent by mail is never looked up or used.** Never ask for one, never run
+  `account-erase` on one, and delete the mail.
+
+A request that cannot be authenticated need not be acted on, as the project reads RCW
+19.373.040(1)(e) (a reading, not legal advice), so the fixed reply is the whole answer.
 
 What the instance cannot reach is the
 copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data

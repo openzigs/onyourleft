@@ -373,7 +373,9 @@ describe('account-erase — one rider’s account, by the recovery code they ema
         );
         return `${used}\n`;
       },
-      /already used/,
+      // Asking for another code is only for an operator who takes codes by
+      // mail; the hosted instance's runbook takes none (#3982).
+      /already used.*If you take recovery codes by mail.*vps-runbooks\.md §5/,
     ],
   ];
   it.each(refusals)(

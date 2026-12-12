@@ -31,11 +31,12 @@ If you no longer have the app, or it can no longer sign in to the instance:
   app and use **Recover my account** on its Connect screen, typing one of your recovery codes into
   the app, or with a code mailed to your account's email address once it is past its first week.
   Then delete it as above. If you cannot sign in at all, write to
-  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**: the maintainer answers about an account
-  only at its established email address (past its first week), never at another. Any other sender
-  gets one fixed reply, the same whether or not an account exists, pointing to **Recover my
-  account** in the app. Nothing is done on proof offered by email, such as an ID, ride details or a
-  name, and no personal data is sent by email. If you sent a recovery code by email anyway, replace
+  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**: every sender gets the same reply,
+  whether or not an account exists, pointing to **Recover my account** in the app. Nothing is done on
+  proof offered by email, such as an ID, ride details or a name, and no personal data is sent by
+  email. Without the app on any device, a recovery code, or an email address on the account that the
+  app can mail a code to, nobody can show the account is yours, so it cannot be deleted and its data
+  cannot be seen. If you sent a recovery code by email anyway, replace
   your recovery codes in the app. Do not put a request about your own data in a public issue.
 - **For anybody else's instance**, ask whoever runs it. This project cannot reach another instance's
   data, and cannot delete it for you.

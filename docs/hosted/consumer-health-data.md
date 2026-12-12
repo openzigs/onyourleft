@@ -192,18 +192,19 @@ about you:
 - **In the app**, on the Instance screen, while you are signed in to the hosted instance: the account
   export, and *Delete my account on this instance*.
 - **By email**, if you cannot use the app: write to the contact address on the hosted instance's
-  legal page (`/legal`). Say which right you are using. We answer about an account only at its
-  established email address (past its first week), never at another, so that nobody else gets an
-  answer about your data. Any other sender gets one fixed reply, the same whether or not an account
-  exists, pointing to **Recover my account** in the app. We do nothing on proof offered by email,
+  legal page (`/legal`). Say which right you are using. Every sender gets the same reply, whether or
+  not an account exists, pointing to **Recover my account** in the app, so that nobody else gets an
+  answer about your data. We do nothing on proof offered by email,
   such as an ID, ride details or a name, and we never send your personal data by email: to see what
   we hold, use the account export in the app, after recovering your account if you need to. We
   delete an account only from the app, signed in to it: a deletion cannot be undone, and an email
   cannot show that the account is yours. If you lost your device, sign in again with **Recover my
   account** on the app's Connect screen, with a recovery code typed into the app or a code mailed to
-  that address once it is past its first week, and delete it there. Never email a recovery code: it
-  is a key to your account. We never ask you to create an account to make a request. Do not put a
-  request about your own data in a public issue.
+  that address once it is past its first week, and delete it there. Without the app on any device, a
+  recovery code, or an email address on the account that the app can mail a code to, nobody can show
+  the account is yours, so it cannot be deleted and its data cannot be seen. Never email a recovery
+  code: it is a key to your account. We never ask you to create an account to make a request. Do not
+  put a request about your own data in a public issue.
 
 **When we answer.** Within **45 days** of your request. If we need longer, we tell you why within
 those 45 days, and answer within 45 more.

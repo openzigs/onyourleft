@@ -166,20 +166,19 @@ describe('the web page for requesting account deletion — #906 item 4', () => {
     expect(text).toContain('mailto:');
     // #3982: the project's instances delete only from the app. A rider who
     // lost their device signs in again by the app's own recovery, by the label
-    // its button carries; a recovery code is never mailed, and an email is
-    // answered only at the established address, since a From address can be
-    // forged. Any other sender gets one fixed reply, which says nothing about
-    // whether an account exists, and no personal data goes by email.
+    // its button carries; a recovery code is never mailed. Every sender of an
+    // email gets the same reply, which says nothing about whether an account
+    // exists, since a From address can be forged; no personal data goes by
+    // email, and the page says plainly who cannot be helped.
     expect(text).toContain('deletes an account only from the app');
     expect(text).toContain(RECOVER_TEXT.button);
     expect(text).toContain('never email a recovery code');
     expect(text).toMatch(
-      /only\s+at\s+its\s+established\s+email\s+address\s+\(past\s+its\s+first\s+week\)/,
+      /every\s+sender\s+gets\s+the\s+same\s+reply,\s+whether\s+or\s+not\s+an\s+account\s+exists/,
     );
-    expect(text).toMatch(
-      /one\s+fixed\s+reply,\s+the\s+same\s+whether\s+or\s+not\s+an\s+account\s+exists/,
-    );
+    expect(text).not.toMatch(/established\s+email\s+address/);
     expect(text).toMatch(/no\s+personal\s+data\s+is\s+sent\s+by\s+email/);
+    expect(text).toMatch(/so\s+it\s+cannot\s+be\s+deleted\s+and\s+its\s+data\s+cannot\s+be\s+seen/);
     // What is deleted and what is kept, with the device's copy among the kept.
     expect(text).toContain('What is deleted, and what is kept');
     expect(text).toContain('moderation log');
