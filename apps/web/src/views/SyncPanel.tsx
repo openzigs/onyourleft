@@ -35,8 +35,9 @@ import { CONSUMER_HEALTH_DATA_URL } from '../privacy/policy';
  *
  * Every sentence here is the wording the owner approved on 2026-10-09 (#1195),
  * except {@link SYNC_UNCONFIRMED_TEXT}, which the owner approved on 2026-12-08 (#3910),
- * and {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
- * which the owner approved on 2026-12-12 (#4308).
+ * {@link SYNC_CONSENT_MISSING_TEXT} and {@link HEALTH_CONSENT_OFFER_TEXT},
+ * which the owner approved on 2026-12-12 (#4308), and {@link SYNC_STORAGE_FULL_TEXT}
+ * and {@link SYNC_RIDE_LIMIT_TEXT}, which the owner approved on 2026-12-12 (#4324).
  */
 
 /** The panel's heading. */
@@ -102,18 +103,45 @@ export const HEALTH_CONSENT_OFFER_TEXT = {
 } as const;
 
 /**
+ * #4318 (ADR 0105 D-3.4): the instance refused something this sync sent
+ * because the rider holds as much as it keeps for each rider
+ * (`storage_limit_reached`). Nothing was lost on either side, and waiting
+ * does not help on its own, so it says what makes room (deleting rides from
+ * the instance) rather than that the next sync tries again. Owner-approved
+ * 2026-12-12 (#4324).
+ */
+export const SYNC_STORAGE_FULL_TEXT =
+  'Your instance already holds as much as it keeps for each rider, so it did not take everything ' +
+  'this sync sent. Everything is still on this device, and everything the instance held before ' +
+  'is still there. To make room, delete rides you no longer need from the instance; the next ' +
+  'sync then sends the rest.';
+
+/**
+ * #4318: the instance takes a set number of rides from each rider a month,
+ * and this month's are used (`ride_limit_reached`). Owner-approved 2026-12-12
+ * (#4324).
+ */
+export const SYNC_RIDE_LIMIT_TEXT =
+  'You have synced as many rides this month as your instance takes from each rider, so some ' +
+  'were not sent. They are still on this device, and a sync next month sends them.';
+
+/**
  * What a sync that left something unsynced says: why, where the rider can act
  * on it. `consent` is what the account said of the consent to health data
  * after a held sync (#3974): the consent is named only when it is `missing`.
+ * A held account comes first, then a full store (#4318), then a used month.
  */
 export function syncFailureNotice(
   failures: SyncReport['failures'],
   consent: HealthDataConsentState | undefined = undefined,
 ): string {
-  if (!failures.some((failure) => failure.reason === 'account_unconfirmed')) {
-    return syncFailuresText(failures.length);
+  const said = (reason: string): boolean => failures.some((failure) => failure.reason === reason);
+  if (said('account_unconfirmed')) {
+    return consent === 'missing' ? SYNC_CONSENT_MISSING_TEXT : SYNC_UNCONFIRMED_TEXT;
   }
-  return consent === 'missing' ? SYNC_CONSENT_MISSING_TEXT : SYNC_UNCONFIRMED_TEXT;
+  if (said('storage_limit_reached')) return SYNC_STORAGE_FULL_TEXT;
+  if (said('ride_limit_reached')) return SYNC_RIDE_LIMIT_TEXT;
+  return syncFailuresText(failures.length);
 }
 
 /** The key question's heading and lead. */

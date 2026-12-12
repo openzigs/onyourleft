@@ -270,6 +270,31 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   ingestActivity: {
     notAScopedRead: 'a write; its scoping is sync/ingest.test.ts’s (two athletes, one file)',
   },
+  // #4318: a sum, held to the caller's own rows: an unscoped sum is every
+  // athlete's, and every athlete here holds the same shared file too.
+  riderStorage: {
+    probe: async (store, athleteId) => {
+      const own = await store.listActivityRecords(athleteId);
+      const items = await store.listSyncManifest(athleteId, undefined, 1000);
+      const expected =
+        own.reduce((sum, record) => sum + record.signedRecord.byteLength, 0) +
+        items
+          .filter((item) => item.deletedAt === null)
+          .reduce((sum, item) => sum + (item.body?.byteLength ?? 0), 0);
+      const storage = await store.riderStorage(athleteId);
+      const ownKeys = own.map((record) => record.contentSha256).sort();
+      const whole =
+        storage.bytes === expected &&
+        JSON.stringify([...storage.unmeasured].sort()) === JSON.stringify(ownKeys);
+      return whole && own.length > 0
+        ? own
+        : [{ athleteId: `counted ${String(storage.bytes)} of ${String(expected)}` }];
+    },
+  },
+  setActivityFileBytes: {
+    notAScopedRead:
+      'a write; only the caller’s own ride, held in sync/rider-limits.test.ts (another athlete’s copy of the same file is not measured)',
+  },
   listPendingHistorySources: {
     notAScopedRead:
       'the indexer’s sweep over every athlete’s items: each row names its owner, and it is written back under that owner only (history.test.ts, #835)',

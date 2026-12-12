@@ -397,10 +397,20 @@ export interface NewPrivateRoom {
    * writes, so two at once cannot each see room for one more.
    */
   readonly publicCap?: { readonly limit: number; readonly sinceSeconds: number };
+  /**
+   * #4318: at most `limit` rooms of ANY visibility made by the creator since
+   * `sinceSeconds`, this one included — the operator's
+   * `OYL_INSTANCE_ROOMS_PER_DAY`, counted in the same transaction as
+   * {@link publicCap}. Absent: no such limit.
+   */
+  readonly dailyCap?: { readonly limit: number; readonly sinceSeconds: number };
 }
 
-/** What writing a rider's new room came to (#784; `rate-limited`, #788's three a day). */
-export type RoomWritten = 'created' | 'code-taken' | 'rate-limited';
+/**
+ * What writing a rider's new room came to (#784; `rate-limited`, #788's three
+ * a day; `day-limit`, #4318's operator's limit).
+ */
+export type RoomWritten = 'created' | 'code-taken' | 'rate-limited' | 'day-limit';
 
 /**
  * A public room that is not over, as the listing reads it (#788): what a rider
@@ -1892,12 +1902,47 @@ export interface ActivityIngestion {
   readonly recordSha256: string;
   /** Unix seconds. The stored `receivedAt` is never earlier than any before it. */
   readonly now: number;
+  /**
+   * The byte length of the original file (#4318, migration 0067), counted
+   * against the athlete's storage. Absent: stored as not measured.
+   */
+  readonly fileBytes?: number;
+  /**
+   * #4318: the operator's limits on the athlete, checked in the transaction
+   * that writes, so two uploads at once cannot each see room for one more. A
+   * file the athlete already holds is a duplicate, and no limit refuses it.
+   */
+  readonly limits?: IngestionLimits;
+}
+
+/** The operator's limits an ingestion is held to (#4318, `rider-limits.ts`). */
+export interface IngestionLimits {
+  /** The most the athlete's synced bytes may be, this ride's file and record included. */
+  readonly storageBytes?: number;
+  /** At most `limit` rides held that arrived at or after `sinceSeconds`, this one included. */
+  readonly rides?: { readonly limit: number; readonly sinceSeconds: number };
 }
 
 /** What ingesting did, and the record the athlete now holds for that file — the first one's on a duplicate. */
 export interface Ingested {
   readonly outcome: PutOutcome;
   readonly record: ActivityRecord;
+}
+
+/** An ingestion a limit refused (#4318): NOTHING was written. */
+export interface IngestRefused {
+  readonly outcome: 'storage-limit' | 'ride-limit';
+}
+
+/** What one athlete's synced rides and items hold (#4318). */
+export interface RiderStorage {
+  /** Bytes: every held ride's file and signed record, and every live item's body. */
+  readonly bytes: number;
+  /**
+   * The content keys of the athlete's rides whose file size is not recorded
+   * (ingested before migration 0067): their files are not in {@link bytes}.
+   */
+  readonly unmeasured: readonly string[];
 }
 
 /** A non-activity item, as a device puts it (#776). */
@@ -1909,6 +1954,12 @@ export interface SyncItemWrite {
   readonly digest: string;
   /** Unix seconds. */
   readonly now: number;
+  /**
+   * #4318: the most the athlete's synced bytes may be after this write,
+   * checked in its transaction. A write that does not grow them (the same
+   * size, or smaller) is never refused. Absent: no limit.
+   */
+  readonly storageBytes?: number;
 }
 
 /** One of an athlete's activities, with its place in the list (#38). */
@@ -2561,7 +2612,20 @@ export interface SqlStore {
    * transaction. The same file from the same athlete is `duplicate` however
    * many requests race — the primary key decides, not a read before the write.
    */
-  ingestActivity(ingestion: ActivityIngestion): Promise<Ingested>;
+  ingestActivity(ingestion: ActivityIngestion): Promise<Ingested | IngestRefused>;
+  /**
+   * #4318: what the athlete's synced rides and items hold, counted against
+   * the operator's storage limit — the athlete's rows alone.
+   */
+  riderStorage(athleteId: string): Promise<RiderStorage>;
+  /**
+   * #4318: record the size of the file of a ride the athlete holds, measured
+   * from the blob for a row ingested before migration 0067. Only a row with
+   * no size yet is written, so a measurement racing a recorded size (a
+   * re-ingest, or another request's measurement) never overwrites it. `false`
+   * when the athlete holds no record of it, or its size is already recorded.
+   */
+  setActivityFileBytes(athleteId: string, contentSha256: string, bytes: number): Promise<boolean>;
   /**
    * Whether ANY athlete — or any but `exceptAthleteId` — holds a record of
    * this file. Not athlete-scoped, by design: a blob is shared by every
@@ -2581,7 +2645,7 @@ export interface SqlStore {
    * these exact bytes. Replacing a live item with different bytes is SCRUBBED
    * as {@link deleteSyncItem} is (#1944): a re-sent masking list drops a zone.
    */
-  putSyncItem(item: SyncItemWrite): Promise<'stored' | 'unchanged'>;
+  putSyncItem(item: SyncItemWrite): Promise<'stored' | 'unchanged' | 'storage-limit'>;
   getSyncItem(athleteId: string, kind: SyncKind, key: string): Promise<SyncItem | undefined>;
   /**
    * #1098: this athlete's LIVE items of one kind, newest first — what the
@@ -4647,7 +4711,7 @@ const sessionFrom = (row: Selectable<SessionTable>): Session => ({
 const activityRecordFrom = (
   row: Omit<
     Selectable<ActivityRecordTable>,
-    'may_be_raced' | 'race_route_sha256' | 'visibility'
+    'may_be_raced' | 'race_route_sha256' | 'visibility' | 'file_bytes'
   > & {
     readonly visibility?: ActivityVisibility;
   },
@@ -4752,6 +4816,27 @@ async function nextReceivedAt(trx: Kysely<InstanceDatabase>, now: number): Promi
     .select((eb) => eb.fn.max('received_at').as('newest'))
     .executeTakeFirst();
   return Math.max(now, newest?.newest ?? now);
+}
+
+/**
+ * What one athlete's synced rides and items hold, in bytes (#4318): each held
+ * ride's file (`0` while unmeasured) and signed record, and each live item's
+ * body. Filtered on the athlete in both tables: another athlete's copy of the
+ * same file is theirs, and counts against them alone.
+ */
+async function storedBytes(db: Kysely<InstanceDatabase>, athleteId: string): Promise<number> {
+  const rides = await db
+    .selectFrom('activity_record')
+    .select(sql<number>`coalesce(sum(coalesce(file_bytes, 0) + length(signed_record)), 0)`.as('n'))
+    .where('athlete_id', '=', athleteId)
+    .executeTakeFirstOrThrow();
+  const items = await db
+    .selectFrom('sync_item')
+    .select(sql<number>`coalesce(sum(length(body)), 0)`.as('n'))
+    .where('athlete_id', '=', athleteId)
+    .where('deleted_at', 'is', null)
+    .executeTakeFirstOrThrow();
+  return Number(rides.n) + Number(items.n);
 }
 
 /**
@@ -6713,7 +6798,35 @@ function storeOver(
 
     ingestActivity: (ingestion) =>
       exclusive(() =>
-        db.transaction().execute(async (trx) => {
+        db.transaction().execute(async (trx): Promise<Ingested | IngestRefused> => {
+          const { limits } = ingestion;
+          if (limits !== undefined) {
+            const held = await trx
+              .selectFrom('activity_record')
+              .select('content_sha256')
+              .where('athlete_id', '=', ingestion.athleteId)
+              .where('content_sha256', '=', ingestion.contentSha256)
+              .executeTakeFirst();
+            // #4318: a file the athlete holds already is a duplicate, never refused.
+            if (held === undefined) {
+              if (limits.storageBytes !== undefined) {
+                const after =
+                  (await storedBytes(trx, ingestion.athleteId)) +
+                  (ingestion.fileBytes ?? 0) +
+                  ingestion.signedRecord.byteLength;
+                if (after > limits.storageBytes) return { outcome: 'storage-limit' };
+              }
+              if (limits.rides !== undefined) {
+                const counted = await trx
+                  .selectFrom('activity_record')
+                  .select((eb) => eb.fn.countAll<number>().as('n'))
+                  .where('athlete_id', '=', ingestion.athleteId)
+                  .where('received_at', '>=', limits.rides.sinceSeconds)
+                  .executeTakeFirstOrThrow();
+                if (Number(counted.n) >= limits.rides.limit) return { outcome: 'ride-limit' };
+              }
+            }
+          }
           const receivedAt = await nextReceivedAt(trx, ingestion.now);
           const inserted = await trx
             .insertInto('activity_record')
@@ -6722,6 +6835,7 @@ function storeOver(
               content_sha256: ingestion.contentSha256,
               signed_record: ingestion.signedRecord,
               received_at: receivedAt,
+              file_bytes: ingestion.fileBytes ?? null,
             })
             .onConflict((conflict) =>
               conflict.columns(['athlete_id', 'content_sha256']).doNothing(),
@@ -6749,9 +6863,35 @@ function storeOver(
           return {
             outcome: inserted === undefined ? 'duplicate' : 'stored',
             record: activityRecordFrom(row),
-          } as const;
+          };
         }),
       ),
+
+    riderStorage: (athleteId) =>
+      exclusive(async () => {
+        const unmeasured = await db
+          .selectFrom('activity_record')
+          .select('content_sha256')
+          .where('athlete_id', '=', athleteId)
+          .where('file_bytes', 'is', null)
+          .execute();
+        return {
+          bytes: await storedBytes(db, athleteId),
+          unmeasured: unmeasured.map((row) => row.content_sha256),
+        };
+      }),
+
+    setActivityFileBytes: (athleteId, contentSha256, bytes) =>
+      exclusive(async () => {
+        const updated = await db
+          .updateTable('activity_record')
+          .set({ file_bytes: bytes })
+          .where('athlete_id', '=', athleteId)
+          .where('content_sha256', '=', contentSha256)
+          .where('file_bytes', 'is', null)
+          .executeTakeFirst();
+        return Number(updated.numUpdatedRows) > 0;
+      }),
 
     isContentHeld: (contentSha256, exceptAthleteId) =>
       exclusive(async () => {
@@ -6799,13 +6939,22 @@ function storeOver(
           db.transaction().execute(async (trx) => {
             const held = await trx
               .selectFrom('sync_item')
-              .select(['digest', 'deleted_at'])
+              .select(['digest', 'deleted_at', sql<number | null>`length(body)`.as('bytes')])
               .where('athlete_id', '=', item.athleteId)
               .where('kind', '=', item.kind)
               .where('item_key', '=', item.key)
               .executeTakeFirst();
             if (held !== undefined && held.deleted_at === null && held.digest === item.digest) {
               return 'unchanged' as const;
+            }
+            // #4318: refused only when it would pass the limit AND grow what
+            // the athlete holds, so a rider over a lowered limit can still
+            // replace an item with one no larger.
+            if (item.storageBytes !== undefined) {
+              const before = await storedBytes(trx, item.athleteId);
+              const replaced = held?.deleted_at === null ? Number(held.bytes ?? 0) : 0;
+              const after = before - replaced + item.body.byteLength;
+              if (after > item.storageBytes && after > before) return 'storage-limit' as const;
             }
             await replaceSyncRow(trx, {
               athleteId: item.athleteId,
@@ -7031,6 +7180,19 @@ function storeOver(
               .where('private_room.created_at', '>', publicCap.sinceSeconds)
               .executeTakeFirstOrThrow();
             if (Number(made.n) >= publicCap.limit) return 'rate-limited';
+          }
+          const { dailyCap } = created;
+          if (dailyCap !== undefined) {
+            // #4318: every room the creator made, private and public alike.
+            const made = await trx
+              .selectFrom('room_member')
+              .innerJoin('private_room', 'private_room.room_id', 'room_member.room_id')
+              .select((eb) => eb.fn.countAll<number>().as('n'))
+              .where('room_member.athlete_id', '=', created.creatorAthleteId)
+              .where('room_member.role', '=', 'creator')
+              .where('private_room.created_at', '>', dailyCap.sinceSeconds)
+              .executeTakeFirstOrThrow();
+            if (Number(made.n) >= dailyCap.limit) return 'day-limit';
           }
           await trx
             .insertInto('room')

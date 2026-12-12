@@ -662,6 +662,13 @@ once their consent to the shared key's service is recorded, and asked again for 
 own switch; when the minutes are used, or the ceiling is reached, the ride carries on with the app's
 own pacer and bots.
 
+`compose.yaml` holds each rider to **2 GB of storage**, `OYL_INSTANCE_STORAGE_PER_RIDER_MB: '2000'`
+as a literal ([#4318](https://github.com/openzigs/onyourleft/issues/4318), ADR 0105 D-3.3): an
+upload that would pass it is refused `storage_limit_reached` and nothing the rider holds, here or on
+their device, is touched. `OYL_INSTANCE_RIDES_PER_MONTH` and `OYL_INSTANCE_ROOMS_PER_DAY` are built
+and not set, so neither limits anybody until ADR 0105 Q5 gives their figures; each is then one line
+in `compose.yaml` (`docs/operating-an-instance.md` says what each counts).
+
 ## 6. Deploy a signed tag: `deploy.sh`
 
 `apps/instance/deploy/vps/deploy.sh` is the only way a new build reaches the box. You run it on the box,

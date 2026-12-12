@@ -694,6 +694,24 @@ instance that meters nothing, it is refused. `GET /v1/analysis/hosted`
 tells each rider whose jobs run on the operator's key what they have left (`allowance`; `null` for
 anybody else), and `/metrics` carries the month's figures as `oyl_hosted_ai_*`, with no rider in them.
 
+**What one rider may keep and make** ([#4318](https://github.com/openzigs/onyourleft/issues/4318),
+ADR 0105 D-3.3). Leave all three empty on your own instance: empty is no limit, and `0` stops the
+instance starting. `OYL_INSTANCE_STORAGE_PER_RIDER_MB` is what one rider's synced rides (each
+original file and signed record) and items (write-ups, notes, goals, documents) may hold, in
+megabytes of a million bytes; `OYL_INSTANCE_RIDES_PER_MONTH` the rides one rider may sync in a UTC
+calendar month, counted from the rides they hold that arrived in it; `OYL_INSTANCE_ROOMS_PER_DAY` the
+rooms one rider may make in any 24 hours, private and public together. Each is counted in the
+transaction that writes, so two requests at once cannot each see room for one more. An upload or a
+room past one is refused with its own code (`storage_limit_reached`, `ride_limit_reached`,
+`room_limit_reached`) and **nothing is written and nothing is removed** (ADR 0105 D-3.4): every ride
+the rider synced before stays, the device keeps its copy and sends it again later, a ride already
+held answers as the duplicate it is, the masking guard every hosted job needs is always taken, and
+deleting, reading and exporting are never refused. A ride's
+file size is recorded with it (migration 0067); a ride synced before that is measured from its file
+the first time an instance with a storage limit counts that rider; one whose file is gone is
+recorded as holding nothing. The count leaves out a rider's tombstones (deleted items), the derived
+history index, analysis job rows and room routes: each is small or capped elsewhere.
+
 **Share mode, on the project's hosted instance only** (#3512, ADR 0105 D-6). There, and only
 there, the operator's key may serve other riders: `OYL_INSTANCE_HOSTED=true` declares the hosted
 instance, and `OYL_INSTANCE_SHARED_MODEL=on` turns Share mode on. Set anywhere else, or without

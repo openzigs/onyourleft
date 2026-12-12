@@ -11898,6 +11898,9 @@
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
           },
+          "409": {
+            "$ref": "#/components/responses/room_limit_reached"
+          },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
           },
@@ -14743,6 +14746,9 @@
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
           },
+          "409": {
+            "$ref": "#/components/responses/storage_limit_reached"
+          },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
           },
@@ -15035,7 +15041,7 @@
     "/v1/sync/records": {
       "post": {
         "operationId": "ingestRecord",
-        "summary": "Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and stored only if every check passes. The same file sent again answers the first record.",
+        "summary": "Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and, where the operator set them, that it fits the rider’s storage and rides this month — and stored only if every check passes. The same file sent again answers the first record.",
         "security": [
           {
             "session": []
@@ -15119,6 +15125,16 @@
           },
           "405": {
             "$ref": "#/components/responses/method_not_allowed"
+          },
+          "409": {
+            "description": "One of `storage_limit_reached`, `ride_limit_reached`, in the one error shape.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "413": {
             "$ref": "#/components/responses/payload_too_large"
@@ -15598,6 +15614,9 @@
                   "hosted_unavailable",
                   "hosted_quota_used",
                   "hosted_ceiling_reached",
+                  "storage_limit_reached",
+                  "ride_limit_reached",
+                  "room_limit_reached",
                   "local_unavailable",
                   "tactics_consent_required",
                   "tactics_busy",
@@ -16106,6 +16125,36 @@
       },
       "hosted_ceiling_reached": {
         "description": "`hosted_ceiling_reached` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "storage_limit_reached": {
+        "description": "`storage_limit_reached` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ride_limit_reached": {
+        "description": "`ride_limit_reached` (409), in the one error shape.",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "room_limit_reached": {
+        "description": "`room_limit_reached` (409), in the one error shape.",
         "content": {
           "application/json": {
             "schema": {

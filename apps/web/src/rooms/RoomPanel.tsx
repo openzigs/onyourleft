@@ -134,6 +134,10 @@ export const ROOMS_REFUSAL_TEXT: Readonly<Record<RoomsRefusal, string>> = {
     'Your instance does not offer public rooms. Whether it does is its operator’s choice.',
   // #3749.
   'instance-full': 'This instance is full. Try again in a few minutes.',
+  // #4318. Owner-approved 2026-12-12 (#4324).
+  'room-limit':
+    'You have made as many rooms in the last day as your instance allows each rider. ' +
+    'Join a room somebody else made, or make one tomorrow.',
   // #3983: the hosted sign-up's hold.
   'account-unconfirmed': ACCOUNT_UNCONFIRMED_TEXT,
   // #1210 (ADR 0047 D-14 Q6).
