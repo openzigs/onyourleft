@@ -14,7 +14,8 @@ public class MainActivity extends BridgeActivity {
 
     /**
      * ⚠️ {@link RecordingServicePlugin}, {@link SecureWindowPlugin}
-     * (#1061), {@link OtherPlayerPlugin} (#2073) and {@link AutoplayPlugin} (#2357) are registered here, BEFORE
+     * (#1061), {@link OtherPlayerPlugin} (#2073), {@link AutoplayPlugin} (#2357) and
+     * {@link SensitiveClipboardPlugin} (#3788) are registered here, BEFORE
      * {@code super.onCreate}. Capacitor
      * auto-discovers plugins that ship as packages; one that lives in the application's own source
      * tree has to be registered by hand, and registering it after the bridge is built is a silent
@@ -26,6 +27,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(SecureWindowPlugin.class);
         registerPlugin(OtherPlayerPlugin.class);
         registerPlugin(AutoplayPlugin.class);
+        registerPlugin(SensitiveClipboardPlugin.class);
         super.onCreate(savedInstanceState);
         // #2127: AppCompat took the window's background from the launch theme in super.onCreate,
         // and that is the canvas WITH the logo (drawable/oyl_launch_window.xml). Left there it is
