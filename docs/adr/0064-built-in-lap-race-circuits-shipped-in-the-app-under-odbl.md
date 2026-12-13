@@ -416,3 +416,13 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   picker (D-8.1). Every decision here still holds for the circuits, D-2.3 included: a circuit ships
   no corridor, and is offered only in the lap race's course picker. This entry is a pointer; the
   supersession is ADR 0065's.
+- **2026-12-13** — **D-1, D-6.2, D-7.2, D-8.1 and the place-name half of D-9.2 are superseded in
+  part by [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**, accepted that day on the owner's rulings quoted in the epic
+  [#4334](https://github.com/openzigs/onyourleft/issues/4334), for the built-in preset routes on
+  famous US roads only. The presets are a third committed dataset derived from OpenStreetMap
+  (D-1); `ODbL-1.0` is admitted at a third directory (D-6.2); USGS 3DEP is their height source
+  too (D-7.2); a preset is offered for a free ride, a workout and any solo ride on a route, not
+  only the lap race's picker (D-8.1); and a preset carries its real name, and its name and places
+  may appear in public text (D-9.2). Every decision here still holds for the circuits, D-9.2's
+  ban on place names included, and D-9.2's ban on coordinates in public text holds for presets
+  too. This entry is a pointer; the supersession is ADR 0112's.
