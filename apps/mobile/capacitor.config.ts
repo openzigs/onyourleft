@@ -87,6 +87,28 @@ const config = {
       // plays its own exit.
       launchFadeOutDuration: 0,
     },
+    // #3594: the safe-area insets reach the page through `env()` alone.
+    //
+    // `css`, Capacitor 8's default, also writes them into four
+    // `--safe-area-inset-*` properties on `document.documentElement`, from
+    // the WebView's first insets pass — which comes before there is a
+    // document, so it threw `Error injecting safe area CSS: TypeError:
+    // Cannot read properties of null (reading 'style')` at startup (validation
+    // 0002 Part P, note 5). `native` is the same handling less that write, and
+    // Capacitor's recommended value and its default from 9: on a WebView of
+    // 140 or later it passes the insets through to `env()`, and on an older
+    // one it pads the WebView and sets them to 0, which is what the write set
+    // the properties to there. `theme.css` §`--oyl-safe-top` still reads the
+    // property first, and with nothing written falls through to `env()`.
+    //
+    // `cover` is what `index.html`'s viewport says, given before the page
+    // loads, so the first pass does not pad the WebView by the bars and
+    // shrink it until the plugin has read the tag (Capacitor's own advice).
+    // `system-bars.test.ts` reads the installed plugin for both.
+    SystemBars: {
+      insetsHandling: 'native',
+      initialViewportFitValueHint: 'cover',
+    },
   },
 };
 

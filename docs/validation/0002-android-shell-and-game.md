@@ -1586,6 +1586,9 @@ invisible from a table that only said "pass".
    properties are simply not set. **Nothing in `apps/` reads `--safe-area-inset-*`**, so it is inert
    here and no issue was filed for it. It stops being inert the day this client honours a display
    cutout — which is why it is recorded rather than dropped.
+   ⚠️ **Since #3594 the plugin writes nothing**: `capacitor.config.ts` sets `SystemBars`'
+   `insetsHandling` to `native`, which skips the write, so the error has nothing left to come from.
+   Whether a device's log is clean of it is #3594's tablet check.
 
 ### What Part P cannot establish
 
