@@ -42,6 +42,7 @@ import {
   LAND_CLASS_CELL_METRES,
   landClassMask,
   NO_LAND_CLASS,
+  RING_WATER_MAX_CELLS,
   ringMeetsWater,
   type LandClassMask,
 } from './land-class';
@@ -581,6 +582,19 @@ describe('ringMeetsWater reads every cell the ring meets — #3595', () => {
     const ell = Float32Array.of(0, 0, 30, 0, 30, 5, 5, 5, 5, 30, 0, 30);
     expect(ringMeetsWater(one, ell)).toBe(false);
     expect(ringMeetsWater(one, square(15.5, 0, 30, 30))).toBe(false);
+  });
+
+  it('reads no ring whose box holds more cells than its bound', () => {
+    // A thin sliver across the water cell, its box 4 097 cells: one over.
+    const reach = (RING_WATER_MAX_CELLS + 1) * cell;
+    expect(ringMeetsWater(one, Float32Array.of(0, 11, reach - 1, 11, reach - 1, 12, 0, 12))).toBe(
+      false,
+    );
+    // Control: the same sliver one cell shorter is read, and meets it.
+    const within = RING_WATER_MAX_CELLS * cell;
+    expect(ringMeetsWater(one, Float32Array.of(0, 11, within - 1, 11, within - 1, 12, 0, 12))).toBe(
+      true,
+    );
   });
 
   it('meets nothing on a ride that read no map, nor with a ring of under three points', () => {

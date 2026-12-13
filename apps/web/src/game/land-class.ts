@@ -774,6 +774,13 @@ export function fieldGround(land: LandClassMask, x: number, z: number): boolean 
 }
 
 /**
+ * The most cells {@link ringMeetsWater} reads for one ring: **4 096**, a box
+ * 320 m square — the square of `footprint-buildings.ts` §`FOOTPRINT_MAX_AREA`
+ * and a little over, as {@link PARK_GRID_MAX_CELLS} bounds a park's grid.
+ */
+export const RING_WATER_MAX_CELLS = 4_096;
+
+/**
  * Whether the polygon `ring` — `x, z` pairs in local metres, its first
  * `length` floats, closed implicitly — meets the mask's `water` at any point,
  * not only at its vertices — #3595. A footprint whose corners stood on each
@@ -785,6 +792,11 @@ export function fieldGround(land: LandClassMask, x: number, z: number): boolean 
  * middle is inside the ring (a cell no edge crosses is wholly inside the ring
  * or wholly out of it). Allocates nothing, so a lot can ask it
  * (`settlements.ts` §`lotStands`).
+ *
+ * ⚠️ **At most {@link RING_WATER_MAX_CELLS} cells.** A ring is a tile's,
+ * which is untrusted, and its box is not bounded by its vertices: a ring
+ * whose box holds more is not read, and `false` is the answer — its caller
+ * has read its vertices, which is what every ring was held to before #3595.
  */
 export function ringMeetsWater(
   land: LandClassMask,
@@ -807,10 +819,14 @@ export function ringMeetsWater(
   // `NaN` anywhere fails every comparison above, and reads no cell.
   if (!(minX <= maxX && minZ <= maxZ)) return false;
   const cell = LAND_CLASS_CELL_METRES;
+  const firstColumn = Math.floor(minX / cell);
+  const firstRow = Math.floor(minZ / cell);
   const lastColumn = Math.floor(maxX / cell);
   const lastRow = Math.floor(maxZ / cell);
-  for (let row = Math.floor(minZ / cell); row <= lastRow; row += 1) {
-    for (let column = Math.floor(minX / cell); column <= lastColumn; column += 1) {
+  if ((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) > RING_WATER_MAX_CELLS)
+    return false;
+  for (let row = firstRow; row <= lastRow; row += 1) {
+    for (let column = firstColumn; column <= lastColumn; column += 1) {
       const x0 = column * cell;
       const z0 = row * cell;
       if (land.classAt(x0 + cell / 2, z0 + cell / 2) !== 'water') continue;
