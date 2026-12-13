@@ -146,9 +146,12 @@ export const FOOTWAY_LIFT_METRES = 0.04;
 
 /**
  * How far the drawn ground under a vertex may move from where the piece
- * holding it was built, in metres, before the piece is built again: **0.02** —
- * #4333. Half {@link FOOTWAY_LIFT_METRES}, so a ribbon always lies between
- * 2 and 6 cm over the ground the frame draws, never under it.
+ * holding it was laid, in metres, before the piece's heights are rewritten:
+ * **0.02** — #4333. Half {@link FOOTWAY_LIFT_METRES}, so a ribbon always lies
+ * between 2 and 6 cm over the ground the frame draws, never under it. The
+ * rows of the ground slide with the rider, so on relief this is passed in most
+ * frames: the piece is rewritten **in place** (its `revision` rises), never
+ * built again, which would re-merge and re-upload every footway in reach.
  */
 export const FOOTWAY_GROUND_HOLD_METRES = FOOTWAY_LIFT_METRES / 2;
 
@@ -184,7 +187,16 @@ export interface FootwayPiece {
   /** Linear `r, g, b` a vertex. */
   readonly colours: Float32Array;
   readonly indices: Uint32Array;
+  /**
+   * #4333: counts the times `positions` was rewritten in place, to follow the
+   * ground. The same piece with a new revision keeps its colours and indices,
+   * so a belt rewrites its positions alone.
+   */
+  readonly revision: number;
 }
+
+/** A {@link FootwayPiece} as the module that owns it rewrites it. */
+type MutablePiece = { -readonly [K in keyof FootwayPiece]: FootwayPiece[K] };
 
 /** No footways: a frame with no corridor, or with the lever off. */
 export const NO_FOOTWAYS: readonly FootwayPiece[] = [];
@@ -228,6 +240,14 @@ interface Chunk {
     /** Its points' ground, as {@link pieceOf} is handed it. */
     readonly heights: Float64Array;
     readonly piece: FootwayPiece | undefined;
+    /**
+     * Each vertex of the piece, as the two slots of `heights` it lies between
+     * and how far along: its height is `heights[from] + (heights[to] - heights[from]) * t`,
+     * lifted. What rewrites the piece in place.
+     */
+    readonly from: Uint16Array;
+    readonly to: Uint16Array;
+    readonly along: Float32Array;
   };
 }
 
@@ -461,6 +481,7 @@ function zebraAt(
       positions: Float32Array.from(positions),
       colours: Float32Array.from(colours),
       indices: Uint32Array.from(indices),
+      revision: 0,
     },
     x: middle.x,
     z: middle.z,
@@ -512,18 +533,29 @@ function planOfChunk(chunk: Chunk, surfaces: Surfaces): ChunkPlan {
 }
 
 /**
- * Whether ground read this frame is ground a piece was laid on: every point's
- * within {@link FOOTWAY_GROUND_HOLD_METRES}, and none over ground in one and
- * not the other.
+ * Whether ground read this frame covers the same points as the ground a piece
+ * was laid on: none is over ground in one and not the other. What the piece's
+ * shape rests on; a change here builds the piece again.
  */
-function sameGround(held: Float64Array, now: Float64Array): boolean {
+function sameCover(held: Float64Array, now: Float64Array): boolean {
   if (held.length !== now.length) return false;
   for (let index = 0; index < now.length; index += 1) {
-    const a = held[index] as number;
+    if (Number.isNaN(held[index]) !== Number.isNaN(now[index])) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether every point of `now` that has ground is within
+ * {@link FOOTWAY_GROUND_HOLD_METRES} of `held`'s, the two {@link sameCover}.
+ */
+function withinHold(held: Float64Array, now: Float64Array): boolean {
+  for (let index = 0; index < now.length; index += 1) {
     const b = now[index] as number;
-    if (Number.isNaN(a) || Number.isNaN(b)) {
-      if (Number.isNaN(a) !== Number.isNaN(b)) return false;
-    } else if (!(Math.abs(a - b) <= FOOTWAY_GROUND_HOLD_METRES)) {
+    if (
+      !Number.isNaN(b) &&
+      !(Math.abs((held[index] as number) - b) <= FOOTWAY_GROUND_HOLD_METRES)
+    ) {
       return false;
     }
   }
@@ -558,9 +590,21 @@ function pieceOf(
     known !== undefined &&
     known.streets.length === met.length &&
     known.streets.every((street, index) => street === met[index]) &&
-    sameGround(known.heights, heights)
+    sameCover(known.heights, heights)
   ) {
-    return known.piece;
+    if (known.piece === undefined || withinHold(known.heights, heights)) return known.piece;
+    // #4333: the same ground cover, the ground itself moved: the same piece, its heights rewritten.
+    const piece = known.piece as MutablePiece;
+    const positions = piece.positions;
+    for (let vertex = 0; vertex < known.from.length; vertex += 1) {
+      const from = heights[known.from[vertex] as number] as number;
+      const to = heights[known.to[vertex] as number] as number;
+      positions[vertex * 3 + 1] =
+        from + (to - from) * (known.along[vertex] as number) + FOOTWAY_LIFT_METRES;
+    }
+    known.heights.set(heights);
+    piece.revision += 1;
+    return piece;
   }
   const count = chunk.points.length / 2;
   const on = new Uint8Array(count);
@@ -580,6 +624,9 @@ function pieceOf(
   const positions: number[] = [];
   const colours: number[] = [];
   const indices: number[] = [];
+  const from: number[] = [];
+  const to: number[] = [];
+  const along: number[] = [];
   const surface = linearColour(FOOTWAY_SURFACE_COLOURS[chunk.kind]);
   const shade = linearColour(STEP_SHADE_COLOUR);
   // #4333: a point is drawn only over ground, at its edges' own.
@@ -596,11 +643,14 @@ function pieceOf(
   ): number[] => {
     const a = index * 2;
     const b = nextIndex * 2;
-    const from = heights[first + index] as number;
-    const to = heights[first + nextIndex] as number;
+    const low = heights[first + index] as number;
+    const high = heights[first + nextIndex] as number;
+    from.push(first + index);
+    to.push(first + nextIndex);
+    along.push(t);
     return [
       (edge[a] as number) + ((edge[b] as number) - (edge[a] as number)) * t,
-      from + (to - from) * t + FOOTWAY_LIFT_METRES,
+      low + (high - low) * t + FOOTWAY_LIFT_METRES,
       (edge[a + 1] as number) + ((edge[b + 1] as number) - (edge[a + 1] as number)) * t,
     ];
   };
@@ -625,7 +675,7 @@ function pieceOf(
       quad(indices, first);
     }
   }
-  const piece =
+  const piece: FootwayPiece | undefined =
     indices.length === 0
       ? undefined
       : {
@@ -633,8 +683,16 @@ function pieceOf(
           positions: Float32Array.from(positions),
           colours: Float32Array.from(colours),
           indices: Uint32Array.from(indices),
+          revision: 0,
         };
-  chunk.cut = { streets: met, heights: Float64Array.from(heights), piece };
+  chunk.cut = {
+    streets: met,
+    heights: Float64Array.from(heights),
+    piece,
+    from: Uint16Array.from(from),
+    to: Uint16Array.from(to),
+    along: Float32Array.from(along),
+  };
   return piece;
 }
 
