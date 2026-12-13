@@ -3062,8 +3062,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         off the carriageway by its own half-width, off the
                         mapped side roads (`people.ts` §`besideSideRoads`), off
                         mapped water, and off a drawn village pavement
-                        (#1620's rule, `people.ts` §`onPavement`). Chunked,
-                        grounded the first time a chunk is in reach, ≤
+                        (#1620's rule, `people.ts` §`onPavement`). ⚠️ Since
+                        #4333 laid on THIS FRAME's drawn ground
+                        (`landform.ts` §`groundHeightsUnder`), not beside
+                        the nearest stretch of the route, which may be a pass
+                        the frame does not draw: a path between two legs rose
+                        100 m into the sky. Chunked, planned the first time a
+                        chunk is in reach, ≤
                         `FOOTWAY_FRAME_TRIANGLES` within `FOOTWAY_DRAW_METRES`
                         of the camera, nearest first; `SceneFrame.footways`,
                         drawn in ONE call by `three-renderer.ts`

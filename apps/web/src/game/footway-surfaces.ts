@@ -16,9 +16,9 @@
  *   ({@link surfaceKindOf}): a paved footway, a cycleway, a park path or
  *   steps, each its own colour ({@link FOOTWAY_SURFACE_COLOURS}), steps in
  *   alternating treads every {@link STEP_TREAD_METRES}. It lies
- *   {@link FOOTWAY_LIFT_METRES} over the ground (`landform.ts`
- *   §`terrainHeightAt`, read as `people.ts` §`groundOf` reads it), as a side
- *   road does.
+ *   {@link FOOTWAY_LIFT_METRES} over the ground THIS FRAME DRAWS under each
+ *   of its vertices (`landform.ts` §`groundHeightsUnder`), and is not drawn
+ *   where no ground is.
  * - **A zebra** wherever a mapped `crossing` crosses the drawn road
  *   ({@link zebraAlongs}): {@link ZEBRA_STRIPES} stripes along the road, laid
  *   across the carriageway, just over the centre line's marks.
@@ -36,15 +36,38 @@
  * pavement is the surface there, and a second would be the doubled one #1620
  * took out of the walkers. A segment is drawn only between two kept points.
  *
+ * ## ⚠️ On the drawn ground, never on the nearest stretch's — #4333
+ *
+ * Until #4333 a vertex stood at `landform.ts` §`terrainHeightAt` beside the
+ * nearest stretch of the WHOLE route (`people.ts` §`groundOf`). Where a path
+ * runs between two passes of a route — out along one leg and back along
+ * another, a hairpin's two legs, a road ridden past the same fields twice —
+ * the nearest stretch may be a pass the frame does not draw, at another height
+ * altogether. On the owner's ride of 2026-12-13, on a descent, a path across
+ * the fields left the ground and rose in a straight line into the sky: on a
+ * doubled-back 11 % descent (`route-fixtures-testing.ts`
+ * §`doubledBackDescentRoute`) a path between the legs stepped 100 m up over a
+ * single 2 m segment, halfway across, to the height of the leg ridden 800 m
+ * earlier. The people walking the same footways were put on the drawn ground
+ * for the same reason in #2728 (`scene.ts` §`stood`); the surface they walk on
+ * was not. So a ribbon's heights are read off this frame's ground mesh, its
+ * highest triangle under each vertex, as the scenery stands (#2101), and a
+ * point over no ground is not drawn.
+ *
  * ## The budget
  *
  * Built once a corridor as plan-only chunks of at most
- * {@link FOOTWAY_CHUNK_SEGMENTS} segments; a chunk's heights and clearances are
+ * {@link FOOTWAY_CHUNK_SEGMENTS} segments; a chunk's edges and clearances are
  * read the first time it comes within {@link FOOTWAY_DRAW_METRES} of the
- * camera, and never again. A frame draws the chunks and zebras within that
- * reach, nearest first, up to {@link FOOTWAY_FRAME_TRIANGLES} — one mesh and
- * one draw call (`three-renderer.ts` §`FootwayBelt`), on the ground as the
- * side roads are, so outside `realistic-budget.ts` §`REALISTIC_FRAME_TRIANGLES`
+ * camera, and never again. Its heights are read off every frame's ground (one
+ * pass for every chunk drawn), and the piece last drawn is handed over again
+ * while every vertex of it is within {@link FOOTWAY_GROUND_HOLD_METRES} of
+ * them: the ground's rows move with the rider, and a piece rebuilt for every
+ * millimetre would re-upload the belt every frame. A frame draws the chunks
+ * and zebras within that reach, nearest first, up to
+ * {@link FOOTWAY_FRAME_TRIANGLES} — one mesh and one draw call
+ * (`three-renderer.ts` §`FootwayBelt`), on the ground as the side roads
+ * are, so outside `realistic-budget.ts` §`REALISTIC_FRAME_TRIANGLES`
  * by that constant's own rule for the corridor and the terrain.
  *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message. It reads
@@ -59,11 +82,10 @@ import type { PathFeature } from '@onyourleft/map-features';
 import { linearColour, mappedJunctions } from './cross-streets';
 import { FOOTWAY_MAX_LINES, FOOTWAY_MAX_METRES, footwayNetwork, isFootway } from './footways';
 import type { LandClassMask } from './land-class';
-import { terrainHeightAt } from './landform';
+import { groundHeightsUnder, terrainHeightAt, type TerrainMesh } from './landform';
 import {
   armLines,
   besideSideRoads,
-  groundOf,
   onPavement,
   pavementBands,
   type PavementBands,
@@ -121,6 +143,14 @@ export const STEP_TREAD_METRES = 0.5;
 
 /** How far above the ground a ribbon lies, in metres: **0.04**, a side road's lift and a little. */
 export const FOOTWAY_LIFT_METRES = 0.04;
+
+/**
+ * How far the drawn ground under a vertex may move from where the piece
+ * holding it was built, in metres, before the piece is built again: **0.02** —
+ * #4333. Half {@link FOOTWAY_LIFT_METRES}, so a ribbon always lies between
+ * 2 and 6 cm over the ground the frame draws, never under it.
+ */
+export const FOOTWAY_GROUND_HOLD_METRES = FOOTWAY_LIFT_METRES / 2;
 
 /** How many segments one chunk of a footway holds at most: **32**, 64 m of a 2 m line. */
 export const FOOTWAY_CHUNK_SEGMENTS = 32;
@@ -191,17 +221,22 @@ interface Chunk {
   readonly maxZ: number;
   /** The most triangles it can draw: what the frame's cap counts. */
   readonly triangles: number;
-  ground?: ChunkGround;
-  /** The piece last drawn, and the streets it was cut against. */
-  cut?: { readonly streets: readonly VillageStreet[]; readonly piece: FootwayPiece | undefined };
+  plan?: ChunkPlan;
+  /** The piece last drawn, the streets it was cut against and the ground it was laid on. */
+  cut?: {
+    readonly streets: readonly VillageStreet[];
+    /** Its points' ground, as {@link pieceOf} is handed it. */
+    readonly heights: Float64Array;
+    readonly piece: FootwayPiece | undefined;
+  };
 }
 
-/** A chunk's edges and heights, read once. */
-interface ChunkGround {
-  /** `x, y, z` a point: the left edge, then the right. */
+/** A chunk's edges and clearances in plan, read once. */
+interface ChunkPlan {
+  /** `x, z` a point: the left edge, then the right. */
   readonly left: Float32Array;
   readonly right: Float32Array;
-  /** 1 where a point is off the road, the side roads and the water, and on ground. */
+  /** 1 where a point is off the road, the side roads and the water. */
   readonly kept: Uint8Array;
 }
 
@@ -443,22 +478,15 @@ function quad(indices: number[], first: number): void {
 
 // --- Ribbons --------------------------------------------------------------
 
-/** `chunk`'s edges, heights and clearances, read the first time it is wanted. */
-function groundOfChunk(
-  chunk: Chunk,
-  surfaces: Surfaces,
-  profile: RouteProfile,
-  origin: CorridorOrigin,
-  seed: number,
-): ChunkGround {
-  if (chunk.ground !== undefined) return chunk.ground;
+/** `chunk`'s edges and clearances in plan, read the first time it is wanted. */
+function planOfChunk(chunk: Chunk, surfaces: Surfaces): ChunkPlan {
+  if (chunk.plan !== undefined) return chunk.plan;
   const points = chunk.points;
   const count = points.length / 2;
   const half = FOOTWAY_SURFACE_WIDTHS[chunk.kind] / 2;
   const clearance = ROAD_HALF_WIDTH_METRES + half;
-  const height = groundOf(profile, origin, seed, surfaces.land);
-  const left = new Float32Array(count * 3);
-  const right = new Float32Array(count * 3);
+  const left = new Float32Array(count * 2);
+  const right = new Float32Array(count * 2);
   const kept = new Uint8Array(count);
   for (let index = 0; index < count; index += 1) {
     const x = points[index * 2] as number;
@@ -471,24 +499,35 @@ function groundOfChunk(
     const length = Math.hypot(dx, dz);
     const nx = length > 0 ? -dz / length : 0;
     const nz = length > 0 ? dx / length : 0;
-    const lx = x - nx * half;
-    const lz = z - nz * half;
-    const rx = x + nx * half;
-    const rz = z + nz * half;
-    const ly = height(lx, lz);
-    const ry = height(rx, rz);
-    left.set([lx, ly + FOOTWAY_LIFT_METRES, lz], index * 3);
-    right.set([rx, ry + FOOTWAY_LIFT_METRES, rz], index * 3);
+    left.set([x - nx * half, z - nz * half], index * 2);
+    right.set([x + nx * half, z + nz * half], index * 2);
     const clear =
       length > 0 &&
-      Number.isFinite(ly) &&
-      Number.isFinite(ry) &&
       surfaces.road(x, z, clearance + 1) >= clearance &&
       surfaces.land.classAt(x, z) !== 'water';
     kept[index] = clear ? 1 : 0;
   }
-  chunk.ground = { left, right, kept };
-  return chunk.ground;
+  chunk.plan = { left, right, kept };
+  return chunk.plan;
+}
+
+/**
+ * Whether ground read this frame is ground a piece was laid on: every point's
+ * within {@link FOOTWAY_GROUND_HOLD_METRES}, and none over ground in one and
+ * not the other.
+ */
+function sameGround(held: Float64Array, now: Float64Array): boolean {
+  if (held.length !== now.length) return false;
+  for (let index = 0; index < now.length; index += 1) {
+    const a = held[index] as number;
+    const b = now[index] as number;
+    if (Number.isNaN(a) || Number.isNaN(b)) {
+      if (Number.isNaN(a) !== Number.isNaN(b)) return false;
+    } else if (!(Math.abs(a - b) <= FOOTWAY_GROUND_HOLD_METRES)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Whether a chunk's box meets a street's pavements' box. */
@@ -501,11 +540,16 @@ function meets(chunk: Chunk, bands: PavementBands): boolean {
   );
 }
 
-/** `chunk` drawn, cut wherever it is on one of `streets`' pavements (#1620); `undefined` if nothing is left. */
+/**
+ * `chunk` drawn on `heights` — the ground under its left edge's points, then
+ * its right's, `NaN` where none — and cut wherever it is on one of `streets`'
+ * pavements (#1620); `undefined` if nothing is left.
+ */
 function pieceOf(
   chunk: Chunk,
-  ground: ChunkGround,
+  plan: ChunkPlan,
   streets: readonly VillageStreet[],
+  heights: Float64Array,
 ): FootwayPiece | undefined {
   const met = streets.filter((street) => meets(chunk, pavementBands(street)));
   const bands = met.map(pavementBands);
@@ -513,7 +557,8 @@ function pieceOf(
   if (
     known !== undefined &&
     known.streets.length === met.length &&
-    known.streets.every((street, index) => street === met[index])
+    known.streets.every((street, index) => street === met[index]) &&
+    sameGround(known.heights, heights)
   ) {
     return known.piece;
   }
@@ -523,11 +568,11 @@ function pieceOf(
     for (let index = 0; index < count; index += 1) {
       const x = chunk.points[index * 2] as number;
       const z = chunk.points[index * 2 + 1] as number;
-      const l = index * 3;
+      const l = index * 2;
       on[index] =
         onPavement(bands, x, z) ||
-        onPavement(bands, ground.left[l] as number, ground.left[l + 2] as number) ||
-        onPavement(bands, ground.right[l] as number, ground.right[l + 2] as number)
+        onPavement(bands, plan.left[l] as number, plan.left[l + 1] as number) ||
+        onPavement(bands, plan.right[l] as number, plan.right[l + 1] as number)
           ? 1
           : 0;
     }
@@ -537,18 +582,31 @@ function pieceOf(
   const indices: number[] = [];
   const surface = linearColour(FOOTWAY_SURFACE_COLOURS[chunk.kind]);
   const shade = linearColour(STEP_SHADE_COLOUR);
-  const corner = (edge: Float32Array, index: number, t: number, nextIndex: number): number[] => {
-    const a = index * 3;
-    const b = nextIndex * 3;
-    return [0, 1, 2].map(
-      (axis) =>
-        (edge[a + axis] as number) + ((edge[b + axis] as number) - (edge[a + axis] as number)) * t,
-    );
+  // #4333: a point is drawn only over ground, at its edges' own.
+  const laid = (index: number): boolean =>
+    plan.kept[index] === 1 &&
+    !Number.isNaN(heights[index]) &&
+    !Number.isNaN(heights[count + index]);
+  const corner = (
+    edge: Float32Array,
+    first: number,
+    index: number,
+    t: number,
+    nextIndex: number,
+  ): number[] => {
+    const a = index * 2;
+    const b = nextIndex * 2;
+    const from = heights[first + index] as number;
+    const to = heights[first + nextIndex] as number;
+    return [
+      (edge[a] as number) + ((edge[b] as number) - (edge[a] as number)) * t,
+      from + (to - from) * t + FOOTWAY_LIFT_METRES,
+      (edge[a + 1] as number) + ((edge[b + 1] as number) - (edge[a + 1] as number)) * t,
+    ];
   };
   for (let index = 0; index + 1 < count; index += 1) {
     const next = index + 1;
-    if (ground.kept[index] !== 1 || ground.kept[next] !== 1 || on[index] === 1 || on[next] === 1)
-      continue;
+    if (!laid(index) || !laid(next) || on[index] === 1 || on[next] === 1) continue;
     const metres = Math.hypot(
       (chunk.points[next * 2] as number) - (chunk.points[index * 2] as number),
       (chunk.points[next * 2 + 1] as number) - (chunk.points[index * 2 + 1] as number),
@@ -559,8 +617,8 @@ function pieceOf(
       const first = positions.length / 3;
       for (const t of [tread / treads, (tread + 1) / treads]) {
         positions.push(
-          ...corner(ground.left, index, t, next),
-          ...corner(ground.right, index, t, next),
+          ...corner(plan.left, 0, index, t, next),
+          ...corner(plan.right, count, index, t, next),
         );
         colours.push(...colour, ...colour);
       }
@@ -576,7 +634,7 @@ function pieceOf(
           colours: Float32Array.from(colours),
           indices: Uint32Array.from(indices),
         };
-  chunk.cut = { streets: met, piece };
+  chunk.cut = { streets: met, heights: Float64Array.from(heights), piece };
   return piece;
 }
 
@@ -601,8 +659,9 @@ function boxDistance(
  * `(cameraX, cameraZ)`: every chunk and zebra within
  * {@link FOOTWAY_DRAW_METRES}, nearest first up to
  * {@link FOOTWAY_FRAME_TRIANGLES}, each chunk cut off `streets`' pavements
- * (#1620). Returned in the corridor's own order — the zebras, then the chunks
- * — and as the same objects while the same are in reach, so the renderer
+ * (#1620), and laid on `ground`, this frame's ground mesh (#4333). Returned in
+ * the corridor's own order — the zebras, then the chunks — and as the same
+ * objects while the same are in reach on the same ground, so the renderer
  * rebuilds its mesh only when the set changes. @see the header
  */
 export function footwaysInView(
@@ -614,6 +673,12 @@ export function footwaysInView(
   cameraX: number,
   cameraZ: number,
   streets: readonly VillageStreet[],
+  /**
+   * #4333: this frame's ground (`landform.ts` §`terrainCorridor`), which every
+   * ribbon is laid on. Required, so no caller can draw a footway on the
+   * nearest stretch's ground instead.
+   */
+  ground: TerrainMesh,
 ): readonly FootwayPiece[] {
   // #3107: a corridor with no mapped footway — an open-world ride's, which
   // carries streets alone — has no surface and no zebra, and is not read for
@@ -643,18 +708,50 @@ export function footwaysInView(
     chosen.push(candidate.order);
   }
   chosen.sort((a, b) => a - b);
+  // #4333: every chosen chunk's edge points, read off this frame's ground in one pass.
+  let points = 0;
+  for (const order of chosen) {
+    if (order >= zebraCount) points += (surfaces.chunks[order - zebraCount] as Chunk).points.length;
+  }
+  if (groundPoints.length < points * 2) groundPoints = new Float64Array(points * 2);
+  if (groundHeights.length < points) groundHeights = new Float64Array(points);
+  let at = 0;
+  for (const order of chosen) {
+    if (order < zebraCount) continue;
+    const chunk = surfaces.chunks[order - zebraCount] as Chunk;
+    const plan = planOfChunk(chunk, surfaces);
+    groundPoints.set(plan.left, at);
+    groundPoints.set(plan.right, at + plan.left.length);
+    at += plan.left.length * 2;
+  }
+  groundHeightsUnder(ground, groundPoints.subarray(0, at), groundHeights);
   const pieces: FootwayPiece[] = [];
+  let read = 0;
   for (const order of chosen) {
     if (order < zebraCount) {
       pieces.push((surfaces.zebras[order] as Zebra).piece);
       continue;
     }
     const chunk = surfaces.chunks[order - zebraCount] as Chunk;
-    const piece = pieceOf(chunk, groundOfChunk(chunk, surfaces, profile, origin, seed), streets);
+    const count = chunk.points.length;
+    const piece = pieceOf(
+      chunk,
+      planOfChunk(chunk, surfaces),
+      streets,
+      groundHeights.subarray(read, read + count),
+    );
+    read += count;
     if (piece !== undefined) pieces.push(piece);
   }
   return pieces;
 }
+
+/**
+ * The points {@link footwaysInView} reads the ground under, and what it read:
+ * lent, grown to the most a frame has asked, never shrunk.
+ */
+let groundPoints = new Float64Array(0);
+let groundHeights = new Float64Array(0);
 
 /**
  * How many triangles `pieces` draw.
