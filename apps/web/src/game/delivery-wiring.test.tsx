@@ -105,6 +105,7 @@ import {
   startDeliveryRide,
   stepDeliveryRide,
   type DeliveryRide,
+  type ParcelLanded,
 } from './delivery/ride-round';
 import { FEWEST_DELIVERY_HOUSES, roundTally, type WeekProgress } from './delivery/round';
 import { LANE_OFFSETS_METRES, startSteer, steerToward, type SteerIntent } from './delivery/steer';
@@ -489,6 +490,13 @@ const BUILDINGS = (() => {
 const SKIPPED = 1;
 
 /**
+ * The frame after which a parcel is thrown short of every house, so it comes
+ * down where none catches it (#4054): a couple of metres in, where the first
+ * house's window (about 50 m in, from 20 m before it) is far ahead.
+ */
+const WASTED = 10;
+
+/**
  * The ride's frames, 66 s of it: through the round's last house, and on long
  * enough for every owed sentence to be said, one each `announce.ts`
  * §`ANNOUNCE_WINDOW_SECONDS`.
@@ -527,6 +535,8 @@ interface Script {
   readonly crashes: number;
   /** Where the shadow round had steered the rider after each frame's tick, by frame index. */
   readonly steered: readonly number[];
+  /** What each parcel came down as, by the frame index it came down on (#4054). */
+  readonly landed: ReadonlyMap<number, readonly ParcelLanded['kind'][]>;
 }
 
 /**
@@ -550,6 +560,7 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
   const throws = new Map<number, ThrowSide>();
   const aimedAt = new Set<number>();
   const steered: number[] = [];
+  const landed = new Map<number, ParcelLanded['kind'][]>();
   let crashes = 0;
   let asked: ThrowSide | undefined;
   shadow.forEach((frame, index) => {
@@ -566,6 +577,12 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
       asked = undefined;
       ride = stepped.ride;
       crashes += stepped.crashes;
+      if (stepped.landed.length > 0) {
+        landed.set(
+          index,
+          stepped.landed.map((each) => each.kind),
+        );
+      }
     }
     steered.push(ride.steer.offset);
     // The lane key pressed after this frame, as `GameView`'s port takes it.
@@ -575,6 +592,11 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
     // crash holds back and pays out, and never while they are down, when a
     // throw is refused.
     if (ride.stopSeconds > 0) return;
+    if (index === WASTED) {
+      throws.set(index, 'left');
+      asked = 'left';
+      return;
+    }
     const paying = ride.crashOffset < 0;
     const here = ride.along;
     const ahead = (shadow[index + 1]?.along ?? Infinity) - frame.along;
@@ -593,7 +615,7 @@ function scriptFor(seed: number, shadow: readonly ShadowFrame[]): Script | undef
       break;
     }
   });
-  return { seed, throws, ride, crashes, steered };
+  return { seed, throws, ride, crashes, steered, landed };
 }
 
 let script: Script;
@@ -616,12 +638,21 @@ beforeAll(() => {
     const found = scriptFor(seed, shadow);
     if (found === undefined) continue;
     const tally = roundTally(found.ride.round);
-    if (found.crashes > 0 && tally.delivered > 0 && tally.missed > 0 && tally.expecting === 0) {
+    const wasted = [...found.landed.values()].some((kinds) => kinds.includes('missed'));
+    if (
+      found.crashes > 0 &&
+      tally.delivered > 0 &&
+      tally.missed > 0 &&
+      tally.expecting === 0 &&
+      wasted
+    ) {
       script = found;
       return;
     }
   }
-  throw new Error('no seed gave the scripted ride a delivery, a miss and a crash');
+  throw new Error(
+    'no seed gave the scripted ride a delivery, a miss, a parcel no house caught and a crash',
+  );
 });
 
 /** Mount the game, press Ride, and ride the scripted trace; throw as the script says when `delivery`. */
@@ -966,7 +997,7 @@ describe('a Delivery round inside a game ride — #1816', () => {
     expect(plain.cues.filter((cue) => LANDING_SOUNDS.includes(cue))).toEqual([]);
   });
 
-  it('plays exactly one landing sound for a parcel that lands on a house, with the ride’s sounds on — the owner’s ruling of 2026-12-09', async () => {
+  it('plays exactly one landing sound for a parcel that lands, on a house or on none, with the ride’s sounds on — the owner’s rulings of 2026-12-09 and 2026-12-10', async () => {
     const ride = await withRound();
     // The frames on which the Houses field's delivered count went up: a parcel landed on a house.
     const deliveredOf = (detail: string | undefined): number =>
@@ -980,6 +1011,19 @@ describe('a Delivery round inside a game ride — #1816', () => {
       const heard = (ride.cuesByFrame[index] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
       // #3012's game sound, once, and #2577's cue-bus pair never beside it.
       expect(heard, `frame ${String(index)}`).toEqual(['delivery-delivered']);
+    }
+    // #4054, the owner's ruling of 2026-12-10: a parcel no house caught is
+    // heard on its landing frame too, as the miss and as nothing else.
+    const wasted = [...script.landed].flatMap(([index, kinds]) =>
+      kinds.every((kind) => kind !== 'delivered') ? [index] : [],
+    );
+    // Non-vacuity: the script threw one short of every house.
+    expect(wasted.length).toBeGreaterThan(0);
+    for (const index of wasted) {
+      // Read back where the rider sees it: the Score field says the miss on that frame.
+      expect(ride.scoreDetails[index], `frame ${String(index)}`).toBe('Missed');
+      const heard = (ride.cuesByFrame[index] ?? []).filter((cue) => LANDING_SOUNDS.includes(cue));
+      expect(heard, `frame ${String(index)}`).toEqual(['delivery-missed']);
     }
     // And no frame plays a landing sound twice, whichever it is.
     for (const [index, cues] of ride.cuesByFrame.entries()) {

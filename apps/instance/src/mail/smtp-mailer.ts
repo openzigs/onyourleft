@@ -276,7 +276,7 @@ export function createSmtpMailer(options: SmtpMailerOptions): RecoveryMailer {
   return {
     send: (address, _token, mail) => deliver(address, mail, shares.recovery),
     confirm: (address, _token, mail) => deliver(address, mail, shares.confirmation),
-    notice: (address, mail) => deliver(address, mail, shares.notice),
+    notice: (address, mail, share = 'notice') => deliver(address, mail, shares[share]),
     recoveryUnderPressure: async () =>
       (await budget.mailSendsOn(mailDayOf(now()))) >= recoveryPressureFrom(settings.dailyBudget),
     recoveryCapped: () => {

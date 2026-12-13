@@ -93,6 +93,7 @@ const ACCOUNT_CHANGE_PROPERTIES: Readonly<Record<string, Schema>> = {
       'link_code_minted',
       'key_added',
       'key_revoked',
+      'username_set',
     ],
   },
   actorKey: string,
@@ -322,6 +323,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
       'validation_failed',
       'not_eligible',
       'not_found',
+      'rate_limited',
     ],
     response: {
       contentType: 'application/json',
@@ -431,7 +433,7 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     reaches: 'own',
     admitsPending: true,
     summary:
-      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked and recovery address added or cleared, each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). Sealed only.',
+      'This athlete’s account-change log (ADR 0047 D-8): every link code minted, key added or revoked, recovery address added or cleared and, since #3931, username set or changed (`username_set`, the name itself in no field), each with the device key that authorised it; this device’s mark; and the notices — every entry since this device last acknowledged that another key made, or that added a key other than this device’s own (a key added with a link code this device minted among them). A `username_set` entry is in `changes` and `notices` only when the path’s query names it, `?include=username_set`: an app from before it reads a kind it does not know as no answer at all, so it is never handed one. Sealed only.',
     identity: true,
     auth: 'session',
     sealed: 'only',
@@ -444,7 +446,13 @@ export const IDENTITY_ROUTES: readonly Route[] = [
         notices: { type: 'array', items: accountChangeReadSchema },
       }),
     },
-    handle: async (context) => json(await identityOf(context).accountChanges(callerOf(context))),
+    handle: async (context) =>
+      json(
+        await identityOf(context).accountChanges(
+          callerOf(context),
+          context.url.searchParams.getAll('include'),
+        ),
+      ),
   },
   {
     method: 'POST',
@@ -678,6 +686,34 @@ export const IDENTITY_ROUTES: readonly Route[] = [
     response: { contentType: 'application/json', schema: accountSchema },
     handle: async (context) =>
       answer(await identityOf(context).confirmAdult(callerOf(context), context.json.confirmed)),
+  },
+  {
+    method: 'POST',
+    path: '/v1/auth/health-data-consent',
+    sealed: 'only',
+    operationId: 'agreeToHealthData',
+    // A consent is half of what releases a hosted account's held writes (#3910).
+    whileUnconfirmed: 'open',
+    reaches: 'own',
+    admitsPending: true,
+    summary:
+      'Agree to the health-data consent again, or for the first time, naming the wording the app showed (#3982): one of the versions this instance knows. A wording newer than the one the account holds replaces it, and the one it replaces is kept with the account, as evidence of what the rider agreed to until then; the same or an older wording changes nothing, and so does any wording where the account holds one this instance does not list. An account made before the instance asked for the consent at sign-up gives it here (#3974), which the hosted hold (`account_unconfirmed`) otherwise keeps from every write. Withdrawing the consent is deleting the account.',
+    identity: true,
+    auth: 'session',
+    request: object({
+      consentsToHealthData: { type: 'boolean' },
+      healthDataConsentVersion: string,
+    }),
+    errors: ['unauthenticated', 'validation_failed'],
+    response: { contentType: 'application/json', schema: accountSchema },
+    handle: async (context) =>
+      answer(
+        await identityOf(context).agreeToHealthData(
+          callerOf(context),
+          context.json.consentsToHealthData,
+          context.json.healthDataConsentVersion,
+        ),
+      ),
   },
   {
     method: 'POST',

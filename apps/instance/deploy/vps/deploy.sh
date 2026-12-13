@@ -86,8 +86,11 @@
 #      is in it, whatever the builder or the .dockerignore.
 #      Verifies the Docker Hardened Image the Dockerfile's final stage is built
 #      on and keeps its VEX document (scripts/verify-dhi-image.sh), builds the
-#      image from the tagged commit, and REFUSES TO START IT when its CVE scan
-#      fails (scripts/scan-image-cves.sh: a critical or high CVE with a fix
+#      image from the tagged commit, and REFUSES TO START IT when any layer
+#      holds an env file, a secret, or a setuid, setgid or capability file
+#      (scripts/check-image-layers.sh, #4159: what the project VEX statement
+#      for libc6 rests on), or when its CVE scan fails
+#      (scripts/scan-image-cves.sh: a critical or high CVE with a fix
 #      that neither that document nor the project's own,
 #      apps/instance/deploy/instance.vex.json, marks not_affected).
 #   5. Reads how many rooms are running and riders seated from the running
@@ -145,8 +148,9 @@
 # never a path, and (#3980) still in that folder when the folder can be read:
 # restic.sh removes one VPS_PRE_DEPLOY_KEEP_DAYS days after it was taken, and
 # a rollback that found it gone would fail after the instance had stopped. One
-# whose name says it is that old is refused too, whether or not it is still
-# there (#3986): the backup timer could remove it mid-restore.
+# whose name says it is within a day of that (VPS_PRE_DEPLOY_ROLLBACK_DAYS,
+# #3998) is refused too, whether or not it is still there (#3986): the backup
+# timer could remove it mid-restore.
 # After a release-key change (a tag signed by the old key that
 # pins a new one), the previous tag no longer verifies against the running
 # tree's key and the rollback is refused, by design: a key change usually
@@ -178,8 +182,9 @@
 #
 # Needs git, gpg (with the owner's PUBLIC key imported), flock (util-linux), tar, Docker with Compose
 # and BuildKit (docker-buildx-plugin, which bootstrap.sh installs),
-# and what steps 4's scripts need: cosign, regctl, trivy and jq. A filled-in
-# `.env` and the `secrets/` folder beside compose.yaml (docs/self-hosting/vps.md).
+# and what steps 4's scripts need: cosign, regctl, trivy, jq, python3 and
+# zstd. A filled-in `.env` and the `secrets/` folder beside compose.yaml
+# (docs/self-hosting/vps.md).
 #
 # Prints PASS/FAIL lines on stdout and nothing else there: no tag, commit,
 # fingerprint, address or count of anything but rooms and riders. Progress
@@ -851,7 +856,7 @@ build_context() {
 }
 
 build_and_scan() {
-  local commit="$1" image="$2" base document scan vex=()
+  local commit="$1" image="$2" base document layers scan vex=()
   WORK="$(mktemp -d)" || stop 'build -- could not make a work directory'
   build_context "${commit}"
   # The final stage's base, as scan-instance-image.yml reads it.
@@ -870,6 +875,21 @@ build_and_scan() {
     -f "${CONTEXT}/apps/instance/Dockerfile" -t "${image}" "${CONTEXT}" > /dev/null 2>&1 ||
     stop 'build -- the image did not build'
   pass 'build -- the image is built from the tagged commit'
+  # #4159: the project VEX statement for CVE-2026-136270 rests on the image
+  # holding no setuid, setgid or capability file (LAYER004), and CI checks that
+  # only of the image it builds: this is the one the box built. Its output is
+  # kept only to tell a check that could not read the image (LAYER003) from
+  # an image that fails it; none of it is printed, as it names paths from the
+  # image. The check runs from a directory the deploy made (WORK), so nothing
+  # in the clone's working directory can affect it; ROOT is git's absolute
+  # top level, so the script's path does not depend on that directory.
+  if ! layers="$(cd "${WORK}" && bash "${ROOT}/scripts/check-image-layers.sh" "${image}" 2>&1 9>&-)"; then
+    if grep -q '^check-image-layers: LAYER003 ' <<< "${layers}"; then
+      stop 'image layers -- the check could not read the image or could not run (LAYER003; it needs docker, python3, and zstd for a zstd layer): not started'
+    fi
+    stop 'image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or the check did not finish: not started'
+  fi
+  pass 'image layers -- no env file, secret, setuid, setgid or capability file in any layer'
   for document in "${WORK}"/vex/*.vex.json; do
     [ -f "${document}" ] && vex+=(--vex "${document}")
   done
@@ -1109,13 +1129,15 @@ verify_previous() {
   pass 'rollback -- the previous tag verified again: signed by the pinned release key, its commit on main'
 }
 
-# back_to <image> <commit> <snapshot> <tag> <from> <left>: the rollback, by
-# hand or after a deploy that did not come up ready. <from> is the commit
-# whose Alloy config is running (alloy_up). <left> says what a refusal below
-# leaves (#3986): "nothing was changed" is true only of --rollback; after a
-# deploy that did not come up, the new image has been started.
+# back_to <image> <commit> <snapshot> <tag> <from> <left> <whose>: the
+# rollback, by hand or after a deploy that did not come up ready. <from> is
+# the commit whose Alloy config is running (alloy_up). <left> says what a
+# refusal below leaves (#3986): "nothing was changed" is true only of
+# --rollback; after a deploy that did not come up, the new image has been
+# started. <whose> says where the snapshot came from (#3998): ".deployed
+# names" for --rollback, "this deploy took" for a deploy's own.
 back_to() {
-  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" tagged pre_deploy taken
+  local image="$1" commit="$2" snapshot="$3" tag="$4" from="$5" left="$6" whose="$7" tagged pre_deploy taken
   [ -n "${image}" ] || stop 'rollback -- there is no previous image recorded in .deployed'
   # #3869: what .deployed says, checked before anything uses it. Not the
   # image against the commit (#3898): both callers have refused a mismatch
@@ -1127,19 +1149,21 @@ back_to() {
   # days after it was taken (the privacy policy's 30 days). Checked here,
   # before anything stops. First by the time in its name (#3986), which needs
   # no folder: one that old may be removed by the backup timer at any moment,
-  # mid-restore after the instance has stopped. Then, where the ops user can
-  # read the folder, that it is still there; where it cannot, the restore
-  # below is still the check.
+  # mid-restore after the instance has stopped. Refused a day before that
+  # (VPS_PRE_DEPLOY_ROLLBACK_DAYS, #3998), so a restore that starts has a day
+  # to finish before the prune can reach its snapshot. Then, where the ops
+  # user can read the folder, that it is still there; where it cannot, the
+  # restore below is still the check.
   if [ -n "${snapshot}" ]; then
     if taken="$(vps_snapshot_epoch "${snapshot}")" &&
-      [ $(($(date +%s) - taken)) -ge $((VPS_PRE_DEPLOY_KEEP_DAYS * 86400)) ]; then
-      stop "rollback -- the pre-deploy snapshot .deployed names was taken ${VPS_PRE_DEPLOY_KEEP_DAYS} days ago or more, so the backup timer may remove it during the restore; ${left}: docs/self-hosting/vps.md section 6.3"
+      [ $(($(date +%s) - taken)) -ge $((VPS_PRE_DEPLOY_ROLLBACK_DAYS * 86400)) ]; then
+      stop "rollback -- the pre-deploy snapshot ${whose} was taken ${VPS_PRE_DEPLOY_ROLLBACK_DAYS} days ago or more, within a day of when the backup timer removes it, so it may be removed during the restore; ${left}: docs/self-hosting/vps.md section 6.3"
     fi
     pre_deploy="$(env_value OYL_BACKUP_DIR)"
     pre_deploy="${pre_deploy:+${pre_deploy}/pre-deploy}"
     if [ -n "${pre_deploy}" ] && [ -d "${pre_deploy}" ] && [ -r "${pre_deploy}" ] && [ -x "${pre_deploy}" ] &&
       [ ! -d "${pre_deploy}/${snapshot}" ]; then
-      stop "rollback -- the pre-deploy snapshot .deployed names is gone (one is removed ${VPS_PRE_DEPLOY_KEEP_DAYS} days after the deploy); ${left}: docs/self-hosting/vps.md section 6.3"
+      stop "rollback -- the pre-deploy snapshot ${whose} is gone (one is removed ${VPS_PRE_DEPLOY_KEEP_DAYS} days after the deploy); ${left}: docs/self-hosting/vps.md section 6.3"
     fi
   fi
   tagged="$(state tagged)"
@@ -1238,12 +1262,12 @@ main() {
     verify_previous "$(state previous_tag)" "$(state previous_commit)" "$(state previous)"
     rides_check "${interrupt}"
     back_to "$(state previous)" "$(state previous_commit)" "$(state snapshot)" "$(state previous_tag)" \
-      "$(state commit)" 'nothing was changed'
+      "$(state commit)" 'nothing was changed' '.deployed names'
     exit 0
   fi
 
   local tool
-  for tool in gpg docker trivy jq cosign regctl; do
+  for tool in gpg docker trivy jq cosign regctl python3 zstd; do
     command -v "${tool}" > /dev/null 2>&1 || stop "preflight -- ${tool} is not installed"
   done
 
@@ -1310,7 +1334,8 @@ main() {
     printf 'FAIL ready -- the new image did not answer /ready within %s s\n' "${READY_SECONDS}"
     if [ -n "${previous}" ]; then
       back_to "${previous}" "${previous_commit}" "${snapshot}" "${previous_tag}" "${previous_commit}" \
-        'the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it'
+        'the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it' \
+        'this deploy took'
     elif compose "${image}" stop instance > /dev/null 2>&1; then
       # #3869: nothing to go back to, so nothing is left running that never came up.
       pass 'stop -- the new image is stopped: there is no previous image to go back to'

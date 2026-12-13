@@ -50,8 +50,40 @@ import { simulatedOpenTrainer } from './simulated-trainer-testing';
 
 const THRESHOLD = watts(250);
 const RIDE = 'the-built-in-ride';
-/** The page's own words for a read not yet done: "Reading power…", "Reading the power curve…". */
-const PENDING_READ = /Reading (?!this ride)[^.…]*…/;
+/**
+ * The store, with a count of its calls not yet settled.
+ *
+ * #2375: the wait for the page's chart reads keys on this, not on the page's
+ * "Reading …" words, which a rewording would quietly stop matching.
+ */
+function countingReads<T extends object>(
+  target: T,
+): {
+  readonly store: T;
+  readonly pending: () => number;
+} {
+  let pending = 0;
+  const done = (): void => {
+    pending -= 1;
+  };
+  const store = new Proxy(target, {
+    get(object, key) {
+      const value: unknown = Reflect.get(object, key);
+      if (typeof value !== 'function') return value;
+      return (...args: unknown[]): unknown => {
+        const result: unknown = Reflect.apply(value, object, args);
+        if (result instanceof Promise) {
+          pending += 1;
+          // `then(done, done)`, never `finally`: the page handles a rejection
+          // itself, and a second, unwatched promise would make it unhandled.
+          result.then(done, done);
+        }
+        return result;
+      };
+    },
+  });
+  return { store, pending: () => pending };
+}
 
 let harness: StoreHarness;
 let mounted: Mounted | undefined;
@@ -146,9 +178,13 @@ describe('a built-in ridden to its end shows its blocks on its ride’s page —
     // The ride's page, on a connection nothing wrote on.
     await harness.discard();
     const store = openActivityStore(harness.databaseName);
+    const reads = countingReads(store);
     try {
       mounted = await mount(
-        <ActivityDetailView port={{ athleteId: ATHLETE_A, store }} activityId={RIDE} />,
+        <ActivityDetailView
+          port={{ athleteId: ATHLETE_A, store: reads.store }}
+          activityId={RIDE}
+        />,
       );
       for (let turn = 0; (document.body.textContent ?? '').includes(READING_RIDE_TEXT); turn += 1) {
         if (turn > 200) throw new Error('the ride’s page was still reading its ride');
@@ -176,9 +212,12 @@ describe('a built-in ridden to its end shows its blocks on its ride’s page —
       // assert on. Let them finish before it ends, rather than leave them to
       // settle after the environment has gone (the unhandled rejection that
       // dropped a merge-queue entry, run 42509922500).
-      for (let turn = 0; PENDING_READ.test(document.body.textContent ?? ''); turn += 1) {
-        if (turn > 200) throw new Error('the ride’s page still had a chart reading');
+      // A settle with nothing in flight must be followed by another: one read
+      // ending can start the next channel's.
+      for (let turn = 0, idle = 0; idle < 2; turn += 1) {
+        if (turn > 200) throw new Error('the ride’s page still had a read in flight');
         await settle();
+        idle = reads.pending() === 0 ? idle + 1 : 0;
       }
     } finally {
       // Unmounted before the store closes: a page that outlives its store reads

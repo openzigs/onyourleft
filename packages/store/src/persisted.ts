@@ -2597,7 +2597,12 @@ export interface PersistedRideWriteUp {
   includedPose: boolean;
   missingSections: number[];
   writtenAt: number;
+  /** #1741: absent on a row saved before it, and on one no instance wrote. */
+  instanceJobId?: string;
 }
+
+/** An instance's analysis job id (#1741): 128 bits as lowercase hex, as `apps/instance` mints it. */
+const INSTANCE_JOB_ID = /^[0-9a-f]{32}$/;
 
 /**
  * The longest write-up this store keeps — declared in `@onyourleft/analysis`
@@ -2648,6 +2653,7 @@ export function rideWriteUpProblem(writeUp: {
   readonly source: unknown;
   readonly includedPose: unknown;
   readonly missingSections: unknown;
+  readonly instanceJobId?: unknown;
 }): string | undefined {
   const text = writeUp.text;
   if (typeof text !== 'string' || text.trim().length === 0) {
@@ -2674,6 +2680,12 @@ export function rideWriteUpProblem(writeUp: {
   }
   if (typeof writeUp.includedPose !== 'boolean') {
     return 'rideWriteUp.includedPose: must be true or false';
+  }
+  if (
+    writeUp.instanceJobId !== undefined &&
+    (typeof writeUp.instanceJobId !== 'string' || !INSTANCE_JOB_ID.test(writeUp.instanceJobId))
+  ) {
+    return 'rideWriteUp.instanceJobId: must be 32 lowercase hexadecimal digits, or absent';
   }
   const missing = writeUp.missingSections;
   if (!Array.isArray(missing) || missing.length > MAXIMUM_WRITE_UP_SECTIONS) {
@@ -2710,6 +2722,7 @@ export function toPersistedRideWriteUp(record: RideWriteUpRecord): PersistedRide
     includedPose: record.includedPose,
     missingSections: [...record.missingSections],
     writtenAt: record.writtenAt,
+    ...(record.instanceJobId === undefined ? {} : { instanceJobId: record.instanceJobId }),
   };
 }
 
@@ -2736,6 +2749,7 @@ export function fromPersistedRideWriteUp(row: PersistedRideWriteUp): RideWriteUp
       decodedNumber('rideWriteUp.writtenAt', row.writtenAt),
       unixSeconds,
     ),
+    ...(row.instanceJobId === undefined ? {} : { instanceJobId: row.instanceJobId }),
   };
 }
 

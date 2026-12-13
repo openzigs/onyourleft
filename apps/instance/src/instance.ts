@@ -20,6 +20,7 @@ import {
   jobHostedKeyState,
   jobKeyHolder,
   hostedOriginOf,
+  sameHostedOrigin,
   type HostedKeyState,
   type SecretKey,
 } from './analysis/hosted-key.ts';
@@ -29,6 +30,7 @@ import { agentEngine, replanEngine } from './analysis/engine.ts';
 import { modelForSource, type SourceOptions, type SourcesForJob } from './analysis/source.ts';
 import { effectiveAnalysisSettings, type EffectiveAnalysisSettings } from './analysis/settings.ts';
 import { hostedBehindMasking, readMaskingGuard } from './analysis/hosted.ts';
+import { sentRecorder } from './analysis/sent-log.ts';
 import { forgetMaskingOnRefusal } from './analysis/masking-item.ts';
 import {
   createTactics,
@@ -697,6 +699,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
             trustedProxies: [],
             listener: 'loopback',
             refusePeers: options.config.trustedProxies,
+            // #3815: and, when the operator named any, every peer but those.
+            admitPeers: server.adminLoopbackPeers,
           },
         )
       : undefined;
@@ -923,6 +927,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
               syncIndexed.schedule();
             },
             ghostRider: nameFor,
+            // #4318: the operator's limits on each rider; unset, none.
+            ...(options.config.riderLimits === undefined
+              ? {}
+              : { limits: options.config.riderLimits }),
           })
         : undefined;
       // #68: published segments and their boards, beside sync and for its
@@ -978,6 +986,10 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         ...(roomsVoice === undefined ? {} : { voice: roomsVoice }),
         ...(options.roomId === undefined ? {} : { roomId: options.roomId }),
         full: () => router.roomsFull(),
+        // #4318: the operator's rooms a day per rider; unset, none.
+        ...(options.config.riderLimits?.roomsPerDay === undefined
+          ? {}
+          : { roomsPerDay: options.config.riderLimits.roomsPerDay }),
       });
       // #2612: the owner's Rooms, from the workers, ended through the router.
       operateRooms = {
@@ -1123,20 +1135,20 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
         hostedKey: jobKey,
         ...(shared
           ? {
-              // Only a job that holds a reservation was admitted on the
-              // project's key; one queued on the rider's own key, whose key
-              // is gone at run time, is refused (ADR 0105 D-6.3, D-6.4).
-              sharedOperatorKey: async (athleteId, jobId) =>
-                jobId !== undefined && (await reading.hasHostedAiReservation(athleteId, jobId))
-                  ? (await reading.getHostedModelKey())?.athleteId
-                  : undefined,
+              // Whose key is shared, only. Whether a job may run on it is
+              // `jobKey`'s alone (#4032): a job holding no reservation on
+              // the project's key, such as one queued on the rider's own key
+              // whose key is gone at run time, is refused there (ADR 0105
+              // D-6.3, D-6.4).
+              sharedOperatorKey: async () => (await reading.getHostedModelKey())?.athleteId,
             }
           : {}),
         // Q10 (#1199): the athlete's own recorded consent, naming an origin.
         recordedConsent: async (athleteId) => (await reading.getHostedConsent(athleteId))?.origin,
         // #1223: every hosted request masked by the athlete's own guard (#1101).
         guard: (athleteId) => readMaskingGuard(reading, athleteId),
-        behindMasking: (key, guard) => hostedBehindMasking(key, guard, options.hostedFetch),
+        behindMasking: (key, guard, record) =>
+          hostedBehindMasking(key, guard, options.hostedFetch, record),
         // #1251: a hosted job refused for no consent or key, after another device
         // sent the list again, deletes it as a withdrawal does.
         refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, now),
@@ -1186,7 +1198,7 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
                 // offered, and the rider is asked again.
                 if (
                   address === undefined ||
-                  hostedOriginOf(consent?.origin ?? '') !== address ||
+                  !sameHostedOrigin(consent?.origin ?? '', address) ||
                   (holder.row.athleteId !== athleteId && consent?.shared !== true)
                 ) {
                   return undefined;
@@ -1256,6 +1268,8 @@ export async function startInstance(options: InstanceOptions): Promise<StartedIn
           history: indexed,
           sources,
           clock: { now },
+          // #1741: what each hosted write-up sends, recorded before it is sent.
+          sentLog: (athleteId, jobId) => sentRecorder(reading, athleteId, jobId, now),
         }),
         // #1243: a re-plan during the ride, on the same sources and the same reads.
         replan: replanEngine({ reads: store, sources, clock: { now } }),

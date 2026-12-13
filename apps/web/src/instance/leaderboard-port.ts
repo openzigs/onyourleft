@@ -643,6 +643,13 @@ export function createLeaderboardPort(dependencies: LeaderboardPortDependencies)
         notSynced += 1;
         continue;
       }
+      // #4020: the hosted sign-up holds every ride alike until the address is
+      // confirmed, so after the first hold the rest are not tried: no ride's
+      // visibility is flipped and put back for a refusal already known.
+      if (unconfirmed) {
+        failed += 1;
+        continue;
+      }
       // Withdrawing takes this segment's efforts off and nothing else: the
       // ride's visibility is the rider's, and its efforts on other segments
       // stay ranked.

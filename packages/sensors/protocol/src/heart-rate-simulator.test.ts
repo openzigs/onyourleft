@@ -131,13 +131,15 @@ describe('a responsive heart rate, through the real decoder', () => {
     expect(strap.second()).toBe(Math.round(steady(100)));
   });
 
-  it('implausible readings arrive as the decoder reads them: 0, 255 and a 60 bpm jump', async () => {
+  it('implausible readings arrive as the decoder reads them: 0 and a 60 bpm jump, and not 255', async () => {
     const strap = await strapOn({ heartRate: RESPONSIVE, rider: { power: watts(100) } });
     const resting = strap.second() ?? 0;
     strap.bench
       .device(STRAP)
       .script({ kind: 'heart-rate-readings', values: [0, 255, resting + 60, 300] });
-    expect(strap.run(5)).toEqual([0, 255, resting + 60, 300, resting]);
+    // #4284: 255 and 300 are above MAX_PLAUSIBLE_HEART_RATE_BPM, so the
+    // profile drops them; 0 and the jump are plausible on the wire and arrive.
+    expect(strap.run(5)).toEqual([0, undefined, resting + 60, undefined, resting]);
   });
 
   it('a strap off the chest notifies "not detected", which the decoder drops, for its whole absence', async () => {

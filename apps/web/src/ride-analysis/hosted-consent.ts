@@ -81,6 +81,18 @@ export const HOSTED_KEY_SEALED_ONLY =
   'Your key is sealed on this device so that only your instance can open it, and is accepted ' +
   'only over that sealed connection, never in plain text. This device does not keep it.';
 
+/**
+ * **The record of what was sent** — #1741, ADR 0046 D-10 and D-12. ⚠️ **DRAFT
+ * until the owner approves it**, as the issue asks. The instance keeps it with
+ * the analysis (`apps/instance` §`analysis/sent-log.ts`), and the ride's page
+ * shows it (`SentRecordSection.tsx`).
+ */
+export const HOSTED_SENT_RECORD =
+  'Your instance keeps a record of what it sends this service for each ride analysis — every ' +
+  "request, after masking, and when — with that analysis, and you can read it on the ride's " +
+  "page. The side camera's measurements are not kept in it: it says only that they were sent. " +
+  "The record is in your account's export there, and is erased with the analysis.";
+
 /** The hosted consent, as the Instance screen shows it for one endpoint. */
 export interface HostedInstanceConsent {
   readonly headline: string;
@@ -132,6 +144,7 @@ export function hostedInstanceConsent(endpoint: string): HostedInstanceConsent {
         'containing none of your data, to check it answers.',
       "If the service's address changes, you are asked again before anything is sent to the new " +
         'one.',
+      HOSTED_SENT_RECORD,
     ],
     notNeeded:
       'You do not need this. Everything else in the app works without it, and a model your ' +

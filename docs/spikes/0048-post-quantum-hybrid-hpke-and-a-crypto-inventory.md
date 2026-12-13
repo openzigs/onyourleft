@@ -368,3 +368,40 @@ printed `{"supported_groups":["0x11ec","0x001d","0x0017","0x001e","0x0018","0x00
 
 The X-Wing probe's output on 2026-12-07: with no flip, `pk MATCH, ss MATCH` for all three vectors; with
 `FLIP=ct`, `pk MATCH, ss DIFFER` for all three; with `FLIP=seed`, `pk DIFFER, ss DIFFER` for all three.
+
+## Follow-up notes
+
+These notes are added after the spike. Each one is dated, and none of them edits a finding above.
+
+### 2026-12-10 — `cloudflared`'s post-quantum default ([#3915](https://github.com/openzigs/onyourleft/issues/3915))
+
+§2.2's row for **`cloudflared` to the edge** said the release that made a post-quantum hybrid the
+default was not confirmed. For the pinned `cloudflare/cloudflared:2026.11.2` it is now confirmed:
+**the tunnel offers `X25519MLKEM768` first, by default, on both QUIC and HTTP/2.**
+
+- **Read 2026-12-10**, `cloudflared`'s `RELEASE_NOTES`:
+  - 2024.1.0, "TUN-7970: Default to enable post quantum encryption for quic transport".
+  - 2026.5.0, "TUN-10413: Centralize TLS curve configuration in crypto/ and adopt X25519MLKEM768
+    for QUIC/H2".
+- **Read 2026-12-10**, the source at tag `2026.11.2`:
+  - `crypto/curves.go` has two lists. The default mode, `PostQuantumPrefer` (the zero value in
+    `features/features.go`), offers `X25519MLKEM768`, then `P256Kyber768Draft00`, then `CurveP256`.
+    `--post-quantum` (`PostQuantumStrict`) drops `CurveP256`.
+  - `supervisor/tunnel.go` applies the list before the handshake in both `serveQUIC` and the
+    HTTP/2 path.
+- **Observed 2026-12-10** with the pinned image on an arm64 development machine, against
+  account-less quick tunnels:
+  - The default run logged `Tunnel connection curve preferences: [X25519MLKEM768 CurveID(65074)
+    CurveP256]` and registered over QUIC.
+  - `--post-quantum` runs, which offer no classical group, logged `[X25519MLKEM768
+    CurveID(65074)]` and registered over QUIC and over HTTP/2. So Cloudflare's edge completes a
+    hybrid handshake on both transports.
+  - The group the edge chose was not logged, so it is inferred: it is one of the two hybrid groups,
+    and `X25519MLKEM768` is the one offered first.
+- **What follows**: no bump and no flag. The compose file leaves `--post-quantum` off, so the
+  default list, with `CurveP256` after the hybrid groups, is what runs. The source's own comment on
+  that mode is "Prefer post quantum, but fallback if connection cannot be established". Whether a
+  failed hybrid handshake makes `cloudflared` try again with a classical group alone was not read.
+  The home guide (`docs/self-hosting/home-machine.md`, step 3b) says the same, and
+  `apps/instance/src/home-compose.test.ts` fails a pin older than 2026.5.0.
+- **Still the subject of ADR 0109, not this note**: what Cloudflare's edge sees in clear.

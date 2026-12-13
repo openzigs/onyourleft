@@ -30,6 +30,7 @@
  */
 
 import { useCallback, useEffect, useId, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { KeptVisible } from '../design/KeptVisible';
@@ -105,6 +106,7 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
   const reasoningId = useId();
   const reasoningHintId = useId();
   const consentId = useId();
+  const heading = usePanelHeading('oyl-hosted-service');
 
   /** Run one press: redraw from what the instance answered, or say why it did not. */
   const run = useCallback(
@@ -200,8 +202,8 @@ export function HostedServicePanel({ port }: { readonly port: HostedSettingsPort
         : hostedInstanceConsent(heldKey.origin);
 
   return (
-    <section className="oyl-panel" aria-labelledby="oyl-hosted-service">
-      <h2 id="oyl-hosted-service">{HOSTED_PANEL_HEADING}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{HOSTED_PANEL_HEADING}</h2>
       {/* What this is and that nothing goes anywhere yet — never tucked (#666). */}
       <KeptVisible>
         <p>{HOSTED_PANEL_LEAD}</p>

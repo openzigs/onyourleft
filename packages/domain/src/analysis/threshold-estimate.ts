@@ -17,14 +17,29 @@
  * so that a screen quoting them and this function computing with them cannot
  * disagree.
  *
- * ## A gap is never zero
+ * ## A gap is never zero, and a short one is allowed — D3
  *
- * The best averages come from `power-duration.ts` §`bestMeanPower`, never from
- * a second implementation, so its gap rule is this module's too: a window that
- * is not entirely covered by real samples yields no effort. A dropout in the
- * best minute therefore takes that minute out of the running rather than
- * scoring its missing seconds as zero watts (`zones.ts` Rule 2), and the
- * estimate comes from the best minute power was actually heard for.
+ * A missing second is never scored as zero watts (`zones.ts` Rule 2) and is
+ * never filled in. Since Owner decision D3 (2026-12-06, #3835) a window need
+ * not be whole to give an estimate:
+ *
+ * 1. **A short gap.** A window with at least {@link PRESENT_SHARE_NEEDED} of
+ *    its seconds present (55 of a ramp's 60; 1100 of the 20-minute test's
+ *    1200) gives an estimate from the mean of **the present seconds only**.
+ *    The estimate says how many it was made from (`presentSeconds`), so a
+ *    screen can say "from 57 of 60 seconds".
+ * 2. **A bigger gap where the effort peaked.** The effort peaks in its last
+ *    window — a ramp's last minute, a 20-minute test's whole effort. When that
+ *    window has fewer seconds present than rule 1 needs there is no estimate,
+ *    whatever the earlier windows hold: an earlier, easier minute would be a
+ *    headline number about the warm-up end of the ramp. A ramp instead gets a
+ *    `salvage`, from the best **whole** minute recorded (`power-duration.ts`
+ *    §`bestMeanPower`, whose gap rule is that a window not entirely covered
+ *    yields nothing), which a screen calls probably low and never shows as
+ *    the headline. A 20-minute test has no second window, so no salvage.
+ * 3. **No estimate.** The refusal names the window whose gap refused it
+ *    (`peakWindow`), so the app can say which kind of gap it was: the app
+ *    paused, or the sensor gone quiet.
  *
  * ## Refuse an unfinished test, rather than guess from it
  *
@@ -133,6 +148,17 @@ export const THRESHOLD_TEST_RULES: Readonly<Record<ThresholdTestKind, ThresholdT
   },
 };
 
+/**
+ * D3: the share of a window's seconds that must hold power for an estimate to
+ * be made from it — 55 of 60. The same proportion for both tests.
+ */
+export const PRESENT_SHARE_NEEDED = 55 / 60;
+
+/** The seconds of a `windowSeconds` window that must be present: 55 of 60, 1100 of 1200. */
+export function presentSecondsNeeded(windowSeconds: number): number {
+  return Math.ceil(windowSeconds * PRESENT_SHARE_NEEDED - DUST);
+}
+
 /** Of the estimate: a ramp step smaller than this share gives `'steps-small'`. */
 export const RAMP_STEP_SHARE_SMALL = 0.045;
 /** Of the estimate: a ramp step larger than this share gives `'steps-large'`. */
@@ -185,6 +211,12 @@ export type ThresholdEstimate =
        */
       readonly range: { readonly low: Watts; readonly high: Watts | undefined };
       readonly caveats: readonly EstimateCaveat[];
+      /**
+       * D3: the seconds of the {@link windowSeconds} window that held power,
+       * and that {@link basis} is the mean of. Fewer than the window when the
+       * estimate was made with a short gap.
+       */
+      readonly presentSeconds: number;
     }
   | {
       readonly kind: 'refused';
@@ -192,7 +224,27 @@ export type ThresholdEstimate =
       /** Whole seconds of the effort that the recording holds. */
       readonly riddenSeconds: number;
       readonly reason: string;
+      /**
+       * `'power-dropout'` only: the window the effort peaked in, whose gap
+       * refused it, as sample indices `[from, to)` of the recording's series.
+       */
+      readonly peakWindow?: { readonly from: number; readonly to: number } | undefined;
+      /**
+       * `'power-dropout'` on a ramp only, where a whole minute was recorded:
+       * the estimate from the best whole minute. Probably low, because the
+       * minute the effort peaked in is not among them. Never a headline.
+       */
+      readonly salvage?: Salvage | undefined;
     };
+
+/** D3 rule 2: a probably-low figure from the best whole window recorded. */
+export interface Salvage {
+  /** The multiplier × {@link basis}, in whole watts. */
+  readonly thresholdPower: Watts;
+  /** The best whole window's average. */
+  readonly basis: Watts;
+  readonly windowSeconds: number;
+}
 
 /**
  * Estimate threshold power from a threshold test's recording.
@@ -220,17 +272,27 @@ export function estimateThreshold(
     };
   }
 
-  const best = bestMeanPower(recording.power.slice(first, last), rule.windowSeconds);
-  if (best === undefined) {
+  const effort = recording.power.slice(first, last);
+  const need = presentSecondsNeeded(rule.windowSeconds);
+  // D3 rule 2: the effort peaks in its last window, and that window decides.
+  const peakFrom = effort.length - rule.windowSeconds;
+  if (presentIn(effort, peakFrom, effort.length) < need) {
+    const salvage = test === 'ramp' ? salvageOf(effort, rule) : undefined;
     return {
       kind: 'refused',
       why: 'power-dropout',
       riddenSeconds: ridden,
       reason:
-        `No ${windowText(rule.windowSeconds)} stretch of the test has power in every second, so no ` +
-        'estimate is made: a dropout is never counted as zero watts.',
+        `The ${windowText(rule.windowSeconds)} stretch where the test peaked has power in fewer ` +
+        `than ${String(need)} of its ${String(rule.windowSeconds)} seconds, so no estimate is ` +
+        'made: a dropout is never counted as zero watts.',
+      peakWindow: { from: first + peakFrom, to: last },
+      ...(salvage === undefined ? {} : { salvage }),
     };
   }
+  // The peak window qualifies, so some window does and `found` is defined.
+  const found = bestPresentMean(effort, rule.windowSeconds, need);
+  const best = found?.mean ?? 0;
   if (best <= 0) {
     return {
       kind: 'refused',
@@ -245,7 +307,7 @@ export function estimateThreshold(
   return {
     kind: atLeast ? 'at-least' : 'estimate',
     thresholdPower,
-    basis: best,
+    basis: watts(best),
     windowSeconds: rule.windowSeconds,
     multiplier: rule.multiplier,
     range: {
@@ -253,6 +315,61 @@ export function estimateThreshold(
       high: atLeast ? undefined : watts(outwardUp(best * rule.rangeHigh)),
     },
     caveats: test === 'ramp' ? stepCaveats(recording.stepWatts, thresholdPower) : [],
+    presentSeconds: found?.present ?? rule.windowSeconds,
+  };
+}
+
+/** How many samples of `series[from, to)` hold power. */
+function presentIn(series: PowerSeries, from: number, to: number): number {
+  let count = 0;
+  for (let index = Math.max(0, from); index < to; index += 1) {
+    if (series[index] !== undefined) count += 1;
+  }
+  return count;
+}
+
+/**
+ * D3 rule 1: the best mean of the PRESENT seconds of any `windowSeconds`
+ * window with at least `need` of them present, and how many that was. A
+ * missing second is left out of the mean, never counted as zero. One pass,
+ * with a rolling sum and count, as `bestMeanPower` keeps.
+ */
+function bestPresentMean(
+  series: PowerSeries,
+  windowSeconds: number,
+  need: number,
+): { readonly mean: number; readonly present: number } | undefined {
+  let best: { mean: number; present: number } | undefined;
+  let sum = 0;
+  let present = 0;
+  for (let index = 0; index < series.length; index += 1) {
+    const sample = series[index];
+    if (sample !== undefined) {
+      sum += sample;
+      present += 1;
+    }
+    const leaving = index - windowSeconds;
+    const gone = leaving >= 0 ? series[leaving] : undefined;
+    if (gone !== undefined) {
+      sum -= gone;
+      present -= 1;
+    }
+    if (leaving + 1 >= 0 && present >= need) {
+      const mean = sum / present;
+      if (best === undefined || mean > best.mean) best = { mean, present };
+    }
+  }
+  return best;
+}
+
+/** D3 rule 2: the probably-low figure from the best whole window, if one was recorded. */
+function salvageOf(effort: PowerSeries, rule: ThresholdTestRule): Salvage | undefined {
+  const whole = bestMeanPower(effort, rule.windowSeconds);
+  if (whole === undefined || whole <= 0) return undefined;
+  return {
+    thresholdPower: watts(Math.round(whole * rule.multiplier)),
+    basis: whole,
+    windowSeconds: rule.windowSeconds,
   };
 }
 

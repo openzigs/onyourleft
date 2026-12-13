@@ -73,7 +73,8 @@ function expectTargets(where: string): void {
 }
 
 async function open(scripted: ReturnType<typeof scriptedInstance>): Promise<void> {
-  globalThis.location.hash = '#/settings/instance';
+  // #3650: once connected, the section that holds the panel; before, the one flow.
+  globalThis.location.hash = '#/settings/instance/selected/card';
   mounted = await mount(<AppShell capabilities={NO_BLUETOOTH} instance={scripted.port} />);
   await settle();
 }
@@ -151,7 +152,8 @@ describe('the instance card’s scanner, open (#2785)', () => {
       schedule: () => () => undefined,
     });
     if (agreed) controller.agree({ acknowledgedBystanders: true, allowLocal: true });
-    globalThis.location.hash = '#/settings/instance';
+    // #3650: once connected, the section that holds the panel; before, the one flow.
+    globalThis.location.hash = '#/settings/instance/selected/card';
     mounted = await mount(
       <AppShell capabilities={NO_BLUETOOTH} instance={scripted.port} camera={controller} />,
     );

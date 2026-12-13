@@ -74,8 +74,10 @@ export interface DataSafetyAnswer {
  * convenience: no analytics, and nothing sent anywhere a rider did not
  * choose. A reviewer who remembers "every row but seven is `collected:
  * false`" is reading the old file: since #778 answered sync (#1195), ten
- * rows are collected and three — Email address, App activity and Audio —
- * are not; `data-safety.test.ts` lists them. ⚠️ "Phase 1 has no server" was the
+ * rows were collected and three — Email address, App activity and Audio —
+ * were not; since #3754 (the recovery address of #3742) Email address is
+ * collected too, so eleven are and two are not; `data-safety.test.ts` lists
+ * them. ⚠️ "Phase 1 has no server" was the
  * reason this line gave until ADR 0036 lifted owner decision D6; an instance is
  * now something a rider may connect to, and the three rows #777 moved say
  * what that sends. Play's definition of
@@ -398,10 +400,22 @@ export const DATA_SAFETY_DECLARATION: readonly DataSafetyAnswer[] = [
     why: 'only when the rider connects to an instance (#777): the instance creates an account for the rider and a sign-in session for this device, which the app sends back to it with each request so it knows who is asking. Where an instance offers voice chat on Discord (#794), a rider who links their Discord account has their Discord id kept by the instance with their account. Nothing is sent until the rider presses Connect',
   },
   {
+    // ⚠️ **Re-answered by #3754, and the answer CHANGED — collected: true.**
+    // A reviewer who remembers "the app has no email field anywhere" is
+    // reading the old file: #3742 (PR #3747) added an optional recovery
+    // address on the Instance screen, and #3509 a sign-up step that asks for
+    // an address where an instance requires one. Both go to the rider's
+    // instance sealed (ADR 0047), and only there. `shared: false`: the
+    // instance is the rider's or ours, and the mail service the project's
+    // hosted instance sends its mail through is our service provider, which
+    // Play's definition of sharing excludes. Optional: the app works with no
+    // instance at all, and no address is asked for until the rider gives one.
     dataType: 'Personal info — Email address',
-    collected: false,
+    collected: true,
     shared: false,
-    why: 'the app has no email field anywhere. An instance’s operator may offer email recovery of an account, but this app sends no email address to an instance (#773, #777)',
+    optional: true,
+    purposes: ['Account management'],
+    why: 'only if the rider gives one, and only to an instance they connected to: a recovery address they add under Recovery addresses on the Instance screen (#3742), or the address an instance that requires one asks for when a new rider signs up (#3509). It is sealed on the device for that instance alone (ADR 0047), which keeps it with the rider’s account and mails a single-use code to it — when it is given, and when the rider asks to recover their account by mail. The rider clears a recovery address with its Clear button, and every address goes with their account when it is erased. It is never shared with a third party: the project’s own instance sends its mail through a mail service acting for us as our service provider. An instance that sends no mail keeps no recovery address',
   },
   {
     // ⚠️ **Re-answered by #778 for sync (#1195), and the answer CHANGED —
@@ -668,6 +682,8 @@ export const DATA_PATHS: readonly DataPath[] = [
       'Health and fitness — fitness info',
       'Personal info — Name',
       'Personal info — User IDs',
+      // #3742, #3754: a recovery address and a sign-up address, sealed.
+      'Personal info — Email address',
       'Device or other IDs',
       // #778, #1195: what a sync sends — a ride's file, positions and heart
       // rate included, the rider's documents and their own text. Sealed

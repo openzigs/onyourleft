@@ -31,7 +31,8 @@ class FakeCache {
   /** Every URL `addAll` was asked for, in order, including ones that failed. */
   readonly requested: string[] = [];
 
-  constructor(private readonly network: (url: string) => Response | undefined) {}
+  /** The network of the scope that holds this cache now: `adopt` moves it (#2254). */
+  constructor(public network: (url: string) => Response | undefined) {}
 
   async addAll(urls: readonly string[]): Promise<void> {
     // Two-phase, like the real one: fetch everything, and only then write. A
@@ -52,8 +53,33 @@ class FakeCache {
     return Promise.resolve();
   }
 
+  /**
+   * Every `Response` this cache's `match` handed out (#4150).
+   *
+   * A real `match` returns a new `Response` each time, and Chromium marks it as
+   * read from Cache Storage: a script answered with that object gets its V8 code
+   * cache written back into the entry. The worker must answer with a copy, so a
+   * test asks whether what it answered with is one of these.
+   */
+  readonly matched = new WeakSet<Response>();
+
   match(url: string): Promise<Response | undefined> {
-    return Promise.resolve(this.entries.get(url));
+    const held = this.entries.get(url);
+    if (held === undefined) {
+      return Promise.resolve(undefined);
+    }
+    const response = held.clone();
+    this.matched.add(response);
+    return Promise.resolve(response);
+  }
+
+  keys(): Promise<Request[]> {
+    return Promise.resolve([...this.entries.keys()].map((url) => new Request(url)));
+  }
+
+  /** What Chromium does to an entry whose side-data write did not finish (#2254). */
+  delete(url: string): Promise<boolean> {
+    return Promise.resolve(this.entries.delete(url));
   }
 }
 
@@ -170,9 +196,12 @@ export class FakeWorkerScope implements WorkerScope {
    */
   async dispatchFetch(request: Request): Promise<Response | undefined> {
     let responded: Response | Promise<Response> | undefined;
+    const waited: Promise<unknown>[] = [];
     const event: FetchEventLike = {
       request,
-      waitUntil: () => undefined,
+      waitUntil: (promise) => {
+        waited.push(promise);
+      },
       respondWith: (response) => {
         responded = response;
       },
@@ -180,7 +209,11 @@ export class FakeWorkerScope implements WorkerScope {
     for (const listener of this.listeners.get('fetch') ?? []) {
       (listener as (event: FetchEventLike) => void)(event);
     }
-    return responded === undefined ? undefined : await responded;
+    const response = responded === undefined ? undefined : await responded;
+    // What the handler kept the worker alive for, as a real worker would stay
+    // alive for it: #2254's repair is the only such work.
+    await Promise.all(waited);
+    return response;
   }
 
   dispatchMessage(data: unknown): void {
@@ -190,9 +223,15 @@ export class FakeWorkerScope implements WorkerScope {
     }
   }
 
-  /** What one cache holds, transplanted from another scope. */
+  /**
+   * What one cache holds, transplanted from another scope.
+   *
+   * The caches then fill from THIS scope's network: a worker restarted offline
+   * over a cache filled online must not be able to reach the old network.
+   */
   adopt(from: FakeWorkerScope): void {
     for (const [name, cache] of from.caches_) {
+      cache.network = this.answer;
       this.caches_.set(name, cache);
     }
   }
@@ -202,9 +241,19 @@ export class FakeWorkerScope implements WorkerScope {
     return [...this.caches_.keys()];
   }
 
+  /** Whether `response` is an object one cache's `match` returned (#4150). */
+  matchedFrom(name: string, response: Response): boolean {
+    return this.caches_.get(name)?.matched.has(response) ?? false;
+  }
+
   /** What one cache holds, by URL. */
   cached(name: string): string[] {
     return [...(this.caches_.get(name)?.entries.keys() ?? [])];
+  }
+
+  /** Every URL one cache's `addAll` was asked for, including ones that failed. */
+  requested(name: string): string[] {
+    return [...(this.caches_.get(name)?.requested ?? [])];
   }
 }
 

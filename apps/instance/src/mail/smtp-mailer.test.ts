@@ -422,11 +422,16 @@ describe('the global daily send budget (#3734, #3508’s ruling of 2026-12-04)',
       // The share the confirmations could not reach is the recovery code's…
       await code();
       await expect(code()).rejects.toBeInstanceOf(MailBudgetSpent);
+      // A rename's notice (#4149) stops where a code does: the last place is
+      // the notice of a recovery's alone (the Fable review of #4252)…
+      await expect(
+        mailer.notice(ADDRESS, recoveryNoticeText(['username_set'], 1_790_000_000), 'recovery'),
+      ).rejects.toBeInstanceOf(MailBudgetSpent);
       // …and the last of the budget is the notice's.
       await notice();
       await expect(notice()).rejects.toBeInstanceOf(MailBudgetSpent);
       expect(server.connections()).toBe(4);
-      expect(counters).toMatchObject({ sent: 4, refused: 3 });
+      expect(counters).toMatchObject({ sent: 4, refused: 4 });
     } finally {
       await store.close();
     }

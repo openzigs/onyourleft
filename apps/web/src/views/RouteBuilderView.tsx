@@ -141,7 +141,7 @@ import { hrefForSelection, routeById } from '../shell/routes';
  *
  * ## The map — #2006
  *
- * Under the list's buttons, the published basemap (ADR 0062) is the second
+ * Above the list, the published basemap (ADR 0062) is the second
  * way: a tap adds a waypoint there, a marker drags, and pulling the line
  * between two waypoints puts a new one where it is let go
  * (`routing/map-edit.ts` decides which leg). The first waypoint the list adds
@@ -211,6 +211,18 @@ import { hrefForSelection, routeById } from '../shell/routes';
  * when the loop is under or over it (`routing/loop.ts`). A line that ends where
  * it starts is saved as a loop, and the screen says so before and after the
  * save.
+ *
+ * ## Drawn with a finger — #3183
+ *
+ * The UI evaluation of PR 3149 drew routes on the tablet. Each marker is now
+ * a 48 px target round its 28 px disc (`theme.css` §`.oyl-map__waypoint`); a
+ * tap on one selects it, as its list row does, and *Delete waypoint N*
+ * appears in the row of buttons; that row is UNDER the map, because its
+ * buttons appear as the route grows and above the map they moved it under the
+ * finger. Every control here is 48 px and 8 px from the next
+ * (`theme.css` §`.oyl-planner`), and the line carries chevrons on the right
+ * of the way it runs, so the two legs of an out-and-back are told apart
+ * (`map/direction-arrows.ts`).
  *
  * ## What this screen is careful about
  *
@@ -466,6 +478,8 @@ export function RouteBuilderView({
   const units = useUnits();
 
   const draft = history.present;
+  /** Where the selected waypoint is in the list, or -1: an undo can take it away (#3183). */
+  const selectedIndex = draft.waypoints.findIndex((waypoint) => waypoint.id === selected);
   /** With no routing service a new leg is a straight line (#2006). */
   const newLegMode: LegMode = provider === undefined ? 'freehand' : 'snapped';
 
@@ -632,9 +646,20 @@ export function RouteBuilderView({
       const leg = nearestLeg(draft, from);
       if (leg !== undefined) apply(insertWaypoint(draft, leg, to));
     },
+    // #3183: a tap on a marker selects it, as its list row does, so its moves
+    // and its Delete are offered.
+    selectWaypoint: (id) => {
+      setSelected(id);
+    },
   };
   const geometry = useMemo(() => draftGeometry(draft), [draft]);
-  const markers = useMemo(() => mapWaypoints(draft), [draft]);
+  const markers = useMemo(
+    () =>
+      mapWaypoints(draft).map((waypoint) =>
+        waypoint.id === selected ? { ...waypoint, selected: true } : waypoint,
+      ),
+    [draft, selected],
+  );
   const onView = useCallback((view: MapView | undefined) => {
     mapView.current = view;
   }, []);
@@ -821,7 +846,7 @@ export function RouteBuilderView({
         the legs, the routing, the figures and the save — in the order they
         are read. One column below the breakpoint.
       */}
-      <div className="oyl-sections oyl-sections--pair">
+      <div className="oyl-sections oyl-sections--pair oyl-planner">
         <div>
           {/* #1013: how waypoints work and the keyboard are the section's help, so
         an empty route keeps its one line, "No waypoints yet". */}
@@ -840,97 +865,6 @@ export function RouteBuilderView({
           >
             Waypoints
           </SectionHeading>
-
-          {/*
-        ⚠️ **A control that cannot act is absent, not disabled.**
-        `design/Button.tsx` states the rule and #48's first criterion is behind
-        it: a disabled button leaves the tab order, so a keyboard user never
-        reaches it and never hears why. There is nothing to explain here either
-        — "Undo" with nothing to undo is not a thing a rider is owed a sentence
-        about — so these simply appear when they mean something.
-      */}
-          <div>
-            <Button onClick={place}>Add a waypoint</Button>
-            {canUndo(history) ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setHistory(undo(history));
-                }}
-              >
-                Undo
-              </Button>
-            ) : null}
-            {canRedo(history) ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setHistory(redo(history));
-                }}
-              >
-                Redo
-              </Button>
-            ) : null}
-            {draft.waypoints.length >= 2 ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  apply(reverse(draft));
-                }}
-              >
-                Reverse
-              </Button>
-            ) : null}
-            {/* #2102: a new last waypoint where the first is, so the line ends where it starts. */}
-            {canCloseLoop(draft) ? (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  apply(closeLoop(draft, newLegMode));
-                  loopHeading.current?.focus();
-                }}
-              >
-                Close the loop
-              </Button>
-            ) : null}
-            {clearArmed ? (
-              <>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    apply(clear(draft));
-                    setSelected(undefined);
-                    setClearArmed(false);
-                  }}
-                >
-                  Yes, clear the route
-                </Button>
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setClearArmed(false);
-                  }}
-                >
-                  Keep the route
-                </Button>
-              </>
-            ) : isEmpty(draft) ? null : (
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  setClearArmed(true);
-                }}
-              >
-                Clear
-              </Button>
-            )}
-          </div>
-
-          {clearArmed ? (
-            <StatusMessage tone="warning" label="Clear the whole route?">
-              This removes all {String(draft.waypoints.length)} waypoints. Undo brings them back.
-            </StatusMessage>
-          ) : null}
 
           {/* Only over a map there is to tap: with no basemap, or offline with
               tiles on, the panel says why there is none instead. */}
@@ -1037,6 +971,116 @@ export function RouteBuilderView({
             </>
           )}
 
+          {/*
+        #3183: under the map, not above it. These appear as the route grows —
+        Undo with the first waypoint, Reverse with the second, Close the loop
+        with the third — and above the map the row wrapped and the map dropped
+        45 px between one tap and the next, so a second tap landed 45 px from
+        where it was aimed. Nothing above the map changes height while a route
+        is drawn: the strip keeps its slot (#3185), and these are below it.
+
+        ⚠️ **A control that cannot act is absent, not disabled.**
+        `design/Button.tsx` states the rule and #48's first criterion is behind
+        it: a disabled button leaves the tab order, so a keyboard user never
+        reaches it and never hears why. There is nothing to explain here either
+        — "Undo" with nothing to undo is not a thing a rider is owed a sentence
+        about — so these simply appear when they mean something.
+      */}
+          <div className="oyl-planner__actions">
+            <Button onClick={place}>Add a waypoint</Button>
+            {/* #3183: a tap on a marker selects it, and its Delete is here, beside the map. */}
+            {selectedIndex === -1 ? null : (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  apply(deleteWaypoint(draft, draft.waypoints[selectedIndex]!.id));
+                  setSelected(undefined);
+                }}
+              >
+                {`Delete waypoint ${String(selectedIndex + 1)}`}
+              </Button>
+            )}
+            {canUndo(history) ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setHistory(undo(history));
+                }}
+              >
+                Undo
+              </Button>
+            ) : null}
+            {canRedo(history) ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setHistory(redo(history));
+                }}
+              >
+                Redo
+              </Button>
+            ) : null}
+            {draft.waypoints.length >= 2 ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  apply(reverse(draft));
+                }}
+              >
+                Reverse
+              </Button>
+            ) : null}
+            {/* #2102: a new last waypoint where the first is, so the line ends where it starts. */}
+            {canCloseLoop(draft) ? (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  apply(closeLoop(draft, newLegMode));
+                  loopHeading.current?.focus();
+                }}
+              >
+                Close the loop
+              </Button>
+            ) : null}
+            {clearArmed ? (
+              <>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    apply(clear(draft));
+                    setSelected(undefined);
+                    setClearArmed(false);
+                  }}
+                >
+                  Yes, clear the route
+                </Button>
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setClearArmed(false);
+                  }}
+                >
+                  Keep the route
+                </Button>
+              </>
+            ) : isEmpty(draft) ? null : (
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setClearArmed(true);
+                }}
+              >
+                Clear
+              </Button>
+            )}
+          </div>
+
+          {clearArmed ? (
+            <StatusMessage tone="warning" label="Clear the whole route?">
+              This removes all {String(draft.waypoints.length)} waypoints. Undo brings them back.
+            </StatusMessage>
+          ) : null}
+
           {/* #3185: the profile under the map, and its table one press away. */}
           {elevation === undefined ? null : (
             <RenderBoundary fallback={gradientTable}>
@@ -1051,7 +1095,7 @@ export function RouteBuilderView({
           {isEmpty(draft) ? (
             <p>No waypoints yet. Add one to start a route.</p>
           ) : (
-            <ol>
+            <ol className="oyl-planner__waypoints">
               {draft.waypoints.map((waypoint, index) => (
                 <li key={waypoint.id}>
                   {/*
@@ -1163,38 +1207,40 @@ export function RouteBuilderView({
                       {leg.failure?.retryable === true ? ' This one is worth trying again.' : ''}
                     </td>
                     <td>
-                      {/* #2006's owner review: with no routing service a leg cannot
-                      follow roads, so the offer is absent (`Button.tsx`'s rule
-                      for a control that cannot act). A snapped leg restored with
-                      none can still be drawn freehand. */}
-                      {provider !== undefined || leg.mode === 'snapped' ? (
+                      <div className="oyl-planner__leg-actions">
+                        {/* #2006's owner review: with no routing service a leg cannot
+                        follow roads, so the offer is absent (`Button.tsx`'s rule
+                        for a control that cannot act). A snapped leg restored with
+                        none can still be drawn freehand. */}
+                        {provider !== undefined || leg.mode === 'snapped' ? (
+                          <Button
+                            variant="secondary"
+                            onClick={() => {
+                              apply(
+                                setLegMode(
+                                  draft,
+                                  index,
+                                  leg.mode === 'snapped' ? 'freehand' : 'snapped',
+                                ),
+                              );
+                            }}
+                          >
+                            {leg.mode === 'snapped'
+                              ? `Draw leg ${String(index + 1)} freehand`
+                              : `Follow roads on leg ${String(index + 1)}`}
+                          </Button>
+                        ) : null}
+                        {/* #2006: the list's way to do what pulling the line does. */}
                         <Button
                           variant="secondary"
                           onClick={() => {
-                            apply(
-                              setLegMode(
-                                draft,
-                                index,
-                                leg.mode === 'snapped' ? 'freehand' : 'snapped',
-                              ),
-                            );
+                            const middle = legMidpoint(draft, index);
+                            if (middle !== undefined) apply(insertWaypoint(draft, index, middle));
                           }}
                         >
-                          {leg.mode === 'snapped'
-                            ? `Draw leg ${String(index + 1)} freehand`
-                            : `Follow roads on leg ${String(index + 1)}`}
+                          {`Add a waypoint halfway along leg ${String(index + 1)}`}
                         </Button>
-                      ) : null}
-                      {/* #2006: the list's way to do what pulling the line does. */}
-                      <Button
-                        variant="secondary"
-                        onClick={() => {
-                          const middle = legMidpoint(draft, index);
-                          if (middle !== undefined) apply(insertWaypoint(draft, index, middle));
-                        }}
-                      >
-                        {`Add a waypoint halfway along leg ${String(index + 1)}`}
-                      </Button>
+                      </div>
                     </td>
                   </tr>
                 ))}

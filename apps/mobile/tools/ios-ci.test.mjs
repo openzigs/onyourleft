@@ -1065,7 +1065,17 @@ describe('the `ios` job of rules.yml — #1756', () => {
   });
 
   it('goes red when the required check stops waiting for it', () => {
-    const altered = WORKFLOW.replace(/, ios\]$/m, ']');
+    // `ios` taken out of the list wherever it stands in it (#3879): a list
+    // that merely puts it somewhere other than last is not this failure.
+    const altered = WORKFLOW.replace(
+      /^( {4}needs: \[)(.*)\]$/m,
+      (_line, head, list) =>
+        `${head}${String(list)
+          .split(',')
+          .map((id) => id.trim())
+          .filter((id) => id !== 'ios')
+          .join(', ')}]`,
+    );
     expect(altered).not.toBe(WORKFLOW);
     expect(iosJobProblems(altered)).toEqual(['the required `rules` job does not need `ios`']);
   });

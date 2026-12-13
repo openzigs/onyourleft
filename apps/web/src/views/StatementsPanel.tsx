@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useId, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { Button } from '../design/Button';
 import { StatusMessage } from '../design/StatusMessage';
@@ -317,6 +318,7 @@ export function StatementsPanel({
 }): JSX.Element | null {
   const [statements, setStatements] = useState<readonly RiderStatement[]>([]);
   const [sent, setSent] = useState(false);
+  const heading = usePanelHeading('oyl-instance-statements');
   const read = useCallback(async (): Promise<void> => {
     const answer = await port.read();
     if (answer.kind === 'statements') setStatements(answer.statements);
@@ -326,8 +328,8 @@ export function StatementsPanel({
   }, [read]);
   if (statements.length === 0) return null;
   return (
-    <section className="oyl-panel" aria-labelledby="oyl-instance-statements">
-      <h2 id="oyl-instance-statements">{STATEMENTS_HEADING}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{STATEMENTS_HEADING}</h2>
       {sent ? (
         <StatusMessage tone="success" live>
           {APPEAL_TEXT.sent}

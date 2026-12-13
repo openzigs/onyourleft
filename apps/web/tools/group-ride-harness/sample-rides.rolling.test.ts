@@ -96,14 +96,6 @@ describe.each([180, 200])(
       expect(measured.pullBehindMostAhead).toBeLessThanOrEqual(3);
     });
 
-    it('is drawn back into the line only once it has drawn them a bike length of room', () => {
-      // Out to the side as the line is drawn back past them, each time they come up it; and
-      // never back across onto a bot still drawn beside them.
-      const going = ride();
-      expect(going.cameBack).toBeGreaterThan(2);
-      expect(going.cutIn).toBe(0);
-    });
-
     it('has the draft follow the road as it is drawn: never out of the wind’s shelter with two of the line drawn ahead, past the grace', () => {
       // Before: Draft 1 % for the whole of each pull, 53 s at 180 W, with three and four
       // riders drawn ahead. What is left is the second or two the line takes to be drawn

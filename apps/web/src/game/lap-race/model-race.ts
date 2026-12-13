@@ -299,6 +299,10 @@ interface RaceRead {
  * ahead and the course ahead the model is shown are the road each bot reads,
  * where it is drawn.
  * @param seed - the race's own seed: each bot's misread of the line.
+ * @param riderDrafts - the rider's own *Draft* (#2967, `ride-race.ts`
+ * §`LapRaceRide.riderDrafts`). Off, the rider is read as not drafting, the
+ * same 1 the simulation and the HUD ride them at (#3539); the bots' own
+ * drafting is read as before.
  * @param riderWattsPerKilogram - the rider's power as the bots read it, or `null`.
  *
  * @test-facing Until #2836 this was what the ask sent, and production named
@@ -313,10 +317,12 @@ export function modelTacticsRaceOf(
   road: BotRoad,
   seed: number,
   draft: boolean,
+  riderDrafts: boolean,
   riderWattsPerKilogram: number | null,
   quietSinceMs: number,
 ): ModelTacticsRace | undefined {
-  return readRace(race, bots, road, seed, draft, riderWattsPerKilogram, quietSinceMs)?.view;
+  return readRace(race, bots, road, seed, draft, riderDrafts, riderWattsPerKilogram, quietSinceMs)
+    ?.view;
 }
 
 function readRace(
@@ -325,6 +331,7 @@ function readRace(
   road: BotRoad,
   seed: number,
   draft: boolean,
+  riderDrafts: boolean,
   riderWattsPerKilogram: number | null,
   quietSinceMs: number,
 ): RaceRead | undefined {
@@ -421,7 +428,12 @@ function readRace(
         riderAhead === undefined ? null : wholeMetres(riderAhead.effortDistance - riderDistance),
       gapBehindM:
         riderBehind === undefined ? null : wholeMetres(riderDistance - riderBehind.effortDistance),
-      drafting: rider !== undefined && riderAt !== undefined && (factors?.[rider.id] ?? 1) < 1,
+      // #3539: never with the rider's own Draft off: the simulation rides them at 1.
+      drafting:
+        riderDrafts &&
+        rider !== undefined &&
+        riderAt !== undefined &&
+        (factors?.[rider.id] ?? 1) < 1,
     },
     bots: views,
     course: lapRaceCourseAhead(race, bots[head.bot] as LapRaceBot, leaderDistance, road),
@@ -593,6 +605,7 @@ export function askLapRaceModel(
   road: BotRoad,
   seed: number,
   draft: boolean,
+  riderDrafts: boolean,
   riderWattsPerKilogram: number | null,
 ): LapRaceModelAsking {
   let next = model;
@@ -609,7 +622,16 @@ export function askLapRaceModel(
   if (next.unavailable !== undefined || next.asked !== undefined || race.atMs < next.nextAskAtMs) {
     return { model: next, send: undefined };
   }
-  const read = readRace(race, bots, road, seed, draft, riderWattsPerKilogram, next.quietSinceMs);
+  const read = readRace(
+    race,
+    bots,
+    road,
+    seed,
+    draft,
+    riderDrafts,
+    riderWattsPerKilogram,
+    next.quietSinceMs,
+  );
   if (read === undefined) return { model: next, send: undefined };
   const found = lapRaceAskFor(next, read, race.atMs, bots.length);
   next = { ...next, awaySinceMs: found.awaySinceMs };

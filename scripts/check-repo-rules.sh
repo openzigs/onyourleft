@@ -1419,6 +1419,14 @@ check_no_deployment_values() {
       report REL004 "${tree}: not found, so no deployment value there was checked; if it moved, move the REL004 path list with it (#3737)"
     fi
   done
+  # #3978: the card is read only as a regular file. A symbolic link there -- a
+  # dangling one whose target names a host, which no walk reads -- or anything
+  # else that is not a regular file is a finding, as the hooks refuse it. The
+  # link's target is never printed.
+  file="${ROOT}/${DEPLOY_VALUE_CARD_FILE}"
+  if [ -L "${file}" ] || { [ -e "${file}" ] && [ ! -f "${file}" ]; }; then
+    report REL004 "${DEPLOY_VALUE_CARD_FILE}: not a regular file (a symbolic link, a directory or another kind), so the card the app compiles in cannot be checked; commit it as a plain text file (#3978)"
+  fi
   while IFS= read -r file; do
     [ -n "${file}" ] || continue
     _rel004_every_kind "${file}"
@@ -1443,7 +1451,7 @@ check_no_deployment_values() {
       report REL004 "${relative}:${line}: $(deploy_value_describe "${kind}"); source and tests stay host-neutral for self-hosters, so read the origin from configuration or use example.org, and name the real host only in an ADR or an issue (#3726)"
     done < <(deploy_value_findings "${file}" hostname)
   done < <(find "${roots[@]}" \( "${GENERATED[@]}" \) -prune -o -type f -print0 \
-    | xargs -0 grep -laiE -- "${DEPLOY_VALUE_HOSTNAME_PATTERN}" 2> /dev/null | LC_ALL=C sort)
+    | LC_ALL=C xargs -0 grep -laiE -- "${DEPLOY_VALUE_HOSTNAME_PATTERN}" 2> /dev/null | LC_ALL=C sort)
 }
 
 check_no_deployment_values

@@ -90,3 +90,26 @@ DEPLOY_VALUE_NEAR_MISS=(
   "resend|RESEND_API_KEY=re_xxxxxxxxx and pre_release_candidate_number_one"
   "hostname|tiles.openzigs.com and https://openzigs.com/on-your-left/"
 )
+
+# _dv_case_name <text>: the text with the synthetic project host written as
+# <host>, for a case's name. A suite prints its case names into the public CI
+# log, and a synthetic label under the real domain is still a host under it
+# there (#3978). Replace first, then truncate, so no part of a host is left.
+_dv_case_name() {
+  local text="$1"
+  text="${text//"${_dv_project_host}"/<host>}"
+  printf '%s' "${text//"${_dv_project_host_upper}"/<HOST>}"
+}
+
+# _dv_name_names_host <name>: true when a case name would print a host under
+# the project's domain, by the hostname kind's own test (the tile host is
+# every install's and passes). Each suite fails such a name without printing
+# it (#3978). Needs scripts/deploy-values.sh sourced, as both suites do.
+_dv_name_names_host() {
+  local file found
+  file="$(mktemp)" || return 0
+  printf '%s\n' "$1" > "${file}"
+  found="$(deploy_value_findings "${file}" hostname)"
+  rm -f "${file}"
+  [ -n "${found}" ]
+}

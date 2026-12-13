@@ -244,6 +244,7 @@ describe('#670 — one primary per pane on a list–detail route', () => {
   it('has list–detail routes to walk', () => {
     expect(listDetail.map((route) => route.id).sort()).toEqual([
       'activities',
+      'instance',
       'routes',
       'settings',
       'transfer',

@@ -1190,3 +1190,92 @@ describe('a source the operator does not offer the rider is refused at the start
     await w.analysis?.idle();
   });
 });
+
+describe('what a write-up job sent a hosted service (#1741)', () => {
+  /** One recorded request, as `sent-log.ts` §`sentRecorder` writes it. */
+  const request = (text: string) => ({
+    system: 'The rules.',
+    messages: [{ role: 'user', text }],
+    tools: ['goals'],
+  });
+
+  it('answers the caller’s record over the route, in order, puts it in the export, and is not another athlete’s', async () => {
+    const { world: w, engine, riders } = await jobsWorld(2);
+    const [anna, ben] = riders;
+    const jobId = await started(w, anna!.token);
+    const run = await engine.next();
+    // What the hosted connection records while the job runs (`hosted.ts`).
+    for (const [at, text] of [
+      [11, 'The whole ride: [masked].'],
+      [12, 'Write it again.'],
+    ] as const) {
+      await w.freshRead((store) =>
+        store.appendAnalysisSent(anna!.athleteId, jobId, JSON.stringify(request(text)), at),
+      );
+    }
+    run.finish({ kind: 'written', writeUp: WRITE_UP });
+    await w.analysis?.idle();
+
+    const got = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token: anna!.token });
+    expect(got.status).toBe(200);
+    expect(got.body).toEqual({
+      source: 'instance-local',
+      requests: [
+        { at: 11, ...request('The whole ride: [masked].') },
+        { at: 12, ...request('Write it again.') },
+      ],
+    });
+    const asBen = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token: ben!.token });
+    expect(asBen.status).toBe(404);
+    const exported = await w.call('GET', '/v1/account/export', { token: anna!.token });
+    expect((exported.body as { analysisSent: unknown[] }).analysisSent).toEqual([
+      { jobId, at: 11, request: request('The whole ride: [masked].') },
+      { jobId, at: 12, request: request('Write it again.') },
+    ]);
+    const bensExport = await w.call('GET', '/v1/account/export', { token: ben!.token });
+    expect((bensExport.body as { analysisSent: unknown[] }).analysisSent).toEqual([]);
+    // The same athlete's other job: its requests are its own, not this write-up's.
+    const otherJobId = await started(w, anna!.token);
+    const other = await engine.next();
+    await w.freshRead((store) =>
+      store.appendAnalysisSent(
+        anna!.athleteId,
+        otherJobId,
+        JSON.stringify(request('Another ride.')),
+        13,
+      ),
+    );
+    other.finish({ kind: 'written', writeUp: WRITE_UP });
+    await w.analysis?.idle();
+    const again = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token: anna!.token });
+    expect((again.body as { requests: { at: number }[] }).requests.map((each) => each.at)).toEqual([
+      11, 12,
+    ]);
+  });
+
+  it('says a job that sent nothing sent nothing, and a job that held no write-up takes its record with it', async () => {
+    const { world: w, engine, riders } = await jobsWorld(1);
+    const token = riders[0]!.token;
+    const athleteId = riders[0]!.athleteId;
+    const jobId = await started(w, token);
+    const run = await engine.next();
+    expect((await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token })).body).toEqual({
+      source: 'instance-local',
+      requests: [],
+    });
+    await w.freshRead((store) =>
+      store.appendAnalysisSent(athleteId, jobId, JSON.stringify(request('Sent.')), w.clock.ms),
+    );
+    run.finish({ kind: 'failed', why: 'engine-error' });
+    await w.analysis?.idle();
+    const endedAt = w.clock.ms;
+    w.clock.ms = endedAt + DEFAULT_RETENTION_MS - 1;
+    await w.analysis?.sweep();
+    const kept = await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token });
+    expect((kept.body as { requests: unknown[] }).requests).toHaveLength(1);
+    w.clock.ms = endedAt + DEFAULT_RETENTION_MS + 1;
+    await w.analysis?.sweep();
+    expect((await w.call('GET', `/v1/analysis/jobs/${jobId}/sent`, { token })).status).toBe(404);
+    expect(await w.freshRead((store) => store.listAnalysisSent(athleteId))).toEqual([]);
+  });
+});

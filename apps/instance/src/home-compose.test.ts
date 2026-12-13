@@ -186,6 +186,17 @@ describe('deploy/home/compose.yaml — the remote path is a profile (#2805, ADR 
     ]);
     expect(fixedAddresses('tunnel')).toEqual(['172.30.87.10', '172.30.88.10']);
   });
+
+  it('runs cloudflared 2026.5.0 or later, which offers X25519MLKEM768 to the edge by default (#3915)', () => {
+    const [year = 0, month = 0] = (
+      /image: cloudflare\/cloudflared:(\d+)\.(\d+)\.\d+@/.exec(code('tunnel')) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(year > 2026 || (year === 2026 && month >= 5), `${String(year)}.${String(month)}`).toBe(
+      true,
+    );
+  });
 });
 
 describe('deploy/home/compose.yaml — the tailscale service (#2805, ADR 0079 D-2, D-3)', () => {
@@ -208,6 +219,17 @@ describe('deploy/home/compose.yaml — the tailscale service (#2805, ADR 0079 D-
     expect(more).toEqual([]);
     expect(address).toMatch(/^172\.30\.87\.\d+$/);
     expect(fixedAddresses('tunnel')).not.toContain(address);
+  });
+
+  it('runs Tailscale 1.106 or later, whose WireGuard handshake includes ML-KEM-768 (#3914)', () => {
+    const [major = 0, minor = 0] = (
+      /image: tailscale\/tailscale:v(\d+)\.(\d+)\.\d+@/.exec(lines) ?? []
+    )
+      .slice(1)
+      .map(Number);
+    expect(major > 1 || (major === 1 && minor >= 106), `v${String(major)}.${String(minor)}`).toBe(
+      true,
+    );
   });
 
   it('is a proxy whose connections the admin pages’ loopback listener closes unread (ADR 0069 D-5)', () => {

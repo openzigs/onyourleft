@@ -25,6 +25,7 @@ import {
   noEstimateText,
   rangeText,
   RETEST_TEXT,
+  salvageText,
   suggestionText,
   waysOn,
   workedOutText,
@@ -66,8 +67,17 @@ import {
  * your rides" card (#3683) writes through the same function.
  *
  * Both answers are secondary buttons: the result card's *Done* is the Ride
- * screen's one primary while the card is up (#668). The ways on are
- * secondary links for the same reason.
+ * screen's one primary while the card is up (#668).
+ *
+ * ## No estimate: one primary, and the threshold as it stands — D3, #3835
+ *
+ * A test that made no estimate states the threshold the rider keeps, says
+ * which kind of gap it was when a gap refused it, and has **one** primary: its
+ * first way on, *Ride the test again* for the app's pause or a salvage. The
+ * result card's *Done* is drawn secondary beside it (`RideView.tsx`), so the
+ * screen still has one. A ramp whose peak minute had too big a gap gets a
+ * probably-low figure from its best whole minute, in a sentence and never as
+ * the reading.
  */
 export interface ThresholdOfferProps {
   readonly offer: TestRideEstimate;
@@ -183,6 +193,7 @@ export function ThresholdOffer({
 
   const estimate = offer.estimate;
   if (estimate.kind === 'refused') {
+    const salvage = salvageText(offer);
     return (
       <section
         className="oyl-threshold-offer"
@@ -191,11 +202,17 @@ export function ThresholdOffer({
         data-oyl-no-estimate=""
       >
         <h3 id={headingId}>{NO_ESTIMATE_HEADING}</h3>
-        <p>{noEstimateText(offer)}</p>
-        {waysOn(offer).map((way) => (
+        <p>{noEstimateText(offer, current)}</p>
+        {salvage === undefined ? null : (
+          // D3 rule 2: a sentence, never the reading — no `Reading`, no big number.
+          <p data-oyl-threshold-salvage="">{salvage}</p>
+        )}
+        {waysOn(offer).map((way, index) => (
           <p key={way.text}>
             <ButtonLink
-              variant="secondary"
+              // D3: the first way on is the screen's one primary; the result
+              // card's *Done* steps down beside it (`RideView.tsx`).
+              variant={index === 0 ? 'primary' : 'secondary'}
               href={hrefOf(way)}
               onClick={way.to.kind === 'test' ? pressOf(way.to.test, way.to.from) : undefined}
             >

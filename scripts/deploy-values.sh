@@ -41,6 +41,11 @@
 # NUL byte, or UTF-16, which is what a PowerShell `>` writes -- hides every
 # pattern, so deploy_value_nontext names it and REL004 reports it (#3737).
 #
+# ⚠️ And every grep here runs under `LC_ALL=C` (#3978), so it reads bytes, not
+# characters. With macOS's grep in a UTF-8 locale, a line holding one byte
+# that is not valid UTF-8 matched nothing, so the local hooks and a local
+# `check:repo` passed a value on that line that CI refused.
+#
 # What no pattern here can see, so nobody over-trusts it:
 #   * an ntfy topic or a ping key kept in a variable of its own
 #     (`NTFY_TOPIC=...`) and joined to the host elsewhere;
@@ -180,7 +185,7 @@ _dv_ipv4() {
     if _dv_ipv4_public "$((10#${a}))" "$((10#${b}))" "$((10#${c}))" "$((10#${d}))" "${token}"; then
       printf '%s\tipv4\n' "${n}"
     fi
-  done < <(grep -anEo '[0-9]+(\.[0-9]+)+(/[0-9]+)?' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEo '[0-9]+(\.[0-9]+)+(/[0-9]+)?' "$1" 2> /dev/null)
 }
 
 # _dv_ipv6_groups <side>: echo how many groups a `:`-separated run holds, or
@@ -287,7 +292,7 @@ _dv_ipv6() {
       printf '%s\tipv6\n' "${n}"
     fi
     # Up to ten groups: eight, a glued word on the left and a port on the right.
-  done < <(grep -anEo '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,9}' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEo '[0-9A-Fa-f]{0,4}(:[0-9A-Fa-f]{0,4}){2,9}' "$1" 2> /dev/null)
 }
 
 # hc-ping.com/<uuid>, or a self-hosted healthchecks' /ping/<uuid>.
@@ -295,7 +300,7 @@ _dv_healthchecks() {
   local hit
   while IFS= read -r hit; do
     printf '%s\thealthchecks\n' "${hit%%:*}"
-  done < <(grep -anEoi \
+  done < <(LC_ALL=C grep -anEoi \
     '(hc-ping\.com|/ping)/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' \
     "$1" 2> /dev/null)
 }
@@ -307,7 +312,7 @@ _dv_ntfy() {
   while IFS= read -r hit; do
     _dv_placeholder "${hit##*[Nn][Tt][Ff][Yy].[Ss][Hh]/}" && continue
     printf '%s\tntfy\n' "${hit%%:*}"
-  done < <(grep -anEoi '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEoi '(^|[^A-Za-z0-9.-])ntfy\.sh/[A-Za-z0-9_-]+' "$1" 2> /dev/null)
 }
 
 # The label right before `.ts.net` is the tailnet's name (or a machine's, on
@@ -318,7 +323,7 @@ _dv_tailnet() {
     match="${hit#*:}"
     _dv_placeholder "${match:0:${#match}-7}" && continue
     printf '%s\ttailnet\n' "${hit%%:*}"
-  done < <(grep -anEoi '[A-Za-z0-9-]+\.ts\.net' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEoi '[A-Za-z0-9-]+\.ts\.net' "$1" 2> /dev/null)
 }
 
 # Every *.grafana.net host is one stack or one region's endpoint for it.
@@ -328,7 +333,7 @@ _dv_grafana() {
     match="${hit#*:}"
     _dv_placeholder "${match:0:${#match}-12}" && continue
     printf '%s\tgrafana\n' "${hit%%:*}"
-  done < <(grep -anEoi '[A-Za-z0-9-]+\.grafana\.net' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEoi '[A-Za-z0-9-]+\.grafana\.net' "$1" 2> /dev/null)
 }
 
 # A B2 application key ID is 25 hex digits starting `00`; an application key
@@ -337,7 +342,7 @@ _dv_backblaze() {
   local hit
   while IFS= read -r hit; do
     printf '%s\tbackblaze\n' "${hit%%:*}"
-  done < <(grep -anEo \
+  done < <(LC_ALL=C grep -anEo \
     '(^|[^0-9A-Za-z])(00[0-9a-f]{23}([^0-9A-Za-z]|$)|K00[0-9A-Za-z+/]{20,})' \
     "$1" 2> /dev/null)
 }
@@ -348,7 +353,7 @@ _dv_resend() {
   local hit
   while IFS= read -r hit; do
     printf '%s\tresend\n' "${hit%%:*}"
-  done < <(grep -anEo '(^|[^A-Za-z0-9_])re_[A-Za-z0-9]{6,}_[A-Za-z0-9]{16,}' "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEo '(^|[^A-Za-z0-9_])re_[A-Za-z0-9]{6,}_[A-Za-z0-9]{16,}' "$1" 2> /dev/null)
 }
 
 _dv_hostname() {
@@ -358,7 +363,7 @@ _dv_hostname() {
     label="${match%%.*}"
     case "${label}" in "${DEPLOY_VALUE_PUBLIC_HOST}" | TILES | Tiles) continue ;; esac
     printf '%s\thostname\n' "${hit%%:*}"
-  done < <(grep -anEoi "${DEPLOY_VALUE_HOSTNAME_PATTERN}" "$1" 2> /dev/null)
+  done < <(LC_ALL=C grep -anEoi "${DEPLOY_VALUE_HOSTNAME_PATTERN}" "$1" 2> /dev/null)
 }
 
 # deploy_value_nontext <file>: true when the file holds a NUL byte, so it is not
@@ -398,9 +403,9 @@ deploy_value_findings() {
 deploy_value_card_line() {
   local lines
   deploy_value_nontext "$1" && return 0
-  lines="$(grep -anvE '^[[:space:]]*(#|$)' "$1" 2> /dev/null)" || return 0
+  lines="$(LC_ALL=C grep -anvE '^[[:space:]]*(#|$)' "$1" 2> /dev/null)" || return 0
   case "${lines}" in *$'\n'*) return 0 ;; esac
-  grep -qaE "^[0-9]+:oyl-instance:https://[a-z0-9-]+\\.${DEPLOY_VALUE_PROJECT_DOMAIN}#[A-Z2-7]{51}[AQ](-hybrid)?\$" \
+  LC_ALL=C grep -qaE "^[0-9]+:oyl-instance:https://[a-z0-9-]+\\.${DEPLOY_VALUE_PROJECT_DOMAIN}#[A-Z2-7]{51}[AQ](-hybrid)?\$" \
     <<< "${lines}" || return 0
   printf '%s' "${lines%%:*}"
 }

@@ -20,13 +20,23 @@ CHECKER="${SCRIPT_DIR}/check-pr-text.sh"
 pass=0
 fail=0
 
+# A case name is printed in the public CI log, so one that names a host under
+# the project's domain fails, and is not printed (#3978).
 ok() {
+  if _dv_name_names_host "$1"; then
+    not_ok "a case name names a host under the project's domain (#3978); write it with _dv_case_name"
+    return
+  fi
   pass=$((pass + 1))
   printf 'ok   %s\n' "$1"
 }
 
 not_ok() {
   fail=$((fail + 1))
+  if _dv_name_names_host "$1"; then
+    printf 'FAIL a case name names a host under the project'"'"'s domain (#3978); write it with _dv_case_name\n'
+    return
+  fi
   printf 'FAIL %s\n%s\n' "$1" "${2:-}"
 }
 
@@ -65,13 +75,15 @@ for entry in "${DEPLOY_VALUE_RED[@]}"; do
   rest="${entry#*|}"
   token="${rest%%|*}"
   text="${rest#*|}"
+  name="$(_dv_case_name "${text}")"
+  name="${name:0:48}"
   run_checker "${text}"
   if [ "${status}" -eq 1 ] \
     && grep -qF -- "line 1: $(deploy_value_describe "${kind}")" <<< "${out}" \
     && ! grep -qF -- "${token}" <<< "${out}"; then
-    ok "refuses ${kind}: ${text:0:48}"
+    ok "refuses ${kind}: ${name}"
   else
-    not_ok "refuses ${kind}: ${text:0:48}" "     exit ${status}
+    not_ok "refuses ${kind}: ${name}" "     exit ${status}
 ${out}"
   fi
 done
@@ -80,11 +92,13 @@ done
 for entry in "${DEPLOY_VALUE_NEAR_MISS[@]}"; do
   kind="${entry%%|*}"
   text="${entry#*|}"
+  name="$(_dv_case_name "${text}")"
+  name="${name:0:48}"
   run_checker "${text}"
   if [ "${status}" -eq 0 ]; then
-    ok "passes a ${kind} near miss: ${text:0:48}"
+    ok "passes a ${kind} near miss: ${name}"
   else
-    not_ok "passes a ${kind} near miss: ${text:0:48}" "     exit ${status}
+    not_ok "passes a ${kind} near miss: ${name}" "     exit ${status}
 ${out}"
   fi
 done

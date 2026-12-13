@@ -119,6 +119,7 @@ export const ROOM_ROUTES: readonly Route[] = [
       'not_eligible',
       'rate_limited',
       'instance_full',
+      'room_limit_reached',
     ],
     response: {
       contentType: 'application/json',

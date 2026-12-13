@@ -13,11 +13,23 @@ import {
   type RefusalWhy,
   type WorkoutBlock,
 } from '@onyourleft/domain';
+import {
+  GAP_PATTERN_COOL_DOWN_SECONDS,
+  GAP_PATTERN_EFFORT_ENDS_AT,
+  GAP_PATTERN_EFFORT_STARTS_AT,
+  GAP_PATTERN_LAST_STEP_SECONDS,
+  GAP_PATTERN_LEAD_IN_SECONDS,
+  GAP_PATTERN_WARM_UP_SECONDS,
+  GAP_PATTERN_WHOLE_STEPS,
+  rampGapPattern,
+  rampMissingInLastMinute,
+} from '@onyourleft/domain/threshold-testing';
 import type { WorkoutBlockFact } from '@onyourleft/store';
 import { describe, expect, it } from 'vitest';
 
 import { bannedWordIn } from '../privacy/no-medical-wording';
 import {
+  APP_PAUSE_MARGIN_SECONDS,
   AT_LEAST_NEXT_TEXT,
   CAVEAT_TEXT,
   changesText,
@@ -27,10 +39,14 @@ import {
   rangeText,
   readingWords,
   RETEST_TEXT,
+  RIDE_AGAIN_TEXT,
+  salvageText,
+  staysText,
   suggestionText,
   thresholdTestOf,
   waysOn,
   workedOutText,
+  type AppPause,
   type TestRideEstimate,
 } from './threshold-test-result';
 
@@ -258,6 +274,115 @@ describe('the estimate from a ride — #2307', () => {
     expect(result.estimate.kind).toBe('refused');
   });
 
+  describe('the ramp refused on 2026-12-06: its saved blocks give the right bounds — #3831', () => {
+    // The refused ride's block shape, with the synthetic power of
+    // `@onyourleft/domain/threshold-testing`: a lead-in, the warm-up, fifteen
+    // steps ridden whole, the sixteenth cut short where the rider stopped, the
+    // rest skipped and the cool-down cut short, every mark off the whole second.
+    const warmUp = RAMP_TEST.template.warmUp[0] as WorkoutBlock;
+    const steps = RAMP_TEST.template.mainSet.blocks as readonly WorkoutBlock[];
+    const cool = RAMP_TEST.template.coolDown[0] as WorkoutBlock;
+    const cutShort = (block: WorkoutBlock, from: number, length: number): WorkoutBlockFact => ({
+      outcome: 'cut-short',
+      block,
+      startedAt: unixSeconds(START + from),
+      elapsedTime: seconds(length),
+      movingTime: seconds(length),
+    });
+    const rows: WorkoutBlockFact[] = [
+      ridden(warmUp, GAP_PATTERN_LEAD_IN_SECONDS, GAP_PATTERN_WARM_UP_SECONDS),
+      ...steps.map((block, index): WorkoutBlockFact => {
+        const from = GAP_PATTERN_EFFORT_STARTS_AT + index * 60;
+        if (index < GAP_PATTERN_WHOLE_STEPS) return ridden(block, from, 60);
+        if (index === GAP_PATTERN_WHOLE_STEPS) {
+          return cutShort(block, from, GAP_PATTERN_LAST_STEP_SECONDS);
+        }
+        return { outcome: 'skipped', block };
+      }),
+      cutShort(cool, GAP_PATTERN_EFFORT_ENDS_AT, GAP_PATTERN_COOL_DOWN_SECONDS),
+    ];
+    const fromRide = (gaps: boolean): TestRideEstimate =>
+      estimateFromRide(RAMP_TEST, {
+        blocks: rows,
+        firstBlock: 0,
+        startedAt: unixSeconds(START),
+        sampleInterval: 1,
+        power: rampGapPattern({ gaps }).power,
+      });
+
+    it('refuses the gap pattern as the tablet did, over every second of the effort ridden', () => {
+      const result = fromRide(true).estimate;
+      // 949 s: from the first whole second of step 1 to the last before the
+      // stop. Bounds cut short or shifted would ride fewer, or other, seconds.
+      expect(result.kind === 'refused' && [result.why, result.riddenSeconds]).toEqual([
+        'power-dropout',
+        949,
+      ]);
+      expect(result).toEqual(estimateThreshold('ramp', rampGapPattern({ gaps: true })));
+    });
+
+    it('estimates from the same bounds when no second is missing', () => {
+      const result = fromRide(false).estimate;
+      expect(result).toEqual(estimateThreshold('ramp', rampGapPattern({ gaps: false })));
+      // The best minute is the effort's last, with the stopped step in it.
+      expect(result.kind === 'estimate' && result.thresholdPower).toBe(279);
+    });
+
+    describe('which kind of gap it was — D3, #3835', () => {
+      // Six seconds missing at the start of the last minute, [1410, 1416).
+      const sixMissing = (appPaused?: readonly AppPause[]): TestRideEstimate =>
+        estimateFromRide(RAMP_TEST, {
+          blocks: rows,
+          firstBlock: 0,
+          startedAt: unixSeconds(START),
+          sampleInterval: 1,
+          power: rampMissingInLastMinute(6).power,
+          appPaused,
+        });
+
+      it('the app’s pause, when a missing second falls in a stretch it was paused for', () => {
+        expect(sixMissing([{ from: START + 1410, to: START + 1416 }]).gap).toBe('app-paused');
+        // One second of the six is enough: the app is never blamed on the sensor.
+        expect(sixMissing([{ from: START + 1415, to: START + 1415.5 }]).gap).toBe('app-paused');
+      });
+
+      it('the sensor, when no app pause touches the missing seconds', () => {
+        expect(sixMissing().gap).toBe('sensor-quiet');
+        expect(sixMissing([]).gap).toBe('sensor-quiet');
+        // A pause elsewhere in the ride, well clear of the gap.
+        expect(sixMissing([{ from: START + 600, to: START + 630 }]).gap).toBe('sensor-quiet');
+        // Just clear of the margin either side.
+        expect(
+          sixMissing([{ from: START + 1416 + APP_PAUSE_MARGIN_SECONDS, to: START + 1420 }]).gap,
+        ).toBe('sensor-quiet');
+        expect(
+          sixMissing([{ from: START + 1400, to: START + 1410 - APP_PAUSE_MARGIN_SECONDS }]).gap,
+        ).toBe('sensor-quiet');
+      });
+
+      it('a pause just beside the missing seconds still counts, within the margin', () => {
+        // The missing seconds are [1410, 1416). A pause starting inside the
+        // margin after them, and one ending inside the margin before them:
+        // a reading is stamped on arrival, so the edge second can be the pause's.
+        expect(sixMissing([{ from: START + 1416.5, to: START + 1420 }]).gap).toBe('app-paused');
+        expect(sixMissing([{ from: START + 1400, to: START + 1409.5 }]).gap).toBe('app-paused');
+      });
+
+      it('no gap kind for an estimate, even made with a short gap', () => {
+        const five = estimateFromRide(RAMP_TEST, {
+          blocks: rows,
+          firstBlock: 0,
+          startedAt: unixSeconds(START),
+          sampleInterval: 1,
+          power: rampMissingInLastMinute(5).power,
+          appPaused: [{ from: START + 1410, to: START + 1415 }],
+        });
+        expect(five.estimate).toMatchObject({ kind: 'estimate', presentSeconds: 55 });
+        expect(five.gap).toBeUndefined();
+      });
+    });
+  });
+
   it('refuses a test whose effort was never reached, or a ride with no blocks', () => {
     const neverReached = estimateFromRide(TWENTY_MINUTE_TEST, {
       blocks: [],
@@ -289,6 +414,7 @@ describe('what the result says — #2307, made complete by #3687', () => {
       multiplier: 0.75,
       range: { low: watts(218), high: watts(250) },
       caveats: [],
+      presentSeconds: 60,
     },
   };
   const TWENTY: TestRideEstimate = {
@@ -301,6 +427,7 @@ describe('what the result says — #2307, made complete by #3687', () => {
       multiplier: 0.95,
       range: { low: watts(225), high: watts(243) },
       caveats: [],
+      presentSeconds: 1200,
     },
   };
   const AT_LEAST: TestRideEstimate = {
@@ -313,6 +440,7 @@ describe('what the result says — #2307, made complete by #3687', () => {
       multiplier: 0.75,
       range: { low: watts(225), high: undefined },
       caveats: [],
+      presentSeconds: 60,
     },
   };
   const made = (offer: TestRideEstimate) => {
@@ -411,46 +539,122 @@ describe('what the result says — #2307, made complete by #3687', () => {
       ...THRESHOLD_TEST_RULES,
       ramp: { ...THRESHOLD_TEST_RULES.ramp, minimumSeconds: 240 },
     };
-    expect(noEstimateText(refused('ramp', 'effort-too-short', 100), longer)).toContain(
+    expect(noEstimateText(refused('ramp', 'effort-too-short', 100), watts(230), longer)).toContain(
       'in its first 4 minutes',
     );
   });
 
-  it('says each refusal kindly, that nothing changed, and never "failed"', () => {
-    expect(noEstimateText(refused('ramp', 'effort-not-reached', 0))).toBe(
+  it('says each refusal kindly, the threshold as it stands, and never "failed" — D3', () => {
+    const now = watts(230);
+    expect(noEstimateText(refused('ramp', 'effort-not-reached', 0), now)).toBe(
       'The test was stopped during its warm-up, before the part that makes an estimate. ' +
-        'Nothing was changed.',
+        'Your threshold stays 230 W.',
     );
-    expect(noEstimateText(refused('ramp', 'effort-too-short', 150))).toBe(
+    expect(noEstimateText(refused('ramp', 'effort-too-short', 150), now)).toBe(
       'The ramp ended in its first 3 minutes, which usually means it started too high for ' +
-        'today. Nothing was changed.',
+        'today. Your threshold stays 230 W.',
     );
-    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 779))).toBe(
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 779), now)).toBe(
       'The estimate needs all 20 minutes, and you rode 12 of them. Those 12 hard minutes are ' +
-        'still a good session. Nothing was changed.',
+        'still a good session. Your threshold stays 230 W.',
     );
-    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 60))).toContain(
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 60), now)).toContain(
       'you rode 1 of them. That hard minute is still worth riding.',
     );
-    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 59))).toContain(
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 59), now)).toContain(
       'you rode less than one of them.',
     );
-    expect(noEstimateText(refused('ramp', 'power-dropout', 600))).toBe(
-      'Power dropped out during the test, and a gap is never counted as zero, so no estimate ' +
-        'was made. Nothing was changed.',
+    // No gap kind known: neither the app nor the sensor is named.
+    expect(noEstimateText(refused('twenty-minute', 'power-dropout', 1200), now)).toBe(
+      'Power was not recorded for part of the test, and a gap is never counted as zero, so no ' +
+        'estimate was made. Your threshold stays 230 W.',
     );
-    expect(noEstimateText(refused('ramp', 'no-power', 0))).toBe(
-      'No power was recorded during the test, so there is nothing to estimate from. Nothing ' +
-        'was changed.',
+    expect(noEstimateText(refused('ramp', 'no-power', 0), now)).toBe(
+      'No power was recorded during the test, so there is nothing to estimate from. Your ' +
+        'threshold stays 230 W.',
+    );
+    // With none set, it says that stays as it is.
+    expect(noEstimateText(refused('ramp', 'no-power', 0), undefined)).toContain(
+      'You have no threshold set, and that has not changed.',
     );
     expect(NO_ESTIMATE_HEADING).toBe('No estimate this time');
     expect(suggestionText(refused('ramp', 'no-power', 0), watts(220))).toBe(
-      noEstimateText(refused('ramp', 'no-power', 0)),
+      noEstimateText(refused('ramp', 'no-power', 0), watts(220)),
     );
   });
 
+  describe('a test with gaps — D3, #3835', () => {
+    const gapped = (
+      gap: 'app-paused' | 'sensor-quiet',
+      salvage?: { thresholdPower: number; basis: number },
+    ): TestRideEstimate => ({
+      test: 'ramp',
+      gap,
+      estimate: {
+        kind: 'refused',
+        why: 'power-dropout',
+        riddenSeconds: 949,
+        reason: 'The domain’s reason.',
+        peakWindow: { from: 1410, to: 1470 },
+        ...(salvage === undefined
+          ? {}
+          : {
+              salvage: {
+                thresholdPower: watts(salvage.thresholdPower),
+                basis: watts(salvage.basis),
+                windowSeconds: 60,
+              },
+            }),
+      },
+    });
+
+    it('the app paused: says so, never "sensor" or "battery", and offers the test again', () => {
+      const offer = gapped('app-paused');
+      const text = noEstimateText(offer, watts(230));
+      expect(text).toBe(
+        'The app was paused during the test, so power was not recorded for part of it, and a ' +
+          'gap is never counted as zero, so no estimate was made. No whole minute of it was ' +
+          'recorded either, so there is no lower figure to give. Your threshold stays 230 W.',
+      );
+      const ways = waysOn(offer).map((way) => way.text);
+      expect(ways).toEqual([RIDE_AGAIN_TEXT]);
+      for (const words of [text, ...ways]) expect(words).not.toMatch(/sensor|battery/i);
+    });
+
+    it('the sensor went quiet: says so, and sends the rider to the sensor', () => {
+      const offer = gapped('sensor-quiet');
+      expect(noEstimateText(offer, watts(230))).toContain(
+        'Your power sensor went quiet during the test while the app was running',
+      );
+      expect(waysOn(offer).map((way) => way.text)).toEqual([
+        'Check the sensor’s battery and connection, then ride it again',
+      ]);
+    });
+
+    it('a salvage: probably low, from the best whole minute, and Ride the test again', () => {
+      for (const gap of ['app-paused', 'sensor-quiet'] as const) {
+        const offer = gapped(gap, { thresholdPower: 268, basis: 357.5 });
+        expect(salvageText(offer)).toBe(
+          'From your best whole minute (358 W), your threshold would be about 268 W, but that ' +
+            'is probably low: the minute you peaked in was not all recorded. Ride the test ' +
+            'again for a figure to set.',
+        );
+        expect(noEstimateText(offer, watts(230))).not.toContain('no lower figure');
+        expect(waysOn(offer).map((way) => way.text)).toEqual([RIDE_AGAIN_TEXT]);
+      }
+      expect(salvageText(gapped('app-paused'))).toBeUndefined();
+    });
+
+    it('an estimate with a short gap says how many seconds it was made from', () => {
+      const short = { ...made(RAMP), presentSeconds: 57 };
+      expect(workedOutText('ramp', short)).toBe(
+        '75 % of your best minute (312 W, from 57 of 60 seconds) is 234 W.',
+      );
+    });
+  });
+
   it('rounds the ridden minutes down, never up', () => {
-    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 719))).toContain(
+    expect(noEstimateText(refused('twenty-minute', 'effort-too-short', 719), watts(230))).toContain(
       'you rode 11 of them',
     );
   });
@@ -489,9 +693,8 @@ describe('what the result says — #2307, made complete by #3687', () => {
       'Try the ramp test next time: it needs no pacing',
       'Ride the 20-minute test again another day',
     ]);
-    expect(waysOn(refused('ramp', 'power-dropout', 600))[0]?.text).toBe(
-      'Check the sensor’s battery and connection, then ride it again',
-    );
+    // D3: with no gap kind known, the sensor is not blamed (the kinds: "a test with gaps").
+    expect(waysOn(refused('ramp', 'power-dropout', 600))[0]?.text).toBe(RIDE_AGAIN_TEXT);
     expect(waysOn(refused('ramp', 'no-power', 0))).toEqual([
       { text: 'Check your power sensor on the Devices screen', to: { kind: 'devices' } },
     ]);
@@ -514,12 +717,37 @@ describe('what the result says — #2307, made complete by #3687', () => {
       ...(['effort-not-reached', 'effort-too-short', 'power-dropout', 'no-power'] as const).flatMap(
         (why) =>
           (['ramp', 'twenty-minute'] as const).flatMap((test) => [
-            noEstimateText(refused(test, why, 700)),
+            noEstimateText(refused(test, why, 700), watts(230)),
             ...waysOn(refused(test, why, 700, { watts: 200, by: 'starting-point' })).map(
               (way) => way.text,
             ),
           ]),
       ),
+      // D3, #3835: each gap kind, with and without a salvage, and the threshold as it stands.
+      ...(['app-paused', 'sensor-quiet'] as const).flatMap((gap) =>
+        [undefined, { thresholdPower: watts(268), basis: watts(357.5), windowSeconds: 60 }].flatMap(
+          (salvage) => {
+            const offer: TestRideEstimate = {
+              test: 'ramp',
+              gap,
+              estimate: {
+                kind: 'refused',
+                why: 'power-dropout',
+                riddenSeconds: 949,
+                reason: 'The domain’s reason.',
+                ...(salvage === undefined ? {} : { salvage }),
+              },
+            };
+            return [
+              noEstimateText(offer, watts(230)),
+              salvageText(offer) ?? 'no salvage',
+              ...waysOn(offer).map((way) => way.text),
+            ];
+          },
+        ),
+      ),
+      staysText(undefined),
+      workedOutText('ramp', { ...made(RAMP), presentSeconds: 57 }),
     ];
 
     it.each(every)('“%s”', (text) => {

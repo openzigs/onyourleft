@@ -36,6 +36,7 @@
 
 import {
   gradeAt,
+  groupWheelGapM,
   type CueCorrectionKind,
   type CueKind,
   type GroupRideKind,
@@ -103,9 +104,17 @@ export interface WindowSample {
   readonly front: string;
   /** Who is on the front's wheel, the second of the line's order, or `null` with nobody there. */
   readonly second: string | null;
-  /** The largest gap between two neighbours of the line, front first, the rider included where they are in it; metres. */
+  /**
+   * The largest gap between two neighbours of the line, front first, the
+   * rider included where they are in it; metres of open road between the
+   * wheels (#3633).
+   */
   readonly widestGapM: number;
-  /** How far the rider is behind the group, the sweep not counted, metres; 0 with nobody ahead. */
+  /**
+   * How far the rider is behind the group, the sweep not counted, metres of
+   * open road between the wheels (#3633); 0 with nobody ahead, or a wheel
+   * overlapped.
+   */
   readonly behindM: number;
   /** The group's speed now, m/s. */
   readonly groupSpeedMps: number;
@@ -124,9 +133,12 @@ export interface WindowSample {
   readonly pullBehind: boolean;
   /**
    * Whether the rider is drawn on a wheel and has none of its shelter
-   * (#3622): in the line's lane, a bot of the line drawn within
-   * {@link DRAWN_WHEEL_METRES} of their front wheel, and their draft worth
-   * under {@link SHELTER_LEAST_SHARE} of their drag.
+   * (#3622): in the line's lane, a bot of the line drawn with its back wheel
+   * within {@link DRAWN_WHEEL_METRES} ahead of their front wheel, and their
+   * draft worth under {@link SHELTER_LEAST_SHARE} of their drag. **Behind
+   * the wheel, not overlapping it** (#3633, the owner's choice (b) of
+   * 2026-12-09): a front wheel alongside the wheel ahead gives up shelter in
+   * proportion to the overlap by the rules, and is no wheel held.
    */
   readonly exposedOnWheel: boolean;
 }
@@ -193,8 +205,9 @@ function membersOf(group: GroupNow, rider: MemberView): ReadonlyMap<string, numb
 
 /**
  * How far the rider is behind the group: the nearest bot ahead of them, the
- * sweep not counted while it is back with them, metres; 0 with none ahead.
- * A sweep that sits on a dropped rider is a wheel to take, not the group.
+ * sweep not counted while it is back with them, metres of open road between
+ * the wheels (#3633); 0 with none ahead, or with its wheel overlapped. A
+ * sweep that sits on a dropped rider is a wheel to take, not the group.
  */
 function behindOf(group: GroupNow, rider: MemberView): number {
   const riderM = rider.distanceM;
@@ -203,10 +216,10 @@ function behindOf(group: GroupNow, rider: MemberView): number {
   for (const [id, bot] of Object.entries(group.state.bots)) {
     if (id !== sweep && bot.distanceM > riderM) nearest = Math.min(nearest, bot.distanceM - riderM);
   }
-  return nearest === Number.POSITIVE_INFINITY ? 0 : nearest;
+  return nearest === Number.POSITIVE_INFINITY ? 0 : Math.max(0, groupWheelGapM(nearest, 0));
 }
 
-/** The widest gap between neighbours of the line as it is ordered, front first; metres. */
+/** The widest gap between neighbours of the line as it is ordered, front first; metres of open road (#3633). */
 function widestGapOf(group: GroupNow, rider: MemberView): number {
   const at = membersOf(group, rider);
   const { order } = group.state.rotation;
@@ -214,7 +227,7 @@ function widestGapOf(group: GroupNow, rider: MemberView): number {
   for (let seat = 1; seat < order.length; seat += 1) {
     const ahead = at.get(order[seat - 1] as string) as number;
     const here = at.get(order[seat] as string) as number;
-    widest = Math.max(widest, ahead - here);
+    widest = Math.max(widest, groupWheelGapM(ahead, here));
   }
   return widest;
 }
@@ -516,7 +529,9 @@ export function rideOn(ride: RideInProgress, untilSeconds: number): boolean {
         pullBehind: now.strip.pullLeftSeconds !== undefined && ahead.length > 0,
         exposedOnWheel:
           inLane &&
-          ahead.some((by) => by - BIKE_LENGTH_METRES <= DRAWN_WHEEL_METRES) &&
+          ahead.some(
+            (by) => by - BIKE_LENGTH_METRES >= 0 && by - BIKE_LENGTH_METRES <= DRAWN_WHEEL_METRES,
+          ) &&
           1 - session.riderDraft < SHELTER_LEAST_SHARE,
       });
     }

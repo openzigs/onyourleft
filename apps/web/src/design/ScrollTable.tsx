@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { useId, type JSX, type ReactNode } from 'react';
+import { useId, type FocusEvent, type JSX, type ReactNode } from 'react';
 
 /**
  * A data table inside its own keyboard-reachable scroll region — #660.
@@ -68,10 +68,47 @@ export interface ScrollTableProps {
  */
 const REGION_CLASS = 'oyl-scroll-region tw:relative tw:max-w-full tw:overflow-x-auto';
 
+/**
+ * A region reached from the keyboard shows its top, under the sticky header —
+ * #3706.
+ *
+ * Shift+Tab reaches a region from below. Chromium then scrolls the document
+ * by CSSOM's "nearest": a box TALLER than the space between the root's
+ * `scroll-padding-top` and `-bottom` has its BOTTOM put at the bottom, so its
+ * top, the caption and the top of its focus ring, is left above the padding,
+ * under the header (WCAG 2.2 SC 2.4.11). On Analysis on a landscape tablet in
+ * the Android shell that space is 684 px. The fitness table is 712 px and the
+ * best-power one 736 px, and they were focused 48 and 28 px under the header.
+ *
+ * So a region focused from the keyboard whose top is above the root's
+ * `scroll-padding-top` is scrolled to its start, which honours that padding.
+ * This runs on the focus event, before the browser's own scroll. That scroll
+ * then finds the top in view and the bottom below, and for a box taller than
+ * the space it keeps the top where it is. A region that fits is left to the
+ * browser, which puts all of it in view. A pointer's focus (not
+ * `:focus-visible`) scrolls nothing, so a press inside a table does not move
+ * the page. `browser/sticky-header.browser.spec.ts` walks Analysis to prove it.
+ */
+function showTopOnKeyboardFocus(event: FocusEvent<HTMLDivElement>): void {
+  const region = event.currentTarget;
+  if (event.target !== region || !region.matches(':focus-visible')) return;
+  const padding =
+    Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+  if (region.getBoundingClientRect().top < padding) {
+    region.scrollIntoView({ block: 'start', inline: 'nearest' });
+  }
+}
+
 export function ScrollTable({ caption, className, children }: ScrollTableProps): JSX.Element {
   const captionId = useId();
   return (
-    <div className={REGION_CLASS} role="region" aria-labelledby={captionId} tabIndex={0}>
+    <div
+      className={REGION_CLASS}
+      role="region"
+      aria-labelledby={captionId}
+      tabIndex={0}
+      onFocus={showTopOnKeyboardFocus}
+    >
       <table {...(className === undefined ? {} : { className })}>
         <caption id={captionId}>{caption}</caption>
         {children}

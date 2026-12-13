@@ -35,6 +35,7 @@ import {
   CUE_RUN_QUIET_MS,
   CUE_REMIND_BAND_SCALE,
   CUE_REMIND_EVENT_KINDS,
+  CUE_TIME_CRITICAL,
   startCues,
   stepCues,
   type Cue,
@@ -60,6 +61,8 @@ import {
   type RotationStep,
   type RotationView,
 } from './rotation';
+import { GROUP_BIKE_LENGTH_METRES, GROUP_LINE_SPACING_METRES } from './spacing';
+import { GROUP_RIDE_CODE_VERSION } from './version';
 
 function bot(id: string, cp = 250): LineMember {
   const capacity: BotCapacity = {
@@ -212,7 +215,9 @@ describe('a correction only out of band for its dwell (bandwidth)', () => {
       window.atMs >= 130_000 &&
       window.atMs < 130_000 + seconds * 1_000 &&
       window.step.roles['you'] === 'in-line'
-        ? moveRider(window.view, { distanceM: aheadOfRider(window) - 2.5 })
+        ? moveRider(window.view, {
+            distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - 2.5,
+          })
         : window.view;
 
   it('a 2.5 m gap for 3 s: no correction', () => {
@@ -339,7 +344,11 @@ describe('a run of the same correction ends after a quiet time (#3446)', () => {
 });
 
 describe('past-front is past the wheel band: a rider who sits in is passed over, not told (#3446)', () => {
-  /** A ride sitting in from the start, the rider `ahead` metres past the front whenever they are its next wheel. */
+  /**
+   * A ride sitting in from the start, the rider `ahead` metres of open road
+   * past the front whenever they are its next wheel: their back wheel that far
+   * ahead of its front wheel.
+   */
   function sitIn(ahead: number, level?: CueLevel): readonly Said[] {
     const windows = ride({ rider: { sittingInFromMs: 0 }, seconds: 300 });
     // The rotation gives the front to the bot on the rider's wheel, who comes through from behind.
@@ -353,6 +362,7 @@ describe('past-front is past the wheel band: a rider who sits in is passed over,
         ? moveRider(window.view, {
             distanceM:
               (window.view.members[window.step.state.order[0] as string] as MemberView).distanceM +
+              GROUP_BIKE_LENGTH_METRES +
               ahead,
           })
         : window.view;
@@ -401,8 +411,8 @@ describe('a rider no-drop names off the front (#3301)', () => {
 describe('a rider aside after their pull, up the road of every bot of the line (#3442)', () => {
   /**
    * The clean ride to the window the rider is first aside, then 40 s more of
-   * that window: still aside and `drifting-back`, `lead` metres up the road
-   * of the bot `ahead` names (the furthest, unless a test moves one past them).
+   * that window: still aside and `drifting-back`, `lead` metres of open road
+   * up the road of the bot `ahead` names (the furthest, unless a test moves one past them).
    */
   function asideFor(lead: number, bots: (furthest: number) => Record<string, number> = () => ({})) {
     const windows = ride({ rider: CLEAN, seconds: 200 });
@@ -418,7 +428,10 @@ describe('a rider aside after their pull, up the road of every bot of the line (
     for (const [id, distanceM] of Object.entries(bots(furthest))) {
       members[id] = { ...(members[id] as MemberView), distanceM };
     }
-    members['you'] = { ...(members['you'] as MemberView), distanceM: furthest + lead };
+    members['you'] = {
+      ...(members['you'] as MemberView),
+      distanceM: furthest + GROUP_BIKE_LENGTH_METRES + lead,
+    };
     const held = Array.from({ length: 40 }, (_, at): LineWindow => {
       const atMs = pressed.atMs + at * ROTATION_WINDOW_MS;
       return { ...pressed, atMs, view: { ...pressed.view, atMs, members } };
@@ -451,7 +464,10 @@ describe('a rider aside after their pull, up the road of every bot of the line (
     const { told } = asideFor(CUE_PAST_FRONT_METRES + 0.5, (furthest) => {
       const windows = ride({ rider: CLEAN, seconds: 200 });
       const pressed = windows.find((window) => window.step.state.aside === 'you') as LineWindow;
-      return { [pressed.step.state.order.at(-1) as string]: furthest + CUE_PAST_FRONT_METRES + 1 };
+      return {
+        [pressed.step.state.order.at(-1) as string]:
+          furthest + GROUP_BIKE_LENGTH_METRES + CUE_PAST_FRONT_METRES + 1,
+      };
     });
     expect(told).toEqual([]);
   });
@@ -464,11 +480,15 @@ describe('at most one correction every 20 s; events are never held', () => {
     const view = (window: LineWindow): RotationView => {
       if (window.step.roles['you'] !== 'in-line') return window.view;
       if (window.atMs >= 130_000 && window.atMs < 136_000) {
-        return moveRider(window.view, { distanceM: aheadOfRider(window) - 2.5 });
+        return moveRider(window.view, {
+          distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - 2.5,
+        });
       }
       if (window.atMs >= 136_000 && window.atMs < 170_000) {
         const front = window.view.members[window.step.state.order[0] as string] as MemberView;
-        return moveRider(window.view, { distanceM: front.distanceM + CUE_PAST_FRONT_METRES + 0.5 });
+        return moveRider(window.view, {
+          distanceM: front.distanceM + GROUP_BIKE_LENGTH_METRES + CUE_PAST_FRONT_METRES + 0.5,
+        });
       }
       return window.view;
     };
@@ -572,7 +592,9 @@ function scenario(
         alter: {
           view: (window) =>
             window.step.roles['you'] === 'in-line'
-              ? moveRider(window.view, { distanceM: aheadOfRider(window) - 3 * widen })
+              ? moveRider(window.view, {
+                  distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - 3 * widen,
+                })
               : window.view,
         },
       };
@@ -595,7 +617,9 @@ function scenario(
               ? moveRider(window.view, {
                   distanceM:
                     (window.view.members[window.step.state.order[0] as string] as MemberView)
-                      .distanceM + 2,
+                      .distanceM +
+                    GROUP_BIKE_LENGTH_METRES +
+                    2,
                 })
               : window.view,
         },
@@ -656,7 +680,10 @@ function scenario(
           view: (window) =>
             window.step.roles['you'] === 'in-line'
               ? moveRider(window.view, {
-                  distanceM: aheadOfRider(window) + (CUE_PAST_FRONT_METRES + 0.1) * widen,
+                  distanceM:
+                    aheadOfRider(window) +
+                    GROUP_BIKE_LENGTH_METRES +
+                    (CUE_PAST_FRONT_METRES + 0.1) * widen,
                 })
               : window.view,
         },
@@ -673,7 +700,12 @@ function scenario(
         return {
           ...latching,
           atMs,
-          view: { ...moveRider(latching.view, { distanceM: lastM - 6 * widen }), atMs },
+          view: {
+            ...moveRider(latching.view, {
+              distanceM: lastM - GROUP_BIKE_LENGTH_METRES - 6 * widen,
+            }),
+            atMs,
+          },
         };
       });
       return { windows: [...clean.slice(0, at), ...held], alter: {} };
@@ -808,15 +840,15 @@ describe('#3500: ease, again while the rider is still drifting back', () => {
     return [...clean.slice(0, at), ...held];
   };
 
-  it('is said every 6 s until the rider is back in the line, and no more often', () => {
-    expect(CUE_EASE_REPEAT_MS).toBe(6_000);
-    const windows = heldAside(20);
+  it('is said every 15 s until the rider is back in the line, and no more often', () => {
+    expect(CUE_EASE_REPEAT_MS).toBe(15_000);
+    const windows = heldAside(50);
     const from = (
       windows.find((window) => window.step.roles['you'] === 'drifting-back') as LineWindow
     ).atMs;
     const { said } = cuesOver(windows);
     const eases = said.filter((each) => each.cue?.kind === 'ease').map((each) => each.atMs - from);
-    expect(eases).toEqual([0, 6_000, 12_000, 18_000]);
+    expect(eases).toEqual([0, 15_000, 30_000, 45_000]);
   });
 
   it('a rider who drifts back as asked hears it once', () => {
@@ -911,7 +943,8 @@ describe('#3622: where to be, when the rider’s place on the road is not their 
       view: (window) =>
         window.step.roles['you'] === 'in-line'
           ? moveRider(window.view, {
-              distanceM: aheadOfRider(window) + CUE_PAST_FRONT_METRES / 2,
+              distanceM:
+                aheadOfRider(window) + GROUP_BIKE_LENGTH_METRES + CUE_PAST_FRONT_METRES / 2,
             })
           : window.view,
     };
@@ -995,6 +1028,44 @@ describe('#3622: where to be, when the rider’s place on the road is not their 
       return { ...window, view: { ...window.view, members } };
     });
     expect(kinds(cuesOver(far).said)).not.toContain('hold-place');
+  });
+
+  it('hold-place: on the front, only for a bot whose wheels overlap the rider’s, a bike length up the road at most (#3633)', () => {
+    // The first window with the rider on the front and a bot aside, held six windows
+    // with that bot `aheadM` up the road of the rider's front wheel.
+    const clean = ride({ rider: CLEAN });
+    const at = clean.findIndex(
+      (window) =>
+        window.step.state.aside !== null &&
+        window.step.state.aside !== 'you' &&
+        window.step.roles['you'] === 'on-front',
+    );
+    expect(at).toBeGreaterThan(0);
+    const front = clean[at] as LineWindow;
+    const aside = front.step.state.aside as string;
+    const heldAt = (aheadM: number): readonly LineWindow[] => [
+      ...clean.slice(0, at),
+      ...Array.from({ length: 6 }, (_, n): LineWindow => {
+        const atMs = front.atMs + n * ROTATION_WINDOW_MS;
+        const you = front.view.members['you'] as MemberView;
+        const members = {
+          ...front.view.members,
+          [aside]: {
+            ...(front.view.members[aside] as MemberView),
+            distanceM: you.distanceM + aheadM,
+          },
+        };
+        return { ...front, atMs, view: { ...front.view, atMs, members } };
+      }),
+    ];
+    // Overlapping their wheel for the grace: said.
+    expect(when(cuesOver(heldAt(1)).said, 'hold-place')).toEqual([front.atMs + CUE_PLACE_GRACE_MS]);
+    expect(kinds(cuesOver(heldAt(GROUP_BIKE_LENGTH_METRES)).said)).toContain('hold-place');
+    // Still ahead of their wheel, the rider not yet beside it: nothing.
+    expect(kinds(cuesOver(heldAt(GROUP_BIKE_LENGTH_METRES + 0.1)).said)).not.toContain(
+      'hold-place',
+    );
+    expect(kinds(cuesOver(heldAt(GROUP_LINE_SPACING_METRES)).said)).not.toContain('hold-place');
   });
 });
 
@@ -1082,7 +1153,7 @@ describe('nothing during a hard effort beyond the cue that started it', () => {
     const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
     const view = (window: LineWindow): RotationView =>
       window.atMs >= 30_000 && window.step.roles['you'] === 'in-line'
-        ? moveRider(window.view, { distanceM: aheadOfRider(window) - 3 })
+        ? moveRider(window.view, { distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - 3 })
         : window.view;
     const { said } = cuesOver(windows, { view });
     expect(kinds(said)).toContain('climb');
@@ -1102,6 +1173,82 @@ describe('nothing during a hard effort beyond the cue that started it', () => {
     }).windows;
     const { said } = cuesOver(windows);
     expect(kinds(said)).toEqual(['your-pull', 'climb', 'last-wheel']);
+  });
+
+  /**
+   * #3445, the owner's ruling of 2026-11-30: a rider dropped on a climb is
+   * told the group is waiting. The line goes to `waiting` on the climb with
+   * the rider off the back, then on to `regrouping`, still on it.
+   */
+  const holdOnTheClimb = (window: LineWindow): RotationStep => {
+    const phase: LinePhase | null =
+      window.atMs >= 130_000 && window.atMs < 150_000
+        ? 'waiting'
+        : window.atMs >= 150_000 && window.atMs < 170_000
+          ? 'regrouping'
+          : null;
+    return phase === null
+      ? window.step
+      : {
+          ...window.step,
+          roles:
+            phase === 'waiting' ? { ...window.step.roles, you: 'off-the-back' } : window.step.roles,
+          state: { ...window.step.state, phase },
+        };
+  };
+
+  it('a wait that begins on the climb: regroup is said, in its first window, and once', () => {
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    const { said, states } = cuesOver(windows, { step: holdOnTheClimb });
+    // The wait begins on the climb, a hard effort, and the climb's cue was said before it.
+    const begins = windows.findIndex((window) => window.atMs === 130_000);
+    expect(states[begins - 1]?.climbing).toBe(true);
+    expect(kinds(said.slice(0, begins))).toContain('climb');
+    const regroups = said.filter((each) => each.cue?.kind === 'regroup');
+    expect(regroups.map((each) => each.atMs)).toEqual([130_000]);
+    // Raised, so a replay says the cues it was ridden with.
+    expect(GROUP_RIDE_CODE_VERSION).toBeGreaterThanOrEqual(26);
+  });
+
+  it('a regroup is said on the climb at every level: it is time-critical', () => {
+    expect(CUE_TIME_CRITICAL).toEqual(['pull-off', 'last-wheel', 'regroup']);
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    for (const level of CUE_LEVELS) {
+      const { said } = cuesOver(windows, {
+        step: holdOnTheClimb,
+        coaching: { level, fade: false },
+      });
+      expect(kinds(said).filter((kind) => kind === 'regroup')).toEqual(['regroup']);
+    }
+  });
+
+  it('every other event a climb holds back is dropped in that window, not kept for the crest', () => {
+    const windows = ride({ rider: CLEAN, climbAheadM, seconds: 200 });
+    const onTheClimb = windows.findIndex(
+      (window, index) => index > 5 && window.view.climbAheadM === 0,
+    );
+    // `ease` queued while the climb is a hard effort, and still so: the rider is still
+    // drifting back (so #3501 would say it late), and nothing is detected afresh.
+    const before = cuesOver(windows.slice(0, onTheClimb + 1)).state;
+    const window = windows[onTheClimb + 1] as LineWindow;
+    const step = stepCues(
+      {
+        ...before,
+        role: 'drifting-back',
+        lastWheelSaid: true,
+        easeAtMs: window.atMs - ROTATION_WINDOW_MS,
+        pending: [{ kind: 'ease', atMs: window.atMs - ROTATION_WINDOW_MS }],
+      },
+      {
+        rotation: { ...window.step, roles: { ...window.step.roles, you: 'drifting-back' } },
+        line: window.view,
+        powerWatts: 200,
+        thresholdWatts: null,
+      },
+    );
+    expect(step.state.climbing).toBe(true);
+    expect(step.cue).toBeNull();
+    expect(step.state.pending).toEqual([]);
   });
 });
 
@@ -1426,7 +1573,9 @@ describe('coaching levels: which kinds each level can select — #3422', () => {
     const windows = ride({ rider: CLEAN, seconds: 200 });
     const gap = (metres: number) => (window: LineWindow) =>
       window.atMs >= 130_000 && window.atMs < 140_000 && window.step.roles['you'] === 'in-line'
-        ? moveRider(window.view, { distanceM: aheadOfRider(window) - metres })
+        ? moveRider(window.view, {
+            distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - metres,
+          })
         : window.view;
     const corrected = (level: CueLevel, metres: number): CueKind[] =>
       cuesOver(windows, { view: gap(metres), coaching: { level } }).said.flatMap((each) =>
@@ -1458,12 +1607,13 @@ function butTheTurn(selections: readonly MainSelection[]): MainSelection[] {
 }
 
 /**
- * The `next-up`s of `fixtures/cues-main.ts` that are no longer said, by fixture (#3655):
- * each was said on main as the rider reached the second wheel, before a climb's hold
- * began, and its ten seconds before the turn now fall inside that hard effort, where
- * nothing is said but what the line's safety needs. Every other fixture says as many as main.
+ * The `next-up`s of `fixtures/cues-main.ts` that are no longer said, by fixture (#3655).
+ * None since the fixture was re-captured for #3633, with #3655's `next-up` in it: until
+ * then, the `climb` fixture's first, said on main as the rider reached the second wheel
+ * before a climb's hold began, whose ten seconds before the turn fell inside that hard
+ * effort, where nothing is said but what the line's safety needs.
  */
-const NEXT_UPS_LOST: Readonly<Record<string, number>> = { climb: 1 };
+const NEXT_UPS_LOST: Readonly<Record<string, number>> = {};
 
 describe('learn is what main selected, window for window — #3422', () => {
   it.each(Object.keys(CUES_ON_MAIN))(
@@ -1704,7 +1854,9 @@ describe('learn fades to remind after three clean rotations — #3422', () => {
     const between = (CUE_GAP_METRES + CUE_GAP_METRES * CUE_REMIND_BAND_SCALE) / 2;
     const gap = (metres: number) => (window: LineWindow) =>
       window.atMs > (fadeAt as number) && window.step.roles['you'] === 'in-line'
-        ? moveRider(window.view, { distanceM: aheadOfRider(window) - metres })
+        ? moveRider(window.view, {
+            distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - metres,
+          })
         : window.view;
     const corrections = (alter: Alter): CueKind[] =>
       cuesOver(windows, alter).said.flatMap((each) =>
@@ -1763,7 +1915,7 @@ describe('a correction spoils the rider’s rotation — #3422', () => {
       window.atMs > first + 5_000 &&
       window.atMs <= first + 11_000 &&
       ['in-line', 'last-wheel', 'second-wheel'].includes(window.step.roles['you'] ?? '')
-        ? moveRider(window.view, { distanceM: aheadOfRider(window) - 3 })
+        ? moveRider(window.view, { distanceM: aheadOfRider(window) - GROUP_BIKE_LENGTH_METRES - 3 })
         : window.view;
     const spoiled = cuesOver(windows, { coaching: FADING, view });
     expect(

@@ -1607,9 +1607,20 @@ const UNBUILT_DELETION_PATHS: readonly string[] = [
 ];
 
 /**
+ * The one "How to delete it" cell that may rest on Discord alone: the voice
+ * row's, where the rider leaves the channel on Discord themselves. Exact, not
+ * a mention (#903 item 6): before it, any cell that named Discord passed, so
+ * "unlink your Discord account" — a route no instance has — passed too.
+ */
+const DISCORD_DELETION_ROUTE = normalised(
+  "leave the voice channel; what Discord keeps is Discord's, under its own privacy policy",
+);
+
+/**
  * Every "How to delete it" cell of the instance section's table that names no
- * route this build has: *Disconnect*, the instance's operator, Discord, or a
- * dash (#892's second review). Answers the offending cells, normalised.
+ * route this build has: *Disconnect*, the instance's operator, the voice row's
+ * {@link DISCORD_DELETION_ROUTE}, or a dash (#892's second review). Answers the
+ * offending cells, normalised.
  *
  * Since #1251 the build has two more, both on the Instance screen: the press
  * that removes a hosted model key the rider stored, by its label
@@ -1634,7 +1645,7 @@ function deletionRouteFaults(section: string): readonly string[] {
       cell !== '—' &&
       !cell.includes('disconnect') &&
       !cell.includes('operator') &&
-      !cell.includes('discord') &&
+      cell !== DISCORD_DELETION_ROUTE &&
       !cell.includes('remove my key from my instance') &&
       !cell.includes('when you untick it'),
   );
@@ -1705,7 +1716,8 @@ describe('the instance is disclosed, class by class — #778', () => {
       'it happens on discord',
       'discord receives your voice',
       'see your discord username and picture',
-      'the instance keeps your discord id with your account',
+      // #903 item 1: no route links or unlinks Discord, so the row says so.
+      'linking your discord account to your account on the instance is not in this version, so the instance keeps no discord id of yours',
       // How to delete: #35.
       'how to delete it',
       'disconnect makes this device forget the instance',
@@ -1816,14 +1828,15 @@ describe('the instance is disclosed, class by class — #778', () => {
       expect(whole, claim).not.toContain(claim);
     }
     // What IS true: erasing the account from the app (#906), and asking the
-    // operator — the maintainer, for the project's own instance, through the
-    // policy's contact route — for that and for what the app cannot do.
+    // operator — for the project's own instances, which erase only from the
+    // app (#3982), through the policy's contact route — for what the app cannot do.
     expect(section).not.toContain('disconnecting is all this version of the app can do');
     expect(section).toContain('you can erase your account on an instance from the app');
     expect(section).toContain(normalised(`press *${ERASE_ACCOUNT_TEXT.erase}*`));
     expect(section).toContain('nothing on this device is deleted');
     expect(section).toContain("ask the instance's operator");
-    expect(section).toContain("for the project's own instance, that is this project's maintainer");
+    expect(section).toContain("the project's own instances erase an account only from the app");
+    expect(section).toContain('never email a recovery code');
     expect(section).toContain('as described under contact below');
     // #886/#887: a request about a rider's own data goes to the project's privacy
     // address, never a public issue; the issue tracker is for what is not personal.
@@ -1854,6 +1867,19 @@ describe('the instance is disclosed, class by class — #778', () => {
       '| A name | sent | always | *Disconnect* |\n';
     expect(deletionRouteFaults(table)).toEqual(['delete your account on the instance']);
     expect(deletionRouteFaults('no table here')).toEqual(['no "how to delete it" column']);
+  });
+
+  it("passes Discord only as the voice row's own route, not any cell that names it — #903 item 6", () => {
+    const table =
+      '| Data | What | When | How to delete it |\n| --- | --- | --- | --- |\n' +
+      "| Voice | never | when you join | leave the voice channel; what Discord keeps is Discord's, under its own privacy policy |\n" +
+      '| A Discord id | kept | when you link | unlink your Discord account |\n';
+    expect(deletionRouteFaults(table)).toEqual(['unlink your discord account']);
+    // And the policy offers no unlinking, which no route carries out.
+    expect(section).not.toContain('unlink your discord account');
+    expect(section).not.toContain('or link your discord account');
+    // Nor does what the project holds about a rider list a Discord id (#903 item 1).
+    expect(normalised(policy)).not.toContain('discord id you linked');
   });
 
   it('would find an unbuilt deletion path — the rule is not vacuous', () => {

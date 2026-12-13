@@ -1028,6 +1028,8 @@ function viewFor(
     case 'instance':
       return (
         <InstanceView
+          // #3650: the chosen section, from `#/settings/instance/selected/<section>`.
+          selection={match.parameter}
           port={props.instance}
           moderation={props.moderation}
           operate={props.operate}

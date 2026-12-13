@@ -59,6 +59,18 @@ interface IdentityInstance {
     options?: { body?: unknown; token?: string; signer?: { readonly signingKey: unknown } },
   ): Promise<{ status: number; body: unknown }>;
   close(): Promise<void>;
+  /** A read or write through a store of its own over the same file (#3931's test sets a name). */
+  freshRead<T>(
+    read: (store: {
+      findDeviceKey(publicKey: string): Promise<{ readonly athleteId: string } | undefined>;
+      setUsername(
+        athleteId: string,
+        username: string,
+        at: number,
+        actorKey: string,
+      ): Promise<string>;
+    }) => Promise<T>,
+  ): Promise<T>;
 }
 
 interface IdentityTesting {
@@ -70,6 +82,7 @@ interface IdentityTesting {
       terms?: { readonly text: string; readonly version: string } | null;
     };
     registration?: 'open' | 'closed';
+    usernames?: 'off' | 'on' | 'required';
     originIsTheListener?: boolean;
     keyless?: boolean;
   }): Promise<IdentityInstance>;
@@ -612,8 +625,8 @@ describe('changing the name other riders see, sealed — #906 item 2', () => {
 
 describe('the account-change notices and a revoke, sealed — #1208', () => {
   /** A rider with two devices: `first` signed in with the card and linked `second`. */
-  async function twoDevices() {
-    const world = await instance();
+  async function twoDevices(options: Parameters<typeof instance>[0] = {}) {
+    const world = await instance(options);
     const send = wire(world);
     const first = device(send);
     await first.port.connect(testing.TEST_ORIGIN, 'Anna', await cardOf(world));
@@ -643,6 +656,26 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
       expect.objectContaining({ kind: 'key_added', via: 'link_code', subjectKey: other }),
     ]);
     expect(own.kind === 'read' ? own.changes.length : 0).toBe(2);
+  });
+
+  it('asks for, reads and notices a username the other device changed (#3931)', async () => {
+    const { world, first, second, other } = await twoDevices({ usernames: 'on' });
+    // The second device changes the name, as `POST /v1/auth/username` does.
+    await world.freshRead(async (store) => {
+      const athleteId = (await store.findDeviceKey(other))?.athleteId ?? '';
+      return store.setUsername(athleteId, 'anna', NOW, other);
+    });
+    const seen = await first.port.accountChanges();
+    expect(seen.kind === 'read' ? seen.notices.at(-1) : undefined).toMatchObject({
+      kind: 'username_set',
+      actorKey: other,
+      address: null,
+    });
+    // The device that made it is not told of itself.
+    const own = await second.port.accountChanges();
+    expect(own.kind === 'read' ? own.notices.map((entry) => entry.kind) : []).not.toContain(
+      'username_set',
+    );
   });
 
   it('moves only this device’s mark when it acknowledges, read back on both devices', async () => {
@@ -733,7 +766,18 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
     };
     expect(accountChangesFrom([good])).toEqual([good]);
     for (const bad of [
-      { kind: 'key_stolen' },
+      // #4149: a kind is skipped only when it is a name; anything else in it is the wrong shape.
+      { kind: 7 },
+      { kind: null },
+      { kind: '' },
+      { kind: 'Key_Added' },
+      { kind: '../session' },
+      { kind: 'key stolen' },
+      { kind: `k${'_'.repeat(40)}` },
+      // An unknown kind with any other field wrong is still the wrong shape.
+      { kind: 'key_stolen', id: -1 },
+      { kind: 'key_stolen', actorKey: 'not a key' },
+      { kind: 'key_stolen', via: 'carrier_pigeon' },
       { id: -1 },
       { id: 1.5 },
       { at: '1790000000' },
@@ -746,6 +790,14 @@ describe('the account-change notices and a revoke, sealed — #1208', () => {
       expect(accountChangesFrom([good, { ...good, ...bad }])).toBeUndefined();
     }
     expect(accountChangesFrom({ 0: good })).toBeUndefined();
+    // #4149: a well-formed entry of a kind this app does not know is skipped, and the rest read.
+    const later = { ...good, id: 4, kind: 'key_stolen', address: null };
+    expect(accountChangesFrom([good, later, { ...good, id: 5 }])).toEqual([
+      good,
+      { ...good, id: 5 },
+    ]);
+    expect(accountChangesFrom([later])).toEqual([]);
+    expect(accountChangesFrom([{ ...later, kind: `k${'_'.repeat(39)}` }])).toEqual([]);
     // An address no screen may be handed is read as none, not shown.
     expect(accountChangesFrom([{ ...good, address: 'a\u202Eb@example.org' }])).toEqual([
       { ...good, address: null },

@@ -6,8 +6,8 @@
  * instance lists, by the name it was made under, with *Unblock*; a press asks
  * first; *Unblock {name}* sends that block's handle and nothing else; the
  * list is read back from the port afterwards, not edited here; the answer
- * takes focus; *Cancel* sends nothing and puts focus back. Audited listed,
- * asking and answered. That the instance lifts the block, and the result
+ * takes focus; *Cancel* sends nothing and puts focus back; a rider with no
+ * block is told so (#4208). Audited listed, empty, asking and answered. That the instance lifts the block, and the result
  * names the two again, is `net/rooms-sealed.test.ts` §"#1516".
  */
 
@@ -80,12 +80,19 @@ describe('Riders you blocked — #1529', () => {
     ]);
     // The visible word first, so a voice command of what is seen reaches it (SC 2.5.3).
     expect(button('Unblock Ann')?.firstChild?.textContent).toBe(BLOCKS_TEXT.open);
+    expect(document.body.textContent).toContain(BLOCKS_TEXT.intro);
+    expect(document.body.textContent).not.toContain(BLOCKS_TEXT.none);
     expect(audit()).toBe('');
   });
 
-  it('shows nothing to a rider with no block', async () => {
+  it('says so to a rider with no block, rather than drawing an empty section — #4208', async () => {
     await panel([]);
-    expect(document.querySelector('h2')).toBeNull();
+    expect(text(document.querySelector('h2'))).toBe(BLOCKS_TEXT.heading);
+    expect(text(document.querySelector('h2 + p'))).toBe(BLOCKS_TEXT.none);
+    // What a block does is said where there is one to undo, not over an empty list.
+    expect(document.body.textContent).not.toContain(BLOCKS_TEXT.intro);
+    expect(document.querySelector('ul')).toBeNull();
+    expect(audit()).toBe('');
   });
 
   it('asks first, then sends that block’s handle alone, reads the list back, and moves focus to the answer', async () => {
@@ -111,6 +118,9 @@ describe('Riders you blocked — #1529', () => {
     await press(BLOCKS_TEXT.confirm('this rider'));
     expect(rows()).toEqual([]);
     expect(text(document.activeElement)).toBe(BLOCKS_TEXT.unblocked('This rider'));
+    // #4208: the answer, then the list read back, which is now empty.
+    expect(text(document.querySelector('[role="status"] + p'))).toBe(BLOCKS_TEXT.none);
+    expect(audit()).toBe('');
   });
 
   it('says a block was not undone when the instance did not answer, and keeps it listed', async () => {

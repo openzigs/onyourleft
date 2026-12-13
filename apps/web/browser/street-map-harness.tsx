@@ -18,7 +18,7 @@
  * label that repainted the map would show it on every frame.
  *
  * With `?text=large` or `?text=extra-large` (#2415) the HUD is drawn at that
- * text size, as Settings → Ride HUD sets it; and with `?grade=-19.9` the
+ * text size, as Settings → Ride screen sets it; and with `?grade=-19.9` the
  * gradient is held at that value rather than swinging, so the tile's label
  * can be measured at its widest.
  *

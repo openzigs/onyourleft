@@ -373,6 +373,37 @@ describe('#2761 a procedural lot beside ground falling to the shore', () => {
       expect(worstGapUnder(corners, level.ground)).toBeLessThanOrEqual(1e-3);
     }
   });
+
+  it('builds the lots on a town strip that falls to a sea 80 m out, each standing on it', () => {
+    // #4072: the strip between the road and a sea 80 m out falls from the
+    // road's edge to the water, gently enough that a lot's ground falls less
+    // than its foundation: the lots on the climbing road, where the sea lies
+    // 1.3 m under the road, are still built, and none stands in the air.
+    const corridor = coastCorridor(80);
+    const land = landClassMask(corridor);
+    const found: ScatterItem[] = [];
+    lotsAt(COAST, ORIGIN, scatterSeed(COAST), 1_300, 1_600, land, mappedTown(corridor, []), found);
+    expect(found.length).toBeGreaterThan(5);
+    const { houses, ground } = lotHouses(80, 1_450);
+    expect(houses.length).toBeGreaterThan(5);
+    for (const { item, corners } of houses) {
+      expect(worstGapUnder(corners, ground), `lot at ${item.x}, ${item.z}`).toBeLessThanOrEqual(
+        1e-3,
+      );
+    }
+    // Not vacuous: the ground under the lots does fall towards the sea.
+    const across = drawnRoadFrame(COAST, ORIGIN, 1_450);
+    if (across === undefined) throw new Error('the fixture road has no direction there');
+    const [near, far] = [15, 24].map((lateral) =>
+      drawnTop(
+        ground.vertices,
+        ground.indices,
+        across.x + across.normalX * lateral,
+        across.z + across.normalZ * lateral,
+      ),
+    );
+    expect((near as number) - (far as number)).toBeGreaterThan(0.05);
+  });
 });
 
 describe('#2761 a house where another leg of the road is drawn under it', () => {

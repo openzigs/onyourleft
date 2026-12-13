@@ -202,6 +202,98 @@ describe('Recover my account, on the Connect screen — #3742', () => {
   });
 });
 
+/** Choose how to recover, by the radio's own label, as a rider does. */
+async function choose(label: string): Promise<void> {
+  const radio = [...(mounted?.container.querySelectorAll('label') ?? [])]
+    .find((each) => each.textContent?.trim() === label)
+    ?.querySelector<HTMLInputElement>('input[type="radio"]');
+  if (radio === undefined || radio === null) throw new Error(`no ${label} choice`);
+  await act(async () => {
+    radio.click();
+    await Promise.resolve();
+  });
+  await settle();
+}
+
+/** Open the form, paste the card, choose the mail and type who to mail. */
+async function byMail(who: string): Promise<void> {
+  await openDisclosure(RECOVER_TEXT.summary);
+  await typeIntoTextArea(fieldLabelled<HTMLTextAreaElement>(RECOVER_TEXT.cardLabel), CARD);
+  await choose(RECOVER_TEXT.byMail);
+  await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.whoLabel), who);
+}
+
+describe('signing in by email on a new device, on the Connect screen — #3908', () => {
+  it('offers the mail only once chosen, asks for it by the name typed, then recovers with the mailed code', async () => {
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await openDisclosure(RECOVER_TEXT.summary);
+    // A recovery code is the default: no name box, and nothing said about a mail.
+    expect(() => fieldLabelled(RECOVER_TEXT.whoLabel)).toThrow();
+    expect(text()).toContain(RECOVER_TEXT.nothingSent);
+    await typeIntoTextArea(fieldLabelled<HTMLTextAreaElement>(RECOVER_TEXT.cardLabel), CARD);
+    await choose(RECOVER_TEXT.byMail);
+    expect(text()).toContain(RECOVER_TEXT.nothingSentByMail);
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.whoLabel), 'anna_r');
+    await pressNamed(RECOVER_TEXT.ask);
+    expect(scripted.calls).toContain(`requestSignInMail ${CARD} anna_r`);
+    expect(saidUnder(RECOVER_TEXT.ask)).toContain(RECOVER_TEXT.asked);
+
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.mailedCodeLabel), 'wxyz-2345');
+    await submitNamed(RECOVER_TEXT.button);
+    expect(scripted.calls).toContain(`recover ${CARD} wxyz-2345 mailed`);
+    // Read back: the screen shows what the instance holds now, signed in.
+    expect(mounted.container.querySelector('#oyl-instance-connected')).not.toBeNull();
+  });
+
+  it('says the same after asking, whatever was typed: it never says whether an account exists', async () => {
+    const said: (string | undefined)[] = [];
+    for (const who of ['anna_r', 'nobody', 'nobody@example.org']) {
+      const scripted = scriptedInstance();
+      mounted = await mount(<InstanceView port={scripted.port} />);
+      await settle();
+      await byMail(who);
+      await pressNamed(RECOVER_TEXT.ask);
+      said.push(saidUnder(RECOVER_TEXT.ask));
+      mounted.unmount();
+      mounted = undefined;
+    }
+    // One sentence, word for word, for all three.
+    expect(new Set(said).size).toBe(1);
+    expect(said[0]).toContain(RECOVER_TEXT.asked);
+  });
+
+  it('says why no mail was asked for under its button, and a mailed code’s refusal under the other', async () => {
+    const scripted = scriptedInstance({
+      signInMailAnswer: { kind: 'refused', text: 'Asked too often.' },
+      recoverAnswer: { kind: 'refused', text: 'That code has expired.' },
+    });
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await byMail('anna_r');
+    await pressNamed(RECOVER_TEXT.ask);
+    expect(saidUnder(RECOVER_TEXT.ask)).toContain('Asked too often.');
+    expect(saidUnder(RECOVER_TEXT.ask)).not.toContain(RECOVER_TEXT.asked);
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.mailedCodeLabel), 'wxyz');
+    await submitNamed(RECOVER_TEXT.button);
+    expect(saidUnder(RECOVER_TEXT.button)).toContain('That code has expired.');
+    expect(mounted.container.querySelector('#oyl-instance-connect')).not.toBeNull();
+  });
+
+  it('sends a recovery code as one again once the rider goes back to it', async () => {
+    const scripted = scriptedInstance();
+    mounted = await mount(<InstanceView port={scripted.port} />);
+    await settle();
+    await byMail('anna_r');
+    await choose(RECOVER_TEXT.withCode);
+    await typeInto(fieldLabelled<HTMLInputElement>(RECOVER_TEXT.codeLabel), 'aaaa-bbbb');
+    await submitNamed(RECOVER_TEXT.button);
+    expect(scripted.calls).toContain(`recover ${CARD} aaaa-bbbb`);
+    expect(scripted.calls.some((call) => call.endsWith(' mailed'))).toBe(false);
+  });
+});
+
 describe('the recovery codes, hard to lose — #3742', () => {
   function out(overrides: Partial<CodesOut> = {}): CodesOut & {
     readonly copied: string[];

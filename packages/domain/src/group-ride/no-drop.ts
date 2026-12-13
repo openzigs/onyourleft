@@ -26,6 +26,10 @@
  * | `off-the-front` | on a real break (below), and from then until they are behind the line's last bot again, or have been behind its front bot for {@link NO_DROP_CAUGHT_DWELL_MS} |
  * | `with` | anything else, a rider on the front included |
  *
+ * Each distance is **open road between the wheels** (#3633, `spacing.ts`):
+ * from the rider's front wheel to that bot's back wheel, so a rider holding
+ * its wheel is 0.65 m behind it on a line at its real length.
+ *
  * A rider at the back of the line, the usual place to lose a wheel, is
  * measured from the line's last bot. Bots behind a rider in the middle of the
  * line stay on the rider's wheel, as `step.ts` has always had them.
@@ -42,8 +46,8 @@
  *
  * **A real break** gives up the seat, or the place aside after a pull, once:
  * the rider has been clear of every bot of the line, the one aside included,
- * by more than a bike length and the wheel band
- * ({@link NO_DROP_BREAK_CLEAR_METRES}) for {@link NO_DROP_BREAK_DWELL_MS}, is
+ * by more than the line's spacing and the wheel band
+ * ({@link NO_DROP_BREAK_CLEAR_METRES}, #3633) for {@link NO_DROP_BREAK_DWELL_MS}, is
  * {@link NO_DROP_BREAK_AWAY_METRES} further clear than when they were first
  * clear, and is still riding away from the nearest bot by
  * {@link NO_DROP_BREAK_OPENING_MPS}. **Not a rider who was carried clear**
@@ -341,6 +345,7 @@ import {
   type MemberView,
   type RotationState,
 } from './rotation';
+import { GROUP_LINE_SPACING_METRES, groupWheelGapM } from './spacing';
 
 /**
  * The draft's reach, odometer metres: **30**. `@onyourleft/physics`
@@ -350,8 +355,10 @@ import {
 export const NO_DROP_REACH_METRES = 30;
 
 /**
- * A rider this far off the wheel, odometer metres, is `gapped`: **5 m**, the
- * rotation's own band for a rider on a wheel (`ROTATION_RIDER_WHEEL_BAND_METRES`).
+ * A rider this far off the wheel is `gapped`: **5 m**, the rotation's own
+ * band for a rider on a wheel (`ROTATION_RIDER_WHEEL_BAND_METRES`). Like
+ * every distance from the rider to the line here, open road between the
+ * wheels (#3633, `spacing.ts` §`groupWheelGapM`): {@link NoDropState.behindM}.
  */
 export const NO_DROP_GAPPED_METRES = ROTATION_RIDER_WHEEL_BAND_METRES;
 
@@ -523,12 +530,17 @@ export const NO_DROP_FLAT_STEP_METRES = 10;
 export const NO_DROP_CAUGHT_DWELL_MS = 5_000;
 
 /**
- * How far ahead of every bot of the line a rider is clear of it, metres:
- * **2.75**, a bike length (`BIKE_LENGTH_METRES` of the game's pack layout,
- * 1.75 m) and the wheel band (`ROTATION_WHEEL_BAND_METRES`, 1 m), so a rider
- * who only overlaps a bot on the screen is not clear of it (#3498).
+ * How far ahead of every bot of the line a rider is clear of it, odometer
+ * metres: **3.4**, the line's spacing (`spacing.ts`
+ * §`GROUP_LINE_SPACING_METRES`, a bike length and a wheel gap) and the wheel
+ * band (`ROTATION_WHEEL_BAND_METRES`, 1 m): a metre of open road beyond a
+ * held wheel (the owner's ruling of 2026-12-09 on #3633, item 6). It was a
+ * bike length and the band, 2.75 m (#3498), and on a line at its real length
+ * the bot on the rider's wheel already sits 2.4 m back, so a 0.35 m surge
+ * counted as clear: a steady 180 to 200 W rider on the level was off the
+ * front for 610 to 650 s of the harness's ride.
  */
-export const NO_DROP_BREAK_CLEAR_METRES = 1.75 + ROTATION_WHEEL_BAND_METRES;
+export const NO_DROP_BREAK_CLEAR_METRES = GROUP_LINE_SPACING_METRES + ROTATION_WHEEL_BAND_METRES;
 
 /**
  * How much further clear a rider must have ridden since they were first clear
@@ -638,7 +650,11 @@ export interface NoDropState {
   readonly paceShare: number | null;
   /** The climbing share: the same where the front climbs (§5). `null` until its first cut. */
   readonly climbShare: number | null;
-  /** How far the rider was behind the line at the last decision, metres; 0 when not behind it. */
+  /**
+   * How far the rider was behind the line at the last decision, metres of
+   * open road from their front wheel to its last wheel (#3633); 0 when not
+   * behind it, a wheel they overlap included.
+   */
   readonly behindM: number;
   /** The rider's speed at the last decision, m/s, or `null` before the first: whether they are slowing (§1). */
   readonly riderSpeedMps: number | null;
@@ -1008,7 +1024,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     let end = 0;
     while (
       end + 1 < line.length &&
-      at(line[end] as string).distanceM - at(line[end + 1] as string).distanceM <=
+      groupWheelGapM(at(line[end] as string).distanceM, at(line[end + 1] as string).distanceM) <=
         NO_DROP_REACH_METRES
     ) {
       end += 1;
@@ -1097,7 +1113,7 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
     // they have to it, which a regroup's speed is asked from.
     if (
       sweeper !== null &&
-      at(sweeper).distanceM - rider.distanceM > NO_DROP_GAPPED_METRES &&
+      groupWheelGapM(at(sweeper).distanceM, rider.distanceM) > NO_DROP_GAPPED_METRES &&
       ahead.every((id) => id === sweeper || at(id).distanceM < rider.distanceM)
     ) {
       nearestAhead = beforeSweeper;
@@ -1120,7 +1136,8 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
               : outOfOrder
                 ? (nearestAhead ?? last)
                 : last;
-      behindM = Math.max(0, at(tail).distanceM - rider.distanceM);
+      // Open road between the wheels (#3633): nought for a wheel overlapped or passed.
+      behindM = Math.max(0, groupWheelGapM(at(tail).distanceM, rider.distanceM));
       standing =
         behindM > NO_DROP_REACH_METRES
           ? 'off-the-back'
@@ -1166,8 +1183,10 @@ export function stepNoDrop(state: NoDropState, view: NoDropView): NoDropStep {
   // wheel band, no slower than it, and within the tow's share of the line's
   // own speed, unless one they did not hold was under the rest; held while
   // they stay on that wheel and the line rides on; one they drop out of rests.
-  const towGap = sweep === null ? null : at(sweep).distanceM - rider.distanceM;
-  const onTheWheel = towGap !== null && towGap > 0 && towGap <= ROTATION_WHEEL_BAND_METRES;
+  const onTheWheel =
+    sweep !== null &&
+    at(sweep).distanceM > rider.distanceM &&
+    groupWheelGapM(at(sweep).distanceM, rider.distanceM) <= ROTATION_WHEEL_BAND_METRES;
   const resting = state.towRestUntilMs !== null && view.atMs < state.towRestUntilMs;
   const tail = ahead[ahead.length - 2];
   const offered =

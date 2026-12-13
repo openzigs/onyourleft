@@ -6,8 +6,8 @@
  *
  * Both are small and both are the kind of code a wrong line survives in
  * silently — a cadence written into the speed channel is a plausible number in
- * a plausible place, and an `isMoving` that answers `true` for power turns
- * auto-pause off for every ERG ride in the product.
+ * a plausible place, and an `isMoving` that answers `false` for a pedalling
+ * rider's only sensor stops their Moving time while they ride (#4101).
  */
 
 import {
@@ -23,6 +23,7 @@ import { describe, expect, it } from 'vitest';
 import {
   isMovingReading,
   MOVEMENT_CADENCE_THRESHOLD_RPM,
+  MOVEMENT_POWER_THRESHOLD_WATTS,
   MOVEMENT_SPEED_THRESHOLD_METRES_PER_SECOND,
   presenceAwareMovement,
   readingFor,
@@ -98,8 +99,14 @@ describe('what counts as movement', () => {
     );
   });
 
-  it('does not treat power as movement — an ERG trainer holds a target for an empty bike', () => {
-    expect(isMovingReading({ channel: 'power', value: watts(250), at: AT })).toBe(false);
+  it('treats power above nought as movement, as the game rides a power-only rider on — #4101', () => {
+    expect(isMovingReading({ channel: 'power', value: watts(200), at: AT })).toBe(true);
+    expect(isMovingReading({ channel: 'power', value: watts(1), at: AT })).toBe(true);
+    // 0 W is a rider who has stopped pedalling, or a meter on a parked bike.
+    expect(
+      isMovingReading({ channel: 'power', value: watts(MOVEMENT_POWER_THRESHOLD_WATTS), at: AT }),
+    ).toBe(false);
+    expect(isMovingReading({ channel: 'power', value: watts(0), at: AT })).toBe(false);
   });
 
   it('does not treat heart rate as movement — a strap reports a resting rider', () => {
@@ -120,20 +127,23 @@ describe('the camera’s answer, folded into movement — #390', () => {
     // bike are not a rider.
     expect(moving(FLYWHEEL)).toBe(false);
     expect(moving(CRANKS)).toBe(false);
+    // And an ERG target held at an empty bike (#4101).
+    expect(moving(POWER)).toBe(false);
   });
 
   it('changes nothing when the camera cannot tell — unknown never pauses', () => {
     const moving = presenceAwareMovement(() => 'unknown');
     expect(moving(FLYWHEEL)).toBe(true);
     expect(moving(CRANKS)).toBe(true);
-    expect(moving(POWER)).toBe(false);
+    expect(moving(POWER)).toBe(true);
   });
 
-  it('never adds movement: a rider in frame does not make power a movement signal', () => {
+  it('never adds movement: a rider in frame makes no stopped reading movement', () => {
     const moving = presenceAwareMovement(() => 'present');
     expect(moving(FLYWHEEL)).toBe(true);
-    expect(moving(POWER)).toBe(false);
+    expect(moving(POWER)).toBe(true);
     expect(moving({ channel: 'speed', value: metresPerSecond(0), at: AT })).toBe(false);
+    expect(moving({ channel: 'power', value: watts(0), at: AT })).toBe(false);
   });
 
   it('reads the answer on every reading, because it changes during a ride', () => {

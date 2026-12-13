@@ -20,7 +20,6 @@ import { describe, expect, it } from 'vitest';
 import { GROUP_RIDE_RIDER_ID } from '../../src/game/group-ride/ride-group';
 
 import {
-  BEHIND_FLICKER_ISSUE,
   belowGate,
   CHANGE_MOST_SECONDS,
   FRONT_DRAG_MOST_KMH,
@@ -32,6 +31,7 @@ import {
   ON_TIME_PULL_SECONDS,
   OVERSTAY_MOST_SECONDS,
   PLACE_GRACE_SECONDS,
+  REAL_LENGTH_ISSUE,
   RECOVERY_SECONDS,
   STUCK_ON_FRONT_SECONDS,
 } from './marks';
@@ -594,13 +594,13 @@ describe("#3502's scores", () => {
 
   it('a ride written red awaits its issue and is not below the gate; the same mark elsewhere is a gate', () => {
     const passed = scoreRide(record(seconds(60), { passesThrough: 1 }));
-    const through = (course: 'flat' | 'rolling') =>
+    const through = (course: 'flat' | 'hilly') =>
       markRide('screen', course, passed).find(
         (each) => each.mark === 'no-pass-through',
       ) as MarkResult;
-    expect(WRITTEN_RED['no-pass-through']?.screen?.rolling).toBe(BEHIND_FLICKER_ISSUE);
-    expect(through('rolling')).toMatchObject({ passed: false, awaits: BEHIND_FLICKER_ISSUE });
-    expect(belowGate(through('rolling'))).toBe(false);
+    expect(WRITTEN_RED['no-pass-through']?.screen?.hilly).toBe(REAL_LENGTH_ISSUE);
+    expect(through('hilly')).toMatchObject({ passed: false, awaits: REAL_LENGTH_ISSUE });
+    expect(belowGate(through('hilly'))).toBe(false);
     expect(through('flat')).toMatchObject({ passed: false, awaits: null });
     expect(belowGate(through('flat'))).toBe(true);
     // #3500 took change-bounded off WRITTEN_RED: it is a gate for every rider and course now.

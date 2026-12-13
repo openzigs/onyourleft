@@ -408,3 +408,121 @@ export async function acknowledgeJob(
     return false;
   }
 }
+
+/** One part of a request a job sent (#1741), as the page shows it: who it is from, and plain text. */
+export interface SentPart {
+  /** The instructions the app gives the model, a message of the rider's ride, the model's own, or a tool's answer. */
+  readonly from: 'instructions' | 'ride' | 'model' | 'tool';
+  /** For a tool's answer, or the model's call of one: the tool's name. */
+  readonly tool?: string;
+  readonly text: string;
+}
+
+/** One request a job sent a hosted service, in order. */
+export interface SentRequestView {
+  /** Unix milliseconds, by the instance's clock. */
+  readonly at: number;
+  readonly parts: readonly SentPart[];
+}
+
+/** What `GET /v1/analysis/jobs/{jobId}/sent` answered. */
+export type SentRecord =
+  | {
+      readonly kind: 'record';
+      readonly source: InstanceJobSource;
+      /** Empty when nothing was sent to a hosted service. */
+      readonly requests: readonly SentRequestView[];
+    }
+  /** The instance keeps no such job of this rider's: deleted, erased, or never theirs. */
+  | { readonly kind: 'gone' }
+  /** No answer, or one this device cannot read. */
+  | { readonly kind: 'unreadable' };
+
+const text = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined;
+
+/** One recorded message's parts. A part that is not plain text is left out, never shown raw. */
+function partsOf(message: unknown): SentPart[] {
+  if (typeof message !== 'object' || message === null) return [];
+  const each = message as Record<string, unknown>;
+  switch (each.role) {
+    case 'user': {
+      const said = text(each.text);
+      return said === undefined ? [] : [{ from: 'ride', text: said }];
+    }
+    case 'assistant': {
+      const said = text(each.text);
+      const calls = Array.isArray(each.calls) ? (each.calls as unknown[]) : [];
+      return [
+        ...(said === undefined || said === '' ? [] : [{ from: 'model' as const, text: said }]),
+        ...calls.flatMap((call): SentPart[] => {
+          const named =
+            typeof call === 'object' && call !== null ? (call as Record<string, unknown>) : {};
+          const tool = text(named.toolName);
+          if (tool === undefined) return [];
+          // Parsed from JSON, so it has no cycle and stringifies without throwing.
+          const input = named.input === undefined ? '' : JSON.stringify(named.input);
+          return [{ from: 'model', tool, text: input }];
+        }),
+      ];
+    }
+    case 'tool': {
+      const results = Array.isArray(each.results) ? (each.results as unknown[]) : [];
+      return results.flatMap((result): SentPart[] => {
+        const named =
+          typeof result === 'object' && result !== null ? (result as Record<string, unknown>) : {};
+        const tool = text(named.toolName);
+        const said = text(named.text);
+        return tool === undefined || said === undefined ? [] : [{ from: 'tool', tool, text: said }];
+      });
+    }
+    default:
+      return [];
+  }
+}
+
+/**
+ * `GET /v1/analysis/jobs/{jobId}/sent` (#1741): what the rider's job sent a
+ * hosted service, read over the sealed channel. Settles; never rejects.
+ */
+export async function readSentRecord(
+  session: Extract<JobSession, { kind: 'open' }>,
+  jobId: string,
+): Promise<SentRecord> {
+  if (!JOB_ID.test(jobId)) return { kind: 'gone' };
+  let answer: Pick<SealedInstanceAnswer, 'status' | 'body'>;
+  try {
+    answer = await session.channel.call('GET', `/v1/analysis/jobs/${jobId}/sent`, {
+      token: session.token,
+    });
+  } catch {
+    return { kind: 'unreadable' };
+  }
+  if (answer.status === 404) return { kind: 'gone' };
+  const body = answer.body as { source?: unknown; requests?: unknown } | null;
+  if (
+    answer.status !== 200 ||
+    (body?.source !== 'instance-local' && body?.source !== 'instance-hosted') ||
+    !Array.isArray(body.requests)
+  ) {
+    return { kind: 'unreadable' };
+  }
+  const requests = (body.requests as unknown[]).flatMap((request): SentRequestView[] => {
+    if (typeof request !== 'object' || request === null) return [];
+    const each = request as Record<string, unknown>;
+    const system = text(each.system);
+    if (typeof each.at !== 'number' || system === undefined || !Array.isArray(each.messages)) {
+      return [];
+    }
+    return [
+      {
+        at: each.at,
+        parts: [
+          { from: 'instructions', text: system },
+          ...(each.messages as unknown[]).flatMap(partsOf),
+        ],
+      },
+    ];
+  });
+  return { kind: 'record', source: body.source, requests };
+}
