@@ -1215,3 +1215,189 @@ describe('#1762 — each iOS Bluetooth authorisation state renders its notice', 
     expect(built.plugin.calls).not.toContain('openBluetoothSettings');
   });
 });
+
+/**
+ * #3605 — a sensor this phone knows, held by another device. In spike #3602
+ * an iPad could not reach a trainer still held by an Android tablet: retrieval
+ * gave nothing and `connect` failed "Device not found". Each shape is driven
+ * through the real Capacitor transport over the scripted plugin, the real
+ * shell ride controller and the real Devices screen, on both platforms' traits.
+ */
+describe('#3605 — the Devices screen says a sensor may be held by another device', () => {
+  const TRAINER_HELD =
+    'This trainer may be connected to another device or app. Disconnect it there (or turn ' +
+    'the trainer off and on), then try again.';
+
+  /** The device's own storage, which outlives the app. */
+  function deviceStorage(): RememberedSensorStorage {
+    const rows = new Map<string, string>();
+    return {
+      getItem: (key) => rows.get(key) ?? null,
+      setItem: (key, value) => void rows.set(key, value),
+      removeItem: (key) => void rows.delete(key),
+    };
+  }
+
+  /** One opening of the app on `platform`, as `main.tsx` §`buildPlatform` builds it. */
+  function openApp(
+    platform: 'android' | 'ios',
+    device: RememberedSensorStorage,
+    stack: ScriptedStack = {},
+  ) {
+    const plugin = scriptedPort(stack);
+    const remembered = createRememberedSensors(device);
+    const transport = createCapacitorTransport({
+      platform,
+      plugin,
+      profiles: [createIndoorBikeDataProfile()],
+      now: () => unixSeconds(0),
+      remembered: transportSeed(remembered),
+    });
+    const service = {
+      start: async () => Promise.resolve(),
+      stop: async () => Promise.resolve(),
+      notificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+      requestNotificationPermission: async () => Promise.resolve({ state: 'granted' as const }),
+    };
+    const controller = createShellRideController(
+      {
+        keepAlive: recordingServiceKeepAlive(service),
+        notificationPermission: recordingServiceNotificationPermission(service),
+      },
+      {
+        transport,
+        store: {
+          putRecordingSession: (record) => Promise.resolve(record.id),
+          appendRecordingChunk: () => Promise.resolve(0),
+          readRecordingSessions: () => Promise.resolve({ sessions: [], unreadable: [] }),
+          recoverRecording: () => Promise.resolve(undefined),
+          deleteRecordingSession: () => Promise.resolve(false),
+        },
+        athleteId: athleteId('shell'),
+        newSessionId: () => recordingSessionId('shell-ride'),
+        now: () => unixSeconds(0),
+        remembered,
+      },
+    );
+    const port = capacitorShellSupport({
+      availability: async () => transport.availability(),
+      notice: (availability) => permissionNotice(availability, platform),
+      mayShowDeviceList,
+    });
+    return { plugin, controller, port, remembered };
+  }
+
+  function button(label: string): HTMLButtonElement {
+    const found = [...document.querySelectorAll('button')].find(
+      (each) => each.textContent?.trim() === label,
+    );
+    if (found === undefined) throw new Error(`no button labelled "${label}"`);
+    return found;
+  }
+
+  /** The sentence the screen's *Pairing* notice shows, or nothing. */
+  function notice(): string | undefined {
+    const label = [...document.querySelectorAll('.oyl-status__label')].find(
+      (each) => each.textContent === 'Pairing: ',
+    );
+    const text = label?.parentElement?.textContent;
+    return text === undefined || text === null
+      ? undefined
+      : text.slice(text.indexOf('Pairing: ') + 'Pairing: '.length);
+  }
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  describe.each(['android', 'ios'] as const)('on the %s traits', (platform) => {
+    beforeEach(() => {
+      vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => platform });
+    });
+
+    it('retrieval of a remembered sensor answers nothing: the notice, and it stays remembered', async () => {
+      const device = deviceStorage();
+      const first = openApp(platform, device);
+      await first.controller.pair('trainer');
+      await settle();
+      first.controller.dispose();
+
+      // The app opened again, and the stack retrieves nothing for the id.
+      const second = openApp(platform, device, { retrievable: new Set() });
+      mounted = await mount(
+        <DevicesView capabilities={WEBVIEW} shell={second.port} controller={second.controller} />,
+      );
+      await settle();
+
+      expect(second.plugin.calls.some((call) => call.startsWith('getDevices'))).toBe(true);
+      expect(second.plugin.calls.some((call) => call.startsWith('connect'))).toBe(false);
+      expect(notice()).toBe(TRAINER_HELD);
+      // The kind, never the device: no name and no id in a sentence a log can keep.
+      expect(notice()).not.toContain('Scripted Trainer');
+      expect(notice()).not.toContain('AA:BB');
+      // Nothing let go: the next opening asks for it again.
+      expect(second.remembered.list().map((one) => one.role)).toEqual(['trainer']);
+      second.controller.dispose();
+    });
+
+    it('a stale id of a kind whose other id came back says nothing', async () => {
+      const device = deviceStorage();
+      const first = openApp(platform, device);
+      await first.controller.pair('trainer');
+      await settle();
+      const live = first.remembered.list()[0]!.id;
+      // The same trainer, re-paired under a new id: the old one is never retrievable again.
+      first.remembered.remember({ id: deviceId('STALE-ID'), name: 'Old', role: 'trainer' });
+      first.controller.dispose();
+
+      const second = openApp(platform, device, { retrievable: new Set([live]) });
+      mounted = await mount(
+        <DevicesView capabilities={WEBVIEW} shell={second.port} controller={second.controller} />,
+      );
+      await settle();
+
+      expect(second.plugin.calls.some((call) => call.startsWith('connect'))).toBe(true);
+      expect(notice()).toBeUndefined();
+      second.controller.dispose();
+    });
+
+    it.each([
+      ['a connect that timed out', 'Connection timeout'],
+      [
+        'the platform’s "not found"',
+        "Device not found. Call 'requestDevice', 'requestLEScan' or 'getDevices' first.",
+      ],
+      ['the platform’s "busy"', 'Device busy'],
+    ])('a Pair whose link failed as %s says the notice', async (_shape, said) => {
+      const app = openApp(platform, deviceStorage(), {
+        connectRejectsWith: new Error(said),
+      });
+      mounted = await mount(
+        <DevicesView capabilities={WEBVIEW} shell={app.port} controller={app.controller} />,
+      );
+      await settle();
+      await activateWithKeyboard(button('Pair a smart trainer'));
+      await settle();
+
+      expect(app.plugin.calls.some((call) => call.startsWith('connect'))).toBe(true);
+      expect(notice()).toBe(TRAINER_HELD);
+      expect(document.body.textContent).not.toContain(said);
+      app.controller.dispose();
+    });
+
+    it('names the kind of sensor that was being paired', async () => {
+      const app = openApp(platform, deviceStorage(), {
+        connectRejectsWith: new Error('Connection timeout.'),
+      });
+      mounted = await mount(
+        <DevicesView capabilities={WEBVIEW} shell={app.port} controller={app.controller} />,
+      );
+      await settle();
+      await activateWithKeyboard(button('Pair a heart rate strap'));
+      await settle();
+
+      expect(notice()).toMatch(/^This heart rate strap may be connected to another device or app/);
+      app.controller.dispose();
+    });
+  });
+});

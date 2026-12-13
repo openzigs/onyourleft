@@ -212,6 +212,7 @@ import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
 import { STEP_DOWN_UNCONFIRMED } from '../workout/session';
 import {
+  heldElsewhere,
   linkNotMade,
   NOT_FOUND,
   NOT_PERMITTED,
@@ -15074,7 +15075,8 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
   it('says a found device whose link did not come up may be held elsewhere — inside the shell', async () => {
     const plugin = scriptedPort({
       chooses: { deviceId: 'AA:BB:CC:DD:EE:01', name: 'HRM 04B1' },
-      connectRejectsWith: new Error('Connection timeout.'),
+      // #3605: a GATT failure, not a timeout — still read as the link.
+      connectRejectsWith: new Error('Connection failed with status 133 (GATT_ERROR).'),
     });
     const controller = over(
       createCapacitorTransport({
@@ -15090,6 +15092,29 @@ describe('#1435 — a failed pairing says which state it is and what to do', () 
     // `adapter-unavailable` from the Android connect, read as the LINK: the
     // radio found the device a moment before.
     expect(controller.getSnapshot().pairingError).toBe(linkNotMade('HRM 04B1'));
+    expect(controller.getSnapshot().pairingError).not.toContain('GATT_ERROR');
+    expect(controller.getSnapshot().sensors).toEqual([]);
+    controller.dispose();
+  });
+
+  it('says a found device whose connect timed out may be held by another device, by its kind — #3605', async () => {
+    const plugin = scriptedPort({
+      chooses: { deviceId: 'AA:BB:CC:DD:EE:01', name: 'HRM 04B1' },
+      connectRejectsWith: new Error('Connection timeout.'),
+    });
+    const controller = over(
+      createCapacitorTransport({
+        platform: 'android',
+        plugin,
+        profiles: [heartRateProfile],
+        now: () => unixSeconds(1),
+      }),
+    );
+
+    await controller.pair('heart-rate');
+
+    expect(controller.getSnapshot().pairingError).toBe(heldElsewhere('heart-rate'));
+    expect(controller.getSnapshot().pairingError).not.toContain('HRM 04B1');
     expect(controller.getSnapshot().pairingError).not.toContain('Connection timeout');
     expect(controller.getSnapshot().sensors).toEqual([]);
     controller.dispose();

@@ -188,6 +188,20 @@ export type SensorErrorCode =
    */
   | 'services-unresolved'
   /**
+   * The device is one this transport knows, and the stack could not reach it
+   * — #3605. A connect that timed out, the platform's "device not found" for
+   * an id it was given, or its "busy". Distinct from `adapter-unavailable`
+   * because the radio is fine, and from `device-not-found` because the id is
+   * this transport's own. Many trainers and straps take one or two links at a
+   * time, so the likeliest cause is another phone, tablet or app holding it
+   * (spike #3602's device run): what helps is letting go of it THERE, which no
+   * retry here can do.
+   *
+   * A transport cannot tell "held elsewhere" from "out of range" — neither
+   * stack says why — so this names what was seen, not a diagnosis.
+   */
+  | 'device-unreachable'
+  /**
    * `forget` let go of the device here, and the stack refused to let go of its
    * own hold on it — #718's review. Raised as a {@link ForgetUnconfirmedError}
    * by a transport whose refusal is not a permission, so a caller can tell a

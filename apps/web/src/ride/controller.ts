@@ -201,7 +201,12 @@ import {
 } from '../workout/session';
 import { TargetHeldBack } from './held-back';
 import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } from './manual-erg';
-import { controlRefusalWords, pairingFailureWords, type PairingStep } from './pairing-words';
+import {
+  controlRefusalWords,
+  heldElsewhere,
+  pairingFailureWords,
+  type PairingStep,
+} from './pairing-words';
 import { blockText } from '../workouts/library';
 import {
   estimateFromRide,
@@ -4884,7 +4889,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           remembered?.remember({ id, name: device.name ?? '', role });
         }
       } catch (error) {
-        tell(pairingFailureWords(error, step, chosen));
+        tell(pairingFailureWords(error, step, chosen, role));
       } finally {
         choosing.delete(overlapped);
       }
@@ -4918,14 +4923,25 @@ export function createRideController(options: RideControllerOptions): RideContro
       // at once; then tried in turn, which is the order the plugin's own
       // queue would run them in anyway.
       const listed: { readonly entry: SensorEntry; readonly retry: ReconnectTry }[] = [];
+      // #3605: the kinds of sensor this phone remembers that retrieval
+      // answered nothing for. One sentence per kind, after the loop.
+      const unreached = new Set<PairingRole>();
       for (const sensor of wanted) {
         // #2669: the connection budget. A sensor beyond it stays remembered
         // and is not listed, so it never counts against a link in use.
         if (disposed || sensors.size >= transport.traits.maxConcurrentConnections) {
           break;
         }
+        if (sensors.has(sensor.id) || forgetting.has(sensor.id)) {
+          continue;
+        }
         const device = known.find((one) => one.identity.id === sensor.id);
-        if (device === undefined || sensors.has(sensor.id) || forgetting.has(sensor.id)) {
+        if (device === undefined) {
+          // #3605: a sensor this phone paired, and the stack retrieved nothing
+          // for its id — what spike #3602 saw on an iPad while an Android
+          // tablet still held the trainer. It stays remembered, unlisted as
+          // before; the rider is told why it did not come back.
+          unreached.add(sensor.role);
           continue;
         }
         const retry: ReconnectTry = { attempt: 0, at: now(), running: false };
@@ -4944,6 +4960,15 @@ export function createRideController(options: RideControllerOptions): RideContro
         latestByDevice.delete(sensor.id);
         sensors.set(sensor.id, entry);
         listed.push({ entry, retry });
+      }
+      // A kind with a sensor listed or already held is not told: an id that
+      // retrieval never answers again (a re-pair under a new id, a restored
+      // backup) must not contradict the one that came back.
+      const present = new Set([...sensors.values()].map((entry) => entry.role));
+      for (const role of unreached) {
+        if (!present.has(role)) {
+          tell(heldElsewhere(role));
+        }
       }
       changed();
       for (const { entry, retry } of listed) {
