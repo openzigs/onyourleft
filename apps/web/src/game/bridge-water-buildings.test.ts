@@ -59,7 +59,7 @@ import {
 } from './settlements';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
-import { waterways } from './waterways';
+import { openWaterNear, STREAM_SURFACE_HALF_WIDTH_METRES, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 /** A level road 3 km north, 10 m up: no valley, so no invented water at all. */
@@ -600,5 +600,45 @@ describe('ringMeetsWater reads every cell the ring meets — #3595', () => {
   it('meets nothing on a ride that read no map, nor with a ring of under three points', () => {
     expect(ringMeetsWater(NO_LAND_CLASS, square(5, 5, 20, 20))).toBe(false);
     expect(ringMeetsWater(one, Float32Array.of(12, 12, 13, 13))).toBe(false);
+  });
+});
+
+describe('openWaterNear reaches as far as a building’s side does — #3595', () => {
+  const reach = 6;
+
+  it('is near a crossing from its surface band’s edge out by the reach, and no further', () => {
+    const corridor = corridorOf([TOWN], [RIVER_LINE]);
+    const ways = waterways(LEVEL, SEED, landClassMask(corridor));
+    const crossing = ways.crossings[0]?.distance as number;
+    const edge = crossing + STREAM_SURFACE_HALF_WIDTH_METRES;
+    // A lot whose middle is just outside the band, and whose side reaches into it.
+    expect(openWaterNear(ways, LEVEL, edge + reach - 1, reach)).toBe(true);
+    expect(
+      openWaterNear(ways, LEVEL, crossing - STREAM_SURFACE_HALF_WIDTH_METRES - reach + 1, reach),
+    ).toBe(true);
+    // Control: the same place, a metre further than the reach.
+    expect(openWaterNear(ways, LEVEL, edge + reach + 1, reach)).toBe(false);
+    expect(
+      openWaterNear(ways, LEVEL, crossing - STREAM_SURFACE_HALF_WIDTH_METRES - reach - 1, reach),
+    ).toBe(false);
+  });
+
+  it('is near a lake from its ends out by the reach, and no further', () => {
+    const corridor = corridorOf(
+      [TOWN],
+      [
+        waterLine('drain', [
+          [600, -9.5],
+          [900, -9.5],
+        ]),
+      ],
+    );
+    const ways = waterways(LEVEL, SEED, landClassMask(corridor));
+    const mapped = ways.lakes.find((candidate) => candidate.channel === 'drain');
+    if (mapped === undefined) throw new Error('the fixture draws no channel');
+    expect(openWaterNear(ways, LEVEL, mapped.from - reach + 1, reach)).toBe(true);
+    expect(openWaterNear(ways, LEVEL, mapped.to + reach - 1, reach)).toBe(true);
+    expect(openWaterNear(ways, LEVEL, mapped.from - reach - 1, reach)).toBe(false);
+    expect(openWaterNear(ways, LEVEL, mapped.to + reach + 1, reach)).toBe(false);
   });
 });
