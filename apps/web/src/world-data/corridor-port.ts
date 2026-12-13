@@ -34,6 +34,9 @@ import {
   CIRCUIT_ROUTE_PREFIX,
   circuitRouteId,
   isCircuitRouteId,
+  isPresetRouteId,
+  PRESET_ROUTE_PREFIX,
+  presetRouteId,
   routeId,
   type AthleteId,
   type PrivacyZoneRecord,
@@ -119,9 +122,13 @@ export async function routeDigestOf(positions: readonly GeographicPosition[]): P
  * The store's key for a route's corridor — or, since #2293, a built-in
  * circuit's, whose id is in the `circuit:` namespace `routeId` refuses (ADR
  * 0064 D-2.2). A circuit has no route record; its corridor is kept under the
- * owner and that key all the same.
+ * owner and that key all the same. Since #4335 a built-in preset's too, under
+ * `preset:` (ADR 0112 D-2.2).
  */
 function corridorKey(id: string): ReturnType<typeof routeId> {
+  // #4335, ADR 0112 D-2.2: and a built-in preset's, in its own `preset:`
+  // namespace, which `routeId` refuses too.
+  if (isPresetRouteId(id)) return presetRouteId(id.slice(PRESET_ROUTE_PREFIX.length));
   return isCircuitRouteId(id) ? circuitRouteId(id.slice(CIRCUIT_ROUTE_PREFIX.length)) : routeId(id);
 }
 

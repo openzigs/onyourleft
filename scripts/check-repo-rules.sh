@@ -2519,9 +2519,13 @@ ASSET_FONT_FILES="woff2 woff ttf otf"
 # ADR 0065 D-7.2, #2361. And for the built-in Delivery levels' `.json` files,
 # directly in THEIR one directory, on the same terms: a second directory and
 # nothing else, held by `apps/web/src/game/delivery/levels/levels.test.ts`.
-# Two directories, space-separated; neither path holds a space.
+#
+# ADR 0112 D-6.2, #4335. And for the built-in preset routes' `.json` files,
+# directly in THEIR one directory, on the same terms: a third directory and
+# nothing else, held by `apps/web/src/game/presets/presets.test.ts`.
+# Three directories, space-separated; no path holds a space.
 ASSET_LICENCES_DATABASE="ODbL-1.0"
-ASSET_DATABASE_DIRS="apps/web/src/game/circuits/data apps/web/src/game/delivery/levels/data"
+ASSET_DATABASE_DIRS="apps/web/src/game/circuits/data apps/web/src/game/delivery/levels/data apps/web/src/game/presets/data"
 
 # `shasum` is what docs/agents/commands.md §4a documents and what macOS ships; `sha256sum` is
 # what the GNU coreutils on the CI runner ship. The same pair, and the same

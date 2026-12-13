@@ -4789,6 +4789,44 @@ append_asset_entry apps/web/src/game/delivery/levels/data/fixture.glb ODbL-1.0 \
 assert_violation "ODbL-1.0 on a file in the levels' directory that is not JSON is rejected" ASSET004 \
   "apps/web/src/game/delivery/levels/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
 
+# --- ASSET004 and ODbL-1.0: a preset route file, in its one directory only ---
+#
+# ADR 0112 D-6.2, #4335. The built-in preset routes are the third database
+# admitted, at `apps/web/src/game/presets/data/` and nowhere else beyond the
+# circuits' and the levels' directories: the directory itself passes, and one
+# up, one down and another extension there are each red.
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/data/fixture.json
+append_asset_entry apps/web/src/game/presets/data/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/fixture.json)"
+assert_clean "an ODbL-1.0 preset file in the presets' directory passes"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/fixture.json
+append_asset_entry apps/web/src/game/presets/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/fixture.json)"
+assert_violation "ODbL-1.0 one directory above the presets' is rejected" ASSET004 \
+  "apps/web/src/game/presets/fixture.json: licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/data/more/fixture.json
+append_asset_entry apps/web/src/game/presets/data/more/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/more/fixture.json)"
+assert_violation "ODbL-1.0 in a directory below the presets' is rejected" ASSET004 \
+  "licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_binary_asset apps/web/src/game/presets/data/fixture.glb
+append_asset_entry apps/web/src/game/presets/data/fixture.glb ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/fixture.glb)"
+assert_violation "ODbL-1.0 on a file in the presets' directory that is not JSON is rejected" ASSET004 \
+  "apps/web/src/game/presets/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
+
 # --- ASSET006: a licence that requires attribution, and the entry that owes it -
 #
 # #357 and [ADR 0023](../docs/adr/0023-cc-by-assets-and-attribution.md). CC-BY is

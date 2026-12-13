@@ -202,7 +202,16 @@ export interface Read {
   readonly digest: ReturnType<typeof createHash>;
 }
 
-export async function readStreets(archiveUrl: string, frame: CorridorFrame): Promise<Read> {
+/**
+ * The streets and parks in `tiles`: by default every z15 tile within
+ * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
+ * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`).
+ */
+export async function readStreets(
+  archiveUrl: string,
+  frame: CorridorFrame,
+  tiles: readonly TileId[] = tilesAround(frame, READ_RADIUS_METRES),
+): Promise<Read> {
   const archive = corridorArchiveFrom(archiveSource(archiveUrl));
   const signal = new AbortController().signal;
   const opened = await archive.open(signal);
@@ -210,7 +219,6 @@ export async function readStreets(archiveUrl: string, frame: CorridorFrame): Pro
   const digest = createHash('sha256');
   const streets: StreetLine[] = [];
   const parks: LocalPoint[] = [];
-  const tiles = tilesAround(frame, READ_RADIUS_METRES);
   for (const tile of tiles) {
     const bytes = await archive.tile(tile, signal);
     if (bytes === undefined) continue;

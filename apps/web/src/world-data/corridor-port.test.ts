@@ -47,6 +47,7 @@ import {
 import {
   circuitRouteId,
   openActivityStore,
+  presetRouteId,
   privacyZoneId,
   SCHEMA_VERSION,
   SCHEMA_VERSIONS,
@@ -70,7 +71,7 @@ import {
   packCorridorFeatures,
   type CorridorState,
 } from '../game/world-data/corridor';
-import { circuitRoute } from '../game/route-fixtures-testing';
+import { circuitRoute, northRoute } from '../game/route-fixtures-testing';
 import { insideZone, type CoordinateAt } from '../privacy/boundaries';
 import {
   buildArchive,
@@ -231,6 +232,38 @@ describe('a built-in circuit’s corridor — #2293, ADR 0064 D-2.2', () => {
     expect(kept?.owner).toBe(ATHLETE_A);
     expect(kept?.routeId).toBe('circuit:fixture');
     expect(kept?.licence).toBe('ODbL-1.0');
+
+    for (const store of stores) store.close();
+    const second = await ask(portOver(freshStore(), source, on()));
+    expect(source.calls.length - calls).toBe(0);
+    expect(featuresOf(second)).toStrictEqual(featuresOf(first));
+  });
+});
+
+describe('a built-in preset’s corridor — #4335, ADR 0112 D-2.2', () => {
+  it('is read once, kept under the preset’s key with no route saved, and then asks nothing', async () => {
+    // A preset is never a RouteRecord: nothing is saved for it here. The
+    // fixture's line is synthetic (D-6.4).
+    const preset = { id: presetRouteId('fixture-climb'), profile: northRoute(600, () => 0) };
+    const source = countingSource(await buildArchive({ tiles: corridorTiles(preset.profile) }));
+    const ask = (port: WorldCorridorPort): Promise<CorridorState> =>
+      port.load(preset, new AbortController().signal, () => undefined);
+
+    const first = await ask(portOver(freshStore(), source, on()));
+    expect(first.kind).toBe('ready');
+    const calls = source.calls.length;
+    expect(calls).toBeGreaterThan(0);
+
+    const [kept, routes] = await harness.read((store) =>
+      Promise.all([
+        store.getWorldCorridor(ATHLETE_A, presetRouteId('fixture-climb')),
+        store.listRoutes(ATHLETE_A),
+      ]),
+    );
+    expect(kept?.owner).toBe(ATHLETE_A);
+    expect(kept?.routeId).toBe('preset:fixture-climb');
+    expect(kept?.licence).toBe('ODbL-1.0');
+    expect(routes).toStrictEqual([]);
 
     for (const store of stores) store.close();
     const second = await ask(portOver(freshStore(), source, on()));

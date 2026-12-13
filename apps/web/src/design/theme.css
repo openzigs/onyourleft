@@ -7541,9 +7541,10 @@ select.oyl-input {
  * and the marker one and a half times the label, following the label's ink.
  * The 44 px floor and the marker's glyphs stay `.oyl-details`'.
  * `pre-ride.browser.spec.ts` §"#2331" reads all of it back, three ways for the
- * floor (#316).
+ * floor (#316). #4335: the *Famous roads* disclosure is drawn the same way.
  */
-.oyl-chooser__circuits > summary {
+.oyl-chooser__circuits > summary,
+.oyl-chooser__presets > summary {
   padding-inline: var(--oyl-space-md);
   border-radius: var(--oyl-radius);
   background: var(--oyl-color-surface-overlay);
@@ -7553,12 +7554,15 @@ select.oyl-input {
 }
 
 .oyl-chooser__circuits > summary:hover,
-.oyl-chooser__circuits > summary:active {
+.oyl-chooser__circuits > summary:active,
+.oyl-chooser__presets > summary:hover,
+.oyl-chooser__presets > summary:active {
   background: var(--oyl-color-selected);
   color: var(--oyl-color-accent-hover);
 }
 
-.oyl-chooser__circuits > summary::before {
+.oyl-chooser__circuits > summary::before,
+.oyl-chooser__presets > summary::before {
   font-size: 1.5em;
   line-height: 1;
   color: inherit;

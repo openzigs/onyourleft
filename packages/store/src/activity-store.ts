@@ -83,7 +83,7 @@ import type {
   WorkoutId,
   SegmentId,
 } from './ids';
-import { isCircuitRouteId, isLevelRouteId } from './ids';
+import { isCircuitRouteId, isLevelRouteId, isPresetRouteId } from './ids';
 import {
   fromPersistedActivityRecord,
   fromPersistedDeviceKey,
@@ -3189,6 +3189,8 @@ export class ActivityStore {
    * has no route to own it, so it is admitted without one and its corridor
    * stays until the athlete is deleted. A built-in Delivery level's `level:`
    * key (ADR 0065 D-2.4) is refused outright: a level keeps no corridor.
+   * A built-in preset route's `preset:` key (ADR 0112 D-2.2, #4335) is
+   * admitted as a circuit's is.
    *
    * @throws {WorldCorridorTooLargeError} if `features` is over
    * {@link WORLD_CORRIDOR_FEATURES_LIMIT_BYTES}; nothing is written.
@@ -3220,7 +3222,9 @@ export class ActivityStore {
       // refer to; its key is in the namespace no route id may carry
       // (`ids.ts` §`routeId`), so the two can never share one. The owner is
       // still half of the key, and the read below still takes it.
-      if (isCircuitRouteId(record.routeId)) {
+      // #4335, ADR 0112 D-2.2: and a built-in preset route's, the same way,
+      // under the `preset:` namespace no route id may carry either.
+      if (isCircuitRouteId(record.routeId) || isPresetRouteId(record.routeId)) {
         await this.#worldCorridors.put(record);
         return;
       }

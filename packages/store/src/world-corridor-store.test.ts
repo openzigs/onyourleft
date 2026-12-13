@@ -21,8 +21,11 @@ import {
   circuitRouteId,
   isCircuitRouteId,
   isLevelRouteId,
+  isPresetRouteId,
   LEVEL_ROUTE_PREFIX,
   levelRouteId,
+  PRESET_ROUTE_PREFIX,
+  presetRouteId,
   routeId,
 } from './ids';
 import { WORLD_CORRIDOR_FEATURES_LIMIT_BYTES, type WorldCorridorRecord } from './records';
@@ -278,6 +281,54 @@ describe('a built-in Delivery level’s key — #2361, ADR 0065 D-2.4 and D-8.2'
     // A route id as `main.tsx` mints them is never a level's.
     expect(isLevelRouteId(routeId(globalThis.crypto.randomUUID()))).toBe(false);
     expect(() => levelRouteId(' ')).toThrow(StoreValidationError);
+  });
+});
+
+describe('a built-in preset route’s corridor — #4335, ADR 0112 D-2.2', () => {
+  const PRESET = presetRouteId('fixture-preset');
+  const SEGMENT = presetRouteId('fixture-preset/climb');
+
+  it('is kept with no route record, under the reserved key, and read back on a fresh ActivityStore', async () => {
+    await harness.write(async (store) => {
+      await store.putWorldCorridor(await worldCorridorFor(ATHLETE_A, PRESET));
+      await store.putWorldCorridor(await worldCorridorFor(ATHLETE_A, SEGMENT, { seed: 1 }));
+    });
+    await harness.discard();
+    const fresh = openActivityStore(harness.databaseName);
+    const [read, segment, routes, other] = await Promise.all([
+      fresh.getWorldCorridor(ATHLETE_A, PRESET),
+      fresh.getWorldCorridor(ATHLETE_A, SEGMENT),
+      fresh.listRoutes(ATHLETE_A),
+      fresh.getWorldCorridor(ATHLETE_B, PRESET),
+    ]);
+    fresh.close();
+    expect(read?.routeId).toBe('preset:fixture-preset');
+    expect(read && (await unpackWorldCorridorFeatures(read.features))).toStrictEqual(
+      worldCorridorFeaturesFor(ATHLETE_A),
+    );
+    expect(segment?.routeId).toBe('preset:fixture-preset/climb');
+    // D-8.3: no route record was written for it, and another owner reads nothing.
+    expect(routes).toStrictEqual([]);
+    expect(other).toBeUndefined();
+  });
+
+  it('is a namespace no route id may produce, and apart from the circuits’ and the levels’', () => {
+    expect(PRESET).toBe(`${PRESET_ROUTE_PREFIX}fixture-preset`);
+    expect(isPresetRouteId(PRESET)).toBe(true);
+    expect(() => routeId('preset:fixture-preset')).toThrow(StoreValidationError);
+    expect(() => routeId(`${PRESET_ROUTE_PREFIX}anything`)).toThrow(
+      /reserved for the built-in preset routes/,
+    );
+    // A route id as `main.tsx` mints them is never in it.
+    expect(isPresetRouteId(routeId(globalThis.crypto.randomUUID()))).toBe(false);
+    // Nor is a circuit's or a level's, and a preset key is neither of theirs.
+    expect(isPresetRouteId(circuitRouteId('fixture'))).toBe(false);
+    expect(isPresetRouteId(levelRouteId('fixture'))).toBe(false);
+    expect(isCircuitRouteId(PRESET) || isLevelRouteId(PRESET)).toBe(false);
+    expect(() => presetRouteId(circuitRouteId('fixture'))).toThrow(StoreValidationError);
+    expect(() => presetRouteId(PRESET)).toThrow(StoreValidationError);
+    expect(() => levelRouteId(PRESET)).toThrow(StoreValidationError);
+    expect(() => presetRouteId(' ')).toThrow(StoreValidationError);
   });
 });
 

@@ -938,6 +938,11 @@ function buildGamePort(
     // is what goes red.
     listCircuits: async (): Promise<readonly RidableRoute[]> =>
       (await import('./game/circuits/circuits')).loadBuiltInCircuits(),
+    // #4335, ADR 0112: the built-in preset routes on famous US roads, from the
+    // bundle — no store, no instance, no request. Imported when the game asks,
+    // so each file is a chunk of its own. ⚠️ An optional member, as
+    // `listCircuits` is; `game/presets/presets-wiring.test.tsx` is what goes red.
+    listPresets: async () => (await import('./game/presets/presets')).loadBuiltInPresets(),
     // #2362, ADR 0065: the built-in Delivery levels, from the bundle — no
     // store, no instance, no request. The list is the catalogue's and reads
     // no level file; a level's own file is read only when it is chosen
