@@ -1257,6 +1257,13 @@ const HELD_AFTER_DISCONNECT =
   'No more targets are being sent: this trainer is not connected to this app any more.';
 
 /**
+ * A write held back because a workout owns the control point — #4282. Only the
+ * game's gradient handle throws it, so a session does not receive one; worded
+ * for the case it ever does. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_FOR_A_WORKOUT = 'That target was held back: a workout is driving the trainer.';
+
+/**
  * A target held back while the iOS app was in the background — #1764, the
  * owner's D-15 on #15: trainer control runs only in the foreground. Said of
  * what is happening, while it is. ⚠️ **Draft wording for the owner.**
@@ -1309,6 +1316,8 @@ function faultText(error: unknown): string {
         return HELD_AFTER_DISCONNECT;
       case 'in-background':
         return HELD_IN_BACKGROUND;
+      case 'workout-running':
+        return HELD_FOR_A_WORKOUT;
     }
   }
   const message = error instanceof Error ? error.message : String(error);
