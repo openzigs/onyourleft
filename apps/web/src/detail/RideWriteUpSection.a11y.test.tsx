@@ -22,7 +22,9 @@ import { afterEach, describe, expect, it } from 'vitest';
 
 import { auditAccessibility, formatViolations } from '../a11y/audit';
 import type { InstanceAnalysisPort } from '../ride-analysis/instance-analysis-port';
-import { mount, settle, type Mounted } from '../testing/mount';
+import type { SentRecord } from '../ride-analysis/instance-job';
+import { SENT_RECORD_SHOW } from '../ride-analysis/SentRecordSection';
+import { activateWithKeyboard, mount, settle, type Mounted } from '../testing/mount';
 import { ActivityDetailView } from '../views/ActivityDetailView';
 
 import { stubActivity, stubDetail, type StubRide } from './testing';
@@ -58,6 +60,7 @@ const NOT_SIGNED_IN: InstanceAnalysisPort = {
   ask: async () => Promise.resolve({ kind: 'detached' }),
   followAgain: async () => Promise.resolve({ kind: 'detached' }),
   cancel: async () => Promise.resolve(),
+  sentRecord: async () => Promise.resolve({ kind: 'gone' }),
 };
 
 async function open(
@@ -104,5 +107,56 @@ describe('every state of the write-up passes the audit', () => {
   ])('%s', async (what, writeUp, instance) => {
     await open(writeUp, instance);
     expectClean(what);
+  });
+});
+
+describe('what a hosted write-up’s job sent, audited open — #1741', () => {
+  const HOSTED: RideWriteUpRecord = {
+    ...WRITE_UP,
+    source: 'instance-hosted',
+    instanceJobId: '0123456789abcdef0123456789abcdef',
+  };
+
+  it.each([
+    [
+      'a record of two requests',
+      {
+        kind: 'record',
+        source: 'instance-hosted',
+        requests: [
+          {
+            at: 1_800_000_000_000,
+            parts: [
+              { from: 'instructions', text: 'The rules.' },
+              { from: 'ride', text: 'The whole ride.' },
+            ],
+          },
+          {
+            at: 1_800_000_005_000,
+            parts: [
+              { from: 'model', tool: 'goals', text: '{}' },
+              { from: 'tool', tool: 'goals', text: 'Goal.' },
+            ],
+          },
+        ],
+      },
+    ],
+    ['a record that holds nothing', { kind: 'record', source: 'instance-hosted', requests: [] }],
+    ['a record the instance no longer keeps', { kind: 'gone' }],
+    ['a record that could not be read', { kind: 'unreadable' }],
+  ] satisfies [string, SentRecord][])('%s', async (what, record) => {
+    await open(HOSTED, { ...NOT_SIGNED_IN, sentRecord: async () => Promise.resolve(record) });
+    const show = [...document.querySelectorAll('button')].find(
+      (candidate) => candidate.textContent === SENT_RECORD_SHOW,
+    );
+    expect(show).toBeDefined();
+    await activateWithKeyboard(show as HTMLButtonElement);
+    await settle();
+    expectClean(what);
+  });
+
+  it('a hosted write-up saved before the record was kept', async () => {
+    await open({ ...WRITE_UP, source: 'instance-hosted' }, NOT_SIGNED_IN);
+    expectClean('no record kept');
   });
 });

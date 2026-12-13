@@ -142,6 +142,11 @@ export type RoomsRefusal =
    */
   | 'instance-full'
   /**
+   * #4318: the rider has made as many rooms in the last day as the instance's
+   * operator allows each rider (409 `room_limit_reached`). No room was made.
+   */
+  | 'room-limit'
+  /**
    * #3983: the hosted sign-up holds making, joining and starting a room
    * (403 `account_unconfirmed`) until the rider's address is confirmed.
    */
@@ -305,6 +310,7 @@ function refusalOf(answer: {
   const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
   if (code === 'not_eligible') return 'not-eligible';
   if (code === 'instance_full') return 'instance-full';
+  if (code === 'room_limit_reached') return 'room-limit';
   return refusalOfStatus(answer.status);
 }
 

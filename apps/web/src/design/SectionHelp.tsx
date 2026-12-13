@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { Info } from 'lucide-react';
-import type { JSX, ReactNode } from 'react';
+import type { JSX, ReactNode, Ref } from 'react';
 
 /**
  * A section's heading with its help behind an ⓘ — #1013.
@@ -45,6 +45,7 @@ export function SectionHeading({
   level,
   id,
   tabIndex,
+  headingRef,
   children,
   help,
 }: {
@@ -54,6 +55,8 @@ export function SectionHeading({
   readonly id?: string;
   /** `-1` where something moves focus to the heading, as the Routes import does. */
   readonly tabIndex?: -1;
+  /** Holds the heading itself, not the row it shares with the ⓘ (#4267). */
+  readonly headingRef?: Ref<HTMLHeadingElement>;
   /** The heading's words, which also complete "Help with …". */
   readonly children: string;
   /** What the ⓘ holds: paragraphs, and anything else a section explains itself with. */
@@ -62,7 +65,7 @@ export function SectionHeading({
   const Heading = `h${String(level)}` as 'h2' | 'h3' | 'h4';
   return (
     <div className="oyl-section-head">
-      <Heading id={id} tabIndex={tabIndex}>
+      <Heading id={id} tabIndex={tabIndex} ref={headingRef}>
         {children}
       </Heading>
       <details className="oyl-section-help">

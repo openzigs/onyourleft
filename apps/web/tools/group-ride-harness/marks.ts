@@ -129,26 +129,13 @@ export const BEHIND_FLICKER_ISSUE = 3536;
 export const HELD_COME_THROUGH_ISSUE = 3610;
 
 /**
- * The issue for a rider the front is not passing, who is counted off 15 s
- * into the change and seated last while still up the road of the line, so
- * that a bot rides through a rider the rules have ahead (#3629, introduced by
- * #3593's come-past at 2 % and its count-off).
+ * The issue for the rides below their mark with the line at its real length
+ * (#4113, found by #3633): a follower whose gap a bot latching on ahead takes
+ * 2.4 m out of, a rider re-seated level with the line on a descent, and a
+ * change long enough to show the rider on the front behind the bot drifting
+ * back.
  */
-export const UNPASSED_SEATED_LAST_ISSUE = 3629;
-
-/**
- * The issue for the rules' line being a wheel gap a rider where the drawn one
- * is a bicycle and a wheel gap, so that a rider moves through it 3.7 times
- * faster than the screen can show (#3633, found by #3622).
- */
-export const RULES_LINE_LENGTH_ISSUE = 3633;
-
-/**
- * The issue for a rider whose lift to close a gap behind the line, carrying
- * them through it at the foot of a climb, is read as a break (#4048, found by
- * #3543).
- */
-export const CHASE_READ_AS_BREAK_ISSUE = 4048;
+export const REAL_LENGTH_ISSUE = 4113;
 
 /** A ride of a mark that is not yet a gate: the issue whose fix it waits for, by rider and course. */
 type Awaiting = Readonly<
@@ -173,7 +160,8 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // #3466's measured 8.6 % under on the hilly course with five bots at a quarter-second tick;
   // the deeper line at the game's tick is 22.4 % under. The loss left is #3481's. On the flat
   // course the sweep's tow (#3498, the owner's ruling of 2026-11-30) brings the rider back.
-  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'hilly') },
+  // #3633: on the flat course too with the line at its real length, 10.028 against 10 (#3481).
+  'sweep-wheel-at-pace': { 'sweep-wheel-6m': on(3481, 'flat', 'hilly') },
   // What #3498 left: flips behind the line, gapped or off the back, never through ahead (#3536).
   // The four steady efforts' rides came off with #3593: a line that waits only past 15 m, and
   // changes speed slowly, no longer flips a rider between gapped and off the back.
@@ -185,8 +173,10 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // and no longer flip. That held their hilly ride with the line over the climb, where a sweep
   // let go 60 m up the road of the line was measured as its tail and the rider flipped between
   // its last wheel and off the back every window; `no-drop.ts` §`outOfOrder` ends that.
+  // #3633 took the rolling ride off: 0, with the line at its real length. Their hilly ride goes
+  // on: gapped and back in the line within 2 s, twice, behind the line (0.064).
   'no-flicker': {
-    'effort-150': on(BEHIND_FLICKER_ISSUE, 'rolling'),
+    'effort-150': on(BEHIND_FLICKER_ISSUE, 'hilly'),
   },
   // `main`'s entry for the screen rider's hilly ride, written red against #3498, now with the
   // issue that owns it (#3543): on the front, the HUD's *Group* is their own speed (#3501), so
@@ -202,12 +192,18 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // #3543 held the hilly ride: 0. On the rolling course the rider is counted off the front for
   // another reason (#4048): the lift that chased them back onto the line at a climb's foot,
   // which carried them through it, is read as a break. 244 s.
-  'never-ahead': { screen: on(CHASE_READ_AS_BREAK_ISSUE, 'rolling') },
+  // #3633 took that ride off: 0. Its first build was no repair (the waiting line split on a
+  // descent and stopped on the climb after it, and the rider braked behind it to the end,
+  // #4114); with the bots behind the rider braking rather than riding through them, the ride
+  // finishes with the group, reaches the front, and is never counted off it. #4048 is still open.
   // #3622's own mark, red on one ride: rolling through the line down a descent, the 150 W rider
   // has the front by the rules a second before the last of the line is drawn behind them, 4 s
   // against the 3 s grace. The rules' line is a wheel gap a rider and the drawn one a bicycle
   // and a wheel gap, so the picture owes a bike length for each seat gained (#3633).
-  'pulls-from-the-front': { 'effort-150': on(RULES_LINE_LENGTH_ISSUE, 'rolling') },
+  // #3633 held it: 2, with the rules' line at its real length. The 200 W rider's hilly ride is
+  // 7 now: a change at the real length is about 20 s, and the bot that pulled off is drawn
+  // ahead of the rider on the front as it drifts back (#4113).
+  'pulls-from-the-front': { 'effort-200': on(REAL_LENGTH_ISSUE, 'hilly') },
   // A bot past the screen rider as they latch back on, and past them as they brake hard (#3536).
   // The rider who presses and holds the group's speed aside was written red here on the hilly
   // course while #3593's first build had a change fall on the 8 % descent; the set-off (the line
@@ -221,19 +217,30 @@ export const WRITTEN_RED: Readonly<Record<string, Awaiting>> = {
   // keeps the rider closing on the group's speed over the crest on the front and so moves the
   // changes after it: 0. #3629 is not fixed by that, and the rolling ride is still 2.
   // The screen rider's hilly ride came off with #3543: with the line over the climb, 0.
+  // #3633 took the presses-holds rolling ride off: it holds, 0. It puts three on, all one defect: the steady and screen riders roll up level with the line on the hilly course's
+  // 8 % descent, and the screen rider sits level with the bot ahead of them on a rolling climb,
+  // front wheels together, and a bot a centimetre behind is a centimetre ahead a tick later
+  // (#4113). The screen rider's rolling ride was 42 on `main` at 9260eb0ed (#3536), and 1 here.
   'no-pass-through': {
-    screen: on(BEHIND_FLICKER_ISSUE, 'rolling'),
-    'presses-holds': on(UNPASSED_SEATED_LAST_ISSUE, 'rolling'),
+    steady: on(REAL_LENGTH_ISSUE, 'hilly'),
+    screen: on(REAL_LENGTH_ISSUE, 'hilly', 'rolling'),
   },
   // #3593 moved when this rider reaches the front: 30 s before a climb, which then holds the
   // come-through (#3443) while they ride it under the speed asked by less than the fade's
   // margin. 125 s on the front. Both rules are older than #3593 (#3610).
   // #3593's third round moved the 180 W rider's turn onto a climb in the same way: 111 s on
   // the front, the come-through held for the length of the climb.
+  // #3633's longer change moved the 150 W rider's turn there too: the change ran on past their
+  // pull's end, and the climb then held the come-through. 145 s on the front.
   'brought-round': {
+    'effort-150': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
     'effort-180': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
     'effort-200': on(HELD_COME_THROUGH_ISSUE, 'rolling'),
   },
+  // #3633: with the line at its real length, a follower 12 m back has each bot that latches on
+  // ahead of them take 2.4 m out of their gap, and reads as slipping when they open it again.
+  // 9.6, 10.2 and 7.9 against 5 (#4113).
+  'follows-at-plan': { 'follows-12m': on(REAL_LENGTH_ISSUE, 'flat', 'hilly', 'rolling') },
 };
 
 /**

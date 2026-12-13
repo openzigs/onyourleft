@@ -28,6 +28,7 @@ import {
   CUE_CORRECTION_GAP_MS,
   CUE_CORRECTION_KINDS,
   CUE_DROP_KINDS,
+  CUE_EASE_REPEAT_MS,
   CUE_EVENT_KINDS,
   CUE_KINDS,
   GROUP_DROP_WARNING_MS,
@@ -546,11 +547,13 @@ describe('the next rider coming through, and ease said again — #3306, #3499, #
     expect(played(heard).filter((cue) => cue === 'group-pull-off')).toHaveLength(2);
   });
 
-  it('a rider held aside hears the ease sound again with each repeat, every 6 s and no more often', () => {
+  it('a rider held aside hears the ease sound again with each repeat, every 15 s and no more often', () => {
+    // 15 s since #3633, where it was 6 s: the line at its real length takes about 12 s to come past.
+    expect(CUE_EASE_REPEAT_MS).toBe(15_000);
     const clean = rideLine({ line: SIX, seed: 7, seconds: 120, rider: CLEAN }).windows;
     const at = clean.findIndex((window) => window.step.roles['you'] === 'drifting-back');
     const aside = clean[at]!;
-    const held = Array.from({ length: 20 }, (_, n): LineWindow => {
+    const held = Array.from({ length: 35 }, (_, n): LineWindow => {
       const atMs = aside.atMs + n * ROTATION_WINDOW_MS;
       return { ...aside, atMs, view: { ...aside.view, atMs } };
     });
@@ -560,7 +563,7 @@ describe('the next rider coming through, and ease said again — #3306, #3499, #
         each.calls.some((call) => call.kind === 'playCue' && call.cue === 'group-ease'),
       )
       .map((each) => each.atMs - aside.atMs);
-    expect(eases).toEqual([0, 6_000, 12_000, 18_000]);
+    expect(eases).toEqual([0, 15_000, 30_000]);
     expect(soundsAt(heard, 'ease').map((atMs) => atMs - aside.atMs)).toEqual(eases);
   });
 });

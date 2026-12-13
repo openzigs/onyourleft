@@ -143,7 +143,7 @@ export const SYNC_ROUTES: readonly Route[] = [
       schema: {
         type: 'object',
         description:
-          '`onyourleft.instance-account` version 1: `athlete`, `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks`, `reports`, `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`.',
+          '`onyourleft.instance-account` version 1: `athlete`, `earlierHealthDataConsents` (each consent to health data a later wording superseded, with its version and when it was given and superseded, #3982), `displayNameChanges`, `deviceKeys` (public only), `recoveryEmail` (the first bound), `recoveryEmails` (every one, with when it was confirmed and the key that gave it), `accountChanges` and `accountChangeMarks` (the account-change log and each device’s place in it), `activities` (each with its `record`, its `file` address and its `visibility` here), `segments` (the segments you published, path included) and `segmentEfforts` (every effort you shared), `items`, `results`, `blocks`, `reports`, `recoveryEmailConfirmations`, `historyIndex` (which model built the history index, and how many passages — never the passages or vectors), `analysisResults` (the write-ups the instance keeps of finished analysis jobs), `analysisSent` (what each write-up job the instance still keeps sent a hosted service, after masking, #1741), `hostedModelKey` (`a hosted model key is held`, or `null` — never the key), `hostedConsent` (the origin your hosted consent names and when, or `null`), `tacticsConsent` (the local model address your consent to AI bots names and when, or `null`) and `notIncluded`.',
       },
     },
     handle: async (context) => answer(await syncOf(context).exportAccount(callerOf(context))),
@@ -381,7 +381,13 @@ export const SYNC_ROUTES: readonly Route[] = [
       'Store a write-up, a side-camera report (its pose summary inside), a goal, a note or a reference document, exactly as the device sends it. The device’s copy is canonical: a later put replaces it.',
     ...SESSION,
     request: object({ body: string }),
-    errors: ['unauthenticated', 'account_unconfirmed', 'validation_failed', 'not_found'],
+    errors: [
+      'unauthenticated',
+      'account_unconfirmed',
+      'validation_failed',
+      'not_found',
+      'storage_limit_reached',
+    ],
     response: {
       contentType: 'application/json',
       schema: object({ digest: string, receivedAt: integer, unchanged: { type: 'boolean' } }),
@@ -447,7 +453,7 @@ export const SYNC_ROUTES: readonly Route[] = [
     whileUnconfirmed: 'held',
     reaches: 'own',
     summary:
-      'Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and stored only if every check passes. The same file sent again answers the first record.',
+      'Send a signed activity record with its original file (base64). Checked in order — the file’s type from its bytes, that it decodes, the record’s signature and content hash, that the key is yours — and, for a key since revoked, that the ride started before it was — and, where the operator set them, that it fits the rider’s storage and rides this month — and stored only if every check passes. The same file sent again answers the first record.',
     ...SESSION,
     request: object({ record: recordSchema, file: string }),
     errors: [
@@ -462,6 +468,8 @@ export const SYNC_ROUTES: readonly Route[] = [
       'record_content_mismatch',
       'record_not_your_key',
       'record_key_revoked',
+      'storage_limit_reached',
+      'ride_limit_reached',
     ],
     response: {
       contentType: 'application/json',

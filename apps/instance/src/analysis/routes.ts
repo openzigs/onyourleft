@@ -229,6 +229,67 @@ export const ANALYSIS_ROUTES: readonly Route[] = [
   },
   {
     method: 'GET',
+    path: '/v1/analysis/jobs/{jobId}/sent',
+    sealed: 'only',
+    operationId: 'getAnalysisJobSent',
+    reaches: 'own',
+    summary:
+      'What your write-up job sent a hosted service (#1741, ADR 0046 D-10): each request after masking, in order, with when it was handed to the service (Unix milliseconds). The side camera’s figures are left out of the record, which says they were sent. A job on the instance’s own model sent nothing, and answers no request. A re-plan’s job is `not_found`: its requests are not recorded.',
+    identity: true,
+    auth: 'session',
+    analysis: true,
+    errors: ['unauthenticated', 'not_found', 'unavailable'],
+    response: {
+      contentType: 'application/json',
+      schema: {
+        type: 'object',
+        properties: {
+          source: { type: 'string', enum: ['instance-local', 'instance-hosted'] },
+          requests: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                at: { type: 'integer' },
+                system: { type: 'string' },
+                messages: {
+                  type: 'array',
+                  items: {
+                    type: 'object',
+                    description:
+                      'One message as it was sent: `{ role: "user", text }`, `{ role: "assistant", text, calls }` (each call `{ callId, toolName, input }` with every string masked) or `{ role: "tool", results }` (each result `{ callId, toolName, text }`).',
+                  },
+                },
+                tools: { type: 'array', items: { type: 'string' } },
+              },
+              required: ['at', 'system', 'messages', 'tools'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['source', 'requests'],
+        additionalProperties: false,
+      },
+    },
+    handle: async (context) => {
+      const got = ready(context);
+      if (got === undefined) return errorResponse('unavailable');
+      const view = await got.analysis.sent(got.caller, context.params.jobId ?? '');
+      return view === undefined
+        ? errorResponse('not_found')
+        : json({
+            source: view.source,
+            requests: view.requests.map(({ at, request }) => ({
+              at,
+              system: request.system,
+              messages: request.messages,
+              tools: request.tools,
+            })),
+          });
+    },
+  },
+  {
+    method: 'GET',
     path: '/v1/analysis/jobs/{jobId}/events',
     sealed: 'only',
     operationId: 'streamAnalysisJob',

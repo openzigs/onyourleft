@@ -73,6 +73,7 @@ import {
   BOT_TACTIC_WHEEL_GAP_METRES,
   botWheelWatts,
   gradeAt,
+  groupWheelGapM,
   ROTATION_EASE_SHARE,
   type GroupBot,
   type GroupRideState,
@@ -335,7 +336,10 @@ function gradeUnder(course: GroupRoad['course'], odometer: number): number {
   return gradeAt(course, Math.min(Math.max(0, odometer), course.totalDistance));
 }
 
-/** The wheel rule: what holds the rider `furtherM` behind the wheel `id`'s usual gap. */
+/**
+ * The wheel rule: what holds the rider `furtherM` behind the wheel `id`'s
+ * usual gap, of open road between the wheels as the bots hold theirs (#3633).
+ */
 function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
   const { group, rider, grade, own } = moment;
   const { course, physics } = group.road;
@@ -359,7 +363,7 @@ function onWheel(moment: RiderMoment, id: string, furtherM: number): number {
           RIDER_MASS_KILOGRAMS) /
         physics.massKilograms;
   return botWheelWatts({
-    gapMetres: wheel.distanceM - rider.distanceM - furtherM,
+    gapMetres: groupWheelGapM(wheel.distanceM, rider.distanceM) - furtherM,
     closingMetresPerSecond: rider.speedMps - wheel.speedMps,
     holdWatts: own.holdWatts(wheel.speedMps, grade, group.riderDraft) + surplus,
     cpWatts: RIDER_CP_WATTS,
@@ -504,9 +508,9 @@ function lineDrawnBehind(group: GroupNow, riderM: number): boolean {
  * shows; pull off pressed when the HUD's pull countdown reads nought. Drawn
  * out in the pull-off lane, they ease while the line is still drawn beside
  * and ahead of them, as a rider who watches it go past does. Drawn out on the
- * other side, where a rider changing places in the line is drawn (#3622,
- * `ride-group.ts` §`GROUP_MOVE_LANE`), they ride on as they were, nobody
- * having pulled off; unless the strip reads *Your place* further back than
+ * other side, where #3622 drew a rider changing places in the line until
+ * #3633 retired it, they ride on as they were, nobody having pulled off;
+ * unless the strip reads *Your place* further back than
  * where they are, and then they ease back to it as it says.
  */
 function screenSteerer(moment: RiderMoment): RiderAction {

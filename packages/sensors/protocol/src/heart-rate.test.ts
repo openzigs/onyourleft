@@ -15,7 +15,11 @@ import { beatsPerMinute, unixSeconds } from '@onyourleft/domain';
 
 import { isSensorError } from '../../src/errors';
 
-import { decodeHeartRateMeasurement, heartRateProfile } from './heart-rate';
+import {
+  decodeHeartRateMeasurement,
+  heartRateProfile,
+  MAX_PLAUSIBLE_HEART_RATE_BPM,
+} from './heart-rate';
 import type { MeasurementSink } from './profile';
 import { createPayloadWriter, flagsOf } from './testing';
 
@@ -210,6 +214,19 @@ describe('the heart rate profile', () => {
     );
 
     expect(beats).toEqual([]);
+  });
+
+  it('drops a heart rate above the plausible ceiling, and keeps one at it (#4284)', () => {
+    // The 16-bit field reaches 65 535 bpm, and a heart rate steers the
+    // heart-rate-hold block's resistance, so a figure no person produces is a
+    // decode fault and never reaches the sink.
+    const { sink, beats } = recordingSink();
+    for (const bpm of [65_535, MAX_PLAUSIBLE_HEART_RATE_BPM + 1, MAX_PLAUSIBLE_HEART_RATE_BPM]) {
+      heartRateProfile.decode(createPayloadWriter().u8(flagsOf(WIDE)).u16(bpm).view(), sink, AT);
+    }
+
+    expect(MAX_PLAUSIBLE_HEART_RATE_BPM).toBe(250);
+    expect(beats).toEqual([MAX_PLAUSIBLE_HEART_RATE_BPM]);
   });
 
   it('reports nothing at all from a payload it could not read', () => {

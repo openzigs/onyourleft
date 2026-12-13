@@ -2066,6 +2066,13 @@ export interface RideWriteUpRecord {
    */
   readonly missingSections: readonly number[];
   readonly writtenAt: UnixSeconds;
+  /**
+   * The instance's id of the job that wrote it (#1741): 32 lowercase hex, and
+   * only on a write-up an instance wrote. The ride's page asks that instance
+   * what the job sent a hosted service with it. Absent on every write-up saved
+   * before #1741 and on one the device wrote itself.
+   */
+  readonly instanceJobId?: string;
 }
 
 /**

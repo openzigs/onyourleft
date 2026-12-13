@@ -43,8 +43,6 @@ import { courseOf, type Stretch } from '@onyourleft/domain/group-ride-testing';
 import { groupRidePhysics } from '@onyourleft/physics';
 
 import {
-  GROUP_LINE_LANE,
-  GROUP_MOVE_LANE,
   GROUP_RIDE_RIDER_ID,
   groupRideStrip,
   pressGroupPullOff,
@@ -52,7 +50,6 @@ import {
   stepGroupRideSession,
   type GroupRideSession,
 } from '../../src/game/group-ride/ride-group';
-import { BIKE_LENGTH_METRES } from '../../src/game/lap-race/pack-layout';
 import { MPH } from './holds-target';
 import { HARNESS_BOTS, HARNESS_SEED, HARNESS_TICK_SECONDS } from './ride';
 import { RIDER_MASS_KILOGRAMS } from './riders';
@@ -135,10 +132,6 @@ export interface SampleRide {
   readonly rows: SampleRow[];
   /** Each cue as it was first said. */
   readonly cues: { readonly kind: string; readonly seconds: number }[];
-  /** How many times the rider was drawn back across into the line's lane from the lane they change places in (#3622). */
-  cameBack: number;
-  /** How many of those began with a bot of the line drawn under a bike length from them along the road. */
-  cutIn: number;
 }
 
 const PROFILE = courseOf(SAMPLE_COURSE);
@@ -168,8 +161,6 @@ export function startSampleRide(script: SampleScript): SampleRide {
     pressing: false,
     rows: [],
     cues: [],
-    cameBack: 0,
-    cutIn: 0,
   };
 }
 
@@ -192,7 +183,6 @@ export function rideSampleOn(ride: SampleRide, untilSeconds: number): void {
     ride.pressing = press;
     const rider = OWN.advance(ride.rider, watts, grade, HARNESS_TICK_SECONDS, session.riderDraft);
     const said = session.cue;
-    const laneBefore = session.riderSteer.lane;
     session = stepGroupRideSession(session, {
       ticks: 1,
       rider,
@@ -202,17 +192,6 @@ export function rideSampleOn(ride: SampleRide, untilSeconds: number): void {
     });
     ride.rider = rider;
     ride.session = session;
-    if (laneBefore === GROUP_MOVE_LANE && session.riderSteer.lane === GROUP_LINE_LANE) {
-      ride.cameBack += 1;
-      const { bots, rotation } = session.state;
-      const near = rotation.order.some((id) => {
-        const each = bots[id];
-        if (each === undefined) return false;
-        const by = each.distanceM + (session.pack.get(id)?.shift ?? 0) - rider.distanceM;
-        return Math.abs(by) < BIKE_LENGTH_METRES - 1e-6;
-      });
-      if (near) ride.cutIn += 1;
-    }
     if (session.cue !== undefined && session.cue !== said) {
       ride.cues.push({ kind: session.cue.kind, seconds: session.cue.atSeconds });
     }

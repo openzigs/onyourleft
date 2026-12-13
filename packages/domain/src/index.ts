@@ -489,6 +489,7 @@ export {
 export type {
   EstimateCaveat,
   RefusalWhy,
+  Salvage,
   ThresholdEstimate,
   ThresholdTestKind,
   ThresholdTestRecording,
@@ -496,6 +497,8 @@ export type {
 } from './analysis/threshold-estimate';
 export {
   estimateThreshold,
+  PRESENT_SHARE_NEEDED,
+  presentSecondsNeeded,
   RAMP_STEP_SHARE_LARGE,
   RAMP_STEP_SHARE_SMALL,
   THRESHOLD_TEST_RULES,

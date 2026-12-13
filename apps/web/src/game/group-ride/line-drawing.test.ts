@@ -11,6 +11,7 @@
  * bot's again. Nothing is sampled.
  */
 
+import { GROUP_LINE_SPACING_METRES, groupWheelGapM } from '@onyourleft/domain';
 import { describe, expect, it } from 'vitest';
 
 import { LANE_CHANGE_SECONDS, LANE_OFFSETS_METRES } from '../lanes';
@@ -30,8 +31,12 @@ import {
 const LINE = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
 const ASIDE = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 
-/** One whole rotation of six and the start of the next: 220 s, 4 401 frames. */
-const FRAMES = rideLine({ seconds: 220 });
+/**
+ * One whole rotation of six and the start of the next: 240 s, 4 801 frames.
+ * 220 s until #3633: the line at its real length takes longer to come past
+ * the member who has pulled off.
+ */
+const FRAMES = rideLine({ seconds: 240 });
 
 /**
  * The most a bot takes from the rules' word to the pull-off lane, or back
@@ -49,10 +54,13 @@ const SETTLED_SECONDS = BOT_ACROSS_MOST_SECONDS;
 
 /**
  * The band the drawn drift back must be in, metres a second: about the
- * 1 m/s of a real one (#3304). Measured 1.23 to 1.24 for every bot of this
- * ride, at `rotation.ts` §`ROTATION_EASE_SHARE` 0.12.
+ * 1 m/s of a real one (#3304), from the pull-off to the latch. Measured 0.66
+ * to 0.69 for every bot of this ride since #3633, at `rotation.ts`
+ * §`ROTATION_EASE_SHARE` 0.12: the rules' own drift, which the drawing no
+ * longer adds a row step to. Until #3633 it read 1.23 to 1.24, the drawn
+ * line stepping back a bike length a row as the bot passed it.
  */
-const DRIFT_BAND_MPS = [0.9, 1.5] as const;
+const DRIFT_BAND_MPS = [0.6, 1.5] as const;
 
 interface Drawn {
   readonly id: string;
@@ -137,16 +145,15 @@ describe('the scripted rotation these cases read', () => {
 });
 
 describe('the line in single file', () => {
-  it('stands nose to tail ahead of the rider from the press', () => {
+  it('stands ahead of the rider from the press, each where the rules have it, a bike length and the wheel gap apart', () => {
     const drawn = [...drawnAt((FRAMES[0] as LineFrame).session)].sort((a, b) => a.along - b.along);
     expect(drawn[0]?.id).toBe(GROUP_RIDE_RIDER_ID);
     drawn.slice(1).forEach((each, index) => {
       const behind = drawn[index] as Drawn;
       expect(each.across).toBe(LINE);
-      expect(each.along - behind.along).toBeCloseTo(
-        BIKE_LENGTH_METRES + (each.odometer - behind.odometer),
-        9,
-      );
+      // #3633: the rules ride the line at its real length, so the drawing moves nobody.
+      expect(each.along - behind.along).toBeCloseTo(each.odometer - behind.odometer, 9);
+      expect(each.along - behind.along).toBeCloseTo(GROUP_LINE_SPACING_METRES, 9);
     });
   });
 
@@ -164,13 +171,15 @@ describe('the line in single file', () => {
       );
       drawn.slice(1).forEach((each, index) => {
         const ahead = drawn[index] as Drawn;
-        const wheelGap = ahead.odometer - each.odometer;
-        expect(wheelGap).toBeGreaterThan(0);
-        expect(ahead.along - each.along).toBeCloseTo(BIKE_LENGTH_METRES + wheelGap, 6);
+        // Where the rules have it (#3633), with open road between the wheels.
+        expect(groupWheelGapM(ahead.odometer, each.odometer)).toBeGreaterThan(0);
+        expect(ahead.along - each.along).toBeCloseTo(ahead.odometer - each.odometer, 6);
       });
     });
-    // Most of the ride is the line riding steady and whole.
-    expect(read).toBeGreaterThan(FRAMES.length / 2);
+    // Much of the ride is the line riding steady and whole: measured 1 480 of the 4 801
+    // frames since #3633, where it was most of them. At its real length a change takes
+    // about 20 s of the 28 s from one pull-off to the next.
+    expect(read).toBeGreaterThan(FRAMES.length / 4);
   });
 
   it('draws no bicycle inside another on any frame, on a step or between two', () => {
@@ -287,10 +296,8 @@ describe('the member who has pulled off', () => {
       );
       order.slice(1).forEach((bot, index) => {
         const ahead = order[index] as Drawn;
-        expect(ahead.along - bot.along).toBeCloseTo(
-          BIKE_LENGTH_METRES + (ahead.odometer - bot.odometer),
-          6,
-        );
+        expect(ahead.along - bot.along).toBeCloseTo(ahead.odometer - bot.odometer, 6);
+        expect(ahead.along - bot.along).toBeGreaterThanOrEqual(BIKE_LENGTH_METRES - 1e-6);
       });
     }
     expect(seconds(own.back - own.from)).toBeGreaterThan(2 * LANE_CHANGE_SECONDS);
@@ -320,12 +327,15 @@ describe('the member who has pulled off', () => {
   });
 });
 
-describe('a rider back in the line before the drawn line has room for them', () => {
-  // They take the last wheel 5 cm back: in the line by the rules, and drawn level with the last bot.
-  const CLOSE = rideLine({ seconds: 190, latchGapMetres: 0.05 });
+describe('a rider back in the line on the last wheel’s touch', () => {
+  // They take the last wheel 5 cm back, open road between the wheels. Until #3633 that was
+  // 5 cm of odometer, in the line by the rules and drawn level with the last bot, and they
+  // waited in the pull-off lane for the drawn line to make them room. The rules now latch
+  // no wheel the rider overlaps (`rotation.ts`), so the room is there when they are back.
+  const CLOSE = rideLine({ seconds: 210, latchGapMetres: 0.05 });
   const own = episodes(CLOSE).find((episode) => episode.id === GROUP_RIDE_RIDER_ID) as Episode;
 
-  it('stays in the pull-off lane until every bot is drawn a bike length from them, then comes across', () => {
+  it('has a bike length from every bot when the rules have them back, and comes across at once', () => {
     const lane = (at: number): number => (CLOSE[at] as LineFrame).session.riderSteer.lane;
     const nearest = (at: number): number => {
       const drawn = drawnAt((CLOSE[at] as LineFrame).session);
@@ -334,16 +344,13 @@ describe('a rider back in the line before the drawn line has room for them', () 
         ...drawn.filter((each) => each !== rider).map((each) => Math.abs(each.along - rider.along)),
       );
     };
-    // Back by the rules, and the last bot is drawn beside them: no room yet.
     expect((CLOSE[own.back] as LineFrame).session.role).toBe('last-wheel');
-    expect(nearest(own.back)).toBeLessThan(BIKE_LENGTH_METRES);
-    expect(lane(own.back)).toBe(GROUP_PULL_OFF_LANE);
-    // The frame before they start across, the line has drawn them their bike length.
+    expect(nearest(own.back)).toBeGreaterThanOrEqual(BIKE_LENGTH_METRES - 1e-6);
+    // Up to the frame they are back, they were aside: on the last wheel's back, never in it.
+    for (let at = own.from; at < own.back; at += 1) expect(lane(at)).toBe(GROUP_PULL_OFF_LANE);
     let across = own.back;
     while (lane(across) === GROUP_PULL_OFF_LANE) across += 1;
-    expect(across).toBeGreaterThan(own.back + 1);
-    expect(nearest(across - 1)).toBeGreaterThanOrEqual(BIKE_LENGTH_METRES - 1e-6);
-    expect(seconds(across - own.back)).toBeLessThan(RIDER_BACK_MOST_SECONDS);
+    expect(seconds(across - own.back)).toBeLessThanOrEqual(SIMULATION_STEP_SECONDS);
     for (let at = across; at <= own.until; at += 1) expect(lane(at)).toBe(GROUP_LINE_LANE);
   });
 

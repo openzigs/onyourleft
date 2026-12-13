@@ -32,6 +32,12 @@
 #      root-only topic file. A hook line found in any other place or form
 #      (appended at the end, as the first version of this script did) is
 #      replaced.
+#      NOT su, cron or the console (#3856, maintainer decision): the only way
+#      onto the box is SSH over the tailnet, which pushes, and the only way
+#      up from the ops user is sudo, which pushes. `su` to root needs root's
+#      password, which Ubuntu's cloud image locks and the guide never sets;
+#      a `su` run by root is already past a push. Hooking it would push again
+#      for something already pushed.
 #   3. The timers: host-metrics.sh every minute, daily-check.sh once a day.
 #   4. The owner's two root-only files: /etc/onyourleft/ntfy-url (the ntfy
 #      topic's URL) and /etc/onyourleft/healthchecks-url (the daily check's

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { useCallback, useEffect, useId, useState, type JSX } from 'react';
+import { usePanelHeading } from '../design/panel-heading';
 
 import { PairingCode } from '../camera/PairingCode';
 import type { CameraController } from '../camera/session';
@@ -237,6 +238,7 @@ export function InstanceKeys({
   /** #3913 (ADR 0109 D-5): the instance has not answered the probe; the rider may try now. */
   const [probeWaiting, setProbeWaiting] = useState<string | undefined>(undefined);
   const headingId = useId();
+  const heading = usePanelHeading(headingId);
 
   const read = useCallback(async (): Promise<void> => {
     setKeys(await port.keys());
@@ -294,8 +296,8 @@ export function InstanceKeys({
   }
 
   return (
-    <section className="oyl-panel" aria-labelledby={headingId}>
-      <h2 id={headingId}>{INSTANCE_KEY_HEADING}</h2>
+    <section className="oyl-panel" aria-labelledby={heading.id}>
+      <h2 {...heading}>{INSTANCE_KEY_HEADING}</h2>
       <p>{CARD_MEANS}</p>
       {keys.kind === 'trusted' ? (
         <>

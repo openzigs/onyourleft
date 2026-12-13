@@ -13,9 +13,12 @@
 #
 # `git` and `gpg` are real. `docker` is a fake first on PATH that logs every
 # call and answers from FAKE_* settings. Like Compose on the real compose.yaml,
-# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign` and `regctl`
-# are empty fakes (deploy.sh checks they are installed), and the fixture's
-# scripts/verify-dhi-image.sh and scan-image-cves.sh are stand-ins that log.
+# it refuses every `compose` call made without OYL_INSTANCE_IMAGE; `trivy`, `jq`, `cosign`, `regctl`
+# and `zstd` are empty fakes (deploy.sh checks they are installed; `python3` is
+# the real one, which the suite's own pseudo-terminal runs need),
+# and the fixture's scripts/verify-dhi-image.sh, check-image-layers.sh and
+# scan-image-cves.sh are stand-ins that log. The layer check's stand-in prints
+# the real script's LAYER003 line for an image it cannot read.
 #
 # The fixture's tags are hosted deploy tags, hosted-v<major>.<minor>.<patch>;
 # a v1.0.0 signed by the pinned key on main stands for a product release, which
@@ -165,6 +168,16 @@ printf 'scan %s\n' "$*" >> "${FAKE_LOG}"
 [ "${FAKE_CVE:-}" = inside ] && { printf 'scan-image-cves: CVE002 img: CVE-1 in p scan-image-cves: CVE003 q 1, fixed in 2 (HIGH)\n' >&2; exit 1; }
 exit 0
 STUB
+cat > "${SEED}/scripts/check-image-layers.sh" << 'STUB'
+printf 'layers %s\n' "$*" >> "${FAKE_LOG}"
+printf 'layers-pwd %s\n' "$(pwd -P)" >> "${FAKE_LOG}"
+[ -d context ] && printf 'layers-pwd-has-context\n' >> "${FAKE_LOG}"
+{ : >&9; } 2> /dev/null && printf 'fd9-open layers\n' >> "${FAKE_LOG}"
+[ "${FAKE_LAYERS:-}" = setuid ] && { printf 'check-image-layers: LAYER004 img carries a setuid or setgid file, or a file capability:\n  usr/bin/x (setuid)\n' >&2; exit 1; }
+[ "${FAKE_LAYERS:-}" = unread ] && { printf '%s\n' "${REAL_LAYER003}" >&2; exit 1; }
+[ "${FAKE_LAYERS:-}" = inside ] && { printf 'check-image-layers: LAYER004 img: x check-image-layers: LAYER003 y (setgid)\n' >&2; exit 1; }
+exit 0
+STUB
 printf 'apps/instance/deploy/vps/.env\napps/instance/deploy/vps/secrets/\napps/instance/deploy/vps/secrets-alloy/\napps/instance/deploy/vps/.deployed\n' > "${SEED}/.gitignore"
 (
   cd "${SEED}" || exit 1
@@ -201,7 +214,7 @@ GOOD2="$(commit_of hosted-v1.1.0)"
 
 BIN="${tmp}/bin"
 mkdir -p "${BIN}"
-for tool in trivy jq cosign regctl; do
+for tool in trivy jq cosign regctl zstd; do
   printf '#!/usr/bin/env bash\nexit 0\n' > "${BIN}/${tool}"
 done
 cat > "${BIN}/docker" << 'FAKE'
@@ -330,6 +343,11 @@ esac
 FAKE
 chmod +x "${BIN}"/*
 export FAKE_LOG="${tmp}/log" FAKE_CURRENT="${tmp}/current" FAKE_CONTEXT="${tmp}/context" REAL_GIT REAL_TAR
+# The real layer check's LAYER003 line (it names no image here, so it fails
+# before it reads anything): the stand-in prints it, so a change to how the
+# real script starts that line turns the unread-image case red.
+REAL_LAYER003="$(bash "${REPO}/scripts/check-image-layers.sh" 2>&1)"
+export REAL_LAYER003
 
 # new_box: a fresh clone of origin at main, with .env, secrets/ and
 # secrets-alloy/. The .env gives every value the fixture's compose files
@@ -471,6 +489,17 @@ if grep -qE '^scan .*--project-vex [^ ]*/apps/instance/deploy/instance\.vex\.jso
 else
   bad "the image is scanned with the project's own VEX document too"
 fi
+# #4159: the box checks the layers of the image it built, after the build and
+# before the CVE scan, whose project VEX statement rests on that check.
+first_layers="$(grep -n '^layers ' "${FAKE_LOG}" | head -n 1 | cut -d: -f1)"
+if [ -n "${first_layers}" ] && [ -n "${first_build}" ] && [ -n "${first_scan}" ] &&
+  [ "${first_build}" -lt "${first_layers}" ] && [ "${first_layers}" -lt "${first_scan}" ] &&
+  log_has "layers onyourleft-instance:${GOOD}" &&
+  grep -qF 'PASS image layers -- no env file, secret, setuid, setgid or capability file in any layer' <<< "${out}"; then
+  ok "the built image's layers are checked after the build and before the CVE scan"
+else
+  bad "the built image's layers are checked after the build and before the CVE scan"
+fi
 if log_has 'exec -T caddy caddy reload --config /etc/caddy/Caddyfile --address unix//config/caddy/admin.sock' &&
   ! log_has 'restart caddy' && ! grep -q ' up [^|]*--force-recreate[^|]*caddy' "${FAKE_LOG}"; then
   ok "Caddy's config is reloaded, never restarted"
@@ -514,6 +543,78 @@ if [ "${code}" -ne 0 ] && grep -qF 'FAIL CVE scan -- the image holds a critical 
 else
   bad 'a CVE line holding the CVE003 words mid-line is reported as a CVE, and not started'
 fi
+
+# #4159: an image with a setuid, setgid or capability file (or an env file or
+# a secret) is not scanned and not started, and nothing of the check's output,
+# which names paths from the image, is printed.
+new_box
+FAKE_LAYERS=setuid run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] && clean_output &&
+  grep -qF 'FAIL image layers -- the image carries an env file, a secret, or a setuid, setgid or capability file, or the check did not finish: not started' <<< "${out}" &&
+  ! grep -qF 'usr/bin/x' <<< "${out}" && ! grep -qF 'usr/bin/x' "${ERR}" &&
+  ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose layers fail the check is not scanned or started, and names no path'
+else
+  bad 'an image whose layers fail the check is not scanned or started, and names no path'
+fi
+
+# An image the check could not read says so, apart from a failing one.
+new_box
+FAKE_LAYERS=unread run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL image layers -- the check could not read the image or could not run (LAYER003; it needs docker, python3, and zstd for a zstd layer): not started' <<< "${out}" &&
+  ! grep -q '^scan ' "${FAKE_LOG}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'an image whose layers could not be read is not started, and says why'
+else
+  bad 'an image whose layers could not be read is not started, and says why'
+fi
+
+# Only a line that starts with LAYER003 is an unread image.
+new_box
+FAKE_LAYERS=inside run_deploy hosted-v1.0.0
+if [ "${code}" -ne 0 ] &&
+  grep -qF 'FAIL image layers -- the image carries an env file' <<< "${out}" &&
+  ! grep -qF 'could not read' <<< "${out}" && ! log_has ' up ' &&
+  [ ! -f "${BOX}/apps/instance/deploy/vps/.deployed" ]; then
+  ok 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
+else
+  bad 'a LAYER004 line holding the LAYER003 words mid-line is reported as a failing image'
+fi
+
+# The layer check runs from a directory the deploy made, so nothing in the
+# clone's working directory can affect it: started from the clone's root, as
+# docs/self-hosting/vps.md says to run it, the check's directory is the
+# deploy's work directory (it holds the build context), not the clone.
+new_box
+start_dir="${PWD}"
+cd "${BOX}" || exit 1
+run_deploy hosted-v1.0.0
+cd "${start_dir}" || exit 1
+layers_pwd="$(sed -n 's/^layers-pwd //p' "${FAKE_LOG}" | head -n 1)"
+box_pwd="$(cd "${BOX}" && pwd -P)" || exit 1
+if [ "${code}" -eq 0 ] && [ -n "${layers_pwd}" ] && log_has 'layers-pwd-has-context' &&
+  case "${layers_pwd}/" in "${box_pwd}/"*) false ;; *) true ;; esac; then
+  ok "the layer check runs from the deploy's own directory, not the clone"
+else
+  bad "the layer check runs from the deploy's own directory, not the clone"
+fi
+
+# python3 and zstd, which the layer check needs, are found before the checkout
+# and the build, as the other step-4 tools are.
+for tool in python3 zstd; do
+  new_box
+  # shellcheck disable=SC2016 # the function's own text, for BASH_ENV
+  printf 'command() { [ "$1 ${2:-}" = "-v %s" ] && return 1; builtin command "$@"; }\n' "${tool}" > "${tmp}/bash-env-${tool}"
+  BASH_ENV="${tmp}/bash-env-${tool}" run_deploy hosted-v1.0.0
+  if [ "${code}" -ne 0 ] && clean_output && [ "${out}" = "FAIL preflight -- ${tool} is not installed" ] &&
+    ! log_has '|build ' && ! grep -q '^layers ' "${FAKE_LOG}"; then
+    ok "a box without ${tool} stops at the preflight, before the build"
+  else
+    bad "a box without ${tool} stops at the preflight, before the build"
+  fi
+done
 
 new_box
 FAKE_VERIFY=fail run_deploy hosted-v1.0.0
@@ -786,7 +887,8 @@ run_deploy hosted-v1.0.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 FAKE_RUNNING=1 run_deploy hosted-v1.1.0
 FAKE_RUNNING=1 run_deploy --rollback
-if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '^scan ' "${FAKE_LOG}"; then
+if [ "${code}" -eq 0 ] && log_has '|build ' && log_has 'verify-dhi' && grep -q '^scan ' "${FAKE_LOG}" &&
+  grep -q '^layers ' "${FAKE_LOG}"; then
   if ! log_has 'fd9-open'; then
     ok 'no git, docker or step-4 script call is made with the lock fd open'
   else
@@ -1731,20 +1833,40 @@ else
   bad '--rollback whose pre-deploy snapshot is still there restores it'
 fi
 
-# #3986: one whose name says it is 21 days old or more is refused too, while
-# it is still there and with no folder named at all: the backup timer could
-# remove it mid-restore.
+# #3986: one whose name says it is old is refused too, while it is still
+# there and with no folder named at all: the backup timer could remove it
+# mid-restore. #3998: "old" is a day short of the 21 days restic.sh removes
+# it at, so a restore that starts has a day to finish before the prune.
+AGED_SAYS='rollback -- the pre-deploy snapshot .deployed names was taken 20 days ago or more, within a day of when the backup timer removes it, so it may be removed during the restore; nothing was changed'
 deployed_pair
 aged="${tmp}/aged-$((pass + fail))"
 mkdir -p "${aged}/pre-deploy/snapshot-2026-01-01T00-00-00-000Z"
 backups_env "${aged}"
 set_state snapshot snapshot-2026-01-01T00-00-00-000Z
 expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused, though it is still there' \
-  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more, so the backup timer may remove it during the restore; nothing was changed'
+  "${AGED_SAYS}"
 deployed_pair
 set_state snapshot snapshot-2026-01-01T00-00-00-000Z
 expect_rollback_refused '--rollback whose pre-deploy snapshot is 21 days old by its name is refused with no folder to look in' \
-  'rollback -- the pre-deploy snapshot .deployed names was taken 21 days ago or more'
+  "${AGED_SAYS}"
+
+# snapshot_at <Unix seconds>: the name the backup command gives a snapshot
+# taken then (GNU date, or a Mac's).
+snapshot_at() { date -u -d "@$1" +snapshot-%Y-%m-%dT%H-%M-%S-000Z 2> /dev/null || date -u -r "$1" +snapshot-%Y-%m-%dT%H-%M-%S-000Z; }
+deployed_pair
+set_state snapshot "$(snapshot_at $(($(date +%s) - 20 * 86400)))"
+expect_rollback_refused '--rollback whose pre-deploy snapshot is exactly 20 days old by its name is refused' "${AGED_SAYS}"
+deployed_pair
+edge="$(snapshot_at $(($(date +%s) - 20 * 86400 + 600)))"
+mkdir -p "${tmp}/edge-$((pass + fail))/pre-deploy/${edge}"
+backups_env "${tmp}/edge-$((pass + fail))"
+set_state snapshot "${edge}"
+FAKE_RUNNING=1 run_deploy --rollback
+if [ "${code}" -eq 0 ] && clean_output && log_has "cli.ts restore /backups/pre-deploy/${edge} --force"; then
+  ok '--rollback whose pre-deploy snapshot is 10 minutes short of 20 days old restores it'
+else
+  bad '--rollback whose pre-deploy snapshot is 10 minutes short of 20 days old restores it'
+fi
 
 deployed_pair
 young="$(date -u +snapshot-%Y-%m-%dT%H-%M-%S-000Z)"
@@ -1767,11 +1889,11 @@ mkdir -p "${tmp}/auto-$((pass + fail))/pre-deploy"
 backups_env "${tmp}/auto-$((pass + fail))"
 FAKE_RUNNING=1 FAKE_NEVER_READY="onyourleft-instance:${GOOD2}" run_deploy hosted-v1.1.0
 if [ "${code}" -ne 0 ] && clean_output && grep -qF 'FAIL ready -- the new image did not answer /ready' <<< "${out}" &&
-  grep -qxF 'FAIL rollback -- the pre-deploy snapshot .deployed names is gone (one is removed 21 days after the deploy); the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it: docs/self-hosting/vps.md section 6.3' <<< "${out}" &&
-  ! grep -qF 'nothing was changed' <<< "${out}" && ! log_has 'cli.ts restore'; then
-  ok 'a refused automatic rollback does not say that nothing was changed'
+  grep -qxF 'FAIL rollback -- the pre-deploy snapshot this deploy took is gone (one is removed 21 days after the deploy); the new image did not come up and nothing was rolled back: the instance is as the failed deploy left it: docs/self-hosting/vps.md section 6.3' <<< "${out}" &&
+  ! grep -qF 'nothing was changed' <<< "${out}" && ! grep -qF '.deployed names' <<< "${out}" && ! log_has 'cli.ts restore'; then
+  ok 'a refused automatic rollback does not say that nothing was changed, nor name .deployed for the snapshot it just took'
 else
-  bad 'a refused automatic rollback does not say that nothing was changed'
+  bad 'a refused automatic rollback does not say that nothing was changed, nor name .deployed for the snapshot it just took'
 fi
 
 if [ "$(id -u)" != 0 ]; then

@@ -190,6 +190,7 @@ describe('Stop the test, for a screen-reader user — #3677', () => {
           workoutOwnsTarget
           announcementsOn={false}
           testOver={TEST_OVER_REASON}
+          flatRoad={false}
         />
         {panel(
           at({ kind: 'ramp', stage: 'cool-down', endedBy: 'stalled', over: TEST_OVER_REASON }),

@@ -159,6 +159,7 @@ function askSoFar() {
     ride.conditions,
     ride.seed,
     true,
+    true,
     220 / 75,
   );
   if (asking.send === undefined) throw new Error('a race a few seconds in has a bot to ask about');

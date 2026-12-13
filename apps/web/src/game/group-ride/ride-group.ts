@@ -71,8 +71,9 @@
  * ## The drawing is the lap race's pack layout, in single file
  *
  * `lap-race/pack-layout.ts` (#2517, #3268) with its `singleFile` set (#3304):
- * a row to each member of the line, a bike length and the wheel gap behind
- * the one ahead, no bicycle inside another, the rider never moved. The line
+ * each member of the line where it is on the road (#3633: the rules ride the
+ * line at its real length, a bike length and the wheel gap a rider), no
+ * bicycle inside another, the rider never moved. The line
  * rides in {@link GROUP_LINE_LANE}. A drawing only: nothing reads it back,
  * and no lane or place across enters the rules or the draft (ADR 0101 D-3.3).
  *
@@ -89,12 +90,13 @@
  * #3307's press needs to reach the rules only (`GroupRideInput.riderSignal`).
  * A bot moves across at the layout's own pace for a bot (#2665).
  *
- * **A rider changing places in the line is drawn out to the other side**
- * (#3622, {@link GROUP_MOVE_LANE}), while the layout has a bot to draw past
- * them, and the layout is handed each member's seat in the rules' order, so
- * a pass the rules have seated is drawn at once. The owner's ride of
- * 2026-12-02 had *Your pull* with four riders drawn ahead and no shelter:
- * the rider had the front by the rules, and the picture had not followed.
+ * **A rider changing places in the line is drawn where they are** (#3633).
+ * #3622 drew them out to the other side while the line was drawn back past
+ * them, because the rules' line was a wheel gap a rider and the drawn one a
+ * bike length and a wheel gap, so a seat the rider gained was owed a bike
+ * length on the screen. The rules now ride the drawn line, and a bot the
+ * rider overlaps in the line's lane is laid out a place beside them, as a
+ * race's is.
  *
  * ## The group's make-up
  *
@@ -193,6 +195,7 @@ import {
   GROUP_MAKEUP_FACTOR_CEILING,
   GROUP_RIDE_CODE_VERSION,
   groupFrontOdometer,
+  groupWheelGapM,
   isLineRole,
   metresPerSecond,
   nextUnit,
@@ -232,7 +235,6 @@ import {
 import { LANE_OFFSETS_METRES, sidewaysSpeedOf, stepSteer, type SteerState } from '../lanes';
 import {
   BIKE_LENGTH_METRES,
-  LINE_PASS_METRES,
   drawnLateral,
   drawnShift,
   drawnSway,
@@ -318,15 +320,7 @@ export const GROUP_LINE_LANE = 1;
  */
 export const GROUP_PULL_OFF_LANE = 0;
 
-/**
- * The lane the rider is drawn in while they move up or drop back through the
- * line (#3622): **one lane to the right**, the side nobody pulls off to.
- * @see riderOutOfPlace
- */
-export const GROUP_MOVE_LANE = 2;
-
 const LINE_LATERAL = LANE_OFFSETS_METRES[GROUP_LINE_LANE] as number;
-const MOVE_LATERAL = LANE_OFFSETS_METRES[GROUP_MOVE_LANE] as number;
 const PULL_OFF_LATERAL = LANE_OFFSETS_METRES[GROUP_PULL_OFF_LANE] as number;
 
 /** Two bicycles this near along the road are nose to tail at best, less a rounding. */
@@ -605,74 +599,6 @@ function riderLane(out: ReadonlySet<string>): number {
 }
 
 /**
- * Whether the line's lane has a bike length of room for the rider where they
- * are along the road (#3622): no bot of the line's order is drawn nearer than
- * that. The one aside is beside the line, and no row of it.
- */
-function roomInTheLine(drawn: Drawn, state: GroupRideState, rider: MemberView): boolean {
-  return drawn.botIds.every((id) => {
-    const bot = state.bots[id];
-    if (bot === undefined || !state.rotation.order.includes(id)) return true;
-    const by = bot.distanceM + (drawn.pack.get(id)?.shift ?? 0) - rider.distanceM;
-    return Math.abs(by) >= ROOM_METRES;
-  });
-}
-
-/**
- * Whether the rider is drawn in {@link GROUP_MOVE_LANE} this tick (#3622):
- * the layout has a bot of the line to draw past them, one it rows behind
- * them that is still drawn ahead, or one it rows ahead that is still drawn
- * behind; and after that, until the line has drawn them a bike length of
- * room. A bot that only overlaps them from its own side is the layout's to
- * move aside, as it always was. The rider's seat
- * follows the road (`no-drop.ts` §1), and the rules' line is a wheel gap a
- * rider where the drawn one is a bicycle and a wheel gap, so a rider who
- * rolls up through the line gains a seat for every 0.65 m and the picture
- * owes them a bike length for each. In the line's lane nothing can be drawn
- * through them, so the bots they had passed stayed drawn ahead: the owner's
- * ride of 2026-12-02 had *Your pull* with four riders ahead on the screen
- * and no shelter. Out of the lane, the line is drawn back past them at the
- * layout's own pace, as it is past a rider who has pulled off, and they come
- * back across once it has drawn them a bike length of room.
- *
- * Only for a rider in a seat: one aside is in the pull-off lane, and one off
- * the line has no seat to be drawn in.
- */
-function riderOutOfPlace(
-  drawn: Drawn,
-  state: GroupRideState,
-  rider: MemberView,
-  role: RiderRole,
-): boolean {
-  const { order } = state.rotation;
-  const at = order.indexOf(GROUP_RIDE_RIDER_ID);
-  let crossing = false;
-  const room = roomInTheLine(drawn, state, rider);
-  for (const id of drawn.botIds) {
-    const bot = state.bots[id];
-    if (bot === undefined) continue;
-    const road = bot.distanceM - rider.distanceM;
-    const by = road + (drawn.pack.get(id)?.shift ?? 0);
-    const seat = order.indexOf(id);
-    // The one aside is beside the line, and no row of it.
-    if (seat < 0) continue;
-    // Which side of the rider the layout rows it on (`pack-layout.ts` §`lineOrder`): the
-    // road's, once the rules have seated it there or it is a wheel gap past them.
-    const rowedBehind = road < 0 && (seat > at || road <= -LINE_PASS_METRES);
-    const rowedAhead = road > 0 && (seat < at || road >= LINE_PASS_METRES);
-    if ((rowedBehind && by > 0) || (rowedAhead && by < 0)) crossing = true;
-  }
-  const seated = at >= 0 && isLineRole(role);
-  return (seated && crossing) || (drawn.riderSteer.lane === GROUP_MOVE_LANE && !room);
-}
-
-/** A member's seat in the rules' order for the layout (#3622), nothing for one out of it. */
-function seatOf(state: GroupRideState, id: string): { readonly seat?: number } {
-  const seat = state.rotation.order.indexOf(id);
-  return seat < 0 ? {} : { seat };
-}
-
-/**
  * The line as the pack layout reads it: every member at its odometer, in the
  * line's lane or the pull-off lane, and the one the rules have aside beside
  * the line. The rider is where their own steer has them.
@@ -695,7 +621,6 @@ function packField(
       heading: LANE_OFFSETS_METRES[drawn.riderSteer.lane],
       speed: rider.speedMps,
       beside: aside === GROUP_RIDE_RIDER_ID,
-      ...seatOf(state, GROUP_RIDE_RIDER_ID),
     },
   ];
   for (const id of drawn.botIds) {
@@ -709,7 +634,6 @@ function packField(
       lateral: out.has(id) ? PULL_OFF_LATERAL : LINE_LATERAL,
       speed: bot.speedMps,
       beside: aside === id,
-      ...seatOf(state, id),
     });
   }
   return field;
@@ -1328,20 +1252,7 @@ export function stepGroupRideSession(
     const out = membersOut({ botIds: session.botIds, pack, riderSteer }, state, riderAtEnd);
     steeredBefore = riderSteer.offset;
     if (role !== 'on-front') pullOffAsked = false;
-    const steered = pullOffAsked ? GROUP_PULL_OFF_LANE : riderLane(out);
-    const drawnNow = { botIds: session.botIds, pack, riderSteer };
-    // #3622's review: from the lane they change places in, the pull-off lane
-    // is across the line's. They wait where they are until the line has drawn
-    // them a bike length of room, as they do to come back into it.
-    const acrossTheLine =
-      steered === GROUP_PULL_OFF_LANE &&
-      riderSteer.offset > (LINE_LATERAL + MOVE_LATERAL) / 2 &&
-      !roomInTheLine(drawnNow, state, riderAtEnd);
-    const lane =
-      acrossTheLine ||
-      (steered === GROUP_LINE_LANE && riderOutOfPlace(drawnNow, state, riderAtEnd, role))
-        ? GROUP_MOVE_LANE
-        : steered;
+    const lane = pullOffAsked ? GROUP_PULL_OFF_LANE : riderLane(out);
     riderSteer = stepSteer({ ...riderSteer, lane }, SIMULATION_STEP_SECONDS);
     pack = stepPackLayout(
       packField({ botIds: session.botIds, pack, riderSteer }, state, riderAtEnd, out, before),
@@ -1413,7 +1324,10 @@ function drawnPlace(session: GroupRideSession): number {
  * whatever they carried onto a climb, and they rode off the front.
  *
  * The wheel for the gap is the order's: the seat ahead of the rider's, and
- * for a rider aside the last one.
+ * for a rider aside the last one. **Every distance shown is open road
+ * between the wheels** (#3633, `@onyourleft/domain` §`groupWheelGapM`): the
+ * gap from the rider's front wheel to that wheel's back wheel, as the rules
+ * read it, and so how far behind a dropped rider or one off the back is.
  *
  * **The seat is the rules'** (#3622, the owner's ruling of 2026-12-01):
  * `seat`, the rider's place in the rotation's order, or the back of the line
@@ -1460,7 +1374,8 @@ export function groupRideStrip(
       ? before[before.length - 2]
       : nearest;
   const wheelAt = wheel === undefined ? undefined : bots[wheel]?.distanceM;
-  const gap = wheelAt === undefined ? undefined : wheelAt - session.rider.distanceM;
+  // Open road between the wheels (#3633): from the rider's front wheel to its back wheel.
+  const gap = wheelAt === undefined ? undefined : groupWheelGapM(wheelAt, session.rider.distanceM);
   const pulling =
     session.role === 'on-front' && pull !== null && pull.by === GROUP_RIDE_RIDER_ID
       ? Math.max(0, Math.ceil((pull.endsAtMs - atMs) / 1_000))
@@ -1523,8 +1438,12 @@ export function groupRideStrip(
     ...(warningEndsAtMs === null
       ? {}
       : { warningLeftSeconds: Math.max(0, Math.ceil((warningEndsAtMs - atMs) / 1_000)) }),
-    ...(dropped ? { droppedMetres: Math.max(0, wheelAt - session.rider.distanceM) } : {}),
-    ...(offTheBack ? { offBackMetres: Math.min(...ahead) - session.rider.distanceM } : {}),
+    ...(dropped
+      ? { droppedMetres: Math.max(0, groupWheelGapM(wheelAt, session.rider.distanceM)) }
+      : {}),
+    ...(offTheBack
+      ? { offBackMetres: Math.max(0, groupWheelGapM(Math.min(...ahead), session.rider.distanceM)) }
+      : {}),
     place,
     of: rotation.line.length,
     gapMetres: gap !== undefined && gap > 0 ? gap : undefined,

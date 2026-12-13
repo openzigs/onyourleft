@@ -112,7 +112,7 @@ function stubWith(sideCamera?: SideCameraReportRecord | 'unreadable'): DetailPor
 
 const OBSERVED = [
   SIDE_OBSERVATION_SENTENCES.torso.decreased,
-  SIDE_OBSERVATION_SENTENCES.knee.increased,
+  SIDE_OBSERVATION_SENTENCES.head.increased,
 ];
 
 describe('only for a ride the side camera filmed', () => {
@@ -163,6 +163,24 @@ describe('it renders only what the vocabulary file can say', () => {
     );
     expect(section?.textContent).not.toContain('142');
     expect(section?.textContent).toContain(SIDE_OBSERVATION_SENTENCES.elbow.increased);
+    expect(section?.textContent).toContain(SIDE_REPORT_WITHHELD);
+  });
+
+  it('withholds a knee or saddle sentence an earlier build saved, and keeps the rest (#3030)', async () => {
+    const section = await open(
+      stubWith(
+        report([
+          SIDE_OBSERVATION_SENTENCES.torso.decreased,
+          SIDE_OBSERVATION_SENTENCES.knee.increased,
+          SIDE_OBSERVATION_SENTENCES.saddle.decreased,
+        ]),
+      ),
+    );
+    expect([...(section?.querySelectorAll('li') ?? [])].map((item) => item.textContent)).toEqual([
+      SIDE_OBSERVATION_SENTENCES.torso.decreased,
+    ]);
+    expect(section?.textContent).not.toContain('pedal stroke');
+    expect(section?.textContent).not.toContain('on the saddle');
     expect(section?.textContent).toContain(SIDE_REPORT_WITHHELD);
   });
 

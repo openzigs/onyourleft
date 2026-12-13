@@ -575,6 +575,8 @@ export async function startIdentityInstance(
       history.schedule();
     },
     ghostRider: nameFor,
+    // #4318: the configuration's limits, as `instance.ts` hands them.
+    ...(config?.riderLimits === undefined ? {} : { limits: config.riderLimits }),
   });
   // #68: over the same store and clock, as `instance.ts` builds it.
   const segments = createSegments({ store, now: () => clock.ms });
@@ -599,6 +601,9 @@ export async function startIdentityInstance(
       return held?.ok === true && held.value.publicRooms.eligible;
     },
     ...(voice === undefined ? {} : { voice }),
+    ...(config?.riderLimits?.roomsPerDay === undefined
+      ? {}
+      : { roomsPerDay: config.riderLimits.roomsPerDay }),
   });
   /** The origin the keys state (#2613): Operate's rotation makes them over the log's transaction with it. */
   const keyOrigin: { value?: string } = {};
@@ -694,20 +699,18 @@ export async function startIdentityInstance(
       hostedKey: jobKey,
       ...(shareModelKey === true
         ? {
-            sharedOperatorKey: async (athleteId, jobId) =>
-              jobId !== undefined && (await store.hasHostedAiReservation(athleteId, jobId))
-                ? (await store.getHostedModelKey())?.athleteId
-                : undefined,
+            sharedOperatorKey: async () => (await store.getHostedModelKey())?.athleteId,
           }
         : {}),
       recordedConsent: async (athleteId) => (await store.getHostedConsent(athleteId))?.origin,
       guard: (athleteId) => readMaskingGuard(store, athleteId),
       refusedForNoConsentOrKey: forgetMaskingOnRefusal(store, () => clock.ms),
-      behindMasking: (key, guard) =>
+      behindMasking: (key, guard, record) =>
         hostedBehindMasking(
           key,
           guard,
           hostedFetch ?? (() => Promise.reject(new Error('a test reached for the internet'))),
+          record,
         ),
     },
     ...(allowance === undefined ? {} : { allowance }),

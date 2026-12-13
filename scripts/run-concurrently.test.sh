@@ -112,6 +112,24 @@ expect_output '[noisy] no newline at the end' 'a last line with no newline is no
 run err 'echo "on stderr" >&2'
 expect_output '[err] on stderr' 'standard error is captured and labelled too'
 
+# #3879: a warning annotation still reaches the runner, labelled; no other
+# workflow command does.
+run warns 'echo "::warning::the pin is stale" >&2; echo "::error::not this"; echo "::notice::nor this"'
+if grep -qxF '::warning::[warns] the pin is stale' <<<"$out"; then
+  ok 'a ::warning:: line keeps the command at the start of the line, labelled after it'
+else
+  not_ok 'a ::warning:: line keeps the command at the start of the line, labelled after it'
+fi
+# #4188: exactly, and the warning is the only line that starts with `::`: a
+# runner that let every `::` line through as a warning would pass a check for
+# `^::(error|notice)` alone.
+if grep -qxF '[warns] ::error::not this' <<<"$out" && grep -qxF '[warns] ::notice::nor this' <<<"$out" &&
+  [[ $(grep -c '^::' <<<"$out") -eq 1 ]]; then
+  ok 'every other workflow command stays behind its label'
+else
+  not_ok 'every other workflow command stays behind its label'
+fi
+
 run broken 'echo "the reason it broke"; exit 1' fine 'echo unrelated'
 expect_output '----- broken: exit 1, its whole output -----' "a failing command's whole output is printed again at the end"
 expect_no_output '----- fine:' "a command that succeeded is not printed again"

@@ -115,7 +115,7 @@ export const SIDE_CAMERA_LABEL = 'Side camera';
  *
  * ⚠️ **Short because the HUD has no room, measured.** On a 736×360 phone the
  * actions panel has about 16 px to spare on the CI runner's fonts before it
- * lands on the panel above (`ride.browser.spec.ts` §"#551" publishes it), and
+ * lands on the panel above (`ride-conditions.browser.spec.ts` §"#551" publishes it), and
  * this line shares a row with *Stop side camera* in about 160 px. Two lines
  * fit that row; the first wording (*"stopping — waiting for the phone to
  * confirm"*) was four. The lost link is a notice and has the notice slot's

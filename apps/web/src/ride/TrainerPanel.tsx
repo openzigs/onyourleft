@@ -16,6 +16,7 @@
  * | `target.kind === 'confirmed'` | "Holding 250 W" |
  * | `target.kind === 'unknown'` | "The trainer may still be holding 250 W — this app can no longer tell" |
  * | `unknown`, after a workout's confirmed step-down and Stop (#2348) | "The trainer was eased off to its lowest setting, 0 W, and released." |
+ * | a workout's flat road landed, control held (#3968) | "The trainer is riding a flat road, with no target." |
  * | `target.kind === 'none'` | "No target set" |
  * | a threshold test's release confirmed (#3832) | the controller's `RideTestSnapshot.over`, said here only |
  *
@@ -67,6 +68,8 @@ import { TREND_WINDOW, watts, type Watts } from '@onyourleft/domain';
 import { Button } from '../design/Button';
 import { SensorGlyph } from '../design/illustration';
 import { StatusMessage } from '../design/StatusMessage';
+
+import { ON_A_FLAT_ROAD } from '../workout/erg-switch-text';
 
 import { MANUAL_ERG_DURING_WORKOUT, type TrainerSnapshot } from './controller';
 import type { ManualErgRescue } from './manual-erg';
@@ -181,6 +184,17 @@ export interface TrainerPanelProps {
    * Required, for {@link workoutOwnsTarget}'s reason.
    */
   readonly testOver: string | undefined;
+  /**
+   * Whether a workout's free stretch is on the flat road the trainer
+   * CONFIRMED — #3968, the controller's `RideWorkoutSnapshot.flatRoad`
+   * (#3619). The control client knows no ERG target after the `0x11`, so
+   * without this the card said "may still be holding N W" through every free
+   * stretch. The workout session clears it on any later write and on loss of
+   * control; {@link targetSentence} also says it only while control is held.
+   *
+   * Required, for {@link workoutOwnsTarget}'s reason.
+   */
+  readonly flatRoad: boolean;
 }
 
 /** The word a held *Set* is answered with — #655. Shown and spoken. */
@@ -194,6 +208,7 @@ export function TrainerPanel({
   workoutOwnsTarget,
   announcementsOn,
   testOver,
+  flatRoad,
 }: TrainerPanelProps): JSX.Element {
   const [draft, setDraft] = useState('150');
   /**
@@ -395,7 +410,7 @@ export function TrainerPanel({
             §`MANUAL_ERG_DURING_WORKOUT`, held by `rideview.browser.spec.ts`.
           */}
           <p className="oyl-trainer__erg" data-oyl-kept-visible="">
-            <strong>ERG, optional:</strong> {testOver ?? targetSentence(trainer)}
+            <strong>ERG, optional:</strong> {testOver ?? targetSentence(trainer, flatRoad)}
             {refuseByHand ? ` ${MANUAL_ERG_DURING_WORKOUT}` : null}
           </p>
           {!trainer.hasControl || refuseByHand ? null : (
@@ -489,9 +504,17 @@ function controlSentence(trainer: TrainerSnapshot): string {
  * only ever saw two of them would pass while the other two said the wrong
  * thing.
  */
-export function targetSentence(trainer: TrainerSnapshot): string {
+export function targetSentence(trainer: TrainerSnapshot, flatRoad = false): string {
   if (trainer.requested !== undefined) {
     return `Asked for ${String(trainer.requested)} W — waiting for the trainer to confirm.`;
+  }
+  // #3968: a workout's free stretch on the flat road the trainer confirmed
+  // (#3619). The control client marks its target unknown after the `0x11`,
+  // and "may still be holding N W" would read a deliberate flat road as a
+  // lost release. ⚠️ Only while this app holds control: without it nothing it
+  // last wrote can be vouched for, and the doubt below is the true sentence.
+  if (flatRoad && trainer.hasControl) {
+    return ON_A_FLAT_ROAD;
   }
   switch (trainer.target.kind) {
     case 'confirmed':

@@ -107,6 +107,31 @@ expect "a bind of the Docker socket fails" "service caddy: bind source /var/run/
 new_tree
 compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ../../../../../etc:/host-etc:ro"
 expect "a bind that climbs out of the deploy folder fails" "service caddy: bind source " env
+# #4120: Compose cleans a relative source but leaves an absolute one as
+# written, so an absolute source that starts with the deploy folder and then
+# climbs out of it passed the "starts with the deploy folder" test. Any `.` or
+# `..` segment is refused.
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ${root}/apps/instance/deploy/vps/../../../../../etc:/host-etc:ro"
+expect "an absolute bind that climbs out of the deploy folder with .. fails" \
+  "service caddy: bind source ${root}/apps/instance/deploy/vps/../../../../../etc has a . or .. segment" env
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ${root}/apps/instance/deploy/vps/./caddy:/c2:ro"
+expect "an absolute bind with a . segment fails" \
+  "service caddy: bind source ${root}/apps/instance/deploy/vps/./caddy has a . or .. segment" env
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ${root}/apps/instance/deploy/vps/caddy:/c2:ro"
+expect "an absolute bind inside the deploy folder with no . or .. is clean" clean env
+# #4120: host-metrics.sh's folder is Alloy's, read-only, and no other
+# service's.
+new_tree
+compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - /var/lib/onyourleft/host-metrics:/hm:ro"
+expect "the host metrics folder on a service other than alloy fails" \
+  "service caddy: bind source /var/lib/onyourleft/host-metrics is alloy's alone, read-only" env
+new_tree
+compose_edit '      - /var/lib/onyourleft/host-metrics:/host-metrics:ro' '      - /var/lib/onyourleft/host-metrics:/host-metrics'
+expect "the host metrics folder mounted read-write on alloy fails" \
+  "service alloy: bind source /var/lib/onyourleft/host-metrics is alloy's alone, read-only" env
 new_tree
 ln -s /var/run/docker.sock "${root}/apps/instance/deploy/vps/caddy-sock"
 compose_edit "${CADDY_BIND}" "${CADDY_BIND}\n      - ./caddy-sock:/run/sock"
@@ -120,6 +145,32 @@ expect "a top-level volume with driver options (a network share) fails" "volume 
 new_tree
 compose_edit '  data:' '  data:\n    driver: some-plugin'
 expect "a top-level volume with a driver other than local fails" "volume data: driver some-plugin" env
+
+# #4120: every other value as written, too. An interpolation anywhere in a
+# service is `${OYL_NAME}`, `${OYL_NAME:-literal}` or `${OYL_NAME:?literal}`
+# (and the forms without the colon): a variable the box's login environment
+# does not set, whose default or message interpolates nothing.
+new_tree
+compose_edit '      - no-new-privileges:true' "      - no-new-privileges:true\n      - '\${LOGNAME:+seccomp=unconfined}'"
+expect "a security_opt item that depends on the login environment fails" \
+  'service migrate: as written, security_opt.1 is ${LOGNAME:+seccomp=unconfined}' env
+new_tree
+compose_edit '      - backup-loop' '      - ${HOME}'
+expect "a command item that reads a variable outside OYL_ fails" 'service backup: as written, command.2 is ${HOME}' env
+new_tree
+compose_edit "      OYL_INSTANCE_REGISTRATION: invite" '      OYL_INSTANCE_REGISTRATION: ${OYL_X:-${USER}}'
+expect "an environment value whose default interpolates fails" \
+  'service instance: as written, environment.OYL_INSTANCE_REGISTRATION is ${OYL_X:-${USER}}' env
+new_tree
+compose_edit "      OYL_INSTANCE_REGISTRATION: invite" '      OYL_INSTANCE_REGISTRATION: ${OYL_X:+open}'
+expect "an OYL_ variable read with :+ fails" \
+  'service instance: as written, environment.OYL_INSTANCE_REGISTRATION is ${OYL_X:+open}' env
+new_tree
+compose_edit "      OYL_INSTANCE_REGISTRATION: invite" '      OYL_INSTANCE_REGISTRATION: $OYL_X'
+expect "a bare \$NAME interpolation fails" 'service instance: as written, environment.OYL_INSTANCE_REGISTRATION is $OYL_X' env
+new_tree
+compose_edit "      OYL_INSTANCE_REGISTRATION: invite" '      OYL_INSTANCE_REGISTRATION: ${OYL_X:-invite}'
+expect "an OYL_ variable with a literal default is clean" clean env
 
 # #3818: env_file is refused as written (read with --no-env-resolution):
 # Compose folds it into environment, where the key allow-list never sees it.

@@ -58,6 +58,7 @@ import {
 } from '../routing/route-edit';
 import type { SaveRefusal } from '../routes/save';
 import type { RoutePort } from '../routes/store-port';
+import { useOffered } from '../shell/offered';
 import { hrefForSelection, routeById } from '../shell/routes';
 import { useUnits } from '../units/context';
 import {
@@ -67,7 +68,12 @@ import {
   formatSmallDistance,
   measurementText,
 } from '../units/format';
-import { NUDGE_DEGREES } from './RouteBuilderView';
+import {
+  NO_ROUTING_NO_HEIGHTS_TEXT,
+  NO_ROUTING_TERRAIN_HEIGHTS_TEXT,
+  NUDGE_DEGREES,
+  withoutInstanceHint,
+} from './RouteBuilderView';
 
 /**
  * Editing a saved route, keeping its line — [#2007](https://github.com/openzigs/onyourleft/issues/2007).
@@ -94,7 +100,7 @@ import { NUDGE_DEGREES } from './RouteBuilderView';
  * never the only way.
  *
  * ⚠️ **With no routing service a stretch is a straight line**, and the screen
- * says so first, as the planner does. Nothing on this screen needs an instance
+ * says so first, in the planner's own words (#3147). Nothing on this screen needs an instance
  * (CLAUDE.md §1): the routing service is used when there is one.
  *
  * ⚠️ **No coordinate appears in anything this screen says** (ADR 0004
@@ -126,17 +132,6 @@ export interface RouteEditorViewProps {
 /** What the editor says when there is no route to edit. */
 export const NO_ROUTE_TO_EDIT_TEXT =
   'There is no saved route to edit here. Choose one in Routes, then choose Edit in planner.';
-
-/** What the editor says with no routing service: the planner's line, for a stretch. */
-export const FREEHAND_STRETCH_TEXT =
-  'Nothing can work out the roads until a routing service is configured, so a redrawn stretch ' +
-  'is a straight line, and its heights are an even slope between its two ends.';
-
-/** What it says with no routing service and the terrain archive to read (#2013). */
-export const FREEHAND_TERRAIN_STRETCH_TEXT =
-  'Nothing can work out the roads until a routing service is configured, so a redrawn stretch ' +
-  'is a straight line. Its heights are the ground’s under that line, or an even slope between ' +
-  'its two ends when the terrain cannot be read.';
 
 /** What the editor's map does, in one line. */
 export const EDITOR_MAP_TEXT =
@@ -242,6 +237,8 @@ function Editor({
   const units = useUnits();
   const online = useOnline();
   const [tiles] = useState(() => readMapTilesChoice(tilePreferences ?? deviceStorage()));
+  // #1780: the no-routing line names no instance where none is offered.
+  const offered = useOffered();
   /** The stored route an "over the original" save is guarded against: its `updatedAt` is the token. */
   const [original, setOriginal] = useState(route);
   /** The route as first opened: what a save counts the redrawn stretches against. */
@@ -552,13 +549,16 @@ function Editor({
   };
 
   const ramped = rampedLength(line);
+  // #3147: the planner's sentence, chosen as the planner chooses it.
+  const noRouting =
+    heights === undefined ? NO_ROUTING_NO_HEIGHTS_TEXT : NO_ROUTING_TERRAIN_HEIGHTS_TEXT;
 
   return (
     <>
       <h2>{route.name}</h2>
       {provider === undefined ? (
         <StatusMessage tone="warning" label="No routing service">
-          {heights === undefined ? FREEHAND_STRETCH_TEXT : FREEHAND_TERRAIN_STRETCH_TEXT}
+          {offered.instance ? noRouting : withoutInstanceHint(noRouting)}
         </StatusMessage>
       ) : null}
       <p>

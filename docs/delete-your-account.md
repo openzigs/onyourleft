@@ -24,12 +24,20 @@ account**, on the same screen.
 
 If you no longer have the app, or it can no longer sign in to the instance:
 
-- **For the project's own instance**, email the project at
-  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**; the maintainer who runs it reads it. Include one of the recovery codes you were shown when you connected: the
-  maintainer deletes an account only when the code matches it, so nobody can have your account
-  deleted by knowing your name. If you no longer have a code either, say so, and the maintainer will
-  ask how else you can show the account is yours. Do not put a request about your own data in a
-  public issue.
+- **For the project's own instances**, the project deletes an account only from the app, signed in
+  to it. A deletion cannot be undone, and an email proves too little: the sender's address
+  can be forged, and a recovery code sent by email is a key to your account sitting in two mailboxes.
+  So **never email a recovery code**, and if you lose your device, sign in again first: install the
+  app and use **Recover my account** on its Connect screen, typing one of your recovery codes into
+  the app, or with a code mailed to your account's email address once it is past its first week.
+  Then delete it as above. If you cannot sign in at all, write to
+  **[privacy@openzigs.com](mailto:privacy@openzigs.com)**: every sender gets the same reply,
+  whether or not an account exists, pointing to **Recover my account** in the app. Nothing is done on
+  proof offered by email, such as an ID, ride details or a name, and no personal data is sent by
+  email. Without the app on any device, a recovery code, or an email address on the account that the
+  app can mail a code to, nobody can show the account is yours, so it cannot be deleted and its data
+  cannot be seen. If you sent a recovery code by email anyway, replace
+  your recovery codes in the app. Do not put a request about your own data in a public issue.
 - **For anybody else's instance**, ask whoever runs it. This project cannot reach another instance's
   data, and cannot delete it for you.
 
@@ -46,6 +54,11 @@ you as "a rider".
 
 - **The instance's moderation log**, the record of what its moderators did and to whom, which the
   instance keeps as its audit trail.
+- **On an instance that offers free write-ups, a fingerprint of your email address, if your account
+  used any of a new account's free write-ups.** It is a hash made with a key the server keeps, never
+  the address itself, with a count of how many were used, and nothing else: not your account, not
+  when, and not what was written. It stays so that a new account confirming the same address does
+  not get the free write-ups again.
 - **Everything on your device.** Deleting your account on an instance deletes nothing on your
   device: every ride stays there, and the device forgets the instance as *Disconnect* does. To
   delete what is on the device, use **Files → Erase this device**, or uninstall the app.

@@ -302,8 +302,34 @@ pull request or your private notes; never the raw output.
 
 ## 5. A deletion request
 
-The instance deletes an account at once: a rider's own *Delete my account on this instance*, or
-`account-erase --confirm` for a request sent to the address on `/legal`. What it cannot reach is the
+The instance deletes an account at once, from the rider's own *Delete my account on this instance*.
+**On the hosted instance that is the only way an account is deleted** (#3982): a deletion cannot be
+undone, and an email proves too little — a From address can be forged, and a mailed recovery code is
+a live credential in two mailboxes. So every request that reaches the address on `/legal` is
+handled the same way, whoever it seems to come from:
+
+- **Every sender gets one fixed reply**, word for word the same whether or not an account exists and
+  whatever the mail says or offers, so that it says nothing about whether one does: *"We act on a
+  request about an account only in the app. Sign in to it with Recover my account on the app's
+  Connect screen, then delete your account or export your data on the Instance screen. If you sent a
+  recovery code by email, replace your codes in the app."*
+- **The reply is always a new message** to the address the request came from. Never press Reply,
+  never write to a Reply-To address, and never quote the incoming mail.
+- **Do nothing on proof offered by email**: not an ID, not ride details, not a name. None of it shows
+  that the account is the sender's. Delete nothing on an email, and send no personal data by email:
+  a rider sees what the instance holds through the account export in the app.
+- **A recovery code sent by mail is never looked up or used.** Never ask for one, never run
+  `account-erase` on one, and delete the mail.
+
+A request that cannot be authenticated need not be acted on, as the project reads RCW
+19.373.040(1)(e) (a reading, not legal advice), so the fixed reply is the whole answer.
+
+**An appeal gets a second fixed text**, word for word the same for everyone, sent the same way: a new
+message, with nothing of the incoming mail quoted. *"An email cannot show that an account is the
+sender's, so our answer stands. If you disagree, you can complain to the Washington State Attorney
+General, at <https://www.atg.wa.gov/file-complaint>."*
+
+What the instance cannot reach is the
 copy a processor holds, in a backup above all. As the project reads Washington's My Health My Data
 Act (RCW 19.373.040; a reading, not legal advice, and not yet checked by a lawyer), each processor
 the data was shared with is to be told of each deletion request, and the hosted pages promise it
@@ -316,6 +342,9 @@ the data was shared with is to be told of each deletion request, and the hosted 
    received on that date, and that the copies they hold for the instance, backups included, are to
    be gone as their backups age out, and never more than six months after the request, as the
    hosted pages say. Never put a name, an email address, an account id or a recovery code in it.
+   An emailed request that got only the fixed reply above is not one: nothing was deleted, so it
+   sends no notice of its own. A deletion the rider then makes in the app is covered by the monthly
+   notice below.
 2. **A rider's own deletion in the app tells you neither who nor, reliably, whether**, by design:
    the database keeps no record of it. On an instance that holds keys, as the hosted one does, the
    request reaches the server sealed, so the request log and the `oyl_http_requests_total` metric

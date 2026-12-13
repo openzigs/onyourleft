@@ -10,13 +10,15 @@
  * - a failure in that queue is swallowed and logged without the address;
  * - a notice goes OUTSIDE the app, to every established recovery address,
  *   when a key is added by recovery or the codes are replaced (NIST SP
- *   800-63B-4), saying what and when, with no code and no link.
+ *   800-63B-4), saying what and when, with no code and no link — and since
+ *   #4149 when the account's username is set or changed.
  */
 
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { RECOVER_PURPOSE } from '@onyourleft/domain';
 
+import { codeOf, sealedCall } from '../sealed/sealed-testing.ts';
 import {
   OWED_NOTICE_MAX_AGE_SECONDS,
   RECOVERY_ADDRESS_HOLD_SECONDS,
@@ -298,6 +300,178 @@ describe('a notice outside the app on recovery (#3743, NIST SP 800-63B-4)', () =
     });
     expect(refused.status).toBe(401);
     expect(w.notices).toEqual([]);
+  });
+});
+
+describe('a notice outside the app when the username is set or changed (#4149)', () => {
+  /** `rider` sets their username, sealed, as the app does. */
+  const setName = async (w: IdentityInstance, rider: Rider, username: string) => {
+    const answer = await sealedCall(w, {
+      method: 'POST',
+      path: '/v1/auth/username',
+      token: rider.token,
+      signer: rider.device.signingKey,
+      body: { username },
+    });
+    await w.identity.mailSettled();
+    return answer;
+  };
+
+  it('every ESTABLISHED address is told what and when, without the name; a held one, another rider’s, the same name again and a taken one are not', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    const bob = await register(w);
+    await bind(w, bob, 'bob@example.org');
+    w.clock.ms += HOLD_MS;
+    // Still inside its week's hold: it recovers nothing, and is not told.
+    await bind(w, anna, 'anna@elsewhere.example.org');
+    w.clock.ms += 60_000;
+    expect((await setName(w, bob, 'bobby')).reply?.status).toBe(200);
+    const before = w.notices.length;
+
+    expect((await setName(w, anna, 'anna_r')).reply?.status).toBe(200);
+    const at = Math.floor(w.clock.ms / 1000);
+    const notices = w.notices.slice(before);
+    expect(notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    const [notice] = notices;
+    expect(notice!.subject).toBe('Your On Your Left username was set or changed');
+    expect(notice!.text).toContain(
+      'the account’s username, a name it can be signed in with, was set or changed',
+    );
+    expect(notice!.text).toContain(`On ${mailMoment(at)}:`);
+    expect(notice!.text).not.toContain('anna_r');
+    expect(notice!.text).not.toContain('added to the account');
+    expect(notice!.text).not.toContain('codes were replaced');
+    expectNoCodeAndNoLink(notice!, [anna.token, ...anna.recoveryCodes]);
+
+    // A change is told again; the same name, or one another rider holds, changes nothing and tells nobody.
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(w.notices.slice(before)).toHaveLength(2);
+    expect((await setName(w, anna, 'anna')).reply?.status).toBe(200);
+    expect(codeOf(await setName(w, anna, 'bobby'))).toBe('username_taken');
+    expect(w.notices.slice(before)).toHaveLength(2);
+  });
+
+  it('a rider switching names mails at most three notices a day, and the next day tells again', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    w.clock.ms += HOLD_MS;
+    const before = w.notices.length;
+    for (const name of ['anna_a', 'anna_b', 'anna_c', 'anna_d', 'anna_e']) {
+      expect((await setName(w, anna, name)).reply?.status).toBe(200);
+      w.clock.ms += 60_000;
+    }
+    expect(w.notices.slice(before)).toHaveLength(3);
+    w.clock.ms += 24 * 60 * 60_000;
+    expect((await setName(w, anna, 'anna_f')).reply?.status).toBe(200);
+    expect(w.notices.slice(before)).toHaveLength(4);
+  });
+
+  it('the cap is per athlete: one rider at the cap leaves another rider’s rename told (the Fable review of #4252)', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org');
+    const bob = await register(w);
+    await bind(w, bob, 'bob@example.org');
+    w.clock.ms += HOLD_MS;
+    const before = w.notices.length;
+    for (const name of ['anna_a', 'anna_b', 'anna_c', 'anna_d']) {
+      expect((await setName(w, anna, name)).reply?.status).toBe(200);
+      w.clock.ms += 60_000;
+    }
+    expect(w.notices.slice(before).map((each) => each.address)).toEqual([
+      'anna@example.org',
+      'anna@example.org',
+      'anna@example.org',
+    ]);
+    // The same day, after Anna's fourth rename was not mailed: Bob's still is.
+    expect((await setName(w, bob, 'bobby')).reply?.status).toBe(200);
+    expect(w.notices.slice(before).map((each) => each.address)).toEqual([
+      'anna@example.org',
+      'anna@example.org',
+      'anna@example.org',
+      'bob@example.org',
+    ]);
+  });
+
+  it('a rename notice, sent now or owed, goes at the recovery codes’ share; a notice of a recovery, alone or merged with one, at the whole budget (the Fable review of #4252)', async () => {
+    const confirmations: string[] = [];
+    const shares: { text: string; share: string | undefined }[] = [];
+    const mailer: RecoveryMailer = {
+      confirm: (_address, token) => {
+        confirmations.push(token);
+        return Promise.resolve();
+      },
+      send: () => Promise.resolve(),
+      notice: (_address, mail, share) => {
+        shares.push({ text: mail.text, share });
+        return Promise.resolve();
+      },
+    };
+    const w = await start({ usernames: 'on', emailRecovery: () => mailer });
+    const anna = await register(w);
+    await bind(w, anna, 'anna@example.org', () => confirmations.at(-1));
+    w.clock.ms += HOLD_MS;
+
+    expect((await setName(w, anna, 'anna_r')).reply?.status).toBe(200);
+    expect(shares.map((each) => each.share)).toEqual(['recovery']);
+    expect(shares[0]!.text).toContain('was set or changed');
+
+    expect((await recover(w, { recoveryCode: anna.recoveryCodes[0] })).status).toBe(200);
+    await w.identity.mailSettled();
+    expect(shares.map((each) => each.share)).toEqual(['recovery', 'notice']);
+
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead(async (store) => {
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['username_set'],
+        at,
+      });
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@elsewhere.example.org',
+        changes: ['username_set'],
+        at,
+      });
+      await store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@elsewhere.example.org',
+        changes: ['key_added'],
+        at,
+      });
+    });
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    const owed = shares.slice(2);
+    expect(owed).toHaveLength(2);
+    // The username alone stays out of the tenth; merged with a recovery, it may use it.
+    expect(owed.find((each) => !each.text.includes('added to the account'))?.share).toBe(
+      'recovery',
+    );
+    expect(owed.find((each) => each.text.includes('added to the account'))?.share).toBe('notice');
+  });
+
+  it('a notice owed for a username is sent later with its line', async () => {
+    const w = await start({ usernames: 'on' });
+    const anna = await register(w);
+    const at = Math.floor(w.clock.ms / 1000);
+    await w.freshRead((store) =>
+      store.oweRecoveryNotice({
+        athleteId: anna.athleteId,
+        address: 'anna@example.org',
+        changes: ['username_set'],
+        at,
+      }),
+    );
+    w.identity.sendOwedNotices();
+    await w.identity.mailSettled();
+    expect(w.notices.map((each) => each.address)).toEqual(['anna@example.org']);
+    expect(w.notices[0]!.text).toContain('was set or changed');
+    expect(await w.freshRead((store) => store.listOwedRecoveryNotices(10))).toEqual([]);
   });
 });
 

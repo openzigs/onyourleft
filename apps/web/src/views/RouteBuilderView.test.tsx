@@ -5,6 +5,7 @@ import {
   degreesLatitude,
   degreesLongitude,
   geographicPosition,
+  metres,
   RoutingError,
   type GeographicPosition,
   type RoutingProvider,
@@ -17,6 +18,7 @@ import type { DraftStorage } from '../routing/draft-storage';
 import { IS_A_LOOP_TEXT, NOT_YET_A_LOOP_TEXT } from '../routing/loop';
 import { NO_CLIMBING_TEXT, ROUTING_TEXT } from '../routing/present';
 import { scriptedProvider, type ScriptedProvider } from '../routing/testing';
+import type { RouteHeights } from '../terrain/heights';
 import {
   CHOICES_NOT_APPLIED_TEXT,
   CHOICES_NOT_ON_FALLBACK_TEXT,
@@ -32,6 +34,8 @@ import {
 } from '../testing/mount';
 import {
   GRADIENT_TABLE_SUMMARY,
+  NO_ROUTING_NO_HEIGHTS_TEXT,
+  NO_ROUTING_TERRAIN_HEIGHTS_TEXT,
   NUDGE_DEGREES,
   ROUTE_SUMMARY_LABEL,
   RouteBuilderView,
@@ -70,6 +74,7 @@ async function open(
   options: {
     provider?: RoutingProvider | undefined;
     storage?: DraftStorage | undefined;
+    heights?: RouteHeights | undefined;
   } = {},
 ): Promise<Mounted> {
   // ⚠️ Unmount whatever is already up. `mount` attaches its container to
@@ -83,6 +88,7 @@ async function open(
       <h1>Draw a route</h1>
       <RouteBuilderView
         provider={options.provider}
+        heights={options.heights}
         storage={options.storage ?? isolatedStorage()}
       />
     </main>,
@@ -459,8 +465,20 @@ describe('what the screen says when a leg has no route', () => {
     // controls and quietly produced nothing would read as broken.
     const view = await open({});
     expect(view.container.textContent).toContain('No routing service');
+    expect(view.container.textContent).toContain(NO_ROUTING_NO_HEIGHTS_TEXT);
     await place(2);
     expect(view.container.textContent).toContain('Waypoint 2');
+  });
+
+  it('says the climbing is the ground’s with the terrain archive and no routing (#2013, #3147)', async () => {
+    // Only whether there is an archive decides the sentence, so no height is read here.
+    const heights: RouteHeights = {
+      interval: metres(15),
+      heights: () => Promise.reject(new Error('no test reads a height from this archive')),
+    };
+    const view = await open({ heights });
+    expect(view.container.textContent).toContain(NO_ROUTING_TERRAIN_HEIGHTS_TEXT);
+    expect(view.container.textContent).not.toContain(NO_ROUTING_NO_HEIGHTS_TEXT);
   });
 });
 

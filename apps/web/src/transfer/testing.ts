@@ -89,6 +89,44 @@ export function syntheticGpx(index: number): string {
 }
 
 /**
+ * The coordinates {@link faultedGpx} carries out of range — #4082, for a test
+ * that looks for them anywhere a fault is said. A latitude past 90 is no place
+ * at all, so it is no real location either (ADR 0004 decision G).
+ */
+export const FAULTED_GPX_COORDINATES = ['95.123456', '0.654321'] as const;
+
+/**
+ * A GPX ride that imports WITH faults — #4082: three good points, one whose
+ * position is outside the range a latitude can take (the position is dropped,
+ * the point kept), and one whose time is not an instant (dropped). Hand-written,
+ * as {@link syntheticGpx} is, inside `NULL-ISLAND` but for the one bad point.
+ */
+export function faultedGpx(): string {
+  const good = (second: number): string =>
+    `      <trkpt lat="0.010000" lon="0.02000${String(second)}">` +
+    `<ele>10.0</ele><time>2019-03-01T07:00:0${String(second)}Z</time></trkpt>`;
+  const [latitude, longitude] = FAULTED_GPX_COORDINATES;
+  return [
+    '<?xml version="1.0" encoding="UTF-8"?>',
+    '<gpx version="1.1" creator="a head unit that is not ours" ' +
+      'xmlns="http://www.topografix.com/GPX/1/1">',
+    '  <trk>',
+    '    <name>A ride with faults</name>',
+    '    <trkseg>',
+    good(0),
+    good(1),
+    `      <trkpt lat="${latitude}" lon="${longitude}">` +
+      '<ele>10.0</ele><time>2019-03-01T07:00:02Z</time></trkpt>',
+    '      <trkpt lat="0.010000" lon="0.020003"><ele>10.0</ele><time>yesterday</time></trkpt>',
+    good(4),
+    '    </trkseg>',
+    '  </trk>',
+    '</gpx>',
+    '',
+  ].join('\n');
+}
+
+/**
  * A GPX **course** as a route planner exports one — #232.
  *
  * A positioned line with elevation, a name, and **no `<time>` anywhere**. That

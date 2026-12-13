@@ -36,6 +36,9 @@ import { bestLapIndex } from '../recording/laps';
 import { webCryptoDigest } from './browser';
 import { corpusSource } from './corpus';
 import {
+  FAULT_SENTENCE,
+  faultSentenceKind,
+  faultSentences,
   importActivityFiles,
   type ImportOutcome,
   type ImportProgress,
@@ -184,6 +187,10 @@ describe('importActivityFiles — a bulk archive', () => {
     // Imported *and* the file was short. Reporting only one of the two is how a
     // rider ends up believing a partial ride is whole.
     expect(outcome.faults.length).toBeGreaterThan(0);
+    // #4082: each with the codec's code, which is what the report's plain
+    // sentence is chosen by.
+    expect(outcome.faults.map((fault) => fault.code)).toContain('truncated-record');
+    expect(faultSentences(outcome.faults)).toContain(FAULT_SENTENCE['cut-short']);
   });
 
   it('reports a file it cannot read off the disk separately from one it cannot decode', async () => {
@@ -893,3 +900,39 @@ describe('importActivityFiles — a file’s laps (#1320)', () => {
 function syntheticRide(index: number): string {
   return syntheticGpx(index);
 }
+
+describe('a fault on an imported file, said plainly — #4082', () => {
+  it('says each kind once, in the order first found', () => {
+    const said = faultSentences([
+      { code: 'invalid-value', message: 'a trkpt position is outside the range (at character 9)' },
+      { code: 'invalid-timestamp', message: 'time is not an instant (at character 40)' },
+      { code: 'invalid-value', message: 'a trkpt position is outside the range (at character 80)' },
+    ]);
+    expect(said).toEqual([FAULT_SENTENCE['readings-left-out'], FAULT_SENTENCE['times-left-out']]);
+    expect(faultSentences([])).toEqual([]);
+  });
+
+  it('names no number in any sentence, so no coordinate’s value can be in one', () => {
+    // CLAUDE.md §6, ADR 0004 decision D: a fault about a coordinate names the
+    // field and the constraint. These sentences name neither a value nor an offset.
+    for (const sentence of Object.values(FAULT_SENTENCE)) {
+      expect(sentence).not.toMatch(/\d/);
+    }
+  });
+
+  it.each([
+    ['truncated-file', 'cut-short'],
+    ['truncated-record', 'cut-short'],
+    ['missing-file-crc', 'not-checked'],
+    ['undefined-local-message-type', 'part-unreadable'],
+    ['compressed-timestamp-without-reference', 'times-left-out'],
+    ['invalid-timestamp', 'times-left-out'],
+    ['invalid-field-value', 'readings-left-out'],
+    ['invalid-value', 'readings-left-out'],
+    ['duplicate-file-id', 'device-named-twice'],
+    ['laps-past-limit', 'laps-past-limit'],
+    ['broken-lap-mark', 'lap-marks-damaged'],
+  ] as const)('says a collected %s as %s', (code, kind) => {
+    expect(faultSentenceKind(code)).toBe(kind);
+  });
+});

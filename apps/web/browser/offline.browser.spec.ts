@@ -77,7 +77,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { chromium, expect, test, type BrowserContext, type Page } from '@playwright/test';
+import {
+  chromium,
+  expect,
+  test,
+  type BrowserContext,
+  type Page,
+  type Response as ServedResponse,
+} from '@playwright/test';
 
 import { BUILT_IN_WORKOUTS } from '@onyourleft/domain';
 
@@ -286,6 +293,17 @@ test.describe('what the worker actually cached', () => {
     // `worker-core.ts` names an asset, so adding one is cached with no edit
     // here and failing to cache one is red naming the file.
     expect(precached).toEqual(EXPECTED_PRECACHE);
+  });
+
+  test('names every file under assets/ by its content, which lets the worker refetch one — #2254', () => {
+    // `worker-core.ts` §`refetchable` puts a lost `assets/` entry back from the
+    // network because its name is `[name]-[hash]`: the server's copy is this
+    // version's. A file there without a hash would let a newer build's bytes in.
+    const unnamed = EXPECTED_PRECACHE.filter(
+      (file) => file.startsWith('assets/') && !/-[\w-]{8}\.[a-z0-9]+$/i.test(file),
+    );
+    expect(unnamed).toEqual([]);
+    expect(EXPECTED_PRECACHE.some((file) => file.startsWith('assets/'))).toBe(true);
   });
 
   test('holds the renderer, the map, the charts and all twenty-eight scenery assets', () => {
@@ -881,6 +899,230 @@ test.describe('a cold start with the network off', () => {
       await expect(fresh.page.locator('main')).toContainText('Clearing this browser');
     } finally {
       await fresh.close();
+    }
+  });
+});
+
+/** A precached file that runs no script when a page navigates to it. */
+const SCRIPTLESS_PAGE = 'licences/third-party.txt';
+
+/**
+ * The precached files a page cannot get with the network off — #2254.
+ *
+ * Each is fetched from the page, through the worker's fetch handler as a
+ * rider's offline load is, and counts as served only if the worker answered it
+ * from its precache with a success. A loss is named by its file. This reads
+ * nothing out of Cache Storage directly: a cache that lists an entry the
+ * worker cannot serve would still be a failure.
+ */
+async function notServedOffline(opened: Session, files: readonly string[]): Promise<string[]> {
+  const byWorker = new Map<string, boolean>();
+  const seen = (response: ServedResponse): void => {
+    byWorker.set(new URL(response.url()).pathname.replace(/^\//, ''), response.fromServiceWorker());
+  };
+  opened.page.on('response', seen);
+  try {
+    const failed = await opened.page.evaluate(
+      async (paths: string[]) => {
+        const out: string[] = [];
+        for (const path of paths) {
+          try {
+            // `no-store`, measured: with the default mode the worker's network
+            // fallback was answered from Chromium's HTTP cache with the network
+            // off, and a lost entry read as served. The worker matches its
+            // precache whatever the mode, so only a precache hit succeeds here.
+            const response = await fetch(`/${path}`, { cache: 'no-store' });
+            await response.arrayBuffer();
+            if (!response.ok) out.push(path);
+          } catch {
+            out.push(path);
+          }
+        }
+        return out;
+      },
+      [...files],
+    );
+    const notByWorker = files.filter(
+      (file) => !failed.includes(file) && byWorker.get(file) !== true,
+    );
+    return [...failed, ...notByWorker];
+  } finally {
+    opened.page.off('response', seen);
+  }
+}
+
+test.describe('a precache entry the browser dropped — #2254', () => {
+  test('is put back on the next start online, and every precached file is served offline after a restart', async () => {
+    // ⚠️ **Why an entry goes.** Chromium writes V8's code cache for a script it
+    // served from Cache Storage back into that script's entry, and deletes the
+    // whole entry when that write does not finish
+    // (`content/browser/cache_storage/cache_storage_cache.cc`,
+    // `ScopedWritableEntry`). A browser closed while a script's code cache is
+    // being written loses that script. The old count wait in the second-version
+    // case below saw it three times on CI, one entry short, and this file's
+    // own sequence reproduced it locally on 2026-12-10, naming the notices
+    // chunk the credits case runs just before it closes. It cannot be forced
+    // from a page, so this case deletes that chunk's entry itself, as Chromium
+    // does, and holds the worker to putting it back.
+    //
+    // Its own profile, so a deletion cannot reach the shared one.
+    const own = mkdtempSync(join(tmpdir(), 'oyl-offline-repair-'));
+    try {
+      const lost = EXPECTED_PRECACHE.find((file) => /^assets\/third-party-[^/]+\.js$/.test(file));
+      if (lost === undefined) throw new Error('the build has no notices chunk to lose');
+
+      const first = await session(own);
+      try {
+        await first.page.goto(`${PRODUCT_ORIGIN}/`);
+        await waitForPrecache(first.page, EXPECTED_PRECACHE.length);
+        const deleted = await first.page.evaluate(async (url: string) => {
+          let gone = false;
+          for (const name of await caches.keys()) {
+            if (name.startsWith('oyl-precache-'))
+              gone = (await (await caches.open(name)).delete(url)) || gone;
+          }
+          return gone;
+        }, `${PRODUCT_ORIGIN}/${lost}`);
+        expect(deleted, 'the entry to lose was not in the precache').toBe(true);
+        expect(await cachedPaths(first.page)).not.toContain(lost);
+      } finally {
+        await first.close();
+      }
+
+      // The next start, online, on a page that runs no script: nothing writes
+      // code cache into an entry while this session closes, so what the next
+      // one reads is what the worker left.
+      const second = await session(own);
+      try {
+        await second.page.goto(`${PRODUCT_ORIGIN}/${SCRIPTLESS_PAGE}`);
+        await waitForPrecache(second.page, EXPECTED_PRECACHE.length);
+        expect(await cachedPaths(second.page)).toEqual(EXPECTED_PRECACHE);
+      } finally {
+        await second.close();
+      }
+
+      // A restart with the network off, read back through the worker.
+      const third = await session(own);
+      await third.context.setOffline(true);
+      try {
+        await third.page.goto(`${PRODUCT_ORIGIN}/${SCRIPTLESS_PAGE}`);
+        expect(await notServedOffline(third, EXPECTED_PRECACHE)).toEqual([]);
+        // The control: offline really is offline here too.
+        const control = await third.page.evaluate(async (path: string) => {
+          try {
+            await fetch(path);
+            return 'succeeded';
+          } catch {
+            return 'failed';
+          }
+        }, CONTROL_PATH);
+        expect(control, 'a resource outside the precache SUCCEEDED offline').toBe('failed');
+      } finally {
+        await third.close();
+      }
+    } finally {
+      rmSync(own, { recursive: true, force: true });
+    }
+  });
+});
+
+/**
+ * What a profile's Cache Storage holds on disk — #4150.
+ *
+ * Chromium keeps each Cache Storage entry as a `*_0` file and its side data (V8's
+ * code cache, the write #2254's loss rides on) as a `*_1` file beside it. A page
+ * cannot see side data, so this is read from the profile directory. It throws
+ * rather than returning zero when it finds no entries: a Chromium that moved
+ * these files must turn this case red, not let it read "no side data".
+ */
+function onDisk(profileDirectory: string): { readonly entries: number; readonly sideData: number } {
+  const root = join(profileDirectory, 'Default', 'Service Worker', 'CacheStorage');
+  const files: string[] = [];
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory)) {
+      const full = join(directory, entry);
+      if (statSync(full).isDirectory()) walk(full);
+      else files.push(entry);
+    }
+  };
+  walk(root);
+  const entries = files.filter((file) => file.endsWith('_0')).length;
+  if (entries < EXPECTED_PRECACHE.length) {
+    throw new Error(
+      `found ${String(entries)} Cache Storage entries under ${root}, not the precache`,
+    );
+  }
+  return { entries, sideData: files.filter((file) => file.endsWith('_1')).length };
+}
+
+test.describe('a script the worker served — #4150', () => {
+  test('leaves its precache entry unwritten, so offline starts in a row lose nothing', async () => {
+    // #2254's cause, stopped rather than repaired: the worker answers with a
+    // copy of the cached response, and Chromium writes V8's code cache only
+    // into the entry of a response read straight from Cache Storage. With no
+    // write, a browser closed mid-run has nothing to cut short. Measured
+    // against the direct answer: one offline session took the side-data files
+    // from 5 to 57. Its own profile, so the shared one stays as it was.
+    const own = mkdtempSync(join(tmpdir(), 'oyl-offline-copy-'));
+    try {
+      const first = await session(own);
+      try {
+        await first.page.goto(`${PRODUCT_ORIGIN}/`);
+        await waitForPrecache(first.page, EXPECTED_PRECACHE.length);
+      } finally {
+        await first.close();
+      }
+      // What install wrote, which is the same `put` as the entry itself.
+      const installed = onDisk(own);
+
+      // Offline starts that run every group's scripts, each closed as soon as
+      // the last view has drawn: the moment a code-cache write was in flight.
+      for (let start = 1; start <= 2; start += 1) {
+        const offline = await session(own);
+        await offline.context.setOffline(true);
+        try {
+          await offline.page.goto(`${PRODUCT_ORIGIN}/`);
+          await expect(offline.page.locator('h1')).toHaveText('Home');
+          for (const [path, title] of [
+            ['/ride', 'Ride'],
+            ['/activities', 'Activities'],
+            ['/routes', 'Routes'],
+            ['/settings', 'Settings'],
+          ] as const) {
+            await offline.page.evaluate((hash: string) => {
+              window.location.hash = hash;
+            }, `#${path}`);
+            await expect(offline.page.locator('h1')).toHaveText(title);
+            await expect(offline.page.locator('main [data-oyl-view-loading]')).toHaveCount(0);
+          }
+        } finally {
+          await offline.close();
+        }
+        expect(onDisk(own), `offline start ${String(start)} wrote into the precache`).toEqual(
+          installed,
+        );
+      }
+
+      // And a start after them reads every precached file back offline.
+      const last = await session(own);
+      await last.context.setOffline(true);
+      try {
+        await last.page.goto(`${PRODUCT_ORIGIN}/${SCRIPTLESS_PAGE}`);
+        expect(await notServedOffline(last, EXPECTED_PRECACHE)).toEqual([]);
+        const control = await last.page.evaluate(async (path: string) => {
+          try {
+            await fetch(path);
+            return 'succeeded';
+          } catch {
+            return 'failed';
+          }
+        }, CONTROL_PATH);
+        expect(control, 'a resource outside the precache SUCCEEDED offline').toBe('failed');
+      } finally {
+        await last.close();
+      }
+    } finally {
+      rmSync(own, { recursive: true, force: true });
     }
   });
 });

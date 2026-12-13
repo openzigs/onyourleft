@@ -47,10 +47,19 @@ started=()
 
 # prefix LABEL — copy stdin to stdout a line at a time, each line labelled. A
 # last line with no newline is still printed.
+#
+# One exception (#3879): a line that is a bare `::warning::` workflow command
+# keeps the command at the start of the line, with the label after it, so
+# GitHub still shows it as an annotation. Every other workflow command stays
+# behind its label, where the runner does not read it.
 prefix() {
   local line
   while IFS= read -r line || [[ -n $line ]]; do
-    printf '[%s] %s\n' "$1" "$line"
+    if [[ $line == '::warning::'* ]]; then
+      printf '::warning::[%s] %s\n' "$1" "${line#'::warning::'}"
+    else
+      printf '[%s] %s\n' "$1" "$line"
+    fi
   done
 }
 

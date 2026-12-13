@@ -75,6 +75,15 @@ set_listing() {
   printf '%s\n' "$@" | jq -s -c . > "${tmp}/fake/listing-${subject}"
 }
 
+# ghcr_lists <D1|D2|PLAT> <digest>...: the referrer list GHCR serves for that
+# subject, as if a run had put it.
+ghcr_lists() {
+  local subject="${!1}"
+  shift
+  printf '%s\n' "$@" | jq -R -s -c '{manifests: [split("\n")[] | select(length > 0) | {digest: .}]}' \
+    > "${tmp}/fake/put-${subject#sha256:}"
+}
+
 new_fixture() {
   cleanup
   tmp="$(mktemp -d)"
@@ -88,6 +97,7 @@ new_fixture() {
   printf '0\n' > "${tmp}/fake/copy"
   : > "${tmp}/fake/copy-referrers-fails"
   : > "${tmp}/fake/copy-referrers-hangs"
+  : > "${tmp}/fake/copy-referrers-killed"
   : > "${tmp}/fake/list-fails"
   : > "${tmp}/fake/concurrency"
   printf '0\n' > "${tmp}/fake/stale-reads"
@@ -125,7 +135,10 @@ case "$1 $2" in
   'manifest head') grep -qxF -- "$3" "${fake}/mirrored" ;;
   'manifest put')
     # manifest put --content-type <type> <name>:sha256-<hex>, the list on stdin.
-    cat > "${fake}/put-${5##*:sha256-}" ;;
+    # With ${fake}/put-fails, the list is stored but the put still answers
+    # with an error (#3861), so only the exit status can catch it.
+    cat > "${fake}/put-${5##*:sha256-}"
+    [ ! -e "${fake}/put-fails" ] || exit 1 ;;
   'artifact list')
     subject="${3##*@}"
     case "$3" in
@@ -169,7 +182,10 @@ FAKE
 printf 'timeout %s\n' "$*" >> "${OYL_FAKE_DIR}/calls"
 for argument in "$@"; do
   if grep -qxF -- "${argument}" "${OYL_FAKE_DIR}/copy-referrers-hangs"; then exec "${REAL_TIMEOUT}" "$@"; fi
+  # A copy that ignored SIGTERM, as `timeout -k` reports it (#3861).
+  if grep -qxF -- "${argument}" "${OYL_FAKE_DIR}/copy-referrers-killed"; then exit 137; fi
 done
+[ "$1" != -k ] || shift 2
 shift
 exec "$@"
 FAKE
@@ -323,7 +339,16 @@ assert_exit 'a referrer copy that hangs fails' 1
 if [ "$((SECONDS - started))" -lt 20 ]; then ok 'within its timeout, not the job'"'"'s'; else bad 'within its timeout, not the job'"'"'s'; fi
 assert_says 'naming the referrer' "referrer ${VEX1} TIMED OUT after 1s"
 assert_asked 'the bound given to the healthy copies too' \
-  "timeout 1 regctl image copy --referrers --force-recursive dhi.io/node@${SIG}"
+  "timeout -k 10 1 regctl image copy --referrers --force-recursive dhi.io/node@${SIG}"
+assert_says 'as DHM004' 'DHM004'
+
+# #3861: a regctl that ignores SIGTERM is killed (-k 10), which `timeout`
+# reports as 137, not 124.
+new_fixture
+set_fake copy-referrers-killed "dhi.io/node@${VEX1}"
+run_mirror node:26.14.0-debian13
+assert_exit 'a referrer copy killed after its timeout fails' 1
+assert_says 'naming the referrer' "referrer ${VEX1} TIMED OUT after 180s and was killed"
 assert_says 'as DHM004' 'DHM004'
 
 new_fixture
@@ -353,6 +378,51 @@ run_mirror node:26.14.0-debian13
 assert_exit 'a listed referrer whose digest is not a sha256 digest fails' 1
 assert_says 'as DHM004' 'DHM004'
 assert_not_asked 'before any of that platform'"'"'s referrers is copied' "dhi.io/node@${PROV}"
+
+# #3861: jq's `$` matches before a trailing newline, so the digest is anchored
+# with \A and \z.
+new_fixture
+set_listing "${PLAT}" "$(descriptor "${PROV}" https://slsa.dev/provenance/v0.2)" \
+  "$(descriptor "${SBOM}"$'\n' https://openvex.dev/ns/v0.2.0)"
+run_mirror node:26.14.0-debian13
+assert_exit 'a listed digest with a trailing newline fails' 1
+assert_says 'as DHM004' 'DHM004'
+assert_not_asked 'before any of that platform'"'"'s referrers is copied' "dhi.io/node@${PROV}"
+
+# #3861: an empty selection never overwrites a list.
+new_fixture
+set_listing "${PLAT}" "$(descriptor "${TESTS}" https://scout.docker.com/tests/v0.1)"
+run_mirror node:26.14.0-debian13
+assert_exit 'a platform with none of the checked attestations on dhi.io fails' 1
+assert_says 'as DHM004' 'DHM004'
+assert_says 'saying dhi.io listed nothing to copy' "dhi.io lists no referrer of ${PLAT} to copy"
+assert_not_asked 'and writes no list for it' "node:sha256-${PLAT#sha256:}"
+
+# #3861: a put GHCR answered with an error is a failure, even if the list
+# arrived; only the exit status says so.
+new_fixture
+: > "${tmp}/fake/put-fails"
+run_mirror node:26.14.0-debian13
+assert_exit 'a referrer list put that fails fails' 1
+assert_says 'as DHM004' 'DHM004'
+if grep -qF 'PINNED' <<< "${out}"; then bad 'and prints no reference to pin'; else ok 'and prints no reference to pin'; fi
+
+# #3861: each knob is a whole number in range, before any registry is asked.
+for knob in DHI_COPY_JOBS=0 DHI_COPY_JOBS=abc 'DHI_COPY_JOBS=8 ' DHI_COPY_TIMEOUT=0 DHI_COPY_TIMEOUT=1.5 \
+  DHI_COPY_TIMEOUT=-1 DHI_READBACK_TRIES=0 DHI_READBACK_TRIES=x DHI_READBACK_DELAY=-1 DHI_READBACK_DELAY=1s; do
+  new_fixture
+  out="$(env "${knob}" OYL_FAKE_DIR="${tmp}/fake" PATH="${tmp}/bin:${PATH}" \
+    bash "${tmp}/repo/scripts/mirror-dhi-image.sh" node:26.14.0-debian13 2>&1)"
+  code=$?
+  assert_exit "a knob that is not a whole number in range fails: '${knob}'" 1
+  assert_says 'as DHM006' 'DHM006'
+  assert_not_asked 'before asking any registry' 'regctl'
+done
+new_fixture
+out="$(DHI_COPY_JOBS=1 DHI_COPY_TIMEOUT=60 DHI_READBACK_TRIES=1 DHI_READBACK_DELAY=0 OYL_FAKE_DIR="${tmp}/fake" \
+  PATH="${tmp}/bin:${PATH}" bash "${tmp}/repo/scripts/mirror-dhi-image.sh" node:26.14.0-debian13 2>&1)"
+code=$?
+assert_exit 'the smallest knobs in range pass' 0
 
 # The copy must carry every predicate type the verifier checks, and no other.
 verifier_types="$(grep -E '^(PROVENANCE|SBOM|VEX)=' "${SCRIPT_DIR}/verify-dhi-image.sh" | cut -d"'" -f2 | tr ' ' '\n' | LC_ALL=C sort)"
@@ -409,12 +479,58 @@ assert_asked 'the runtime one too' "verify ${RUN}"
 
 new_fixture
 printf '%s\n' "ghcr.io/openzigs/dhi/node@${D1}" "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
+ghcr_lists D1 "${SIG}"
+ghcr_lists D2 "${SIG}"
+ghcr_lists PLAT "${PROV}" "${SBOM}" "${VEX1}" "${VEX2}"
 run_mirror
 assert_exit 'digests already mirrored pass' 0
 assert_says 'saying so' "already mirrored ghcr.io/openzigs/dhi/node@${D1}"
 assert_not_asked 'without copying again' 'regctl image copy'
 assert_not_asked 'or asking dhi.io' 'verify dhi.io/'
 assert_asked 'but the copy is still verified' "verify ${DEV}"
+assert_asked 'and GHCR'"'"'s lists compared with dhi.io'"'"'s (#3861)' "regctl artifact list dhi.io/node@${PLAT}"
+assert_not_asked 'writing no list' 'regctl manifest put'
+
+# #3861: a list a cut-off run left lossy can still verify, so it is compared
+# with dhi.io's on every run and written again when the two differ.
+for lossy in 'PLAT:a VEX the list lost' 'D2:the index'"'"'s signature' 'PLAT:an attestation the verifier never reads'; do
+  new_fixture
+  printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
+  ghcr_lists D2 "${SIG}"
+  ghcr_lists PLAT "${PROV}" "${SBOM}" "${VEX1}" "${VEX2}"
+  case "${lossy}" in
+    'PLAT:a VEX'*) ghcr_lists PLAT "${PROV}" "${SBOM}" "${VEX1}" ;;
+    D2:*) ghcr_lists D2 ;;
+    *) ghcr_lists PLAT "${PROV}" "${SBOM}" "${VEX1}" "${VEX2}" "${TESTS}" ;;
+  esac
+  run_mirror node:26.14.0-debian13
+  assert_exit "a copy that verifies but whose list differs from dhi.io's is copied again: ${lossy#*:}" 0
+  assert_says 'saying so' "${RUN} verifies, but GHCR does not list the referrers dhi.io lists for it; copying it again."
+  assert_order 'after verifying dhi.io'"'"'s image' "verify dhi.io/node:26.14.0-debian13@${D2}" 'regctl image copy'
+  if [ "$(jq -r '[.manifests[].digest] | join(" ")' "${tmp}/fake/put-${PLAT#sha256:}" 2>/dev/null)" = "${PROV} ${SBOM} ${VEX1} ${VEX2}" ] &&
+    [ "$(jq -r '[.manifests[].digest] | join(" ")' "${tmp}/fake/put-${D2#sha256:}" 2>/dev/null)" = "${SIG}" ]; then
+    ok 'and both lists are written whole'
+  else
+    bad 'and both lists are written whole'
+  fi
+  assert_says 'and the copy is pinned' "PINNED ${RUN}"
+done
+
+new_fixture
+printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"
+ghcr_lists D2 "${SIG}"
+ghcr_lists PLAT "${PROV}" "${SBOM}" "${VEX1}" "${VEX2}"
+set_listing "${PLAT}" "$(descriptor "${TESTS}" https://scout.docker.com/tests/v0.1)"
+run_mirror node:26.14.0-debian13
+assert_exit 'a whole list on GHCR with nothing selected on dhi.io fails' 1
+assert_says 'as DHM004' 'DHM004'
+assert_says 'saying dhi.io listed nothing to copy' "dhi.io lists no referrer of ${PLAT} to copy"
+if [ "$(jq -r '[.manifests[].digest] | join(" ")' "${tmp}/fake/put-${PLAT#sha256:}" 2>/dev/null)" = "${PROV} ${SBOM} ${VEX1} ${VEX2}" ]; then
+  ok 'and the whole list is not overwritten with the empty one'
+else
+  bad 'and the whole list is not overwritten with the empty one'
+fi
+assert_not_asked 'no list put for the platform at all' "node:sha256-${PLAT#sha256:}"
 
 new_fixture
 printf '%s\n' "ghcr.io/openzigs/dhi/node@${D2}" > "${tmp}/fake/mirrored"

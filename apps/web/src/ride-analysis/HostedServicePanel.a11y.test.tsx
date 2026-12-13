@@ -79,7 +79,8 @@ function expectControls(where: string): void {
 
 async function open(scripted: ReturnType<typeof scriptedHostedSettings>): Promise<void> {
   document.documentElement.lang = 'en';
-  globalThis.location.hash = '#/settings/instance';
+  // #3650: once connected, the section that holds the panel; before, the one flow.
+  globalThis.location.hash = '#/settings/instance/selected/hosted-model';
   mounted = await mount(
     <AppShell
       capabilities={NO_BLUETOOTH}

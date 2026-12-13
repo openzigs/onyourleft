@@ -42,8 +42,15 @@ import {
   typeInto,
   type Mounted,
 } from '../testing/mount';
-import { NUDGE_DEGREES } from './RouteBuilderView';
-import { FREEHAND_STRETCH_TEXT, NO_ROUTE_TO_EDIT_TEXT, RouteEditorView } from './RouteEditorView';
+import { IOS_OFFERED, OfferedContext } from '../shell/offered';
+import type { RouteHeights } from '../terrain/heights';
+import {
+  NO_ROUTING_NO_HEIGHTS_TEXT,
+  NO_ROUTING_TERRAIN_HEIGHTS_TEXT,
+  NUDGE_DEGREES,
+  withoutInstanceHint,
+} from './RouteBuilderView';
+import { NO_ROUTE_TO_EDIT_TEXT, RouteEditorView } from './RouteEditorView';
 
 const ATHLETE = athleteId('athlete-editing');
 const ID = routeId('route-saturday');
@@ -91,28 +98,50 @@ interface Editor {
   readonly engine: StubMapPort;
 }
 
+/**
+ * A terrain archive that is there to read: the no-routing sentence asks only
+ * whether there is one, so nothing below reads a height from it.
+ */
+const TERRAIN: RouteHeights = {
+  interval: metres(15),
+  heights: () => Promise.reject(new Error('no test reads a height from this archive')),
+};
+
 async function open(
-  options: { provider?: boolean | RoutingProvider; route?: Partial<RouteRecord> } = {},
+  options: {
+    provider?: boolean | RoutingProvider;
+    route?: Partial<RouteRecord>;
+    heights?: RouteHeights;
+    noInstance?: boolean;
+  } = {},
 ): Promise<Editor> {
   const routes = routeStub(ATHLETE, [{ ...saturday(), ...options.route }]);
   const engine = stubMapPort();
+  const editor = (
+    <RouteEditorView
+      routes={routes}
+      selected={ID}
+      provider={
+        options.provider === true
+          ? scriptedProvider()
+          : options.provider === false
+            ? undefined
+            : options.provider
+      }
+      heights={options.heights}
+      map={() => Promise.resolve(engine)}
+      basemap={BASEMAP}
+      now={() => NOW}
+    />
+  );
   mounted = await mount(
     <main>
       <h1>Edit a route</h1>
-      <RouteEditorView
-        routes={routes}
-        selected={ID}
-        provider={
-          options.provider === true
-            ? scriptedProvider()
-            : options.provider === false
-              ? undefined
-              : options.provider
-        }
-        map={() => Promise.resolve(engine)}
-        basemap={BASEMAP}
-        now={() => NOW}
-      />
+      {options.noInstance === true ? (
+        <OfferedContext.Provider value={IOS_OFFERED}>{editor}</OfferedContext.Provider>
+      ) : (
+        editor
+      )}
     </main>,
   );
   await settle();
@@ -177,10 +206,25 @@ describe('opening a route to edit', () => {
     expect(mounted.container.textContent).toContain(NO_ROUTE_TO_EDIT_TEXT);
   });
 
-  it('says a stretch is freehand with no routing service', async () => {
+  // #3147: the editor says what the planner says, chosen the same way.
+  it('says what the planner says with no routing service and no terrain', async () => {
     const editor = await open();
-    expect(editor.view.container.textContent).toContain(FREEHAND_STRETCH_TEXT);
+    expect(editor.view.container.textContent).toContain(NO_ROUTING_NO_HEIGHTS_TEXT);
     expect(editor.view.container.textContent).toContain('Saturday');
+  });
+
+  it('says the planner’s terrain-heights sentence with the terrain archive to read', async () => {
+    const editor = await open({ heights: TERRAIN });
+    const text = editor.view.container.textContent;
+    expect(text).toContain(NO_ROUTING_TERRAIN_HEIGHTS_TEXT);
+    expect(text).not.toContain(NO_ROUTING_NO_HEIGHTS_TEXT);
+  });
+
+  it('names no instance where none is offered, as the planner does (#1780)', async () => {
+    const editor = await open({ noInstance: true });
+    const text = editor.view.container.textContent;
+    expect(text).toContain(withoutInstanceHint(NO_ROUTING_NO_HEIGHTS_TEXT));
+    expect(text).not.toContain('Connect a home instance');
   });
 
   it('draws the saved line on an editable map, whole', async () => {
@@ -239,7 +283,7 @@ describe('redraw a stretch', () => {
     await press(editor.view, 'Redraw this stretch');
     const read = await savedOver(editor);
     expect(read.profile.positions.length).toBeGreaterThan(3);
-    expect(editor.view.container.textContent).not.toContain(FREEHAND_STRETCH_TEXT);
+    expect(editor.view.container.textContent).not.toContain('No routing service');
   });
 
   it('refuses one place for both ends, and changes nothing', async () => {

@@ -259,7 +259,7 @@ describe('a workout’s stall rescue on the game’s HUD — #585', () => {
   it('gives the one notice cell to the Eased notice, and the road notice back once it clears', async () => {
     // PR #599's review, finding B1: on a phone the two share the route
     // panel's cell, and together they pushed Pause and End ride off a
-    // landscape stage. `ride.browser.spec.ts` §"#585" measures the layout;
+    // landscape stage. `ride-conditions.browser.spec.ts` §"#585" measures the layout;
     // this pins the rule it rests on.
     await startRide();
     await pump(2);

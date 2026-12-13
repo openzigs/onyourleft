@@ -516,9 +516,9 @@ EOF
   mkdir -p "${ROOT}/sys/class/net/eth0/statistics"
   printf '123456789\n' > "${ROOT}/sys/class/net/eth0/statistics/tx_bytes"
   printf 'c1\nc2\nc3\n' > "${F}/docker-ps"
-  printf 'caddy|0\n' > "${F}/inspect-c1"
-  printf 'instance|3\n' > "${F}/inspect-c2"
-  printf 'alloy|1\n' > "${F}/inspect-c3"
+  printf 'caddy|False|0\n' > "${F}/inspect-c1"
+  printf 'instance|False|3\n' > "${F}/inspect-c2"
+  printf 'alloy|False|1\n' > "${F}/inspect-c3"
 }
 
 METRICS_FILE=/var/lib/onyourleft/host-metrics/onyourleft.prom
@@ -612,13 +612,30 @@ fi
 
 new_host
 printf 'c1\nc2\nc3\nc4\n' > "${F}/docker-ps"
-printf '%s|2\n' "${FIXTURE_V4}" > "${F}/inspect-c4"
+printf '%s|False|2\n' "${FIXTURE_V4}" > "${F}/inspect-c4"
 run bash "${DEPLOY}/host-metrics.sh"
 if no_leak "host-metrics: an odd service name" "$(metrics)" \
   && [ "$(grep -c '^oyl_host_container_restarts_total{' <<< "$(metrics)")" = 3 ]; then
   ok "host-metrics: a service name that is not a plain name is dropped"
 else
   bad "host-metrics: a service name that is not a plain name is dropped"
+fi
+
+# One series per service (#3856): a stopped container of a service beside its
+# running one is summed into one line, and a `docker compose run` one (oneoff)
+# is not the service's. Two lines with one label set fail the whole scrape.
+new_host
+printf 'c1\nc2\nc3\nc4\nc5\n' > "${F}/docker-ps"
+printf 'instance|False|2\n' > "${F}/inspect-c4"
+printf 'instance|True|9\n' > "${F}/inspect-c5"
+run bash "${DEPLOY}/host-metrics.sh"
+series="$(grep '^oyl_host_container_restarts_total{' <<< "$(metrics)" | sed 's/ .*//')"
+if [ "$(value 'oyl_host_container_restarts_total{service="instance"}')" = 5 ] \
+  && [ "$(wc -l <<< "${series}" | tr -d ' ')" = 3 ] && [ -z "$(sort <<< "${series}" | uniq -d)" ]; then
+  ok "host-metrics: one series per service, summed, without a oneoff container"
+else
+  out="$(metrics)"
+  bad "host-metrics: one series per service, summed, without a oneoff container"
 fi
 
 new_host

@@ -32,6 +32,7 @@ import { botName, lapRaceStandings } from '../hud/lap-race-hud';
 
 import { LAP_RACE_ASSIST_STORAGE_KEY } from './assist-preference';
 import {
+  askLapRaceRide,
   askRaceItem,
   askRaceLane,
   countLapRaceDown,
@@ -666,6 +667,61 @@ describe('the rider gives and takes a draft, with the switch on (#2461, ADR 0067
     }
     expect(botsDrafted).toBe(true);
   });
+
+  it('tells the AI bots the rider is not drafting with their own Draft off, on the wheel that drafts them with it on (#3539)', () => {
+    /**
+     * A race with AI bots, the rider held 2 m behind the first bot, asked
+     * through the call `GameView` makes between frames until the first ask
+     * goes out: the race state the instance is sent.
+     */
+    const firstAsk = (riderDrafts: boolean) => {
+      vi.spyOn(globalThis.crypto, 'getRandomValues').mockImplementation(
+        <T extends ArrayBufferView>(array: T): T => {
+          (array as unknown as Uint32Array)[0] = 5;
+          return array;
+        },
+      );
+      const started = startLapRaceRide({
+        choice: { laps: 3, bots: 7, tier: 'brisk', itemsOn: false },
+        profile: LOOP,
+        conditions: lapRaceBotConditions(
+          LOOP,
+          rideConditionsFor(kilograms(75), DEFAULT_RIDING_POSITION),
+        ),
+        riderDistance: 0,
+        lineOffset: 0,
+        storage: undefined,
+        draft: true,
+        riderDrafts,
+        riderMassKilograms: 75,
+        model: true,
+      });
+      vi.restoreAllMocks();
+      if (started === undefined) throw new Error('a loop starts a race');
+      let ride: LapRaceRide = { ...started, countdownLeftMs: 0 };
+      for (let tick = 0; tick < 30 / LAP_RACE_TICK_SECONDS; tick += 1) {
+        const bot = ride.bots[0];
+        if (bot === undefined) throw new Error('a seven-bot race has its first bot');
+        ride = stepLapRaceRide(ride, { ticks: 1, along: bot.ride.distance - 2, riderWatts: 220 });
+        const asking = askLapRaceRide(ride, 220);
+        if (asking.send !== undefined) return { ride: asking.ride, input: asking.send.input };
+        ride = asking.ride;
+      }
+      throw new Error('a race 30 s in has asked about a bot');
+    };
+    const on = firstAsk(true);
+    const off = firstAsk(false);
+    // Not vacuous: the same wheel drafts the rider with their Draft on, and
+    // the bots are told so.
+    expect(on.ride.riderDraft).toBeLessThan(1);
+    expect(on.input.rider.drafting).toBe(true);
+    // Off, the simulation and the HUD ride the rider at 1, and so do the bots' reads.
+    expect(off.ride.riderDraft).toBe(1);
+    expect(off.input.rider.drafting).toBe(false);
+    // And only the rider's flag: the field the bots race is the same race.
+    expect(off.input.field).toEqual(on.input.field);
+    expect(off.input.you).toEqual(on.input.you);
+  });
 });
 
 describe('the field spreads into a race: the bots ride apart (#2455)', () => {
@@ -920,6 +976,7 @@ describe('the bots ride the road from the line — #2800', () => {
         ride.conditions,
         ride.seed,
         false,
+        true,
         3,
         0,
       );

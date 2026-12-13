@@ -45,6 +45,13 @@ import { applyInsets, NO_INSETS, PIXEL_TABLET_LANDSCAPE_INSETS, type Insets } fr
 
 import type { StageMeasurement } from './ride-harness';
 
+/**
+ * #2401: the height under which the ride so far gives way to three notices
+ * with *Not recording* among them — `theme.css` §"#2381"'s `(height < 50rem)`,
+ * at the 16 px root size these pages are laid out at.
+ */
+const TOTALS_GIVE_WAY_BELOW_PIXELS = 50 * 16;
+
 /** `GameView` §`ONE_NOTICE_ONLY_QUERY`'s phones: the column layout under 25 rem wide. */
 const oneNoticeOnly = (viewport: Viewport): boolean =>
   viewport.width >= 360 && viewport.width < 400 && viewport.height >= 752;
@@ -280,7 +287,7 @@ test.describe('a ride whose recording could not start says so — #2381', () => 
             // Under 50 rem tall (the 4:3 tablet), three drawn notices: the ride
             // so far gives way (`theme.css` §"#2381"), or on the CI runner's
             // fonts the cell ran 19 px into the route panel.
-            if (viewport.height < 800) {
+            if (viewport.height < TOTALS_GIVE_WAY_BELOW_PIXELS) {
               const totals = await page.evaluate(() =>
                 [...document.querySelectorAll('.oyl-hud__field--total')].map((each) => {
                   const box = each.getBoundingClientRect();
@@ -344,6 +351,52 @@ test.describe('a ride whose recording could not start says so — #2381', () => 
       expect(collisions).not.toEqual([]);
     });
   }
+
+  // #2401: the give-way is keyed on *Not recording* being one of the three,
+  // not on any three. The road notice, the side camera's lost link and #647's
+  // *Keep the screen on* are three drawn notices on a ride that IS recording,
+  // and its totals stay. Read in one evaluation with the three still drawn,
+  // because the road notice folds away once its standing seconds are up.
+  const fourThree = OVERLAY_VIEWPORTS.find((each) => each.width === 1024 && each.height === 768);
+  test('three notices, none of them Not recording: the ride so far stays — 1024×768', async ({
+    page,
+  }) => {
+    if (fourThree === undefined) throw new Error('no 1024×768 viewport in OVERLAY_VIEWPORTS');
+    await openRide(page, fourThree, '?keepalive=failed&trainer=workout&side=lost');
+    let seen:
+      | {
+          readonly drawn: number;
+          readonly text: string;
+          readonly totals: readonly number[];
+          readonly stage: StageMeasurement | undefined;
+        }
+      | undefined;
+    await expect
+      .poll(async () => {
+        seen = await page.evaluate(() => ({
+          drawn: document.querySelectorAll('.oyl-hud__notices > :not(.oyl-visually-hidden)').length,
+          text: document.querySelector('.oyl-hud__notices')?.textContent ?? '',
+          totals: [...document.querySelectorAll('.oyl-hud__field--total')].map((each) => {
+            const box = each.getBoundingClientRect();
+            return box.width * box.height;
+          }),
+          stage: window.__oylRide?.measure(),
+        }));
+        return seen.drawn;
+      })
+      .toBe(3);
+    if (seen?.stage === undefined) throw new Error('the ride page measured nothing');
+    // And the stack with the totals beside it still covers nothing.
+    expect(easedCollisions(seen.stage, fourThree)).toEqual([]);
+    expect(seen.text).toContain('Keep the screen on');
+    expect(seen.text).toContain('Side camera');
+    expect(seen.text).not.toContain('not being recorded');
+    expect(seen.totals.length).toBeGreaterThan(0);
+    expect(
+      seen.totals.every((area) => area > 1),
+      `the totals' areas: ${seen.totals.join(', ')}`,
+    ).toBe(true);
+  });
 });
 
 /** The HUD's one live region, as a screen reader would hear it. */

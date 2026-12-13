@@ -19,6 +19,9 @@ import {
   BOT_TACTIC_WHEEL_FURTHEST_METRES,
   BOT_TACTIC_WHEEL_NEAREST_METRES,
   gradeAt,
+  GROUP_LINE_SPACING_METRES,
+  groupDraftFactors,
+  groupWheelGapM,
   NO_DROP_FULL_EASE_SECONDS,
   NO_DROP_GAPPED_METRES,
   NO_DROP_REACH_METRES,
@@ -88,12 +91,14 @@ function aheadOf(frame: Frame): readonly string[] {
   return seat < 0 ? frame.order : frame.order.slice(0, seat);
 }
 
-/** How far the rider is behind the line, metres: see the file comment. Under zero, ahead of it. */
+/** How far the rider is behind the line, metres of open road between the wheels (#3633): see the file comment. Under zero, overlapping or ahead of it. */
 function behindLine(frame: Frame): number {
   const ahead = aheadOf(frame);
   const line = ahead.length > 1 ? ahead.filter((id) => id !== sweepOf(frame)) : ahead;
   const tail = line[line.length - 1];
-  return tail === undefined ? 0 : at(frame, tail).distanceM - at(frame, YOU).distanceM;
+  return tail === undefined
+    ? 0
+    : groupWheelGapM(at(frame, tail).distanceM, at(frame, YOU).distanceM);
 }
 
 /** The longest unbroken time the rider is beyond the draft's reach behind the line, seconds. */
@@ -162,9 +167,10 @@ describe('a rider at 60 % of the group’s power, over the hilly fixture (criter
     expect(longestBeyondReach(ride().frames)).toBeLessThanOrEqual(RECOVERY_SECONDS);
     // And they were dropped: the line waited, and paced them from then on. Since
     // #3593 the pace comes down a step a loss and not all at once, so it holds
-    // for them several times in the 26 minutes, and under once a minute.
+    // for them several times in the 26 minutes, and under once a minute: 17
+    // since #3633, where a line of six is 12 m long and not 4 m, 16 before.
     expect(holdsBegun(ride().frames)).toBeGreaterThanOrEqual(1);
-    expect(holdsBegun(ride().frames)).toBeLessThanOrEqual(16);
+    expect(holdsBegun(ride().frames)).toBeLessThanOrEqual(18);
   });
 
   it('has the group ride under four fifths of the plan’s speed for them on the climb: the pacer’s floor is not the group’s', () => {
@@ -220,8 +226,15 @@ describe('a rider at 25 % of the group’s power ends on a wheel (criterion 2, a
     const after = frames.slice(afterFirstWait());
     expect(after.length * TICK_SECONDS).toBeGreaterThan(500);
     // Each wait begins at 15 m, and the line slows by 3 % a second: a rider this far
-    // under the pace is beyond the reach for a few seconds of it, inside criterion 1's 20 s.
-    expect(longestBeyondReach(after)).toBeLessThanOrEqual(20);
+    // under the pace is beyond the reach for a few seconds of it, and for longer
+    // when they are second wheel and the line splits ahead of them. Measured,
+    // 23.5 s at the ninth minute, where main read 29.9 m at most and so never
+    // beyond the reach: since #3633 a bot who has pulled off beside the line
+    // shelters nobody in it (`spacing.ts` §`groupDraftFactors`), so the rider
+    // on the new front's wheel rides at about 0.1 m/s less, and the open road
+    // the wait reads begins 1.75 m further back. Criterion 1's 20 s is the
+    // 60 % rider's; this one is a quarter of the plan.
+    expect(longestBeyondReach(after)).toBeLessThanOrEqual(25);
     // And the share is well down by the end, on the way to theirs.
     const last = frames[frames.length - 1] as Frame;
     expect(last.tick.state.noDrop.paceShare as number).toBeLessThan(0.8);
@@ -553,7 +566,7 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
     const settled = gapped().filter((frame) => frame.atMs >= from + SWEEP_SECONDS * 1_000);
     expect(settled.length).toBeGreaterThan(40);
     for (const frame of settled) {
-      const gap = at(frame, 'b5').distanceM - at(frame, YOU).distanceM;
+      const gap = groupWheelGapM(at(frame, 'b5').distanceM, at(frame, YOU).distanceM);
       expect(gap).toBeGreaterThanOrEqual(BOT_TACTIC_WHEEL_NEAREST_METRES);
       // Since #3498 (the owner's ruling of 2026-11-30) the sweep offers a
       // rider on its wheel a tow, and sits again once they do not keep up:
@@ -590,8 +603,10 @@ describe('a gapped rider is given a wheel, and the rest of the line rides on (cr
         for (const id of ['b2', 'b3', 'b4']) {
           const seat = frame.order.indexOf(id);
           if (seat < 1) continue;
-          const gap =
-            at(frame, frame.order[seat - 1] as string).distanceM - at(frame, id).distanceM;
+          const gap = groupWheelGapM(
+            at(frame, frame.order[seat - 1] as string).distanceM,
+            at(frame, id).distanceM,
+          );
           expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
         }
       }
@@ -658,8 +673,10 @@ describe.each([1.5, 2, 4])(
 describe('over the crest with the rider 15 s behind, the line regroups and settles (criterion 5)', () => {
   // The fixture's climb tops out at 4 500 m. The line forms up with its front
   // just over the top and the rider 15 s back down the climb at the group's
-  // speed, riding to get back on: the scripted rider who holds a wheel.
-  const FROM_M = 4_496;
+  // speed, riding to get back on: the scripted rider who holds a wheel. The
+  // rider's seat is last, five places of 2.4 m behind the front (#3633): the
+  // front forms up 12 m on, at 4 499 m.
+  const FROM_M = 4_487;
   const ride = ridden(() => {
     const climbing = groupRidePhysics().frontSpeed(200, 8);
     return rideGroup({
@@ -668,7 +685,13 @@ describe('over the crest with the rider 15 s behind, the line regroups and settl
       line: RIDER_LAST,
       fromM: FROM_M,
       seconds: 120,
-      rider: { start: { distanceM: FROM_M - 15 * climbing, speedMps: climbing } },
+      // 15 s of open road behind the wheel of b4, the line's last but the sweep.
+      rider: {
+        start: {
+          distanceM: FROM_M + GROUP_LINE_SPACING_METRES - 15 * climbing,
+          speedMps: climbing,
+        },
+      },
     });
   });
   const windows = (): readonly Frame[] => windowsOf(ride().frames);
@@ -694,8 +717,11 @@ describe('over the crest with the rider 15 s behind, the line regroups and settl
       .forEach((frame) => {
         expect(frame.phase).toBe('regrouping');
         // Eased: far under the plan's speed on that road, and under the rider's own.
+        // 82 % since #3633: the reach reads open road, so the rider is inside it
+        // 1.75 m sooner, and the last eased window is one where the line has come
+        // most of the way back up, 80.2 % of the plan's speed.
         const planned: number = ride().plan.speedNowAt(at(frame, 'b1').distanceM);
-        expect(frame.groupSpeedMps).toBeLessThan(0.8 * planned);
+        expect(frame.groupSpeedMps).toBeLessThan(0.82 * planned);
         expect(frame.groupSpeedMps).toBeLessThan(at(frame, YOU).speedMps);
       });
     const after = windows()[inside() + settle] as Frame;
@@ -714,7 +740,8 @@ describe('over the crest with the rider 15 s behind, the line regroups and settl
 });
 
 describe('a rider who rides off the front is not chased (criterion 6)', () => {
-  // They start 4.7 m up the road of the front bot, clear of the line, and ride
+  // They start 4.7 m up the road of the front bot, formed up 4.8 m on from the
+  // rider's seat (#3633), clear of the line, and ride
   // away from it. Since #3498 a rider in the line who rides past the front has
   // the front (their seat follows the road), and the line follows its front:
   // whether it follows a rider who surges there is #3499's, not this rule's.
@@ -723,7 +750,7 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
       course: FLAT,
       targetKmh: TARGET_KMH,
       seconds: 60,
-      rider: { watts: 420, start: { distanceM: 6, speedMps: TARGET_KMH / 3.6 } },
+      rider: { watts: 420, start: { distanceM: 9.5, speedMps: TARGET_KMH / 3.6 } },
     }),
   );
   const offFront = (): readonly { readonly frame: Frame; readonly index: number }[] =>
@@ -752,7 +779,9 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
       const ledger = (frames[index - 1] as Frame).tick.state.ledger;
       const planned: number = plan.powerAt(at(frame, front).distanceM, ledger);
       const rode = frame.rode[front]?.powerWatts as number;
-      if (at(frame, YOU).distanceM - at(frame, front).distanceM > DRAFT_REACH_METRES) {
+      if (
+        groupWheelGapM(at(frame, YOU).distanceM, at(frame, front).distanceM) > DRAFT_REACH_METRES
+      ) {
         expect(rode).toBe(planned);
         exact += 1;
       } else {
@@ -778,7 +807,10 @@ describe('a rider who rides off the front is not chased (criterion 6)', () => {
         expect(at(frame, id).speedMps).toBeLessThan(frame.groupSpeedMps + 0.5);
       }
       line.slice(1).forEach((id, seat) => {
-        const gap = at(frame, line[seat] as string).distanceM - at(frame, id).distanceM;
+        const gap = groupWheelGapM(
+          at(frame, line[seat] as string).distanceM,
+          at(frame, id).distanceM,
+        );
         expect(gap).toBeLessThanOrEqual(BOT_TACTIC_WHEEL_FURTHEST_METRES);
       });
     }
@@ -872,7 +904,13 @@ describe('the rider’s simulated speed is unchanged by the rule (criterion 7)',
     const ids = RIDER_LAST.map((member) => member.id);
     let held = 0;
     for (const frame of on().frames) {
-      const factors = fieldDraftFactors(ids.map((id) => at(frame, id).distanceM));
+      // Through the group ride's wrapper (#3633), with whoever is aside.
+      const aside = frame.tick.state.rotation.aside;
+      const factors = groupDraftFactors(
+        fieldDraftFactors,
+        ids.map((id) => at(frame, id).distanceM),
+        aside === null ? null : ids.indexOf(aside),
+      );
       expect(frame.draft[YOU]).toBe(factors[ids.indexOf(YOU)]);
       if (hold(frame) !== null || sweepOf(frame) !== null) held += 1;
     }

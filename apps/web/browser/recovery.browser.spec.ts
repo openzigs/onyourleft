@@ -121,6 +121,28 @@ for (const viewport of VIEWPORTS) {
       expect(requests, 'a request left the page').toEqual([]);
     });
 
+    test('signing in by email takes a press each, says what was asked, and stays on the page (#3908)', async ({
+      page,
+    }) => {
+      const requests = await open(page, 'connect');
+      const recover = page.locator('details.oyl-recover');
+      await recover.locator('summary').click();
+      await recover.getByLabel('Your server’s card').fill(CARD);
+      await recover
+        .getByRole('radio', { name: 'With a code mailed to my recovery address' })
+        .check();
+      await expect(recover.getByLabel('Your username, or your recovery address')).toBeVisible();
+      await expectTargets(recover, `${at} recover by mail`);
+      await expectNoSideways(page, `${at} recover by mail`);
+
+      await recover.getByLabel('Your username, or your recovery address').fill('anna_r');
+      await recover.getByRole('button', { name: 'Email me a code' }).click();
+      await expect(recover.getByRole('status')).toContainText('a code is on its way to it');
+      await expectTargets(recover, `${at} mail asked`);
+      await expectNoSideways(page, `${at} mail asked`);
+      expect(requests, 'a request left the page').toEqual([]);
+    });
+
     test('the one-device nudge and the address form take a press each', async ({ page }) => {
       const requests = await open(page, 'nudge');
       const nudge = page.getByRole('button', { name: 'Hide this' });

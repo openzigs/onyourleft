@@ -84,6 +84,7 @@ export {
   HEART_RATE_MEASUREMENT,
   HEART_RATE_SERVICE,
   heartRateProfile,
+  MAX_PLAUSIBLE_HEART_RATE_BPM,
 } from './heart-rate';
 
 // --- Battery Service (0x180F) -----------------------------------------------

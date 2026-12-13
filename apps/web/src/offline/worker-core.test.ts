@@ -242,6 +242,135 @@ describe('the fetch handler, end to end', () => {
   });
 });
 
+describe('what a precache hit is answered with — #4150', () => {
+  // Chromium writes V8's code cache back into the Cache Storage entry of a
+  // script the worker answered with the very `Response` that `cache.match`
+  // returned, and drops the whole entry when that write is cut short (#2254).
+  // A copy is not marked as read from Cache Storage, so nothing is written.
+  const NAME = cacheNameFor(VERSION);
+
+  async function installedOffline(): Promise<FakeWorkerScope> {
+    const scope = new FakeWorkerScope({
+      scope: SCOPE,
+      network: new Map([
+        ...network(),
+        [
+          `${SCOPE}assets/index-abc.js`,
+          new Response('body of assets/index-abc.js', {
+            status: 200,
+            statusText: 'OK',
+            headers: { 'content-type': 'text/javascript', 'x-content-type-options': 'nosniff' },
+          }),
+        ],
+      ]),
+    });
+    attachWorker(scope, { precache: PRECACHE, version: VERSION });
+    await scope.dispatchLifecycle('install');
+    const offline = new FakeWorkerScope({ scope: SCOPE, network: new Map() });
+    offline.adopt(scope);
+    attachWorker(offline, { precache: PRECACHE, version: VERSION });
+    return offline;
+  }
+
+  it('answers a script with a copy, never the response the cache handed out', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(new Request(`${SCOPE}assets/index-abc.js`));
+    if (response === undefined) throw new Error('the worker did not answer');
+    expect(offline.matchedFrom(NAME, response)).toBe(false);
+    expect(await response.text()).toBe('body of assets/index-abc.js');
+  });
+
+  it('answers a navigation with a copy too', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(navigationRequest(SCOPE));
+    if (response === undefined) throw new Error('the worker did not answer');
+    expect(offline.matchedFrom(NAME, response)).toBe(false);
+    expect(await response.text()).toBe('body of index.html');
+  });
+
+  it('keeps the status and the headers, which decide how the browser runs a script', async () => {
+    const offline = await installedOffline();
+    const response = await offline.dispatchFetch(new Request(`${SCOPE}assets/index-abc.js`));
+    expect(response?.status).toBe(200);
+    expect(response?.statusText).toBe('OK');
+    expect(response?.headers.get('content-type')).toBe('text/javascript');
+    // Not only the type, which a copy made from a blob would carry anyway.
+    expect(response?.headers.get('x-content-type-options')).toBe('nosniff');
+  });
+});
+
+describe('a precache entry the browser dropped — #2254', () => {
+  // Chromium writes V8's code cache for a script it served from Cache Storage
+  // back into that script's entry, and deletes the whole entry when that write
+  // does not finish (`cache_storage_cache.cc` §`ScopedWritableEntry`). So a
+  // precache filled once can lose an entry with nothing here deleting one.
+  const NAME = cacheNameFor(VERSION);
+  const ASSET = `${SCOPE}assets/index-abc.js`;
+  const SHELL = `${SCOPE}index.html`;
+
+  /** A filled precache that has since lost `lost`, as Chromium leaves it. */
+  async function filledThenLost(lost: string): Promise<FakeWorkerScope> {
+    const first = scopeWith();
+    await first.dispatchLifecycle('install');
+    await first.caches_.get(NAME)?.delete(lost);
+    expect(first.cached(NAME)).not.toContain(lost);
+    return first;
+  }
+
+  /** The worker started again over the same caches, online or not. */
+  function restarted(from: FakeWorkerScope, online: boolean): FakeWorkerScope {
+    const next = new FakeWorkerScope({ scope: SCOPE, network: online ? network() : new Map() });
+    next.adopt(from);
+    attachWorker(next, { precache: PRECACHE, version: VERSION });
+    return next;
+  }
+
+  it('puts a lost hashed entry back on its next start online, and serves it offline after', async () => {
+    const online = restarted(await filledThenLost(ASSET), true);
+    // Any request the worker answers starts it; a navigation is the usual one.
+    await online.dispatchFetch(navigationRequest(SCOPE));
+    expect(online.cached(NAME)).toContain(ASSET);
+
+    // Read back the way a rider's offline load reads it: through the handler.
+    const offline = restarted(online, false);
+    const response = await offline.dispatchFetch(new Request(ASSET));
+    expect(await response?.text()).toBe('body of assets/index-abc.js');
+    expect(offline.fetched).toEqual([]);
+  });
+
+  it('never refetches an unhashed entry: the server’s copy may be a newer build’s', async () => {
+    // A newer `index.html` in this version's cache would load chunks this
+    // version never precached. A lost shell stays lost until the next version.
+    const online = restarted(await filledThenLost(SHELL), true);
+    const before = online.requested(NAME).length;
+    await online.dispatchFetch(new Request(ASSET));
+    expect(online.cached(NAME)).not.toContain(SHELL);
+    expect(online.requested(NAME).slice(before)).toEqual([]);
+  });
+
+  it('tries once per start; offline, the try changes nothing and the next start tries again', async () => {
+    const offline = restarted(await filledThenLost(ASSET), false);
+    const before = offline.requested(NAME).length;
+    await offline.dispatchFetch(navigationRequest(SCOPE));
+    await offline.dispatchFetch(navigationRequest(SCOPE));
+    expect(offline.requested(NAME).slice(before)).toEqual([ASSET]);
+    expect(offline.cached(NAME)).not.toContain(ASSET);
+
+    const online = restarted(offline, true);
+    await online.dispatchFetch(navigationRequest(SCOPE));
+    expect(online.cached(NAME)).toContain(ASSET);
+  });
+
+  it('asks for nothing when nothing was lost', async () => {
+    const installed = scopeWith();
+    await installed.dispatchLifecycle('install');
+    const online = restarted(installed, true);
+    const before = online.requested(NAME).length;
+    await online.dispatchFetch(navigationRequest(SCOPE));
+    expect(online.requested(NAME).length).toBe(before);
+  });
+});
+
 describe('the message handler', () => {
   it('steps aside when the page asks it to, and only then', () => {
     const scope = scopeWith();

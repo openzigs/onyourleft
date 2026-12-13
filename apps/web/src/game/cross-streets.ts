@@ -87,7 +87,11 @@
  * `across` is kept, so #628's wheel tracks wear two ruts along it.
  *
  * An arm stops early where it would run on water (`waterways.ts` §`inWater`),
- * onto another stretch of the route, or off the land that was read.
+ * onto another stretch of the route, or off the land that was read; and,
+ * since #3089, a service road's short of a mapped footprint, by its
+ * half-width and {@link SERVICE_FOOTPRINT_MARGIN_METRES}, as its nearby
+ * piece stops (`nearby-streets.ts`): a driveway ends at the house it serves,
+ * and the house is kept.
  *
  * ## ⚠️ What may not stand on one
  *
@@ -110,6 +114,7 @@
 import { distanceOnRoute, elevationAt, type RouteProfile } from '@onyourleft/domain';
 import type { StreetFeature } from '@onyourleft/map-features';
 
+import { footprintGridOf } from './footprint-grid';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
 import {
@@ -483,6 +488,14 @@ function armFrom(
   const leaves = nearestOnDrawnRoad(profile, origin, x0, z0, JUNCTION_TOLERANCE_METRES);
   if (leaves === undefined) return undefined;
   const ways = waterways(profile, seed, land);
+  // #3089: a service road stops short of a mapped house, as its nearby piece
+  // does (`nearby-streets.ts`): a driveway ends at the house it serves, and
+  // `footprint-buildings.ts` rule 3b, which reads no stub, keeps that house.
+  const houses =
+    widthClass === 'service' && corridor.buildings.length > 0
+      ? footprintGridOf(corridor.buildings)
+      : undefined;
+  const clearOfHouses = SIDE_ROAD_WIDTHS.service / 2 + SERVICE_FOOTPRINT_MARGIN_METRES;
   const outward: number[] = [];
   let metres = 0;
   let px = x0;
@@ -500,6 +513,7 @@ function armFrom(
       break;
     }
     if (near !== undefined && inWater(ways, profile, near.along, near.lateral)) break;
+    if (houses?.near(x, z, clearOfHouses) === true) break;
     metres += Math.hypot(x - px, z - pz);
     outward.push(x, z);
     px = x;
@@ -1837,6 +1851,16 @@ export const SIDE_ROAD_SCENERY_MARGIN_METRES = 1.5;
 
 /** How far off a side road's edge no structure's footprint may come, in metres: **0.5**. */
 export const SIDE_ROAD_STRUCTURE_MARGIN_METRES = 0.5;
+
+/**
+ * How far past its half-width a service road stops short of a mapped
+ * footprint, in metres: **1** — the structure margin, and
+ * `footprint-buildings.ts` §`FOOTPRINT_SIMPLIFY_METRES`'s half-metre, since
+ * the footprint drawn is the simplified ring and this measures the mapped one.
+ * A nearby street's piece (`nearby-streets.ts`) and, since #3089, a junction's
+ * stub ({@link mappedJunctions}) both stop this far off.
+ */
+export const SERVICE_FOOTPRINT_MARGIN_METRES = SIDE_ROAD_STRUCTURE_MARGIN_METRES + 0.5;
 
 /** A point: what a tree, a shrub or a rock is measured as. */
 const POINT: Footprint = { x: 0, back: 0, front: 0 };

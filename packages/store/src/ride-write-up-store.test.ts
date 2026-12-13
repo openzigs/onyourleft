@@ -79,6 +79,19 @@ describe('keeping a ride’s write-up', () => {
     expect(read).toStrictEqual(writeUp);
   });
 
+  it('keeps the instance job that wrote it, and a write-up with none comes back with none (#1741)', async () => {
+    const ride = await seedRide(harness, ATHLETE_A);
+    const writeUp = {
+      ...rideWriteUpFor(ATHLETE_A, ride.id),
+      source: 'instance-hosted',
+      instanceJobId: '0123456789abcdef0123456789abcdef',
+    } as const;
+    expect(await assertRideWriteUpRoundTrip(harness, writeUp)).toStrictEqual(writeUp);
+    const without = rideWriteUpFor(ATHLETE_A, ride.id, 2);
+    const read = await assertRideWriteUpRoundTrip(harness, without);
+    expect('instanceJobId' in read).toBe(false);
+  });
+
   it('is not there for a ride nobody asked a model about', async () => {
     const ride = await seedRide(harness, ATHLETE_A);
     await expect(
@@ -205,6 +218,8 @@ describe('what a write-up has to be', () => {
       { ...base, missingSections: [MAXIMUM_WRITE_UP_SECTIONS] },
     ],
     ['missing sections out of order', { ...base, missingSections: [3, 1] }],
+    ['an instance job id that is not one (#1741)', { ...base, instanceJobId: '../jobs' }],
+    ['an instance job id in capitals (#1741)', { ...base, instanceJobId: 'A'.repeat(32) }],
     ['a missing section twice', { ...base, missingSections: [2, 2] }],
     [
       'more missing sections than a template has',

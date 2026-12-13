@@ -50,9 +50,28 @@
 	# the instance cuts a response off part-way (restart, crash) and when a
 	# WebSocket upgrade fails, under http.handlers.reverse_proxy, so every
 	# http.handlers logger is discarded as well (#3806).
+	#
+	# And no address in any line that is kept (#3815): Caddy's certificate
+	# code logs the peer of an ACME challenge it answers at INFO ("served key
+	# authentication" under tls.issuance.acme for HTTP-01, "served key
+	# authentication certificate" under tls for TLS-ALPN-01) and of a failed
+	# challenge lookup, under the field names below. Those peers are the
+	# certificate authority's validators, never riders, but the rule is no
+	# address in any log. The fields are deleted rather than the loggers
+	# excluded, because `tls` also says why a certificate was not issued.
+	# smoke.sh issues no ACME certificate, so it never makes these lines; the
+	# first real issuance is checked on the box (docs/self-hosting/vps.md).
 	log default {
 		output stderr
-		format json
+		format filter {
+			wrap json
+			fields {
+				remote delete
+				remote_addr delete
+				remote_ip delete
+				remote_port delete
+			}
+		}
 		exclude http.log.error http.log.access http.handlers
 	}
 }

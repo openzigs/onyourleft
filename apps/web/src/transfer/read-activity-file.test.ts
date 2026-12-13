@@ -481,9 +481,13 @@ describe('readActivityFile — a file’s laps (#1320)', () => {
     expect(past.laps).toEqual([]);
     expect(past.sampleCount).toBe(120);
     expect(past.faults).toEqual([
-      `the file states ${String(MAXIMUM_IMPORTED_LAPS + 1)} laps, past the ` +
-        `${String(MAXIMUM_IMPORTED_LAPS)} this client will list, so the ride was imported ` +
-        'without its laps',
+      {
+        code: 'laps-past-limit',
+        message:
+          `the file states ${String(MAXIMUM_IMPORTED_LAPS + 1)} laps, past the ` +
+          `${String(MAXIMUM_IMPORTED_LAPS)} this client will list, so the ride was imported ` +
+          'without its laps',
+      },
     ]);
     expect(lapsOf(MAXIMUM_IMPORTED_LAPS).faults).toEqual([]);
   });
@@ -702,7 +706,7 @@ describe('readActivityFile — this client’s own laps (#1320, #1321)', () => {
     (_name, edit) => {
       const ride = readActivityFile('edited.fit', withThirdMark(edit));
       expect(ride.laps).toEqual([]);
-      expect(ride.faults).toContain(BROKEN_FIT_LAP_MARK);
+      expect(ride.faults).toContainEqual({ code: 'broken-lap-mark', message: BROKEN_FIT_LAP_MARK });
       expect(ride.elapsedTime).toBe(119);
     },
   );
@@ -720,7 +724,7 @@ describe('readActivityFile — this client’s own laps (#1320, #1321)', () => {
     // Named a maker, too: a broken mark lists none, rather than every split as a lap.
     const ride = readActivityFile('edited.fit', bytes);
     expect(ride.laps).toEqual([]);
-    expect(ride.faults).toContain(BROKEN_FIT_LAP_MARK);
+    expect(ride.faults).toContainEqual({ code: 'broken-lap-mark', message: BROKEN_FIT_LAP_MARK });
   });
 
   it('reads the mark, not the maker: a marked FIT another tool re-wrote lists its laps', () => {

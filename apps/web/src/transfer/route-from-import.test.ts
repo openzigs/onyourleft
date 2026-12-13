@@ -115,6 +115,25 @@ describe('routeFromImportedFile', () => {
     await expect(readBack(open)).rejects.toThrow('no route');
   });
 
+  it('keeps the importer’s detail beside its plain sentence — #4126', async () => {
+    // A GPX cut off mid-element: the sniffer still calls it GPX, and the XML
+    // codec refuses it. The rider reads #4017's plain sentence; the format and
+    // the codec's own words are the detail, as the Routes screen keeps them.
+    const open = await openSeeded();
+
+    const outcome = await makeRoute(
+      open,
+      bytesSource('cut-off.gpx', syntheticCourseGpx().slice(0, 200)),
+    );
+
+    if (outcome.status !== 'refused') throw new Error('a cut-off GPX was saved');
+    expect(outcome.message).toBe('cut-off.gpx isn’t a route this app can read.');
+    expect(outcome.detail).toMatch(/^cut-off\.gpx is not a GPX file this app can read: ./);
+    // ADR 0004 decision D: the fixture sits within one degree of 0, 0.
+    expect(outcome.detail).not.toMatch(/-?0\.\d{3,}/);
+    await expect(readBack(open)).rejects.toThrow('no route');
+  });
+
   it('says the file could not be read when the disk refuses it a second time', async () => {
     const open = await openSeeded();
     const gone: ImportSource = {

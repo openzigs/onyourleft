@@ -230,12 +230,16 @@ const MAX_ROLLING_RESISTANCE_COEFFICIENT = 255 / ROLLING_RESISTANCE_UNITS_PER_UN
 const MAX_WIND_RESISTANCE_COEFFICIENT = 255 / WIND_RESISTANCE_UNITS_PER_KILOGRAM_PER_METRE;
 
 /**
- * Wind speed is a `sint16` at 0.001 m/s, so the field carries ±32.767 m/s.
+ * The strongest headwind this client will simulate (#4281).
  *
- * ⚠️ A **field-width limit, not a plausibility bound** — unlike every
- * `MAX_PLAUSIBLE_*` in this program, which is a product judgement about what a
- * reading can credibly be. 32.767 m/s is 118 km/h of headwind, so nothing this
- * client would ever simulate reaches it.
+ * Wind speed is a `sint16` at 0.001 m/s, so the field carries ±32.767 m/s —
+ * 118 km/h, and until #4281 that field width was the only bound. This is a
+ * **plausibility bound**, like every `MAX_PLAUSIBLE_*` in this program: 20 m/s
+ * is 72 km/h, the top of Beaufort force 8, a gale, and nobody rides into more.
+ * A wind beyond it is a course-file fault or a hostile input, and on the wire
+ * it is a brake the rider is pushing against. It is bounded on its magnitude,
+ * as the gradient is, so a negative value that got past the `MetresPerSecond`
+ * type is bounded too. The encoder keeps the field-width check.
  *
  * The *usable* range is narrower still and in one direction only: `sint16`
  * admits a tailwind, `MetresPerSecond` is non-negative, so a tailwind cannot be
@@ -243,8 +247,7 @@ const MAX_WIND_RESISTANCE_COEFFICIENT = 255 / WIND_RESISTANCE_UNITS_PER_KILOGRAM
  * it drives conditions from a course, and it is a domain-type question rather
  * than a wire one.
  */
-const MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND =
-  SINT16_MAX / WIND_SPEED_UNITS_PER_METRE_PER_SECOND;
+const MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND = 20;
 
 /**
  * The simulated course conditions a trainer is asked to reproduce.
@@ -314,6 +317,12 @@ function scaled(
   max: number,
   what: string,
 ): number {
+  // ⚠️ #4281: NaN fails both comparisons below, so without this a NaN passed
+  // the range test and `bytesOf` wrote it as 0 — a Cw of 0 takes the air out
+  // of the simulation. Infinity is refused here too, before the rounding.
+  if (!Number.isFinite(value)) {
+    throw outOfRange(`${what} of ${String(value)} is not a finite number`);
+  }
   const raw = Math.round(value * unitsPerValue);
   if (raw < min || raw > max) {
     throw outOfRange(
@@ -1235,7 +1244,13 @@ export function createTrainerControl(
           features?.targetSetting.indoorBikeSimulationParameters,
           'indoor bike simulation parameters',
         );
-        if (Math.abs(parameters.grade) > MAX_PLAUSIBLE_GRADE_PERCENT) {
+        // ⚠️ #4281: every bound below is written so that NaN FAILS it. A plain
+        // `x > max` is false for NaN, so a NaN grade, wind, Crr or Cw used to
+        // pass here and reach the encoder, which wrote it as 0.
+        if (
+          !Number.isFinite(parameters.grade) ||
+          Math.abs(parameters.grade) > MAX_PLAUSIBLE_GRADE_PERCENT
+        ) {
           throw outOfRange(
             `a gradient of ${String(parameters.grade)} % is beyond the ±${String(
               MAX_PLAUSIBLE_GRADE_PERCENT,
@@ -1243,7 +1258,10 @@ export function createTrainerControl(
           );
         }
         const crr = parameters.rollingResistanceCoefficient;
-        if (crr !== undefined && (crr < 0 || crr > MAX_ROLLING_RESISTANCE_COEFFICIENT)) {
+        if (
+          crr !== undefined &&
+          (!Number.isFinite(crr) || crr < 0 || crr > MAX_ROLLING_RESISTANCE_COEFFICIENT)
+        ) {
           throw outOfRange(
             `a rolling resistance coefficient of ${String(crr)} is outside 0..${String(
               MAX_ROLLING_RESISTANCE_COEFFICIENT,
@@ -1251,21 +1269,25 @@ export function createTrainerControl(
           );
         }
         const cw = parameters.windResistanceCoefficient;
-        if (cw !== undefined && (cw < 0 || cw > MAX_WIND_RESISTANCE_COEFFICIENT)) {
+        if (
+          cw !== undefined &&
+          (!Number.isFinite(cw) || cw < 0 || cw > MAX_WIND_RESISTANCE_COEFFICIENT)
+        ) {
           throw outOfRange(
             `a wind resistance coefficient of ${String(cw)} is outside 0..${String(
               MAX_WIND_RESISTANCE_COEFFICIENT,
             )}`,
           );
         }
+        const wind = parameters.windSpeed;
         if (
-          parameters.windSpeed !== undefined &&
-          parameters.windSpeed > MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND
+          wind !== undefined &&
+          (!Number.isFinite(wind) || Math.abs(wind) > MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND)
         ) {
           throw outOfRange(
-            `a wind speed of ${String(parameters.windSpeed)} m/s is above ${String(
-              MAX_ENCODABLE_WIND_SPEED_METRES_PER_SECOND,
-            )} m/s`,
+            `a wind speed of ${String(wind)} m/s is beyond the ±${String(
+              MAX_PLAUSIBLE_WIND_SPEED_METRES_PER_SECOND,
+            )} m/s this client will simulate`,
           );
         }
         // ⚠️ #722's review: a gradient takes the machine out of ERG, so an ERG
