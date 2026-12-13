@@ -20,7 +20,7 @@
  * through same-file consts and arrows, by name, without scope.
  */
 
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 import ts from 'typescript';
@@ -288,7 +288,15 @@ function calleeName(node: ts.Expression): string | undefined {
  * `accept="image/*"` is never mistaken for the start of a comment.
  */
 function scan(text: string, where: string): { inputs: number; faults: string[] } {
-  const file = ts.createSourceFile(where, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  // No JSDoc: the scan reads none, and parsing it was a fifth of the walk's time under
+  // coverage (#1688's class: the nightly `coverage-4` part, 2026-12-09 to 2026-12-13).
+  const file = ts.createSourceFile(
+    where,
+    text,
+    { languageVersion: ts.ScriptTarget.Latest, jsDocParsingMode: ts.JSDocParsingMode.ParseNone },
+    true,
+    ts.ScriptKind.TSX,
+  );
   let inputs = 0;
   const found: string[] = [];
 
@@ -546,16 +554,61 @@ describe('the scan, on fixtures', () => {
   });
 });
 
+/**
+ * The whole tree in parts of about {@link PART_BYTES} of source each, in path order: one case
+ * a part, so no one case holds the whole walk. As one case the walk took 7 to 9 s under the
+ * nightly coverage run on every runner it met (EPYC 7763, 9V74, 9V45, Xeon 6975P-C), past
+ * Vitest's 5 s, and its two cases each walked it (#1688's ruling: a cheaper case, never a longer
+ * timeout). A part is named by its first and last file.
+ */
+const PART_BYTES = 1_000_000;
+
+function parts(files: readonly string[]): string[][] {
+  const out: string[][] = [];
+  let part: string[] = [];
+  let bytes = 0;
+  for (const path of files) {
+    const size = statSync(path).size;
+    if (part.length > 0 && bytes + size > PART_BYTES) {
+      out.push(part);
+      part = [];
+      bytes = 0;
+    }
+    part.push(path);
+    bytes += size;
+  }
+  if (part.length > 0) out.push(part);
+  return out;
+}
+
+/** The inputs known on 2026-12-08: Files' two, the route, the workout and the document. */
+const KNOWN_INPUTS = [
+  'transfer/TransferView.tsx',
+  'views/RoutesView.tsx',
+  'views/WorkoutsView.tsx',
+  'rider-text/DocumentsPanel.tsx',
+];
+
 describe('every file input in this client, in the iOS app', () => {
   const files = sources(SRC);
+  const split = parts(files);
 
   it('scans the inputs it is meant to', () => {
-    // A walk that found nothing would pass the case below. Five on 2026-12-08:
-    // Files' two, the route, the workout and the rider-text document.
-    expect(faults(files).inputs).toBeGreaterThanOrEqual(5);
+    // A scan that read nothing would pass every part below. Five on 2026-12-08.
+    expect(faults(KNOWN_INPUTS.map((path) => join(SRC, path))).inputs).toBeGreaterThanOrEqual(5);
   });
 
-  it('opens the Files picker alone: no Photo Library, no Take Photo or Video', () => {
-    expect(faults(files).faults).toEqual([]);
+  it('walks every source once, in some part', () => {
+    expect(files.length).toBeGreaterThan(0);
+    expect(split.flat()).toEqual(files);
   });
+
+  it.each(
+    split.map((part) => [relative(SRC, part[0]!), relative(SRC, part.at(-1)!), part] as const),
+  )(
+    'opens the Files picker alone: no Photo Library, no Take Photo or Video — %s to %s',
+    (_first, _last, part) => {
+      expect(faults(part).faults).toEqual([]);
+    },
+  );
 });
