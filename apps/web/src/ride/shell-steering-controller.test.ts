@@ -35,6 +35,7 @@ import {
 import { athleteId, recordingSessionId } from '@onyourleft/store';
 import { describe, expect, it, vi } from 'vitest';
 
+import { CONTROLLER_FAILURE_WORDS } from './ControllerPairing';
 import { RECONNECT_BACKOFF_SECONDS, type RideController } from './controller';
 import {
   createRememberedSensors,
@@ -142,6 +143,7 @@ function openApp(
   const steering = createShellSteeringController(
     createCapacitorOpenBikeControlClient({
       plugin,
+      platform: 'android',
       buttons: STEERING_CONTROLLER_BUTTONS,
       // No deadline ever fires: the scripted plugin answers or a test drops it.
       schedule: () => () => undefined,
@@ -342,5 +344,51 @@ describe('#2672 — the shell’s backoff, on the device’s own clock', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('#3740 — pairing waits for Android to list the controller’s services', () => {
+  it('pairs once discovery has finished, and its presses reach the game', async () => {
+    let finish: () => void = () => undefined;
+    const app = openApp(deviceStorage(), {
+      chooses: CONTROLLER,
+      discoveryWaitsFor: new Promise<void>((resolve) => {
+        finish = resolve;
+      }),
+    });
+    await settle();
+    const pairing = app.steering.pair();
+    await settle();
+    // `connect` has answered and the table is still empty: nothing is listed.
+    expect(app.steering.state).toEqual({ kind: 'pairing' });
+    expect(app.plugin.calls.at(-1)).toBe(`discoverServices:${CONTROLLER.deviceId}`);
+
+    finish();
+    await pairing;
+    expect(app.steering.state).toEqual({ kind: 'connected', name: CONTROLLER.name });
+    const heard: OpenBikeControlEvent[] = [];
+    app.steering.onControllerEvents((events) => heard.push(...events));
+    app.plugin.notify(
+      OPEN_BIKE_CONTROL_SERVICE,
+      OPEN_BIKE_CONTROL_BUTTON_STATE,
+      new DataView(Uint8Array.from([0x01, 0x18, 0x01]).buffer),
+    );
+    expect(heard).toEqual([{ kind: 'steer', direction: 'left', pressed: true, superseded: false }]);
+    app.ride.dispose();
+  });
+
+  it('says what a sensor’s pairing says when the services could not be listed twice, and lets the link go', async () => {
+    const app = openApp(deviceStorage(), { chooses: CONTROLLER, discoveryFailures: 2 });
+    await settle();
+    await app.steering.pair();
+    expect(app.steering.state).toEqual({ kind: 'failed', reason: 'services-unread' });
+    expect(app.plugin.calls).toContain(`disconnect:${CONTROLLER.deviceId}`);
+    // The sensors' sentence (`pairing-words.ts` §`servicesNotRead`), said of the controller.
+    const words = CONTROLLER_FAILURE_WORDS['services-unread'];
+    expect(words).toContain(
+      'The controller connected, but Bluetooth could not read what it offers',
+    );
+    expect(words).toContain('Turn Bluetooth off and on again, then pair it again.');
+    app.ride.dispose();
   });
 });

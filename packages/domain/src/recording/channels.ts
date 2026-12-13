@@ -66,7 +66,9 @@ export type ChannelOf<Channels extends RecordingChannelMap> = keyof Channels & s
  * `MeasurementEnvelope.at` is the receive instant and says so: almost nothing
  * in BLE cycling telemetry carries an absolute time, and the wrapping 1/1024 s
  * counters CSC and CPS report are good for an interval and useless as an
- * instant.
+ * instant. Since #4129 the composition root places that instant on the
+ * sensor's own clock (`arrival-smoother.ts`) before a reading gets here, so a
+ * late delivery lands in the slot it was sent in.
  */
 export type ChannelReading<Channels extends RecordingChannelMap> = {
   [C in ChannelOf<Channels>]: {

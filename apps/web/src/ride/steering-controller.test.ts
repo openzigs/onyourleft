@@ -102,6 +102,7 @@ describe('the steering controller, by state', () => {
       [new SensorError('no-device-selected', 'x'), 'not-chosen'],
       [new SensorError('capability-unsupported', 'x'), 'not-a-controller'],
       [new SensorError('not-connected', 'x'), 'no-answer'],
+      [new SensorError('services-unresolved', 'x'), 'services-unread'],
       [new SensorError('not-permitted', 'x'), 'refused'],
       [new Error('anything else'), 'refused'],
     ];

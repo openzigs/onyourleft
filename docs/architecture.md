@@ -180,7 +180,8 @@ apps/                 AGPL-3.0-or-later, without exception
 
 packages/             Apache-2.0, without exception
   domain/             units, core types, validation, signing, analysis
-    recording/          the recording session state machine and the stream merge (#45)
+    recording/          the recording session state machine and the stream merge (#45),
+                        and each reading placed on its sensor's clock (#4129)
     routing/            the engine-agnostic routing interface (#70): the named
                         product options a rider chooses, and the one place an
                         engine's numbers are checked before anything believes
