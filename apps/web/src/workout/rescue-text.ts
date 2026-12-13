@@ -58,7 +58,7 @@ export type RescueTextPlace = 'ride-screen' | 'game';
 
 /** The way out, by where the rider is reading it. */
 const WAY_OUT: Readonly<Record<RescueTextPlace, string>> = {
-  'ride-screen': 'Press End workout to leave it.',
+  'ride-screen': 'Press End workout and save to leave it.',
   game: 'End the workout on the Ride screen to leave it.',
 };
 

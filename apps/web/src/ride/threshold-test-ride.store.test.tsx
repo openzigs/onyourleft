@@ -264,12 +264,17 @@ describe('Stop the test through the controller — #3677', () => {
       (each) => each.textContent === 'Stop the test',
     );
     if (stop === undefined) throw new Error('no Stop the test');
-    expect(queryAll(document, 'button').some((each) => each.textContent === 'End workout')).toBe(
-      false,
-    );
+    expect(
+      queryAll(document, 'button').some((each) => each.textContent === 'End workout and save'),
+    ).toBe(false);
 
     const mark = on.written.length;
     await activateWithKeyboard(stop);
+    await on.ride(1);
+    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
+      stage: 'cool-down',
+      endedBy: 'done',
+    });
     // The rest is the trainer's: the screen is put away, as leaving the Ride
     // screen does, so twenty minutes of ticks do not each re-render it. With
     // it up, this case ran past the 5 s case time on a loaded CI shard.
@@ -281,10 +286,8 @@ describe('Stop the test through the controller — #3677', () => {
     const after = on.targets(mark);
     expect(after[0]).toBe(FLOOR);
     expect(after.filter((target) => target > FLOOR)).toEqual([]);
-    expect(on.controller.getSnapshot().workout?.test).toMatchObject({
-      stage: 'cool-down',
-      endedBy: 'done',
-    });
+    // D1, #3833: the cool-down ran out, and the ride saved itself.
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', workout: undefined });
     on.controller.dispose();
   });
 
@@ -408,7 +411,7 @@ describe('the trainer is said to be released only where it is — #3677', () => 
     on.controller.dispose();
   });
 
-  it('the 20-minute test rides its cool-down in ERG, so Stop the test does not say the trainer is released', async () => {
+  it('the 20-minute test: its cool-down is a free ride too since D1, so Stop the test says so — #3833', async () => {
     const on = await rig();
     on.controller.startWorkout(builtIn('twenty-minute-test'), watts(THRESHOLD));
     await rideTo(on, 1260 + 120);
@@ -417,7 +420,7 @@ describe('the trainer is said to be released only where it is — #3677', () => 
     expect(on.controller.getSnapshot().workout?.test).toMatchObject({
       stage: 'cool-down',
       endedBy: 'done',
-      over: undefined,
+      over: TEST_OVER_REASON,
     });
     on.controller.dispose();
   });
@@ -638,7 +641,7 @@ describe('after the effort, the trainer is described one way only — #3832', ()
     on.controller.dispose();
   });
 
-  it('the 20-minute test, whose cool-down is an ERG ramp: one sentence, never "eased off"', async () => {
+  it('the 20-minute test, whose cool-down is a free ride since D1: one sentence, that it eased off — #3833', async () => {
     const on = await rig();
     on.controller.startWorkout(builtIn('twenty-minute-test'), watts(THRESHOLD));
     await rideTo(on, 1260 + 120);
@@ -647,10 +650,8 @@ describe('after the effort, the trainer is described one way only — #3832', ()
     mounted = await mount(rideView(on));
     await settle();
     expect(on.controller.getSnapshot().workout?.test?.stage).toBe('cool-down');
-    const said = targetSentences();
-    expect(said).toHaveLength(1);
-    expect(said[0]).toMatch(/^Holding \d+ W\.$/);
-    expect(document.body.textContent).not.toMatch(/has been released|has eased off/);
+    expect(targetSentences()).toEqual(['has eased off']);
+    expect(document.body.textContent).not.toMatch(/Holding \d+ W\./);
     on.controller.dispose();
   });
 });

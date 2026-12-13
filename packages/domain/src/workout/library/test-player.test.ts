@@ -205,7 +205,7 @@ describe('the rider’s I’m done', () => {
     ).toMatchObject({ kind: 'refused' });
   });
 
-  it('ends the 20-minute effort and rides the cool-down in ERG, from where it was pressed', () => {
+  it('ends the 20-minute effort and releases the trainer, from where it was pressed — D1, #3833', () => {
     const player = playerFor(TWENTY_MINUTE_TEST);
     const effortStartsAt = 600 + 360 + 300;
     const run = ride(
@@ -218,11 +218,23 @@ describe('the rider’s I’m done', () => {
       effortEndsAt: effortStartsAt + 600,
       endedBy: 'done',
     });
-    // The cool-down's own ramp, 0.6 of threshold down to 0.45, from the press.
-    const coolDown = run.writes.filter((w) => w.at >= effortStartsAt + 600);
-    expect(coolDown[0]).toEqual({ at: effortStartsAt + 600, watts: 150 });
-    expect(Math.max(...coolDown.map((w) => w.watts))).toBe(150);
+    // Owner decision D1: the cool-down is a free ride, as the ramp's. The
+    // press is the release, and nothing after it asks for a target.
+    expect(run.intents.find((entry) => entry.at === effortStartsAt + 600)?.intent).toEqual({
+      kind: 'release',
+      reason: TEST_OVER_REASON,
+    });
+    expect(run.writes.filter((w) => w.at >= effortStartsAt)).toEqual([]);
     expect(run.final.elapsed).toBe(effortStartsAt + 600 + 600);
+  });
+
+  it('releases the trainer at the end of a 20-minute effort ridden in full — D1, #3833', () => {
+    const run = ride(TWENTY_MINUTE_TEST, { capacity: 10_000 });
+    const effortEndsAt = 600 + 360 + 300 + 1200;
+    expect(run.final.test.endedBy).toBeUndefined();
+    expect(run.intents.find((entry) => entry.at === effortEndsAt)?.intent.kind).toBe('release');
+    expect(run.writes.filter((w) => w.at >= effortEndsAt)).toEqual([]);
+    expect(run.final.elapsed).toBe(effortEndsAt + 600);
   });
 
   it('is nothing once the effort has run its course, or before the test has started', () => {
@@ -326,20 +338,19 @@ describe('the player around the end', () => {
     player.start(seconds(0));
     player.tick(seconds(1300));
     const ended = player.done(seconds(1300));
-    expect(ended.intent).toMatchObject({ kind: 'write-target', watts: 150 });
+    // D1, #3833: the cool-down is a free ride, so the end is a release.
+    expect(ended.intent).toEqual({ kind: 'release', reason: TEST_OVER_REASON });
     expect(ended.segment).toMatchObject({ startsAt: 1300, endsAt: 1900, block: 4 });
-    expect(player.writeFailed().pending).toBeUndefined();
-    // Asked again after the failed write, and this time acknowledged.
-    const again = player.tick(seconds(1301));
-    expect(again.intent.kind).toBe('write-target');
-    expect(player.acknowledge(watts(150)).held).toBe(150);
 
     const paused = player.pause(seconds(1310));
     expect(paused.status).toBe('paused');
     expect(paused.intent).toEqual({ kind: 'release', reason: 'Paused.' });
     expect(paused.elapsed).toBe(1310);
     expect(player.resume(seconds(1400)).status).toBe('running');
-    expect(player.tick(seconds(1410)).elapsed).toBe(1320);
+    const resumed = player.tick(seconds(1410));
+    expect(resumed.elapsed).toBe(1320);
+    // Back from the pause, still nothing asked of the trainer.
+    expect(resumed.intent.kind).toBe('release');
 
     const lost = player.linkLost(seconds(1420));
     expect(lost.status).toBe('paused');
