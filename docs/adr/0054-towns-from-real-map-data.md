@@ -808,7 +808,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   that was not already: D-3.3's sentence is unchanged, and D-4 holds, with nothing read the world is
   exactly today's. **Status: proposed**, in force only when the owner approves #4065's tablet check;
   this entry is to be corrected or struck there if the ruling differs.
-
 - **2026-12-13** — **D-1's *"Still true"* for ADR 0032 D-1 item 2, and D-3.6 where it says a
   stylised-world ride shows no credit, are superseded in part by [ADR 0112](0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md)**, accepted that day
   ([#4334](https://github.com/openzigs/onyourleft/issues/4334)), for the built-in preset routes on

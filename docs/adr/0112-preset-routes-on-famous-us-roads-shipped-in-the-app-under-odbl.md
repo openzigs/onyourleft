@@ -1,9 +1,12 @@
 # ADR 0112: Preset routes on famous US roads — real names, lines drawn on our own basemap, heights from USGS 3DEP, shipped in the app under ODbL 1.0 for any solo ride
 
-- **Status**: **Accepted, 2026-12-13**, by the owner, on the owner's rulings of that day that
-  [#4334](https://github.com/openzigs/onyourleft/issues/4334) quotes. D-12 records each ruling. The
-  owner decided the rulings. The wording of the decisions that carry them out is the author's
-  engineering reading, marked where it goes beyond a ruling
+- **Status**: **Accepted, 2026-12-13**, by the owner, for the rulings of that day that
+  [#4334](https://github.com/openzigs/onyourleft/issues/4334) quotes and D-12 records. The owner
+  decided the rulings and agreed to an ADR written with those answers. The wording of the decisions
+  that carry them out is the author's engineering reading. Each decision that goes beyond a ruling
+  is marked *Author's reading*. The owner was told of them and confirmed them as written on
+  2026-12-13 ([#4346](https://github.com/openzigs/onyourleft/pull/4346#issuecomment-7681643926)).
+  Offering a closed preset in the lap race's course picker was dropped and stays undecided (D-8.1)
 - **Date**: 2026-12-13
 - **Deciders**: **the owner**, on the rulings of 2026-12-13 (D-12): about ten preset routes on
   famous US roads, built into the app; real route names and never an event's name; lines from
@@ -113,7 +116,7 @@ ADR 0064 did for ADR 0032 and ADR 0012, and as ADR 0065 did for ADR 0064.
 | ADR 0064 **D-6.2** and **D-7.2** | **Widened**: `ODbL-1.0` is admitted at the presets' directory too, and USGS 3DEP is their height source (D-6, D-7) |
 | ADR 0064 **D-8.1** | **Superseded for presets**: a preset is offered for any solo ride on a route (D-8.1). Circuits keep D-8.1 as written |
 | ADR 0064 **D-8.2** (not copied into the rider's records) | **Unchanged, and applied to presets** (D-8.2) |
-| ADR 0064 **D-9.2** | **Superseded for presets, place names only.** A preset's real name and the places that describe its start and end may appear in the app and in public text (D-9.2). No coordinate appears in public text, for presets as for circuits |
+| ADR 0064 **D-9.2** | **Superseded for presets, place names only.** A preset's real name may appear in the app and in public text, and, as the author's reading, so may the places that describe its start, end and region (D-9.2). No coordinate appears in public text, for presets as for circuits |
 | ADR 0064 D-9.1 and D-9.3, D-2.1's no-OSM-id rule, and D-4.3, D-5, D-6.3 and D-6.4 | **Unchanged, and applied to presets** |
 | ADR 0054 **D-3.6** (the credit keyed on the corridor) | **Extended, and superseded in part**: a ride on a preset shows the credit in every world (D-5.3) |
 | ADR 0056, every decision | **Unchanged.** A preset ships no corridor (D-2.2), so D-2.4 is not reached |
@@ -135,7 +138,7 @@ ADR 0064 did for ADR 0032 and ADR 0012, and as ADR 0065 did for ADR 0064.
 2. **No corridor is shipped.** With the realistic world chosen, a preset's corridor is read from the
    configured archive as any route's is (ADR 0054 D-2), and with no archive reachable the world is
    procedural (ADR 0054 D-4). The corridor key is a reserved namespace that no route id can carry,
-   as ADR 0064 D-2.2 does for `circuit:`. #4335 names it and tests it.
+   as ADR 0064 D-2.2 does for `circuit:`. #4335 names it and tests it. *Author's reading.*
 3. **Loading.** Each file loads lazily as its own chunk, outside the entry chunk. #4335 states
    whether the chunks are in the precache, and the total size. A ceiling on that size, if one is
    needed, is proposed in #4335's pull request for the owner. *Author's reading.*
@@ -148,7 +151,7 @@ ADR 0064 did for ADR 0032 and ADR 0012, and as ADR 0065 did for ADR 0064.
    the points, so it adds no ODbL data and cannot drift from its route. The chooser offers it
    beside its full route, and a ride on it starts and ends at its distances. *Author's reading.*
 3. Each segment's start or end is proposed in its route issue's pull request, with the measured
-   length and climbing, and the owner approves it there.
+   length and climbing, and the owner approves it there. *Author's reading.*
 
 ### D-4 — Licence: ODbL 1.0, with §4.6 a
 
@@ -201,9 +204,10 @@ ADR 0064 D-3 and D-4 apply to the preset files unchanged, with "circuit" read as
 ### D-8 — Where a preset is offered, and what a ride on one records
 
 1. **A preset is offered wherever a rider picks a route for a solo ride**: a free ride, an ERG
-   workout, sim mode, and the solo modes that already take a rider's route. A preset that closes on
-   itself may also be offered in the lap race's course picker for a solo bot race. A preset is
-   **never** a room's course and never in a room's course list (ADR 0060 D-11.3).
+   workout and sim mode (the owner's ruling), and the other solo modes that already take a rider's
+   route (*author's reading*). A preset is **never** a room's course and never in a room's course
+   list (ADR 0060 D-11.3). Whether a closed preset is also offered in the lap race's course picker
+   is not decided here: ADR 0060 D-11.2 puts that to the owner.
 2. **A ride on a preset records like any other ride** (the owner's ruling). It saves as an activity,
    like a ride on the rider's own route, private by default (ADR 0004), and names the preset by its
    stable id. Whatever a ride on a rider's own route records today, a ride on a preset records too.
@@ -220,9 +224,10 @@ ADR 0064 D-3 and D-4 apply to the preset files unchanged, with "circuit" read as
    organised ride's or race's name appears nowhere: not in a file, the app, an issue or a pull
    request. A state tourism slogan carried on a road's OSM route is not used either. *Author's
    reading.*
-2. **D-9.2 of ADR 0064 is superseded for presets, for place names.** A preset's name, and the places
-   that describe its start, end and region (a town, a park, a pass), may appear in the app, in
-   issues, in pull requests, in commits and in `docs/`. **No coordinate appears in public text**:
+2. **D-9.2 of ADR 0064 is superseded for presets, for place names.** A preset's name may appear in
+   the app, in issues, in pull requests, in commits and in `docs/` (the owner's ruling). So may the
+   places that describe its start, end and region (a town, a park, a pass). *Author's reading.*
+   **No coordinate appears in public text**:
    the files' points are the only coordinates, for presets as for circuits. Nothing here changes
    ADR 0064 D-9.2 for circuits, or the rule for any other ride's place names.
 3. **Every preset runs on public roads** and is chosen by the owner (ADR 0064 D-9.1 holds).
@@ -231,9 +236,12 @@ ADR 0064 D-3 and D-4 apply to the preset files unchanged, with "circuit" read as
 ### D-10 — The ride itself: steep ramps, no notes, the first ride and the chooser's order
 
 1. **Steep ramps are ridden as they are** (the owner's ruling). A file's grade is never smoothed or
-   capped to suit a trainer. The rider's existing trainer-difficulty setting applies, and the trainer
-   safety rules, the 40 % clamp included, are **unchanged**. No trainer-command code changes for
-   presets.
+   capped to suit a trainer. Across a bridge or a tunnel mapped in the archive, the heights are
+   ramped linearly between the structure's two ends, which corrects the bare-earth elevation model
+   (under a bridge its ground is the valley floor, and over a tunnel it is the hillside) and is not
+   smoothing, and a preset follows its real road and never drops a tunnel from its line. *Author's
+   reading.* The rider's existing trainer-difficulty setting applies, and the trainer safety rules,
+   the 40 % clamp included, are **unchanged**. No trainer-command code changes for presets.
 2. **No real-world closure, permit or bicycle-rule note** appears in the app for any preset (the
    owner's ruling).
 3. **The Central Park loop is the suggested first ride** for a new rider (the owner's ruling).
