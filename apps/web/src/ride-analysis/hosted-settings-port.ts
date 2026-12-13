@@ -7,7 +7,7 @@
  * sealed-only routes #1199 added and the test question's.
  *
  * `hosted-settings.ts` §`createHostedSettingsPort` implements it and
- * `main.tsx` builds it; `HostedServicePanel.tsx` is its one reader.
+ * `late-ports.ts` builds it; `HostedServicePanel.tsx` is its one reader.
  *
  * ## Why a `*-port.ts`, and the names
  *

@@ -304,7 +304,7 @@ interface Failed {
   readonly text: string;
 }
 
-/** The production {@link HostedSettingsPort}: `main.tsx` builds it, and nothing else. */
+/** The production {@link HostedSettingsPort}: `late-ports.ts` builds it, and nothing else. */
 export function createHostedSettingsPort(options: HostedSettingsPortOptions): HostedSettingsPort {
   const failed = (text: string): Failed => ({ kind: 'failed', text });
 

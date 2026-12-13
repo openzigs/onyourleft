@@ -7,7 +7,7 @@
  *
  * The real `AppShell` at the game route, handed a rooms port and a room port
  * built by `createRoomsPort` and `createRoomPort` over `localStorage` — as
- * `main.tsx` §`buildRoomsPort` and §`buildRoomPort` build them — with the
+ * `late-ports.ts` §`buildRoomsPort` and §`buildRoomPort` build them — with the
  * network scripted: the instance's HTTP answers (`rooms/rooms-testing.ts`) and a
  * room's socket played by hand. Every step is the rider's own: a code typed
  * into the picker's panel, *Join the room*, *Ride in the room*, *Start the

@@ -593,6 +593,15 @@ rejection, where React's own retry of the errored render would import again and 
 network is off. `main.tsx` preloads every group once Home is idle, and a group
 already in memory renders without suspending, because React holds a fallback on screen for about
 300 ms once it has shown one. The precache needs no edit: it is derived from the build (#406).
+
+**Since [#4147](https://github.com/openzigs/onyourleft/issues/4147) the ports only those views read
+load after the first paint too.** The entry chunk had grown back from #674's 136 kB to 201 kB gzip,
+and the views were not why: the instance's sealed ports, the rooms, the side camera's pairing and the
+AI write-up that `main.tsx` built for them were. They are built in `src/late-ports.ts`, a chunk of its
+own; `AppShell` is handed stand-ins (`src/shell/late-slot.ts`) that throw if read before they are
+filled, and every group's load waits for that chunk, so no view can read one early. The entry chunk
+is 128 kB gzip after it, and `apps/web/tools/bundle/entry-size.ts` fails `pnpm run build` above
+140 kB.
 `apps/web/tools/bundle/entry-graph.ts` fails `pnpm run build` if any view a group module names is in
 the entry chunk's static graph, and `offline.browser.spec.ts` opens a route in every group with the
 network off.

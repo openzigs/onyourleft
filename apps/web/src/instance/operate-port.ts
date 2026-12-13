@@ -13,7 +13,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method of
  * {@link OperatePort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createOperatePort}.
+ * `late-ports.ts` is the only production code that names {@link createOperatePort}.
  *
  * ## Who is the owner, and how the app finds out
  *
@@ -1178,7 +1178,7 @@ function closedStanding(
   return closed.why === 'signed-out' ? 'signed-out' : 'no-keys';
 }
 
-/** The production {@link OperatePort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link OperatePort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createOperatePort(dependencies: OperatePortDependencies): OperatePort {
   const sealedSession = heldSealedSession(dependencies);
 

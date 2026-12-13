@@ -6,7 +6,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method of
  * {@link GhostPort} (WIRE003) and every export of this file (WIRE002), and
- * `main.tsx` is the only production code that names {@link createGhostPort}.
+ * `late-ports.ts` is the only production code that names {@link createGhostPort}.
  *
  * ## What leaves, and what comes back
  *
@@ -116,7 +116,7 @@ export function parseRiderGhost(body: unknown): RiderGhostRecording | null | und
   return { rider: name.name, sampleIntervalSeconds: sampleInterval, speed: slots };
 }
 
-/** The production {@link GhostPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link GhostPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createGhostPort(dependencies: GhostPortDependencies): GhostPort {
   const session = heldSealedSession(dependencies);
   const sha256 = dependencies.sha256 ?? webCryptoSha256;
