@@ -62,6 +62,7 @@
  */
 
 import {
+  createArrivalSmoother,
   createRecordingSession,
   restoreRecordingSession,
   seconds,
@@ -553,6 +554,15 @@ function recorderOver(
   /** Set by {@link Recorder.markSaved}, and written into every later header. */
   let savedAs: ActivityId | undefined;
   let lastFlushAt: number | undefined;
+  /**
+   * #4129: each measurement is placed on its own sensor's clock before it is
+   * merged, not at the instant this app received it. Delivery that is late and
+   * then bunched put two notifications in one second and left the next one
+   * empty, about one second in four, which no ramp test survives. One clock per
+   * capability of each device, because each is its own stream of
+   * notifications; `arrival-smoother.ts` says why that matters.
+   */
+  const arrivals = createArrivalSmoother();
 
   /** The header, rewritten on every checkpoint because state and pauses move. */
   function header(startedAt: UnixSeconds, at: UnixSeconds): NewRecordingSession {
@@ -738,7 +748,9 @@ function recorderOver(
     },
 
     observe(measurement: SensorMeasurement): RecordingOutcome {
-      return session.observe(readingFor(measurement));
+      const { device, capability } = measurement;
+      const at = arrivals.place(`${device.transport}/${device.id}/${capability}`, measurement.at);
+      return session.observe({ ...readingFor(measurement), at });
     },
 
     observeReading(reading: RideReading): RecordingOutcome {
