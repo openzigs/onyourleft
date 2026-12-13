@@ -46,7 +46,7 @@ import {
   ringMeetsWater,
   type LandClassMask,
 } from './land-class';
-import { northRoute } from './route-fixtures-testing';
+import { cornerRoute, northRoute } from './route-fixtures-testing';
 import { scatterSeed, type ScatterItem } from './scatter';
 import { sceneFrame } from './scene';
 import { BUILDING_VARIANTS } from './buildings';
@@ -597,6 +597,39 @@ describe('ringMeetsWater reads every cell the ring meets — #3595', () => {
     );
   });
 
+  it('reads a bounded number of cells for a ring with an infinite, a huge or a NaN coordinate', () => {
+    // A mask that is water everywhere, and that fails the case once it has
+    // been read more often than the bound: an unbounded walk goes red here
+    // rather than hanging the run.
+    let reads = 0;
+    const counted: LandClassMask = {
+      ...NO_LAND_CLASS,
+      classAt: () => {
+        reads += 1;
+        if (reads > RING_WATER_MAX_CELLS) throw new Error(`read ${reads} cells`);
+        return 'water';
+      },
+    };
+    const read = (ring: Float32Array | Float64Array): boolean => {
+      reads = 0;
+      return ringMeetsWater(counted, ring);
+    };
+    const inf = Number.POSITIVE_INFINITY;
+    // Every x infinite: its box's width is `Infinity - Infinity`, a NaN count.
+    expect(read(Float64Array.of(inf, 0, inf, 10, inf, 20))).toBe(false);
+    // Infinite both ways along x: an infinite count.
+    expect(read(Float64Array.of(-inf, 0, inf, 10, inf, 20))).toBe(false);
+    // Finite but past where a column can be counted: one cell wide, and `+ 1` never leaves it.
+    expect(read(Float64Array.of(1e300, 0, 1e300, 10, 1e300, 20))).toBe(false);
+    // Every coordinate NaN: no box at all.
+    const nan = Number.NaN;
+    expect(read(Float64Array.of(nan, nan, nan, nan, nan, nan))).toBe(false);
+    expect(reads).toBe(0);
+    // One NaN vertex among finite ones: the box is the finite ones', and read.
+    expect(read(Float64Array.of(0, 0, 20, 0, nan, nan, 0, 20))).toBe(true);
+    expect(reads).toBeLessThanOrEqual(RING_WATER_MAX_CELLS);
+  });
+
   it('meets nothing on a ride that read no map, nor with a ring of under three points', () => {
     expect(ringMeetsWater(NO_LAND_CLASS, square(5, 5, 20, 20))).toBe(false);
     expect(ringMeetsWater(one, Float32Array.of(12, 12, 13, 13))).toBe(false);
@@ -640,5 +673,83 @@ describe('openWaterNear reaches as far as a building’s side does — #3595', (
     expect(openWaterNear(ways, LEVEL, mapped.to + reach - 1, reach)).toBe(true);
     expect(openWaterNear(ways, LEVEL, mapped.from - reach - 1, reach)).toBe(false);
     expect(openWaterNear(ways, LEVEL, mapped.to + reach + 1, reach)).toBe(false);
+  });
+});
+
+describe('no mapped footprint inside a tight bend is built over the river at its apex — #3595', () => {
+  /**
+   * A 90° bend of 30 m radius, and a river crossing it at its apex on the
+   * line from the bend's centre. A house near that centre is beside the
+   * whole bend at once: the road's nearest point swings round the bend from
+   * one corner of the house to the next, so the place along the road of the
+   * house's centroid is farther from the bridge than the house's radius,
+   * while a corner's is not. Whether water is near enough to read the house's
+   * whole outline is asked at every corner, not only at the centroid; asked
+   * at the centroid only, these houses were built in the river's water.
+   */
+  const radius = 30;
+  const bend = cornerRoute(radius);
+  const origin = corridorOrigin(bend);
+  const apex = 400 + (Math.PI / 2) * radius * 0.5;
+  const [roadX, roadZ] = besideRoad(bend, origin, apex, 0);
+  const inward = besideRoad(bend, origin, apex, radius);
+  // The bend's centre, on whichever side of the road it turns toward.
+  const start = besideRoad(bend, origin, 400, 0);
+  const [centreX, centreZ] =
+    Math.abs(Math.hypot(inward[0] - start[0], inward[1] - start[1]) - radius) < 3
+      ? inward
+      : besideRoad(bend, origin, apex, -radius);
+  const outX = roadX - centreX;
+  const outZ = roadZ - centreZ;
+  const town: LandUseFeature = {
+    layer: 'landuse',
+    kind: 'residential',
+    rings: [
+      Float32Array.of(
+        centreX - 800,
+        centreZ - 800,
+        centreX + 800,
+        centreZ - 800,
+        centreX + 800,
+        centreZ + 800,
+        centreX - 800,
+        centreZ + 800,
+      ),
+    ],
+  };
+  const river: WaterLineFeature = {
+    kind: 'river',
+    line: Float32Array.of(
+      centreX - outX * 0.2,
+      centreZ - outZ * 0.2,
+      centreX + outX * 10,
+      centreZ + outZ * 10,
+    ),
+  };
+  /** A house 10 m square, `east` and `north` metres from the bend's centre. */
+  const house = (east: number, north: number): BuildingFeature => {
+    const [x, z] = [centreX + east, centreZ + north];
+    return {
+      ...buildingBeside(bend, origin, [], 6),
+      rings: [Float32Array.of(x - 5, z - 5, x + 5, z - 5, x + 5, z + 5, x - 5, z + 5)],
+    };
+  };
+  const houses = [house(-6, -2), house(-6, 0), house(-6, 2), house(-6, 4)];
+
+  function plansOf(waterLines: readonly WaterLineFeature[]) {
+    const corridor: WorldCorridor = {
+      ...corridorOf([town], waterLines, houses),
+      origin,
+      coveredBoxes: [{ minX: -3_000, maxX: 3_000, minZ: -3_000, maxZ: 3_000 }],
+    };
+    return footprintPlans(corridor, landClassMask(corridor), bend, origin).plans;
+  }
+
+  it('builds none of them', () => {
+    expect(plansOf([river])).toEqual([]);
+  });
+
+  it('control: builds every one of them on the same bend with no river', () => {
+    expect(plansOf([])).toHaveLength(houses.length);
   });
 });

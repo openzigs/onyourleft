@@ -795,7 +795,8 @@ export const RING_WATER_MAX_CELLS = 4_096;
  *
  * ⚠️ **At most {@link RING_WATER_MAX_CELLS} cells.** A ring is a tile's,
  * which is untrusted, and its box is not bounded by its vertices: a ring
- * whose box holds more is not read, and `false` is the answer — its caller
+ * whose box holds more, or whose box has a non-finite or a huge side, is not
+ * read, and `false` is the answer — its caller
  * has read its vertices, which is what every ring was held to before #3595.
  */
 export function ringMeetsWater(
@@ -823,8 +824,19 @@ export function ringMeetsWater(
   const firstRow = Math.floor(minZ / cell);
   const lastColumn = Math.floor(maxX / cell);
   const lastRow = Math.floor(maxZ / cell);
-  if ((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) > RING_WATER_MAX_CELLS)
+  // An infinite or a huge coordinate makes no column or row a count can step
+  // through (`Infinity - Infinity` is `NaN`, and `1e300 + 1` is `1e300`): its
+  // ring takes the bounded answer, as one whose box is too big does. Written
+  // so that a `NaN` count fails it too.
+  if (
+    !Number.isSafeInteger(firstColumn) ||
+    !Number.isSafeInteger(lastColumn) ||
+    !Number.isSafeInteger(firstRow) ||
+    !Number.isSafeInteger(lastRow) ||
+    !((lastColumn - firstColumn + 1) * (lastRow - firstRow + 1) <= RING_WATER_MAX_CELLS)
+  ) {
     return false;
+  }
   for (let row = firstRow; row <= lastRow; row += 1) {
     for (let column = firstColumn; column <= lastColumn; column += 1) {
       const x0 = column * cell;
