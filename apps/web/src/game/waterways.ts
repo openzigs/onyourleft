@@ -1854,6 +1854,39 @@ export function onOpenWater(
 }
 
 /**
+ * How far apart a building's outline is read against {@link onOpenWater}, in
+ * metres: **0.5** — #3595. Narrower than any water the scene draws: a mapped
+ * drain's channel is 1 m across ({@link CHANNEL_SHAPES}).
+ */
+export const OPEN_WATER_STEP_METRES = 0.5;
+
+/**
+ * Whether any open water {@link onOpenWater} reports lies within `reach`
+ * metres along the route of `wrapped`, on either side of the road — #3595. One
+ * pass over the waterways, which spares a building far from any water the
+ * {@link OPEN_WATER_STEP_METRES} reading of its whole outline: a lot is asked
+ * about every frame.
+ */
+export function openWaterNear(
+  ways: Waterways,
+  profile: RouteProfile,
+  wrapped: number,
+  reach: number,
+): boolean {
+  for (const crossing of ways.crossings) {
+    if (alongFromChannel(profile, wrapped, crossing) <= STREAM_SURFACE_HALF_WIDTH_METRES + reach) {
+      return true;
+    }
+  }
+  for (const lake of ways.lakes) {
+    if (lake.wetland === true) continue;
+    const start = routeOffset(profile, wrapped, lake.from);
+    if (start >= -reach && start <= lake.to - lake.from + reach) return true;
+  }
+  return false;
+}
+
+/**
  * What {@link waterSurface} reads of the frame's drawn ground to lay a
  * channel on it — #2974: `landform.ts` §`TerrainMesh`'s vertices and rows.
  * Vertex `(row, side, column)` is at `row · 2 · columns + side · columns +
