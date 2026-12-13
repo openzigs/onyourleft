@@ -104,6 +104,11 @@ import {
   WORDMARK_SOURCE_WORDS,
   WORDMARK_URL,
 } from '../brand/game-wordmark';
+import {
+  JERSEY_MARK_CREATOR,
+  JERSEY_MARK_SOURCE_WORDS,
+  JERSEY_MARK_URL,
+} from '../brand/jersey-mark';
 import { OBSTACLE_KINDS } from '../../src/game/delivery/obstacles';
 import {
   KIT_ATLAS_PIXELS,
@@ -2371,8 +2376,9 @@ export type OutputRecipe =
        */
       readonly alsoReads?: readonly string[];
       /**
-       * #623: the app's mark, drawn by `tools/icons/generate-icons.ts`
-       * §`drawMark` at this many pixels and handed to the run as a PNG, last.
+       * #623: the app's mark at this many pixels, handed to the run as a PNG,
+       * last — since #968 the owner's shield, `tools/brand/jersey-mark.ts`
+       * §`committedJerseyMark`.
        */
       readonly mark?: number;
       /**
@@ -2427,6 +2433,12 @@ export interface AlsoWritten {
   readonly ktx2?: Ktx2Step;
   /** What it is, in words, where it is not a tree's impostor strip — #623. */
   readonly modified?: string;
+  /**
+   * #968: it carries the owner's mark — the rider's colour map, which prints
+   * it, and the occlusion/roughness map, whose main-colour channel it cuts —
+   * so it is CC-BY-4.0 and credits the owner, whatever its source's licence.
+   */
+  readonly wearsOwnersMark?: true;
 }
 
 /** A second file that IS encoded: every tree's impostor strip. */
@@ -2619,7 +2631,7 @@ export const RIDER_CRASH = `${PIPELINE_DIRECTORY}blender/rider_crash.py`;
 export const RIDER_CRASH_POSE = `${PIPELINE_DIRECTORY}rider-crash.ts`;
 /** The side of each of the rider's three maps, in texels — #623. */
 export const RIDER_TEXTURE_PIXELS = 1024;
-/** The side of the mark's picture `process_rider.py` samples. */
+/** The side of the mark's picture `process_rider.py` samples (`brand/jersey-mark.ts`). */
 export const RIDER_MARK_PIXELS = 256;
 /** The PNGs the rider's run writes, which the encoder turns into {@link REALISTIC_RIDER_MAPS}. */
 export const RIDER_MADE = {
@@ -2767,7 +2779,8 @@ export const OUTPUTS: readonly OutputSpec[] = [
           file: REALISTIC_RIDER_MAPS.colour,
           made: RIDER_MADE.colour,
           ktx2: { encoding: 'colour', origin: 'top-left' },
-          modified: `the On Your Left house kit's colour map, drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT} onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and this app's own two-chevron mark from apps/web/tools/icons/generate-icons.ts, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009) and dedicated CC0-1.0 as the app icons are (ADR 0024 D-5)`,
+          modified: `the On Your Left house kit's colour map, drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT} onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and on the upper back the owner's shield mark (#968), box-filtered to about a texel a pixel and printed in its own colours, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009); the mark is the owner's CC-BY-4.0 art, so this map is CC-BY-4.0`,
+          wearsOwnersMark: true,
         },
         {
           file: REALISTIC_RIDER_MAPS.normal,
@@ -2779,7 +2792,8 @@ export const OUTPUTS: readonly OutputSpec[] = [
           file: REALISTIC_RIDER_MAPS.orm,
           made: RIDER_MADE.orm,
           ktx2: { encoding: 'data', origin: 'top-left' },
-          modified: `ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT}`,
+          modified: `ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by ${PIPELINE_DIRECTORY}${RIDER_SCRIPT} from the numbers in ${RIDER_KIT}; the blue channel is cut by the owner's shield mark (#968), so this map is CC-BY-4.0`,
+          wearsOwnersMark: true,
         },
       ],
     },
@@ -3645,8 +3659,15 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
   const placed = SOURCES.find((each) => each.id === source.id)?.origin;
   // #2540: a CC0 file whose output names a credit records it too, as the
   // stylised world's Kenney rows do, though CC0 asks for none.
-  const credit =
-    source.licence !== 'CC-BY-4.0' && output.credit === undefined
+  // #968: a map that carries the owner's mark credits the owner, under the
+  // mark's licence, whatever its source's.
+  const owners = impostor?.wearsOwnersMark === true;
+  const credit = owners
+    ? [
+        ['creator', JERSEY_MARK_CREATOR],
+        ['url', JERSEY_MARK_URL],
+      ]
+    : source.licence !== 'CC-BY-4.0' && output.credit === undefined
       ? []
       : [
           ['creator', output.credit?.creator ?? source.authors],
@@ -3659,9 +3680,9 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
     ['path', path],
     [
       'source',
-      `${origin}, ${titled(source.id, by)}${alsoFrom}; made by this repository's asset pipeline (#430) from the files inputs.lock.json records`,
+      `${origin}, ${titled(source.id, by)}${alsoFrom}${owners ? `, wearing ${JERSEY_MARK_SOURCE_WORDS}` : ''}; made by this repository's asset pipeline (#430) from the files inputs.lock.json records`,
     ],
-    ['licence', source.licence],
+    ['licence', owners ? 'CC-BY-4.0' : source.licence],
     ['read', source.read],
     ['sha256', sha256],
     ...(credit as [string, string][]),

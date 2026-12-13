@@ -901,8 +901,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         On Your Left house kit, drawn by
                         `tools/realistic/blender/process_rider.py` from the
                         numbers in `rider_kit.py` (dedicated CC0-1.0, no text,
-                        no mark but the two chevrons `tools/icons/` draws —
-                        the app's icons until #965, not its mark since), MakeHuman's CC0 skin detail and brows
+                        no mark but the owner's shield since #968, which makes
+                        its colour and ORM maps CC-BY-4.0), MakeHuman's CC0 skin detail and brows
                         (ADR 0026's 2026-09-28 amendment: MakeHuman's own
                         system assets pack IS the D-4 MakeHuman row; the
                         site's community packs are not), an athletic build
