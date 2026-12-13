@@ -139,16 +139,31 @@ export {
 export type { WorkoutSegment, WorkoutTimeline } from './timeline';
 export { expandWorkout, segmentAt, targetAt } from './timeline';
 
-export type { CadenceReading, ErgRescue, ErgRescueStep, ErgVerdict } from './erg-safety';
+export type {
+  CadenceReading,
+  ErgRescue,
+  ErgRescueStep,
+  ErgVerdict,
+  PowerEvidence,
+  PowerReading,
+} from './erg-safety';
 export {
   assessErgCadence,
+  assessErgPower,
   COLLAPSE_RPM,
   createErgRescue,
   CADENCE_SILENT_REASON,
+  LOW_POWER_REASON,
+  LOW_POWER_SECONDS,
+  LOW_POWER_SHARE,
+  NO_POWER_REASON,
+  POWER_RECOVERING_REASON,
   RECOVERING_REASON,
   RELIEF_SHARE,
   STALLING_CADENCE,
   STOPPED_CADENCE,
+  STOPPED_POWER,
+  TRAINER_SILENT_REASON,
   TREND_WINDOW,
 } from './erg-safety';
 
@@ -194,6 +209,7 @@ export type {
   PlayerPlan,
   PlayerState,
   PlayerStatus,
+  PowerSample,
   RiderSample,
   WorkoutPlayer,
   WorkoutRescue,
