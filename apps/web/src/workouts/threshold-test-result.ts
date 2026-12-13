@@ -50,18 +50,26 @@
  * pause**; any other is **the sensor gone quiet**. Every screen with no
  * estimate states the threshold as it stands ({@link staysText}).
  *
- * The gap kind is not stored with the ride: nothing reads a saved ride's
- * estimate today (the saved ride's page shows none until #3834), so it is
- * worked out once, at the save, from what the controller saw.
+ * The gap kind is not stored with the ride, so it is worked out once, at the
+ * save, from what the controller saw. The saved ride's page (#3834) shows an
+ * estimate and never a refusal, so it needs none.
+ *
+ * ## The saved ride's page — Owner decision D2, #3834
+ *
+ * The ride keeps which test it was ridden as ({@link testFactOf}), and both
+ * the Ride screen and the ride's page work the estimate out from that and the
+ * ride's own blocks and power by one read, {@link estimateOfSavedTest}.
  */
 
 import {
   estimateThreshold,
   lowerStartingPoint,
   RAMP_STEP_SHARE,
+  RAMP_TEST,
   targetWattsOf,
   THRESHOLD_TEST_RULES,
   THRESHOLD_TESTS,
+  TWENTY_MINUTE_TEST,
   watts,
   type EstimateCaveat,
   type ThresholdEstimate,
@@ -70,7 +78,7 @@ import {
   type UnixSeconds,
   type Watts,
 } from '@onyourleft/domain';
-import type { Samples, WorkoutBlockFact } from '@onyourleft/store';
+import type { Samples, ThresholdTestFact, WorkoutBlockFact } from '@onyourleft/store';
 
 import { BUILT_IN_ID_PREFIX } from './built-in';
 
@@ -198,6 +206,58 @@ export function estimateFromRide(test: ThresholdTest, ride: RideOfTest): TestRid
       : { against: { watts: ride.thresholdWatts, by: ride.against ?? 'own' } }),
     ...(gap === undefined ? {} : { gap }),
   };
+}
+
+/** Each test by its kind. */
+const TESTS_BY_KIND: Readonly<Record<ThresholdTestKind, ThresholdTest>> = {
+  ramp: RAMP_TEST,
+  'twenty-minute': TWENTY_MINUTE_TEST,
+};
+
+/**
+ * What a ride keeps of the test it was ridden as — #3834: which test, where
+ * its rows begin among the ride's blocks, and the number it was ridden
+ * against. Saved with the ride (`RideFacts.thresholdTest`), so its page works
+ * out the estimate the Ride screen offered with {@link estimateOfSavedTest}.
+ */
+export function testFactOf(
+  test: ThresholdTest,
+  workout: {
+    readonly blocksAfter: number | undefined;
+    readonly thresholdWatts: number;
+    readonly against: 'own' | 'starting-point';
+  },
+): ThresholdTestFact {
+  return {
+    test: test.kind,
+    firstBlock: workout.blocksAfter ?? 0,
+    thresholdWatts: workout.thresholdWatts,
+    against: workout.against,
+  };
+}
+
+/**
+ * A saved test ride's estimate, from what the ride kept — #3834, Owner
+ * decision D2. The one read both the Ride screen (at the save, over what the
+ * save wrote) and the ride's page (over what the store reads back) make, so
+ * the two show the same number. `appPaused` is the controller's alone: the
+ * page has no record of the app's pauses, which name only the kind of gap in
+ * a refusal, and a refusal is not offered there.
+ */
+export function estimateOfSavedTest(
+  fact: ThresholdTestFact,
+  ride: Pick<RideOfTest, 'blocks' | 'startedAt' | 'sampleInterval' | 'power'>,
+  appPaused?: readonly AppPause[],
+): TestRideEstimate {
+  return estimateFromRide(TESTS_BY_KIND[fact.test], {
+    ...ride,
+    firstBlock: fact.firstBlock,
+    // #3679: the number its steps were shares of.
+    thresholdWatts: fact.thresholdWatts,
+    // #3687: a refusal offers the test again from a starting point it had.
+    against: fact.against,
+    ...(appPaused === undefined ? {} : { appPaused }),
+  });
 }
 
 /**

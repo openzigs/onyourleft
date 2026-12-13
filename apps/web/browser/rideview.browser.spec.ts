@@ -3769,7 +3769,7 @@ for (const viewport of CADENCE_VIEWPORTS) {
 
 /*
  * #2307, the owner's ruling of 2026-11-07 (f): after a ramp test the offer's
- * two answers, *Set my threshold to 269 W* and *Keep my threshold as it is*,
+ * two answers, *Set my threshold to 269 W* and *Keep 250 W* (D2, #3834),
  * wrapped unevenly on a phone, one long and one short. They are the same
  * width now: stacked, each the offer's full width, where two do not fit.
  */
@@ -3789,7 +3789,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
       row: width(buttons[0]?.parentElement ?? null),
     };
   });
-  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep my threshold as it is']);
+  // D2, #3834: *Keep* names the threshold the rider has now (the harness's 250 W).
+  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep 250 W']);
   const [set = 0, keep = 0] = seen.widths;
   expect(Math.abs(set - keep)).toBeLessThanOrEqual(1);
   // Stacked on a phone, each the row's full width.
@@ -3801,7 +3802,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
  * #3687 — the threshold result made complete: a reading, three facts, the
  * two answers and when to test again; an "at least"; and "No estimate this
  * time" with its way on. At each size the issue names, in each state: one
- * primary (*Done*, or with no estimate the way on, D3 #3835), *Done* in view, the two
+ * primary (*Set my threshold to N W*, Owner decision D2 #3834, or with no
+ * estimate the way on, D3 #3835), *Done* in view, the two
  * answers are the same width (stacked on a phone), no sentence of the offer
  * is clipped, and every button and link in it is at least 48 × 48 CSS px.
  */
@@ -3864,7 +3866,26 @@ for (const state of ['ramp', 'at-least', 'refused'] as const) {
           'Done did not step down',
         ).toBe(true);
       } else {
-        expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+        // Owner decision D2 (#3834), superseding #3687's *Done* as the primary:
+        // *Set my threshold to N W* is the one primary, and *Done* steps down.
+        expect(seen.primaries.map((each) => each.name)).toEqual([
+          `Set my threshold to ${state === 'ramp' ? '269' : '375'} W`,
+        ]);
+        expect(
+          await page
+            .getByRole('button', { name: 'Done', exact: true })
+            .evaluate((button) => button.classList.contains('oyl-button--secondary')),
+          'Done did not step down',
+        ).toBe(true);
+        // D2's tablet check, "one tap sets it": on the owner's tablet *Set* is
+        // on the first screen, the answers drawn before the facts that explain them.
+        if (viewport === TABLET && text === 1) {
+          const set = seen.primaries[0];
+          expect(set?.bottom ?? Infinity, 'Set is below the fold').toBeLessThanOrEqual(
+            seen.viewportHeight,
+          );
+          expect(set?.top ?? -1, 'Set is above the viewport').toBeGreaterThanOrEqual(0);
+        }
       }
       // The offer is drawn after Done, so however tall it is it cannot push Done down.
       const doneButton = page.getByRole('button', { name: 'Done', exact: true });

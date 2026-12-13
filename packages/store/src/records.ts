@@ -46,6 +46,7 @@ import type {
   Seconds,
   SegmentSport,
   SegmentVisibility,
+  ThresholdTestKind,
   UnixSeconds,
   Watts,
   Wind,
@@ -681,6 +682,44 @@ export interface RideFacts {
    * be a different ride.
    */
   readonly groupRide?: GroupRideFact;
+  /**
+   * The threshold test this ride was ridden as — #3834, Owner decision D2:
+   * which test, where its blocks begin in {@link workoutBlocks}, and the
+   * number it was ridden against, so the ride's page works out the same
+   * estimate the Ride screen offered, from this ride's own blocks and power.
+   * Known only while riding, like {@link drafted}; absent for every other
+   * ride, and for one brought in from a file or recovered after a crash.
+   *
+   * Optional, so it stays off the migration path: a ride saved before #3834
+   * reads back with the field absent, and its page offers no estimate.
+   *
+   * ⚠️ **A fact that does not read is dropped whole, never the ride**, as
+   * {@link groupRide} is. @see ThresholdTestFact
+   */
+  readonly thresholdTest?: ThresholdTestFact;
+}
+
+/**
+ * What a ride kept of the threshold test it was ridden as — #3834. Words from
+ * a closed list and numbers, and no text.
+ */
+export interface ThresholdTestFact {
+  /** Which test (`@onyourleft/domain` §`THRESHOLD_TESTS`). */
+  readonly test: ThresholdTestKind;
+  /**
+   * Where the test's own rows begin in {@link RideFacts.workoutBlocks}: after
+   * those of any workout ridden earlier in the same recording. A whole number,
+   * nought or more.
+   */
+  readonly firstBlock: number;
+  /**
+   * The threshold the test was ridden against, in watts — its targets are
+   * shares of it, so a ramp's steps have a size. Absent where the ride did
+   * not say.
+   */
+  readonly thresholdWatts?: number;
+  /** What {@link thresholdWatts} was: the rider's own threshold, or a starting point (#3682). */
+  readonly against?: 'own' | 'starting-point';
 }
 
 /** The most entries a group ride's log holds: {@link GroupRideFact.log}. */

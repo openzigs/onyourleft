@@ -67,6 +67,7 @@ import type {
   ReplanRecord,
   RouteProfile,
   Seconds,
+  ThresholdTestKind,
   Workout,
   WorkoutBlock,
 } from '@onyourleft/domain';
@@ -89,6 +90,7 @@ import type {
   DraftSpan,
   GroupRideCorrection,
   GroupRideFact,
+  ThresholdTestFact,
   GroupRideLogEntry,
   GroupRidePress,
   PacerModelFact,
@@ -259,6 +261,13 @@ export interface PersistedRideFacts {
     routeId: unknown;
     position: unknown;
     wind?: { speedMetresPerSecond: unknown; fromBearing: unknown };
+  };
+  /** @see RideFacts.thresholdTest — #3834. Re-read whole on the way in and out: @see thresholdTestFactOf */
+  thresholdTest?: {
+    test: unknown;
+    firstBlock: unknown;
+    thresholdWatts?: unknown;
+    against?: unknown;
   };
 }
 
@@ -823,7 +832,49 @@ function toPersistedRideFacts(facts: RideFacts): PersistedRideFacts {
           }),
     };
   }
+  // #3834: the threshold test, through its reader on the way in too.
+  const test = thresholdTestFactOf(facts.thresholdTest);
+  if (test !== undefined) {
+    row.thresholdTest = {
+      test: test.test,
+      firstBlock: test.firstBlock,
+      ...(test.thresholdWatts === undefined ? {} : { thresholdWatts: test.thresholdWatts }),
+      ...(test.against === undefined ? {} : { against: test.against }),
+    };
+  }
   return row;
+}
+
+/** The threshold tests a ride can have been ridden as: `@onyourleft/domain` §`ThresholdTestKind`. */
+const THRESHOLD_TEST_FACT_KINDS: readonly ThresholdTestKind[] = ['ramp', 'twenty-minute'];
+
+/**
+ * A ride's threshold test (#3834) as it reads, or `undefined` — never a throw:
+ * a fact that does not read is dropped whole, never the ride. It reads when
+ * its test is one of the two, its first block is a whole number nought or
+ * more, its threshold (when it has one) a finite number above nought, and
+ * what that was ridden against (when it says) one of the two words.
+ */
+export function thresholdTestFactOf(value: unknown): ThresholdTestFact | undefined {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
+  const { test, firstBlock, thresholdWatts, against } = value as Record<string, unknown>;
+  if (!THRESHOLD_TEST_FACT_KINDS.includes(test as ThresholdTestKind)) return undefined;
+  if (typeof firstBlock !== 'number' || !Number.isInteger(firstBlock) || firstBlock < 0) {
+    return undefined;
+  }
+  if (
+    thresholdWatts !== undefined &&
+    (typeof thresholdWatts !== 'number' || !Number.isFinite(thresholdWatts) || thresholdWatts <= 0)
+  ) {
+    return undefined;
+  }
+  if (against !== undefined && against !== 'own' && against !== 'starting-point') return undefined;
+  return {
+    test: test as ThresholdTestKind,
+    firstBlock,
+    ...(thresholdWatts === undefined ? {} : { thresholdWatts }),
+    ...(against === undefined ? {} : { against }),
+  };
 }
 
 /** The longest route id a pacer log may name: **200** characters, far past a UUID's 36. */
@@ -1321,6 +1372,8 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
   const pacerModel = pacerModelOf(facts.pacerModel);
   // #3303: never a throw either. @see groupRideOf
   const groupRide = groupRideOf(facts.groupRide);
+  // #3834: never a throw either. @see thresholdTestFactOf
+  const thresholdTest = thresholdTestFactOf(facts.thresholdTest);
   return {
     ...(facts.ascent === undefined
       ? {}
@@ -1377,6 +1430,7 @@ function fromPersistedRideFacts(row: unknown): RideFacts {
     ...(facts.openWorld === undefined
       ? {}
       : { openWorld: decodedBoolean('activity.rideFacts.openWorld', facts.openWorld) }),
+    ...(thresholdTest === undefined ? {} : { thresholdTest }),
   };
 }
 
