@@ -2241,7 +2241,7 @@ export function createRideController(options: RideControllerOptions): RideContro
   /**
    * How many Request Controls the control client has been let send by itself
    * this ride — #4282, @see MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE. Reset when a
-   * ride starts ({@link RideController.start}); a rider's own press neither
+   * ride starts ({@link beginTheRidesTrainerControl}); a rider's own press neither
    * spends it nor gives it back.
    */
   let automaticReacquisitions = 0;
@@ -2262,7 +2262,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
   /**
    * The trainer whose control was taken from this app during the ride, after
-   * the rider had asked for it — #4297. Reset when a ride starts. A ride that
+   * the rider had asked for it — #4297. Reset when a ride starts
+   * ({@link beginTheRidesTrainerControl}). A ride that
    * ends with this trainer not holding control owes it a Stop
    * ({@link stopOwedTo}): once the allowance above is spent, nothing else
    * would send one.
@@ -2278,6 +2279,26 @@ export function createRideController(options: RideControllerOptions): RideContro
    * the top of the file).
    */
   let stopOwedTo: DeviceId | undefined;
+  /**
+   * What a ride starts with on the trainer-control side — #4282 and #4297: a
+   * fresh allowance of automatic re-acquires, no loss on record and no Stop
+   * owed. Called by BOTH ways into a ride, {@link RideController.start} and
+   * {@link RideController.continueRecovered}, and by nothing else, so the two
+   * cannot drift apart: a recovered ride that kept a loss from before it
+   * would end with a Request Control the rider never pressed, taking the
+   * machine back from another app (#4316's review).
+   *
+   * ⚠️ Dropping {@link stopOwedTo} here is the Maintainer decision of
+   * 2026-12-12 as written for a new ride: the next ride's trainer is asked for
+   * nothing it did not press (rule 2 at the top of the file). Kept, a debt
+   * would be paid by {@link wire} in the middle of the ride, which is a
+   * Request Control mid-ride. The debt's RELEASE_INCOMPLETE stays on screen.
+   */
+  const beginTheRidesTrainerControl = (): void => {
+    automaticReacquisitions = 0;
+    controlTakenDuringRide = undefined;
+    stopOwedTo = undefined;
+  };
   /**
    * Whether a forgotten device is, or may be, a trainer: paired as one, or
    * offering the control point (#718's second review, finding B — a trainer
@@ -3617,8 +3638,10 @@ export function createRideController(options: RideControllerOptions): RideContro
             // trainer the rider never took is not counted. No phase check:
             // a loss while idle or after the ride has stopped does set this,
             // and that is harmless. The only read is
-            // `releaseAtTheEndOfTheRide`, at the end of a ride, and `start()`
-            // clears this first, so such a loss is gone before any read.
+            // `releaseAtTheEndOfTheRide`, at the end of a ride, and every way
+            // into a ride (`start` and `continueRecovered`) clears this first
+            // through `beginTheRidesTrainerControl`, so such a loss is gone
+            // before any read.
             if (askedForByTheRider.has(connection.control)) {
               controlTakenDuringRide = id;
             }
@@ -5293,11 +5316,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       phase = 'recording';
       clock = now();
       liveRider = {};
-      // #4282: a new ride, a new allowance. @see mayReacquireControl
-      automaticReacquisitions = 0;
-      // #4297: and nothing owed from the last one. @see stopOwedTo
-      controlTakenDuringRide = undefined;
-      stopOwedTo = undefined;
+      // #4282, #4297: a new allowance, and nothing owed from the last ride.
+      beginTheRidesTrainerControl();
       const begun = recorder.start(clock);
       // #3616: a workout started before the recording — `startWorkout` with
       // the ride idle — is begun again here, at the chosen point, so its clock
@@ -5786,6 +5806,9 @@ export function createRideController(options: RideControllerOptions): RideContro
       manualFrom = courseUnder ? undefined : markOf(found);
       manualLapsTaken = false;
       lastManualLap = undefined;
+      // #4297: a recovered ride is a ride, and starts as `start` does — a loss
+      // while idle, or from the last ride, is not this ride's.
+      beginTheRidesTrainerControl();
       phase = 'paused';
       clock = now();
       saveState = 'unavailable';

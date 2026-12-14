@@ -271,8 +271,11 @@ describe('the cool-down: one press saves, and running out saves too — D1, #383
 
   it('runs out: one Stop, and no Request Control — the end of the ride owes nothing here (#4297)', async () => {
     // A regression pin, not an owed-Stop case: control lost pauses the
-    // workout, so a cool-down can only run out on a trainer this app holds,
-    // and the end of the ride falls through to the ordinary release.
+    // workout, so a cool-down can only run out while this app holds the
+    // trainer. The save comes a tick later; a loss between the cool-down
+    // running out and that tick would end the ride on the owed-Stop path,
+    // which is right, and is not what this rides. Here the end of the ride
+    // falls through to the ordinary release.
     const on = await riding('ramp-test');
     await rideTo(on, stepStarts(6) + 20);
     on.controller.finishTestEffort();

@@ -6876,6 +6876,95 @@ describe('a ride the tab died in the middle of is offered back — #212', () => 
     expect(rig.controller.getSnapshot().recoverable).toEqual([]);
     rig.controller.dispose();
   });
+
+  // #4316's review: `continueRecovered` is the other way into a ride, and it
+  // starts with the same #4282 / #4297 trainer-control state as `start`.
+  describe('a recovered ride starts with nothing on record about trainer control — #4297', () => {
+    const REQUEST_CONTROL = 0x00;
+    const opcodes = (rig: Bench): number[] => rig.written.map((octets) => octets[0] ?? -1);
+
+    /** Take control, then have it taken three times while idle: the allowance is spent. */
+    async function controlTakenWhileIdle(): Promise<Bench> {
+      const rig = benchWith({ reacquireControl: true });
+      await rig.controller.pair('trainer');
+      await rig.controller.requestTrainerControl();
+      for (let grab = 0; grab < 3; grab += 1) {
+        rig.permissionLost();
+        await flushMicrotasks(20);
+      }
+      expect(rig.trainerControl()?.hasControl()).toBe(false);
+      return rig;
+    }
+
+    it('ends with no Request Control for a loss from before the ride', async () => {
+      const id = await leaveAnInterruptedRide();
+      const rig = await controlTakenWhileIdle();
+      expect(await rig.controller.continueRecovered(recordingSessionId(id))).toBe(true);
+      await rig.controller.resume();
+      await ride(rig, 2);
+      rig.written.length = 0;
+
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      await flushMicrotasks(20);
+
+      // The trainer is another app's, and was before the ride: nothing the
+      // rider pressed asks for it back.
+      expect(opcodes(rig)).not.toContain(REQUEST_CONTROL);
+      expect(opcodes(rig)).toEqual([]);
+      expect(rig.trainerControl()?.hasControl()).toBe(false);
+      rig.controller.dispose();
+    });
+
+    it('has its own allowance of automatic re-acquires', async () => {
+      const id = await leaveAnInterruptedRide();
+      const rig = await controlTakenWhileIdle();
+      // The rider takes the trainer back before carrying on.
+      await rig.controller.requestTrainerControl();
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      expect(await rig.controller.continueRecovered(recordingSessionId(id))).toBe(true);
+      await rig.controller.resume();
+      rig.written.length = 0;
+
+      // Taken once during the ride: the client asks for it back by itself.
+      rig.permissionLost();
+      await flushMicrotasks(20);
+      expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      rig.controller.dispose();
+    });
+
+    it('drops a Stop owed by the last ride, as a new ride does: pairing mid-ride asks for nothing', async () => {
+      const id = await leaveAnInterruptedRide();
+      const rig = benchWith({ reacquireControl: true });
+      await rig.controller.pair('trainer');
+      await rig.controller.requestTrainerControl();
+      await rig.controller.start();
+      for (let grab = 0; grab < 3; grab += 1) {
+        rig.permissionLost();
+        await flushMicrotasks(20);
+      }
+      // The ride ends while another app keeps the machine: a Stop is owed.
+      rig.anotherAppKeepsControl(true);
+      rig.controller.armStop();
+      await rig.controller.confirmStop();
+      await flushMicrotasks(20);
+      expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+      rig.anotherAppKeepsControl(false);
+      expect(await rig.controller.startNewRide()).toBe(true);
+      expect(await rig.controller.continueRecovered(recordingSessionId(id))).toBe(true);
+      await rig.controller.resume();
+
+      rig.written.length = 0;
+      await rig.controller.unpair(TRAINER);
+      await rig.controller.pair('trainer');
+      await flushMicrotasks(40);
+
+      // A trainer paired during a ride is asked for nothing (rule 2).
+      expect(opcodes(rig)).toEqual([]);
+      rig.controller.dispose();
+    });
+  });
 });
 
 /**
