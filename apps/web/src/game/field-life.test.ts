@@ -237,6 +237,54 @@ describe('#3286 where field life stands', () => {
     expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_SPACING_METRES);
     expect(nearest).toBeLessThan(10);
   });
+
+  it('#4366: lays a bale in the same place whatever the window, where farmland overlaps', () => {
+    // Two `farmland` polygons overlap, the first in the corridor's order
+    // beginning just past a window's edge. A bale's middle in both lies in the
+    // first, as a herd is planned against it, from any window.
+    const edge = FIELD_LIFE_REACH_METRES;
+    const strip = site(
+      [
+        rectangle('farmland', edge + 1, 230, -500, 40_500),
+        rectangle('farmland', 170, 230, -500, 40_500),
+      ],
+      { road: () => Number.POSITIVE_INFINITY },
+    );
+    const key = (piece: FieldLife): string => `${String(piece.x)},${String(piece.z)}`;
+    const bales = (x: number, z: number): readonly FieldLife[] =>
+      fieldLifeAt(strip, x, z, x, z).pieces.filter((piece) => piece.kind === 'bale');
+    let compared = 0;
+    for (let z = 0; z <= 40_000; z += 2 * edge) {
+      const holding = new Set(bales(100, z).map(key));
+      for (const piece of bales(0, z)) {
+        expect(holding.has(key(piece))).toBe(true);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(20);
+  });
+
+  it('#4366: keeps a member its spacing from a bale of a cell whose edge is a bale’s spread off', () => {
+    // A bale lies up to 24 m from its middle, so up to that far past its own
+    // 70 m cell; a member within its spacing of one is further still from the
+    // cell. The place is one a search of this seed found: a member a bale's
+    // spread and a little more from the cell of a bale beside it.
+    const farm = site([rectangle('farmland', 1_000, 1_600, 2_900, 3_500)], {
+      seed: 40,
+      road: () => Number.POSITIVE_INFINITY,
+    });
+    const { pieces } = fieldLifeAt(farm, 1_300, 3_200, 1_300, 3_200);
+    const bales = pieces.filter((piece) => piece.kind === 'bale');
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const animal of pieces.filter((piece) => piece.kind !== 'bale')) {
+      for (const bale of bales) {
+        nearest = Math.min(nearest, Math.hypot(animal.x - bale.x, animal.z - bale.z));
+      }
+    }
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_SPACING_METRES);
+    // Non-vacuity: the bale the search found is drawn.
+    expect(bales.some((bale) => Math.hypot(bale.x - 1_282.1, bale.z - 3_286.9) < 0.1)).toBe(true);
+  });
 });
 
 describe('#3286 what a frame is handed', () => {
@@ -505,6 +553,25 @@ describe('#4366 herds on open ground no land use maps', () => {
       }
     }
     expect(compared).toBeGreaterThan(50);
+    // Further past it than a sheep spreads, and still within a cow's: a cow
+    // whose middle is in it reaches a member into the window, and the polygon
+    // keeps that herd off, as it does where no polygon is there to drop. The
+    // place is one a search of this seed found; the comparison proves it.
+    const ground = (landUse: readonly LandUseFeature[]): FieldLifeSite =>
+      site(landUse, { seed: 0, road: () => Number.POSITIVE_INFINITY }, (x) =>
+        x > 150 ? 'other' : 'wood',
+      );
+    const at = 4_438;
+    const beyond = ground([rectangle('stadium', edge + 12, 400, -500, 40_500)]);
+    const stays = new Set(fieldLifeAt(beyond, 0, at, 0, at).pieces.map(key));
+    const lost = fieldLifeAt(ground([]), 0, at, 0, at).pieces.filter(
+      (piece) => !stays.has(key(piece)),
+    );
+    expect(lost.length).toBeGreaterThan(0);
+    // A cow spreads 14 m at most from its middle.
+    for (const piece of lost) expect(piece.x).toBeGreaterThan(edge + 12 - 14);
+    const holds = new Set(fieldLifeAt(beyond, 100, at, 100, at).pieces.map(key));
+    for (const each of stays) expect(holds.has(each)).toBe(true);
   });
 
   it('grazes no herd round a middle in such a polygon, and no member on it, however narrow', () => {

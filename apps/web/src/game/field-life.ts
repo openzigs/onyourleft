@@ -365,6 +365,11 @@ function footprintKey(cellX: number, cellZ: number): number {
   return (cellX + 32_768) * 65_536 + (cellZ + 32_768);
 }
 
+/** A bale cell's key (#4366): a small integer for any cell within 2 293 km of the origin. */
+function baleCellKey(cellX: number, cellZ: number): number {
+  return (cellX + 32_768) * 65_536 + (cellZ + 32_768);
+}
+
 function footprintsIn(buildings: readonly BuildingFeature[]): Footprints {
   let held = footprintsOf.get(buildings);
   if (held === undefined) {
@@ -704,40 +709,32 @@ function cellMembers(
   for (const each of placed) found.push(each);
 }
 
-/** Every candidate of one grid's cells within the window about `(x, z)`. */
-function gridCandidates(
-  site: FieldLifeSite,
+/** The `fields` whose boxes come within `margin` of the window about `(x, z)`. */
+function fieldsNear(
   fields: readonly Field[],
-  plan: Plan,
-  grid: 1 | 2,
   x: number,
   z: number,
-): Candidate[] {
-  const found: Candidate[] = [];
-  const reach = FIELD_LIFE_REACH_METRES;
-  const near = fields.filter(
+  margin: number,
+): readonly Field[] {
+  const reach = FIELD_LIFE_REACH_METRES + margin;
+  return fields.filter(
     (field) =>
       field.maxX >= x - reach &&
       field.minX <= x + reach &&
       field.maxZ >= z - reach &&
       field.minZ <= z + reach,
   );
-  // Bales need a mapped field; a herd may stand on inferred ground (#4366).
-  if (near.length === 0 && grid === 2) return found;
-  // A member past the window is cut below, so a herd that puts one in it has
-  // its middle within a spread of the window, a cow's being the widest.
-  const margin = COW_HERD.spread;
-  const nearPlan: Plan = {
-    ...plan,
-    mapped: plan.mapped.filter(
-      (field) =>
-        field.maxX >= x - reach - margin &&
-        field.minX <= x + reach + margin &&
-        field.maxZ >= z - reach - margin &&
-        field.minZ <= z + reach + margin,
-    ),
-  };
-  const side = grid === 1 ? FIELD_HERD_CELL_METRES : FIELD_BALE_CELL_METRES;
+}
+
+/** Every candidate that `cell` gives of the cells of `side` within the window about `(x, z)`. */
+function windowCandidates(
+  side: number,
+  x: number,
+  z: number,
+  cell: (cellX: number, cellZ: number, found: Candidate[]) => void,
+): Candidate[] {
+  const found: Candidate[] = [];
+  const reach = FIELD_LIFE_REACH_METRES;
   for (
     let cellX = Math.floor((x - reach) / side);
     cellX <= Math.floor((x + reach) / side);
@@ -748,10 +745,27 @@ function gridCandidates(
       cellZ <= Math.floor((z + reach) / side);
       cellZ += 1
     ) {
-      cellMembers(site, near, nearPlan, grid, cellX, cellZ, found);
+      cell(cellX, cellZ, found);
     }
   }
   return found.filter((each) => Math.hypot(each.x - x, each.z - z) <= reach);
+}
+
+/** Every herd's member within the window about `(x, z)`. */
+function herdCandidates(
+  site: FieldLifeSite,
+  grazing: readonly Field[],
+  plan: Plan,
+  x: number,
+  z: number,
+): Candidate[] {
+  const near = fieldsNear(grazing, x, z, 0);
+  // A member past the window is cut, so a herd that puts one in it has its
+  // middle within a spread of the window, a cow's being the widest.
+  const nearPlan: Plan = { ...plan, mapped: fieldsNear(plan.mapped, x, z, COW_HERD.spread) };
+  return windowCandidates(FIELD_HERD_CELL_METRES, x, z, (cellX, cellZ, found) => {
+    cellMembers(site, near, nearPlan, 1, cellX, cellZ, found);
+  });
 }
 
 /**
@@ -774,23 +788,34 @@ export function fieldLifeAt(
   const footprints = footprintsIn(site.buildings);
   const baleFree: Plan = { lines, footprints, mapped: [], apart: () => true };
   // #4366: one `farmland` polygon holds herds and bales, so a herd's member
-  // keeps its spacing from every bale of the cells that could lie that near,
-  // planned once a call against every arable field, whatever the window.
+  // keeps its spacing from every bale of the cells that could lie that near.
+  // The bales drawn and the bales a herd is planned against are the same
+  // cells' members, each planned once a call.
+  const baleReach = BALE_FIELD.spread + FIELD_LIFE_SPACING_METRES;
+  // The arable fields any bale cell either asks could lie in: a herd's cell
+  // past the window, its spread, a bale's reach and a bale cell more. Every
+  // field whose box holds such a cell's middle is among them, so the field a
+  // cell's middle lies in is the one every arable field gives, whatever the window.
+  const nearArable = fieldsNear(
+    arable,
+    x,
+    z,
+    FIELD_HERD_CELL_METRES + COW_HERD.spread + baleReach + FIELD_BALE_CELL_METRES,
+  );
   const balesOfCell = new Map<number, readonly Candidate[]>();
   const balesIn = (cellX: number, cellZ: number): readonly Candidate[] => {
-    const key = footprintKey(cellX, cellZ);
+    const key = baleCellKey(cellX, cellZ);
     let held = balesOfCell.get(key);
     if (held === undefined) {
       const found: Candidate[] = [];
-      cellMembers(site, arable, baleFree, 2, cellX, cellZ, found);
+      cellMembers(site, nearArable, baleFree, 2, cellX, cellZ, found);
       held = found;
       balesOfCell.set(key, held);
     }
     return held;
   };
-  const baleReach = BALE_FIELD.spread + FIELD_LIFE_SPACING_METRES;
   const clearOfBales = (px: number, pz: number): boolean => {
-    if (arable.length === 0) return true;
+    if (nearArable.length === 0) return true;
     const side = FIELD_BALE_CELL_METRES;
     for (
       let cx = Math.floor((px - baleReach) / side);
@@ -817,10 +842,19 @@ export function fieldLifeAt(
       .slice(0, most)
       .map(({ each }) => each);
   const animals = nearest(
-    gridCandidates(site, grazing, { lines, footprints, mapped, apart: clearOfBales }, 1, x, z),
+    herdCandidates(site, grazing, { lines, footprints, mapped, apart: clearOfBales }, x, z),
     FIELD_ANIMALS_MAX,
   );
-  const bales = nearest(gridCandidates(site, arable, baleFree, 2, x, z), FIELD_BALES_MAX);
+  // Bales need a mapped field; a herd may stand on inferred ground (#4366).
+  const bales =
+    nearArable.length === 0
+      ? []
+      : nearest(
+          windowCandidates(FIELD_BALE_CELL_METRES, x, z, (cellX, cellZ, found) => {
+            for (const bale of balesIn(cellX, cellZ)) found.push(bale);
+          }),
+          FIELD_BALES_MAX,
+        );
   if (animals.length === 0 && bales.length === 0) return NO_FIELD_LIFE;
   const fromRider = (each: Candidate): number => Math.hypot(each.x - riderX, each.z - riderZ);
   const nearOnes = new Set(
