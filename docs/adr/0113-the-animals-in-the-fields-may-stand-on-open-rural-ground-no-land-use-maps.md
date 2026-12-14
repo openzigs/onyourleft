@@ -1,8 +1,10 @@
 # ADR 0113: The animals in the fields may stand on open rural ground no land use maps
 
-- **Status**: **Proposed, 2026-12-14**, for the owner, in the pull request for
-  [#4366](https://github.com/openzigs/onyourleft/issues/4366). D-4's questions are the owner's to
-  answer. Until it is accepted, the pull request that writes it waits on the owner and does not merge
+- **Status**: **Accepted, 2026-12-14**, by the owner, as written, in pull request
+  [#4372](https://github.com/openzigs/onyourleft/pull/4372) for #4366, with D-4's questions answered as
+  recommended: Q1, yes, open ground no land use maps needs this ADR; Q2, yes, mapped `farmland` is
+  a mapped field; Q3, yes, the use widens to the animals in the fields, mapped or inferred; Q4,
+  accept. It was **Proposed, 2026-12-14**, earlier the same day
 - **Date**: 2026-12-14
 - **Deciders**: **the owner**, who answers D-4. **The author** wrote the wording and the numbers,
   and marks each point no ruling states as *the author's proposal*
@@ -87,12 +89,12 @@ From acceptance, the *For* cell of the Quaternius row reads:
 
 ### D-4 — Questions for the owner
 
-| # | Question | Recommendation |
-|---|---|---|
-| Q1 | Do herds standing on open ground no land use maps need this ADR, being outside *"the animals in the mapped fields"* as ADR 0107 bounds it? | **Yes.** It is the reading ADR 0107 Q1 accepted: the *For* column is a scope |
-| Q2 | Is mapped `farmland` inside *"the mapped fields"*, so that herds there need no ruling beyond this one? | **Yes.** It is a mapped field; it is asked so that acceptance settles it |
-| Q3 | Widen the use to the animals in the fields, mapped or inferred, as D-1 words it? | **Yes.** Without it no US rural route shows an animal (spike 0031) |
-| Q4 | Accept this ADR as written? | **Yes**, with Q1 to Q3 as recommended |
+| # | Question | Recommendation | The owner's answer, 2026-12-14 |
+|---|---|---|---|
+| Q1 | Do herds standing on open ground no land use maps need this ADR, being outside *"the animals in the mapped fields"* as ADR 0107 bounds it? | **Yes.** It is the reading ADR 0107 Q1 accepted: the *For* column is a scope | **Yes**, as recommended |
+| Q2 | Is mapped `farmland` inside *"the mapped fields"*, so that herds there need no ruling beyond this one? | **Yes.** It is a mapped field; it is asked so that acceptance settles it | **Yes**, as recommended |
+| Q3 | Widen the use to the animals in the fields, mapped or inferred, as D-1 words it? | **Yes.** Without it no US rural route shows an animal (spike 0031) | **Yes**, as recommended |
+| Q4 | Accept this ADR as written? | **Yes**, with Q1 to Q3 as recommended | **Yes**: accepted as written |
 
 ## Consequences
 
