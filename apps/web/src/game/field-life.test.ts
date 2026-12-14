@@ -10,12 +10,24 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { LandUseFeature, StreetFeature } from '@onyourleft/map-features';
+import {
+  NO_BUILDING_FIELDS,
+  type BuildingFeature,
+  type LandUseFeature,
+  type StreetFeature,
+} from '@onyourleft/map-features';
 
 import {
   FIELD_ANIMALS_MAX,
   FIELD_ANIMALS_NEAR_MAX,
   FIELD_BALES_MAX,
+  FIELD_HERD_CELL_METRES,
+  FIELD_HERD_INFERRED_SHARE,
+  FIELD_HERD_SHARE,
+  FIELD_INFERRED_FOOTPRINT_REACH_METRES,
+  FIELD_INFERRED_MOST_FOOTPRINTS,
+  FIELD_INFERRED_TOWN_CLEAR_METRES,
+  FIELD_LIFE_BUILDING_CLEAR_METRES,
   FIELD_LIFE_EDGE_METRES,
   FIELD_LIFE_NEAR_METRES,
   FIELD_LIFE_REACH_METRES,
@@ -39,13 +51,24 @@ function rectangle(kind: string, x0: number, x1: number, z0: number, z1: number)
   };
 }
 
+/** A building's footprint, `x` from `x0` to `x1` and `z` from `z0` to `z1`. */
+function footprint(x0: number, x1: number, z0: number, z1: number): BuildingFeature {
+  return {
+    kind: 'building',
+    heightMetres: null,
+    minHeightMetres: null,
+    ...NO_BUILDING_FIELDS,
+    rings: [Float32Array.from([x0, z0, x1, z0, x1, z1, x0, z1])],
+  };
+}
+
 /** A meadow from 8 m off the road to 300 m, the first kilometre, on the `+x` side. */
 const MEADOW = rectangle('meadow', 8, 300, 0, 1_000);
 
 /** The same, arable, on the `−x` side. */
 const ARABLE = rectangle('farmland', -300, -8, 0, 1_000);
 
-/** A site of `landUse`, the mask `farmland` everywhere but where `other` says. */
+/** A site of `landUse`, the mask `farmland` everywhere but where `other` says, and no built-up land. */
 function site(
   landUse: readonly LandUseFeature[],
   more: Partial<FieldLifeSite> = {},
@@ -54,7 +77,13 @@ function site(
   return {
     seed: 3_286,
     landUse,
-    land: { classAt: (x, z) => other(x, z) ?? 'farmland' },
+    land: {
+      classAt: (x, z) => other(x, z) ?? 'farmland',
+      builtUpDistances: (_points, count, into) => {
+        into.fill(Number.POSITIVE_INFINITY, 0, count);
+      },
+    },
+    buildings: [],
     streets: [],
     paths: [],
     road: (x) => Math.abs(x),
@@ -84,10 +113,14 @@ describe('#3286 where field life stands', () => {
   const animals = pieces.filter((piece) => piece.kind !== 'bale');
   const bales = pieces.filter((piece) => piece.kind === 'bale');
 
-  it('grazes animals well inside the meadow and lays bales well inside the farmland', () => {
+  it('grazes animals well inside the meadow and the farmland, and lays bales well inside the farmland', () => {
     expect(animals.length).toBeGreaterThan(40);
     expect(bales.length).toBeGreaterThan(10);
-    for (const animal of animals) expect(inside(animal, 8, 300)).toBe(true);
+    // Since #4366 a herd grazes mapped farmland too.
+    expect(animals.some((animal) => inside(animal, 8, 300))).toBe(true);
+    expect(animals.some((animal) => inside(animal, -300, -8))).toBe(true);
+    for (const animal of animals)
+      expect(inside(animal, 8, 300) || inside(animal, -300, -8)).toBe(true);
     for (const bale of bales) expect(inside(bale, -300, -8)).toBe(true);
   });
 
@@ -162,6 +195,7 @@ describe('#3286 where field life stands', () => {
   });
 
   it('grazes nothing on any other mapped kind, and lays no bale on a meadow', () => {
+    // The mask says `farmland` everywhere here, so no ground is inferred open (#4366).
     for (const kind of ['residential', 'forest', 'park', 'heath', 'orchard']) {
       expect(fieldLifeAt(site([rectangle(kind, 8, 300, 0, 1_000)]), 0, 500, 0, 460)).toBe(
         NO_FIELD_LIFE,
@@ -169,9 +203,16 @@ describe('#3286 where field life stands', () => {
     }
     expect(fieldLifeAt(site([]), 0, 500, 0, 460)).toBe(NO_FIELD_LIFE);
     expect(along(site([MEADOW])).every((piece) => piece.kind !== 'bale')).toBe(true);
-    expect(along(site([ARABLE])).every((piece) => piece.kind === 'bale')).toBe(true);
     // Grassland grazes as a meadow does.
     expect(along(site([rectangle('grassland', 8, 300, 0, 1_000)])).length).toBeGreaterThan(20);
+  });
+
+  it('#4366: grazes herds on mapped farmland as well as baling it, each well inside it', () => {
+    const farmed = along(site([ARABLE]));
+    const herds = farmed.filter((piece) => piece.kind !== 'bale');
+    expect(herds.length).toBeGreaterThan(20);
+    expect(farmed.some((piece) => piece.kind === 'bale')).toBe(true);
+    for (const piece of farmed) expect(inside(piece, -300, -8)).toBe(true);
   });
 });
 
@@ -229,5 +270,200 @@ describe('#3286 what a frame is handed', () => {
     expect(new Set(animals.map((piece) => fieldLifeLook(piece, 4))).size).toBeGreaterThan(1);
     expect(fieldLifeLook({ look: 7 }, 4)).toBe(3);
     expect(fieldLifeLook({ look: 7 }, 0)).toBe(0);
+  });
+});
+
+describe('#4366 herds on open ground no land use maps', () => {
+  /** A site of no land use whose mask reads `classAt`, with `more` over it. */
+  const open = (
+    classAt: (x: number, z: number) => LandClass = () => 'other',
+    more: Partial<FieldLifeSite> = {},
+  ): FieldLifeSite => site([], more, classAt);
+  const animalsOf = (on: FieldLifeSite): readonly FieldLife[] =>
+    along(on).filter((piece) => piece.kind !== 'bale');
+  const OPEN = animalsOf(open());
+  /** Whether the mask reads `other` at a piece and at the four points its edge distance from it. */
+  const wellInsideOther = (classAt: (x: number, z: number) => LandClass, piece: FieldLife) =>
+    [
+      [0, 0],
+      [FIELD_LIFE_EDGE_METRES, 0],
+      [-FIELD_LIFE_EDGE_METRES, 0],
+      [0, FIELD_LIFE_EDGE_METRES],
+      [0, -FIELD_LIFE_EDGE_METRES],
+    ].every(([dx, dz]) => classAt(piece.x + (dx as number), piece.z + (dz as number)) === 'other');
+
+  it('grazes herds there, back from the road, and lays no bale', () => {
+    expect(OPEN.length).toBeGreaterThan(10);
+    expect(new Set(OPEN.map((piece) => piece.kind))).toStrictEqual(new Set(['cow', 'sheep']));
+    expect(along(open()).every((piece) => piece.kind !== 'bale')).toBe(true);
+    for (const piece of OPEN) {
+      expect(Math.abs(piece.x)).toBeGreaterThanOrEqual(FIELD_LIFE_ROAD_CLEAR_METRES);
+    }
+  });
+
+  it('grazes it at its named share of a mapped meadow’s herds', () => {
+    // A strip 70 m wide and 6 km long, so no frame meets its cap: open ground,
+    // and the same strip mapped as a meadow. A herd wears one coat, so a coat
+    // is a herd.
+    const strip = (x: number): boolean => x > 30 && x < 100;
+    const herds = (on: FieldLifeSite): number => {
+      const looks = new Set<number>();
+      for (let z = 0; z <= 6_000; z += 50) {
+        for (const piece of fieldLifeAt(on, 0, z, 0, z - 40).pieces) looks.add(piece.look);
+      }
+      return looks.size;
+    };
+    const inferred = herds(open((x) => (strip(x) ? 'other' : 'wood')));
+    const mapped = herds(
+      site([rectangle('meadow', 30, 100, -500, 6_500)], {}, (x) => (strip(x) ? undefined : 'wood')),
+    );
+    expect(mapped).toBeGreaterThan(30);
+    const named = FIELD_HERD_INFERRED_SHARE / FIELD_HERD_SHARE;
+    expect(named).toBeCloseTo(0.3, 5);
+    expect(inferred / mapped).toBeGreaterThan(named * 0.6);
+    expect(inferred / mapped).toBeLessThan(named * 1.4);
+  });
+
+  it('stands none on, or within its edge distance of, a wood, water, a park or built-up land', () => {
+    const classAt = (x: number, z: number): LandClass =>
+      x > 60 && x < 120
+        ? 'wood'
+        : x < -60 && x > -120
+          ? 'water'
+          : z > 400 && z < 470
+            ? 'park'
+            : x < -150
+              ? 'built-up'
+              : z > 800
+                ? 'unknown'
+                : 'other';
+    const kept = animalsOf(open(classAt));
+    expect(kept.length).toBeGreaterThan(5);
+    for (const piece of kept) expect(wellInsideOther(classAt, piece)).toBe(true);
+    // Non-vacuity: herds graze up to the edges of the wood and the water.
+    const besideAnEdge = (piece: FieldLife): boolean =>
+      [60, 120].some((edge) => Math.abs(Math.abs(piece.x) - edge) < 10);
+    expect(kept.filter(besideAnEdge).length).toBeGreaterThan(2);
+  });
+
+  it('grazes a herd only round a middle on open ground, never spilling onto it from a wood', () => {
+    // Islands of open ground 24 m square at the corner of every herd cell, wood
+    // between: a herd's middle falls on one in (24 / 60)² of the cells.
+    const island = (v: number): boolean =>
+      ((v % FIELD_HERD_CELL_METRES) + FIELD_HERD_CELL_METRES) % FIELD_HERD_CELL_METRES < 24;
+    const classAt = (x: number, z: number): LandClass =>
+      island(x) && island(z) ? 'other' : 'wood';
+    const on = open(classAt, { road: () => Number.POSITIVE_INFINITY });
+    const looks = new Set<number>();
+    let cells = 0;
+    // 80 km of windows that do not overlap, for a count well clear of chance.
+    for (let z = 0; z <= 80_000; z += 2 * FIELD_LIFE_REACH_METRES) {
+      for (const piece of fieldLifeAt(on, 0, z, 0, z).pieces) {
+        expect(wellInsideOther(classAt, piece)).toBe(true);
+        looks.add(piece.look);
+      }
+      cells += (Math.PI * FIELD_LIFE_REACH_METRES ** 2) / FIELD_HERD_CELL_METRES ** 2;
+    }
+    // At most the herds whose middle is on an island (some put no member on
+    // it), and none from the wood round it: measured 106 of 135 so, and 163
+    // with a herd's middle allowed in the wood.
+    const onIslands = cells * FIELD_HERD_INFERRED_SHARE * (24 / FIELD_HERD_CELL_METRES) ** 2;
+    expect(looks.size).toBeGreaterThan(onIslands / 2);
+    expect(looks.size).toBeLessThan(onIslands);
+  });
+
+  it('stands none on or beside a mapped building', () => {
+    // Footprints where open ground's animals stand with none there.
+    const stood = OPEN.filter((_, index) => index % 4 === 0);
+    expect(stood.length).toBeGreaterThan(2);
+    const buildings = stood.map(({ x, z }) => footprint(x - 4, x + 4, z - 6, z + 6));
+    const kept = animalsOf(open(undefined, { buildings }));
+    expect(kept.length).toBeGreaterThan(5);
+    for (const piece of kept) {
+      for (const { x, z } of stood) {
+        const ox = Math.max(Math.abs(piece.x - x) - 4, 0);
+        const oz = Math.max(Math.abs(piece.z - z) - 6, 0);
+        expect(Math.hypot(ox, oz)).toBeGreaterThanOrEqual(FIELD_LIFE_BUILDING_CLEAR_METRES);
+      }
+    }
+    // The same rule in a mapped meadow.
+    const meadow = along(site([MEADOW]));
+    const inMeadow = meadow.filter((_, index) => index % 4 === 0);
+    const fenced = along(
+      site([MEADOW], {
+        buildings: inMeadow.map(({ x, z }) => footprint(x - 1, x + 1, z - 1, z + 1)),
+      }),
+    );
+    for (const piece of fenced) {
+      for (const { x, z } of inMeadow) {
+        expect(Math.hypot(piece.x - x, piece.z - z)).toBeGreaterThanOrEqual(
+          FIELD_LIFE_BUILDING_CLEAR_METRES,
+        );
+      }
+    }
+  });
+
+  it('keeps a herd’s middle its distance from built-up land, mapped or inferred', () => {
+    // Built-up land from x = 150: everything nearer than it is still `other`.
+    const town = 150;
+    const kept = animalsOf(
+      open((x) => (x >= town ? 'built-up' : 'other'), {
+        land: {
+          classAt: (x) => (x >= town ? 'built-up' : 'other'),
+          builtUpDistances: (points, count, into) => {
+            for (let at = 0; at < count; at += 1) {
+              into[at] = Math.max(0, town - (points[at * 2] as number));
+            }
+          },
+        },
+      }),
+    );
+    expect(kept.length).toBeGreaterThan(5);
+    // A herd spreads 14 m at most from its middle.
+    for (const piece of kept)
+      expect(piece.x).toBeLessThan(town - FIELD_INFERRED_TOWN_CLEAR_METRES + 14);
+    // Non-vacuity: with no town, the same ground has herds there.
+    expect(
+      OPEN.some(
+        (piece) => piece.x > town - FIELD_INFERRED_TOWN_CLEAR_METRES + 14 && piece.x < town,
+      ),
+    ).toBe(true);
+  });
+
+  it('grazes none where more footprints than a farmstead’s stand round the herd’s middle', () => {
+    // A cluster of footprints out on the open ground, each a metre square.
+    const at = { x: -100, z: 500 };
+    const cluster = (count: number, kind: 'building' | 'building_part' = 'building') =>
+      Array.from({ length: count }, (_, index) => ({
+        ...footprint(at.x + index * 2, at.x + index * 2 + 1, at.z, at.z + 1),
+        kind,
+      }));
+    const reach = FIELD_INFERRED_FOOTPRINT_REACH_METRES - 14;
+    const near = (pieces: readonly FieldLife[]) =>
+      pieces.filter((piece) => Math.hypot(piece.x - at.x, piece.z - at.z) < reach);
+    // A farmstead's worth: herds round it still.
+    const farmstead = cluster(FIELD_INFERRED_MOST_FOOTPRINTS);
+    expect(near(animalsOf(open(undefined, { buildings: farmstead }))).length).toBeGreaterThan(0);
+    // A building's parts repeat it and are not counted.
+    expect(
+      near(
+        animalsOf(open(undefined, { buildings: [...farmstead, ...cluster(5, 'building_part')] })),
+      ).length,
+    ).toBeGreaterThan(0);
+    // One more, and none within the reach of them.
+    const street = cluster(FIELD_INFERRED_MOST_FOOTPRINTS + 1);
+    expect(near(animalsOf(open(undefined, { buildings: street })))).toHaveLength(0);
+  });
+
+  it('grazes none where the ground is not covered, as with no corridor', () => {
+    expect(
+      fieldLifeAt(
+        open(() => 'unknown'),
+        0,
+        500,
+        0,
+        460,
+      ),
+    ).toBe(NO_FIELD_LIFE);
   });
 });
