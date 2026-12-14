@@ -59,11 +59,14 @@
  * Built once a corridor as plan-only chunks of at most
  * {@link FOOTWAY_CHUNK_SEGMENTS} segments; a chunk's edges and clearances are
  * read the first time it comes within {@link FOOTWAY_DRAW_METRES} of the
- * camera, and never again. Its heights are read off every frame's ground (one
- * pass for every chunk drawn), and the piece last drawn is handed over again
- * while every vertex of it is within {@link FOOTWAY_GROUND_HOLD_METRES} of
- * them: the ground's rows move with the rider, and a piece rebuilt for every
- * millimetre would re-upload the belt every frame. A frame draws the chunks
+ * camera, and never again. Its heights are read off the frame's ground mesh
+ * every frame (one pass for every chunk drawn), and the piece last drawn is
+ * handed over untouched while every vertex of it is within
+ * {@link FOOTWAY_GROUND_HOLD_METRES} of them. Past that, the same piece has its
+ * heights rewritten in place: the ground's rows move with the rider, and a
+ * new piece for every drift would re-merge and re-upload the whole belt. A
+ * new piece is built only when the chunk's streets or ground cover change.
+ * A frame draws the chunks
  * and zebras within that reach, nearest first, up to
  * {@link FOOTWAY_FRAME_TRIANGLES} — one mesh and one draw call
  * (`three-renderer.ts` §`FootwayBelt`), on the ground as the side roads
@@ -148,7 +151,7 @@ export const FOOTWAY_LIFT_METRES = 0.04;
  * How far the drawn ground under a vertex may move from where the piece
  * holding it was laid, in metres, before the piece's heights are rewritten:
  * **0.02** — #4333. Half {@link FOOTWAY_LIFT_METRES}, so a ribbon always lies
- * between 2 and 6 cm over the ground the frame draws, never under it. The
+ * between 2 and 6 cm over the frame's ground mesh, never under it. The
  * rows of the ground slide with the rider, so on relief this is passed in most
  * frames: the piece is rewritten **in place** (its `revision` rises), never
  * built again, which would re-merge and re-upload every footway in reach.
@@ -182,21 +185,25 @@ export const ZEBRA_MERGE_METRES = 2 * ZEBRA_LENGTH_METRES;
 /** One drawn surface: a chunk of a footway's ribbon or one zebra. */
 export interface FootwayPiece {
   readonly kind: FootwaySurfaceKind;
-  /** `x, y, z` a vertex, in the corridor frame. */
+  /**
+   * `x, y, z` a vertex, in the corridor frame. ⚠️ Not frozen (#4333): the
+   * module that built a ribbon piece rewrites its heights **in place** when
+   * the ground under it moves, and raises {@link FootwayPiece.revision}. So
+   * only the current frame may hold a piece: a copy kept from an earlier
+   * frame may since have been rewritten. Read it within the frame, or copy it.
+   */
   readonly positions: Float32Array;
   /** Linear `r, g, b` a vertex. */
   readonly colours: Float32Array;
   readonly indices: Uint32Array;
   /**
    * #4333: counts the times `positions` was rewritten in place, to follow the
-   * ground. The same piece with a new revision keeps its colours and indices,
-   * so a belt rewrites its positions alone.
+   * ground. Not readonly, since this module raises it on every rewrite. The
+   * same piece with a new revision keeps its colours and indices, so a belt
+   * rewrites its positions alone. Only this module writes it.
    */
-  readonly revision: number;
+  revision: number;
 }
-
-/** A {@link FootwayPiece} as the module that owns it rewrites it. */
-type MutablePiece = { -readonly [K in keyof FootwayPiece]: FootwayPiece[K] };
 
 /** No footways: a frame with no corridor, or with the lever off. */
 export const NO_FOOTWAYS: readonly FootwayPiece[] = [];
@@ -594,7 +601,7 @@ function pieceOf(
   ) {
     if (known.piece === undefined || withinHold(known.heights, heights)) return known.piece;
     // #4333: the same ground cover, the ground itself moved: the same piece, its heights rewritten.
-    const piece = known.piece as MutablePiece;
+    const piece = known.piece;
     const positions = piece.positions;
     for (let vertex = 0; vertex < known.from.length; vertex += 1) {
       const from = heights[known.from[vertex] as number] as number;
