@@ -220,6 +220,7 @@ import {
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
+import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -1280,6 +1281,30 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ),
       riderDistance,
     ),
+    // #4365: the traffic lights where the map has signals near the route,
+    // along this frame's road, off its side roads and its driveways —
+    // scenery, which nothing but the drawing reads.
+    ...(input.worldCorridor === undefined
+      ? {}
+      : {
+          signalPosts: nearestTrafficLights(
+            trafficLightsClearOf(
+              trafficLightsAt(
+                input.profile,
+                input.origin,
+                seed,
+                input.worldCorridor,
+                (corridor.centre[0] as CorridorPoint).along,
+                (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+                input.landClass ?? NO_LAND_CLASS,
+              ),
+              sideRoads,
+              SCENERY_CLEARANCE,
+              input.mappedBuildings,
+            ),
+            riderDistance,
+          ),
+        }),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.

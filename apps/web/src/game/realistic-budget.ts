@@ -1569,6 +1569,48 @@ export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
 export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
 
 /**
+ * The most triangles a frame's traffic lights may submit — #4365: **448**,
+ * the belt's room (`traffic-lights.ts` §`TRAFFIC_LIGHTS_PER_FRAME`, 16) at one
+ * light's triangles as `three-renderer.ts` §`signalPostGeometry` builds it,
+ * 28: a pole's four sides and its top, a housing's six faces and three lamps.
+ *
+ * A light is in the roadside class — a lamp post, a barrier, a sign — and is
+ * held to its {@link REALISTIC_TRIANGLES} `roadside` figure of 240 a model,
+ * which at 28 it is far inside. It carries no file and no texture: its paint
+ * is in its vertex colours.
+ *
+ * ⚠️ **Not a raise of any ceiling.** The frame's
+ * {@link REALISTIC_FRAME_TRIANGLES} is unchanged, and
+ * `realistic-budget.test.ts` adds this term to the fullest frame the caps
+ * allow, every other term with it. An optional belt (`quality.ts`
+ * §`SCENERY_STOPS_AT`): rung 2 sheds it with the parked cars.
+ *
+ * @test-facing held by `realistic-budget.test.ts`, which prices the belt's
+ * room at the geometry the renderer builds; the product builds the belt and
+ * does not read this number
+ */
+export const REALISTIC_TRAFFIC_LIGHT_TRIANGLES = 448;
+
+/**
+ * The draw calls a frame's traffic lights may add — #4365: **1**, one
+ * instanced mesh however many lights (`three-renderer.ts`
+ * §`SignalPostBelt`), and none on a frame that carries no light.
+ *
+ * ⚠️ **Not a call on any frozen frame.** A light stands only where the map
+ * has a signal (`traffic-lights.ts`), so the procedural village, the wooded
+ * frame and the Delivery and lap-race villages, which read no map, never
+ * build the belt, and {@link REALISTIC_VILLAGE_DRAW_CALLS} and
+ * {@link REALISTIC_WOODED_DRAW_CALLS} do not move. The call is spent on
+ * mapped land, which no frozen ceiling holds, as the parked cars' is
+ * ({@link REALISTIC_PARKED_CAR_DRAW_CALLS}).
+ *
+ * @test-facing held by `traffic-lights-belt.test.ts`, which counts the meshes
+ * the belt adds to a scene; nothing in the product applies a draw-call
+ * ceiling at run time
+ */
+export const REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS = 1;
+
+/**
  * The most triangles a frame's village streets may add — #1535's pavements,
  * #1564's paths to the front doors and #1536's street furniture: **34 304**
  * in the realistic world since the owner's ruling of 2026-11-05 on #1274

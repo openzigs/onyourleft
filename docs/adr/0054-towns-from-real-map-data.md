@@ -816,3 +816,26 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   unchanged: D-2 and D-3.5, because a preset ships no corridor and its corridor, when the
   realistic world is chosen, is read and kept like any route's; and D-3.6's corridor key. This
   entry is a pointer and changes nothing here.
+- **2026-12-14** — **PROPOSED, pending the owner's approval on
+  [#4365](https://github.com/openzigs/onyourleft/issues/4365): a `pois` point that is a traffic
+  signal is kept as its kind and its point, and a light is drawn at the roadside for it.** The
+  2026-11-21 entry for #2975 says a POI's *"point itself is never handed out or stored"*. From this
+  date that holds for every POI but one kind: a point whose `kind` is `traffic_signals` (an OSM
+  `highway=traffic_signals` node, which Protomaps v4 writes into `pois` at z15; measured on four
+  downtown z15 tiles of `basemap-us-oyl-20261031` on 2026-12-14, 31 to 94 a tile) is kept by
+  `packages/map-features` (`schema.ts` §`SIGNAL_KINDS`) as **that kind and its point and nothing
+  else**: no name, `kind_detail` or id is decoded, a point in a tile's buffer is left to the tile
+  that holds it, and at most 512 are kept a tile. `apps/web/src/game/world-data/corridor.ts` packs
+  them (packed version 10, `CORRIDOR_READER_VERSION` 11, so a row of either build is read again by
+  the other and no Dexie schema changes), and `apps/web/src/game/traffic-lights.ts` stands a light
+  behind the kerb on the rider's right before each signal the route passes, drawn with a fixed
+  look. **Scenery only**: nothing but the frame and the drawing reads a signal, and no rider, pacer,
+  bot, score, announcer or trainer stops for one. D-3.3's sentence reads, from this entry, as the
+  2026-11-21 entries left it, followed by *", and the traffic signals' points, each with its kind"*.
+  The tile build is unchanged, and no paid service is added (ADR 0036). What still stands,
+  unchanged: D-2.1, D-2.3 to D-2.5 (no tile is fetched that was not, and one module makes the read),
+  D-3.1 to D-3.6, including that the store never leaves the device (D-3.5;
+  `apps/web/src/transfer/world-corridor-not-exported.test.ts` now packs decoded signals too), D-4
+  and D-5.7: the world still names no place. **Status: proposed, in force only when the owner
+  approves #4365's look and a moving-ride tablet frame check**; the PR is not to be merged before
+  that, and this entry is to be corrected or struck there if the ruling differs.

@@ -362,6 +362,8 @@ describe('decodeTile returns only the fields P-4 names', () => {
         'roadValuesDefaulted',
         // #2975: a footprint's POI class, and nothing else of a POI.
         'poi',
+        // #4365: the traffic signals, each a kind and a point.
+        'signals',
         // #1789: the building fields, from the one list.
         ...BUILDING_FIELD_NAMES,
       ];

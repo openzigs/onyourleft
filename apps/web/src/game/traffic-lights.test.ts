@@ -1,0 +1,345 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * Traffic lights where the map has signals — #4365. Read from the placement
+ * (`traffic-lights.ts`) and from the frame the scene hands the view
+ * (`scene.ts` §`sceneFrame`), the path the drawing reads them by; and held to
+ * scenery: nothing but the frame and the drawing imports the module.
+ */
+
+import { readdirSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { metres, type RouteProfile } from '@onyourleft/domain';
+import type { SignalFeature, StreetFeature } from '@onyourleft/map-features';
+
+import { forbiddenInTheTree, plantedOver, seamViolations } from './cannot-reach-trainer-testing';
+import { onSideRoad, SIDE_ROAD_STRUCTURE_MARGIN_METRES } from './cross-streets';
+import { nearestOnDrawnRoad } from './road-grid';
+import {
+  circuitRoute,
+  levelHairpinRoute,
+  northRoute,
+  OUT_AND_BACK_NORTH_METRES,
+  outAndBackRoute,
+} from './route-fixtures-testing';
+import { sceneFrame } from './scene';
+import { atStartLine } from './simulation';
+import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
+import {
+  nearestTrafficLights,
+  NO_TRAFFIC_LIGHTS,
+  routeTrafficLights,
+  TRAFFIC_LIGHT_FOOTPRINT,
+  TRAFFIC_LIGHT_LATERAL_METRES,
+  TRAFFIC_LIGHT_MERGE_METRES,
+  TRAFFIC_LIGHT_REACH_METRES,
+  TRAFFIC_LIGHT_SETBACK_METRES,
+  TRAFFIC_LIGHTS_PER_FRAME,
+  trafficLightsAt,
+  type SignalPost,
+} from './traffic-lights';
+import type { WorldCorridor } from './world-data/corridor';
+
+const SEED = 7;
+const ROUTE = northRoute(3_000, () => 10);
+const ORIGIN = corridorOrigin(ROUTE);
+
+/** A signal on the drawn road `along` metres in, `across` metres to the rider's right of it. */
+function signalAt(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  along: number,
+  across = 0,
+): SignalFeature {
+  const here = drawnRoadFrame(profile, origin, along);
+  if (here === undefined) throw new Error(`no road at ${String(along)}`);
+  return {
+    kind: 'traffic_signals',
+    x: here.x + here.normalX * across,
+    z: here.z + here.normalZ * across,
+  };
+}
+
+function corridorOf(
+  origin: CorridorOrigin,
+  signals: readonly SignalFeature[] | undefined,
+  streets: readonly StreetFeature[] = [],
+): WorldCorridor {
+  return {
+    routeId: 'traffic-lights-fixture',
+    origin,
+    covered: () => true,
+    coveredBoxes: [{ minX: -3_000, maxX: 3_000, minZ: -3_000, maxZ: 3_500 }],
+    landUse: [],
+    buildings: [],
+    paths: [],
+    streets,
+    ...(signals === undefined ? {} : { signals }),
+  };
+}
+
+function lightsOn(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  signals: readonly SignalFeature[],
+): readonly SignalPost[] {
+  return trafficLightsAt(
+    profile,
+    origin,
+    SEED,
+    corridorOf(origin, signals),
+    0,
+    profile.totalDistance,
+  );
+}
+
+/** Where on the drawn road a light stands beside, and on which side. */
+function besideOf(profile: RouteProfile, origin: CorridorOrigin, light: SignalPost) {
+  const beside = nearestOnDrawnRoad(profile, origin, light.x, light.z, 20);
+  if (beside === undefined) throw new Error('a light far from the road');
+  return beside;
+}
+
+function frameAt(
+  profile: RouteProfile,
+  origin: CorridorOrigin,
+  distance: number,
+  extra: Partial<Parameters<typeof sceneFrame>[0]> = {},
+) {
+  const start = atStartLine(profile);
+  return sceneFrame({
+    profile,
+    origin,
+    state: { ...start, ride: { ...start.ride, distance: metres(distance) } },
+    ...extra,
+  });
+}
+
+describe('a light where the map has a signal near the route — #4365', () => {
+  it('stands one light before the signal, behind the kerb on the rider’s right, its lamps facing them', () => {
+    const lights = lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 1_000)]);
+    expect(lights).toHaveLength(1);
+    const light = lights[0] as SignalPost;
+    expect(light.along).toBeCloseTo(1_000 - TRAFFIC_LIGHT_SETBACK_METRES, 1);
+    const beside = besideOf(ROUTE, ORIGIN, light);
+    // Positive is the rider's right (`road-grid.ts` §`NearestOnRoad.lateral`).
+    expect(beside.lateral).toBeCloseTo(TRAFFIC_LIGHT_LATERAL_METRES, 2);
+    expect(beside.along).toBeCloseTo(light.along, 1);
+    // The lamps face `(sin, cos)` of the yaw; the road runs `(normalZ, −normalX)`.
+    const road = drawnRoadFrame(ROUTE, ORIGIN, light.along);
+    if (road === undefined) throw new Error('no road');
+    const facing =
+      Math.sin(light.rotation) * road.normalZ + Math.cos(light.rotation) * -road.normalX;
+    expect(facing).toBeCloseTo(-1, 6);
+  });
+
+  it('counts a signal mapped beside the road, and not one on a street a block away', () => {
+    const near = TRAFFIC_LIGHT_REACH_METRES - 2;
+    const far = TRAFFIC_LIGHT_REACH_METRES + 8;
+    expect(lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 1_000, near)])).toHaveLength(1);
+    expect(lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 1_000, -near)])).toHaveLength(1);
+    // Both sides: the road grid's cells are wider than the reach, so it is the
+    // measure, not the grid, that leaves out a street a block away.
+    expect(lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 1_000, far)])).toHaveLength(0);
+    expect(lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 1_000, -far)])).toHaveLength(0);
+  });
+
+  it('gives a junction mapped with a node on each approach one light, the first', () => {
+    const junction = [
+      signalAt(ROUTE, ORIGIN, 1_000 - 12),
+      signalAt(ROUTE, ORIGIN, 1_000 + 12),
+      signalAt(ROUTE, ORIGIN, 1_000, 10),
+      signalAt(ROUTE, ORIGIN, 1_000, -10),
+    ];
+    const lights = lightsOn(ROUTE, ORIGIN, junction);
+    expect(lights).toHaveLength(1);
+    expect(lights[0]?.along).toBeCloseTo(1_000 - 12 - TRAFFIC_LIGHT_SETBACK_METRES, 1);
+    // Control: two junctions further apart than the merge are two lights.
+    const two = lightsOn(ROUTE, ORIGIN, [
+      signalAt(ROUTE, ORIGIN, 1_000),
+      signalAt(ROUTE, ORIGIN, 1_000 + TRAFFIC_LIGHT_MERGE_METRES + 5),
+    ]);
+    expect(two).toHaveLength(2);
+  });
+
+  it('gives each pass of an out-and-back its own light, each on that pass’s right', () => {
+    const profile = outAndBackRoute();
+    const origin = corridorOrigin(profile);
+    const lights = lightsOn(profile, origin, [signalAt(profile, origin, 600)]);
+    expect(lights).toHaveLength(2);
+    const [out, back] = lights as [SignalPost, SignalPost];
+    expect(out.along).toBeLessThan(OUT_AND_BACK_NORTH_METRES);
+    expect(back.along).toBeGreaterThan(OUT_AND_BACK_NORTH_METRES);
+    // Each on the right of the rider who rides at it: so on opposite sides of the line.
+    for (const light of lights) {
+      const road = drawnRoadFrame(profile, origin, light.along);
+      if (road === undefined) throw new Error('no road');
+      const across = (light.x - road.x) * road.normalX + (light.z - road.z) * road.normalZ;
+      expect(across).toBeCloseTo(TRAFFIC_LIGHT_LATERAL_METRES, 1);
+    }
+    expect(Math.hypot(out.x - back.x, out.z - back.z)).toBeGreaterThan(
+      2 * TRAFFIC_LIGHT_LATERAL_METRES - 1,
+    );
+  });
+
+  it('stands none where its pole would be on another stretch of the road, as at a tight hairpin', () => {
+    // Legs 6 m apart: a light on the inside of either stands on the other's carriageway.
+    const tight = levelHairpinRoute(3, 500);
+    const tightOrigin = corridorOrigin(tight);
+    expect(lightsOn(tight, tightOrigin, [signalAt(tight, tightOrigin, 200)])).toHaveLength(0);
+    // Control: legs 80 m apart, the same signal is one light.
+    const wide = levelHairpinRoute(40, 500);
+    const wideOrigin = corridorOrigin(wide);
+    expect(lightsOn(wide, wideOrigin, [signalAt(wide, wideOrigin, 200)])).toHaveLength(1);
+  });
+
+  it('stands none before the start of a line, and carries a loop’s round every lap', () => {
+    expect(lightsOn(ROUTE, ORIGIN, [signalAt(ROUTE, ORIGIN, 4)])).toHaveLength(0);
+    const loop = circuitRoute(400);
+    const origin = corridorOrigin(loop);
+    const total = loop.totalDistance as number;
+    const signals = [signalAt(loop, origin, 4)];
+    // Just past the line, on a loop: its light is the lap's end, just before the line.
+    expect(routeTrafficLights(loop, origin, signals)).toHaveLength(1);
+    const twoLaps = trafficLightsAt(loop, origin, SEED, corridorOf(origin, signals), 0, 2 * total);
+    expect(twoLaps).toHaveLength(2);
+    expect((twoLaps[1] as SignalPost).along - (twoLaps[0] as SignalPost).along).toBeCloseTo(
+      total,
+      6,
+    );
+  });
+
+  it('stands none where the corridor has no signal, or carries none at all', () => {
+    expect(trafficLightsAt(ROUTE, ORIGIN, SEED, corridorOf(ORIGIN, undefined), 0, 3_000)).toBe(
+      NO_TRAFFIC_LIGHTS,
+    );
+    expect(trafficLightsAt(ROUTE, ORIGIN, SEED, corridorOf(ORIGIN, []), 0, 3_000)).toBe(
+      NO_TRAFFIC_LIGHTS,
+    );
+  });
+
+  it('hands a frame at most its belt’s room, the nearest the rider', () => {
+    const signals = Array.from({ length: TRAFFIC_LIGHTS_PER_FRAME + 6 }, (_, k) =>
+      signalAt(ROUTE, ORIGIN, 200 + k * 50),
+    );
+    const all = lightsOn(ROUTE, ORIGIN, signals);
+    expect(all).toHaveLength(TRAFFIC_LIGHTS_PER_FRAME + 6);
+    const rider = 1_400;
+    const kept = nearestTrafficLights(all, rider);
+    expect(kept).toHaveLength(TRAFFIC_LIGHTS_PER_FRAME);
+    const furthestKept = Math.max(...kept.map((light) => Math.abs(light.along - rider)));
+    const dropped = all.filter((light) => !kept.includes(light));
+    for (const light of dropped) {
+      expect(Math.abs(light.along - rider)).toBeGreaterThanOrEqual(furthestKept);
+    }
+    // In order along the road.
+    expect(kept.map((light) => light.along)).toStrictEqual(
+      [...kept].map((light) => light.along).sort((a, b) => a - b),
+    );
+  });
+});
+
+describe('the frame carries the lights to the drawing — #4365', () => {
+  const SIGNAL_ALONG = 1_000;
+  const LIGHT_ALONG = SIGNAL_ALONG - TRAFFIC_LIGHT_SETBACK_METRES;
+
+  /** A minor street leaving the route to the right at `along`. */
+  function rightTurn(along: number): StreetFeature {
+    const here = drawnRoadFrame(ROUTE, ORIGIN, along);
+    if (here === undefined) throw new Error(`no road at ${String(along)}`);
+    return {
+      kind: 'minor_road',
+      kindDetail: 'residential',
+      grade: 'ground',
+      line: Float32Array.from([
+        here.x,
+        here.z,
+        here.x + here.normalX * 120,
+        here.z + here.normalZ * 120,
+      ]),
+    };
+  }
+
+  it('hands the view the light in reach, and none on a ride with no map', () => {
+    const corridor = corridorOf(ORIGIN, [signalAt(ROUTE, ORIGIN, SIGNAL_ALONG)]);
+    const frame = frameAt(ROUTE, ORIGIN, LIGHT_ALONG - 60, { worldCorridor: corridor });
+    expect(frame.signalPosts).toHaveLength(1);
+    expect(frame.signalPosts?.[0]?.along).toBeCloseTo(LIGHT_ALONG, 1);
+    expect(frameAt(ROUTE, ORIGIN, LIGHT_ALONG - 60).signalPosts).toBeUndefined();
+    // Far up the road, out of the frame's reach, there is none.
+    const beyond = frameAt(ROUTE, ORIGIN, 2_800, { worldCorridor: corridor });
+    expect(beyond.signalPosts).toHaveLength(0);
+  });
+
+  it('drops the light a side road leaves from, and keeps it where none does', () => {
+    const signal = signalAt(ROUTE, ORIGIN, SIGNAL_ALONG);
+    const clear = frameAt(ROUTE, ORIGIN, LIGHT_ALONG - 40, {
+      worldCorridor: corridorOf(ORIGIN, [signal], [rightTurn(SIGNAL_ALONG + 40)]),
+    });
+    expect(clear.signalPosts).toHaveLength(1);
+    const blocked = frameAt(ROUTE, ORIGIN, LIGHT_ALONG - 40, {
+      worldCorridor: corridorOf(ORIGIN, [signal], [rightTurn(LIGHT_ALONG)]),
+    });
+    expect(blocked.sideRoads.some((road) => road.junction.source === 'mapped')).toBe(true);
+    expect(blocked.signalPosts).toHaveLength(0);
+    // And every light a frame does carry is off every side road in it.
+    for (const light of clear.signalPosts ?? []) {
+      expect(
+        onSideRoad(
+          clear.sideRoads,
+          light,
+          TRAFFIC_LIGHT_FOOTPRINT,
+          SIDE_ROAD_STRUCTURE_MARGIN_METRES,
+        ),
+      ).toBe(false);
+    }
+  });
+});
+
+/** The module, by its repository path, as `cannot-reach-trainer-testing.ts` reads one. */
+const TRAFFIC_LIGHTS_MODULE = 'apps/web/src/game/traffic-lights.ts';
+
+describe('traffic lights are scenery only — #4365', () => {
+  it('has no static import chain to a trainer module', () => {
+    expect(seamViolations([TRAFFIC_LIGHTS_MODULE], forbiddenInTheTree())).toEqual([]);
+    // The control: a planted import of the gradient writer is caught.
+    const planted = plantedOver({
+      [TRAFFIC_LIGHTS_MODULE]:
+        "import { createGradientSession } from './gradient';\nvoid createGradientSession;\n",
+    });
+    expect(seamViolations([TRAFFIC_LIGHTS_MODULE], forbiddenInTheTree(), planted)).not.toEqual([]);
+  });
+
+  it('is read by the frame and the drawing alone: no simulation, trainer, score or announcer code imports it', () => {
+    const src = fileURLToPath(new URL('..', import.meta.url));
+    const importers: { path: string; typeOnly: boolean }[] = [];
+    const walk = (directory: string, prefix: string): void => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = `${directory}/${entry.name}`;
+        if (entry.isDirectory()) walk(path, `${prefix}${entry.name}/`);
+        else if (/\.tsx?$/.test(entry.name) && !/(\.test|-testing)\.tsx?$/.test(entry.name)) {
+          const text = readFileSync(path, 'utf8');
+          const imports = [
+            ...text.matchAll(/import (type )?\{[^}]*\} from '[./]*traffic-lights'/g),
+          ];
+          if (imports.length > 0) {
+            importers.push({
+              path: `${prefix}${entry.name}`,
+              typeOnly: imports.every((match) => match[1] !== undefined),
+            });
+          }
+        }
+      }
+    };
+    walk(src, '');
+    expect(importers.sort((a, b) => a.path.localeCompare(b.path))).toStrictEqual([
+      // The frame's contract names the type alone, which is erased.
+      { path: 'game/port.ts', typeOnly: true },
+      { path: 'game/scene.ts', typeOnly: false },
+      { path: 'game/three-renderer.ts', typeOnly: false },
+    ]);
+  });
+});

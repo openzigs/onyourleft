@@ -91,6 +91,7 @@ import {
   REALISTIC_PARKED_CAR_TRIANGLES,
   REALISTIC_REMOTE_TRIANGLES,
   REALISTIC_ROAD_SIGN_TRIANGLES,
+  REALISTIC_TRAFFIC_LIGHT_TRIANGLES,
   REALISTIC_VILLAGE_DRAW_CALLS,
   REALISTIC_WOODED_DRAW_CALLS,
   REALISTIC_STRUCTURE_ITEMS,
@@ -146,10 +147,12 @@ import {
   realisticStructureTrianglesOf,
   refillMappedBuildings,
   roadSignGeometry,
+  signalPostGeometry,
   ScatterBelt,
   stylisedRiderTriangles,
 } from './three-renderer';
 import { SIGNS_PER_FRAME } from './road-signs';
+import { TRAFFIC_LIGHTS_PER_FRAME } from './traffic-lights';
 import { MAXIMUM_DRAWN_RIDERS } from '../net/interest';
 
 const SHIPPED = fileURLToPath(new URL('../../public/realistic/', import.meta.url));
@@ -919,6 +922,19 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     expect(REALISTIC_WOODED_DRAW_CALLS).toBe(35);
   });
 
+  it('prices a full belt of traffic lights at the geometry built, each inside the roadside class — #4365', () => {
+    // One light as the renderer builds it, priced off its geometry.
+    const geometry = signalPostGeometry();
+    const light = geometry.getAttribute('position').count / 3;
+    geometry.dispose();
+    expect(light).toBe(28);
+    // A light is a roadside model: held to the class's 240 a model.
+    expect(light).toBeLessThanOrEqual(REALISTIC_TRIANGLES.roadside);
+    // The belt's room, exactly: a light re-cut heavier, or a bigger belt, is red here.
+    expect(TRAFFIC_LIGHTS_PER_FRAME * light).toBe(REALISTIC_TRAFFIC_LIGHT_TRIANGLES);
+    // Its term is in the fullest frame's sum below, with every other.
+  });
+
   it('holds it with the guard rails at their ceiling too, in the fullest frame with the cars — #3284', () => {
     // The rails' row: every box the belt holds for them, a box of twelve.
     expect(REALISTIC_GUARD_RAIL_TRIANGLES).toBe(REALISTIC_GUARD_RAIL_BOXES * BOX_TRIANGLES);
@@ -1067,6 +1083,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
       'REALISTIC_GUARD_RAIL_TRIANGLES',
       'REALISTIC_FIELD_LIFE_TRIANGLES',
       'REALISTIC_ROAD_SIGN_TRIANGLES',
+      'REALISTIC_TRAFFIC_LIGHT_TRIANGLES',
     ] as const;
     // Every other figure, and why it is not a term of its own in the sum.
     const notATerm: Readonly<Record<string, string>> = {

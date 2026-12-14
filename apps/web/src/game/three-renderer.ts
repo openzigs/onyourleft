@@ -609,6 +609,15 @@ import {
   type RoadSign,
 } from './road-signs';
 import {
+  TRAFFIC_LIGHT_FOOTING_METRES,
+  TRAFFIC_LIGHT_HEAD,
+  TRAFFIC_LIGHT_LAMP_METRES,
+  TRAFFIC_LIGHT_POLE_METRES,
+  TRAFFIC_LIGHT_TOP_METRES,
+  TRAFFIC_LIGHTS_PER_FRAME,
+  type SignalPost,
+} from './traffic-lights';
+import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
@@ -12562,6 +12571,252 @@ export class RoadSignBelt {
     this.#mesh.instanceMatrix.needsUpdate = count > 0;
     this.#plates.needsUpdate = count > 0;
     this.#numerals.needsUpdate = count > 0;
+    this.#mesh.visible = count > 0;
+  }
+
+  dispose(): void {
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
+    this.#mesh.dispose();
+  }
+}
+
+/**
+ * The traffic lights' colours — #4365, sRGB as written: the pole and the
+ * housing a dark street-furniture grey, the red and amber lamps dark, and the
+ * green lamp lit. **A fixed look**: no phase ever changes, so nothing a rider
+ * sees suggests stopping (the owner, 2026-12-14: *"I don't want the riders
+ * to obey them"*).
+ */
+export const TRAFFIC_LIGHT_COLOURS = {
+  pole: 0x3b3f42,
+  housing: 0x22262a,
+  red: 0x3a0f0c,
+  amber: 0x3d2c0a,
+  green: 0x37e889,
+} as const;
+
+/**
+ * One traffic light's geometry — #4365, built in code, no file: a square pole
+ * set into the ground, a signal head on its front, and three lamps on the
+ * head's face, red over amber over green, the green one lit
+ * ({@link DECORATION_GLOW_ATTRIBUTE} 1, so the lighting never darkens it).
+ * Its `+z` is the way the lamps face. **28 triangles**: eight for the pole's
+ * sides and two for its top, twelve for the housing, six for the lamps.
+ */
+export function signalPostGeometry(): BufferGeometry {
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colours: number[] = [];
+  const glow: number[] = [];
+  const paint = new Color();
+  const quad = (
+    corners: readonly (readonly [number, number, number])[],
+    normal: readonly [number, number, number],
+    colour: number,
+    lit: boolean,
+  ): void => {
+    paint.set(colour);
+    for (const index of [0, 1, 2, 0, 2, 3]) {
+      positions.push(...(corners[index] as readonly [number, number, number]));
+      normals.push(...normal);
+      colours.push(paint.r, paint.g, paint.b);
+      glow.push(lit ? 1 : 0);
+    }
+  };
+  /** A box's faces, `sides` of them: each counter-clockwise seen from outside. */
+  const box = (
+    min: readonly [number, number, number],
+    max: readonly [number, number, number],
+    colour: number,
+    faces: readonly ('+x' | '-x' | '+y' | '+z' | '-z' | '-y')[],
+  ): void => {
+    const [x0, y0, z0] = min;
+    const [x1, y1, z1] = max;
+    for (const face of faces) {
+      if (face === '+z')
+        quad(
+          [
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+          ],
+          [0, 0, 1],
+          colour,
+          false,
+        );
+      else if (face === '-z')
+        quad(
+          [
+            [x1, y0, z0],
+            [x0, y0, z0],
+            [x0, y1, z0],
+            [x1, y1, z0],
+          ],
+          [0, 0, -1],
+          colour,
+          false,
+        );
+      else if (face === '+x')
+        quad(
+          [
+            [x1, y0, z1],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+          ],
+          [1, 0, 0],
+          colour,
+          false,
+        );
+      else if (face === '-x')
+        quad(
+          [
+            [x0, y0, z0],
+            [x0, y0, z1],
+            [x0, y1, z1],
+            [x0, y1, z0],
+          ],
+          [-1, 0, 0],
+          colour,
+          false,
+        );
+      else if (face === '+y')
+        quad(
+          [
+            [x0, y1, z1],
+            [x1, y1, z1],
+            [x1, y1, z0],
+            [x0, y1, z0],
+          ],
+          [0, 1, 0],
+          colour,
+          false,
+        );
+      else
+        quad(
+          [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x0, y0, z1],
+          ],
+          [0, -1, 0],
+          colour,
+          false,
+        );
+    }
+  };
+  const pole = TRAFFIC_LIGHT_POLE_METRES / 2;
+  const top = TRAFFIC_LIGHT_TOP_METRES;
+  // The pole: four sides from its footing to the head's top, and its cap.
+  box(
+    [-pole, -TRAFFIC_LIGHT_FOOTING_METRES, -pole],
+    [pole, top, pole],
+    TRAFFIC_LIGHT_COLOURS.pole,
+    ['+z', '-z', '+x', '-x', '+y'],
+  );
+  // The housing, on the pole's front: every face of it.
+  const head = TRAFFIC_LIGHT_HEAD;
+  const front = pole + head.depth;
+  box(
+    [-head.width / 2, top - head.height, pole],
+    [head.width / 2, top, front],
+    TRAFFIC_LIGHT_COLOURS.housing,
+    ['+z', '-z', '+x', '-x', '+y', '-y'],
+  );
+  // The lamps, a hair proud of the housing's face: red at the top, green at the foot.
+  const lamp = TRAFFIC_LIGHT_LAMP_METRES / 2;
+  const proud = front + 0.004;
+  const step = head.height / 3;
+  const lamps = [
+    { colour: TRAFFIC_LIGHT_COLOURS.red, lit: false },
+    { colour: TRAFFIC_LIGHT_COLOURS.amber, lit: false },
+    { colour: TRAFFIC_LIGHT_COLOURS.green, lit: true },
+  ] as const;
+  lamps.forEach(({ colour, lit }, index) => {
+    const y = top - step * (index + 0.5);
+    quad(
+      [
+        [-lamp, y - lamp, proud],
+        [lamp, y - lamp, proud],
+        [lamp, y + lamp, proud],
+        [-lamp, y + lamp, proud],
+      ],
+      [0, 0, 1],
+      colour,
+      lit,
+    );
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
+  geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
+  geometry.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
+  geometry.setAttribute(DECORATION_GLOW_ATTRIBUTE, new BufferAttribute(Float32Array.from(glow), 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * The traffic lights in reach — #4365 (`traffic-lights.ts`): every light one
+ * instance of {@link signalPostGeometry}, in **one draw call** however many
+ * there are, and none at all where a frame carries no light: the mesh is
+ * hidden when its count is nought, which is every frame of a ride past no
+ * mapped signal.
+ *
+ * ⚠️ **The realistic world's alone, and an optional belt**: the view hands it
+ * the frame's lights only on a rung whose `scenery.signalPosts` is on
+ * (`quality.ts` §`SCENERY_STOPS_AT`), and none otherwise. Built in code: no
+ * texture and no file, the paint in its vertex colours and the green lamp's
+ * glow in {@link DECORATION_GLOW_ATTRIBUTE}, the decorations' own material
+ * rule. Nothing here changes from frame to frame but where the lights stand:
+ * the lamps are lit as they were built.
+ */
+export class SignalPostBelt {
+  readonly #mesh: InstancedMesh;
+  readonly #matrix = new Matrix4();
+
+  constructor() {
+    const material = withAtmosphere(
+      withDecorationGlow(
+        constructed(
+          new MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.6,
+            metalness: 0,
+            vertexColors: true,
+          }),
+        ),
+      ),
+    );
+    this.#mesh = new InstancedMesh(signalPostGeometry(), material, TRAFFIC_LIGHTS_PER_FRAME);
+    this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.#mesh.count = 0;
+    this.#mesh.frustumCulled = false;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** The mesh. For the jsdom suite and the browser gate's counts. */
+  get mesh(): InstancedMesh {
+    return this.#mesh;
+  }
+
+  /** This frame's lights, at most {@link TRAFFIC_LIGHTS_PER_FRAME}; none, or `undefined`, hides the mesh. */
+  update(lights: readonly SignalPost[] | undefined): void {
+    let count = 0;
+    for (const light of lights ?? []) {
+      if (count >= TRAFFIC_LIGHTS_PER_FRAME) break;
+      this.#matrix.makeRotationY(light.rotation).setPosition(light.x, light.y, light.z);
+      this.#mesh.setMatrixAt(count, this.#matrix);
+      count += 1;
+    }
+    this.#mesh.count = count;
+    this.#mesh.instanceMatrix.needsUpdate = count > 0;
     this.#mesh.visible = count > 0;
   }
 
@@ -30954,6 +31209,19 @@ export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
 }
 
 /**
+ * The traffic lights' mesh — #4365 (`traffic-lights.ts`) — or `undefined`
+ * before a realistic frame has carried a light, or where the view draws no
+ * world in three.
+ *
+ * @test-facing read by `realistic-textures.test.ts` §"the traffic lights",
+ * which drives the view a frame at a time, on two rungs, and reads back what
+ * it drew; the view draws the belt itself in `render`
+ */
+export function signalPostMeshOf(view: GameView): InstancedMesh | undefined {
+  return view instanceof ThreeGameView ? view.signalPostMesh : undefined;
+}
+
+/**
  * The realistic world's footway mesh — #2972 (`footway-surfaces.ts`) — or
  * `undefined` for a view with no realistic world.
  *
@@ -31593,6 +31861,8 @@ class ThreeGameView implements GameView {
   #parkedCars: ParkedCarBelt | undefined;
   /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
   #fieldLife: FieldLifeBelt | undefined;
+  /** #4365: the traffic lights' belt, built on the first realistic frame that carries a light. */
+  #signalPosts: SignalPostBelt | undefined;
   /** #3052: the open world's street names, once a frame has carried one. */
   #streetNames: StreetNameBelt | undefined;
   /**
@@ -31846,6 +32116,13 @@ class ThreeGameView implements GameView {
         ? frame.fieldLife
         : undefined,
     );
+    // #4365: and the traffic lights at the mapped signals, on a rung that
+    // draws them — scenery, the realistic world's alone.
+    this.#updateSignalPosts(
+      this.#drawing === 'realistic' && this.#quality.scenery.signalPosts
+        ? frame.signalPosts
+        : undefined,
+    );
     this.#horizon.update(
       frame.terrain.horizon,
       frame.world,
@@ -32025,6 +32302,23 @@ class ThreeGameView implements GameView {
       this.#parkedCars.addTo(this.#scene);
     }
     this.#parkedCars?.update(view, moving);
+  }
+
+  /**
+   * The traffic lights in reach — #4365: the belt built on the first
+   * realistic frame that carries a light, and hidden on every frame with none.
+   */
+  #updateSignalPosts(lights: readonly SignalPost[] | undefined): void {
+    if (this.#signalPosts === undefined && (lights?.length ?? 0) > 0) {
+      this.#signalPosts = new SignalPostBelt();
+      this.#signalPosts.addTo(this.#scene);
+    }
+    this.#signalPosts?.update(lights);
+  }
+
+  /** @see signalPostMeshOf */
+  get signalPostMesh(): InstancedMesh | undefined {
+    return this.#signalPosts?.mesh;
   }
 
   /** @see fieldLifeStatsOf */
@@ -33019,6 +33313,7 @@ class ThreeGameView implements GameView {
     this.#parkDressing?.dispose();
     this.#parkedCars?.dispose();
     this.#fieldLife?.dispose();
+    this.#signalPosts?.dispose();
     this.#streetNames?.dispose();
     this.#sideRoads.dispose();
     this.#lighting.dispose();

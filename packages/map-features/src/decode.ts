@@ -59,6 +59,7 @@ import {
   READ_LAYERS,
   RAIL_KIND,
   RAIL_KIND_DETAILS,
+  SIGNAL_KINDS,
   STREET_KINDS,
   STREET_NAME_MAX_BYTES,
   STREET_NAME_MAX_CHARS,
@@ -82,6 +83,7 @@ import type {
   PlaceFeature,
   RailFeature,
   Ring,
+  SignalFeature,
   StreetAccess,
   StreetGrade,
   StreetOneway,
@@ -134,6 +136,13 @@ import type {
  * falls in (`poi-match.ts`), up to `limits.maxPoisPerTile` points and no
  * further. The points themselves are not returned: a footprint's `poi` is all
  * that is kept of one.
+ *
+ * Since #4365 (ADR 0054's entry of 2026-12-14) a `pois` point whose `kind` is
+ * one of `schema.ts` §`SIGNAL_KINDS` is the exception: it is returned, as its
+ * kind and its point and nothing else, in `signals`, up to
+ * `limits.maxSignalsPerTile` and no further — and only where the point lies in
+ * the tile itself, not its buffer, so a signal near a tile's edge, which the
+ * archive writes into both tiles, is kept once.
  *
  * The frame is the game's (`projection.ts`), and the output is `Float32Array`:
  * float32 spacing is about 4 mm at 50 km from the origin and about 3 cm at a few
@@ -312,6 +321,7 @@ function decodeChecked(
   const waterLines: WaterLineFeature[] = [];
   const rails: RailFeature[] = [];
   const pois: PoiPoint[] = [];
+  const signals: SignalFeature[] = [];
   const counts = { roadValuesDefaulted: 0 };
   for (const layer of framed) {
     state.layer = layer.name;
@@ -320,8 +330,15 @@ function decodeChecked(
       // ADR 0055 D-2.5: the decoder stops at the bound, and the rest of the
       // layer is never decoded.
       if (layer.name === 'places' && places.length >= limits.maxPlacesPerTile) break;
-      // #2975: and at its own bound for POIs, never refusing the tile.
-      if (layer.name === 'pois' && pois.length >= limits.maxPoisPerTile) break;
+      // #2975: and at its own bound for POIs, never refusing the tile — #4365:
+      // once the signals' bound is reached too, since both are read from `pois`.
+      if (
+        layer.name === 'pois' &&
+        pois.length >= limits.maxPoisPerTile &&
+        signals.length >= limits.maxSignalsPerTile
+      ) {
+        break;
+      }
       decodeFeature(
         bytes,
         layer,
@@ -330,7 +347,7 @@ function decodeChecked(
         project,
         limits,
         state,
-        { landUse, buildings, paths, streets, places, waterLines, rails, pois },
+        { landUse, buildings, paths, streets, places, waterLines, rails, pois, signals },
         counts,
       );
     }
@@ -345,6 +362,7 @@ function decodeChecked(
     places,
     waterLines,
     rails,
+    signals,
     roadValuesDefaulted: counts.roadValuesDefaulted,
   };
 }
@@ -571,6 +589,7 @@ interface Sinks {
   readonly waterLines: WaterLineFeature[];
   readonly rails: RailFeature[];
   readonly pois: PoiPoint[];
+  readonly signals: SignalFeature[];
 }
 
 /**
@@ -642,9 +661,19 @@ function decodeFeature(
     return;
   }
   if (layer.name === 'pois') {
+    // #4365: a traffic signal is kept as its kind and its point, where the
+    // point is this tile's own and the bound is not reached.
+    const signal = SIGNAL_KINDS.find((kind) => kind === attributes.kind);
+    if (signal !== undefined) {
+      if (sinks.signals.length >= limits.maxSignalsPerTile) return;
+      if (geometry === null) throw new Malformed();
+      const point = decodePoint(bytes, geometry, layer, project);
+      if (point?.own === true) sinks.signals.push({ kind: signal, x: point.x, z: point.z });
+      return;
+    }
     // #2975: a kind the classes do not name drops the point unread.
     const poi = attributes.kind === null ? undefined : POI_CLASS_OF_KIND.get(attributes.kind);
-    if (poi === undefined) return;
+    if (poi === undefined || sinks.pois.length >= limits.maxPoisPerTile) return;
     if (geometry === null) throw new Malformed();
     const point = decodePoint(bytes, geometry, layer, project);
     if (point !== null) sinks.pois.push({ poi, x: point.x, z: point.z });
@@ -1460,13 +1489,15 @@ function decodeGeometry(
  * all a place carries; a multipoint is `null` and its feature dropped, as
  * nothing in ADR 0055 says which of its points is the place. Anything else is
  * malformed, and so is a coordinate outside the layer's extent and buffer.
+ * `own` (#4365) is whether the point lies in the tile itself, `[0, extent)`
+ * on both axes, rather than in its buffer.
  */
 function decodePoint(
   bytes: Uint8Array,
   range: { start: number; end: number },
   layer: FramedLayer,
   project: Projector,
-): { x: number; z: number } | null {
+): { x: number; z: number; own: boolean } | null {
   const reader = new ProtoReader(bytes, range.start, range.end);
   if (reader.atEnd()) throw new Malformed();
   const command = reader.uint32();
@@ -1480,7 +1511,8 @@ function decodePoint(
   const high = (1 + COORDINATE_BUFFER_EXTENTS) * layer.extent;
   if (px < low || px > high || py < low || py > high) throw new Malformed();
   const out = project.project(Int32Array.of(px, py), 2);
-  return { x: out[0] as number, z: out[1] as number };
+  const own = px >= 0 && px < layer.extent && py >= 0 && py < layer.extent;
+  return { x: out[0] as number, z: out[1] as number, own };
 }
 
 function zigzag(value: number): number {
