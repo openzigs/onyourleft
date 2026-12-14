@@ -35,6 +35,7 @@ export type {
   DraftSpan,
   GroupRideCorrection,
   GroupRideFact,
+  ThresholdTestFact,
   GroupRideLogEntry,
   GroupRidePress,
   PacerModelFact,

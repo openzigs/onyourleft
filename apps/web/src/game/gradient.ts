@@ -595,6 +595,14 @@ const HELD_IN_BACKGROUND_ROAD =
   'The hills were not sent while On Your Left was in the background. The road you are on now is sent when you come back.';
 
 /**
+ * A workout owns the control point, so the road is not sent under it — #4282.
+ * Unreachable while the game is handed no gradient control during a workout;
+ * worded so that it stays true if routing ever lets one through. Lifts when
+ * the workout ends. ⚠️ **Draft wording for the owner.**
+ */
+const HELD_FOR_A_WORKOUT = 'The hills are not being sent while a workout is driving the trainer.';
+
+/**
  * What a rider is told about a refused gradient.
  *
  * Deliberately not the raw error: a `SensorError` message names a GATT
@@ -628,6 +636,8 @@ function faultText(error: unknown, grade?: number): string {
         return HELD_AFTER_DISCONNECT;
       case 'in-background':
         return HELD_IN_BACKGROUND_ROAD;
+      case 'workout-running':
+        return HELD_FOR_A_WORKOUT;
     }
   }
   const message = error instanceof Error ? error.message : String(error);

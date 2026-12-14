@@ -181,6 +181,28 @@ public enum RideRestoration {
         return Relaunch(relaunched: true, session: held.session)
     }
 
+    /// What this launch tells the web side once the hold has become `held`:
+    /// the same relaunch while a hold still names the recording it named,
+    /// and none once the hold is let go of or names another recording.
+    ///
+    /// ⚠️ #3630, the owner's device check of 2026-12-02: the answer is NOT
+    /// spent by being read. iOS relaunched the app, the web side carried the
+    /// ride on, and the rider who opened the app found it offered back, not
+    /// recording. A web view in the background loses its content process,
+    /// which Capacitor answers by loading the page again
+    /// (`webViewWebContentProcessDidTerminate`), and a once-only answer told
+    /// that second load the launch was not a relaunch. While the hold still
+    /// names the recording, that recording is the ride in progress in this
+    /// process, so every load of the web view carries it on. A ride the rider
+    /// stops is let go of (`letRideSleep`), and one the rider starts or
+    /// continues instead names another recording, so neither is carried on.
+    public static func relaunch(_ relaunch: Relaunch, after held: HeldRide) -> Relaunch {
+        guard relaunch.relaunched, !held.sensors.isEmpty, held.session == relaunch.session else {
+            return Relaunch(relaunched: false, session: nil)
+        }
+        return relaunch
+    }
+
     /// The longest recording id a hold keeps.
     public static let maximumSessionLength = 128
 

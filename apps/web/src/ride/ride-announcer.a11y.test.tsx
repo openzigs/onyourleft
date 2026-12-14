@@ -310,7 +310,7 @@ describe('a workout’s eased target is said when it appears and when its reason
     await change(stub, { workout: workout({ rescue: STALLED }) });
 
     expect(region()).toMatch(/^Eased: Pedalling has stopped/);
-    expect(region()).toContain('Press End workout to leave it.');
+    expect(region()).toContain('Press End workout and save to leave it.');
     expect(
       voices().filter((each) => (each.textContent ?? '').includes('Pedalling has stopped')),
       'said by more than one region',

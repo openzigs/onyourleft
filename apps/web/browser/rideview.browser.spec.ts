@@ -587,7 +587,12 @@ for (const viewport of EASED_VIEWPORTS) {
 
       const names = seen.controls.map((each) => each.name);
       expect(names).toEqual(
-        expect.arrayContaining(['Pause', 'Stop', 'End workout', 'How the target comes back']),
+        expect.arrayContaining([
+          'Pause',
+          'Stop',
+          'End workout and save',
+          'How the target comes back',
+        ]),
       );
       expect(names).not.toContain(STARTS_A_WORKOUT);
       // The ERG form is not offered while the workout owns the target.
@@ -606,14 +611,14 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(sentence).toBe(
         'Eased: Pedalling has stopped, so the target has been dropped to the trainer’s lowest.',
       );
-      expect(seen.eased?.text).toContain('Press End workout to leave it.');
+      expect(seen.eased?.text).toContain('Press End workout and save to leave it.');
     });
 
     test('with no rescue there is no Eased notice — the apparatus’s control', async ({ page }) => {
       await open(page, viewport, '?workout=running');
       const seen = await measure(page);
 
-      expect(seen.controls.map((each) => each.name)).toContain('End workout');
+      expect(seen.controls.map((each) => each.name)).toContain('End workout and save');
       expect(seen.eased).toBeUndefined();
     });
 
@@ -628,7 +633,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(during.filter((each) => !onScreen(each, viewport)).map(describeControl)).toEqual([]);
 
       const lowest = during.reduce((low, each) => (each.box.bottom > low.box.bottom ? each : low));
-      const end = during.find((each) => each.name === 'End workout');
+      const end = during.find((each) => each.name === 'End workout and save');
       const controlMargin = foldMargin(lowest.box.bottom, viewport);
       const endMargin = foldMargin(end?.box.bottom ?? Infinity, viewport);
       const noticeMargin = foldMargin(seen.eased?.box.bottom ?? Infinity, viewport);
@@ -663,7 +668,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(opened.eased?.box.height ?? 0).toBeGreaterThan((closed.eased?.box.height ?? 0) + 20);
       const at = (seen: typeof closed, name: string): number | undefined =>
         seen.controls.find((each) => each.name === name)?.box.top;
-      for (const name of ['Pause', 'Stop', 'End workout', 'How the target comes back']) {
+      for (const name of ['Pause', 'Stop', 'End workout and save', 'How the target comes back']) {
         expect(at(opened, name), name).toBe(at(closed, name));
       }
       // #605's review: and the page did not jump, and no ride control went
@@ -706,9 +711,9 @@ for (const viewport of EASED_VIEWPORTS) {
         });
         const seen = await measure(page);
 
-        expect(seen.eased?.text).toContain('Press End workout to leave it.');
+        expect(seen.eased?.text).toContain('Press End workout and save to leave it.');
         expect(seen.eased?.open).toBe(false);
-        const end = seen.controls.find((each) => each.name === 'End workout');
+        const end = seen.controls.find((each) => each.name === 'End workout and save');
         expect(end?.box.height ?? 0).toBeGreaterThan(0);
         const margin = foldMargin(end?.box.bottom ?? -Infinity, viewport);
         testInfo.annotations.push({
@@ -1388,7 +1393,7 @@ for (const viewport of EASED_VIEWPORTS) {
       expect(seen.scrollY).toBe(0);
       const trainer = seen.controls.filter((each) => each.group === 'trainer');
       const off = trainer.find((each) => each.name === SWITCH_REPLANS_OFF);
-      const end = trainer.find((each) => each.name === 'End workout');
+      const end = trainer.find((each) => each.name === 'End workout and save');
       if (off === undefined || end === undefined) {
         throw new Error('no Switch re-plans off or End workout on the page');
       }
@@ -1421,7 +1426,7 @@ for (const viewport of EASED_VIEWPORTS) {
       await open(page, viewport, '?workout=replan-off');
       const seen = await measure(page);
       const names = seen.controls.map((each) => each.name);
-      expect(names).toContain('End workout');
+      expect(names).toContain('End workout and save');
       expect(names).not.toContain(SWITCH_REPLANS_OFF);
       expect(names).not.toContain('Keep the plan');
       expect(names).not.toContain(REPLAN_SWITCH);
@@ -2516,7 +2521,7 @@ async function graphOnTheRideScreen(page: Page) {
     const trainer = document.querySelector('.oyl-ride__group--trainer');
     const clock = document.querySelector('.oyl-ride__clock');
     const end = [...document.querySelectorAll('button')].find(
-      (button) => button.textContent === 'End workout',
+      (button) => button.textContent === 'End workout and save',
     );
     if (!group || !frame || !live || !trainer || !clock || !end) return undefined;
     const key = group.querySelector('.oyl-workout-graph__key');
@@ -3769,7 +3774,7 @@ for (const viewport of CADENCE_VIEWPORTS) {
 
 /*
  * #2307, the owner's ruling of 2026-11-07 (f): after a ramp test the offer's
- * two answers, *Set my threshold to 269 W* and *Keep my threshold as it is*,
+ * two answers, *Set my threshold to 269 W* and *Keep 250 W* (D2, #3834),
  * wrapped unevenly on a phone, one long and one short. They are the same
  * width now: stacked, each the offer's full width, where two do not fit.
  */
@@ -3789,7 +3794,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
       row: width(buttons[0]?.parentElement ?? null),
     };
   });
-  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep my threshold as it is']);
+  // D2, #3834: *Keep* names the threshold the rider has now (the harness's 250 W).
+  expect(seen.names).toEqual(['Set my threshold to 269 W', 'Keep 250 W']);
   const [set = 0, keep = 0] = seen.widths;
   expect(Math.abs(set - keep)).toBeLessThanOrEqual(1);
   // Stacked on a phone, each the row's full width.
@@ -3801,7 +3807,8 @@ test('#2307 — the threshold offer’s two answers are the same width on a phon
  * #3687 — the threshold result made complete: a reading, three facts, the
  * two answers and when to test again; an "at least"; and "No estimate this
  * time" with its way on. At each size the issue names, in each state: one
- * primary (*Done*, or with no estimate the way on, D3 #3835), *Done* in view, the two
+ * primary (*Set my threshold to N W*, Owner decision D2 #3834, or with no
+ * estimate the way on, D3 #3835), *Done* in view, the two
  * answers are the same width (stacked on a phone), no sentence of the offer
  * is clipped, and every button and link in it is at least 48 × 48 CSS px.
  */
@@ -3864,7 +3871,26 @@ for (const state of ['ramp', 'at-least', 'refused'] as const) {
           'Done did not step down',
         ).toBe(true);
       } else {
-        expect(seen.primaries.map((each) => each.name)).toEqual(['Done']);
+        // Owner decision D2 (#3834), superseding #3687's *Done* as the primary:
+        // *Set my threshold to N W* is the one primary, and *Done* steps down.
+        expect(seen.primaries.map((each) => each.name)).toEqual([
+          `Set my threshold to ${state === 'ramp' ? '269' : '375'} W`,
+        ]);
+        expect(
+          await page
+            .getByRole('button', { name: 'Done', exact: true })
+            .evaluate((button) => button.classList.contains('oyl-button--secondary')),
+          'Done did not step down',
+        ).toBe(true);
+        // D2's tablet check, "one tap sets it": on the owner's tablet *Set* is
+        // on the first screen, the answers drawn before the facts that explain them.
+        if (viewport === TABLET && text === 1) {
+          const set = seen.primaries[0];
+          expect(set?.bottom ?? Infinity, 'Set is below the fold').toBeLessThanOrEqual(
+            seen.viewportHeight,
+          );
+          expect(set?.top ?? -1, 'Set is above the viewport').toBeGreaterThanOrEqual(0);
+        }
       }
       // The offer is drawn after Done, so however tall it is it cannot push Done down.
       const doneButton = page.getByRole('button', { name: 'Done', exact: true });
@@ -4006,7 +4032,7 @@ for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
     for (const state of NOW_WORKOUT_STATES) {
       await open(page, viewport, `?workout=${state}`);
       const seen = await measure(page);
-      const end = seen.controls.find((each) => each.name === 'End workout');
+      const end = seen.controls.find((each) => each.name === 'End workout and save');
       expect(end, `?workout=${state}`).toBeDefined();
       expect(seen.workoutNow, `?workout=${state} drew no Now card`).toBeDefined();
       // The card is under the control, never beside or over it.
@@ -4017,7 +4043,7 @@ for (const viewport of [TABLET_IN_THE_SHELL, SMALL_TABLET_IN_THE_SHELL]) {
         window.__oylRideView?.nowCardAsBefore();
       });
       const before = await measure(page);
-      const was = before.controls.find((each) => each.name === 'End workout');
+      const was = before.controls.find((each) => each.name === 'End workout and save');
       expect(before.workoutNow, 'the control left a Now card').toBeUndefined();
       const margin = foldMargin(end?.box.bottom ?? Infinity, viewport);
       const mainMargin = foldMargin(was?.box.bottom ?? Infinity, viewport);

@@ -217,8 +217,8 @@ describe('Find your threshold — #3683', () => {
     // cool-down is ten minutes longer: both headings follow, with no number typed.
     const [warmUp] = RAMP_TEST.template.warmUp;
     const [coolDown] = THRESHOLD_TEMPLATES['twenty-minute'].coolDown;
-    if (warmUp === undefined || coolDown?.kind !== 'ramp') {
-      throw new Error('no warm-up, or the cool-down is not a ramp');
+    if (warmUp === undefined || coolDown?.kind !== 'free-ride') {
+      throw new Error('no warm-up, or the cool-down is not a free ride');
     }
     const templates = {
       ramp: { ...RAMP_TEST.template, warmUp: [{ ...warmUp, seconds: seconds(600) }] },

@@ -52,6 +52,8 @@ import {
   type Watts,
   type WorkoutBlock,
   REPLAN_MOVE_INTERVAL_SECONDS,
+  RELIEF_SHARE,
+  TRAINER_SILENT_REASON,
 } from '@onyourleft/domain';
 import {
   type DeviceId,
@@ -336,6 +338,8 @@ interface BenchOptions {
   readonly rideSave?: RideSavePort | undefined;
   /** #390: the camera's answer, handed to the controller as production does. */
   readonly presence?: RiderPresencePort | undefined;
+  /** #3620: the ride's stale limit, as the controller takes it. */
+  readonly staleAfterSeconds?: number;
   /** #524: the foreground service, as `main.tsx` hands it over on Android. */
   readonly keepAlive?: RideKeepAlivePort | undefined;
   /** #526: the notification permission, as `main.tsx` hands it over on Android. */
@@ -606,6 +610,9 @@ function benchWith(options: BenchOptions = {}): Bench {
     ...(options.withTrainerControl === false ? {} : { openTrainer }),
     ...(options.rideSave === undefined ? {} : { rideSave: options.rideSave }),
     ...(options.presence === undefined ? {} : { presence: options.presence }),
+    ...(options.staleAfterSeconds === undefined
+      ? {}
+      : { staleAfterSeconds: options.staleAfterSeconds }),
     ...(options.replan === undefined ? {} : { replan: options.replan }),
     ...(options.keepAlive === undefined ? {} : { keepAlive: options.keepAlive }),
     ...(options.notificationPermission === undefined
@@ -5564,6 +5571,122 @@ describe('no trainer control while a timed-out forget is still running — #718'
   });
 });
 
+// #4282: two defence-in-depth items from a trainer-control audit.
+describe('taking control back, and the one-writer rule, are bounded — #4282', () => {
+  const REQUEST_CONTROL = 0x00;
+  const SIMULATION = 0x11;
+  const opcodes = (rig: Bench): number[] => rig.written.map((octets) => octets[0] ?? -1);
+  const THRESHOLD = watts(250);
+  const twoIntervals = (): WorkoutRecord => ({
+    id: workoutId('w4282'),
+    createdBy: ATHLETE_A,
+    name: 'Two intervals',
+    workout: {
+      name: 'Two intervals',
+      blocks: [
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+        { kind: 'steady', seconds: seconds(6), target: thresholdShare(1.0) },
+      ],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  /** Another app on the trainer's other channel takes the machine once. */
+  async function anotherAppTakesIt(rig: Bench): Promise<number[]> {
+    rig.written.length = 0;
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    return opcodes(rig);
+  }
+
+  it('takes control back by itself twice a ride, then waits for the rider’s press', async () => {
+    const rig = benchWith({ reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+
+    // The third time the two apps would go on taking it from each other.
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+    expect(rig.trainerControl()?.hasControl()).toBe(false);
+    expect(rig.controller.getSnapshot().trainer.lost).toBe('permission-lost');
+    // Nor does a gradient take it back: the client refuses it unsent.
+    await expect(
+      rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(4) }),
+    ).rejects.toThrow();
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // The rider's press is what takes it back, and is not limited.
+    rig.written.length = 0;
+    await rig.controller.requestTrainerControl();
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL]);
+    expect(rig.trainerControl()?.hasControl()).toBe(true);
+    // …and gives no allowance back.
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+    rig.controller.dispose();
+  });
+
+  it('gives the allowance back when the next ride starts', async () => {
+    const rig = benchWith({ reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    await anotherAppTakesIt(rig);
+    await anotherAppTakesIt(rig);
+    expect(await anotherAppTakesIt(rig)).toEqual([]);
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+    expect(await rig.controller.startNewRide()).toBe(true);
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+
+    expect(await anotherAppTakesIt(rig)).toEqual([REQUEST_CONTROL]);
+    rig.controller.dispose();
+  });
+
+  it('refuses a gradient through a handle taken before the workout began', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const road = rig.controller.simulationControl();
+    if (road === undefined) {
+      throw new Error('no simulation control');
+    }
+    expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(true);
+    await flushMicrotasks(20);
+    rig.written.length = 0;
+
+    const write = road.setSimulationParameters({ grade: gradePercent(6) });
+    await expect(write).rejects.toBeInstanceOf(TargetHeldBack);
+    await expect(write).rejects.toHaveProperty('hold', 'workout-running');
+    await flushMicrotasks(20);
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // What the game's own loop tells the rider, over the real handle.
+    const session = createGradientSession({ profile: risingRoad(), control: road });
+    session.sample(seconds(0), 500);
+    await flushMicrotasks(20);
+    expect(session.state().fault).toBe(
+      'The hills are not being sent while a workout is driving the trainer.',
+    );
+    expect(opcodes(rig)).not.toContain(SIMULATION);
+
+    // Lifts when the workout ends: the same handle writes again.
+    rig.controller.endWorkout();
+    await flushMicrotasks(20);
+    await road.setSimulationParameters({ grade: gradePercent(6) });
+    expect(opcodes(rig)).toContain(SIMULATION);
+    rig.controller.dispose();
+  });
+});
+
 describe('a paused ride eases the workout to the trainer’s OWN floor — #441', () => {
   it('writes the minimum the trainer reported, as a 0x05, and no Stop', async () => {
     // ⚠️ Through the controller's own composition, because the floor is the
@@ -6728,6 +6851,155 @@ describe('#516 — what the camera’s answer sends a trainer mid-workout', () =
       expect(target).toBeLessThanOrEqual(OWN_TARGET);
     }
     expect(rig.written.filter(([op]) => op === REQUEST_CONTROL)).toHaveLength(controlRequests);
+    rig.controller.dispose();
+  });
+});
+
+describe('#3620 — a trainer gone quiet mid-workout, with no cadence, is eased to its floor', () => {
+  // The trainer here carries no cadence in Indoor Bike Data and there is no
+  // other sensor, so the spiral rule has only power to read. Its readings
+  // then stop while the link stays up — a notification dropout. What is
+  // pinned is what that sends the machine, as octets.
+  const FLOOR = 30;
+  const SET_TARGET_POWER = 0x05;
+  const OWN_TARGET = 250;
+  const DROPOUT_SECONDS = 20;
+
+  const oneLongBlock = (): WorkoutRecord => ({
+    id: workoutId('w3620'),
+    createdBy: ATHLETE_A,
+    name: 'Long',
+    workout: {
+      name: 'Long',
+      blocks: [{ kind: 'steady', seconds: seconds(900), target: thresholdShare(1.0) }],
+    },
+    createdAt: unixSeconds(1),
+    updatedAt: unixSeconds(1),
+  });
+
+  const targetOf = (write: readonly number[]): number => (write[1] ?? 0) | ((write[2] ?? 0) << 8);
+
+  it('eases to the floor past the stale limit, says why, and steps back up only once readings return', async () => {
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    expect(rig.targetOnTheTrainer()).toBe(OWN_TARGET);
+    const before = rig.written.length;
+
+    rig.bench.device(TRAINER).script({
+      kind: 'notification-dropout',
+      duration: seconds(DROPOUT_SECONDS),
+    });
+    // Up to the stale limit: nothing is written.
+    await ride(rig, METRIC_STALE_AFTER_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([]);
+
+    // Past it: one Set Target Power, to the machine's own floor, before any
+    // auto-pause — the ride is still recording, so this is the direct ease
+    // that a rider with auto-pause off would get.
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('recording');
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+    expect(rig.targetOnTheTrainer()).toBe(FLOOR);
+    expect(rig.controller.getSnapshot().workout?.rescue).toEqual({
+      kind: 'floor',
+      reason: TRAINER_SILENT_REASON,
+    });
+
+    // The recorder's own auto-pause follows, and adds no write: the trainer
+    // is already at its floor.
+    await ride(rig, DEFAULT_AUTO_PAUSE_AFTER_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('paused');
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+
+    // Readings return: the ride wakes, and the target steps back up through
+    // the relief, never straight to the full target, and never above it.
+    await ride(rig, DROPOUT_SECONDS);
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().phase).toBe('recording');
+    const after = rig.written.slice(before);
+    expect(after.every((write) => write[0] === SET_TARGET_POWER)).toBe(true);
+    expect(after.map(targetOf)).toStrictEqual([
+      FLOOR,
+      Math.round(OWN_TARGET * RELIEF_SHARE),
+      OWN_TARGET,
+    ]);
+    expect(rig.controller.getSnapshot().workout?.rescue).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('waits for the ride’s own stale limit, not a number of its own', async () => {
+    const STALE = 6;
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+      staleAfterSeconds: STALE,
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    await flushMicrotasks(20);
+    const before = rig.written.length;
+    rig.bench.device(TRAINER).script({
+      kind: 'notification-dropout',
+      duration: seconds(DROPOUT_SECONDS),
+    });
+    await ride(rig, STALE);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    await ride(rig, 2);
+    await flushMicrotasks(20);
+    expect(rig.written.slice(before)).toStrictEqual([[SET_TARGET_POWER, FLOOR, 0]]);
+    rig.controller.dispose();
+  });
+
+  it('every write the silence causes is at or under the target in force', async () => {
+    // Two dropouts, one short of the stale limit and one past it, then a
+    // long ride: every `0x05` is at most the block's own target.
+    const rig = benchWith({
+      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
+    });
+    rig.bench.device(TRAINER).script({
+      kind: 'indoor-bike-data-fields',
+      fields: new Set(['instantaneous-speed', 'instantaneous-power']),
+    });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    expect(rig.controller.startWorkout(oneLongBlock(), watts(250))).toBe(true);
+    await ride(rig, 5);
+    const before = rig.written.length;
+    for (const duration of [METRIC_STALE_AFTER_SECONDS - 1, 6, 15]) {
+      rig.bench
+        .device(TRAINER)
+        .script({ kind: 'notification-dropout', duration: seconds(duration) });
+      await ride(rig, duration + 20);
+      await flushMicrotasks(20);
+    }
+    const after = rig.written.slice(before);
+    expect(after.map(targetOf)).toContain(FLOOR);
+    for (const write of after) {
+      expect(write[0]).toBe(SET_TARGET_POWER);
+      expect(targetOf(write)).toBeLessThanOrEqual(OWN_TARGET);
+    }
     rig.controller.dispose();
   });
 });

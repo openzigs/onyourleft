@@ -46,6 +46,7 @@ import type {
   Seconds,
   SegmentSport,
   SegmentVisibility,
+  ThresholdTestKind,
   UnixSeconds,
   Watts,
   Wind,
@@ -681,6 +682,44 @@ export interface RideFacts {
    * be a different ride.
    */
   readonly groupRide?: GroupRideFact;
+  /**
+   * The threshold test this ride was ridden as — #3834, Owner decision D2:
+   * which test, where its blocks begin in {@link workoutBlocks}, and the
+   * number it was ridden against, so the ride's page works out the same
+   * estimate the Ride screen offered, from this ride's own blocks and power.
+   * Known only while riding, like {@link drafted}; absent for every other
+   * ride, and for one brought in from a file or recovered after a crash.
+   *
+   * Optional, so it stays off the migration path: a ride saved before #3834
+   * reads back with the field absent, and its page offers no estimate.
+   *
+   * ⚠️ **A fact that does not read is dropped whole, never the ride**, as
+   * {@link groupRide} is. @see ThresholdTestFact
+   */
+  readonly thresholdTest?: ThresholdTestFact;
+}
+
+/**
+ * What a ride kept of the threshold test it was ridden as — #3834. Words from
+ * a closed list and numbers, and no text.
+ */
+export interface ThresholdTestFact {
+  /** Which test (`@onyourleft/domain` §`THRESHOLD_TESTS`). */
+  readonly test: ThresholdTestKind;
+  /**
+   * Where the test's own rows begin in {@link RideFacts.workoutBlocks}: after
+   * those of any workout ridden earlier in the same recording. A whole number,
+   * nought or more.
+   */
+  readonly firstBlock: number;
+  /**
+   * The threshold the test was ridden against, in watts — its targets are
+   * shares of it, so a ramp's steps have a size. Absent where the ride did
+   * not say.
+   */
+  readonly thresholdWatts?: number;
+  /** What {@link thresholdWatts} was: the rider's own threshold, or a starting point (#3682). */
+  readonly against?: 'own' | 'starting-point';
 }
 
 /** The most entries a group ride's log holds: {@link GroupRideFact.log}. */
@@ -714,10 +753,11 @@ export const GROUP_RIDE_PRESSES = [
   'pull-length',
   'slower',
   'faster',
+  'chosen-speed',
 ] as const;
 
-/** The presses that change the group's target (#3424), each kept with the target it set. */
-export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster'] as const;
+/** The presses that change the group's target (#3424, #3486), each kept with the target it set. */
+export const GROUP_RIDE_TARGET_PRESSES = ['slower', 'faster', 'chosen-speed'] as const;
 
 /** The least and the most a kept pull length may be, seconds: a decision window, and an hour. */
 export const GROUP_RIDE_PULL_SECONDS_LEAST = 1;
@@ -748,6 +788,12 @@ export const GROUP_RIDE_PULL_SECONDS_MOST = 3_600;
  * solved: a replay needs both. Only a press the group took is kept: one
  * refused at the end of the group's range, or overtaken by a newer press
  * before it was solved, changed nothing.
+ *
+ * **`chosen-speed`** (#3486, rules version 27): not a press the rider made,
+ * but the end of a first-ride walkthrough ridden to its end, which hands the
+ * ride to the speed the rider chose in the setup. Kept as `slower` and
+ * `faster` are, with the target it set and when it was taken, for the same
+ * reason: the plan for it is solved off the ride's thread.
  */
 export type GroupRidePress =
   | {

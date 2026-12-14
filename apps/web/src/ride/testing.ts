@@ -81,6 +81,8 @@ export interface RecordedCalls {
   requestControl: number;
   clearTarget: number;
   endWorkout: number;
+  /** D1, #3833 — *End workout and save* and *Finish and save ride*. */
+  finishAndSave: number;
   /** #3619 — the ERG switch, each press as the state it asked for. */
   setWorkoutErg: boolean[];
   /** #3677 — *Stop the test* in a threshold test's effort. */
@@ -242,6 +244,7 @@ export function stubRideController(
     requestControl: 0,
     clearTarget: 0,
     endWorkout: 0,
+    finishAndSave: 0,
     setWorkoutErg: [],
     finishTestEffort: 0,
     keepThePlan: 0,
@@ -418,6 +421,11 @@ export function stubRideController(
       Promise.resolve(controller.startWorkout(record, thresholdPower, heartRateHold, choices)),
     endWorkout: () => {
       calls.endWorkout += 1;
+    },
+    // D1, #3833: recorded; `threshold-end.store.test.tsx` drives the real one.
+    finishAndSave: async () => {
+      calls.finishAndSave += 1;
+      return Promise.resolve();
     },
     // #3619: recorded, and refused like the real one where the stub's
     // snapshot offers no switch; `controller.test.ts` §"#3619" drives the real one.
