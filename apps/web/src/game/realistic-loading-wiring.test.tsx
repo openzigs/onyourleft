@@ -664,10 +664,20 @@ describe('nothing reaches the rider from under the loading screen — #4362’s 
     expect(loadingShown()).toBe(true);
     expect(said()).not.toContain('The road is not reaching your trainer');
     await settlePrepare();
-    await pump(3);
+    // Offered on the ride's first frame, so it is said once the ride is shown,
+    // and said once: each time the region comes to hold it is one saying.
+    const notice = 'The road is not reaching your trainer';
+    let sayings = 0;
+    let holding = said().includes(notice);
+    for (let frame = 0; frame < 12; frame += 1) {
+      await pump();
+      const now = said();
+      expect(now.split(notice).length).toBeLessThanOrEqual(2);
+      if (now.includes(notice) && !holding) sayings += 1;
+      holding = now.includes(notice);
+    }
     expect(loadingShown()).toBe(false);
-    // Offered on the ride's first frame, so it is said, once the ride is shown.
-    expect(said()).toContain('The road is not reaching your trainer');
+    expect(sayings).toBe(1);
   });
 
   it('keeps the screen up over D-7’s fallback until the stage is up: no picker, no header, between', async () => {
@@ -693,6 +703,57 @@ describe('nothing reaches the rider from under the loading screen — #4362’s 
     expect(hud()).not.toBeNull();
     // The shell's header was hidden from the press to the ride, never shown between.
     expect(heard).toEqual([true]);
+  });
+});
+
+describe('the screen over the fallback offers nothing it cannot do — #4370’s review', () => {
+  /** A recording held open, so the loading screen stays up over its start. */
+  function heldRecording(): {
+    readonly recording: Promise<boolean>;
+    readonly answer: () => Promise<void>;
+  } {
+    let recorded: (started: boolean) => void = () => undefined;
+    const recording = new Promise<boolean>((resolve) => {
+      recorded = resolve;
+    });
+    return {
+      recording,
+      answer: async () => {
+        await act(async () => {
+          recorded(true);
+          await Promise.resolve();
+        });
+        await settle();
+      },
+    };
+  }
+
+  it('takes *Start in the simple world* away once pressed, while the recording starts', async () => {
+    const held = heldRecording();
+    await pressRide({ recording: held.recording });
+    await offerSimple();
+    await press(simpleButton());
+    // The recording is being started: the screen stays up, its button gone.
+    expect(controller.recordings).toBe(1);
+    expect(loadingShown()).toBe(true);
+    expect(simpleButton()).toBeUndefined();
+    await held.answer();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
+  });
+
+  it('takes it away when the load fails after it was offered, while the recording starts', async () => {
+    const held = heldRecording();
+    await pressRide({ recording: held.recording });
+    await offerSimple();
+    expect(simpleButton()).toBeDefined();
+    await arrive({ loaded: false, offline: true, detail: 'offline' });
+    expect(controller.recordings).toBe(1);
+    expect(loadingShown()).toBe(true);
+    expect(simpleButton()).toBeUndefined();
+    await held.answer();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
   });
 });
 

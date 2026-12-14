@@ -4012,6 +4012,9 @@ function GameScreen({
           worldWaitRef.current = undefined;
           window.clearTimeout(simpleOfferRef.current);
           simpleOfferRef.current = undefined;
+          // #4370's review: and without its *Start in the simple world*,
+          // which has nothing left to do while the recording starts.
+          setWorldLoading((shown) => (shown === undefined ? shown : { simpleOffered: false }));
         }
       }
       // #2381, the owner's ruling of 2026-11-08: a game ride is RECORDED by
