@@ -5529,9 +5529,10 @@ function GameScreen({
       // nothing is said. #2982: an open-world ride is no course, and has no
       // line and no laps (`begin` keeps no {@link courseRef} for one).
       const course = courseRef.current;
-      // #4362: a ride held for its world has begun no lap, and crosses no line.
+      // #4362: a held frame needs no guard here: its odometer is 0, which
+      // crosses no line and has no lap progress to tell.
       const crossed =
-        course === undefined || held
+        course === undefined
           ? undefined
           : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
       if (course !== undefined && crossed !== undefined) {
@@ -5600,7 +5601,7 @@ function GameScreen({
       // its next checkpoint, and a flush is seconds apart. After the line's
       // event, so the stretch said is the new lap's and not the old one's end.
       const second = Math.floor(simulation.state.elapsed);
-      if (course !== undefined && !held && second !== lapProgressSecondRef.current) {
+      if (course !== undefined && second !== lapProgressSecondRef.current) {
         lapProgressSecondRef.current = second;
         const progress = courseProgressEvent(course, simulation.state.ride.distance);
         if (progress !== undefined) {

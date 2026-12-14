@@ -21,7 +21,7 @@
  * that, and #4362 keeps it as an owner's criterion.
  */
 
-import { act } from 'react';
+import { act, type ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -29,6 +29,7 @@ import {
   degreesLatitude,
   degreesLongitude,
   geographicPosition,
+  kilograms,
   routeProfile,
   watts,
   type RoutePoint,
@@ -37,6 +38,8 @@ import type { SimulationParameters } from '@onyourleft/sensors/protocol';
 
 import { rideLeave, RideLeaveContext, type RideLeave } from '../shell/ride-leave';
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
+import { roomPortOver } from '../net/room-port';
+import { flush, ManualClock, ScriptedRoom } from '../net/testing';
 import type { CourseLineEvent } from '../recording/laps';
 
 import { GameView, type GamePort, type RidableRoute } from './GameView';
@@ -110,6 +113,7 @@ let prepares: (() => void)[] = [];
 let controller: Controller = { written: [], laps: [], recordings: 0 };
 let pending: FrameRequestCallback[] = [];
 let mounted: Mounted | undefined;
+let roomClock = new ManualClock();
 let nowMs = 0;
 /** The loading screen's offer, caught rather than waited twenty seconds for. */
 let offers: { readonly run: () => void; readonly delay: number | undefined }[] = [];
@@ -157,7 +161,7 @@ function renderer(): GameRenderer {
 }
 
 /** A trainer that has granted control and can simulate, over a controller that records. */
-function trainer(): GameTrainerPort {
+function trainer(recording?: Promise<boolean>): GameTrainerPort {
   const control: GradientTrainer = {
     setSimulationParameters: async (parameters) => {
       controller.written.push(parameters);
@@ -176,7 +180,7 @@ function trainer(): GameTrainerPort {
     subscribe: () => () => undefined,
     recordForRoom: async () => {
       controller.recordings += 1;
-      return Promise.resolve(true);
+      return recording ?? Promise.resolve(true);
     },
     noteCourseLine: (event) => {
       controller.laps.push(event);
@@ -195,6 +199,7 @@ beforeEach(() => {
   pending = [];
   offers = [];
   nowMs = 1_000_000;
+  roomClock = new ManualClock();
   localStorage.clear();
   writeRealisticWorldChoice(localStorage, true);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -240,25 +245,41 @@ async function pressRide(
     /** The shell's own, where a case reads what it does on the shell's side. */
     readonly leave?: RideLeave;
     readonly onImmersive?: (immersive: boolean) => void;
+    /** A recording that answers when the test says, for a case that leaves while it starts. */
+    readonly recording?: Promise<boolean>;
+    /** The room the shell names (#785): a room ride records once the room lets the rider in. */
+    readonly room?: ScriptedRoom;
   } = {},
 ): Promise<void> {
   const loaded = 'renderer' in props ? props.renderer : renderer();
-  const game = (
-    <GameView
-      port={PORT}
-      trainer={trainer()}
-      {...(loaded === undefined ? {} : { renderer: () => Promise.resolve(loaded) })}
-      now={() => nowMs}
-      onImmersive={props.onImmersive}
-    />
-  );
-  mounted = await mount(
-    props.leave === undefined ? (
-      game
+  const tray = trainer(props.recording);
+  const game = (): ReactElement => {
+    const screen = (
+      <GameView
+        port={PORT}
+        trainer={tray}
+        {...(props.room === undefined
+          ? {}
+          : {
+              room: roomPortOver((mass) => (props.room as ScriptedRoom).link(mass), {
+                timers: roomClock,
+                now: () => nowMs,
+              }),
+              roomId: 'room-4362',
+              riderMass: kilograms(73),
+            })}
+        {...(loaded === undefined ? {} : { renderer: () => Promise.resolve(loaded) })}
+        now={() => nowMs}
+        onImmersive={props.onImmersive}
+      />
+    );
+    return props.leave === undefined ? (
+      screen
     ) : (
-      <RideLeaveContext value={props.leave}>{game}</RideLeaveContext>
-    ),
-  );
+      <RideLeaveContext value={props.leave}>{screen}</RideLeaveContext>
+    );
+  };
+  mounted = await mount(game());
   await settle();
   const ride = queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
     (button.textContent ?? '').startsWith('Ride '),
@@ -524,6 +545,55 @@ describe('a realistic ride waits for its world on a loading screen — #4362', (
     expect(controller.laps).toEqual([]);
     expect(controller.written).toEqual([]);
     expect(calls.filter((call) => call.kind === 'render')).toEqual([]);
+  });
+
+  it('starts no recording for a room ride while the world loads: the room records once the ride has started', async () => {
+    const room = new ScriptedRoom();
+    await pressRide({ room });
+    await arrive({ loaded: true });
+    // The room lets the rider in while the view is still being prepared.
+    room.accept();
+    room.welcome(0);
+    await flush();
+    await pump(6);
+    expect(prepares).toHaveLength(1);
+    expect(loadingShown()).toBe(true);
+    expect(controller.recordings).toBe(0);
+    await settlePrepare();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
+    // Once, by the room's way: the ride's own way is not taken in a room.
+    expect(controller.recordings).toBe(1);
+  });
+
+  it('starts no lap when the ride ends while the recording starts', async () => {
+    let recorded: (started: boolean) => void = () => undefined;
+    const recording = new Promise<boolean>((resolve) => {
+      recorded = resolve;
+    });
+    await pressRide({ recording });
+    await arrive({ loaded: true });
+    await pump(3);
+    await settlePrepare();
+    await pump(1);
+    // The ride is starting: its recording has been asked for, and not answered.
+    expect(controller.recordings).toBe(1);
+    expect(controller.laps).toEqual([]);
+    // The ride ends while the screen stays up, as a changed port ends it.
+    // The ride is ended from its own screen, which stays up: *End ride*.
+    const endRide = (): HTMLButtonElement | undefined =>
+      queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
+        (button) => button.textContent === 'End ride',
+      );
+    await press(endRide());
+    await press(endRide());
+    await act(async () => {
+      recorded(true);
+      await Promise.resolve();
+    });
+    await settle();
+    // A lap begun now would be one on a ride that has ended.
+    expect(controller.laps).toEqual([]);
   });
 
   it('has the screen while it waits, and lets the shell leave without asking to end a ride that has not started', async () => {
