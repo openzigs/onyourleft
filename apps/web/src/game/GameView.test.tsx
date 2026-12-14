@@ -702,11 +702,15 @@ describe('which rides get scenery cyclists — #2722', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    // The pacer is on the frames that asked: the ask is beside it.
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {
@@ -733,11 +737,14 @@ describe('which rides get moving cars — #3283', () => {
     expect(new Set(asked())).toEqual(new Set([true]));
   });
 
-  it('does not ask beside the pacer', async () => {
+  it('asks beside the pacer — #4363', async () => {
     vi.mocked(sceneFrame).mockClear();
     await startRiding({ pacer: true, intensity: '0.5' });
     expect(asked().length).toBeGreaterThan(0);
-    expect(new Set(asked())).toEqual(new Set([false]));
+    expect(new Set(asked())).toEqual(new Set([true]));
+    expect(
+      vi.mocked(sceneFrame).mock.calls.some(([input]) => input.botDistance !== undefined),
+    ).toBe(true);
   });
 
   it('does not ask beside a ghost', async () => {

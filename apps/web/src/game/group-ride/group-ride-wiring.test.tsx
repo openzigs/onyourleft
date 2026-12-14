@@ -84,7 +84,16 @@ const seen = vi.hoisted(() => ({
   /** Every `GameSimulation` built, newest last: read, never called. */
   simulations: [] as Pick<GameSimulation, 'draftFactor' | 'state'>[],
   /** Every frame's scene input, in order. */
-  frames: [] as Pick<SceneInput, 'raceBots' | 'steeredLateral' | 'botDistance' | 'state'>[],
+  frames: [] as Pick<
+    SceneInput,
+    | 'raceBots'
+    | 'steeredLateral'
+    | 'botDistance'
+    | 'state'
+    | 'groupRide'
+    | 'sceneryCyclists'
+    | 'movingCars'
+  >[],
   /** The group's session as the ride's newest step left it (#3307): read, never called. */
   session: undefined as GroupRideSession | undefined,
   /** Each cue the group's steps selected (#3306), and the frame whose steps selected it. */
@@ -576,6 +585,26 @@ describe('a group ride started from Your ride puts the group in the ride — #33
     const draft = drafts.at(-1);
     expect(draft?.inDraft).toBe(true);
     expect(draft?.inDraftMetres ?? 0).toBeGreaterThan(0.1 * (draft?.riddenMetres ?? Infinity));
+  });
+
+  it('asks every frame of the group for the oncoming traffic, as a group ride — #4363', async () => {
+    // The consumer of `SceneInput.groupRide`, optional the unsafe way round:
+    // `scene.ts` puts nothing on the road beside bots and a steered rider
+    // unless the frame says it is a group ride's, so a dropped flag shows only here.
+    await ride({ group: true, port: ridePort() }, 40);
+    const drawing = seen.frames.filter((frame) => frame.raceBots !== undefined);
+    expect(drawing.length).toBeGreaterThan(0);
+    for (const frame of drawing) {
+      expect(frame.groupRide).toBe(true);
+      expect(frame.sceneryCyclists).toBe(true);
+      expect(frame.movingCars).toBe(true);
+    }
+  });
+
+  it('says no frame of the same press without the group is a group ride’s — #4363', async () => {
+    await ride({ port: ridePort() }, 40);
+    expect(seen.frames.length).toBeGreaterThan(0);
+    expect(seen.frames.every((frame) => frame.groupRide === false)).toBe(true);
   });
 
   it('shelters a rider who chose no draft in Your ride not at all, and says so — #2967', async () => {

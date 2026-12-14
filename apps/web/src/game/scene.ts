@@ -261,10 +261,13 @@ import { NO_URBAN_CLASS, type UrbanClassMap } from './urban-class';
 import {
   crossingCarsInReach,
   movingCarsClearOf,
+  movingCarTouches,
   MOVING_CAR_LANE_METRES,
   MOVING_CARS_MAX,
   oncomingCarsInReach,
+  oncomingCarWillMeet,
   trafficSettingAt,
+  type OncomingCar,
   type TrafficSettingAt,
 } from './moving-cars';
 import type { MovingCar } from './moving-car-frame';
@@ -606,12 +609,15 @@ export interface SceneInput {
   /**
    * Whether this ride may put other cyclists on the road — #2722
    * (`scenery-cyclists.ts`): `GameView` says so on a free ride or a workout,
-   * and on nothing else, where another rider on the road means something — a
-   * lap race, a room or a group ride, a Delivery round, the pacer or a ghost.
-   * They are placed only at a rung that draws {@link people}, so they switch
-   * off with the people when the tablet steps down, and never where any of
-   * {@link botDistance}, {@link ghost}, {@link remoteRiders}, {@link raceBots}
-   * or {@link steeredLateral} is given, whatever this says.
+   * and since #4363 beside the pacer and in a group ride, and on nothing else,
+   * where another rider on the road means something — a lap race, a room, a
+   * Delivery round or a ghost. They are placed only at a rung that draws
+   * {@link people}, so they switch off with the people when the tablet steps
+   * down, and never where {@link ghost} or {@link remoteRiders} is given, or
+   * {@link raceBots} or {@link steeredLateral} without {@link groupRide},
+   * whatever this says. In a group ride only those coming the other way: one
+   * riding the rider's way would pass through the bunch, and read as a bot
+   * misbehaving (the owner's ruling of 2026-12-14).
    *
    * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
    * names: a ride that forgot it draws nobody on the road.
@@ -656,20 +662,36 @@ export interface SceneInput {
   /**
    * Whether this ride may put moving cars on the road — #3283
    * (`moving-cars.ts`): oncoming in the other lane and crossing ahead at a
-   * mapped crossroads. `GameView` says so on a free ride or a workout, as it
-   * says {@link sceneryCyclists}, and on nothing else: never in a lap race, a
-   * room, a Delivery round, or beside the pacer or a ghost. They are placed
-   * only on a route ride with map data ({@link worldCorridor}, and never an
-   * open-world view, which #2916 decides for), at a rung that draws
-   * {@link people}, and never where any of {@link botDistance}, {@link ghost},
-   * {@link remoteRiders}, {@link raceBots} or {@link steeredLateral} is given,
-   * whatever this says. Scenery only: no simulation, event or trainer reads a car.
+   * mapped crossroads. `GameView` says so on a free ride or a workout, and
+   * since #4363 beside the pacer and in a group ride, as it says
+   * {@link sceneryCyclists}, and on nothing else: never in a lap race, a room,
+   * a Delivery round, or beside a ghost. They are placed only on a route ride
+   * with map data ({@link worldCorridor}, and never an open-world view, which
+   * #2916 decides for), at a rung that draws {@link people}, and never where
+   * {@link ghost} or {@link remoteRiders} is given, or {@link raceBots} or
+   * {@link steeredLateral} without {@link groupRide}, whatever this says.
+   * Never over a drawn rider (#4363, {@link placedMovingCars}). Scenery only:
+   * no simulation, event or trainer reads a car.
    *
    * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
    * names: a ride that forgot it has no traffic. `realistic-choice.test.tsx`
    * §"#3283" reads it back off what `GameView` asked `sceneFrame` for.
    */
   readonly movingCars?: boolean | undefined;
+  /**
+   * Whether this frame is a group ride's — #4363: #3303's bots, drawn as
+   * {@link raceBots}, and the rider where the ride steers them
+   * ({@link steeredLateral}). The only ride with either of those two that
+   * {@link sceneryCyclists} and {@link movingCars} may put anything on the
+   * road for, so a lap race, which draws both too, never gets any whatever
+   * they say. `GameView` says so on a group ride and on nothing else.
+   *
+   * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
+   * names: a group ride that forgot it has an empty road.
+   * `group-ride/group-ride-wiring.test.tsx` §"#4363" reads it back off what
+   * `GameView` asked `sceneFrame` for.
+   */
+  readonly groupRide?: boolean | undefined;
   /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
@@ -1173,6 +1195,10 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // #2422: on the path the rider is drawn along, where they are drawn on one.
     drawnPathOf(input),
   );
+  // #2722: the other cyclists on the road, kept clear of the riders. #3095:
+  // and along every way out, as the way's own view places them. Read once,
+  // because #4363's moving cars are kept clear of them.
+  const cyclists = withCyclistsOnWays(placedCyclists(input, corridor, riders), reached, input);
   // #3278: read once, because #3283's moving cars are kept clear of them.
   const parked =
     input.worldCorridor === undefined || input.parkedCars !== true
@@ -1244,9 +1270,10 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // about the road ahead of the rider — scenery, and none in a Delivery round.
     ...(parked === undefined ? {} : { parkedCars: parked }),
     // #3283: and the cars driving on the road, clear of the rider, the other
-    // cyclists and every parked car this frame draws.
+    // cyclists and every parked car this frame draws. #4363: and of every
+    // other rider it draws, and every cyclist, along the ways out too.
     ...movingCarsOf(
-      movingCarsClearOf(placedMovingCars(input, corridor, riders), parked?.cars ?? []),
+      movingCarsClearOf(placedMovingCars(input, corridor, riders, cyclists), parked?.cars ?? []),
     ),
     // #3286: the cows and sheep on the mapped meadows and the bales on the
     // mapped farmland about the road ahead — scenery, stood on this frame's ground.
@@ -1332,9 +1359,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
       ground,
       lines,
     ),
-    // #2722: and the other cyclists on the road, kept clear of the rider.
-    // #3095: and along every way out, as the way's own view places them.
-    ...cyclistsOf(withCyclistsOnWays(placedCyclists(input, corridor, riders), reached, input)),
+    // #2722, #3095: and the other cyclists on the road and its ways out.
+    ...cyclistsOf(cyclists),
     terrain: {
       mesh: ground,
       horizon: horizonRelief(input.profile, input.origin, seed),
@@ -1755,27 +1781,38 @@ function cyclistsOf(cyclists: readonly SceneryCyclist[]): { cyclists?: readonly 
 }
 
 /**
- * Whether a frame may carry other cyclists — #2722: the ride says it is a
- * free ride or a workout, its rung draws people, and nothing on the road
- * means something. @see SceneInput.sceneryCyclists
+ * Which other cyclists a frame may carry — #2722: the ride says it may, its
+ * rung draws people, and nothing on the road means something. #4363: beside
+ * the pacer every kind, and in a group ride only those coming the other way.
+ * @see SceneInput.sceneryCyclists
  */
-function sceneryCyclistsAllowed(input: SceneInput): boolean {
-  return (
-    input.sceneryCyclists === true &&
-    (input.people ?? 0) > 0 &&
-    input.botDistance === undefined &&
-    input.ghost === undefined &&
-    input.remoteRiders === undefined &&
-    input.raceBots === undefined &&
-    input.steeredLateral === undefined
-  );
+function sceneryCyclistsAllowed(input: SceneInput): 'every' | 'oncoming' | 'none' {
+  if (
+    input.sceneryCyclists !== true ||
+    !((input.people ?? 0) > 0) ||
+    input.ghost !== undefined ||
+    input.remoteRiders !== undefined
+  ) {
+    return 'none';
+  }
+  if (input.raceBots === undefined && input.steeredLateral === undefined) return 'every';
+  return input.groupRide === true ? 'oncoming' : 'none';
+}
+
+/** Whether a frame that allows `allowed` may draw an encounter of `kind`. */
+function cyclistKindAllowed(
+  allowed: ReturnType<typeof sceneryCyclistsAllowed>,
+  kind: CyclistInReach['encounter']['kind'],
+): boolean {
+  return allowed === 'every' || (allowed === 'oncoming' && kind === 'oncoming');
 }
 
 /**
  * The other cyclists a frame draws — #2722 (`scenery-cyclists.ts`): each
  * encounter's cyclist in reach of the rider's DRAWN place and on the corridor
- * this frame built, nearest first, put across the road clear of the rider and
- * of each one placed before it, and on the road as a rider's marker is
+ * this frame built, nearest first, put across the road clear of the rider —
+ * #4363: of every rider the frame draws, the pacer and a group's bots too —
+ * and of each one placed before it, and on the road as a rider's marker is
  * (`markerAt`, on the same line). An oncoming one faces against the road and
  * leans its own way. Only after the riders are placed, and from their places
  * (`riders`, {@link placedRiders}' on the same corridor), so a cyclist never
@@ -1790,7 +1827,8 @@ export function placedCyclists(
   corridor: RoadCorridor,
   riders: readonly PlacedRider[],
 ): readonly SceneryCyclist[] {
-  if (!sceneryCyclistsAllowed(input)) return [];
+  const allowed = sceneryCyclistsAllowed(input);
+  if (allowed === 'none') return [];
   const riderDistance = drawnRider(input).distance;
   const seed = scatterSeed(input.profile);
   const first = corridor.centre[0];
@@ -1800,11 +1838,14 @@ export function placedCyclists(
   const town = townAt(input.profile, seed, input.mappedTown?.urban ?? NO_URBAN_CLASS);
   const line =
     input.centreline === true ? undefined : (easingLine(input) ?? racingLine(input.profile));
-  const placed: { readonly along: number; readonly lateral: number }[] = [
-    { along: riderDistance, lateral: rider.lateral },
-  ];
+  // #4363: clear of every rider the frame draws, where each is drawn.
+  const placed: { readonly along: number; readonly lateral: number }[] = riders.map((each) => ({
+    along: each.along,
+    lateral: each.lateral,
+  }));
   const cyclists: SceneryCyclist[] = [];
   for (const each of cyclistsInReach(input.profile, seed, town, riderDistance)) {
+    if (!cyclistKindAllowed(allowed, each.encounter.kind)) continue;
     if (each.along < first.along || each.along > last.along) continue;
     const { encounter } = each;
     const lateral = clearLateral(
@@ -1863,7 +1904,9 @@ function movingCarsOf(cars: readonly MovingCar[]): { movingCars?: readonly Movin
 /**
  * Whether a frame may carry moving cars — #3283: the ride says so, it is a
  * route ride with map data and not an open-world view, its rung draws people,
- * and nothing on the road means something. @see SceneInput.movingCars
+ * and nothing on the road means something. #4363: the pacer may ride with
+ * them, and of the rides that draw bots or steer the rider, a group ride
+ * alone. @see SceneInput.movingCars
  */
 function movingCarsAllowed(
   input: SceneInput,
@@ -1873,12 +1916,100 @@ function movingCarsAllowed(
     input.worldCorridor !== undefined &&
     sceneryAnchor(input.profile) === undefined &&
     (input.people ?? 0) > 0 &&
-    input.botDistance === undefined &&
     input.ghost === undefined &&
     input.remoteRiders === undefined &&
-    input.raceBots === undefined &&
-    input.steeredLateral === undefined
+    ((input.raceBots === undefined && input.steeredLateral === undefined) ||
+      input.groupRide === true)
   );
+}
+
+/**
+ * The moving cars a ride with others on the road has hidden — #4363, by the
+ * car (an oncoming car by its meeting point, a crossing car by its junction
+ * on its lap) — and the road they were hidden on. A hidden car stays hidden
+ * while it is in reach, so none comes back into view in the middle of the
+ * road once the rider it was hidden for is out of its way. Cleared by a frame
+ * with nobody else on the road, so a solo ride's frames are a function of
+ * their input alone, as they were.
+ */
+let hiddenCars: { readonly profile: RouteProfile; readonly ids: Set<string> } | undefined;
+
+/** A moving car placed, before the frame keeps the nearest: how near the rider, and which car it is. */
+interface PlacedMovingCar {
+  readonly car: MovingCar;
+  readonly distance: number;
+  readonly id: string;
+  /** An oncoming car's own, for the look ahead. */
+  readonly oncoming?: OncomingCar | undefined;
+}
+
+/**
+ * Where across the road the pacer is drawn at each place, by `lineAt`, while
+ * it holds its gap to the rider — #4363: {@link lateralOf}'s own rule, the
+ * line less what it gives up as it comes level with the rider and moved to
+ * the bot's side by as much, at the levelness it has now.
+ */
+function pacerLateralAt(lineAt: (along: number) => number, gap: number): (along: number) => number {
+  const level = Math.min(
+    1,
+    Math.max(0, (BICYCLE_LENGTH_METRES + LEVEL_FADE_METRES - Math.abs(gap)) / LEVEL_FADE_METRES),
+  );
+  return (along) =>
+    lineAt(along) * (1 - LINE_GIVEN_UP * level) + LEVEL_LANES.bot * SIDE_BY_SIDE_METRES * level;
+}
+
+/**
+ * `placed` without the cars that are in a drawn rider's way — #4363, the
+ * owner's ruling of 2026-12-14: a car never looks like it runs over anyone.
+ * An oncoming car is yet to pass another rider drawn in its way
+ * (`moving-cars.ts` §`oncomingCarWillMeet`) — the pacer where its line, by
+ * `lineAt`, will take it ({@link pacerLateralAt}); with `steered` (a group),
+ * every rider, the rider too, in the lane they are in — or a car touches a
+ * rider's or a cyclist's bicycle this frame (§`movingCarTouches`). The rider
+ * of a ride that steers nobody is not looked ahead for: `moving-cars.ts`
+ * §`oncomingCarKept` plans for their line. `lineAt` is absent where the
+ * riders are drawn down the middle, with no line. Each hidden car is kept in
+ * {@link hiddenCars}.
+ */
+function outOfTheWay(
+  profile: RouteProfile,
+  placed: readonly PlacedMovingCar[],
+  riders: readonly PlacedRider[],
+  cyclists: readonly SceneryCyclist[],
+  rider: number,
+  steered: boolean,
+  lineAt: ((along: number) => number) | undefined,
+): readonly PlacedMovingCar[] {
+  if (hiddenCars?.profile !== profile) hiddenCars = { profile, ids: new Set() };
+  const { ids } = hiddenCars;
+  const inReach = new Set(placed.map((each) => each.id));
+  for (const id of ids) if (!inReach.has(id)) ids.delete(id);
+  for (const each of placed) {
+    if (ids.has(each.id)) continue;
+    const { oncoming } = each;
+    const meets =
+      oncoming !== undefined &&
+      riders.some(
+        (other, index) =>
+          (steered || index > 0) &&
+          oncomingCarWillMeet(
+            oncoming,
+            rider,
+            other,
+            steered || lineAt === undefined
+              ? undefined
+              : pacerLateralAt(lineAt, other.along - rider),
+          ),
+      );
+    if (
+      meets ||
+      riders.some((other) => movingCarTouches(each.car, other.marker)) ||
+      cyclists.some((cyclist) => movingCarTouches(each.car, cyclist))
+    ) {
+      ids.add(each.id);
+    }
+  }
+  return ids.size === 0 ? placed : placed.filter((each) => !ids.has(each.id));
 }
 
 /** The last ride's traffic settings, and everything they were read from. @see trafficOf */
@@ -1932,6 +2063,11 @@ const MOVING_PITCH_SPAN_METRES = 2.6;
  * placed, and read from the rider's own line (`riders`, {@link placedRiders}'
  * on the same corridor): a car never moves the rider.
  *
+ * #4363: with others on the road — the pacer, a group — each crossing car is
+ * placed by whoever of `riders` leads, and {@link outOfTheWay} hides what is
+ * in a drawn rider's or a cyclist's (`cyclists`, {@link placedCyclists}' on
+ * the same corridor) way.
+ *
  * Its own export for {@link placedCyclists}' reason: a test sweeping
  * thousands of rider positions places them without building the scenery.
  * `moving-cars-scene.test.ts` checks that it and `sceneFrame` agree.
@@ -1940,6 +2076,7 @@ export function placedMovingCars(
   input: SceneInput,
   corridor: RoadCorridor,
   riders: readonly PlacedRider[],
+  cyclists: readonly SceneryCyclist[] = [],
 ): readonly MovingCar[] {
   if (!movingCarsAllowed(input)) return [];
   const first = corridor.centre[0];
@@ -1949,11 +2086,15 @@ export function placedMovingCars(
   const rider = drawnRider(input).distance;
   const seed = scatterSeed(profile);
   const { setting, town } = trafficOf(input, input.worldCorridor, seed);
-  // The rider's own line, which is where they are drawn: nobody else is on the road.
+  // The rider's own line, which is where they are drawn.
   const line = input.centreline === true ? undefined : (easingLine(input) ?? racingLine(profile));
   const lateralAt = (at: number): number => (line === undefined ? 0 : lineOffsetAt(line, at));
   const speed = input.state.ride.speed as number;
-  const placed: { readonly car: MovingCar; readonly distance: number }[] = [];
+  // #4363: whether anybody else is on the road: a group, whose rider is
+  // steered and drawn with its bots, or the pacer.
+  const steered = input.raceBots !== undefined || input.steeredLateral !== undefined;
+  const shared = riders.length > 1 || steered;
+  const placed: PlacedMovingCar[] = [];
   for (const each of oncomingCarsInReach(profile, origin, seed, setting, town, lateralAt, rider)) {
     if (each.along < first.along || each.along > last.along) continue;
     const at = (along: number): RiderMarker =>
@@ -1972,6 +2113,8 @@ export function placedMovingCars(
     const tail = at(each.along + MOVING_PITCH_SPAN_METRES / 2);
     placed.push({
       distance: Math.abs(each.along - rider),
+      id: `o${String(each.car.meeting)}`,
+      oncoming: each.car,
       car: {
         kind: 'oncoming',
         x: middle.x,
@@ -1993,7 +2136,24 @@ export function placedMovingCars(
     seed,
     input.landClass ?? NO_LAND_CLASS,
   );
-  const crossing = crossingCarsInReach({ profile, origin }, seed, setting, town, junctions, rider);
+  // #4363: placed by whoever leads, wherever another rides with the rider —
+  // a group's bots by their own distances, so one up the road past the
+  // corridor's end, which is not drawn, still leads, and the lead never steps back.
+  const lead = shared
+    ? Math.max(
+        ...riders.map((each) => each.along),
+        ...(input.raceBots ?? []).map((bot) => bot.distanceMetres),
+      )
+    : undefined;
+  const crossing = crossingCarsInReach(
+    { profile, origin },
+    seed,
+    setting,
+    town,
+    junctions,
+    rider,
+    lead,
+  );
   if (crossing.length > 0) {
     const ground = routeGround(profile, origin, seed, input.landClass ?? NO_LAND_CLASS);
     const half = MOVING_PITCH_SPAN_METRES / 2;
@@ -2012,6 +2172,7 @@ export function placedMovingCars(
       const tailY = about(tailX, tailZ);
       placed.push({
         distance: each.distance,
+        id: `x${String(each.junction)}`,
         car: {
           kind: 'crossing',
           x: each.x,
@@ -2028,7 +2189,19 @@ export function placedMovingCars(
     }
   }
   placed.sort((a, b) => a.distance - b.distance);
-  return placed.slice(0, MOVING_CARS_MAX).map((each) => each.car);
+  if (!shared) hiddenCars = undefined;
+  const shown = shared
+    ? outOfTheWay(
+        profile,
+        placed,
+        riders,
+        cyclists,
+        rider,
+        steered,
+        line === undefined ? undefined : lateralAt,
+      )
+    : placed;
+  return shown.slice(0, MOVING_CARS_MAX).map((each) => each.car);
 }
 
 /**
@@ -2730,7 +2903,8 @@ function withCyclistsOnWays(
   reached: readonly ReachedWay[],
   input: SceneInput,
 ): readonly SceneryCyclist[] {
-  if (reached.length === 0 || !sceneryCyclistsAllowed(input)) return road;
+  const allowed = sceneryCyclistsAllowed(input);
+  if (reached.length === 0 || allowed === 'none') return road;
   const riderDistance = drawnRider(input).distance;
   const seed = scatterSeed(input.profile);
   const onWays: SceneryCyclist[] = [];
@@ -2738,7 +2912,7 @@ function withCyclistsOnWays(
     const rider = riderDistance - shift;
     const town = townAt(way.profile, seed, input.mappedTown?.urban ?? NO_URBAN_CLASS);
     const past = cyclistsInReach(way.profile, seed, town, rider).filter(
-      (each) => each.along >= way.fromMetres,
+      (each) => each.along >= way.fromMetres && cyclistKindAllowed(allowed, each.encounter.kind),
     );
     if (past.length === 0) continue;
     const corridor = roadCorridor(way.profile, input.origin, rider);
@@ -3536,6 +3710,8 @@ export interface PlacedRider {
   readonly marker: RiderMarker;
   /** Metres across the road from the centreline, positive on the normal's side. */
   readonly lateral: number;
+  /** Where along the route it is drawn, metres — #4363: what the scenery keeps clear of. */
+  readonly along: number;
 }
 
 /** One rider before it is placed: who, how far, and how fast. */
@@ -3833,6 +4009,7 @@ function ridersOnTheRoad(
               ...(rider.followed === true ? { followed: true } : {}),
             },
       lateral,
+      along: rider.distance,
     };
   });
 }

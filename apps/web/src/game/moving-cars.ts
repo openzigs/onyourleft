@@ -15,9 +15,10 @@
  * trainer, and no game event follows from a car: a car is a place, a heading
  * and a look, handed to the view (`port.ts` §`SceneFrame.movingCars`). It
  * makes no sound. `scene.ts` places them only where `GameView` says so — a
- * free ride or a workout on a route ride with map data — and never in a lap
- * race, a room, a Delivery round, beside the pacer or a ghost, or on an
- * open-world ride (#2916 decides what one of those carries).
+ * free ride, a workout, beside the pacer or in a group ride (#4363), on a
+ * route ride with map data — and never in a lap race, a room, a Delivery
+ * round, beside a ghost, or on an open-world ride (#2916 decides what one of
+ * those carries).
  *
  * ## ⚠️ A function of where the rider is drawn, never of a clock
  *
@@ -72,6 +73,32 @@
  * chain's: a car is dropped when one that ranks before it would meet it,
  * whether or not that one is itself drawn.
  *
+ * ## Beside the pacer and a group — #4363
+ *
+ * The owner's ruling of 2026-12-14: **a car must never look like it runs over
+ * anyone** — the rider, the pacer, a bot, a ghost or a scenery cyclist. With
+ * other riders on the road three things change:
+ *
+ * - **A crossing car gives way to whoever is in front.** It is placed by the
+ *   *lead* drawn rider's distance ({@link crossingCarsInReach}'s `lead`), not
+ *   the rider's, so its box has left the carriageway when the front of the
+ *   group, or a pacer up the road, is still {@link JUNCTION_CLEAR_METRES}
+ *   short of the junction — and every rider is behind the front one. A rider
+ *   who stops does not hold it there while the pacer rides on into it.
+ *   Because the oncoming cars and the cyclists still go by the rider's own
+ *   distance, the crossing is then kept only where none of them is at the
+ *   junction at ANY time up to the end of its crossing (`shared` in
+ *   {@link crossingCarKept}): it is dropped, never squeezed in.
+ * - **An oncoming car is hidden before it meets anyone in its way.** Where
+ *   the pacer and a group are is not a function of the rider's distance, so
+ *   it cannot be planned for as the rider is: `scene.ts` §`placedMovingCars`
+ *   looks ahead from each frame ({@link oncomingCarWillMeet}) — the pacer
+ *   where its line will take it, a bot or a steered rider in its lane — and
+ *   hides a car that
+ *   will pass one too near, and, the last resort, one that touches anybody
+ *   ({@link movingCarTouches}). Once hidden, a car stays hidden while it is in
+ *   reach, so none comes back into view in the middle of the road.
+ *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  *
  * Pure, and names no rendering library.
@@ -80,7 +107,7 @@
 import type { RouteProfile } from '@onyourleft/domain';
 import type { PathFeature, StreetFeature } from '@onyourleft/map-features';
 
-import { BICYCLE_LENGTH_METRES } from './bicycle';
+import { BICYCLE_LENGTH_METRES, RIDER_HALF_WIDTH_METRES } from './bicycle';
 import { SIDE_ROAD_WIDTHS, widthClassOf, type Junction, type SideRoadArm } from './cross-streets';
 import { PARKED_CAR_BOX } from './parked-cars';
 import { sceneryGrid, wrappedCell } from './scenery-anchor';
@@ -149,9 +176,29 @@ export const MOVING_CAR_LANE_METRES = 2.05;
 
 /**
  * The gap no moving car's box comes within, in metres: **1**, of the rider's
- * middle, a scenery cyclist's middle, or another car's box.
+ * middle, a scenery cyclist's middle, or another car's box — and, #4363, of
+ * the pacer's, a bot's or a ghost's middle, and of a crossing car's path
+ * while it is on the carriageway. Why a metre: a middle a metre off is under
+ * 0.8 m off the handlebars (`bicycle.ts` §`RIDER_HALF_WIDTH_METRES`: the
+ * bicycle is 0.4 m across them), and from the chase camera behind and above the rider
+ * a car any nearer than that, passing at a closing speed of two riders', reads
+ * as touching them.
  */
 export const MOVING_CAR_CLEAR_METRES = 1;
+
+/**
+ * The least gap a car's box is ever DRAWN at from any drawn rider's bicycle
+ * — its wheels' line from tyre to tyre, and its bars — in metres: **0.3**.
+ * #4363's last resort ({@link movingCarTouches}): what can be planned keeps
+ * {@link MOVING_CAR_CLEAR_METRES} from a rider's middle, and this only
+ * catches what the plan could not see coming, a bot or a steered rider moving
+ * lanes. Less than the metre, because a group rides its line on the
+ * centreline ({@link MOVING_CAR_LANE_METRES} leaves 1.05 m to its middles),
+ * and an oncoming car's straight box on a bend comes a few centimetres nearer
+ * than its middle's lane; more than nought, so a car is hidden before it
+ * reaches a wheel rather than at it.
+ */
+export const MOVING_CAR_TOUCH_METRES = 0.3;
 
 /** How far from the rider a moving car is drawn at all, in metres: **150**, as a cyclist and a parked car. */
 export const MOVING_CAR_DRAW_METRES = 150;
@@ -167,7 +214,9 @@ export const MOVING_CARS_MAX = 3;
 /**
  * How far short of a junction the rider still is when its crossing car's box
  * has left the carriageway and {@link MOVING_CAR_CLEAR_METRES} beyond it, in
- * metres: **40**.
+ * metres: **40** — #4363: the LEAD rider, wherever another rides with them
+ * ({@link crossingCarsInReach}), so nobody drawn is nearer the junction than
+ * this while a car crosses it.
  */
 export const JUNCTION_CLEAR_METRES = 40;
 
@@ -426,6 +475,10 @@ const CYCLIST_CELLS_NEAR = Math.ceil(
 const RIDER_LEAST_LATERAL =
   -(MOVING_CAR_LANE_METRES - PARKED_CAR_BOX.halfWidth) + MOVING_CAR_CLEAR_METRES;
 
+/** How near along the road a car's middle and a rider's are while its box and their bicycle are within the gap, metres. */
+const LEVEL_METRES =
+  PARKED_CAR_BOX.halfLength + BICYCLE_LENGTH_METRES / 2 + MOVING_CAR_CLEAR_METRES;
+
 /**
  * The oncoming car of one cell, where it is kept — #3283: clear of the rider
  * wherever the two are level, and of every oncoming cyclist and every car of
@@ -442,9 +495,7 @@ export function oncomingCarKept(
   const car = oncomingCarOf(profile, seed, setting, cell);
   if (car === undefined) return undefined;
   // Level with the rider: where its box and the rider's bicycle are within the gap along the road.
-  const level =
-    (PARKED_CAR_BOX.halfLength + BICYCLE_LENGTH_METRES / 2 + MOVING_CAR_CLEAR_METRES) /
-    (1 + car.pace);
+  const level = LEVEL_METRES / (1 + car.pace);
   for (let step = 0; step <= 8; step += 1) {
     const rider = car.meeting - level + (2 * level * step) / 8;
     if (riderLateralAt(rider) < RIDER_LEAST_LATERAL) return undefined;
@@ -535,6 +586,74 @@ export function oncomingCarsInReach(
   }
   found.sort((a, b) => Math.abs(a.along - rider) - Math.abs(b.along - rider));
   return found;
+}
+
+/** Another rider on the road as a frame draws them: where along it, and where across it. */
+export interface DrawnAlong {
+  /** Route distance, metres, as the rider's. */
+  readonly along: number;
+  /** Metres from the centreline, positive on the rider's right. */
+  readonly lateral: number;
+}
+
+/**
+ * Whether an oncoming car is yet to pass `other`, a rider drawn where they
+ * are this frame, with their middle nearer its lane than
+ * {@link MOVING_CAR_CLEAR_METRES} allows — #4363: the look ahead `scene.ts`
+ * §`placedMovingCars` hides a car by, since where the pacer and a group are
+ * is not a function of the rider's distance, as a car's place is. `other` is
+ * taken to hold its gap to the rider until they meet; across the road, to be
+ * where `lateralAt` says it is drawn at each place (the pacer, on its line),
+ * or with none, to hold the lane it is in (a group's bots and a steered
+ * rider, who change lanes only when their ride says so).
+ */
+export function oncomingCarWillMeet(
+  car: OncomingCar,
+  rider: number,
+  other: DrawnAlong,
+  lateralAt?: RiderLateralAt,
+): boolean {
+  const gap = other.along - rider;
+  // They are level while the rider is within the level of `meeting − gap / (1 + pace)`.
+  const until = car.meeting - (gap - LEVEL_METRES) / (1 + car.pace);
+  if (rider > until) return false;
+  if (lateralAt === undefined) return other.lateral < RIDER_LEAST_LATERAL;
+  const since = Math.max(rider, car.meeting - (gap + LEVEL_METRES) / (1 + car.pace));
+  for (let step = 0; step <= 8; step += 1) {
+    if (lateralAt(since + gap + ((until - since) * step) / 8) < RIDER_LEAST_LATERAL) return true;
+  }
+  return false;
+}
+
+/** A bicycle as a frame draws it: where it stands and which way it faces. */
+export interface DrawnBicycle {
+  readonly x: number;
+  readonly z: number;
+  readonly headingX: number;
+  readonly headingZ: number;
+}
+
+/**
+ * Whether `car`'s box comes within {@link MOVING_CAR_TOUCH_METRES} of
+ * `bicycle`'s, tyre to tyre and across its bars — #4363's last resort, read
+ * off what the frame draws.
+ */
+export function movingCarTouches(car: CarInPlan, bicycle: DrawnBicycle): boolean {
+  const box = poseOfCar(car);
+  const bike = { x: bicycle.x, z: bicycle.z, ux: bicycle.headingX, uz: bicycle.headingZ };
+  const reach =
+    Math.hypot(PARKED_CAR_BOX.halfLength, PARKED_CAR_BOX.halfWidth) +
+    Math.hypot(BICYCLE_LENGTH_METRES / 2, RIDER_HALF_WIDTH_METRES) +
+    MOVING_CAR_TOUCH_METRES;
+  if (Math.hypot(box.x - bike.x, box.z - bike.z) > reach) return false;
+  for (const [x, z] of movingCarOutline(bike, BICYCLE_LENGTH_METRES / 2, RIDER_HALF_WIDTH_METRES)) {
+    if (outsideMovingCar(box, x, z) < MOVING_CAR_TOUCH_METRES) return true;
+  }
+  for (const [x, z] of movingCarOutline(box)) {
+    const off = outsideMovingCar(bike, x, z, BICYCLE_LENGTH_METRES / 2, RIDER_HALF_WIDTH_METRES);
+    if (off < MOVING_CAR_TOUCH_METRES) return true;
+  }
+  return false;
 }
 
 // --- Crossing cars -------------------------------------------------------
@@ -870,7 +989,7 @@ const RIDER_STEP_METRES = 0.5;
 /** A junction's kept crossing car, by everything it was kept against. */
 const crossingKept = new WeakMap<
   Junction,
-  { seed: number; setting: TrafficSettingAt; car: CrossingCar | undefined }
+  { seed: number; setting: TrafficSettingAt; shared: boolean; car: CrossingCar | undefined }
 >();
 
 /**
@@ -879,6 +998,12 @@ const crossingKept = new WeakMap<
  * junction's reach along the road while it is on the carriageway, and no
  * crossing car of an earlier junction in `junctions` comes within it while
  * both are drawn. `index` is the junction's place in `junctions`.
+ *
+ * #4363: `shared` where another rider rides with the rider, and the car is
+ * placed by whoever leads ({@link crossingCarsInReach}). The cyclists and the
+ * oncoming cars go by the rider's own distance, which is then anywhere behind
+ * the lead's, so the car is kept only where none of them is at its junction
+ * at any time up to the end of its crossing: dropped, never squeezed in.
  */
 export function crossingCarKept(
   road: RiddenRoad,
@@ -887,15 +1012,21 @@ export function crossingCarKept(
   town: TownAt,
   junctions: readonly Junction[],
   index: number,
+  shared = false,
 ): CrossingCar | undefined {
   const junction = junctions[index] as Junction;
   const known = crossingKept.get(junction);
-  if (known?.seed === seed && known.setting === setting) return known.car;
+  if (known?.seed === seed && known.setting === setting && known.shared === shared) {
+    return known.car;
+  }
   let car = crossingCarOf(junction, seed, setting, road);
-  if (car !== undefined && !crossingClear(road, seed, setting, town, junctions, index, car)) {
+  if (
+    car !== undefined &&
+    !crossingClear(road, seed, setting, town, junctions, index, car, shared)
+  ) {
     car = undefined;
   }
-  crossingKept.set(junction, { seed, setting, car });
+  crossingKept.set(junction, { seed, setting, shared, car });
   return car;
 }
 
@@ -907,16 +1038,18 @@ function crossingClear(
   junctions: readonly Junction[],
   index: number,
   car: CrossingCar,
+  shared: boolean,
 ): boolean {
   const { profile } = road;
   const junction = car.along;
   // While its box is on the carriageway: the rider's stretch, and the road's.
+  // Shared, the lead's stretch: the rider is then anywhere short of its end.
   const onFrom = riderWhenAt(car, junction, car.enter);
   const onTo = riderWhenAt(car, junction, car.clear);
   const box: Mover = {
     base: junction + (car.before + car.after) / 2,
     rate: 0,
-    from: onFrom,
+    from: shared ? -Infinity : onFrom,
     to: onTo,
     half: (car.after - car.before) / 2,
   };
@@ -980,6 +1113,12 @@ export interface CrossingInReach extends CrossingPose {
  * rider's drawn place and on its path's drawn stretch, nearest first.
  * `junctions` is the route's mapped junctions in route order (`cross-streets.ts`
  * §`mappedJunctions`).
+ *
+ * #4363: `lead`, on every frame where another rider is drawn with the rider
+ * (the pacer, a group), the furthest along of all of them, the rider
+ * included: each car is then placed by where the lead is drawn, so it has
+ * left the carriageway before the front rider is {@link JUNCTION_CLEAR_METRES}
+ * short of its junction, and kept as {@link crossingCarKept}'s `shared` says.
  */
 export function crossingCarsInReach(
   road: RiddenRoad,
@@ -988,22 +1127,24 @@ export function crossingCarsInReach(
   town: TownAt,
   junctions: readonly Junction[],
   rider: number,
+  lead?: number,
 ): readonly CrossingInReach[] {
   if (junctions.length === 0) return [];
   const { profile, origin } = road;
   const lap = profile.loop ? profile.totalDistance : 0;
   const here = drawnRoadPosition(profile, origin, rider);
+  const front = lead ?? rider;
   const found: CrossingInReach[] = [];
   const reach =
     MOVING_CAR_DRAW_METRES + JUNCTION_CLEAR_METRES + CROSSING_REACH_METRES / CROSSING_CAR_PACE[0];
   junctions.forEach((each, index) => {
-    // The junction on the lap nearest the rider, on a loop.
-    const laps = lap > 0 ? Math.round((rider - each.along) / lap) : 0;
+    // The junction on the lap nearest the one who places it, on a loop.
+    const laps = lap > 0 ? Math.round((front - each.along) / lap) : 0;
     const junction = each.along + laps * lap;
-    if (Math.abs(junction - rider) > reach) return;
-    const car = crossingCarKept(road, seed, setting, town, junctions, index);
+    if (Math.abs(junction - front) > reach) return;
+    const car = crossingCarKept(road, seed, setting, town, junctions, index, lead !== undefined);
     if (car === undefined) return;
-    const s = crossingCarAt(car, junction, rider);
+    const s = crossingCarAt(car, junction, front);
     if (s < car.from || s > car.to) return;
     const pose = crossingPoseAt(car, s);
     const distance = Math.hypot(pose.x - here.x, pose.z - here.z);
