@@ -183,7 +183,7 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
 export async function main(argv: readonly string[]): Promise<number> {
   const args = await parseArguments(argv);
   const frame = args.stops[0] as CorridorFrame;
-  const read = await readStreets(args.archive, frame, tilesRound(args.stops, MARGIN_METRES));
+  const read = await readStreets(args.archive, frame, tilesRound(args.stops, MARGIN_METRES), true);
   const graph = buildGraph(read.streets);
   const line = drawLine(
     graph,

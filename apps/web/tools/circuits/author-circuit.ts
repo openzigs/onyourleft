@@ -203,6 +203,17 @@ export interface Read {
 }
 
 /**
+ * Whether a street of `grade` is drawn as a deck (its heights ramped between
+ * its ends, `loop.ts` §`bridgeHeights`), or `undefined` when it is left out. A
+ * circuit leaves a tunnel out; a preset keeps it (`tunnels`, ADR 0112 D-10.1)
+ * and ramps it like a bridge, since bare earth over a tunnel is the hill.
+ */
+export function deckOf(grade: string, tunnels: boolean): boolean | undefined {
+  if (grade === 'tunnel') return tunnels ? true : undefined;
+  return grade === 'bridge';
+}
+
+/**
  * The streets and parks in `tiles`: by default every z15 tile within
  * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
  * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`).
@@ -211,6 +222,7 @@ export async function readStreets(
   archiveUrl: string,
   frame: CorridorFrame,
   tiles: readonly TileId[] = tilesAround(frame, READ_RADIUS_METRES),
+  tunnels = false,
 ): Promise<Read> {
   const archive = corridorArchiveFrom(archiveSource(archiveUrl));
   const signal = new AbortController().signal;
@@ -227,11 +239,12 @@ export async function readStreets(
     if ('reason' in decoded) throw new Error(`archive: a tile was refused (${decoded.reason})`);
     const box = tileBox(frame, tile);
     for (const street of decoded.streets) {
-      if (street.grade === 'tunnel') continue;
+      const deck = deckOf(street.grade, tunnels);
+      if (deck === undefined) continue;
       const weight = weightOf(street.kind, street.kindDetail);
       if (weight === undefined) continue;
       for (const piece of clipLine(toLine(street.line), box)) {
-        streets.push({ points: piece, bridge: street.grade === 'bridge', weight });
+        streets.push({ points: piece, bridge: deck, weight });
       }
     }
     for (const use of decoded.landUse) {

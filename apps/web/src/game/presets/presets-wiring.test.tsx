@@ -27,17 +27,27 @@ import { fileURLToPath } from 'node:url';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { distanceBetween, kilograms, watts, type GeographicPosition } from '@onyourleft/domain';
+import {
+  distanceBetween,
+  kilograms,
+  metres,
+  seconds,
+  unixSeconds,
+  watts,
+  type GeographicPosition,
+} from '@onyourleft/domain';
 
 import { OSM_ATTRIBUTION } from '../../map/basemap';
+import type { CourseLineEvent } from '../../recording/laps';
 import type { RoomsPort } from '../../net/rooms-port';
 import { mount, queryAll, settle, type Mounted } from '../../testing/mount';
 import { stripComments } from '../../units/no-inline-units';
 import { GameView, type GamePort, type RidableRoute } from '../GameView';
 import type { GameRenderer } from '../port';
-import { northRoute } from '../route-fixtures-testing';
+import { circuitRoute, northRoute } from '../route-fixtures-testing';
 import type { SceneInput } from '../scene';
-import { PRESET_ROUTES_TEXT, type PresetCard } from '../StageChooser';
+import { LAP_RACE_CHOICE_TEXT, PRESET_ROUTES_TEXT, type PresetCard } from '../StageChooser';
+import { gameTrainerPortOver, type GameTrainerPort } from '../trainer-port';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from '../world-preference';
 import {
   FIXTURE_SEGMENT_END_METRES,
@@ -110,6 +120,14 @@ function card(id: string): PresetCard {
   if (found === undefined) throw new Error(`no card ${id}`);
   return found;
 }
+
+/** The rider's own loop: a lap race on it keeps a best lap. */
+const OWN_LOOP: RidableRoute = {
+  id: 'own-loop',
+  name: 'My own loop',
+  profile: circuitRoute(60),
+  attempts: 0,
+};
 
 const CLIMB = card('preset:aaa-climb');
 const SEGMENT = card('preset:aaa-climb/middle');
@@ -377,6 +395,129 @@ describe('a ride on a preset — #4335, ADR 0112 D-3.2, D-5.3 and D-8', () => {
     await pump(5);
     expect(mounted?.container.querySelector('.oyl-game--riding')).toBeNull();
     expect(text()).toContain(`Ride ${LOOP.route.name}`);
+  });
+});
+
+describe('what a preset is not offered, and not asked for — #4335, ADR 0112 D-3.2', () => {
+  const groupOffer = (): Element | null =>
+    mounted?.container.querySelector('.oyl-game__group-ride') ?? null;
+
+  function switchNamed(words: string): HTMLInputElement | undefined {
+    return queryAll<HTMLInputElement>(mounted?.container ?? document.body, 'input').find((box) =>
+      (box.closest('label')?.textContent ?? '').includes(words),
+    );
+  }
+
+  it('offers no group ride on a preset, and does on the rider’s own route', async () => {
+    await open(port([OWN], CARDS));
+    expect(groupOffer(), 'the control: a group is offered on an own route').not.toBeNull();
+    await choose(CLIMB.route);
+    expect(groupOffer()).toBeNull();
+  });
+
+  it('asks for no other rider’s ghost on a preset, though the switch was left on from an own route', async () => {
+    const asked: string[] = [];
+    await open({
+      ...port([OWN], CARDS),
+      riderGhostOffered: () => true,
+      loadRiderGhost: (id) => {
+        asked.push(id);
+        return Promise.resolve({ kind: 'unavailable' });
+      },
+    });
+    await act(async () => {
+      switchNamed('Race another rider')?.click();
+      await Promise.resolve();
+    });
+    await settle();
+    expect(switchNamed('Race another rider')?.checked).toBe(true);
+    await choose(CLIMB.route);
+    // The control is hidden on a preset, but the choice made on the own route stays set.
+    expect(switchNamed('Race another rider')).toBeUndefined();
+    await pressRide();
+    await settle();
+    expect(asked).toStrictEqual([]);
+    await until(() => mounted?.container.querySelector('.oyl-game--riding') !== null);
+  });
+
+  describe('a lap race', () => {
+    async function raceLaps(route: RidableRoute, own: readonly RidableRoute[]): Promise<number> {
+      // The whole loop, in 61.5 s: the lap the recording states at each line.
+      const LAP = {
+        startedAt: unixSeconds(1_000),
+        elapsedTime: seconds(61.5),
+        movingTime: seconds(61.5),
+        distance: metres(route.profile.totalDistance),
+        averagePower: watts(250),
+      };
+      const kept: [string, number][] = [];
+      const lines: string[] = [];
+      const trainer: GameTrainerPort = {
+        ...gameTrainerPortOver(undefined),
+        courseLine: (event: CourseLineEvent) => {
+          lines.push(event.kind);
+          return event.kind === 'lap' ? [LAP] : undefined;
+        },
+      };
+      mounted = await mount(
+        <GameView
+          port={{
+            ...port(own, CARDS),
+            recordBestLap: (id, lap) => {
+              kept.push([id, lap]);
+              return Promise.resolve();
+            },
+          }}
+          trainer={trainer}
+          renderer={() => Promise.resolve(renderer())}
+          now={() => nowMs}
+          riderMass={kilograms(72)}
+        />,
+      );
+      await until(() => !text().includes('Loading your routes'));
+      await choose(route);
+      await act(async () => {
+        switchNamed(LAP_RACE_CHOICE_TEXT.label)?.click();
+        await Promise.resolve();
+      });
+      await settle();
+      await rideUntilRiding();
+      for (let frame = 0; frame < 4_000; frame += 1) {
+        if (lines.includes('lap')) break;
+        const due = pending;
+        pending = [];
+        nowMs += 500;
+        await act(async () => {
+          for (const callback of due) callback(nowMs);
+          await Promise.resolve();
+          await Promise.resolve();
+        });
+      }
+      await settle();
+      expect(lines, 'a lap was ridden').toContain('lap');
+      return kept.length;
+    }
+
+    it('keeps a best lap on the rider’s own loop', async () => {
+      expect(await raceLaps(OWN_LOOP, [OWN_LOOP])).toBeGreaterThan(0);
+    });
+
+    it('keeps no best lap on a preset loop', async () => {
+      expect(await raceLaps(LOOP.route, [OWN])).toBe(0);
+    });
+  });
+
+  it('with no route of the rider’s own, reads the corridor of the preset the chooser shows first', async () => {
+    writeRealisticWorldChoice(localStorage, true);
+    const asked: string[] = [];
+    await open({
+      ...port([], CARDS),
+      loadWorldCorridor: (route) => {
+        asked.push(route.id);
+        return new Promise(() => undefined);
+      },
+    });
+    expect(asked.at(-1)).toBe(SUGGESTED.route.id);
   });
 });
 

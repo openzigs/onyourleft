@@ -15,7 +15,8 @@ import { describe, expect, it } from 'vitest';
 
 import { parsePresetFile } from '../../src/game/presets/preset-file';
 import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
-import { buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
+import { deckOf } from '../circuits/author-circuit';
+import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
 import { segmentArgument, serialisePreset } from './author-preset';
 import { densifyOpen, drawLine, nearestStreetNode, stopsAlong, tilesRound } from './line';
 
@@ -187,6 +188,52 @@ describe('densifyOpen — #4335', () => {
       expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeLessThanOrEqual(15);
     }
     expect(dense.bridge).toHaveLength(dense.points.length);
+  });
+});
+
+describe('a bridge or tunnel of two or more edges — #4335, D-10.1', () => {
+  it('is a flat ramp between its two ends, not a dip at the interior vertex', () => {
+    // A 120 m bridge of two edges over a valley: ground 100 m at both ends, 50 m below.
+    const corners = [
+      { x: 0, z: 0 },
+      { x: 60, z: 0 },
+      { x: 120, z: 0 },
+      { x: 180, z: 0 },
+      { x: 240, z: 0 },
+    ];
+    const dense = densifyOpen(corners, [false, true, true, false], 30);
+    const ground = dense.points.map((point) => (point.x > 60 && point.x < 180 ? 50 : 100));
+    const heights = bridgeHeights(ground, dense.bridge);
+    const at = (x: number): number => heights[dense.points.findIndex((p) => p.x === x)] as number;
+    expect(at(60)).toBe(100);
+    expect(at(120)).toBe(100);
+    expect(at(180)).toBe(100);
+  });
+
+  it('keeps a lone bridge edge on the ground at both ends', () => {
+    const dense = densifyOpen(
+      [
+        { x: 0, z: 0 },
+        { x: 60, z: 0 },
+        { x: 120, z: 0 },
+      ],
+      [false, true],
+      30,
+    );
+    expect(dense.bridge).toStrictEqual([false, false, false, true, false]);
+  });
+});
+
+describe('deckOf — #4335, D-10.1', () => {
+  it('keeps a tunnel as a deck for a preset and leaves it out for a circuit', () => {
+    expect(deckOf('tunnel', true)).toBe(true);
+    expect(deckOf('tunnel', false)).toBeUndefined();
+  });
+
+  it('marks a bridge a deck and a street at grade not, whichever the mode', () => {
+    expect(deckOf('bridge', false)).toBe(true);
+    expect(deckOf('bridge', true)).toBe(true);
+    expect(deckOf('ground', true)).toBe(false);
   });
 });
 

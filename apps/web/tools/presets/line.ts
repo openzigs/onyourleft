@@ -124,11 +124,13 @@ export function densifyOpen(
     const a = points[at] as LocalPoint;
     const b = points[at + 1] as LocalPoint;
     const isBridge = bridge[at] === true;
+    // A vertex between two bridge edges is on the deck, not where it meets the ground.
+    const joinsBridge = isBridge && bridge[at - 1] === true;
     const steps = Math.max(1, Math.ceil(gap(a, b) / maxStep));
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
       out.push({ x: a.x + (b.x - a.x) * t, z: a.z + (b.z - a.z) * t });
-      onBridge.push(isBridge && step > 0);
+      onBridge.push(isBridge && (step > 0 || joinsBridge));
     }
   }
   const last = points.at(-1);
