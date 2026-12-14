@@ -102,6 +102,83 @@ function along(on: FieldLifeSite): readonly FieldLife[] {
   return [...seen.values()];
 }
 
+/**
+ * A tile of overlapping fields for `seed`: farmland and meadow rectangles of
+ * 120–480 m laid over each other, a stadium among them, and open ground that
+ * the mask reads `other` wherever no grazing polygon is.
+ */
+function overlappingTile(seed: number): FieldLifeSite {
+  let state = seed;
+  const next = (): number => {
+    state = (Math.imul(state, 1_103_515_245) + 12_345) >>> 0;
+    return state / 0x1_0000_0000;
+  };
+  const kinds = ['farmland', 'meadow', 'farmland', 'stadium'];
+  const landUse = Array.from({ length: 24 }, (_, index) => {
+    const x0 = -900 + next() * 1_400;
+    const z0 = -900 + next() * 1_400;
+    return rectangle(
+      kinds[index % kinds.length] as string,
+      x0,
+      x0 + 120 + next() * 360,
+      z0,
+      z0 + 120 + next() * 360,
+    );
+  });
+  const within = (feature: LandUseFeature, x: number, z: number): boolean => {
+    const ring = feature.rings[0] as Float32Array;
+    return x >= ring[0]! && x <= ring[2]! && z >= ring[1]! && z <= ring[5]!;
+  };
+  const grazed = landUse.filter((feature) => feature.kind !== 'stadium');
+  return site(landUse, { seed, road: () => Number.POSITIVE_INFINITY }, (x, z) =>
+    grazed.some((feature) => within(feature, x, z)) ? undefined : 'other',
+  );
+}
+
+/**
+ * How many herd members and bales one of two overlapping windows draws within
+ * reach of both and the other does not, over `seeds`' tiles — #4366, #4377.
+ * The windows are 60 m apart in `x` and 30 m in `z`; a pair where either
+ * window met a cap is skipped, since a cap keeps only the nearest pieces.
+ */
+function windowMisses(seeds: readonly number[]): {
+  herds: number;
+  bales: number;
+  compared: number;
+} {
+  const key = (piece: FieldLife): string => `${piece.kind},${String(piece.x)},${String(piece.z)}`;
+  const capped = (pieces: readonly FieldLife[]): boolean =>
+    pieces.filter((piece) => piece.kind !== 'bale').length >= FIELD_ANIMALS_MAX ||
+    pieces.filter((piece) => piece.kind === 'bale').length >= FIELD_BALES_MAX;
+  const missed = { herds: 0, bales: 0, compared: 0 };
+  for (const seed of seeds) {
+    const tile = overlappingTile(seed);
+    for (let x = -800; x <= 600; x += 70) {
+      for (let z = -800; z <= 600; z += 70) {
+        const one = fieldLifeAt(tile, x, z, x, z).pieces;
+        const other = fieldLifeAt(tile, x + 60, z + 30, x + 60, z + 30).pieces;
+        if (capped(one) || capped(other)) continue;
+        const shared = (piece: FieldLife): boolean =>
+          Math.hypot(piece.x - x, piece.z - z) <= FIELD_LIFE_REACH_METRES &&
+          Math.hypot(piece.x - x - 60, piece.z - z - 30) <= FIELD_LIFE_REACH_METRES;
+        for (const [from, to] of [
+          [one, other],
+          [other, one],
+        ] as const) {
+          const there = new Set(to.map(key));
+          for (const piece of from.filter(shared)) {
+            missed.compared += 1;
+            if (there.has(key(piece))) continue;
+            if (piece.kind === 'bale') missed.bales += 1;
+            else missed.herds += 1;
+          }
+        }
+      }
+    }
+  }
+  return missed;
+}
+
 const inside = (piece: FieldLife, x0: number, x1: number): boolean =>
   piece.x - FIELD_LIFE_EDGE_METRES >= x0 &&
   piece.x + FIELD_LIFE_EDGE_METRES <= x1 &&
@@ -238,30 +315,45 @@ describe('#3286 where field life stands', () => {
     expect(nearest).toBeLessThan(10);
   });
 
-  it('#4366: lays a bale in the same place whatever the window, where farmland overlaps', () => {
+  it('#4366: lays the same bales and herds whatever the window, where farmland overlaps', () => {
     // Two `farmland` polygons overlap, the first in the corridor's order
-    // beginning just past a window's edge. A bale's middle in both lies in the
-    // first, as a herd is planned against it, from any window.
+    // beginning just past one window's edge, and again a bale's spread less a
+    // little past it, where a bale of a middle in both can still lie in that
+    // window. A middle in both lies in the first, from either window, so the
+    // two windows agree on every piece within reach of both, each way round.
     const edge = FIELD_LIFE_REACH_METRES;
-    const strip = site(
-      [
-        rectangle('farmland', edge + 1, 230, -500, 40_500),
-        rectangle('farmland', 170, 230, -500, 40_500),
-      ],
-      { road: () => Number.POSITIVE_INFINITY },
-    );
-    const key = (piece: FieldLife): string => `${String(piece.x)},${String(piece.z)}`;
-    const bales = (x: number, z: number): readonly FieldLife[] =>
-      fieldLifeAt(strip, x, z, x, z).pieces.filter((piece) => piece.kind === 'bale');
-    let compared = 0;
-    for (let z = 0; z <= 40_000; z += 2 * edge) {
-      const holding = new Set(bales(100, z).map(key));
-      for (const piece of bales(0, z)) {
-        expect(holding.has(key(piece))).toBe(true);
-        compared += 1;
+    const key = (piece: FieldLife): string => `${piece.kind},${String(piece.x)},${String(piece.z)}`;
+    for (const past of [1, 20]) {
+      const strip = site(
+        [
+          rectangle('farmland', edge + past, 260, -500, 40_500),
+          rectangle('farmland', 170, 260, -500, 40_500),
+        ],
+        { road: () => Number.POSITIVE_INFINITY },
+      );
+      let bales = 0;
+      let animals = 0;
+      for (let z = 0; z <= 40_000; z += 50) {
+        const one = fieldLifeAt(strip, 0, z, 0, z).pieces;
+        const other = fieldLifeAt(strip, 100, z, 100, z).pieces;
+        const shared = (piece: FieldLife): boolean =>
+          Math.hypot(piece.x, piece.z - z) <= edge &&
+          Math.hypot(piece.x - 100, piece.z - z) <= edge;
+        for (const [from, to] of [
+          [one, other],
+          [other, one],
+        ] as const) {
+          const there = new Set(to.map(key));
+          for (const piece of from.filter(shared)) {
+            expect(there.has(key(piece))).toBe(true);
+            if (piece.kind === 'bale') bales += 1;
+            else animals += 1;
+          }
+        }
       }
+      expect(bales).toBeGreaterThan(20);
+      expect(animals).toBeGreaterThan(20);
     }
-    expect(compared).toBeGreaterThan(20);
   });
 
   it('#4366: keeps a member its spacing from a bale of a cell whose edge is a bale’s spread off', () => {
@@ -301,6 +393,17 @@ describe('#3286 what a frame is handed', () => {
     // Another seed is another farm.
     const other = fieldLifeAt({ ...on, seed: 3_287 }, 0, 400, 0, 360).pieces.map(key);
     expect(other.filter((each) => here.has(each)).length).toBeLessThan(here.size / 4);
+  });
+
+  it('#4366: draws every herd member and bale of two overlapping windows’ shared reach in both', () => {
+    // Overlapping farmland and meadow, a stadium the mask reads `other`, and
+    // open ground between them, laid out by a small generator per seed. Two
+    // windows 60 m x and 30 m z apart must agree on every piece within reach
+    // of both, each way round, wherever no cap trimmed either.
+    const missed = windowMisses([4, 7, 99, 3_286]);
+    expect(missed.compared).toBeGreaterThan(2_000);
+    expect(missed.herds).toBe(0);
+    expect(missed.bales).toBe(0);
   });
 
   it('holds a frame to its caps, and the animals nearest the rider to their near level', () => {

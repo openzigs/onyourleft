@@ -360,13 +360,12 @@ interface FootprintBox {
 /** The footprints of a corridor's buildings. */
 const footprintsOf = new WeakMap<readonly BuildingFeature[], Footprints>();
 
-/** A footprint cell's key: a small integer for any cell within 3 276 km of the origin. */
-function footprintKey(cellX: number, cellZ: number): number {
-  return (cellX + 32_768) * 65_536 + (cellZ + 32_768);
-}
-
-/** A bale cell's key (#4366): a small integer for any cell within 2 293 km of the origin. */
-function baleCellKey(cellX: number, cellZ: number): number {
+/**
+ * A grid cell's key: a small integer for any cell within 32 768 cells of the
+ * origin — 3 276 km for a footprint's 100 m cell, and since #4366 2 293 km
+ * for a bale's 70 m cell.
+ */
+function cellKey(cellX: number, cellZ: number): number {
   return (cellX + 32_768) * 65_536 + (cellZ + 32_768);
 }
 
@@ -379,7 +378,7 @@ function footprintsIn(buildings: readonly BuildingFeature[]): Footprints {
       if (box === undefined) continue;
       const middleX = (box.minX + box.maxX) / 2;
       const middleZ = (box.minZ + box.maxZ) / 2;
-      const key = footprintKey(
+      const key = cellKey(
         Math.floor(middleX / FOOTPRINT_CELL_METRES),
         Math.floor(middleZ / FOOTPRINT_CELL_METRES),
       );
@@ -406,7 +405,7 @@ function eachFootprintNear(
   const cells = Math.ceil(reach / FOOTPRINT_CELL_METRES);
   for (let dx = -cells; dx <= cells; dx += 1) {
     for (let dz = -cells; dz <= cells; dz += 1) {
-      for (const box of footprints.cells.get(footprintKey(cellX + dx, cellZ + dz)) ?? []) {
+      for (const box of footprints.cells.get(cellKey(cellX + dx, cellZ + dz)) ?? []) {
         if (!visit(box)) return;
       }
     }
@@ -726,23 +725,29 @@ function fieldsNear(
   );
 }
 
-/** Every candidate that `cell` gives of the cells of `side` within the window about `(x, z)`. */
+/**
+ * Every candidate within the window about `(x, z)` that `cell` gives of the
+ * cells of `side` whose members, `spread` at most from their middle, could
+ * reach it — #4366: a cell just past the window's edge puts members in it.
+ */
 function windowCandidates(
   side: number,
+  spread: number,
   x: number,
   z: number,
   cell: (cellX: number, cellZ: number, found: Candidate[]) => void,
 ): Candidate[] {
   const found: Candidate[] = [];
   const reach = FIELD_LIFE_REACH_METRES;
+  const cells = reach + spread;
   for (
-    let cellX = Math.floor((x - reach) / side);
-    cellX <= Math.floor((x + reach) / side);
+    let cellX = Math.floor((x - cells) / side);
+    cellX <= Math.floor((x + cells) / side);
     cellX += 1
   ) {
     for (
-      let cellZ = Math.floor((z - reach) / side);
-      cellZ <= Math.floor((z + reach) / side);
+      let cellZ = Math.floor((z - cells) / side);
+      cellZ <= Math.floor((z + cells) / side);
       cellZ += 1
     ) {
       cell(cellX, cellZ, found);
@@ -750,6 +755,17 @@ function windowCandidates(
   }
   return found.filter((each) => Math.hypot(each.x - x, each.z - z) <= reach);
 }
+
+/**
+ * How far past the window a herd that puts a member in it reaches, metres:
+ * **28** — #4366. A member is at most a cow's spread from its middle, so such
+ * a herd's middle is within a spread of the window and every member, whose
+ * places one another's spacing decides, within two. Every mapped polygon
+ * whose box holds any of those points is within this of the window, so the
+ * field a drawn herd's middle takes and the polygons its members keep out of
+ * are the corridor's, whatever the window. A herd further off draws nothing.
+ */
+const FIELD_HERD_PLAN_REACH_METRES = 2 * COW_HERD.spread;
 
 /** Every herd's member within the window about `(x, z)`. */
 function herdCandidates(
@@ -759,11 +775,12 @@ function herdCandidates(
   x: number,
   z: number,
 ): Candidate[] {
-  const near = fieldsNear(grazing, x, z, 0);
-  // A member past the window is cut, so a herd that puts one in it has its
-  // middle within a spread of the window, a cow's being the widest.
-  const nearPlan: Plan = { ...plan, mapped: fieldsNear(plan.mapped, x, z, COW_HERD.spread) };
-  return windowCandidates(FIELD_HERD_CELL_METRES, x, z, (cellX, cellZ, found) => {
+  const near = fieldsNear(grazing, x, z, FIELD_HERD_PLAN_REACH_METRES);
+  const nearPlan: Plan = {
+    ...plan,
+    mapped: fieldsNear(plan.mapped, x, z, FIELD_HERD_PLAN_REACH_METRES),
+  };
+  return windowCandidates(FIELD_HERD_CELL_METRES, COW_HERD.spread, x, z, (cellX, cellZ, found) => {
     cellMembers(site, near, nearPlan, 1, cellX, cellZ, found);
   });
 }
@@ -792,19 +809,18 @@ export function fieldLifeAt(
   // The bales drawn and the bales a herd is planned against are the same
   // cells' members, each planned once a call.
   const baleReach = BALE_FIELD.spread + FIELD_LIFE_SPACING_METRES;
-  // The arable fields any bale cell either asks could lie in: a herd's cell
-  // past the window, its spread, a bale's reach and a bale cell more. Every
-  // field whose box holds such a cell's middle is among them, so the field a
-  // cell's middle lies in is the one every arable field gives, whatever the window.
-  const nearArable = fieldsNear(
-    arable,
-    x,
-    z,
-    FIELD_HERD_CELL_METRES + COW_HERD.spread + baleReach + FIELD_BALE_CELL_METRES,
-  );
+  // The arable fields a bale that counts could lie in: one within a member's
+  // spacing has its middle within a bale's reach of the member, and a member
+  // of a herd that reaches the window stands at most
+  // FIELD_HERD_PLAN_REACH_METRES past it; a drawn bale's middle is nearer.
+  // Every field whose box holds such a middle is among them, so the field it
+  // lies in is the corridor's, whatever the window. A cell further off may be
+  // planned against fewer fields, but none of its bales is drawn or comes
+  // within a member's spacing.
+  const nearArable = fieldsNear(arable, x, z, FIELD_HERD_PLAN_REACH_METRES + baleReach);
   const balesOfCell = new Map<number, readonly Candidate[]>();
   const balesIn = (cellX: number, cellZ: number): readonly Candidate[] => {
-    const key = baleCellKey(cellX, cellZ);
+    const key = cellKey(cellX, cellZ);
     let held = balesOfCell.get(key);
     if (held === undefined) {
       const found: Candidate[] = [];
@@ -850,9 +866,15 @@ export function fieldLifeAt(
     nearArable.length === 0
       ? []
       : nearest(
-          windowCandidates(FIELD_BALE_CELL_METRES, x, z, (cellX, cellZ, found) => {
-            for (const bale of balesIn(cellX, cellZ)) found.push(bale);
-          }),
+          windowCandidates(
+            FIELD_BALE_CELL_METRES,
+            BALE_FIELD.spread,
+            x,
+            z,
+            (cellX, cellZ, found) => {
+              for (const bale of balesIn(cellX, cellZ)) found.push(bale);
+            },
+          ),
           FIELD_BALES_MAX,
         );
   if (animals.length === 0 && bales.length === 0) return NO_FIELD_LIFE;
