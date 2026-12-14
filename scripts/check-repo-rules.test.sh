@@ -5610,8 +5610,9 @@ assert_violation "a CLAUDE.md outside apps/ and packages/ is held to 8 KiB too" 
 #
 # #4335, ADR 0112 D-2.3, owner ruling 2026-12-13: 512 KiB a preset file and
 # 2 MiB for them all, in raw bytes as committed. Each edge is held both ways,
-# and so is what is counted: only `.json` directly in the directory, a link by
-# what it points at, and a link that points at nothing is a finding.
+# and so is what is counted: only `.json` directly in the directory and not a
+# dotfile, through a `data/` that is a link, a link by what it points at, and a
+# link that points at nothing or at anything but a regular file is a finding.
 
 # preset_file <name> <bytes>: a preset file of exactly that many bytes.
 preset_file() {
@@ -5667,6 +5668,24 @@ preset_file a.json 1
 ln -s nowhere.json "${fixture_root}/apps/web/src/game/presets/data/b.json"
 assert_violation "a preset link that points at nothing is PRESET001" PRESET001 \
   "apps/web/src/game/presets/data/b.json: cannot be read"
+
+new_fixture
+mkdir -p "${fixture_root}/elsewhere" "${fixture_root}/apps/web/src/game/presets"
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/elsewhere/a.json"
+ln -s ../../../../../elsewhere "${fixture_root}/apps/web/src/game/presets/data"
+assert_violation "a data directory that is a link is followed, as the loader's glob follows it" PRESET001 \
+  "apps/web/src/game/presets/data/a.json: 524289 bytes"
+
+new_fixture
+preset_file a.json 1
+preset_file .big.json 524289
+assert_clean "a dotfile is not counted, as the loader's glob skips it"
+
+new_fixture
+preset_file a.json 1
+ln -s /dev/null "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset linked to a device is PRESET001 and is not read" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: not a regular file or a link to one"
 
 # --- REL005: the hosted box runs Docker Hardened Images (#3776) ---------------
 

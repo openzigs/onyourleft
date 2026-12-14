@@ -3198,9 +3198,14 @@ done < <(find "${ROOT}" \( "${GENERATED[@]}" \) -prune -o -type f -name CLAUDE.m
 # the bytes on disk as committed (`wc -c`), not the gzip a browser is sent,
 # because those are what the repository and the app's install carry. The
 # files counted are the ones the app's loader reads, `data/*.json` directly in
-# the directory (`src/game/presets/presets.ts`, `import.meta.glob`); a link
-# among them is counted by what it points at, and one that cannot be read is
-# a finding, not a file of no size. Skipped where there is no such directory.
+# the directory (`src/game/presets/presets.ts`, `import.meta.glob`, which
+# `presets-rule.test.ts` holds to this directory and extension): not a dotfile,
+# which Vite's glob skips, and through `data/` when it is itself a link, which
+# the glob follows (the trailing slash on `find`'s starting point). A link
+# among them is counted by what it points at. Anything that is not a regular
+# file, or a link to one, is a finding and is never read, so a link to a
+# device cannot hang the check; one that cannot be read is a finding, not a
+# file of no size. Skipped where there is no such directory.
 PRESET_DIR="apps/web/src/game/presets/data"
 PRESET_FILE_MAX_BYTES=524288
 PRESET_TOTAL_MAX_BYTES=2097152
@@ -3209,6 +3214,10 @@ if [ -d "${ROOT}/${PRESET_DIR}" ]; then
   preset_total=0
   while IFS= read -r preset_file; do
     preset_rel="${preset_file#"${ROOT}"/}"
+    if [ -e "${preset_file}" ] && [ ! -f "${preset_file}" ]; then
+      report PRESET001 "${preset_rel}: not a regular file or a link to one, so it is not read and its size cannot be checked against the ${PRESET_FILE_MAX_BYTES}-byte (512 KiB) ceiling"
+      continue
+    fi
     if ! preset_bytes="$(wc -c < "${preset_file}" 2>/dev/null | tr -d ' ')" \
       || [ -z "${preset_bytes}" ]; then
       report PRESET001 "${preset_rel}: cannot be read, so its size cannot be checked against the ${PRESET_FILE_MAX_BYTES}-byte (512 KiB) ceiling"
@@ -3218,7 +3227,7 @@ if [ -d "${ROOT}/${PRESET_DIR}" ]; then
     if [ "${preset_bytes}" -gt "${PRESET_FILE_MAX_BYTES}" ]; then
       report PRESET001 "${preset_rel}: ${preset_bytes} bytes, over the ${PRESET_FILE_MAX_BYTES}-byte (512 KiB) ceiling for one preset file (ADR 0112 D-2.3); draw it with fewer points or split the route"
     fi
-  done < <(find "${ROOT}/${PRESET_DIR}" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -name '*.json' | LC_ALL=C sort)
+  done < <(find "${ROOT}/${PRESET_DIR}/" -mindepth 1 -maxdepth 1 -name '*.json' ! -name '.*' | LC_ALL=C sort)
   if [ "${preset_total}" -gt "${PRESET_TOTAL_MAX_BYTES}" ]; then
     report PRESET001 "${PRESET_DIR}: ${preset_total} bytes of preset files in all, over the ${PRESET_TOTAL_MAX_BYTES}-byte (2 MiB) ceiling for them together (ADR 0112 D-2.3)"
   fi

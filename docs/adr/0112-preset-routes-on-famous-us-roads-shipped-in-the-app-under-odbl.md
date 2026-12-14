@@ -343,6 +343,8 @@ of the ten names is a registered mark in a class that reaches an app was not sea
 | USGS 3DEP: *"All 3DEP products are public domain"* | <https://data.usgs.gov/datacatalog/data/USGS%3A77ae0551-c61e-4979-aedd-d797abdcde0e> | 2026-12-13 |
 | ODbL 1.0, verbatim | ADR 0056's Context, read first-hand from <https://opendatacommons.org/licenses/odbl/1-0/> | 2026-10-24 |
 
+---
+
 ## Amendments
 
 Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
@@ -352,7 +354,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   [#4352](https://github.com/openzigs/onyourleft/pull/4352):
   1. **D-2.3's size ceiling.** Each preset file may be at most **512 KiB** and the files together
      at most **2 MiB**, counted as the raw bytes committed. Rule `PRESET001` enforces it.
-  2. **D-8.2's link from a ride to the preset it rode is deferred** to
-     [#4351](https://github.com/openzigs/onyourleft/issues/4351), which saves the ridden route's
-     or preset's id on the activity. The groundwork in #4335 may merge without it.
+  2. **Where D-8.2's link from a ride to the preset it rode is built.** The owner ruled that it is
+     built in [#4351](https://github.com/openzigs/onyourleft/issues/4351), which saves the ridden
+     route's or preset's id on the activity, and not in #4335. D-8.2 itself is unchanged.
   3. **The wording of the chooser and of the credits** (D-5, D-10.4) was approved as written.

@@ -255,6 +255,11 @@ describe('main, with the archive, 3DEP and the data directory stood in — #4335
     );
     expect(new Set(file.points.map((point) => point[2]))).toStrictEqual(new Set([100]));
     // What it prints is lengths, counts and digests, never a coordinate.
-    expect(printed).not.toContain(argument(STOPS[1] as LocalPoint).split(',')[1]);
+    // No number with a coordinate's decimals, so no stop's latitude or longitude…
+    expect(printed).not.toMatch(/\d\.\d{4,}/);
+    // …and, named, the one stop off both of the frame's axes.
+    const [latitude, longitude] = argument(STOPS[2] as LocalPoint).split(',') as [string, string];
+    expect(printed).not.toContain(latitude);
+    expect(printed).not.toContain(longitude);
   });
 });
