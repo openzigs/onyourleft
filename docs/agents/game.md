@@ -2200,7 +2200,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ⚠️ Its drawn water can still lie over the map's land,
                         so since #2728 `onOpenWater` (the drawn water, not the
                         mask's) drops a mapped footprint over it and draws
-                        nobody on it. Since #2974 a water line of any kind
+                        nobody on it. ⚠️ Since #3595 a footprint's or a
+                        lot's WHOLE outline is read against it, every
+                        `OPEN_WATER_STEP_METRES`, wherever `openWaterNear`
+                        finds water close enough to meet it — not only its
+                        corners. Since #2974 a water line of any kind
                         that runs BESIDE the road is a channel (a `Lake` with
                         `channel` set, `CHANNEL_SHAPES` by kind, its water
                         following the road), laid on the frame's drawn ground
@@ -2286,7 +2290,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         commercial land) along the route's road where the land
                         is mapped built-up and no mapped footprint stands —
                         every corner on built-up land, never on wood, water or
-                        park, nothing where no tile was read. Since #1637 none
+                        park, nothing where no tile was read. ⚠️ Since #3595
+                        a lot or a mapped footprint whose ring meets ANY mask
+                        `water` cell is dropped, between its corners too
+                        (`land-class.ts` §`ringMeetsWater`: every cell the
+                        ring's box reaches, at most `RING_WATER_MAX_CELLS`),
+                        and one whose outline meets the drawn open water
+                        (`onOpenWater`, above) — corners on each bank of a
+                        narrow river built a house across it. Since #1637 none
                         where the urban class is `city-centre`: there
                         `footprint-buildings.ts` §`terracePlans` plans 3–4
                         storey terraced shops at the press, edge to edge,
