@@ -547,7 +547,7 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       // segments, four vertices each.
       expect(vertices.length).toBe(distance < BACK - 100 ? 32 * 4 : 63 * 4);
       const stood = standingOnGround(vertices, frame.terrain.mesh);
-      // Every vertex is over ground the frame draws …
+      // Every vertex is over the frame's ground mesh …
       expect(stood).toHaveLength(vertices.length);
       stood.forEach((ground, index) => {
         const drawn = vertices[index] as { y: number };
@@ -637,7 +637,8 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
   });
 
   it('keeps its lift over the ground along a whole ride, and builds a new piece only where the cover changes', () => {
-    // 12 paths along 500 m of the descent, ridden in 0.2 m steps: its ground
+    // 12 paths along 500 m of the descent, ridden in 1 m steps (500 frames,
+    // coarse so the case stays quick; the drift is the same in kind): its ground
     // curves and its rows slide with the rider, so the ground under a fixed
     // point drifts past the hold in most frames. Each is a rewrite in place,
     // not a new piece for the belt to merge and upload again.
@@ -653,7 +654,10 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
     const corridor: WorldCorridor = { ...FIELDS, paths };
     const land = landClassMask(corridor);
     const start = atStartLine(DESCENT);
-    const FRAMES = 2_500;
+    const FRAMES = 500;
+    const belt = new FootwayBelt();
+    let geometry = belt.mesh.geometry;
+    let geometryReplaced = 0;
     let held: readonly FootwayPiece[] = [];
     let objectsChanged = 0;
     let revisionsRaised = 0;
@@ -662,11 +666,16 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       const scene = sceneFrame({
         profile: DESCENT,
         origin: DESCENT_ORIGIN,
-        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 0.2) } },
+        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 1) } },
         worldCorridor: corridor,
         landClass: land,
       });
       const pieces = scene.footways;
+      belt.update(pieces);
+      if (belt.mesh.geometry !== geometry) {
+        geometryReplaced += 1;
+        geometry = belt.mesh.geometry;
+      }
       if (!(pieces.length === held.length && pieces.every((piece, i) => piece === held[i]))) {
         objectsChanged += 1;
       }
@@ -676,7 +685,16 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       }
       held = pieces;
       lastRevisions = revisions;
-      if (frame % 100 === 0) {
+      if (frame % 25 === 0) {
+        // The belt's own buffer carries the heights as they are now, rewrites and all.
+        const uploaded = belt.mesh.geometry.getAttribute('position').array as Float32Array;
+        let at = 0;
+        for (const piece of pieces) {
+          expect(Array.from(uploaded.subarray(at, at + piece.positions.length))).toEqual(
+            Array.from(piece.positions),
+          );
+          at += piece.positions.length;
+        }
         const vertices = verticesOf(pieces);
         const stood = standingOnGround(vertices, scene.terrain.mesh);
         expect(stood).toHaveLength(vertices.length);
@@ -691,10 +709,16 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
         });
       }
     }
-    // Main builds a new set of pieces in 36 of these frames: a chunk entering or leaving reach.
+    // The belt replaces its geometry (a merge and a whole upload) only where the
+    // set of pieces changes: 22 of the 500 frames here. A drift past the hold
+    // built as a new piece (the hold before the rewrite in place) replaced it in
+    // 335.
+    expect(geometryReplaced).toBeLessThanOrEqual(30);
+    // A new set of pieces is a chunk entering or leaving reach.
     expect(objectsChanged).toBeLessThan(100);
     // And the ground does drift past the hold, so this ride would have re-merged the belt in most frames.
     expect(revisionsRaised).toBeGreaterThan(FRAMES / 4);
+    belt.dispose();
   });
 
   it('draws no vertex where the frame draws no ground', () => {
@@ -829,6 +853,7 @@ describe('the belt — #2972', () => {
     const position = geometry.getAttribute('position') as unknown as {
       version: number;
       array: Float32Array;
+      updateRanges: { start: number; count: number }[];
     };
     const version = position.version;
     const target = own[1] as { positions: Float32Array; revision: number };
@@ -837,6 +862,13 @@ describe('the belt — #2972', () => {
       target.positions[at] = (target.positions[at] as number) + 0.5;
     }
     target.revision += 1;
+    // Its neighbour too, so the two go up as one run; and the last piece, a run
+    // of its own at the buffer's end.
+    const neighbour = own[2] as { positions: Float32Array; revision: number };
+    neighbour.revision += 1;
+    const last = own[own.length - 1] as { positions: Float32Array; revision: number };
+    const total = own.reduce((sum, piece) => sum + piece.positions.length, 0);
+    last.revision += 1;
     belt.update(own);
     // The same geometry, its position buffer flagged for upload, and only that piece's heights moved.
     expect(belt.mesh.geometry).toBe(geometry);
@@ -846,10 +878,37 @@ describe('the belt — #2972', () => {
       Array.from(target.positions),
     );
     expect(Array.from(buffer.subarray(0, offset))).toEqual(Array.from(own[0]?.positions ?? []));
+    // Only those pieces' runs of the buffer go up, not the whole buffer.
+    expect(position.updateRanges).toEqual([
+      { start: offset, count: target.positions.length + neighbour.positions.length },
+      { start: total - last.positions.length, count: last.positions.length },
+    ]);
     // Unchanged revisions upload nothing.
     const after = position.version;
     belt.update(own);
     expect(position.version).toBe(after);
+    // Never uploaded (a culled belt), one piece rewritten a frame: its ranges do
+    // not pile up past one a piece, and still cover every piece rewritten since.
+    const starts = own.map((_, index) =>
+      own.slice(0, index).reduce((sum, piece) => sum + piece.positions.length, 0),
+    );
+    const rewritten = new Set<number>([1, 2, own.length - 1]);
+    for (let frame = 0; frame < 50; frame += 1) {
+      const index = 1 + (frame % (own.length - 1));
+      (own[index] as { revision: number }).revision += 1;
+      rewritten.add(index);
+      belt.update(own);
+      expect(position.updateRanges.length).toBeLessThanOrEqual(own.length);
+      const covered = new Uint8Array(total);
+      for (const range of position.updateRanges) {
+        covered.fill(1, range.start, range.start + range.count);
+      }
+      for (const piece of rewritten) {
+        const from = starts[piece] as number;
+        const length = (own[piece] as FootwayPiece).positions.length;
+        expect(covered.subarray(from, from + length).indexOf(0)).toBe(-1);
+      }
+    }
     belt.dispose();
   });
 });
