@@ -109,6 +109,37 @@ describe('loadBuiltInPresets — #4335', () => {
     expect(cards.map((card) => card.route.id)).toStrictEqual(['preset:fixture-loop']);
   });
 
+  it('parses the files once a session, however often the game screen asks', async () => {
+    let loads = 0;
+    const counted = {
+      './data/fixture-loop.json': () => {
+        loads += 1;
+        return Promise.resolve(fixtureLoopFile());
+      },
+    };
+    const first = await loadBuiltInPresets(counted);
+    const second = await loadBuiltInPresets(counted);
+    expect(loads).toBe(1);
+    expect(second).toBe(first);
+    expect(second.map((card) => card.route.id)).toStrictEqual(['preset:fixture-loop']);
+  });
+
+  it('reads again after a file failed to load, rather than keeping the preset lost', async () => {
+    let tries = 0;
+    const flaky = {
+      './data/fixture-loop.json': () => {
+        tries += 1;
+        return tries === 1
+          ? Promise.reject(new Error('chunk failed to load'))
+          : Promise.resolve(fixtureLoopFile());
+      },
+    };
+    expect(await loadBuiltInPresets(flaky)).toStrictEqual([]);
+    const again = await loadBuiltInPresets(flaky);
+    expect(tries).toBe(2);
+    expect(again.map((card) => card.route.id)).toStrictEqual(['preset:fixture-loop']);
+  });
+
   it('reads every shipped file, and with none shipped offers none', async () => {
     const cards = await loadBuiltInPresets();
     expect(cards.filter((card) => card.segmentOf === undefined)).toHaveLength(FILES.length);

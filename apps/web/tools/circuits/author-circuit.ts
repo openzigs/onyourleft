@@ -97,8 +97,26 @@ const NOT_RIDDEN_DETAILS = new Set([
   'parking_aisle',
 ]);
 
-/** What a metre of each kind costs a leg: a quiet street is cheapest. */
-function weightOf(kind: string, detail: string): number | undefined {
+/**
+ * What a metre of a trunk road, or of a trunk road's link, costs a preset's
+ * leg (#4335): dearer than a primary road, so a leg keeps to it only where the
+ * author steers it on with a stop. A circuit never rides one.
+ */
+export const TRUNK_WEIGHT = 2;
+
+/** A trunk road and its link, as a tile may write them. */
+const TRUNK_DETAILS = new Set(['trunk', 'trunk_link']);
+
+/**
+ * What a metre of each kind costs a leg: a quiet street is cheapest, and
+ * `undefined` is a street left out. With `trunk` (a preset's reading, #4335) a
+ * trunk road and its link are ridden, whichever kind the tile files them
+ * under; a motorway, a service road, an alley and every other link are still
+ * left out. A service road is left out on purpose: it is mostly a driveway,
+ * a car park or a private drive, and a leg would cut through them.
+ */
+export function weightOf(kind: string, detail: string, trunk = false): number | undefined {
+  if (trunk && TRUNK_DETAILS.has(detail)) return TRUNK_WEIGHT;
   if (kind === 'highway') return undefined;
   if (NOT_RIDDEN_DETAILS.has(detail) || detail.endsWith('_link')) return undefined;
   if (kind === 'major_road') return detail === 'primary' ? 1.6 : 1.25;
@@ -214,15 +232,28 @@ export function deckOf(grade: string, tunnels: boolean): boolean | undefined {
 }
 
 /**
+ * Which streets a reading keeps beyond a circuit's: a tunnel ({@link deckOf})
+ * and a trunk road ({@link weightOf}). A circuit keeps neither.
+ */
+export interface StreetReading {
+  readonly tunnels: boolean;
+  readonly trunk: boolean;
+}
+
+/** A circuit's reading: no tunnel and no trunk road, as before #4335. */
+export const CIRCUIT_READING: StreetReading = { tunnels: false, trunk: false };
+
+/**
  * The streets and parks in `tiles`: by default every z15 tile within
  * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
- * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`).
+ * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`) and
+ * its own {@link StreetReading}.
  */
 export async function readStreets(
   archiveUrl: string,
   frame: CorridorFrame,
   tiles: readonly TileId[] = tilesAround(frame, READ_RADIUS_METRES),
-  tunnels = false,
+  reading: StreetReading = CIRCUIT_READING,
 ): Promise<Read> {
   const archive = corridorArchiveFrom(archiveSource(archiveUrl));
   const signal = new AbortController().signal;
@@ -239,9 +270,9 @@ export async function readStreets(
     if ('reason' in decoded) throw new Error(`archive: a tile was refused (${decoded.reason})`);
     const box = tileBox(frame, tile);
     for (const street of decoded.streets) {
-      const deck = deckOf(street.grade, tunnels);
+      const deck = deckOf(street.grade, reading.tunnels);
       if (deck === undefined) continue;
-      const weight = weightOf(street.kind, street.kindDetail);
+      const weight = weightOf(street.kind, street.kindDetail, reading.trunk);
       if (weight === undefined) continue;
       for (const piece of clipLine(toLine(street.line), box)) {
         streets.push({ points: piece, bridge: deck, weight });

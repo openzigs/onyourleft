@@ -156,23 +156,49 @@ export function chooserOrder(files: readonly PresetFile[]): readonly PresetFile[
 }
 
 /**
+ * The cards already read, by the loaders they were read from: the files are
+ * part of the bundle and never change in a session, so the game screen,
+ * which asks each time it opens, parses and profiles them once.
+ */
+const READ = new WeakMap<PresetLoaders, Promise<readonly PresetCard[]>>();
+
+/**
  * Every preset and segment, in the chooser's order, each segment straight
  * after its whole route. A file that does not read as a preset is left out
  * and the rest are offered: `presets.test.ts` holds every shipped file to the
  * format, so one can only fail here if the bundle is damaged, and a rider then
  * loses that preset and not the others.
+ *
+ * Read once a session for each `loaders`, unless a file failed to load (a
+ * chunk the network did not deliver): that answer is not kept, so the next
+ * open tries again.
  */
-export async function loadBuiltInPresets(
+export function loadBuiltInPresets(
   loaders: PresetLoaders = SHIPPED,
 ): Promise<readonly PresetCard[]> {
-  const read = await Promise.all(
+  const kept = READ.get(loaders);
+  if (kept !== undefined) return kept;
+  let loaded = true;
+  const reading = Promise.all(
     Object.entries(loaders).map(async ([path, load]): Promise<PresetFile | undefined> => {
+      let raw: unknown;
       try {
-        return parsePresetFile(await load(), idOfPath(path));
+        raw = await load();
+      } catch {
+        loaded = false;
+        return undefined;
+      }
+      try {
+        return parsePresetFile(raw, idOfPath(path));
       } catch {
         return undefined;
       }
     }),
-  );
-  return chooserOrder(read.filter((file) => file !== undefined)).flatMap(presetCards);
+  ).then((read) => {
+    if (!loaded) READ.delete(loaders);
+    return chooserOrder(read.filter((file) => file !== undefined)).flatMap(presetCards);
+  });
+  READ.set(loaders, reading);
+  reading.catch(() => READ.delete(loaders));
+  return reading;
 }

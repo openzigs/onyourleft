@@ -109,23 +109,34 @@ export function drawLine(
 }
 
 /**
- * An open line's points with no gap over `maxStep` metres, its last point
- * kept; `bridge[i]` says whether point `i` is on a bridge. A loop uses the
- * circuits' `densify`, which closes the line on itself.
+ * A line's points with no gap over `maxStep` metres; `bridge[i]` says whether
+ * point `i` is on a bridge or in a tunnel (D-10.1). An open line keeps its
+ * last point; a loop (`bridge` one longer, its last entry the closing edge's)
+ * closes on its first point and does not repeat it.
+ *
+ * Only a structure's two ends are ground: a point between two bridge or
+ * tunnel edges is on the deck, so `loop.ts` §`bridgeHeights` ramps the whole
+ * structure from one end to the other. The circuits' `densify` marks every
+ * edge's first point ground, which is why a loop preset does not use it: the
+ * circuits already drawn keep their heights.
  */
-export function densifyOpen(
+export function densifyLine(
   points: readonly LocalPoint[],
   bridge: readonly boolean[],
   maxStep: number,
+  loop: boolean,
 ): { readonly points: readonly LocalPoint[]; readonly bridge: readonly boolean[] } {
   const out: LocalPoint[] = [];
   const onBridge: boolean[] = [];
-  for (let at = 0; at + 1 < points.length; at += 1) {
+  const count = points.length;
+  const edges = loop ? count : count - 1;
+  for (let at = 0; at < edges; at += 1) {
     const a = points[at] as LocalPoint;
-    const b = points[at + 1] as LocalPoint;
+    const b = points[(at + 1) % count] as LocalPoint;
     const isBridge = bridge[at] === true;
-    // A vertex between two bridge edges is on the deck, not where it meets the ground.
-    const joinsBridge = isBridge && bridge[at - 1] === true;
+    // The edge before this one: on a loop the first edge follows the closing one.
+    const before = loop ? bridge[(at - 1 + count) % count] : bridge[at - 1];
+    const joinsBridge = isBridge && before === true;
     const steps = Math.max(1, Math.ceil(gap(a, b) / maxStep));
     for (let step = 0; step < steps; step += 1) {
       const t = step / steps;
@@ -134,7 +145,7 @@ export function densifyOpen(
     }
   }
   const last = points.at(-1);
-  if (last !== undefined) {
+  if (!loop && last !== undefined) {
     out.push(last);
     onBridge.push(false);
   }

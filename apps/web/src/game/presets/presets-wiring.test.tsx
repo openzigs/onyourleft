@@ -388,13 +388,17 @@ describe('a ride on a preset — #4335, ADR 0112 D-3.2, D-5.3 and D-8', () => {
     expect(stageText()).not.toContain(OSM_ATTRIBUTION);
   });
 
-  it('is refused in the shell’s room rather than ridden as a room’s ride', async () => {
+  it('is not offered in the shell’s room, where a press on one would ride nothing', async () => {
     await open(port([OWN], CARDS), { roomId: 'room-from-the-shell' });
-    await choose(LOOP.route);
-    await pressRide();
-    await pump(5);
-    expect(mounted?.container.querySelector('.oyl-game--riding')).toBeNull();
-    expect(text()).toContain(`Ride ${LOOP.route.name}`);
+    expect(section()).toBeNull();
+    expect(radios().map((radio) => radio.value)).toStrictEqual([OWN.id]);
+    expect(text()).not.toContain(LOOP.route.name);
+  });
+
+  it('is not offered in the shell’s room to a rider with no routes either', async () => {
+    await open(port([], CARDS), { roomId: 'room-from-the-shell' });
+    expect(section()).toBeNull();
+    for (const card of CARDS) expect(text()).not.toContain(card.route.name);
   });
 });
 

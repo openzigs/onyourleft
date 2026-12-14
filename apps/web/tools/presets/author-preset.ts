@@ -14,16 +14,22 @@
  *    every `--via`, widened by {@link MARGIN_METRES}, from the archive
  *    `map/basemap.ts` §`PUBLISHED_BASEMAP_URL` names (or `--archive`),
  *    through the circuits' reader (`../circuits/author-circuit.ts`
- *    §`readStreets`), which decodes no name and no id and leaves out
- *    motorways, slip roads, service roads and tunnels.
+ *    §`readStreets`) with {@link PRESET_READING}, which decodes no name and
+ *    no id. Unlike a circuit, a preset keeps its tunnels, flagged like a
+ *    bridge so step 3 ramps them, and rides trunk roads and their links (at
+ *    a dearer weight than a primary road, so a leg keeps to one only where a
+ *    stop puts it). Motorways, other slip roads, service roads and alleys
+ *    are still left out: a service road is mostly a driveway or a car park.
  * 2. **The line.** `line.ts` §`drawLine`: the start, each `--via` in order,
  *    the end (or, with `--loop`, back to the start), each leg the cheapest
  *    path along the streets. A stop is how an author keeps a leg on the
  *    famous road; the road's OSM route relation may help find where to put
  *    one, and its id never enters the file (D-7.1).
  * 3. **The heights.** USGS 3DEP's bare-earth elevation service, sampled at
- *    every point (`author-circuit.ts` §`sampleHeights`), with a bridge's
- *    heights ramped between its ends. **Never Copernicus-derived heights**,
+ *    every point (`author-circuit.ts` §`sampleHeights`), with the heights
+ *    across each bridge or tunnel ramped between the structure's two ends
+ *    (`line.ts` §`densifyLine`, `loop.ts` §`bridgeHeights`, D-10.1), for a
+ *    loop as for an open line. **Never Copernicus-derived heights**,
  *    and never the in-app terrain archive, which mixes them in (D-7.3).
  * 4. **The file.** Read back through the app's own reader
  *    (`src/game/presets/preset-file.ts` §`parsePresetFile`) before it is
@@ -64,9 +70,21 @@ import {
   type PresetSegment,
 } from '../../src/game/presets/preset-file';
 import { PUBLISHED_BASEMAP_URL } from '../../src/map/basemap';
-import { geographic, readStreets, sampleHeights } from '../circuits/author-circuit';
-import { bridgeHeights, buildGraph, densify, type LocalPoint } from '../circuits/loop';
-import { densifyOpen, drawLine, stopsAlong, tilesRound } from './line';
+import {
+  geographic,
+  readStreets,
+  sampleHeights,
+  type StreetReading,
+} from '../circuits/author-circuit';
+import { bridgeHeights, buildGraph, type LocalPoint } from '../circuits/loop';
+import { densifyLine, drawLine, stopsAlong, tilesRound } from './line';
+
+/**
+ * What a preset reads beyond a circuit (ADR 0112 D-10.1, #4335): its tunnels,
+ * kept and ramped like a bridge, and trunk roads and their links, which a
+ * famous road may be. Never a service road (`author-circuit.ts` §`weightOf`).
+ */
+export const PRESET_READING: StreetReading = { tunnels: true, trunk: true };
 
 /** How far past the box round the stops the streets are read. */
 export const MARGIN_METRES = 2000;
@@ -183,7 +201,12 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
 export async function main(argv: readonly string[]): Promise<number> {
   const args = await parseArguments(argv);
   const frame = args.stops[0] as CorridorFrame;
-  const read = await readStreets(args.archive, frame, tilesRound(args.stops, MARGIN_METRES), true);
+  const read = await readStreets(
+    args.archive,
+    frame,
+    tilesRound(args.stops, MARGIN_METRES),
+    PRESET_READING,
+  );
   const graph = buildGraph(read.streets);
   const line = drawLine(
     graph,
@@ -195,9 +218,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     `line: ${line.lengthMetres.toFixed(0)} m through ${String(args.stops.length)} stops\n`,
   );
   const corners = line.nodes.map((node) => graph.nodes[node] as LocalPoint);
-  const dense = args.loop
-    ? densify(corners, line.bridge, WRITTEN_STEP_METRES)
-    : densifyOpen(corners, line.bridge, WRITTEN_STEP_METRES);
+  const dense = densifyLine(corners, line.bridge, WRITTEN_STEP_METRES, args.loop);
   const places = dense.points.map((point) => geographic(frame, point));
   const sampled = await sampleHeights(places, read.digest);
   const heights = bridgeHeights(sampled.heights, dense.bridge);

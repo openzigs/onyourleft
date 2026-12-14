@@ -15,10 +15,10 @@ import { describe, expect, it } from 'vitest';
 
 import { parsePresetFile } from '../../src/game/presets/preset-file';
 import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
-import { deckOf } from '../circuits/author-circuit';
+import { CIRCUIT_READING, deckOf, TRUNK_WEIGHT, weightOf } from '../circuits/author-circuit';
 import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
-import { segmentArgument, serialisePreset } from './author-preset';
-import { densifyOpen, drawLine, nearestStreetNode, stopsAlong, tilesRound } from './line';
+import { PRESET_READING, segmentArgument, serialisePreset } from './author-preset';
+import { densifyLine, drawLine, nearestStreetNode, stopsAlong, tilesRound } from './line';
 
 /** A grid of `count` × `count` blocks of `block` metres, one street per row and column. */
 function grid(count: number, block: number, bridgeRow?: number): StreetLine[] {
@@ -171,15 +171,16 @@ describe('drawLine — #4335', () => {
   });
 });
 
-describe('densifyOpen — #4335', () => {
+describe('densifyLine — #4335', () => {
   it('leaves no gap over the step and keeps the last point', () => {
-    const dense = densifyOpen(
+    const dense = densifyLine(
       [
         { x: 0, z: 0 },
         { x: 0, z: 100 },
       ],
       [false],
       15,
+      false,
     );
     expect(dense.points.at(-1)).toStrictEqual({ x: 0, z: 100 });
     for (let at = 1; at < dense.points.length; at += 1) {
@@ -201,7 +202,7 @@ describe('a bridge or tunnel of two or more edges — #4335, D-10.1', () => {
       { x: 180, z: 0 },
       { x: 240, z: 0 },
     ];
-    const dense = densifyOpen(corners, [false, true, true, false], 30);
+    const dense = densifyLine(corners, [false, true, true, false], 30, false);
     const ground = dense.points.map((point) => (point.x > 60 && point.x < 180 ? 50 : 100));
     const heights = bridgeHeights(ground, dense.bridge);
     const at = (x: number): number => heights[dense.points.findIndex((p) => p.x === x)] as number;
@@ -210,8 +211,57 @@ describe('a bridge or tunnel of two or more edges — #4335, D-10.1', () => {
     expect(at(180)).toBe(100);
   });
 
+  it('is a flat ramp on a loop too: a tunnel of two edges under a hill', () => {
+    // A loop out along z = 0 and back along z = 100; the tunnel is the two
+    // edges from x = 60 to 180 on the way out, under ground 300 m high, with
+    // 100 m at both portals and everywhere else.
+    const corners = [
+      { x: 0, z: 0 },
+      { x: 60, z: 0 },
+      { x: 120, z: 0 },
+      { x: 180, z: 0 },
+      { x: 240, z: 0 },
+      { x: 240, z: 100 },
+      { x: 0, z: 100 },
+    ];
+    const bridge = [false, true, true, false, false, false, false];
+    const dense = densifyLine(corners, bridge, 30, true);
+    // Closed on its first point, which is not repeated.
+    expect(dense.points).toHaveLength(dense.bridge.length);
+    expect(dense.points.at(-1)).not.toStrictEqual(corners[0]);
+    const ground = dense.points.map((point) =>
+      point.z === 0 && point.x > 60 && point.x < 180 ? 300 : 100,
+    );
+    const heights = bridgeHeights(ground, dense.bridge);
+    const at = (x: number): number =>
+      heights[dense.points.findIndex((p) => p.z === 0 && p.x === x)] as number;
+    expect(at(60)).toBe(100);
+    expect(at(120)).toBe(100);
+    expect(at(180)).toBe(100);
+    expect(Math.max(...heights)).toBe(100);
+  });
+
+  it('is a flat ramp on a loop whose bridge runs through the start', () => {
+    // The closing edge and the first edge are one bridge of two edges: the
+    // start is on the deck, its two ends at x = 60 and at the last corner.
+    const corners = [
+      { x: 0, z: 0 },
+      { x: 60, z: 0 },
+      { x: 60, z: 100 },
+      { x: -60, z: 100 },
+      { x: -60, z: 0 },
+    ];
+    const dense = densifyLine(corners, [true, false, false, false, true], 30, true);
+    const ground = dense.points.map((point) =>
+      point.z === 0 && point.x > -60 && point.x < 60 ? 40 : 100,
+    );
+    const heights = bridgeHeights(ground, dense.bridge);
+    expect(heights[0]).toBe(100);
+    expect(Math.min(...heights)).toBe(100);
+  });
+
   it('keeps a lone bridge edge on the ground at both ends', () => {
-    const dense = densifyOpen(
+    const dense = densifyLine(
       [
         { x: 0, z: 0 },
         { x: 60, z: 0 },
@@ -219,6 +269,7 @@ describe('a bridge or tunnel of two or more edges — #4335, D-10.1', () => {
       ],
       [false, true],
       30,
+      false,
     );
     expect(dense.bridge).toStrictEqual([false, false, false, true, false]);
   });
@@ -234,6 +285,45 @@ describe('deckOf — #4335, D-10.1', () => {
     expect(deckOf('bridge', false)).toBe(true);
     expect(deckOf('bridge', true)).toBe(true);
     expect(deckOf('ground', true)).toBe(false);
+  });
+});
+
+describe('the roads a preset reads — #4335', () => {
+  it('rides a trunk road and its link for a preset, whichever kind the tile files it under', () => {
+    for (const kind of ['major_road', 'highway']) {
+      expect(weightOf(kind, 'trunk', PRESET_READING.trunk)).toBe(TRUNK_WEIGHT);
+      expect(weightOf(kind, 'trunk_link', PRESET_READING.trunk)).toBe(TRUNK_WEIGHT);
+    }
+  });
+
+  it('dearer than a primary road, so a leg keeps to one only where a stop puts it', () => {
+    expect(TRUNK_WEIGHT).toBeGreaterThan(weightOf('major_road', 'primary', true) as number);
+  });
+
+  it('leaves a trunk road out of a circuit, as before', () => {
+    expect(CIRCUIT_READING).toStrictEqual({ tunnels: false, trunk: false });
+    expect(weightOf('major_road', 'trunk', CIRCUIT_READING.trunk)).toBeUndefined();
+    expect(weightOf('major_road', 'trunk_link', CIRCUIT_READING.trunk)).toBeUndefined();
+    expect(weightOf('highway', 'trunk')).toBeUndefined();
+  });
+
+  it('still leaves out a motorway, its link, a service road and an alley for a preset', () => {
+    expect(PRESET_READING).toStrictEqual({ tunnels: true, trunk: true });
+    expect(weightOf('highway', 'motorway', true)).toBeUndefined();
+    expect(weightOf('highway', 'motorway_link', true)).toBeUndefined();
+    expect(weightOf('minor_road', 'service', true)).toBeUndefined();
+    expect(weightOf('minor_road', 'alley', true)).toBeUndefined();
+    expect(weightOf('major_road', 'primary_link', true)).toBeUndefined();
+  });
+
+  it('weighs every other street as a circuit does', () => {
+    for (const [kind, detail] of [
+      ['major_road', 'primary'],
+      ['major_road', 'secondary'],
+      ['minor_road', 'residential'],
+    ] as const) {
+      expect(weightOf(kind, detail, true)).toBe(weightOf(kind, detail));
+    }
   });
 });
 
