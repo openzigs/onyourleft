@@ -3615,9 +3615,10 @@ export function createRideController(options: RideControllerOptions): RideContro
             // #4297: taken from a trainer whose rider had asked for control.
             // The client reports a loss whether or not it held control, so a
             // trainer the rider never took is not counted. No phase check:
-            // `start()` clears this, only `releaseAtTheEndOfTheRide` reads
-            // it, and both of its callers have set the phase to `stopped`
-            // first, so a loss outside a ride never reaches that read.
+            // a loss while idle or after the ride has stopped does set this,
+            // and that is harmless. The only read is
+            // `releaseAtTheEndOfTheRide`, at the end of a ride, and `start()`
+            // clears this first, so such a loss is gone before any read.
             if (askedForByTheRider.has(connection.control)) {
               controlTakenDuringRide = id;
             }

@@ -60,6 +60,8 @@ import { END_AND_SAVE, FINISH_AND_SAVE, KEEP_RIDING_WITHOUT } from './WorkoutPan
 
 const SET_TARGET_POWER = 0x05;
 const SET_SIMULATION = 0x11;
+const REQUEST_CONTROL = 0x00;
+const STOP = 0x08;
 const THRESHOLD = 250;
 const FLOOR = 50;
 
@@ -265,6 +267,25 @@ describe('the cool-down: one press saves, and running out saves too — D1, #383
     // The warm-up, the effort and the whole cool-down, to the second it ran out.
     expect(listed[0]?.elapsedTime).toBeGreaterThanOrEqual(effortEndedAt + COOL_DOWN);
     expect(listed[0]?.elapsedTime).toBeLessThanOrEqual(effortEndedAt + COOL_DOWN + 2);
+  });
+
+  it('runs out: one Stop, and no Request Control — the end of the ride owes nothing here (#4297)', async () => {
+    // A regression pin, not an owed-Stop case: control lost pauses the
+    // workout, so a cool-down can only run out on a trainer this app holds,
+    // and the end of the ride falls through to the ordinary release.
+    const on = await riding('ramp-test');
+    await rideTo(on, stepStarts(6) + 20);
+    on.controller.finishTestEffort();
+    const mark = on.written.length;
+    await on.ride(COOL_DOWN + 5);
+    expect(on.controller.getSnapshot()).toMatchObject({ phase: 'stopped', saveState: 'saved' });
+    // Long after the save, so a Stop sent late or on every tick is counted too.
+    await on.ride(10);
+    const opcodes = on.written.slice(mark).map((octets) => octets[0]);
+    expect(opcodes.filter((opcode) => opcode === STOP)).toHaveLength(1);
+    expect(opcodes).not.toContain(REQUEST_CONTROL);
+    expect(opcodes.at(-1)).toBe(STOP);
+    on.controller.dispose();
   });
 
   it('Finish and save ride, pressed once: one ride, no question, and no second copy when the cool-down would have run out', async () => {

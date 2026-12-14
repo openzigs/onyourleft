@@ -5935,6 +5935,47 @@ describe('the end of a ride sends its Stop after control was taken — #4297', (
     expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
     rig.controller.dispose();
   });
+
+  it('sends the owed Stop when a workout is finished and saved — #3833', async () => {
+    // A workout running when the allowance is spent: its own release, which
+    // ends the session first, finds no control and writes nothing, and must
+    // not swallow the Stop the end of the ride owes.
+    const rig = benchWith({ reacquireControl: true });
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const blocks = [
+      { kind: 'steady', seconds: seconds(6), target: thresholdShare(0.6) },
+      { kind: 'steady', seconds: seconds(6), target: thresholdShare(1.0) },
+    ] as const;
+    expect(
+      rig.controller.startWorkout(
+        {
+          id: workoutId('two-blocks'),
+          createdBy: ATHLETE_A,
+          name: 'Two blocks',
+          workout: { name: 'Two blocks', blocks },
+          createdAt: unixSeconds(1),
+          updatedAt: unixSeconds(1),
+        },
+        watts(250),
+      ),
+    ).toBe(true);
+    await ride(rig, 2);
+    for (let grab = 0; grab < 3; grab += 1) {
+      rig.permissionLost();
+      await flushMicrotasks(20);
+    }
+    expect(rig.trainerControl()?.hasControl()).toBe(false);
+    rig.written.length = 0;
+
+    await rig.controller.finishAndSave();
+    await flushMicrotasks(40);
+
+    expect(opcodes(rig)).toEqual([REQUEST_CONTROL, STOP]);
+    expect(rig.controller.getSnapshot()).toMatchObject({ phase: 'stopped', workout: undefined });
+    rig.controller.dispose();
+  });
 });
 
 describe('a paused ride eases the workout to the trainer’s OWN floor — #441', () => {
