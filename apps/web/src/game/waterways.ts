@@ -667,7 +667,6 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
   if (land.bytes === 0 && land.waterLines.length === 0) return invented;
   const origin = corridorOrigin(profile);
   const mapped = mappedLakes(profile, origin, land);
-  const channels = mappedChannels(profile, origin, land, mapped);
   const kept = invented.lakes.filter((lake) => !lakeMapped(profile, origin, land, lake));
   const lines = mappedCrossings(profile, origin, land);
   // #3105: on an open-world view, the water the map draws under the road too,
@@ -683,6 +682,11 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
           MAPPED_CROSSING_SPACING_METRES,
       ),
   );
+  const crossings = [...bridged, ...unmapped]
+    .slice(0, MAXIMUM_WATERWAYS)
+    .sort((a, b) => a.distance - b.distance);
+  // #4348: after the crossings, which a channel ends at the banks of.
+  const channels = mappedChannels(profile, origin, land, mapped, crossings);
   if (
     mapped.length === 0 &&
     channels.length === 0 &&
@@ -693,9 +697,7 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
     return invented;
   }
   return {
-    crossings: [...bridged, ...unmapped]
-      .slice(0, MAXIMUM_WATERWAYS)
-      .sort((a, b) => a.distance - b.distance),
+    crossings,
     lakes: [...mapped, ...channels, ...kept].slice(0, MAXIMUM_WATERWAYS),
   };
 }
@@ -1348,6 +1350,14 @@ interface ChannelRun {
  * banks the map draws as water is the lake it already is; none on road the
  * map was not read beside.
  *
+ * ⚠️ **And none on a crossing's banks** — #4348, {@link onCrossingBank}. A
+ * channel's water follows the road, and a crossing's banks fall from the
+ * road to its bed ({@link waterShaping}), so a drain run on past the top of
+ * one was drawn standing over the falling ground, 0.45 m above it and then
+ * 0.93 m, and over the stream's own water under the bridge 3.5 m above its
+ * bed. A channel ends where the bank begins, as it ends where its line turns
+ * away, and the water in the bed is the crossing's.
+ *
  * Bounded twice: at most {@link MAXIMUM_CHANNELS}, and at most
  * {@link MAPPED_CHANNEL_MAX_WORK} cells and segment tests, so a corridor of
  * hostile lines costs its budget and not the press.
@@ -1357,6 +1367,7 @@ function mappedChannels(
   origin: CorridorOrigin,
   land: LandClassMask,
   lakes: readonly Lake[],
+  crossings: readonly Crossing[],
 ): readonly Lake[] {
   if (land.waterLines.length === 0) return [];
   let work = MAPPED_CHANNEL_MAX_WORK;
@@ -1487,6 +1498,7 @@ function mappedChannels(
         found =
           far - near >= shape.halfWidth &&
           !inMappedLake(lakes, profile, at, side, near, far) &&
+          !onCrossingBank(crossings, profile, at) &&
           coveredBeside(profile, origin, land, at, side, (near + far) / 2);
       }
       if (
@@ -1525,6 +1537,22 @@ function inMappedLake(
     }
   }
   return false;
+}
+
+/**
+ * Whether the road at `at` runs between a crossing's banks — #4348: nearer
+ * its middle along the road than {@link CHANNEL_BANK_METRES} past its own
+ * width, where {@link waterShaping}'s bank has not yet climbed back to the
+ * road. A channel beside the road there would stand over the falling ground.
+ */
+function onCrossingBank(
+  crossings: readonly Crossing[],
+  profile: RouteProfile,
+  at: number,
+): boolean {
+  return crossings.some(
+    (crossing) => alongFromChannel(profile, at, crossing) < CHANNEL_BANK_METRES,
+  );
 }
 
 /** Whether the map was read `lateral` metres out on `side` of the road at `at`. */
