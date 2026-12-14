@@ -192,9 +192,22 @@ export const CIRCUIT_ROUTE_PREFIX = 'circuit:';
 export const LEVEL_ROUTE_PREFIX = 'level:';
 
 /**
+ * The id namespace reserved for the app's built-in preset routes on famous US
+ * roads — #4335, ADR 0112 D-2.2. A preset is not a route the rider saved, so
+ * it has no `RouteRecord` (D-8.3), but with the realistic world chosen its
+ * corridor is read from the archive and kept in the world corridor store like
+ * a circuit's, under `preset:` and the preset's own key and the owner. **No
+ * route id may carry it**: {@link routeId} refuses one, so a preset's
+ * corridor and a route's can never share a key; and {@link presetRouteId}
+ * refuses a key that is itself a route id in a reserved namespace.
+ */
+export const PRESET_ROUTE_PREFIX = 'preset:';
+
+/**
  * @throws {StoreValidationError} if empty or blank, or if it starts with
- * {@link CIRCUIT_ROUTE_PREFIX} or {@link LEVEL_ROUTE_PREFIX}, which only
- * {@link circuitRouteId} and {@link levelRouteId} make.
+ * {@link CIRCUIT_ROUTE_PREFIX}, {@link LEVEL_ROUTE_PREFIX} or
+ * {@link PRESET_ROUTE_PREFIX}, which only {@link circuitRouteId},
+ * {@link levelRouteId} and {@link presetRouteId} make.
  */
 export function routeId(value: string): RouteId {
   assertUsableId(value, 'route id');
@@ -206,6 +219,11 @@ export function routeId(value: string): RouteId {
   if (isLevelRouteId(value)) {
     throw new StoreValidationError(
       `route id must not start with "${LEVEL_ROUTE_PREFIX}", which is reserved for the built-in Delivery levels`,
+    );
+  }
+  if (isPresetRouteId(value)) {
+    throw new StoreValidationError(
+      `route id must not start with "${PRESET_ROUTE_PREFIX}", which is reserved for the built-in preset routes`,
     );
   }
   return value as RouteId;
@@ -236,7 +254,7 @@ export function isCircuitRouteId(value: string): boolean {
  */
 export function levelRouteId(level: string): RouteId {
   assertUsableId(level, 'level id');
-  if (isCircuitRouteId(level) || isLevelRouteId(level)) {
+  if (isCircuitRouteId(level) || isLevelRouteId(level) || isPresetRouteId(level)) {
     throw new StoreValidationError(
       'level id must be the level’s own id, not a route id in a reserved namespace',
     );
@@ -247,6 +265,29 @@ export function levelRouteId(level: string): RouteId {
 /** Whether an id is a built-in Delivery level's ({@link levelRouteId}), never a saved route's or a circuit's. */
 export function isLevelRouteId(value: string): boolean {
   return value.startsWith(LEVEL_ROUTE_PREFIX);
+}
+
+/**
+ * The key a built-in preset route, or one of its trainer segments, is known by
+ * where a route id is asked for — #4335: {@link PRESET_ROUTE_PREFIX} and the
+ * preset's own key.
+ *
+ * @throws {StoreValidationError} if the key is empty or blank, or is itself a
+ * route id in a reserved namespace, so the namespaces stay apart.
+ */
+export function presetRouteId(preset: string): RouteId {
+  assertUsableId(preset, 'preset id');
+  if (isCircuitRouteId(preset) || isLevelRouteId(preset) || isPresetRouteId(preset)) {
+    throw new StoreValidationError(
+      'preset id must be the preset’s own id, not a route id in a reserved namespace',
+    );
+  }
+  return `${PRESET_ROUTE_PREFIX}${preset}` as RouteId;
+}
+
+/** Whether an id is a built-in preset route's ({@link presetRouteId}), never a saved route's. */
+export function isPresetRouteId(value: string): boolean {
+  return value.startsWith(PRESET_ROUTE_PREFIX);
 }
 
 /** @throws {StoreValidationError} if empty or blank. */

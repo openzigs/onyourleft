@@ -59,7 +59,12 @@ import {
   OSM_ATTRIBUTION as FIT_OSM_ATTRIBUTION,
 } from '@onyourleft/fit';
 
-import { CreditsView, loadCircuitsNotice, loadLevelsNotice } from './CreditsView';
+import {
+  CreditsView,
+  loadCircuitsNotice,
+  loadLevelsNotice,
+  loadPresetsNotice,
+} from './CreditsView';
 
 let mounted: Mounted | undefined;
 
@@ -1064,8 +1069,14 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
       '../game/delivery/levels/data/LICENCE-ODbL.txt',
       'Read the Delivery levels’ licence notice',
     ],
+    [
+      'preset routes',
+      'presets',
+      '../game/presets/data/LICENCE-ODbL.txt',
+      'Read the preset routes’ licence notice',
+    ],
   ])(
-    'reads the %s notice through the screen’s default loader, which is what ships — #2293 #2362 #3120',
+    'reads the %s notice through the screen’s default loader, which is what ships — #2293 #2362 #3120 #4335',
     async (_name, key, file, label) => {
       const committed = readFileSync(join(dirname(fileURLToPath(import.meta.url)), file), 'utf8');
       // No loader prop: the default is what a rider gets, so a swapped default must go red.
@@ -1080,6 +1091,32 @@ describe('the map data — #1552, ADR 0054 D-3.6', () => {
       });
     },
   );
+
+  it('says the app ships the preset routes’ files under ODbL 1.0, credits USGS 3DEP, and reads their notice in place — #4335', async () => {
+    const committed = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../game/presets/data/LICENCE-ODbL.txt'),
+      'utf8',
+    );
+    const reads = vi.fn(loadPresetsNotice);
+    mounted = await mount(<CreditsView presetsNotice={reads} />);
+    const words = (mapData()?.querySelector('[data-credit="presets"]')?.textContent ?? '').replace(
+      /\s+/g,
+      ' ',
+    );
+    expect(words).toContain('built-in preset routes');
+    expect(words).toContain('Open Database License 1.0');
+    expect(words).toContain('USGS 3D Elevation Program');
+    const summary = queryAll<HTMLElement>(mapData() ?? document, 'details > summary').find(
+      (candidate) => candidate.textContent === 'Read the preset routes’ licence notice',
+    );
+    if (summary === undefined) throw new Error('no presets notice disclosure');
+    await activateWithKeyboard(summary);
+    expect(reads).toHaveBeenCalledTimes(1);
+    await readsSettled(reads);
+    // Through the screen's own loader: the notice beside the preset files, byte for byte.
+    expect(mapData()?.querySelector('[data-presets-notice]')?.textContent).toBe(committed);
+    expect(committed).toContain('apps/web/src/game/presets/data');
+  });
 
   it('says so when the circuits’ notice cannot be read — #2293', async () => {
     mounted = await mount(

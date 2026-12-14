@@ -4789,6 +4789,44 @@ append_asset_entry apps/web/src/game/delivery/levels/data/fixture.glb ODbL-1.0 \
 assert_violation "ODbL-1.0 on a file in the levels' directory that is not JSON is rejected" ASSET004 \
   "apps/web/src/game/delivery/levels/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
 
+# --- ASSET004 and ODbL-1.0: a preset route file, in its one directory only ---
+#
+# ADR 0112 D-6.2, #4335. The built-in preset routes are the third database
+# admitted, at `apps/web/src/game/presets/data/` and nowhere else beyond the
+# circuits' and the levels' directories: the directory itself passes, and one
+# up, one down and another extension there are each red.
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/data/fixture.json
+append_asset_entry apps/web/src/game/presets/data/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/fixture.json)"
+assert_clean "an ODbL-1.0 preset file in the presets' directory passes"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/fixture.json
+append_asset_entry apps/web/src/game/presets/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/fixture.json)"
+assert_violation "ODbL-1.0 one directory above the presets' is rejected" ASSET004 \
+  "apps/web/src/game/presets/fixture.json: licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_text_asset apps/web/src/game/presets/data/more/fixture.json
+append_asset_entry apps/web/src/game/presets/data/more/fixture.json ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/more/fixture.json)"
+assert_violation "ODbL-1.0 in a directory below the presets' is rejected" ASSET004 \
+  "licence ODbL-1.0 is not permitted at this path"
+
+new_fixture
+write_good_app web
+write_binary_asset apps/web/src/game/presets/data/fixture.glb
+append_asset_entry apps/web/src/game/presets/data/fixture.glb ODbL-1.0 \
+  "$(fixture_digest apps/web/src/game/presets/data/fixture.glb)"
+assert_violation "ODbL-1.0 on a file in the presets' directory that is not JSON is rejected" ASSET004 \
+  "apps/web/src/game/presets/data/fixture.glb: licence ODbL-1.0 is not permitted at this path"
+
 # --- ASSET006: a licence that requires attribution, and the entry that owes it -
 #
 # #357 and [ADR 0023](../docs/adr/0023-cc-by-assets-and-attribution.md). CC-BY is
@@ -5567,6 +5605,87 @@ mkdir -p "${fixture_root}/scripts/fixtures"
 head -c 8193 /dev/zero | tr '\0' 'x' > "${fixture_root}/scripts/fixtures/CLAUDE.md"
 assert_violation "a CLAUDE.md outside apps/ and packages/ is held to 8 KiB too" AGENT003 \
   "scripts/fixtures/CLAUDE.md: 8193 bytes"
+
+# --- PRESET001: the built-in preset routes have a size ceiling ----------------
+#
+# #4335, ADR 0112 D-2.3, owner ruling 2026-12-13: 512 KiB a preset file and
+# 2 MiB for them all, in raw bytes as committed. Each edge is held both ways,
+# and so is what is counted: only `.json` directly in the directory and not a
+# dotfile, through a `data/` that is a link, a link by what it points at, and a
+# link that points at nothing or at anything but a regular file is a finding.
+
+# preset_file <name> <bytes>: a preset file of exactly that many bytes.
+preset_file() {
+  mkdir -p "${fixture_root}/apps/web/src/game/presets/data"
+  head -c "$2" /dev/zero | tr '\0' 'x' > "${fixture_root}/apps/web/src/game/presets/data/$1"
+}
+
+new_fixture
+preset_file a.json 524288
+assert_clean "a preset file of exactly 512 KiB passes"
+
+new_fixture
+preset_file a.json 524289
+assert_violation "a preset file one byte over 512 KiB is PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data/a.json: 524289 bytes, over the 524288-byte (512 KiB) ceiling"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+assert_clean "preset files of exactly 2 MiB in all pass"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+preset_file e.json 1
+assert_violation "preset files one byte over 2 MiB in all are PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data: 2097153 bytes of preset files in all, over the 2097152-byte (2 MiB) ceiling"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+preset_file LICENCE-ODbL.txt 524289
+preset_file notes.json.txt 524289
+mkdir -p "${fixture_root}/apps/web/src/game/presets/data/more"
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/apps/web/src/game/presets/data/more/e.json"
+assert_clean "a file the loader does not read, beside the presets or below them, is not counted"
+
+new_fixture
+preset_file a.json 1
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/big.bin.txt"
+ln -s ../../../../../../big.bin.txt "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset linked to a file over 512 KiB is counted by what it points at" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: 524289 bytes"
+
+new_fixture
+preset_file a.json 1
+ln -s nowhere.json "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset link that points at nothing is PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: cannot be read"
+
+new_fixture
+mkdir -p "${fixture_root}/elsewhere" "${fixture_root}/apps/web/src/game/presets"
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/elsewhere/a.json"
+ln -s ../../../../../elsewhere "${fixture_root}/apps/web/src/game/presets/data"
+assert_violation "a data directory that is a link is followed, as the loader's glob follows it" PRESET001 \
+  "apps/web/src/game/presets/data/a.json: 524289 bytes"
+
+new_fixture
+preset_file a.json 1
+preset_file .big.json 524289
+assert_clean "a dotfile is not counted, as the loader's glob skips it"
+
+new_fixture
+preset_file a.json 1
+ln -s /dev/null "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset linked to a device is PRESET001 and is not read" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: not a regular file or a link to one"
 
 # --- REL005: the hosted box runs Docker Hardened Images (#3776) ---------------
 
