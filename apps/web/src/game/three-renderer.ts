@@ -12764,12 +12764,17 @@ function pavementGeometry(
  *
  * Rebuilt only when the SET of side roads changes, as {@link PavementBelt}
  * is: `cross-streets.ts` hands every frame the same objects for the same
- * junctions.
+ * junctions. #4349: a side street laid on the frame's ground has its
+ * positions rewritten in place when the ground under it moves
+ * (`nearby-streets.ts` §`layOnDrawnGround`), its mesh's `revision` raised;
+ * the belt then copies those positions alone into its buffer.
  */
 export class SideRoadBelt {
   readonly #mesh: Mesh;
   /** The side roads the mesh holds, in the order it holds them. */
   #held: readonly SideRoad[] = [];
+  /** Each held side road's mesh `revision` as the buffers carry it (#4349). */
+  #revisions: number[] = [];
   /** Whether the browser gate has turned the side roads off — its control. */
   #switchedOn = true;
 
@@ -12802,11 +12807,34 @@ export class SideRoadBelt {
     const drawn = this.#switchedOn ? roads : NO_SIDE_ROADS;
     if (!sameSideRoads(drawn, this.#held)) {
       this.#held = drawn;
+      this.#revisions = drawn.map((road) => road.mesh.revision ?? 0);
       const geometry = sideRoadGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4349: the same side roads, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = drawn.length > 0;
+  }
+
+  /** Copies the positions of each of `drawn` whose mesh's revision moved into the mesh's buffer. */
+  #rewriteHeights(drawn: readonly SideRoad[]): void {
+    let attribute: BufferAttribute | undefined;
+    let at = 0;
+    drawn.forEach((road, index) => {
+      const revision = road.mesh.revision ?? 0;
+      if (revision !== this.#revisions[index]) {
+        attribute ??= this.#mesh.geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(road.mesh.positions, at);
+        this.#revisions[index] = revision;
+      }
+      at += road.mesh.positions.length;
+    });
+    if (attribute !== undefined) {
+      attribute.needsUpdate = true;
+      this.#mesh.geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {

@@ -1853,6 +1853,23 @@ export function groundHeightsUnder(
 }
 
 /**
+ * {@link groundHeightsUnder} a point at a time — #4349: the height of `mesh`'s
+ * highest triangle over `(x, z)`, `NaN` where none is. For what stands on a
+ * side street and asks one point at a time (`parked-cars.ts`, a crossing car,
+ * a street name), so it stands on the street as `nearby-streets.ts`
+ * §`layOnDrawnGround` lays it. The row crossings and block boxes are copied
+ * out of the lent storage once, so the reader stays valid through the frame
+ * whatever else reads the ground in between; the mesh itself is lent, so not
+ * past the frame it was built in.
+ */
+export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
+  const across = Float64Array.from(rowCrossings(mesh));
+  const fanned = Uint8Array.from(fannedPairs(mesh));
+  const bounds = Float64Array.from(blockBounds(mesh));
+  return (x, z) => groundTop(mesh, across, fanned, bounds, x, z);
+}
+
+/**
  * A building's outline in its own frame — #2761, as `settlements.ts`
  * §`STRUCTURE_FOOTPRINTS` writes one: `x` its half-width across, `back` and
  * `front` how far behind and ahead of its point its ends are along the way it
