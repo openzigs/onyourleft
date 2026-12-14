@@ -463,6 +463,21 @@ describe('#4366 herds on a corridor with no land use, read back off the frame', 
     expect(pieces.length).toBeGreaterThan(0);
   });
 
+  it('grazes none in a gridded suburb under a polygon of a kind the mask reads as `other`', () => {
+    // A `stadium` either side: the mask reads `other` in it and infers no
+    // built-up land under it (`land-class.ts` §`CODE_MAPPED_OTHER`).
+    const { corridor } = streetSuburbFixture('residential', 'ground', (profile, origin) => [
+      landBeside(profile, origin, 'landuse', 'stadium', 900, 2_540, 8, 400),
+      landBeside(profile, origin, 'landuse', 'stadium', 900, 2_540, -8, -400),
+    ]);
+    expect(maskOf(corridor).classAt(at(1_400, 120).x, at(1_400, 120).z)).toBe('other');
+    const pieces = piecesAlong(corridor, 800, 2_700);
+    const [from, to] = [at(STREET_SUBURB_FROM).z, at(STREET_SUBURB_TO).z];
+    for (const piece of pieces) expect(piece.z < from || piece.z > to).toBe(true);
+    // Non-vacuity: the open ground past the suburb's ends is grazed.
+    expect(pieces.length).toBeGreaterThan(0);
+  });
+
   it('grazes none in a suburb mapped as footprints alone, which the mask reads as `other`', () => {
     const { corridor } = unzonedSuburbFixture();
     // The ground between and behind the houses is open to the mask (#2655).

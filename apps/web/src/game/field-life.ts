@@ -47,9 +47,13 @@
  * as open and rural instead, at {@link FIELD_HERD_INFERRED_SHARE} of the
  * cells. That ground is the herd's middle reading:
  *
- * - `other` in the mask: covered, under no mapped land use, and not built-up
- *   by inference from the streets (`land-class.ts` §`inferBuiltUp`) — so a
- *   gridded suburb with no land use has none;
+ * - `other` in the mask: covered, and not built-up by inference from the
+ *   streets (`land-class.ts` §`inferBuiltUp`) — so a gridded suburb with no
+ *   land use has none;
+ * - inside no mapped land-use polygon of any kind. The mask also reads
+ *   `other` inside a polygon whose kind its class table does not name (a
+ *   `stadium`, a `quarry`), and leaves the streets under one uninferred, so
+ *   the mask alone would graze a street grid a polygon like that covers;
  * - at least {@link FIELD_INFERRED_TOWN_CLEAR_METRES} from built-up land,
  *   mapped or inferred ({@link LandClassMask.builtUpDistances});
  * - at most {@link FIELD_INFERRED_MOST_FOOTPRINTS} mapped footprints within
@@ -59,8 +63,13 @@
  *
  * Each member then stands where the mask says `other` at it and at the four
  * points {@link FIELD_LIFE_EDGE_METRES} from it — clear of the edge of a wood,
- * water, a park or built-up land — and by every other rule above: the road,
- * the streets and paths, the buildings, the spacing.
+ * water, a park or built-up land — inside no mapped land-use polygon, and by
+ * every other rule above: the road, the streets and paths, the buildings, the
+ * spacing.
+ *
+ * A member of a herd also keeps {@link FIELD_LIFE_SPACING_METRES} from every
+ * bale planned, laid or not in the season: since #4366 one `farmland` polygon
+ * holds both, and nothing else keeps a cow off a bale.
  *
  * A corridor with no meadow, grassland or farmland and no open rural ground
  * has none, and a ride with no corridor is never asked: with no mask nothing
@@ -288,35 +297,39 @@ interface Line {
 }
 
 /** The grazing and the arable fields of a corridor's land use, each with its box. */
-const fieldsOf = new WeakMap<
-  readonly LandUseFeature[],
-  { readonly grazing: readonly Field[]; readonly arable: readonly Field[] }
->();
+const fieldsOf = new WeakMap<readonly LandUseFeature[], Fields>();
+
+/**
+ * A corridor's grazing and arable fields, and since #4366 every mapped
+ * `landuse` polygon of any kind, which no member on inferred ground stands in.
+ */
+interface Fields {
+  readonly grazing: readonly Field[];
+  readonly arable: readonly Field[];
+  readonly mapped: readonly Field[];
+}
 
 /** The boxes of a corridor's streets and paths. */
 const linesOf = new WeakMap<readonly unknown[], readonly Line[]>();
 
-function fieldsIn(landUse: readonly LandUseFeature[]): {
-  readonly grazing: readonly Field[];
-  readonly arable: readonly Field[];
-} {
+function fieldsIn(landUse: readonly LandUseFeature[]): Fields {
   let held = fieldsOf.get(landUse);
   if (held === undefined) {
     const grazing: Field[] = [];
     const arable: Field[] = [];
+    const mapped: Field[] = [];
     for (const feature of landUse) {
+      // A water polygon reads `water` in the mask, which keeps a herd off it.
       if (feature.layer !== 'landuse') continue;
-      const grazes = GRAZING_KINDS.has(feature.kind);
-      const baled = BALE_KINDS.has(feature.kind);
-      if (!grazes && !baled) continue;
       const box = boxOf(feature.rings);
       if (box === undefined) continue;
-      // #4366: mapped farmland is both, so one field object serves the two lists.
+      // #4366: mapped farmland is both, so one field object serves the lists.
       const field = { feature, ...box };
-      if (grazes) grazing.push(field);
-      if (baled) arable.push(field);
+      mapped.push(field);
+      if (GRAZING_KINDS.has(feature.kind)) grazing.push(field);
+      if (BALE_KINDS.has(feature.kind)) arable.push(field);
     }
-    held = { grazing, arable };
+    held = { grazing, arable, mapped };
     fieldsOf.set(landUse, held);
   }
   return held;
@@ -435,15 +448,17 @@ const TOWN_DISTANCE = new Float64Array(1);
 
 /**
  * Whether a herd may stand on inferred open ground about `(x, z)` — #4366,
- * the header's three rules for its middle.
+ * the header's four rules for its middle.
  */
 function openRuralGround(
   site: FieldLifeSite,
+  mapped: readonly Field[],
   footprints: Footprints,
   x: number,
   z: number,
 ): boolean {
   if (site.land.classAt(x, z) !== 'other') return false;
+  if (fieldAt(mapped, x, z) !== undefined) return false;
   TOWN_POINT[0] = x;
   TOWN_POINT[1] = z;
   site.land.builtUpDistances(TOWN_POINT, 1, TOWN_DISTANCE);
@@ -590,14 +605,15 @@ function wellInsideOpenGround(site: FieldLifeSite, x: number, z: number, margin:
 function standsAt(
   site: FieldLifeSite,
   field: Field | undefined,
-  lines: readonly Line[],
-  footprints: Footprints,
+  plan: Plan,
   placed: readonly Candidate[],
   x: number,
   z: number,
 ): boolean {
+  const { lines, footprints } = plan;
   if (field === undefined) {
     if (!wellInsideOpenGround(site, x, z, FIELD_LIFE_EDGE_METRES)) return false;
+    if (fieldAt(plan.mapped, x, z) !== undefined) return false;
   } else {
     if (!wellInside(field, x, z, FIELD_LIFE_EDGE_METRES)) return false;
     if (site.land.classAt(x, z) !== 'farmland') return false;
@@ -608,7 +624,20 @@ function standsAt(
   for (const other of placed) {
     if (Math.hypot(other.x - x, other.z - z) < FIELD_LIFE_SPACING_METRES) return false;
   }
-  return true;
+  return plan.apart(x, z);
+}
+
+/**
+ * What one grid's cells are planned against: the corridor's streets and
+ * paths, its footprints, the mapped polygons near the window (#4366), and
+ * whether a point is clear of the pieces of another grid (#4366, a herd's
+ * member of the bales).
+ */
+interface Plan {
+  readonly lines: readonly Line[];
+  readonly footprints: Footprints;
+  readonly mapped: readonly Field[];
+  readonly apart: (x: number, z: number) => boolean;
 }
 
 /** The first of `fields` whose polygon holds `(x, z)`, in the corridor's order. */
@@ -624,8 +653,7 @@ function fieldAt(fields: readonly Field[], x: number, z: number): Field | undefi
 function cellMembers(
   site: FieldLifeSite,
   fields: readonly Field[],
-  lines: readonly Line[],
-  footprints: Footprints,
+  plan: Plan,
   grid: 1 | 2,
   cellX: number,
   cellZ: number,
@@ -644,7 +672,7 @@ function cellMembers(
     field === undefined &&
     (grid === 2 ||
       roll >= FIELD_HERD_INFERRED_SHARE ||
-      !openRuralGround(site, footprints, middleX, middleZ))
+      !openRuralGround(site, plan.mapped, plan.footprints, middleX, middleZ))
   ) {
     return;
   }
@@ -662,7 +690,7 @@ function cellMembers(
     const turn = uniformFrom(each, 1) * 2 * Math.PI;
     const x = middleX + reach * Math.cos(turn);
     const z = middleZ + reach * Math.sin(turn);
-    if (!standsAt(site, field, lines, footprints, placed, x, z)) continue;
+    if (!standsAt(site, field, plan, placed, x, z)) continue;
     const posed = uniformFrom(each, 3);
     placed.push({
       kind,
@@ -680,8 +708,7 @@ function cellMembers(
 function gridCandidates(
   site: FieldLifeSite,
   fields: readonly Field[],
-  lines: readonly Line[],
-  footprints: Footprints,
+  plan: Plan,
   grid: 1 | 2,
   x: number,
   z: number,
@@ -697,6 +724,19 @@ function gridCandidates(
   );
   // Bales need a mapped field; a herd may stand on inferred ground (#4366).
   if (near.length === 0 && grid === 2) return found;
+  // A member past the window is cut below, so a herd that puts one in it has
+  // its middle within a spread of the window, a cow's being the widest.
+  const margin = COW_HERD.spread;
+  const nearPlan: Plan = {
+    ...plan,
+    mapped: plan.mapped.filter(
+      (field) =>
+        field.maxX >= x - reach - margin &&
+        field.minX <= x + reach + margin &&
+        field.maxZ >= z - reach - margin &&
+        field.minZ <= z + reach + margin,
+    ),
+  };
   const side = grid === 1 ? FIELD_HERD_CELL_METRES : FIELD_BALE_CELL_METRES;
   for (
     let cellX = Math.floor((x - reach) / side);
@@ -708,7 +748,7 @@ function gridCandidates(
       cellZ <= Math.floor((z + reach) / side);
       cellZ += 1
     ) {
-      cellMembers(site, near, lines, footprints, grid, cellX, cellZ, found);
+      cellMembers(site, near, nearPlan, grid, cellX, cellZ, found);
     }
   }
   return found.filter((each) => Math.hypot(each.x - x, each.z - z) <= reach);
@@ -729,9 +769,46 @@ export function fieldLifeAt(
   riderX: number,
   riderZ: number,
 ): FieldLifeInView {
-  const { grazing, arable } = fieldsIn(site.landUse);
+  const { grazing, arable, mapped } = fieldsIn(site.landUse);
   const lines = [...linesIn(site.streets), ...linesIn(site.paths)];
   const footprints = footprintsIn(site.buildings);
+  const baleFree: Plan = { lines, footprints, mapped: [], apart: () => true };
+  // #4366: one `farmland` polygon holds herds and bales, so a herd's member
+  // keeps its spacing from every bale of the cells that could lie that near,
+  // planned once a call against every arable field, whatever the window.
+  const balesOfCell = new Map<number, readonly Candidate[]>();
+  const balesIn = (cellX: number, cellZ: number): readonly Candidate[] => {
+    const key = footprintKey(cellX, cellZ);
+    let held = balesOfCell.get(key);
+    if (held === undefined) {
+      const found: Candidate[] = [];
+      cellMembers(site, arable, baleFree, 2, cellX, cellZ, found);
+      held = found;
+      balesOfCell.set(key, held);
+    }
+    return held;
+  };
+  const baleReach = BALE_FIELD.spread + FIELD_LIFE_SPACING_METRES;
+  const clearOfBales = (px: number, pz: number): boolean => {
+    if (arable.length === 0) return true;
+    const side = FIELD_BALE_CELL_METRES;
+    for (
+      let cx = Math.floor((px - baleReach) / side);
+      cx <= Math.floor((px + baleReach) / side);
+      cx += 1
+    ) {
+      for (
+        let cz = Math.floor((pz - baleReach) / side);
+        cz <= Math.floor((pz + baleReach) / side);
+        cz += 1
+      ) {
+        for (const bale of balesIn(cx, cz)) {
+          if (Math.hypot(bale.x - px, bale.z - pz) < FIELD_LIFE_SPACING_METRES) return false;
+        }
+      }
+    }
+    return true;
+  };
   const off = (each: Candidate): number => Math.hypot(each.x - x, each.z - z);
   const nearest = (found: Candidate[], most: number): Candidate[] =>
     found
@@ -740,10 +817,10 @@ export function fieldLifeAt(
       .slice(0, most)
       .map(({ each }) => each);
   const animals = nearest(
-    gridCandidates(site, grazing, lines, footprints, 1, x, z),
+    gridCandidates(site, grazing, { lines, footprints, mapped, apart: clearOfBales }, 1, x, z),
     FIELD_ANIMALS_MAX,
   );
-  const bales = nearest(gridCandidates(site, arable, lines, footprints, 2, x, z), FIELD_BALES_MAX);
+  const bales = nearest(gridCandidates(site, arable, baleFree, 2, x, z), FIELD_BALES_MAX);
   if (animals.length === 0 && bales.length === 0) return NO_FIELD_LIFE;
   const fromRider = (each: Candidate): number => Math.hypot(each.x - riderX, each.z - riderZ);
   const nearOnes = new Set(

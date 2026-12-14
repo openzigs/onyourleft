@@ -214,6 +214,29 @@ describe('#3286 where field life stands', () => {
     expect(farmed.some((piece) => piece.kind === 'bale')).toBe(true);
     for (const piece of farmed) expect(inside(piece, -300, -8)).toBe(true);
   });
+
+  it('#4366: keeps every member of a herd its spacing from every bale on the same farmland', () => {
+    let animals = 0;
+    let bales = 0;
+    let nearest = Number.POSITIVE_INFINITY;
+    for (let seed = 0; seed < 20; seed += 1) {
+      const farmed = along(site([ARABLE], { seed }));
+      const herd = farmed.filter((piece) => piece.kind !== 'bale');
+      const baled = farmed.filter((piece) => piece.kind === 'bale');
+      animals += herd.length;
+      bales += baled.length;
+      for (const animal of herd) {
+        for (const bale of baled) {
+          nearest = Math.min(nearest, Math.hypot(animal.x - bale.x, animal.z - bale.z));
+        }
+      }
+    }
+    // Non-vacuity: many of each, on one polygon, so they would meet by chance.
+    expect(animals).toBeGreaterThan(400);
+    expect(bales).toBeGreaterThan(200);
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_SPACING_METRES);
+    expect(nearest).toBeLessThan(10);
+  });
 });
 
 describe('#3286 what a frame is handed', () => {
@@ -453,6 +476,59 @@ describe('#4366 herds on open ground no land use maps', () => {
     // One more, and none within the reach of them.
     const street = cluster(FIELD_INFERRED_MOST_FOOTPRINTS + 1);
     expect(near(animalsOf(open(undefined, { buildings: street })))).toHaveLength(0);
+  });
+
+  it('grazes none inside a mapped polygon of a kind the mask reads as `other`', () => {
+    // A `stadium` reads `other` in the mask (`land-class.ts` §`CODE_MAPPED_OTHER`),
+    // and inference leaves the streets under it alone: so the polygon, not the
+    // mask, must keep a herd off it.
+    const unnamed = rectangle('stadium', 60, 400, -500, 1_500);
+    const kept = along(site([unnamed], {}, () => 'other')).filter((piece) => piece.kind !== 'bale');
+    for (const piece of kept) expect(piece.x > 60 && piece.x < 400).toBe(false);
+    // Non-vacuity: the open ground on either side of it is grazed, up to its edge.
+    expect(kept.some((piece) => piece.x < 0)).toBe(true);
+    expect(kept.some((piece) => piece.x > 0 && piece.x < 60)).toBe(true);
+    // One whose box begins just past a window's edge keeps a herd whose
+    // middle is in it off the window's ground, as a window holding it does.
+    const edge = FIELD_LIFE_REACH_METRES;
+    const past = rectangle('stadium', edge + 1, 400, -500, 40_500);
+    const strip = site([past], { road: () => Number.POSITIVE_INFINITY }, (x) =>
+      x > 150 ? 'other' : 'wood',
+    );
+    const key = (piece: FieldLife): string => `${String(piece.x)},${String(piece.z)}`;
+    let compared = 0;
+    for (let z = 0; z <= 40_000; z += 2 * edge) {
+      const holding = new Set(fieldLifeAt(strip, 100, z, 100, z).pieces.map(key));
+      for (const piece of fieldLifeAt(strip, 0, z, 0, z).pieces) {
+        expect(holding.has(key(piece))).toBe(true);
+        compared += 1;
+      }
+    }
+    expect(compared).toBeGreaterThan(50);
+  });
+
+  it('grazes no herd round a middle in such a polygon, and no member on it, however narrow', () => {
+    // A `stadium` 10 m wide and 40 km long, open ground either side: a herd
+    // spreads 11 m to 14 m, so one whose middle were in it would stand on both sides.
+    const unnamed = rectangle('stadium', 100, 110, -500, 40_500);
+    const on = site([unnamed], { road: () => Number.POSITIVE_INFINITY }, () => 'other');
+    const west: FieldLife[] = [];
+    const east: FieldLife[] = [];
+    for (let z = 0; z <= 40_000; z += 2 * FIELD_LIFE_REACH_METRES) {
+      for (const piece of fieldLifeAt(on, 105, z, 105, z).pieces) {
+        expect(piece.x > 100 && piece.x < 110).toBe(false);
+        (piece.x <= 100 ? west : east).push(piece);
+      }
+    }
+    // A herd wears one coat and stands within twice its spread of itself.
+    const across = west.filter((a) =>
+      east.some((b) => a.look === b.look && Math.hypot(a.x - b.x, a.z - b.z) < 2 * 14),
+    );
+    expect(across).toHaveLength(0);
+    // Non-vacuity: many members graze within a spread of it, on both sides.
+    const beside = (piece: FieldLife): boolean => Math.abs(piece.x - 105) < 5 + 14;
+    expect(west.filter(beside).length).toBeGreaterThan(20);
+    expect(east.filter(beside).length).toBeGreaterThan(20);
   });
 
   it('grazes none where the ground is not covered, as with no corridor', () => {

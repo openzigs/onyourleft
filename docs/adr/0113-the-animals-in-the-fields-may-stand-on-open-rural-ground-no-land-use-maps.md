@@ -55,10 +55,12 @@ From acceptance, the *For* cell of the Quaternius row reads:
 | **Quaternius, a kit whose own page states CC0** | `CC0-1.0` | ADR 0099 D-1, ADR 0107 D-1, ADR 0113 D-1 | urban building pieces (#3251), railway track pieces (#3253) **and the animals in the fields (#3286, #4366): a mapped meadow, grassland or farmland, and open rural ground no land use maps**, per kit, each kit named in the pull request that takes it |
 
 - *The author's proposal*: **"open rural ground no land use maps"** means ground the corridor's
-  land mask reads as `other` (covered, under no land-use polygon, and not inferred built-up from the
-  streets), at least 100 m from built-up land, mapped or inferred, with at most 12 mapped footprints
-  within 200 m. Those three are #4366's engineering, in `field-life.ts`, and a later lane may tune
-  them without an ADR, as long as the ground stays open and rural.
+  land mask reads as `other` (covered, and not inferred built-up from the streets) and that lies in
+  no mapped land-use polygon of any kind, at least 100 m from built-up land, mapped or inferred, with
+  at most 12 mapped footprints within 200 m. The mask also reads `other` inside a polygon whose kind
+  its class table does not name, such as a `stadium`, so the polygon test is a rule of its own. Those
+  four are #4366's engineering, in `field-life.ts`, and a later lane may tune them without an ADR,
+  as long as the ground stays open and rural.
 - The animals are still livestock in a field: cows and sheep, standing or grazing. A rider, a
   person, a pet on a street or a wild animal is still a new use and a new ADR, as ADR 0107 D-1 says.
 
