@@ -16,7 +16,15 @@ import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { SignalFeature, StreetFeature } from '@onyourleft/map-features';
 
 import { forbiddenInTheTree, plantedOver, seamViolations } from './cannot-reach-trainer-testing';
-import { onSideRoad, SIDE_ROAD_STRUCTURE_MARGIN_METRES } from './cross-streets';
+import {
+  onSideRoad,
+  SIDE_ROAD_STRUCTURE_MARGIN_METRES,
+  UNCACHED_SIDE_ROAD_CLEARANCE,
+} from './cross-streets';
+import { footprintPlans } from './footprint-buildings';
+import { buildingBeside, rectangleBeside } from './footprint-fixtures-testing';
+import { landClassMask, NO_LAND_CLASS } from './land-class';
+import { mappedBuildingsOf, onDriveway } from './mapped-buildings';
 import { nearestOnDrawnRoad } from './road-grid';
 import {
   circuitRoute,
@@ -24,7 +32,9 @@ import {
   northRoute,
   OUT_AND_BACK_NORTH_METRES,
   outAndBackRoute,
+  valleyRoute,
 } from './route-fixtures-testing';
+import { scatterSeed } from './scatter';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
@@ -39,8 +49,10 @@ import {
   TRAFFIC_LIGHT_SETBACK_METRES,
   TRAFFIC_LIGHTS_PER_FRAME,
   trafficLightsAt,
+  trafficLightsClearOf,
   type SignalPost,
 } from './traffic-lights';
+import { CHANNEL_BANK_METRES, inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
 const SEED = 7;
@@ -212,6 +224,54 @@ describe('a light where the map has a signal near the route — #4365', () => {
     );
   });
 
+  it('stands none in a stream’s channel, and one a channel away', () => {
+    const valley = valleyRoute();
+    const valleyOrigin = corridorOrigin(valley);
+    const stream = waterways(valley, scatterSeed(valley), NO_LAND_CLASS).crossings[0];
+    if (stream === undefined) throw new Error('the valley fixture has no stream');
+    const at = (along: number) =>
+      trafficLightsAt(
+        valley,
+        valleyOrigin,
+        scatterSeed(valley),
+        corridorOf(valleyOrigin, [signalAt(valley, valleyOrigin, along)]),
+        0,
+        valley.totalDistance,
+      );
+    // The signal's light stands on the stream's own distance: in its channel.
+    const inChannel = stream.distance + TRAFFIC_LIGHT_SETBACK_METRES;
+    expect(
+      inWater(
+        waterways(valley, scatterSeed(valley), NO_LAND_CLASS),
+        valley,
+        stream.distance,
+        TRAFFIC_LIGHT_LATERAL_METRES,
+      ),
+    ).toBe(true);
+    expect(at(inChannel)).toHaveLength(0);
+    // Control: the same signal a channel and a bank further up the road is one light.
+    expect(at(inChannel + CHANNEL_BANK_METRES + 20)).toHaveLength(1);
+  });
+
+  it('merges across a loop’s line, so two signals a few metres either side of it are one light', () => {
+    const loop = circuitRoute(400);
+    const origin = corridorOrigin(loop);
+    const total = loop.totalDistance as number;
+    // The lights stand 20 m (< the merge) apart, one just either side of the line.
+    const apart = TRAFFIC_LIGHT_MERGE_METRES - 10;
+    const signals = [
+      signalAt(loop, origin, TRAFFIC_LIGHT_SETBACK_METRES + 5),
+      signalAt(loop, origin, total - (apart - TRAFFIC_LIGHT_SETBACK_METRES - 5)),
+    ];
+    expect(routeTrafficLights(loop, origin, signals)).toHaveLength(1);
+    // Control: more than the merge apart across the line, they are two.
+    const far = [
+      signalAt(loop, origin, TRAFFIC_LIGHT_SETBACK_METRES + 5),
+      signalAt(loop, origin, total - (TRAFFIC_LIGHT_MERGE_METRES + 10)),
+    ];
+    expect(routeTrafficLights(loop, origin, far)).toHaveLength(2);
+  });
+
   it('stands none where the corridor has no signal, or carries none at all', () => {
     expect(trafficLightsAt(ROUTE, ORIGIN, SEED, corridorOf(ORIGIN, undefined), 0, 3_000)).toBe(
       NO_TRAFFIC_LIGHTS,
@@ -272,6 +332,40 @@ describe('the frame carries the lights to the drawing — #4365', () => {
     // Far up the road, out of the frame's reach, there is none.
     const beyond = frameAt(ROUTE, ORIGIN, 2_800, { worldCorridor: corridor });
     expect(beyond.signalPosts).toHaveLength(0);
+  });
+
+  it('drops the light that stands on a mapped building’s driveway, and keeps the rest', () => {
+    const profile = ROUTE;
+    const buildings = Array.from({ length: 10 }, (_, k) =>
+      buildingBeside(profile, ORIGIN, [rectangleBeside(1_000 + k * 30, 14, 13, 8)], 6),
+    );
+    const corridor: WorldCorridor = { ...corridorOf(ORIGIN, []), buildings };
+    const mapped = mappedBuildingsOf(
+      footprintPlans(corridor, landClassMask(corridor), profile, ORIGIN).plans,
+    );
+    // A light every metre along the street, on the signals' own line.
+    const posts: SignalPost[] = [];
+    for (let along = 1_000; along < 1_300; along += 1) {
+      const road = drawnRoadFrame(profile, ORIGIN, along);
+      if (road === undefined) throw new Error('no road');
+      posts.push({
+        along,
+        x: road.x + road.normalX * TRAFFIC_LIGHT_LATERAL_METRES,
+        z: road.z + road.normalZ * TRAFFIC_LIGHT_LATERAL_METRES,
+        y: 0,
+        rotation: Math.atan2(-road.normalZ, road.normalX),
+      });
+    }
+    const onOne = posts.filter((post) =>
+      onDriveway(mapped, post, TRAFFIC_LIGHT_FOOTPRINT, SIDE_ROAD_STRUCTURE_MARGIN_METRES),
+    );
+    // Non-vacuity: some stand on a driveway and some do not.
+    expect(onOne.length).toBeGreaterThan(0);
+    expect(onOne.length).toBeLessThan(posts.length);
+    const kept = trafficLightsClearOf([...posts], [], UNCACHED_SIDE_ROAD_CLEARANCE, mapped);
+    expect(kept).toStrictEqual(posts.filter((post) => !onOne.includes(post)));
+    // No buildings, none dropped.
+    expect(trafficLightsClearOf(posts, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined)).toBe(posts);
   });
 
   it('drops the light a side road leaves from, and keeps it where none does', () => {
