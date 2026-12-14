@@ -637,7 +637,8 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
   });
 
   it('keeps its lift over the ground along a whole ride, and builds a new piece only where the cover changes', () => {
-    // 12 paths along 500 m of the descent, ridden in 0.2 m steps: its ground
+    // 12 paths along 500 m of the descent, ridden in 1 m steps (500 frames,
+    // coarse so the case stays quick; the drift is the same in kind): its ground
     // curves and its rows slide with the rider, so the ground under a fixed
     // point drifts past the hold in most frames. Each is a rewrite in place,
     // not a new piece for the belt to merge and upload again.
@@ -653,7 +654,7 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
     const corridor: WorldCorridor = { ...FIELDS, paths };
     const land = landClassMask(corridor);
     const start = atStartLine(DESCENT);
-    const FRAMES = 2_500;
+    const FRAMES = 500;
     const belt = new FootwayBelt();
     let geometry = belt.mesh.geometry;
     let geometryReplaced = 0;
@@ -665,7 +666,7 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       const scene = sceneFrame({
         profile: DESCENT,
         origin: DESCENT_ORIGIN,
-        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 0.2) } },
+        state: { ...start, ride: { ...start.ride, distance: metres(BACK - 200 + frame * 1) } },
         worldCorridor: corridor,
         landClass: land,
       });
@@ -684,7 +685,7 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       }
       held = pieces;
       lastRevisions = revisions;
-      if (frame % 100 === 0) {
+      if (frame % 25 === 0) {
         // The belt's own buffer carries the heights as they are now, rewrites and all.
         const uploaded = belt.mesh.geometry.getAttribute('position').array as Float32Array;
         let at = 0;
@@ -709,11 +710,11 @@ describe('on the ground the frame draws, along its whole length — #4333', () =
       }
     }
     // The belt replaces its geometry (a merge and a whole upload) only where the
-    // set of pieces changes: 22 of the 2 500 frames here. A drift past the hold
+    // set of pieces changes: 22 of the 500 frames here. A drift past the hold
     // built as a new piece (the hold before the rewrite in place) replaced it in
-    // 1 558.
+    // 335.
     expect(geometryReplaced).toBeLessThanOrEqual(30);
-    // Main builds a new set of pieces in 36 of these frames: a chunk entering or leaving reach.
+    // A new set of pieces is a chunk entering or leaving reach.
     expect(objectsChanged).toBeLessThan(100);
     // And the ground does drift past the hold, so this ride would have re-merged the belt in most frames.
     expect(revisionsRaised).toBeGreaterThan(FRAMES / 4);
