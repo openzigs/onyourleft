@@ -816,7 +816,7 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   unchanged: D-2 and D-3.5, because a preset ships no corridor and its corridor, when the
   realistic world is chosen, is read and kept like any route's; and D-3.6's corridor key. This
   entry is a pointer and changes nothing here.
-- **2026-12-14** — **PROPOSED, pending the owner's approval on
+- **2026-12-14** — **ACCEPTED by the owner on 2026-12-14, on
   [#4365](https://github.com/openzigs/onyourleft/issues/4365): a `pois` point that is a traffic
   signal is kept as its kind and its point, and a light is drawn at the roadside for it.** The
   2026-11-21 entry for #2975 says a POI's *"point itself is never handed out or stored"*. From this
@@ -836,6 +836,6 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   unchanged: D-2.1, D-2.3 to D-2.5 (no tile is fetched that was not, and one module makes the read),
   D-3.1 to D-3.6, including that the store never leaves the device (D-3.5;
   `apps/web/src/transfer/world-corridor-not-exported.test.ts` now packs decoded signals too), D-4
-  and D-5.7: the world still names no place. **Status: proposed, in force only when the owner
-  approves #4365's look and a moving-ride tablet frame check**; the PR is not to be merged before
-  that, and this entry is to be corrected or struck there if the ruling differs.
+  and D-5.7: the world still names no place. **Status: accepted 2026-12-14**: the owner approved
+  this entry and the fixed look with the green lamp lit, and will judge the look on a tablet ride;
+  the PR is not to be merged before a moving-ride tablet frame check.

@@ -47,10 +47,12 @@ import {
   TRAFFIC_LIGHT_MERGE_METRES,
   TRAFFIC_LIGHT_REACH_METRES,
   TRAFFIC_LIGHT_SETBACK_METRES,
+  TRAFFIC_LIGHT_STANDING_GAP_METRES,
   TRAFFIC_LIGHTS_PER_FRAME,
   trafficLightsAt,
   trafficLightsClearOf,
   type SignalPost,
+  type StandingBesideTheRoad,
 } from './traffic-lights';
 import { CHANNEL_BANK_METRES, inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
@@ -393,8 +395,135 @@ describe('the frame carries the lights to the drawing — #4365', () => {
   });
 });
 
+describe('a light stands clear of what else is beside the road — #4369’s review', () => {
+  const LIGHT: SignalPost = { x: 0, y: 0, z: 0, rotation: 0, along: 100 };
+  const at = (x: number, z: number) => ({ x, y: 0, z, rotation: 0 });
+
+  /** Each kind, once where it crowds the light and once just clear of it. */
+  const cases: readonly {
+    name: string;
+    crowds: StandingBesideTheRoad;
+    clear: StandingBesideTheRoad;
+  }[] = [
+    {
+      // A plate 1.2 m wide, square to the road: its edge, not its post, is 0.6 m off.
+      name: 'a road sign',
+      crowds: { signs: [{ ...at(1.2, 0), kind: 'climb', face: 'right', along: 100, side: 1 }] },
+      clear: { signs: [{ ...at(2, 0), kind: 'climb', face: 'right', along: 100, side: 1 }] },
+    },
+    {
+      name: 'a bollard on a village pavement',
+      crowds: { streets: [{ furniture: [{ ...at(0.5, 0), kind: 'bollard' }] }] },
+      clear: { streets: [{ furniture: [{ ...at(1.5, 0), kind: 'bollard' }] }] },
+    },
+    {
+      name: 'a marker post',
+      crowds: { markerPosts: [{ ...at(0, 0.5), kind: 'post' }] },
+      clear: { markerPosts: [{ ...at(0, 1.5), kind: 'post' }] },
+    },
+    {
+      name: 'a scenery tree',
+      crowds: { scatter: [{ ...at(-0.5, 0.5), kind: 'deciduous' }] },
+      clear: { scatter: [{ ...at(-1.5, 0), kind: 'deciduous' }] },
+    },
+    {
+      // An 8 m rail piece whose middle is 4 m off: its end passes half a metre from the pole.
+      name: 'a guard rail',
+      crowds: { guardRails: [{ ...rail(4, 0.5) }] },
+      clear: { guardRails: [{ ...rail(4, 1.2) }] },
+    },
+    {
+      // Nose along +z: its back bumper 0.75 m from the pole, then 1.25 m.
+      name: 'a parked car',
+      crowds: { parkedCars: [{ x: 0, y: 0, z: 3, heading: 0 }] },
+      clear: { parkedCars: [{ x: 0, y: 0, z: 3.5, heading: 0 }] },
+    },
+    {
+      // The same car turned across: its side is 2 m from the pole.
+      name: 'a parked car turned across the light',
+      crowds: { parkedCars: [{ x: 0, y: 0, z: 1.9, heading: Math.PI / 2 }] },
+      clear: { parkedCars: [{ x: 0, y: 0, z: 3, heading: Math.PI / 2 }] },
+    },
+  ] as unknown as readonly {
+    name: string;
+    crowds: StandingBesideTheRoad;
+    clear: StandingBesideTheRoad;
+  }[];
+
+  function rail(x: number, z: number) {
+    return { x, y: 0, z, axisX: 1, axisY: 0, axisZ: 0, length: 8, width: 0.1, height: 0.3 };
+  }
+
+  it.each(cases)('drops the light inside $name, and keeps it a step away', ({ crowds, clear }) => {
+    const lights = [LIGHT];
+    expect(
+      trafficLightsClearOf(lights, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, crowds),
+    ).toEqual([]);
+    expect(trafficLightsClearOf(lights, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, clear)).toBe(
+      lights,
+    );
+  });
+
+  it('holds the pole a metre from anything', () => {
+    expect(TRAFFIC_LIGHT_STANDING_GAP_METRES).toBe(1);
+  });
+
+  it('drops, in a frame, the light that would stand at a marker post, and keeps one between posts', () => {
+    const probe = frameAt(ROUTE, ORIGIN, 900, { worldCorridor: corridorOf(ORIGIN, []) });
+    // A post on the rider's right, well inside the frame's road.
+    const post = (probe.markerPosts ?? [])
+      .map((item) => ({ item, beside: nearestOnDrawnRoad(ROUTE, ORIGIN, item.x, item.z, 20) }))
+      .find(
+        ({ beside }) =>
+          beside !== undefined && beside.lateral > 0 && beside.along > 950 && beside.along < 1_100,
+      );
+    if (post?.beside === undefined) throw new Error('no marker post on the right ahead');
+    const lightAlong = post.beside.along;
+    const crowded = frameAt(ROUTE, ORIGIN, 900, {
+      worldCorridor: corridorOf(ORIGIN, [
+        signalAt(ROUTE, ORIGIN, lightAlong + TRAFFIC_LIGHT_SETBACK_METRES),
+      ]),
+    });
+    // Non-vacuity: the post is still drawn in the frame that carries the signal.
+    expect(crowded.markerPosts).toContainEqual(post.item);
+    expect(crowded.signalPosts).toHaveLength(0);
+    const between = frameAt(ROUTE, ORIGIN, 900, {
+      worldCorridor: corridorOf(ORIGIN, [
+        signalAt(ROUTE, ORIGIN, lightAlong + 12 + TRAFFIC_LIGHT_SETBACK_METRES),
+      ]),
+    });
+    expect(between.signalPosts).toHaveLength(1);
+    for (const light of between.signalPosts ?? []) {
+      for (const item of between.markerPosts ?? []) {
+        expect(Math.hypot(light.x - item.x, light.z - item.z)).toBeGreaterThanOrEqual(
+          TRAFFIC_LIGHT_STANDING_GAP_METRES,
+        );
+      }
+    }
+  });
+});
+
 /** The module, by its repository path, as `cannot-reach-trainer-testing.ts` reads one. */
 const TRAFFIC_LIGHTS_MODULE = 'apps/web/src/game/traffic-lights.ts';
+
+/**
+ * Every way a module's text names the traffic-lights module, each `true` when
+ * it is a type alone (erased): an `import` or `export … from` of any shape — a
+ * named list, a namespace, a default — and a dynamic `import()`.
+ */
+function importsOfTrafficLights(text: string): boolean[] {
+  const specifier = String.raw`'(?:[^'\n]*/)?traffic-lights(?:\.[jt]s)?'`;
+  const statics = text.matchAll(
+    new RegExp(String.raw`\b(?:import|export)(\s+type)?\s[^;'"]*?\bfrom\s+${specifier}`, 'g'),
+  );
+  const sideEffects = text.matchAll(new RegExp(String.raw`\bimport\s+${specifier}`, 'g'));
+  const dynamics = text.matchAll(new RegExp(String.raw`\bimport\(\s*${specifier}\s*\)`, 'g'));
+  return [
+    ...[...statics].map((match) => match[1] !== undefined),
+    ...[...sideEffects].map(() => false),
+    ...[...dynamics].map(() => false),
+  ];
+}
 
 describe('traffic lights are scenery only — #4365', () => {
   it('has no static import chain to a trainer module', () => {
@@ -407,6 +536,31 @@ describe('traffic lights are scenery only — #4365', () => {
     expect(seamViolations([TRAFFIC_LIGHTS_MODULE], forbiddenInTheTree(), planted)).not.toEqual([]);
   });
 
+  it('finds every shape of import of the module, and no other module', () => {
+    expect(importsOfTrafficLights("import { trafficLightsAt } from './traffic-lights';")).toEqual([
+      false,
+    ]);
+    expect(importsOfTrafficLights("import type { SignalPost } from './traffic-lights';")).toEqual([
+      true,
+    ]);
+    expect(importsOfTrafficLights("import * as lights from './traffic-lights';")).toEqual([false]);
+    expect(
+      importsOfTrafficLights("import {\n  trafficLightsAt,\n} from '../game/traffic-lights';"),
+    ).toEqual([false]);
+    expect(importsOfTrafficLights("export { trafficLightsAt } from './traffic-lights';")).toEqual([
+      false,
+    ]);
+    expect(importsOfTrafficLights("export * from './traffic-lights.js';")).toEqual([false]);
+    expect(importsOfTrafficLights("export type { SignalPost } from './traffic-lights';")).toEqual([
+      true,
+    ]);
+    expect(importsOfTrafficLights("const l = await import('./traffic-lights');")).toEqual([false]);
+    expect(importsOfTrafficLights("import './traffic-lights';")).toEqual([false]);
+    // Not another module whose name starts the same.
+    expect(importsOfTrafficLights("import { a } from './traffic-lights-belt';")).toEqual([]);
+    expect(importsOfTrafficLights("import { a } from './no-traffic-lights';")).toEqual([]);
+  });
+
   it('is read by the frame and the drawing alone: no simulation, trainer, score or announcer code imports it', () => {
     const src = fileURLToPath(new URL('..', import.meta.url));
     const importers: { path: string; typeOnly: boolean }[] = [];
@@ -415,14 +569,11 @@ describe('traffic lights are scenery only — #4365', () => {
         const path = `${directory}/${entry.name}`;
         if (entry.isDirectory()) walk(path, `${prefix}${entry.name}/`);
         else if (/\.tsx?$/.test(entry.name) && !/(\.test|-testing)\.tsx?$/.test(entry.name)) {
-          const text = readFileSync(path, 'utf8');
-          const imports = [
-            ...text.matchAll(/import (type )?\{[^}]*\} from '[./]*traffic-lights'/g),
-          ];
+          const imports = importsOfTrafficLights(readFileSync(path, 'utf8'));
           if (imports.length > 0) {
             importers.push({
               path: `${prefix}${entry.name}`,
-              typeOnly: imports.every((match) => match[1] !== undefined),
+              typeOnly: imports.every((typeOnly) => typeOnly),
             });
           }
         }

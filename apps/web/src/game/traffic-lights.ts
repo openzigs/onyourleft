@@ -41,8 +41,10 @@
  * to ANY stretch of the drawn road (a hairpin's other leg), or stands in the
  * water, is not built; and {@link trafficLightsClearOf} drops, a frame at a
  * time, one on a side road the frame draws or on a mapped building's driveway
- * or apron, by the rules that already keep a road sign off them. A light is
- * never moved somewhere else.
+ * or apron, by the rules that already keep a road sign off them, and one
+ * within {@link TRAFFIC_LIGHT_STANDING_GAP_METRES} of a road sign, a piece of
+ * street furniture, a marker post, a guard rail, a parked car or a scenery
+ * item the frame draws. A light is never moved somewhere else.
  *
  * ## Cost
  *
@@ -71,8 +73,13 @@ import {
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
 import { terrainHeightAt } from './landform';
 import { onDriveway, type MappedBuildings } from './mapped-buildings';
+import { PARKED_CAR_BOX, type ParkedCar } from './parked-cars';
 import { roadSegmentsNear } from './road-grid';
+import { SIGN_FOOTPRINT, type RoadSign } from './road-signs';
+import type { GuardRailPart } from './roadside-safety';
+import type { ScatterItem } from './scatter';
 import { footprintClearance, type Footprint } from './settlements';
+import type { VillageStreet } from './streets';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
@@ -391,20 +398,108 @@ export function nearestTrafficLights(
 }
 
 /**
+ * How far a light's pole is held from anything else that stands beside the
+ * road, past that thing's own reach: **1 m**. A light shares the kerb's line
+ * with the bollards and stands where a road sign, a lamp post, a guard rail, a
+ * parked car or a street tree may be, and the housing alone reaches 0.42 m in
+ * front of the pole; a metre keeps the two apart, not merely unintersected.
+ */
+export const TRAFFIC_LIGHT_STANDING_GAP_METRES = 1;
+
+/**
+ * What else stands beside the road in a frame — the frame's own signs, street
+ * furniture, marker posts, guard rails, parked cars and scenery — that a light
+ * must not stand inside (#4369's review). Each list is the one the frame hands
+ * the view.
+ */
+export interface StandingBesideTheRoad {
+  readonly signs?: readonly RoadSign[] | undefined;
+  readonly streets?: readonly VillageStreet[] | undefined;
+  readonly markerPosts?: readonly ScatterItem[] | undefined;
+  readonly guardRails?: readonly GuardRailPart[] | undefined;
+  readonly parkedCars?: readonly ParkedCar[] | undefined;
+  readonly scatter?: readonly ScatterItem[] | undefined;
+}
+
+/** Nothing else beside the road. */
+const NOTHING_BESIDE: StandingBesideTheRoad = Object.freeze({});
+
+/** The distance in plan from `(x, z)` to the segment `a`–`b`. */
+function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz: number): number {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const squared = dx * dx + dz * dz;
+  const t = squared > 0 ? Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / squared)) : 0;
+  return Math.hypot(x - (ax + dx * t), z - (az + dz * t));
+}
+
+/** Whether a light's pole stands within {@link TRAFFIC_LIGHT_STANDING_GAP_METRES} of anything in `beside`. */
+function crowded(light: SignalPost, beside: StandingBesideTheRoad): boolean {
+  const gap = TRAFFIC_LIGHT_STANDING_GAP_METRES;
+  const near = (x: number, z: number, reach: number): boolean =>
+    Math.hypot(light.x - x, light.z - z) < reach + gap;
+  for (const sign of beside.signs ?? []) {
+    // The plate's width, square to the road, as `road-signs.ts` measures it.
+    const acrossX = Math.cos(sign.rotation) * SIGN_FOOTPRINT.x;
+    const acrossZ = -Math.sin(sign.rotation) * SIGN_FOOTPRINT.x;
+    const apart = toSegment(
+      light.x,
+      light.z,
+      sign.x - acrossX,
+      sign.z - acrossZ,
+      sign.x + acrossX,
+      sign.z + acrossZ,
+    );
+    if (apart < gap) return true;
+  }
+  for (const street of beside.streets ?? []) {
+    for (const item of street.furniture) if (near(item.x, item.z, 0)) return true;
+  }
+  for (const post of beside.markerPosts ?? []) if (near(post.x, post.z, 0)) return true;
+  for (const item of beside.scatter ?? []) if (near(item.x, item.z, 0)) return true;
+  for (const part of beside.guardRails ?? []) {
+    const halfX = (part.axisX * part.length) / 2;
+    const halfZ = (part.axisZ * part.length) / 2;
+    const apart = toSegment(
+      light.x,
+      light.z,
+      part.x - halfX,
+      part.z - halfZ,
+      part.x + halfX,
+      part.z + halfZ,
+    );
+    if (apart < part.width / 2 + gap) return true;
+  }
+  for (const car of beside.parkedCars ?? []) {
+    // The light in the car's own frame: its nose along `(sin, cos)` of its heading.
+    const dx = light.x - car.x;
+    const dz = light.z - car.z;
+    const sin = Math.sin(car.heading);
+    const cos = Math.cos(car.heading);
+    const lengthwise = Math.abs(dx * sin + dz * cos) - PARKED_CAR_BOX.halfLength;
+    const across = Math.abs(dx * cos - dz * sin) - PARKED_CAR_BOX.halfWidth;
+    if (Math.hypot(Math.max(0, lengthwise), Math.max(0, across)) < gap) return true;
+  }
+  return false;
+}
+
+/**
  * `lights`, less every one that stands on a side road in view or on a mapped
  * building's driveway or apron — the frame's half of the module's "never on"
- * rule, by each surface's own existing rule. The same array where nothing is
- * in the way.
+ * rule, by each surface's own existing rule — or within
+ * {@link TRAFFIC_LIGHT_STANDING_GAP_METRES} of anything else `beside` the
+ * road. The same array where nothing is in the way.
  */
 export function trafficLightsClearOf(
   lights: readonly SignalPost[],
   sideRoads: readonly SideRoad[],
   clearance: SideRoadClearance,
   buildings: MappedBuildings | undefined,
+  beside: StandingBesideTheRoad = NOTHING_BESIDE,
 ): readonly SignalPost[] {
   if (lights.length === 0) return lights;
   const offRoads = boardsClearOfSideRoads(lights, sideRoads, TRAFFIC_LIGHT_FOOTPRINT, clearance);
-  const kept =
+  const offDriveways =
     buildings === undefined || buildings.plans.length === 0
       ? offRoads
       : offRoads.filter(
@@ -416,5 +511,6 @@ export function trafficLightsClearOf(
               SIDE_ROAD_STRUCTURE_MARGIN_METRES,
             ),
         );
+  const kept = offDriveways.filter((light) => !crowded(light, beside));
   return kept.length === lights.length ? lights : kept;
 }

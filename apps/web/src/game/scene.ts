@@ -1213,6 +1213,25 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     streets,
     scenery: items,
   });
+  // #3279: the road signs placed from the route along this frame's road,
+  // off its side roads, its driveways and its village pavements.
+  const signs = nearestSigns(
+    signsClearOf(
+      roadSignsAt(
+        input.profile,
+        input.origin,
+        seed,
+        (corridor.centre[0] as CorridorPoint).along,
+        (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+      sideRoads,
+      SCENERY_CLEARANCE,
+      streets,
+      input.mappedBuildings,
+    ),
+    riderDistance,
+  );
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1262,28 +1281,11 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     scatter: standingOnGround(items, ground, groundedFootprintOf, onItsPavement),
     // #966: the billboards in view, out of the structures' budget.
     billboards,
-    // #3279: the road signs placed from the route along this frame's road,
-    // off its side roads, its driveways and its village pavements.
-    signs: nearestSigns(
-      signsClearOf(
-        roadSignsAt(
-          input.profile,
-          input.origin,
-          seed,
-          (corridor.centre[0] as CorridorPoint).along,
-          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-          input.landClass ?? NO_LAND_CLASS,
-        ),
-        sideRoads,
-        SCENERY_CLEARANCE,
-        streets,
-        input.mappedBuildings,
-      ),
-      riderDistance,
-    ),
+    // #3279: the road signs, worked out above for the lights to stand clear of.
+    signs,
     // #4365: the traffic lights where the map has signals near the route,
-    // along this frame's road, off its side roads and its driveways —
-    // scenery, which nothing but the drawing reads.
+    // along this frame's road, off its side roads, its driveways and what
+    // else stands beside it — scenery, which nothing but the drawing reads.
     ...(input.worldCorridor === undefined
       ? {}
       : {
@@ -1301,6 +1303,15 @@ export function sceneFrame(given: SceneInput): SceneFrame {
               sideRoads,
               SCENERY_CLEARANCE,
               input.mappedBuildings,
+              // #4369's review: and none inside anything else this frame stands beside the road.
+              {
+                signs,
+                streets,
+                markerPosts: roadside.posts,
+                guardRails: roadside.rails,
+                parkedCars: parked?.cars,
+                scatter: items,
+              },
             ),
             riderDistance,
           ),
