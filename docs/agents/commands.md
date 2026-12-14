@@ -764,8 +764,8 @@ OYL_INSTANCE_COMMIT="$(git rev-parse HEAD)" pnpm --filter @onyourleft/instance s
 # against the snapshot's manifest), `verify`, and `room-open <id> --kind
 # ride|race --length <m>` (until #784/#785), `load-accounts add|erase`
 # (#1383, below), and `account-erase [--confirm]` (#1802: one rider's account,
-# found by the recovery code they emailed, read from standard input and never
-# printed; erased only with --confirm, as their own erasure does it; its test is
+# found by a recovery code read from standard input and never printed; erased
+# only with --confirm, as their own erasure does it; its test is
 # src/operator/account-erase.test.ts). They act on OYL_INSTANCE_DATABASE
 # and OYL_INSTANCE_BLOBS. docs/operating-an-instance.md says what each does.
 pnpm --filter @onyourleft/instance run operator migrate
@@ -963,7 +963,7 @@ bash scripts/check-instance-image.test.sh
 # (LAYER001-003), and since #4112 for a setuid or setgid bit or a file
 # capability (LAYER004). The image check above runs it on its own build as IMG009;
 # instance-image.yml runs it with --archive on each platform it pushes. Both
-# suites are plain bash (the checker adds python3, and zstd for a zstd layer),
+# suites are plain bash (the checker adds python3, and gzip or zstd for a compressed layer),
 # need no Docker and run in the required `checks` shard.
 bash scripts/check-image-layers.sh onyourleft-instance
 bash scripts/check-image-layers.test.sh

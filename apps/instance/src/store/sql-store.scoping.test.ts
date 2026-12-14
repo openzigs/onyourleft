@@ -194,6 +194,13 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
       return details.username === null ? [] : [{ athleteId: details.username }];
     },
   },
+  agreeToHealthData: {
+    notAScopedRead: 'a write; health-data-reconsent.test.ts holds it to its athlete (#3982)',
+  },
+  // #3982: seedWorld supersedes each athlete's sign-up consent once.
+  listEarlierHealthDataConsents: {
+    probe: (store, athleteId) => store.listEarlierHealthDataConsents(athleteId),
+  },
   findAthleteByUsername: {
     notAScopedRead: 'sign-in: the username is what names the athlete (#3509)',
   },
@@ -262,6 +269,31 @@ const SCOPING: Readonly<Record<keyof SqlStore, Entry>> = {
   putActivityRecord: { notAScopedRead: 'a write' },
   ingestActivity: {
     notAScopedRead: 'a write; its scoping is sync/ingest.test.ts’s (two athletes, one file)',
+  },
+  // #4318: a sum, held to the caller's own rows: an unscoped sum is every
+  // athlete's, and every athlete here holds the same shared file too.
+  riderStorage: {
+    probe: async (store, athleteId) => {
+      const own = await store.listActivityRecords(athleteId);
+      const items = await store.listSyncManifest(athleteId, undefined, 1000);
+      const expected =
+        own.reduce((sum, record) => sum + record.signedRecord.byteLength, 0) +
+        items
+          .filter((item) => item.deletedAt === null)
+          .reduce((sum, item) => sum + (item.body?.byteLength ?? 0), 0);
+      const storage = await store.riderStorage(athleteId);
+      const ownKeys = own.map((record) => record.contentSha256).sort();
+      const whole =
+        storage.bytes === expected &&
+        JSON.stringify([...storage.unmeasured].sort()) === JSON.stringify(ownKeys);
+      return whole && own.length > 0
+        ? own
+        : [{ athleteId: `counted ${String(storage.bytes)} of ${String(expected)}` }];
+    },
+  },
+  setActivityFileBytes: {
+    notAScopedRead:
+      'a write; only the caller’s own ride, held in sync/rider-limits.test.ts (another athlete’s copy of the same file is not measured)',
   },
   listPendingHistorySources: {
     notAScopedRead:

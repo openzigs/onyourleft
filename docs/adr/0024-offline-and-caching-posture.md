@@ -381,3 +381,10 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   chevrons the realistic rider's jersey wears. The precache is unchanged in kind: the icons are
   files in `public/`, and a fourth, `favicon.png`, joins them. The decision this ADR records — a
   worker, a derived precache, D-4's refusal inside the shell — is untouched.
+- **2026-12-10** — **The 2026-10-01 entry's *"it still draws the two chevrons the realistic
+  rider's jersey wears"* is no longer true.** The owner ruled on #968 that the jersey moves to the
+  owner's new mark, the shield with the rider and the arrow. `apps/web/tools/brand/jersey-mark.ts`
+  cuts it from the brand pipeline's committed splash mark, and `generate-icons.ts` draws nothing
+  now. The mark is the owner's `CC-BY-4.0` art, so the rider's colour map and occlusion/roughness
+  map, the two it is printed into, are `CC-BY-4.0` and credit the owner; the kit's design is
+  otherwise unchanged. Nothing about the precache changes.

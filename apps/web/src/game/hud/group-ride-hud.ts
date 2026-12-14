@@ -198,7 +198,7 @@ export const GROUP_RIDE_WALKTHROUGH_TEXT: Readonly<Record<WalkthroughLine, strin
   'pull-off': 'Pull off now: press pull off and move to the side.',
   ease: 'Ease a little and let the line pass you.',
   'last-wheel': 'The last wheel is coming. Slot in behind it as it passes.',
-  done: 'You did it: one whole turn of the line. The ride carries on as usual.',
+  done: 'You did it: one whole turn of the line. Now the group rides at your speed.',
   'sat-in': 'You are sitting in, so the walkthrough has ended. The group shelters you.',
 };
 

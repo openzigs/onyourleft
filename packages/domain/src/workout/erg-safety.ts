@@ -22,6 +22,17 @@
  * a *trend*, which is why {@link assessErgCadence} takes a history rather than
  * a reading.
  *
+ * ## When no cadence is heard, power (#3620)
+ *
+ * A trainer that omits cadence from Indoor Bike Data, with no separate
+ * sensor, left the rule above with nothing to read, and so no spiral
+ * protection at all. Power is the other half of the same signature: in ERG
+ * the trainer holds the target until the rider can no longer turn the pedals
+ * against it, and then measured power falls away. {@link assessErgPower}
+ * reads that, and the trainer going quiet altogether, and is consulted only
+ * over a window with no cadence in it — the cadence rule wins whenever cadence
+ * is heard. Like the cadence rule it only ever answers a verdict that lowers.
+ *
  * ## What this module is not
  *
  * ⚠️ It writes nothing and knows no GATT. It answers one question — *is this
@@ -35,8 +46,10 @@
 import {
   revolutionsPerMinute,
   seconds,
+  watts,
   type RevolutionsPerMinute,
   type Seconds,
+  type Watts,
 } from '../quantities';
 
 /**
@@ -118,6 +131,138 @@ export type ErgVerdict =
    * to within ±2 W. `apps/web/src/workout/session.ts` §`ease` writes it.
    */
   | { readonly kind: 'stalled'; readonly reason: string };
+
+/**
+ * Under this share of the target the trainer holds, measured power counts as
+ * the rider losing the fight — #3620, the fallback for a ride with no cadence.
+ *
+ * ⚠️ **A pick, not a measurement**, and open with the cadence numbers under
+ * #137. In ERG the trainer holds power by raising torque as cadence falls, so
+ * measured power stays at the target until the rider can no longer turn the
+ * pedals against it — and then it falls away. Half is far enough under the
+ * target that a trainer still settling after a new target does not reach it,
+ * and a collapse passes it on the way down.
+ */
+export const LOW_POWER_SHARE = 0.5;
+
+/**
+ * How long power must stay under {@link LOW_POWER_SHARE} of the target before
+ * it is a spiral — #3620. ⚠️ **A pick**, inside the five to ten seconds other
+ * apps are reported to wait before bailing out of ERG, and shorter than
+ * {@link TREND_WINDOW} on purpose: a rescue started from power ends on a whole
+ * trend window of `holding` (@see createErgRescue), so a stretch of low power
+ * always becomes a verdict again before it could end one.
+ */
+export const LOW_POWER_SECONDS = seconds(5);
+
+/**
+ * At or below this, measured power is near zero: nobody is turning the
+ * pedals — #3620. ⚠️ **A pick.** A trainer reports nought for a crank that is
+ * not turning, whatever target it holds, and a rider pedalling at all at the
+ * machine's lowest target reads well above this.
+ */
+export const STOPPED_POWER = watts(10);
+
+/** Why a target is eased on power alone (#3620). */
+export const LOW_POWER_REASON =
+  'Power is falling well under the target, so it has been eased to let you spin back up.';
+
+/** Why a target is at the trainer's lowest on power alone (#3620). */
+export const NO_POWER_REASON =
+  'Power has dropped to nothing, so the target has been dropped to the trainer’s lowest.';
+
+/**
+ * Why a target is at the trainer's lowest while the trainer sends nothing
+ * (#3620): its link is up and its readings have stopped, so nobody is judging
+ * the target it holds.
+ */
+export const TRAINER_SILENT_REASON =
+  'The trainer has stopped sending readings, so the target has been dropped to its lowest until it does.';
+
+/** Why a rescue started from power stays on while power has come back (#3620). */
+export const POWER_RECOVERING_REASON =
+  'Power is recovering, so the target stays eased until it has held steady.';
+
+/** One power reading, and when it was taken, on the same clock as cadence. */
+export interface PowerReading {
+  readonly at: Seconds;
+  readonly power: Watts;
+}
+
+/**
+ * What the power fallback judges — #3620. Handed to {@link createErgRescue}
+ * only by a caller that has heard power from this ride, so an empty or stale
+ * history is a trainer gone quiet, never a trainer that reports no power.
+ */
+export interface PowerEvidence {
+  readonly readings: readonly PowerReading[];
+  /**
+   * The workout's own target in force, before any relief: a rescue ends
+   * only once power is back over the line drawn from it, never from the
+   * eased number.
+   */
+  readonly target: Watts;
+  /**
+   * The earliest reading that may be judged against {@link target}: when the
+   * trainer was last asked for a target it may not yet have reached (a block
+   * that more than doubles, or the first write after a pause or a free ride).
+   * `undefined` judges for silence only.
+   */
+  readonly since: Seconds | undefined;
+  /** How long with no reading before the trainer counts as silent. */
+  readonly silentAfter: Seconds;
+}
+
+/**
+ * Read a power history against the target and say whether ERG is winning —
+ * #3620, the fallback for a ride where no cadence is heard.
+ *
+ * - No reading for longer than `silentAfter`: `stalled`, with
+ *   {@link TRAINER_SILENT_REASON}. A target nothing reports on is a target
+ *   nobody is judging.
+ * - Every reading for at least {@link LOW_POWER_SECONDS} (since `since`, and
+ *   inside {@link TREND_WINDOW}) under {@link LOW_POWER_SHARE} of the target:
+ *   `stalled` when the last is at or under {@link STOPPED_POWER}, `spiralling`
+ *   otherwise.
+ * - Anything else: `holding`.
+ *
+ * ⚠️ It only ever answers a verdict that LOWERS: a relief or the floor. What
+ * raises a target again is the latch, and only on a whole window of `holding`.
+ */
+export function assessErgPower(evidence: PowerEvidence, now: Seconds): ErgVerdict {
+  const heardBy = evidence.readings.filter((reading) => reading.at <= now);
+  const newest = heardBy.reduce<PowerReading | undefined>(
+    (latest, reading) => (latest === undefined || reading.at > latest.at ? reading : latest),
+    undefined,
+  );
+  if (newest === undefined || now - newest.at > evidence.silentAfter) {
+    return { kind: 'stalled', reason: TRAINER_SILENT_REASON };
+  }
+  const { target, since } = evidence;
+  if (since === undefined) {
+    return { kind: 'holding' };
+  }
+  const window = heardBy
+    .filter((reading) => reading.at >= since && now - reading.at <= TREND_WINDOW)
+    .sort((left, right) => left.at - right.at);
+  // The reading that opens the run: the latest at least LOW_POWER_SECONDS
+  // old. With none, the window does not yet reach back that far — not a
+  // verdict, as one cadence reading is not a trend.
+  const opening = window.filter((reading) => now - reading.at >= LOW_POWER_SECONDS).at(-1);
+  if (opening === undefined) {
+    return { kind: 'holding' };
+  }
+  const run = window.filter((reading) => reading.at >= opening.at);
+  const line = target * LOW_POWER_SHARE;
+  if (run.some((reading) => reading.power >= line)) {
+    return { kind: 'holding' };
+  }
+  const last = run.at(-1);
+  if (last !== undefined && last.power <= STOPPED_POWER) {
+    return { kind: 'stalled', reason: NO_POWER_REASON };
+  }
+  return { kind: 'spiralling', relief: RELIEF_SHARE, reason: LOW_POWER_REASON };
+}
 
 /**
  * Read a cadence history and say whether ERG is winning.
@@ -247,8 +392,22 @@ export interface ErgRescue {
    *
    * @param history `undefined` when the trainer reports no cadence — never a
    * rescue, and never a recovery from one.
+   * @param power the fallback for a window with no cadence in it (#3620),
+   * judged by {@link assessErgPower} only when `history` is not heard: the
+   * cadence rule wins whenever cadence is heard. `undefined` when no power
+   * has been heard, which judges nothing, as before #3620.
+   *
+   * ⚠️ **Power recovers only a rescue power started (or renewed).** A rescue
+   * cadence started, whose cadence then went quiet, is held as #567 holds it:
+   * a power verdict can renew it or drop it to the floor, and a `holding`
+   * one is not evidence that the rider whose cadence collapsed has
+   * recovered.
    */
-  judge(history: readonly CadenceReading[] | undefined, now: Seconds): ErgRescueStep;
+  judge(
+    history: readonly CadenceReading[] | undefined,
+    now: Seconds,
+    power?: PowerEvidence,
+  ): ErgRescueStep;
   /** Forget any rescue — a new workout, or a target the rider set by hand. */
   reset(): void;
 }
@@ -259,6 +418,8 @@ export function createErgRescue(): ErgRescue {
   let steadySince: number | undefined;
   /** The step the last HEARD verdict chose while rescuing — what silence holds. */
   let held: ErgRescueStep = { kind: 'full' };
+  /** Which signal the last rescuing verdict came from (#3620). */
+  let rescuedBy: 'cadence' | 'power' = 'cadence';
 
   const hold = (step: ErgRescueStep): ErgRescueStep => {
     held = step;
@@ -266,13 +427,26 @@ export function createErgRescue(): ErgRescue {
   };
 
   return {
-    judge(history, now): ErgRescueStep {
+    judge(history, now, power): ErgRescueStep {
+      // #3620: cadence first, power only over a window with no cadence in it.
+      const byCadence = heard(history, now);
+      const by: 'cadence' | 'power' | undefined = byCadence
+        ? 'cadence'
+        : power === undefined
+          ? undefined
+          : 'power';
       const verdict: ErgVerdict =
-        history === undefined ? { kind: 'holding' } : assessErgCadence(history, now);
+        history !== undefined && byCadence
+          ? assessErgCadence(history, now)
+          : power !== undefined
+            ? assessErgPower(power, now)
+            : { kind: 'holding' };
 
       if (verdict.kind === 'holding') {
         if (rescuing) {
-          if (!heard(history, now)) {
+          // Cadence heard recovers any rescue; power recovers only its own.
+          const recovering = by === 'cadence' || (by === 'power' && rescuedBy === 'power');
+          if (!recovering) {
             steadySince = undefined;
             // Hold, never step up: silence is no evidence either way.
             return held.kind === 'full' ? held : { ...held, reason: CADENCE_SILENT_REASON };
@@ -287,6 +461,7 @@ export function createErgRescue(): ErgRescue {
       } else {
         rescuing = true;
         steadySince = undefined;
+        rescuedBy = by ?? 'cadence';
       }
 
       if (verdict.kind === 'stalled') {
@@ -298,7 +473,11 @@ export function createErgRescue(): ErgRescue {
       return hold(
         verdict.kind === 'spiralling'
           ? { kind: 'relief', share: verdict.relief, reason: verdict.reason }
-          : { kind: 'relief', share: RELIEF_SHARE, reason: RECOVERING_REASON },
+          : {
+              kind: 'relief',
+              share: RELIEF_SHARE,
+              reason: by === 'power' ? POWER_RECOVERING_REASON : RECOVERING_REASON,
+            },
       );
     },
 
@@ -306,6 +485,7 @@ export function createErgRescue(): ErgRescue {
       rescuing = false;
       steadySince = undefined;
       held = { kind: 'full' };
+      rescuedBy = 'cadence';
     },
   };
 }

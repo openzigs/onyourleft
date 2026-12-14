@@ -173,6 +173,8 @@ const FIXTURE_ROWS: Readonly<Record<string, string>> = {
   hosted_ai_free_write_up_key: `INSERT INTO hosted_ai_free_write_up_key VALUES (1, x'${'ab'.repeat(32)}')`,
   hosted_ai_free_write_up_address: `INSERT INTO hosted_ai_free_write_up_address VALUES ('${'e'.repeat(64)}', 3)`,
   athlete_username: `INSERT INTO athlete_username VALUES ('a', 'rider_a', 50)`,
+  // #3982: a sign-up consent a later wording superseded.
+  earlier_health_data_consent: `INSERT INTO earlier_health_data_consent VALUES (1, 'a', '2026-12-08', 50, 54)`,
   billing_token: `INSERT INTO billing_token VALUES ('${'b'.repeat(64)}', 'a', 'a@example.org', 51, NULL)`,
   // The columns named, so migration 0057's `address` is NULL (#3918).
   billing_session: `INSERT INTO billing_session (token_sha256, athlete_id, expires_at) VALUES ('${'c'.repeat(64)}', 'a', 52)`,

@@ -205,10 +205,16 @@ import {
 } from '../workout/session';
 import { TargetHeldBack } from './held-back';
 import { answersHeld, createManualErg, type ManualErg, type ManualErgRescue } from './manual-erg';
-import { controlRefusalWords, pairingFailureWords, type PairingStep } from './pairing-words';
+import {
+  controlRefusalWords,
+  heldElsewhere,
+  pairingFailureWords,
+  type PairingStep,
+} from './pairing-words';
 import { blockText } from '../workouts/library';
 import {
-  estimateFromRide,
+  estimateOfSavedTest,
+  testFactOf,
   thresholdTestOf,
   type TestRideEstimate,
 } from '../workouts/threshold-test-result';
@@ -1800,8 +1806,24 @@ export interface RideController {
   saveRecovered(id: RecordingSessionId): Promise<RideSaveState>;
   /** Remove one from the device. `false` leaves it on screen rather than lying. */
   discardRecovered(id: RecordingSessionId): Promise<boolean>;
-  /** End the workout and release the trainer. The recording is untouched. */
+  /**
+   * End the workout and release the trainer. The recording is untouched —
+   * since Owner decision D1 (#3833) the press under *More*, *Keep riding
+   * without the workout*.
+   */
   endWorkout(): void;
+  /**
+   * Owner decision D1 (#3833): a workout's one end action — *End workout and
+   * save*, and a threshold test's *Finish and save ride* in its cool-down. One
+   * press ends the workout, releases the trainer and saves the ride, by the
+   * same path as *Save ride* ({@link confirmStop}): the workout, then the
+   * trainer, then the recording, then the save. No question is asked: a save
+   * loses nothing, and *Discard* is still the one end that asks twice.
+   *
+   * Refused (nothing changes) unless a workout is loaded on a ride in
+   * progress. A ride with no workout keeps Stop and its question (#2349).
+   */
+  finishAndSave(): Promise<void>;
   /**
    * The rider's ERG switch in a running workout — #3619. Off, the trainer is
    * put on a flat road and no ERG target is written, while the workout's
@@ -3388,6 +3410,13 @@ export function createRideController(options: RideControllerOptions): RideContro
       // #567: a hand-set target gets the same rule, from the same stream.
       manual?.erg.observeCadence(reading);
     }
+    // #3620: and power, the spiral rule's fallback when no cadence is heard,
+    // on the same clock and from the same call. Only a reading that ARRIVED is
+    // passed: a trainer gone quiet passes nothing, which the rule reads as
+    // silence past the stale limit.
+    if (measurement.capability === 'power') {
+      workout?.session.observePower({ at: seconds(measurement.at), power: measurement.power });
+    }
     // #1240: and heart rate, for the heart-rate hold — from the same call, for
     // the recorder's reason. Only a reading that ARRIVED is passed: a strap
     // that drops passes nothing, which the hold reads as silence and never as
@@ -4058,7 +4087,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     saveError = undefined;
     changed();
 
-    const finished = finishedRideOf(
+    const built = finishedRideOf(
       port,
       current,
       workoutName,
@@ -4070,6 +4099,37 @@ export function createRideController(options: RideControllerOptions): RideContro
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
     );
+    // #2307: a test's estimate, from the blocks and power this save writes —
+    // since #3834 by the read the ride's page makes, from the fact the ride
+    // keeps (`estimateOfSavedTest`), so the two show the same number.
+    const testFact =
+      testInRide === undefined ? undefined : testFactOf(testInRide.test, testInRide.workout);
+    const testEstimate =
+      testFact === undefined || built === undefined
+        ? undefined
+        : estimateOfSavedTest(
+            testFact,
+            {
+              blocks: built.activity.rideFacts?.workoutBlocks,
+              startedAt: built.streams.startedAt,
+              sampleInterval: built.streams.sampleInterval,
+              power: built.streams.channels.power,
+            },
+            // #3835: a gap in the app's pause is never the sensor's.
+            appPauses.map((pause) => ({ from: pause.from, to: pause.to ?? now() })),
+          );
+    // #3834: kept with the ride only where it made a number to set. A refusal
+    // keeps no record of the attempt (#3687), and the page offers none.
+    const finished =
+      built === undefined || testFact === undefined || testEstimate?.estimate.kind === 'refused'
+        ? built
+        : {
+            ...built,
+            activity: {
+              ...built.activity,
+              rideFacts: { ...built.activity.rideFacts, thresholdTest: testFact },
+            },
+          };
     const outcome = await saveFinishedRide(port.store, finished);
 
     saveState = outcome.status;
@@ -4096,27 +4156,8 @@ export function createRideController(options: RideControllerOptions): RideContro
             ...(outcomeInGame !== undefined && gameOutcomeDrafted
               ? { gameOutcomeDrafted: true }
               : {}),
-            // #2307: a test's estimate, from the blocks and power this save wrote.
-            ...(testInRide === undefined
-              ? {}
-              : {
-                  thresholdTest: estimateFromRide(testInRide.test, {
-                    blocks: finished.activity.rideFacts?.workoutBlocks,
-                    firstBlock: testInRide.workout.blocksAfter ?? 0,
-                    startedAt: finished.streams.startedAt,
-                    sampleInterval: finished.streams.sampleInterval,
-                    power: finished.streams.channels.power,
-                    // #3679: the number its steps were shares of.
-                    thresholdWatts: testInRide.workout.thresholdWatts,
-                    // #3687: a refusal offers the test again from a starting point it had.
-                    against: testInRide.workout.against,
-                    // #3835: a gap in the app's pause is never the sensor's.
-                    appPaused: appPauses.map((pause) => ({
-                      from: pause.from,
-                      to: pause.to ?? now(),
-                    })),
-                  }),
-                }),
+            // #2307: a test's estimate, worked out above from what this save wrote.
+            ...(testEstimate === undefined ? {} : { thresholdTest: testEstimate }),
           }
         : undefined;
     // The owner's ruling of 2026-12-02 on #3626: an estimate to answer is
@@ -4511,8 +4552,8 @@ export function createRideController(options: RideControllerOptions): RideContro
           ? 'effort'
           : 'warm-up';
     // ⚠️ "The trainer has eased off" is true only where the test's cool-down
-    // is a free ride (the ramp's). The 20-minute test's is an ERG ramp: the
-    // trainer holds a target, so saying it has eased off is false.
+    // is a free ride. Both built-ins' are, since Owner decision D1 (#3833);
+    // a test whose cool-down held a target would make the sentence false.
     const releases = test.template.coolDown[0]?.kind === 'free-ride';
     // #3832: and only once the trainer has confirmed it. Since #3619 the
     // free ride is ridden one of two ways (`session.ts` §"A free ride on a
@@ -4866,6 +4907,75 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
 
   /**
+   * End the ride and save it: *Save ride* ({@link RideController.confirmStop},
+   * the question's second press) and, since Owner decision D1 (#3833), a
+   * workout's one end action ({@link RideController.finishAndSave}) and a
+   * threshold test's cool-down running out. Every guard is its caller's.
+   */
+  const stopAndSave = async (): Promise<void> => {
+    stopArmed = false;
+    discardArmed = false;
+    // #1432: the lock is for riding. A stopped ride's screen is the result
+    // card and *Start a new ride*, which a rider presses off the bike.
+    touchLocked = false;
+    phase = 'stopped';
+    const at = now();
+    // The workout first, then the trainer, then the recording.
+    //
+    // The trainer before the recording IS observable and is asserted:
+    // ending a recording while the machine still holds an ERG target leaves
+    // a rider pedalling against a resistance nothing on screen is showing
+    // any more.
+    //
+    // ⚠️ The workout before the trainer is **not** observable, and this note
+    // is here rather than a contrived test. Both orders end with the machine
+    // released — `endWorkoutSession` releases it too — and nothing ticks
+    // during the `await`, so no workout write can land in between. It is
+    // written this way because the invariant is "no session is running when
+    // the trainer is released", and the reverse order holds only as long as
+    // that await stays uninterrupted. Mutation-tested: swapping the two
+    // leaves the suite green.
+    // The name is captured BEFORE the session ends, because ending it clears
+    // the workout and a ride named after the session it rode has to read that
+    // name while it still exists.
+    const ridden = workout?.record.name;
+    finishing = true;
+    // Published now, not after the first await: the 1 Hz tick and every
+    // trainer notification re-render the screen during the release and the
+    // flush, and each of those renders must read the ride as still stopping.
+    changed();
+    try {
+      endWorkoutSession();
+      await releaseAtTheEndOfTheRide();
+      await recording().stop(at);
+      // #1318: once *Lap* has been pressed, *Stop* ends the last lap, at the
+      // instant the recording ended on its own clock. The header the
+      // recorder writes for it is a transaction begun before the save's, on
+      // the same store, so it lands first and the save's `savedAs` stands
+      // (`controller.test.ts` §"#1318" asks for nothing offered back).
+      if (manualLapsTaken) {
+        endHandLap(recording(), markOf(recording()));
+      }
+      changed();
+      await saveTheRide(recorder, ridden, gameOutcome, workoutFinishedInRide, replanRecords);
+    } catch (error: unknown) {
+      // Fail closed (#565's second review). Nothing on today's paths throws
+      // here, but if something did before `saveTheRide` set the outcome, the
+      // screen would fall back to the previous ride's save state — "Closing
+      // the tab is safe now" and a new ride offered over an unsaved
+      // recorder. `failed` says neither, and the checkpoint is left for
+      // recovery exactly as a refused save leaves it.
+      if (saveState !== 'saved') {
+        saveState = 'failed';
+      }
+      throw error;
+    } finally {
+      finishing = false;
+      changed();
+    }
+  };
+
+  /**
    * D3, #3835: the page hidden opens a stretch the app was paused for, and
    * shown again closes it — only while a ride is recording or paused, which
    * is the only time a threshold test's seconds can be missing.
@@ -4985,7 +5095,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           remembered?.remember({ id, name: device.name ?? '', role });
         }
       } catch (error) {
-        tell(pairingFailureWords(error, step, chosen));
+        tell(pairingFailureWords(error, step, chosen, role));
       } finally {
         choosing.delete(overlapped);
       }
@@ -5019,14 +5129,25 @@ export function createRideController(options: RideControllerOptions): RideContro
       // at once; then tried in turn, which is the order the plugin's own
       // queue would run them in anyway.
       const listed: { readonly entry: SensorEntry; readonly retry: ReconnectTry }[] = [];
+      // #3605: the kinds of sensor this phone remembers that retrieval
+      // answered nothing for. One sentence per kind, after the loop.
+      const unreached = new Set<PairingRole>();
       for (const sensor of wanted) {
         // #2669: the connection budget. A sensor beyond it stays remembered
         // and is not listed, so it never counts against a link in use.
         if (disposed || sensors.size >= transport.traits.maxConcurrentConnections) {
           break;
         }
+        if (sensors.has(sensor.id) || forgetting.has(sensor.id)) {
+          continue;
+        }
         const device = known.find((one) => one.identity.id === sensor.id);
-        if (device === undefined || sensors.has(sensor.id) || forgetting.has(sensor.id)) {
+        if (device === undefined) {
+          // #3605: a sensor this phone paired, and the stack retrieved nothing
+          // for its id — what spike #3602 saw on an iPad while an Android
+          // tablet still held the trainer. It stays remembered, unlisted as
+          // before; the rider is told why it did not come back.
+          unreached.add(sensor.role);
           continue;
         }
         const retry: ReconnectTry = { attempt: 0, at: now(), running: false };
@@ -5045,6 +5166,15 @@ export function createRideController(options: RideControllerOptions): RideContro
         latestByDevice.delete(sensor.id);
         sensors.set(sensor.id, entry);
         listed.push({ entry, retry });
+      }
+      // A kind with a sensor listed or already held is not told: an id that
+      // retrieval never answers again (a re-pair under a new id, a restored
+      // backup) must not contradict the one that came back.
+      const present = new Set([...sensors.values()].map((entry) => entry.role));
+      for (const role of unreached) {
+        if (!present.has(role)) {
+          tell(heldElsewhere(role));
+        }
       }
       changed();
       for (const { entry, retry } of listed) {
@@ -5540,66 +5670,16 @@ export function createRideController(options: RideControllerOptions): RideContro
         // criterion is that a single click cannot.
         return;
       }
-      stopArmed = false;
-      discardArmed = false;
-      // #1432: the lock is for riding. A stopped ride's screen is the result
-      // card and *Start a new ride*, which a rider presses off the bike.
-      touchLocked = false;
-      phase = 'stopped';
-      const at = now();
-      // The workout first, then the trainer, then the recording.
-      //
-      // The trainer before the recording IS observable and is asserted:
-      // ending a recording while the machine still holds an ERG target leaves
-      // a rider pedalling against a resistance nothing on screen is showing
-      // any more.
-      //
-      // ⚠️ The workout before the trainer is **not** observable, and this note
-      // is here rather than a contrived test. Both orders end with the machine
-      // released — `endWorkoutSession` releases it too — and nothing ticks
-      // during the `await`, so no workout write can land in between. It is
-      // written this way because the invariant is "no session is running when
-      // the trainer is released", and the reverse order holds only as long as
-      // that await stays uninterrupted. Mutation-tested: swapping the two
-      // leaves the suite green.
-      // The name is captured BEFORE the session ends, because ending it clears
-      // the workout and a ride named after the session it rode has to read that
-      // name while it still exists.
-      const ridden = workout?.record.name;
-      finishing = true;
-      // Published now, not after the first await: the 1 Hz tick and every
-      // trainer notification re-render the screen during the release and the
-      // flush, and each of those renders must read the ride as still stopping.
-      changed();
-      try {
-        endWorkoutSession();
-        await releaseAtTheEndOfTheRide();
-        await recording().stop(at);
-        // #1318: once *Lap* has been pressed, *Stop* ends the last lap, at the
-        // instant the recording ended on its own clock. The header the
-        // recorder writes for it is a transaction begun before the save's, on
-        // the same store, so it lands first and the save's `savedAs` stands
-        // (`controller.test.ts` §"#1318" asks for nothing offered back).
-        if (manualLapsTaken) {
-          endHandLap(recording(), markOf(recording()));
-        }
-        changed();
-        await saveTheRide(recorder, ridden, gameOutcome, workoutFinishedInRide, replanRecords);
-      } catch (error: unknown) {
-        // Fail closed (#565's second review). Nothing on today's paths throws
-        // here, but if something did before `saveTheRide` set the outcome, the
-        // screen would fall back to the previous ride's save state — "Closing
-        // the tab is safe now" and a new ride offered over an unsaved
-        // recorder. `failed` says neither, and the checkpoint is left for
-        // recovery exactly as a refused save leaves it.
-        if (saveState !== 'saved') {
-          saveState = 'failed';
-        }
-        throw error;
-      } finally {
-        finishing = false;
-        changed();
+      await stopAndSave();
+    },
+
+    async finishAndSave(): Promise<void> {
+      // D1, #3833: only a workout's end. A ride with no workout keeps #49's
+      // two presses; this one saves, and never discards.
+      if (workout === undefined || (phase !== 'recording' && phase !== 'paused')) {
+        return;
       }
+      await stopAndSave();
     },
 
     async startNewRide(): Promise<boolean> {
@@ -5912,6 +5992,9 @@ export function createRideController(options: RideControllerOptions): RideContro
         powerCeiling: connection.powerRange.maximum,
         heartRateHold: holdContext,
         heartRateStrap: heartRateStrapPaired,
+        // #3620: a trainer gone quiet eases the target when the metric grid
+        // stops showing its power, by the same rule.
+        staleAfterSeconds,
         onChange: changed,
         // #3677: a threshold test is ridden by the test player, which ends
         // the effort on the first stall verdict or *Stop the test*.
@@ -6316,6 +6399,29 @@ export function createRideController(options: RideControllerOptions): RideContro
       // Unconditionally: staleness is a function of the clock, so a channel
       // goes quiet on the tick whether or not anything is recording.
       changed();
+      // Owner decision D1 (#3833): a threshold test's cool-down run out is the
+      // end of the ride, and it saves itself — the same save as *Finish and
+      // save ride*, so a press before this leaves nothing here to save twice
+      // (the workout is gone and the ride stopped). Only while recording: a
+      // paused cool-down's clock is stopped, so it cannot run out.
+      // ⚠️ #4187: and never over an open end question. A save here would
+      // answer *Discard ride* with a kept ride (`confirmDiscard` then finds
+      // the ride stopped and returns `false`), and *Stop*'s question with an
+      // answer the rider has not given. It waits, the ride recording on, until
+      // the question is answered: *Keep riding* closes it and the next tick
+      // saves; either end answer ends the ride itself. `stopArmed` alone
+      // covers both steps: `discardArmed` is only ever true while it is.
+      if (
+        phase === 'recording' &&
+        !stopArmed &&
+        workout !== undefined &&
+        thresholdTestOf(workout.record.id) !== undefined &&
+        workout.session.state().player.status === 'finished'
+      ) {
+        // `stopAndSave` fails closed and says so (`saveState`); a tick never
+        // rejects.
+        await stopAndSave().catch(() => undefined);
+      }
     },
 
     async tickNow(): Promise<void> {

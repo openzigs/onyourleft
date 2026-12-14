@@ -1,6 +1,6 @@
 # On Your Left — privacy policy
 
-**Last updated: 2026-12-10.** This is the policy for the On Your Left Android app
+**Last updated: 2026-12-12.** This is the policy for the On Your Left Android app
 (`dev.openzigs.onyourleft`), for the iOS app for iPhone and iPad (the same identifier), and for the
 web client they are built from. It is the policy linked from the app's About page and from its
 Google Play and App Store listings.
@@ -456,9 +456,16 @@ the instance confirms it holds is still on this device afterwards, and a ride de
 your devices is hidden on the instance and kept on this one.
 
 **Deleting what an instance holds.** You can erase your account on an instance from the app, as the
-next paragraph says, or ask the instance's operator to erase it. For the project's own instance,
-that is this project's maintainer: ask privately by email, to **privacy@openzigs.com**, as described
-under **Contact** below and not in a public issue. For anybody else's instance, ask whoever runs it.
+next paragraph says, or ask the instance's operator to erase it. The project's own instances erase
+an account only from the app (#3982): a deletion cannot be undone, and an email cannot show the
+account is yours, so if you lost your device, sign in again first with *Recover my account* on the
+Connect screen, and never email a recovery code. If you cannot sign in at all, ask privately by
+email, to **privacy@openzigs.com**, as described under **Contact** below and not in a public issue;
+every sender gets the same reply, whether or not an account exists, pointing to *Recover my
+account*, and none of your data is sent by email: you get it from the account export in the app.
+Without the app on any device, a recovery code, or an email address on the account that the app can
+mail a code to, nobody can show the account is yours, so it cannot be deleted and its data cannot be
+seen. For anybody else's instance, ask whoever runs it.
 The page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says both ways, for anybody who no longer has the app.
 
 **Erasing your account from the app.** On the Instance screen, while this device is signed in to the
@@ -1123,8 +1130,10 @@ project's own instance or on its hosted instance, if you connected to either: it
 names, your account id, which private rooms you made or joined, and
 your results in any race you rode there — and, while a room you made is open, its route — and
 everything you synced to it. Erasing your account there ends every room you made and deletes its route. Delete it yourself with
-*Delete my account on this instance* on the Instance screen, or email **privacy@openzigs.com** to have it
-deleted, as the page at <https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says.
+*Delete my account on this instance* on the Instance screen, signing in again first with *Recover my
+account* if you lost your device, as the page at
+<https://github.com/openzigs/onyourleft/blob/main/docs/delete-your-account.md> says; email
+**privacy@openzigs.com** if you cannot sign in at all.
 For the hosted instance, the address on its legal page (`/legal`) is the one to write to, and its
 [Consumer Health Data page](hosted/consumer-health-data.md) says how a request is answered and how
 to appeal a refusal.

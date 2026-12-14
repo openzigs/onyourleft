@@ -7,7 +7,7 @@
  * listed, read the listing, and join one from it.
  *
  * A `*-port.ts` on purpose, as `room-port.ts` is: `check:wiring` watches every
- * method here, and `main.tsx` is the only production code that names
+ * method here, and `late-ports.ts` is the only production code that names
  * {@link createRoomsPort}.
  *
  * ## Through the one instance module — ADR 0036 D-3 (a)
@@ -141,6 +141,11 @@ export type RoomsRefusal =
    * `instance_full`). Nothing is asked again until the rider asks.
    */
   | 'instance-full'
+  /**
+   * #4318: the rider has made as many rooms in the last day as the instance's
+   * operator allows each rider (409 `room_limit_reached`). No room was made.
+   */
+  | 'room-limit'
   /**
    * #3983: the hosted sign-up holds making, joining and starting a room
    * (403 `account_unconfirmed`) until the rider's address is confirmed.
@@ -305,6 +310,7 @@ function refusalOf(answer: {
   const code = (answer.body as { error?: { code?: unknown } } | null)?.error?.code;
   if (code === 'not_eligible') return 'not-eligible';
   if (code === 'instance_full') return 'instance-full';
+  if (code === 'room_limit_reached') return 'room-limit';
   return refusalOfStatus(answer.status);
 }
 
@@ -366,7 +372,7 @@ function isRow(value: unknown): value is RaceResultRow {
   );
 }
 
-/** The production {@link RoomsPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link RoomsPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createRoomsPort(options: RoomsPortOptions): RoomsPort {
   const accountSession = heldAccountSession({
     storage: options.storage,

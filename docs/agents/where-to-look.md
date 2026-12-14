@@ -244,6 +244,7 @@ It has the same authority as the root file. Where the text below says "this file
 | How the ERG spiral of death is told apart from a rider grinding on purpose | `packages/domain/src/workout/erg-safety.ts` §`assessErgCadence` |
 | Why a target typed into the Ride screen's ERG form is eased when the rider stalls, and why it goes back on by itself | `apps/web/src/ride/manual-erg.ts`, `packages/domain/src/workout/erg-safety.ts` §`createErgRescue`, [#567](https://github.com/openzigs/onyourleft/issues/567) |
 | Why a silent cadence sensor neither ends a stall rescue nor steps it up | `packages/domain/src/workout/erg-safety.ts` §`ErgRescue` |
+| How a workout's ERG target is eased when no cadence is heard, or when the trainer's readings stop | `packages/domain/src/workout/erg-safety.ts` §`assessErgPower`, [#3620](https://github.com/openzigs/onyourleft/issues/3620) |
 | Why a workout says why its target is eased, on the Ride screen and in the game, and why the game waits a frame to say it | `packages/domain/src/workout/player.ts` §`PlayerState.rescue`, `apps/web/src/workout/rescue-text.ts`, `apps/web/src/game/GameView.tsx` §`easedRef`, [#585](https://github.com/openzigs/onyourleft/issues/585) |
 | Why the workout clock keeps running while a target is unacknowledged, and what waits instead | `packages/domain/src/workout/player.ts` §"An interval has not begun until its target is acknowledged" |
 | Why a quantised acknowledgement is not a change, and the busy loop that follows from reading it as one | `packages/domain/src/workout/player.ts` §`acknowledge` |

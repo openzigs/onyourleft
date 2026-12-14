@@ -119,6 +119,15 @@ type Blocking =
 /** The one control that asks. */
 export const ASK_FOR_RESULT_LABEL = 'Show the race’s result';
 
+/**
+ * #3851, the owner's decision of 2026-12-06 (#3751, spike 0047), said
+ * wherever the result shows a gap between riders — two or more finish times.
+ * Between identical riders the finish gap was within 0.33 s in 99 % of races
+ * with drafting off (0.10 s with drafting on), because the room rides one
+ * report per rider per tick.
+ */
+export const RACE_TIMING_TEXT = 'Gaps under half a second are within the room’s timing.';
+
 export interface RaceResultProps {
   readonly rooms: RoomsPort;
   readonly roomId: string;
@@ -314,6 +323,10 @@ export function RaceResult(props: RaceResultProps): JSX.Element {
               );
             })}
           </ol>
+          {/* #3851: beside the gaps, so only where there are two times to be apart. */}
+          {shown.rows.filter((row) => row.finishMs !== null).length < 2 ? null : (
+            <p>{RACE_TIMING_TEXT}</p>
+          )}
           <details className="oyl-race-result__references">
             <summary>{RACE_REFERENCES_SUMMARY}</summary>
             <p>{RACE_REFERENCES_TEXT}</p>

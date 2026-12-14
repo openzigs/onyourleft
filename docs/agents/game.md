@@ -901,8 +901,8 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         On Your Left house kit, drawn by
                         `tools/realistic/blender/process_rider.py` from the
                         numbers in `rider_kit.py` (dedicated CC0-1.0, no text,
-                        no mark but the two chevrons `tools/icons/` draws —
-                        the app's icons until #965, not its mark since), MakeHuman's CC0 skin detail and brows
+                        no mark but the owner's shield since #968, which makes
+                        its colour and ORM maps CC-BY-4.0), MakeHuman's CC0 skin detail and brows
                         (ADR 0026's 2026-09-28 amendment: MakeHuman's own
                         system assets pack IS the D-4 MakeHuman row; the
                         site's community packs are not), an athletic build
@@ -1399,10 +1399,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         one sentence; a rider brought round by the
                         hand-over (#3499) ends it at *done* (#3542,
                         `GROUP_RIDE_CODE_VERSION` **18**). The fact says so
-                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
-                        is handed to it yet (#3423), and after it the ride
-                        keeps the walkthrough's speed: changing to the
-                        chosen one waits on #3424's re-plan.
+                        (`GroupRideFact.walkthrough`). Since #3486 its
+                        choice names Learn and the setup's fade, and ridden
+                        to its end it hands the ride to the setup's speed:
+                        a `chosen-speed` change of the target, solved and
+                        taken as a *Faster* press is (version **27**); a
+                        rider who sat in keeps its speed.
                         `walkthrough.test.ts` holds each sentence's frame
                         before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
@@ -1912,9 +1914,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sentence, so a sentence dropped from the window keeps
                         its sound; a quiet mark and a ride with no power
                         reading select no cue and sound nothing; a
-                        walkthrough line (#3425) is no cue kind and sounds
-                        nothing (`groupRideLineSound`); in *Quiet* every cue
-                        offered still sounds.
+                        walkthrough line plays the sound of the cue that
+                        names its change (#3486,
+                        `GROUP_RIDE_WALKTHROUGH_SOUND`); in *Quiet* every
+                        cue offered still sounds.
                         `group-ride/cue-sounds.test.ts` reads every sound's
                         notes back off a fake context (`notesOf`) and rides a
                         scripted rotation; `group-ride-wiring.test.tsx`

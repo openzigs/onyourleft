@@ -2365,6 +2365,63 @@ describe('sync on the running instance — #1195', () => {
     }
   });
 
+  it('holds each rider to the operator’s storage and rooms a day, refusing with their own codes and keeping what was synced (#4318)', async () => {
+    const path = join(await freshDirectory(), 'instance.sqlite');
+    await migrateForDeploy(path);
+    const { instance } = await start(path, KEYED, {
+      config: { bodyLimitBytes: 256 * 1024, riderLimits: { storageBytes: 64, roomsPerDay: 1 } },
+    });
+    await instance.opened;
+    await instance.keysMaintained;
+    const device = await testDevice();
+    const challenge = (await (
+      await fetch(`${instance.url}/v1/auth/challenge`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ publicKey: device.publicKey }),
+      })
+    ).json()) as { nonce: string };
+    const registered = await sealedAt(instance.url, TEST_ORIGIN, {
+      method: 'POST',
+      path: '/v1/auth/session',
+      body: await device.statement(challenge.nonce),
+      signer: device.signingKey,
+    });
+    const token = (JSON.parse(registered.text) as { sessionToken: string }).sessionToken;
+    const sealed = (method: string, route: string, body?: unknown) =>
+      sealedAt(instance.url, TEST_ORIGIN, {
+        method,
+        path: route,
+        token,
+        signer: device.signingKey,
+        ...(body === undefined ? {} : { body }),
+      });
+    const codeIn = (text: string): string =>
+      (JSON.parse(text) as { error: { code: string } }).error.code;
+
+    expect(
+      (await sealed('POST', '/v1/sync/items/note/kept', { body: 'x'.repeat(64) })).status,
+    ).toBe(200);
+    const ride = await sealed(
+      'POST',
+      '/v1/sync/records',
+      await uploadBody(device, corpusFile('paused-laps.fit')),
+    );
+    expect(ride.status, ride.text).toBe(409);
+    expect(codeIn(ride.text)).toBe('storage_limit_reached');
+    const manifest = await sealed('GET', '/v1/sync/manifest');
+    expect(
+      (JSON.parse(manifest.text) as { items: { kind: string; key: string }[] }).items.map(
+        (item) => `${item.kind}:${item.key}`,
+      ),
+    ).toEqual(['note:kept']);
+
+    expect((await sealed('POST', '/v1/rooms', roomBody())).status).toBe(200);
+    const second = await sealed('POST', '/v1/rooms', roomBody({ kind: 'group' }));
+    expect(second.status, second.text).toBe(409);
+    expect(codeIn(second.text)).toBe('room_limit_reached');
+  });
+
   it('serves no sync at all — not even in plaintext — on an instance with no keys', async () => {
     const path = join(await freshDirectory(), 'instance.sqlite');
     await migrateForDeploy(path);

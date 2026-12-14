@@ -1691,9 +1691,13 @@ describe('the You and Games and world groups tidied — #3645', () => {
     expect(section?.nextElementSibling ?? null).toBeNull();
     expect(section?.querySelector('p.oyl-muted')?.textContent).toBe(THRESHOLDS_ARE_ON_ANALYSIS);
     const links = [...(section?.querySelectorAll('a') ?? [])];
-    expect(links.map((each) => each.textContent)).toEqual([THRESHOLDS_LINK_TEXT]);
+    // #3688 adds a second, to Find your threshold (`find-threshold-links.test.tsx`).
+    expect(links.map((each) => each.textContent)).toEqual([
+      THRESHOLDS_LINK_TEXT,
+      'Find your threshold',
+    ]);
     expect(links[0]?.getAttribute('href')).toBe(hrefFor(routeById('analysis')));
-    // A link and nothing else: no control, no button.
+    // Links and nothing else: no control, no button.
     expect(section?.querySelectorAll('input, select, textarea, button')).toHaveLength(0);
     mounted.unmount();
   });

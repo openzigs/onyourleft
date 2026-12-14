@@ -7,7 +7,7 @@
  *
  * A `*-port.ts` on purpose: `scripts/check-wiring.mjs` watches every method of
  * {@link LeaderboardPort} (WIRE003) and every export of this file (WIRE002),
- * and `main.tsx` is the only production code that names
+ * and `late-ports.ts` is the only production code that names
  * {@link createLeaderboardPort}.
  *
  * ## What leaves this device, and when
@@ -450,7 +450,7 @@ function flagOutcome(answer: { status: number; body: unknown } | undefined): Fla
   return isRecord(answer.body) && answer.body.flagged === true ? 'flagged' : 'already';
 }
 
-/** The production {@link LeaderboardPort}: `main.tsx` builds it, and nothing else in the client. */
+/** The production {@link LeaderboardPort}: `late-ports.ts` builds it, and nothing else in the client. */
 export function createLeaderboardPort(dependencies: LeaderboardPortDependencies): LeaderboardPort {
   const session = heldSealedSession(dependencies);
   const sha256 = dependencies.sha256 ?? webCryptoSha256;

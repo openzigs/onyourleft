@@ -9,7 +9,7 @@
  */
 
 import type { JSX } from 'react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   altitudeMetres,
@@ -52,6 +52,7 @@ let mounted: Mounted | undefined;
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  vi.useRealTimers();
 });
 
 function route(): ReturnType<typeof routeProfile> {
@@ -218,6 +219,13 @@ describe('a Delivery round on the HUD — #1812', () => {
   });
 
   it('is absent from an ordinary ride, whose HUD is unchanged', async () => {
+    // #4303: the text compared below includes the HUD's *Clock*, which reads
+    // the device's time (`design/time-of-day.ts`). Frozen here, at the last
+    // millisecond of a minute — the instant the two mounts used to straddle —
+    // so they cannot differ by the time of day. Only `Date`: the timers React
+    // and the hook schedule stay real.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 11, 12, 18, 46, 59, 999));
     const labels = (): string[] =>
       [...document.querySelectorAll('.oyl-hud__field dt')].map((each) => text(each));
     mounted = await mount(panel(undefined));

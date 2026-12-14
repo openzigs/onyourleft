@@ -104,85 +104,8 @@
 # Regenerate the corpus and update them in the same commit.
 
 [[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-hdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "08cc34ad7713fe7ed58bceaa37b2387b670c53cd60264b4bd6442db3098e75dc"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-mdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "5cf98b4451bd99b20df26f9e608a46946118be6b0ae90762f9ca1786a30c76ff"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "22f87e1e3bc89aa01a7dbc39c9a4db058cd0bf4ad3fe9f55712bf69eb997f4bf"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "42aa26392546fcdee1b8d3ac6d4b41bfcceb41dc6a4f3a3c30c24a8a8f4db862"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-land-xxxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "60393ce8636fd263e4e1fea3fd4ab2de948c6295e898fda9b50ac4e5283be809"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-hdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "c5015f4ba3628392b538386c5e210f0b94f352a3160adab934fd0311972137ca"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-mdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "07fa579e1c83e04ba7f9cbcbfcf41b68e15fe3638f2c44a04e58b809103e6b69"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "b73049cb37fe76d6c11b87a796766bf6af0c85483b31eb6a921657b0d764a4b9"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "0c7f1212f25b7b90e9a6e1d320013e4ff3d3e03e634cbb07b7b7981cac51627f"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable-port-xxxhdpi/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "3db071a03b2f8ffe0dfd4170fc59842d53cd15bba5e88af59401d58efabf7827"
-
-[[asset]]
-path = "apps/mobile/android/app/src/main/res/drawable/splash.png"
-source = "@capacitor/cli 8.5.1 Android template, written verbatim by `npx cap add android` — https://github.com/ionic-team/capacitor"
-licence = "MIT"
-read = "2026-09-16"
-sha256 = "5cf98b4451bd99b20df26f9e608a46946118be6b0ae90762f9ca1786a30c76ff"
-
-[[asset]]
 path = "apps/mobile/android/gradle/wrapper/gradle-wrapper.jar"
-source = "Gradle 8.14.3 wrapper, supplied with the same `npx cap add android` template — https://services.gradle.org/distributions/gradle-8.14.3-all.zip"
+source = "Gradle 8.14.3 wrapper, supplied with the `npx cap add android` template of @capacitor/cli 8.5.1 — https://services.gradle.org/distributions/gradle-8.14.3-all.zip"
 licence = "Apache-2.0"
 read = "2026-09-16"
 sha256 = "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172"
@@ -1435,11 +1358,13 @@ tool = "Blender 4.4.3"
 
 [[asset]]
 path = "apps/web/public/realistic/rider_kit_1024.ktx2"
-source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
+source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html, wearing the owner's shield mark (#965's brand art, generated with Google Gemini and licensed by the owner as CC-BY-4.0), from apps/mobile/android/app/src/main/res/drawable-xxxhdpi/oyl_splash_mark.png, cut and resampled by apps/web/tools/brand/jersey-mark.ts (#968); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC-BY-4.0"
 read = "2026-11-19"
-sha256 = "dd7b7ff76d4ffacbf87b469101c8a85c37113fb629eab981fcd4b96e600f0962"
-modified = "the On Your Left house kit's colour map, drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and this app's own two-chevron mark from apps/web/tools/icons/generate-icons.ts, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009) and dedicated CC0-1.0 as the app icons are (ADR 0024 D-5); then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+sha256 = "4f17a3a3d5bda11a4038bab0bacedfc33142b44b38c4573885ca4f9b033b6c48"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "the On Your Left house kit's colour map, drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py onto the rider's own texture coordinates — jersey panels (black where the kit's main colour is, which the renderer adds from the occlusion map's blue channel), seams, a zip, cuffs, bib shorts, grippers, socks and shoes, and on the upper back the owner's shield mark (#968), box-filtered to about a texel a pixel and printed in its own colours, with no text and no other mark — and the skin: MakeHuman's CC0 system skin young_caucasian_male's detail divided by its own mean, on the rider's existing tone, flat round the eyes, with MakeHuman's CC0 eyebrow001 laid on through its own fit. The kit is this repository's own design, derived from no other product (ADR 0009); the mark is the owner's CC-BY-4.0 art, so this map is CC-BY-4.0; then encoded as KTX2 (Basis Universal ETC1S, sRGB, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
 script = "apps/web/tools/realistic/blender/process_rider.py"
@@ -1459,11 +1384,13 @@ tool = "Blender 4.4.3, then KTX-Software v4.4.2"
 
 [[asset]]
 path = "apps/web/public/realistic/rider_orm_1024.ktx2"
-source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html; made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
-licence = "CC0-1.0"
+source = "MakeHuman, makehuman by The MakeHuman team, and makehuman-system-assets by The MakeHuman team (makehuman_system), its licence read on 2026-11-19 at https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html, wearing the owner's shield mark (#965's brand art, generated with Google Gemini and licensed by the owner as CC-BY-4.0), from apps/mobile/android/app/src/main/res/drawable-xxxhdpi/oyl_splash_mark.png, cut and resampled by apps/web/tools/brand/jersey-mark.ts (#968); made by this repository's asset pipeline (#430) from the files inputs.lock.json records"
+licence = "CC-BY-4.0"
 read = "2026-11-19"
-sha256 = "4e7e3309e63a05a5ff7051235d6a9afd68d72676dbe189645f0759eac9de778d"
-modified = "ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
+sha256 = "968d66178ae94dc40cf45faa07ed626a686625c79f47ce09efcd188265616af0"
+creator = "Matthew Cronin"
+url = "https://github.com/openzigs/onyourleft/tree/main/apps/web/tools/brand"
+modified = "ambient occlusion baked by Cycles on one thread from the full-resolution body with the helmet in the scene (red), each garment's and the skin's roughness (green) and how much of the renderer's main kit colour each texel is, premultiplied (blue), drawn by apps/web/tools/realistic/blender/process_rider.py from the numbers in apps/web/tools/realistic/blender/rider_kit.py; the blue channel is cut by the owner's shield mark (#968), so this map is CC-BY-4.0; then encoded as KTX2 (Basis Universal UASTC with Zstandard, linear, with its full mipmap chain) by KTX-Software v4.4.2; the KTX2 step is made by apps/web/tools/realistic/encode-ktx2.ts"
 input = "https://raw.githubusercontent.com/makehumancommunity/makehuman/a8bc2d54ff0ac92e78ff71431b1023eda42bf482/LICENSE.md and https://static.makehumancommunity.org/assets/assetpacks/makehuman_system_assets.html"
 inputsha256 = "2f836a7290a3a03d77e5dc5b1eb9a78eac07fb20390e9f35a5d9b396d3f077c8"
 script = "apps/web/tools/realistic/blender/process_rider.py"

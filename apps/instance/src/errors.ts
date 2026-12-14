@@ -96,6 +96,12 @@ export const ERROR_STATUS = {
   // queued and before any key is read — the rider's quota, or the month's ceiling.
   hosted_quota_used: 409,
   hosted_ceiling_reached: 409,
+  // #4318 (ADR 0105 D-3.3, D-3.4): the operator's limits on one rider. A new
+  // upload, or a new room, is refused and nothing is written; nothing the
+  // rider holds is touched.
+  storage_limit_reached: 409,
+  ride_limit_reached: 409,
+  room_limit_reached: 409,
   local_unavailable: 409,
   tactics_consent_required: 409,
   tactics_busy: 409,
@@ -220,6 +226,12 @@ const MESSAGES: Record<ErrorCode, string> = {
     'You have used the hosted write-ups, re-plans or minutes of the AI pacer and AI bots this instance gives you on its own key for now: a new account’s free write-ups are given once, and a monthly allowance starts again next month. Nothing was read or sent. A key of your own still works for write-ups, and a ride carries on with the app’s own pacer and bots.',
   hosted_ceiling_reached:
     'This instance’s hosted model has reached its spending limit for this month. Nothing was read or sent. It is offered again next month, and a key of your own still works.',
+  storage_limit_reached:
+    'This would take you past the storage this instance keeps for each rider, so it was not kept. Nothing you synced before was changed, and your device still has its copy.',
+  ride_limit_reached:
+    'You have synced as many rides this month as this instance takes from each rider, so this one was not kept. Nothing you synced before was changed, and your device still has its copy.',
+  room_limit_reached:
+    'You have made as many rooms in the last day as this instance allows each rider. No room was made.',
   tactics_consent_required:
     'You have not agreed to this instance’s own model choosing your bots’ tactics, or the model’s address has changed since you did. Nothing was sent to a model; your bots ride their usual tactics.',
   tactics_busy:
