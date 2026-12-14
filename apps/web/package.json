@@ -74,7 +74,7 @@
     "@dgreenheck/ez-tree": "1.1.0",
     "@onyourleft/map-features": "workspace:*",
     "@playwright/test": "1.63.0",
-    "@tailwindcss/node": "4.3.3",
+    "@tailwindcss/node": "4.3.5",
     "@tailwindcss/oxide": "4.3.3",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "26.6.6",
