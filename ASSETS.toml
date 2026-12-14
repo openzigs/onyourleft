@@ -2941,6 +2941,18 @@ tool = "Node.js 26.13.0, pmtiles 4.5.0"
 # and the `sha256` and `inputsha256` that script prints (D-6.3); #4335 shipped
 # none, and #4336 to #4345 add one each.
 
+[[asset]]
+path = "apps/web/src/game/presets/data/central-park.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4343)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "5a7daaa6285758040ace8821f067e2db0ec7bdad14b1748bd4f43f0145596379"
+modified = "the archive's pedestrian ways along the park's drives, joined through the author's stops into one closed loop ridden counter-clockwise, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "4af3b145f0b92ec7833f21b39970ab02916e8dd7ae6176abc1768abf709a2124"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under
