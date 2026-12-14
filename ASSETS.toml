@@ -2941,6 +2941,18 @@ tool = "Node.js 26.13.0, pmtiles 4.5.0"
 # and the `sha256` and `inputsha256` that script prints (D-6.3); #4335 shipped
 # none, and #4336 to #4345 add one each.
 
+[[asset]]
+path = "apps/web/src/game/presets/data/mount-lemmon.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4337)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "9f6c096911aad55d79ee6feddddaa0874275be466bf0ab90f9a9645c478e1a5e"
+modified = "the archive's street lines from the foot of the climb to the ski valley, joined through the author's stops into one line, with one trainer segment as a start and an end distance along it, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-3, D-7, D-10.1)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "5f6abc9ae7fcf74ce491f47bcb4d729edacbb6b7e20c00be75004a8f65ca9af5"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under
