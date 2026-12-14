@@ -667,7 +667,6 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
   if (land.bytes === 0 && land.waterLines.length === 0) return invented;
   const origin = corridorOrigin(profile);
   const mapped = mappedLakes(profile, origin, land);
-  const channels = mappedChannels(profile, origin, land, mapped);
   const kept = invented.lakes.filter((lake) => !lakeMapped(profile, origin, land, lake));
   const lines = mappedCrossings(profile, origin, land);
   // #3105: on an open-world view, the water the map draws under the road too,
@@ -683,6 +682,11 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
           MAPPED_CROSSING_SPACING_METRES,
       ),
   );
+  const crossings = [...bridged, ...unmapped]
+    .slice(0, MAXIMUM_WATERWAYS)
+    .sort((a, b) => a.distance - b.distance);
+  // #4348: after the crossings, which a channel ends at the banks of.
+  const channels = mappedChannels(profile, origin, land, mapped, crossings);
   if (
     mapped.length === 0 &&
     channels.length === 0 &&
@@ -693,11 +697,35 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
     return invented;
   }
   return {
-    crossings: [...bridged, ...unmapped]
-      .slice(0, MAXIMUM_WATERWAYS)
-      .sort((a, b) => a.distance - b.distance),
-    lakes: [...mapped, ...channels, ...kept].slice(0, MAXIMUM_WATERWAYS),
+    crossings,
+    lakes: [...mapped, ...nearestChannels(channels, mapped.length, kept.length), ...kept].slice(
+      0,
+      MAXIMUM_WATERWAYS,
+    ),
   };
+}
+
+/**
+ * The channels {@link MAXIMUM_WATERWAYS} has room for after `mapped` mapped
+ * lakes, nearest the route's start first — #4348. Since a channel's pieces
+ * past its crossings count once against {@link MAXIMUM_CHANNELS}, a route
+ * lined with drains on both sides can find more pieces than that bound has
+ * room for. Cut in the order they were found, side by side, the right side
+ * kept its far pieces and the left lost its near ones; so they are cut by
+ * where they begin along the route (a route's waterways are found once, not
+ * per rider, so its start is the one place they can be nearest to), and both
+ * sides keep the water the rider reaches first.
+ *
+ * ⚠️ **And `kept` invented lakes keep the room they had.** Before #4348 the
+ * channels took at most {@link MAXIMUM_CHANNELS} places, so an invented lake
+ * had whatever was left after the mapped lakes and those. It still has: the
+ * pieces past the first {@link MAXIMUM_CHANNELS} take only room no invented
+ * lake wants.
+ */
+function nearestChannels(channels: readonly Lake[], mapped: number, kept: number): Lake[] {
+  const room = Math.max(0, MAXIMUM_WATERWAYS - mapped);
+  const invented = Math.min(kept, Math.max(0, room - Math.min(channels.length, MAXIMUM_CHANNELS)));
+  return [...channels].sort((a, b) => a.from - b.from).slice(0, room - invented);
 }
 
 /**
@@ -1299,7 +1327,11 @@ export const CHANNEL_PARALLEL_COSINE = Math.cos(Math.PI / 6);
  */
 export const CHANNEL_JUMP_METRES = 8;
 
-/** #2974: the most channels one route carries, within {@link MAXIMUM_WATERWAYS}. */
+/**
+ * #2974: the most channels one route counts, within {@link MAXIMUM_WATERWAYS}.
+ * The pieces one channel is cut into at crossings count once (#4348), so a
+ * route can carry more channel lakes than this.
+ */
 export const MAXIMUM_CHANNELS = 32;
 
 /**
@@ -1333,6 +1365,12 @@ interface ChannelRun {
   readonly nears: number[];
   readonly fars: number[];
   readonly levels: number[];
+  /**
+   * #4348: whether it goes on a channel that ended at a crossing's bank, past
+   * the far one: a piece of that channel, not counted again against
+   * {@link MAXIMUM_CHANNELS}.
+   */
+  readonly continues: boolean;
 }
 
 /**
@@ -1348,15 +1386,28 @@ interface ChannelRun {
  * banks the map draws as water is the lake it already is; none on road the
  * map was not read beside.
  *
+ * ⚠️ **And none on a crossing's banks** — #4348, {@link onCrossingBank}. A
+ * channel's water follows the road, and a crossing's banks fall from the
+ * road to its bed ({@link waterShaping}), so a drain run on past the top of
+ * one was drawn standing over the falling ground, 0.45 m above it and then
+ * 0.93 m, and over the stream's own water under the bridge 3.5 m above its
+ * bed. A channel ends where the bank begins, as it ends where its line turns
+ * away, and the water in the bed is the crossing's.
+ *
  * Bounded twice: at most {@link MAXIMUM_CHANNELS}, and at most
  * {@link MAPPED_CHANNEL_MAX_WORK} cells and segment tests, so a corridor of
- * hostile lines costs its budget and not the press.
+ * hostile lines costs its budget and not the press. The pieces one channel is
+ * cut into at crossings count once against the first bound (#4348), so a
+ * long drain past many bridges keeps its water past the thirty-second; every
+ * piece still counts against {@link MAXIMUM_WATERWAYS}, where
+ * {@link nearestChannels} cuts them nearest the start first.
  */
 function mappedChannels(
   profile: RouteProfile,
   origin: CorridorOrigin,
   land: LandClassMask,
   lakes: readonly Lake[],
+  crossings: readonly Crossing[],
 ): readonly Lake[] {
   if (land.waterLines.length === 0) return [];
   let work = MAPPED_CHANNEL_MAX_WORK;
@@ -1446,16 +1497,26 @@ function mappedChannels(
     }
   }
   const channels: Lake[] = [];
+  // #4348: the channels counted against the bound, each split one once.
+  let counted = 0;
   for (const side of [1, -1] as const) {
     let run: ChannelRun | undefined;
-    const finish = (): void => {
+    // #4348: the channel that ended at a crossing's bank and may go on past
+    // the far one — its kind and its line's place — while the road is between.
+    let carried: { readonly kind: WaterLineFeature['kind']; readonly lateral: number } | undefined;
+    const finish = (atBank: boolean): void => {
       if (run === undefined) return;
-      const { from, to, kind } = run;
+      const { from, to, kind, lateral, continues } = run;
       const nears = middles(run.nears);
       const fars = middles(run.fars);
       const levels = run.levels;
       run = undefined;
-      if (to - from < CHANNEL_MIN_LENGTH_METRES || channels.length >= MAXIMUM_CHANNELS) return;
+      const long = to - from >= CHANNEL_MIN_LENGTH_METRES;
+      const kept = long && (continues || counted < MAXIMUM_CHANNELS);
+      // A piece too short to draw between two banks still carries its channel on.
+      carried = atBank && (kept || continues) ? { kind, lateral } : undefined;
+      if (!kept) return;
+      if (!continues) counted += 1;
       channels.push({
         from,
         to,
@@ -1480,30 +1541,46 @@ function mappedChannels(
       let near = 0;
       let far = 0;
       let found = false;
+      // #4348: the line is there, but the road is between a crossing's banks.
+      let banked = false;
       if (kind !== undefined) {
         const shape = CHANNEL_SHAPES[kind];
         near = Math.max(CHANNEL_NEAR_METRES, lateral - shape.halfWidth);
         far = lateral + shape.halfWidth;
-        found =
-          far - near >= shape.halfWidth &&
-          !inMappedLake(lakes, profile, at, side, near, far) &&
-          coveredBeside(profile, origin, land, at, side, (near + far) / 2);
+        const open =
+          far - near >= shape.halfWidth && !inMappedLake(lakes, profile, at, side, near, far);
+        banked = open && onCrossingBank(crossings, profile, at);
+        found = open && !banked && coveredBeside(profile, origin, land, at, side, (near + far) / 2);
       }
       if (
         run !== undefined &&
         (!found || kind !== run.kind || Math.abs(lateral - run.lateral) > CHANNEL_JUMP_METRES)
       ) {
-        finish();
+        finish(banked && kind === run.kind);
       }
+      if (!found && !banked) carried = undefined;
       if (!found || kind === undefined) continue;
-      run ??= { from: at, to: at, kind, lateral, nears: [], fars: [], levels: [] };
+      run ??= {
+        from: at,
+        to: at,
+        kind,
+        lateral,
+        nears: [],
+        fars: [],
+        levels: [],
+        continues:
+          carried !== undefined &&
+          carried.kind === kind &&
+          Math.abs(lateral - carried.lateral) <= CHANNEL_JUMP_METRES,
+      };
+      carried = undefined;
       run.to = at;
       run.lateral = lateral;
       run.nears.push(near);
       run.fars.push(far);
       run.levels.push(elevationAt(profile, at) - CHANNEL_SHAPES[kind].belowRoad);
     }
-    finish();
+    finish(false);
   }
   return channels;
 }
@@ -1525,6 +1602,22 @@ function inMappedLake(
     }
   }
   return false;
+}
+
+/**
+ * Whether the road at `at` runs between a crossing's banks — #4348: nearer
+ * its middle along the road than {@link CHANNEL_BANK_METRES} past its own
+ * width, where {@link waterShaping}'s bank has not yet climbed back to the
+ * road. A channel beside the road there would stand over the falling ground.
+ */
+function onCrossingBank(
+  crossings: readonly Crossing[],
+  profile: RouteProfile,
+  at: number,
+): boolean {
+  return crossings.some(
+    (crossing) => alongFromChannel(profile, at, crossing) < CHANNEL_BANK_METRES,
+  );
 }
 
 /** Whether the map was read `lateral` metres out on `side` of the road at `at`. */

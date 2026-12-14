@@ -2209,7 +2209,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `channel` set, `CHANNEL_SHAPES` by kind, its water
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
-                        never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        never bridged (`BRIDGED_WATER_LINE_KINDS`). Since
+                        #4348 a channel ends where a crossing's bank begins
+                        (`onCrossingBank`): its water follows the road, so a
+                        channel run on past the bank's top stood over the
+                        falling ground. Its pieces count once against
+                        `MAXIMUM_CHANNELS`.
                         Since #4065 a mapped lake's water lies under the
                         road beside each sample (`LakeShores.level`), not
                         its run's lowest; its far shore reaches the ground's
