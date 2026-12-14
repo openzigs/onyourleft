@@ -636,6 +636,36 @@ describe('a side street follows the ground in place — #4349', () => {
     layOnDrawnGround(roads, groundAbout(600));
   });
 
+  it('carries a vertex with no ground under it from the nearest vertex that has, not the one before — #4355’s review', () => {
+    const real = streetsOf(frameAt(600)).find((road) => road.laid !== undefined);
+    if (real === undefined) throw new Error('no laid street');
+    // Two rows: the first on the ground beside the road, 600 m along the way
+    // back; the second's left edge on the carriageway 100 m further down,
+    // where nothing is drawn, and its right edge on the ground beside it.
+    const points = [
+      besideWayBack(600, 30),
+      besideWayBack(600, 35),
+      besideWayBack(700, 0),
+      besideWayBack(700, 30),
+    ];
+    const positions = Float32Array.from(points.flatMap(([x, z]) => [x, 0, z]));
+    const lift = NEARBY_STREET_LIFT_METRES;
+    const road: SideRoad = {
+      ...real,
+      mesh: { ...real.mesh, positions, indices: Uint32Array.from([0, 1, 2, 1, 3, 2]) },
+      laid: { lifts: new Float32Array(4).fill(lift), ground: new Float64Array(4).fill(Number.NaN) },
+    };
+    const ground = groundAbout(600);
+    const under = groundUnder(road, ground);
+    // The control: ground under all but the carriageway's vertex, and the two
+    // rows' ground far enough apart that carrying the wrong one is plain.
+    expect(Number.isNaN(under[2])).toBe(true);
+    for (const vertex of [0, 1, 3]) expect(Number.isNaN(under[vertex])).toBe(false);
+    expect(Math.abs((under[3] as number) - (under[1] as number))).toBeGreaterThan(1);
+    layOnDrawnGround([road], ground);
+    expect(positions[2 * 3 + 1] as number).toBeCloseTo((under[3] as number) + lift, 4);
+  });
+
   it('leaves a junction’s stubs, an overpass’s street and anything else not laid as it was built', () => {
     const bridge: StreetFeature = {
       kind: 'minor_road',

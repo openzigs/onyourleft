@@ -34,6 +34,7 @@ import { landClassMask, NO_LAND_CLASS } from './land-class';
 import { groundHeightReader, ROAD_CLEARANCE_METRES, terrainHeightAt } from './landform';
 import {
   NEARBY_STREET_FRAME_TRIANGLES,
+  NEARBY_STREET_GROUND_HOLD_METRES,
   NEARBY_STREET_HANDOVER_METRES,
   NEARBY_STREET_LIFT_METRES,
   NEARBY_STREET_REFRESH_METRES,
@@ -267,20 +268,48 @@ describe('a street that never touches the route is drawn — #2973', () => {
     // carries the nearest drawn ground on (`nearby-streets-ground.test.ts`).
     const under = groundHeightReader(frame.terrain.mesh);
     let checked = 0;
+    let farthest = 0;
     for (const road of drawn) {
       const p = road.mesh.positions;
+      const lifts = road.laid?.lifts;
+      if (lifts === undefined) throw new Error('a nearby street is laid on the ground');
       for (let at = 0; at + 2 < p.length; at += 3) {
         const x = p[at] as number;
         const z = p[at + 2] as number;
-        if (Number.isNaN(under(x, z))) continue;
+        const top = under(x, z);
+        if (Number.isNaN(top)) continue;
         const near = nearestOnDrawnRoad(ROLLING, ORIGIN, x, z, 2_000);
         if (near === undefined) throw new Error('no road');
         const ground = terrainHeightAt(ROLLING, ORIGIN, SEED, near.along, near.lateral, land);
-        expect((p[at + 1] as number) - ground).toBeCloseTo(nearbyStreetLift(near.distance), 1);
+        const lift = nearbyStreetLift(near.distance);
+        expect((p[at + 1] as number) - ground).toBeCloseTo(lift, 1);
+        // #4355's second review: the lift itself, and the street laid at it over
+        // the drawn ground within the hold, since 5 cm above is within the
+        // tolerance above for every vertex this street has on drawn ground.
+        // The lift is read at the row's middle, the street's own line.
+        const row = at - (at % 6);
+        const middle = nearestOnDrawnRoad(
+          ROLLING,
+          ORIGIN,
+          ((p[row] as number) + (p[row + 3] as number)) / 2,
+          ((p[row + 2] as number) + (p[row + 5] as number)) / 2,
+          2_000,
+        );
+        if (middle === undefined) throw new Error('no road');
+        const laidLift = lifts[at / 3] as number;
+        expect(laidLift).toBeCloseTo(nearbyStreetLift(middle.distance), 4);
+        expect(Math.abs((p[at + 1] as number) - top - laidLift)).toBeLessThanOrEqual(
+          NEARBY_STREET_GROUND_HOLD_METRES + 1e-4,
+        );
+        farthest = Math.max(farthest, near.distance);
         checked += 1;
       }
     }
     expect(checked).toBeGreaterThan(20);
+    // Far enough out that a lift of the nearest street's 5 cm is more than the hold short.
+    expect(nearbyStreetLift(farthest) - NEARBY_STREET_LIFT_METRES).toBeGreaterThan(
+      NEARBY_STREET_GROUND_HOLD_METRES,
+    );
   });
 
   it('breaks where it would run on water', () => {
