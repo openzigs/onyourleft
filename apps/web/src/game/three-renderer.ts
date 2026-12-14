@@ -13042,6 +13042,8 @@ export class FootwayBelt {
   readonly #material: Material;
   /** The pieces the mesh holds, in the order it holds them. */
   #held: readonly FootwayPiece[] = [];
+  /** Each held piece's `revision` as the mesh's buffers carry it (#4333). */
+  #revisions: number[] = [];
   #shown = true;
 
   constructor() {
@@ -13080,11 +13082,61 @@ export class FootwayBelt {
     const drawn = this.#shown ? pieces : NO_FOOTWAYS;
     if (!(drawn.length === this.#held.length && drawn.every((p, i) => p === this.#held[i]))) {
       this.#held = drawn;
+      this.#revisions = drawn.map((piece) => piece.revision);
       const geometry = footwayGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4333: the same pieces, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = this.#shown && drawn.length > 0;
+  }
+
+  /**
+   * Copies the positions of each of `drawn` whose revision moved into the
+   * mesh's buffer, and uploads only those runs of it (one range for each run
+   * of neighbouring rewritten pieces), not the whole buffer.
+   */
+  #rewriteHeights(drawn: readonly FootwayPiece[]): void {
+    let attribute: BufferAttribute | undefined;
+    let at = 0;
+    let runFrom = -1;
+    const closeRun = (end: number): void => {
+      if (runFrom >= 0) attribute?.addUpdateRange(runFrom, end - runFrom);
+      runFrom = -1;
+    };
+    drawn.forEach((piece, index) => {
+      const length = piece.positions.length;
+      if (piece.revision !== this.#revisions[index]) {
+        attribute ??= this.#mesh.geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(piece.positions, at);
+        this.#revisions[index] = piece.revision;
+        if (runFrom < 0) runFrom = at;
+      } else {
+        closeRun(at);
+      }
+      at += length;
+    });
+    closeRun(at);
+    if (attribute !== undefined) {
+      // three.js clears the ranges once it uploads them. A belt not drawn for
+      // a while (culled) is not uploaded, so its ranges would pile up frame
+      // after frame: past one a piece, they become the one range that covers them.
+      const ranges = attribute.updateRanges;
+      if (ranges.length > drawn.length) {
+        let start = Infinity;
+        let end = 0;
+        for (const range of ranges) {
+          start = Math.min(start, range.start);
+          end = Math.max(end, range.start + range.count);
+        }
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(start, end - start);
+      }
+      attribute.needsUpdate = true;
+      this.#mesh.geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {

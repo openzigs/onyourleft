@@ -1198,6 +1198,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           camera.x,
           camera.z,
           streets,
+          // #4333: laid on this frame's ground, not the nearest stretch's.
+          ground,
         );
   const roadside = roadsideInView({
     profile: input.profile,

@@ -1814,6 +1814,45 @@ export function standingOnGround<
 }
 
 /**
+ * The height of this frame's ground under each point of `points` — two
+ * numbers a point, `x` then `z` — written into `into`, one a point, and
+ * `into` handed back: the highest triangle drawn over it, as
+ * {@link standingOnGround} stands an item, or `NaN` where none is — #4333.
+ *
+ * For a surface laid ON the ground — `footway-surfaces.ts`' ribbons — whose
+ * every vertex wants the drawn ground's height and not
+ * {@link terrainHeightAt}'s beside the nearest stretch of the route: that
+ * stretch may be another pass of the route the frame does not draw, at
+ * another height altogether, and a footway between the two passes rose 100 m
+ * off the ground to it. The same reading as {@link standingOnGround}'s, with
+ * no item allocated a point.
+ *
+ * Lent storage is read, as {@link standingOnGround} reads it: valid for the
+ * mesh asked about, in the frame it was built in.
+ */
+export function groundHeightsUnder(
+  mesh: TerrainMesh,
+  points: ArrayLike<number>,
+  into: Float64Array,
+): Float64Array {
+  const across = rowCrossings(mesh);
+  const fanned = fannedPairs(mesh);
+  const bounds = blockBounds(mesh);
+  const count = Math.min(into.length, Math.floor(points.length / 2));
+  for (let point = 0; point < count; point += 1) {
+    into[point] = groundTop(
+      mesh,
+      across,
+      fanned,
+      bounds,
+      points[point * 2] as number,
+      points[point * 2 + 1] as number,
+    );
+  }
+  return into;
+}
+
+/**
  * A building's outline in its own frame — #2761, as `settlements.ts`
  * §`STRUCTURE_FOOTPRINTS` writes one: `x` its half-width across, `back` and
  * `front` how far behind and ahead of its point its ends are along the way it
