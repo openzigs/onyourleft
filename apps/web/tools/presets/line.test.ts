@@ -18,7 +18,7 @@ import { fixtureClimbFile } from '../../src/game/presets/fixture-testing';
 import { CIRCUIT_READING, deckOf, TRUNK_WEIGHT, weightOf } from '../circuits/author-circuit';
 import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
 import { PRESET_READING, segmentArgument, serialisePreset } from './author-preset';
-import { densifyLine, drawLine, nearestStreetNode, stopsAlong, tilesRound } from './line';
+import { densifyLine, drawLine, nearestStreetNode, onGround, stopsAlong, tilesRound } from './line';
 
 /** A grid of `count` × `count` blocks of `block` metres, one street per row and column. */
 function grid(count: number, block: number, bridgeRow?: number): StreetLine[] {
@@ -156,6 +156,104 @@ describe('drawLine — #4335', () => {
     ).toThrow('stops: no street joins stop 1 to stop 2');
   });
 
+  describe('an open line’s start and end are on the ground — D-10.1', () => {
+    // A road at grade from x = 0 to 100, a tunnel of two edges from 100 to
+    // 400 with a node inside it at 250, and the road at grade again to 500.
+    const tunnelled = buildGraph([
+      {
+        points: [
+          { x: 0, z: 0 },
+          { x: 100, z: 0 },
+        ],
+        bridge: false,
+        weight: 1,
+      },
+      {
+        points: [
+          { x: 100, z: 0 },
+          { x: 250, z: 0 },
+          { x: 400, z: 0 },
+        ],
+        bridge: true,
+        weight: 1,
+      },
+      {
+        points: [
+          { x: 400, z: 0 },
+          { x: 500, z: 0 },
+        ],
+        bridge: false,
+        weight: 1,
+      },
+    ]);
+    const inside = nearestStreetNode(tunnelled, { x: 260, z: 0 }, 200) as number;
+    const xOf = (node: number | undefined): number | undefined =>
+      node === undefined ? undefined : tunnelled.nodes[node]?.x;
+
+    it('the stop nearest a node inside the tunnel is not on the ground', () => {
+      expect(xOf(inside)).toBe(250);
+      expect(onGround(tunnelled, inside)).toBe(false);
+    });
+
+    it('ends at the nearest portal, not inside the tunnel', () => {
+      const line = drawLine(
+        tunnelled,
+        [
+          { x: 0, z: 0 },
+          { x: 260, z: 0 },
+        ],
+        false,
+        200,
+      );
+      expect(xOf(line.nodes.at(-1))).toBe(400);
+      expect(line.bridge).toStrictEqual([false, true, true]);
+    });
+
+    it('starts at the nearest portal, not inside the tunnel', () => {
+      const line = drawLine(
+        tunnelled,
+        [
+          { x: 240, z: 0 },
+          { x: 500, z: 0 },
+        ],
+        false,
+        200,
+      );
+      expect(xOf(line.nodes[0])).toBe(100);
+    });
+
+    it('passes through the tunnel at a stop between the ends', () => {
+      const through = drawLine(
+        tunnelled,
+        [
+          { x: 0, z: 0 },
+          { x: 250, z: 0 },
+          { x: 500, z: 0 },
+        ],
+        false,
+        200,
+      );
+      expect(through.nodes.map((node) => xOf(node))).toStrictEqual([0, 100, 250, 400, 500]);
+    });
+
+    it('refuses an end with no street on the ground near it, naming the stop and no coordinate', () => {
+      const attempt = (): unknown =>
+        drawLine(
+          tunnelled,
+          [
+            { x: 0, z: 0 },
+            { x: 250, z: 0 },
+          ],
+          false,
+          100,
+        );
+      expect(attempt).toThrow(
+        'stops: no street on the ground within 100 m of stop 2; a line may not start or end on a bridge or in a tunnel',
+      );
+      expect(attempt).not.toThrow(/250/);
+    });
+  });
+
   it('starts at a road’s end, which a circuit’s turning node would skip', () => {
     const dead = buildGraph([
       {
@@ -229,6 +327,23 @@ describe('a bridge or tunnel of two or more edges — #4335, D-10.1', () => {
     // Closed on its first point, which is not repeated.
     expect(dense.points).toHaveLength(dense.bridge.length);
     expect(dense.points.at(-1)).not.toStrictEqual(corners[0]);
+    // Every edge densified, the closing one too, and no point added after
+    // it: the seven edges of 60, 60, 60, 60, 100, 240 and 100 m take 2, 2,
+    // 2, 2, 4, 8 and 4 steps of 30 m or less.
+    expect(dense.points).toHaveLength(24);
+    expect(dense.points.at(-1)).toStrictEqual({ x: 0, z: 25 });
+    for (let at = 0; at < dense.points.length; at += 1) {
+      const a = dense.points[at] as LocalPoint;
+      const b = dense.points[(at + 1) % dense.points.length] as LocalPoint;
+      expect(
+        Math.hypot(a.x - b.x, a.z - b.z),
+        `the step after point ${String(at)}`,
+      ).toBeGreaterThan(0);
+      expect(
+        Math.hypot(a.x - b.x, a.z - b.z),
+        `the step after point ${String(at)}`,
+      ).toBeLessThanOrEqual(30);
+    }
     const ground = dense.points.map((point) =>
       point.z === 0 && point.x > 60 && point.x < 180 ? 300 : 100,
     );

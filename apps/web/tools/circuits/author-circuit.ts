@@ -44,6 +44,7 @@ import {
   tileBox,
   type Box,
   type CorridorFrame,
+  type StreetFeature,
   type TileId,
 } from '@onyourleft/map-features';
 
@@ -244,6 +245,29 @@ export interface StreetReading {
 export const CIRCUIT_READING: StreetReading = { tunnels: false, trunk: false };
 
 /**
+ * The street lines the graph takes from one tile's streets, clipped to the
+ * tile's `box`: a street `reading` leaves out is dropped ({@link deckOf},
+ * {@link weightOf}), and a tunnel `reading` keeps is a deck, as a bridge is.
+ */
+export function streetsOf(
+  streets: readonly StreetFeature[],
+  box: Box,
+  reading: StreetReading,
+): StreetLine[] {
+  const lines: StreetLine[] = [];
+  for (const street of streets) {
+    const deck = deckOf(street.grade, reading.tunnels);
+    if (deck === undefined) continue;
+    const weight = weightOf(street.kind, street.kindDetail, reading.trunk);
+    if (weight === undefined) continue;
+    for (const piece of clipLine(toLine(street.line), box)) {
+      lines.push({ points: piece, bridge: deck, weight });
+    }
+  }
+  return lines;
+}
+
+/**
  * The streets and parks in `tiles`: by default every z15 tile within
  * {@link READ_RADIUS_METRES} of `frame`; since #4335 the preset tool hands in
  * the tiles along a longer line (`tools/presets/line.ts` §`tilesRound`) and
@@ -268,15 +292,8 @@ export async function readStreets(
     digest.update(bytes);
     const decoded = decodeTile(bytes, tile, frame);
     if ('reason' in decoded) throw new Error(`archive: a tile was refused (${decoded.reason})`);
-    const box = tileBox(frame, tile);
-    for (const street of decoded.streets) {
-      const deck = deckOf(street.grade, reading.tunnels);
-      if (deck === undefined) continue;
-      const weight = weightOf(street.kind, street.kindDetail, reading.trunk);
-      if (weight === undefined) continue;
-      for (const piece of clipLine(toLine(street.line), box)) {
-        streets.push({ points: piece, bridge: deck, weight });
-      }
+    for (const line of streetsOf(decoded.streets, tileBox(frame, tile), reading)) {
+      streets.push(line);
     }
     for (const use of decoded.landUse) {
       if (use.kind !== 'park') continue;

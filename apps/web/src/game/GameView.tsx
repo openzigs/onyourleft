@@ -1777,8 +1777,9 @@ function GameScreen({
    * course (D-8.1).
    */
   const [presetsListed, setPresets] = useState<readonly PresetCard[]>([]);
-  // In the shell's room none is offered at all: a press on one there is
-  // refused (`start`), so a card would be a Ride button that does nothing.
+  // In the shell's room none is offered at all (ADR 0112 D-8.1, ADR 0060
+  // D-11.3): a preset is ridden alone, and this list is the only way one
+  // reaches `begin`.
   const presets = useMemo(
     () => (props.roomId === undefined ? presetsListed : []),
     [props.roomId, presetsListed],
@@ -3695,12 +3696,10 @@ function GameScreen({
       }
       // #4335, ADR 0112 D-8.1: a built-in preset is ridden alone, never as a
       // room's ride (ADR 0060 D-11.3). None is offered in a room (`presets`),
-      // so no card reaches here; this refusal, before anything is asked of
-      // the trainer, is the backstop if one ever does.
+      // and that list is the only way a preset reaches here: the chooser
+      // offers no other, a preview rides only the rider's own routes, and a
+      // room's Ride rides `room:<id>`.
       const onPreset = isPresetRouteId(route.id);
-      if (onPreset && props.roomId !== undefined) {
-        return;
-      }
       const circuitRace = props.lapRace ?? lapRace;
       if (
         onCircuit &&

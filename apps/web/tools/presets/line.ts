@@ -32,19 +32,31 @@ function gap(a: LocalPoint, b: LocalPoint): number {
 }
 
 /**
+ * Whether a street node is on the ground: one of its edges at least is not a
+ * bridge or a tunnel. A structure's two ends are; a node between two of its
+ * edges, on the deck or inside the tunnel, is not.
+ */
+export function onGround(graph: RoadGraph, node: number): boolean {
+  return (graph.edges[node] ?? []).some((edge) => !edge.bridge);
+}
+
+/**
  * The street node nearest `point` within `within` metres, any node on a
  * street: a preset may start or end where its road does, at a summit or a
  * gate, which the circuits' `nearestNode` (a node a loop can turn at) skips.
+ * With `ground`, only a node {@link onGround}.
  */
 export function nearestStreetNode(
   graph: RoadGraph,
   point: LocalPoint,
   within: number,
+  ground = false,
 ): number | undefined {
   let best: number | undefined;
   let bestGap = within;
   graph.nodes.forEach((node, index) => {
     if ((graph.edges[index]?.length ?? 0) === 0) return;
+    if (ground && !onGround(graph, index)) return;
     const between = gap(node, point);
     if (between < bestGap) {
       best = index;
@@ -59,7 +71,15 @@ export function nearestStreetNode(
  * to the first when `loop`, each stop moved to its nearest street node within
  * `snapMetres`.
  *
- * @throws {Error} naming the stop by its number when no street is near it or
+ * An open line's first and last stop are moved to the nearest node
+ * {@link onGround} (D-10.1): `densifyLine` makes a line's two ends ground, so
+ * an end inside a tunnel would be ramped from the hillside above it, and an
+ * end on a bridge from the valley floor under it. A stop between them, and
+ * every stop of a loop, may be on a structure: the line runs on through it,
+ * and a loop has no end.
+ *
+ * @throws {Error} naming the stop by its number when no street is near it,
+ * when no street on the ground is near an open line's start or end, or when
  * no street joins it to the one before.
  */
 export function drawLine(
@@ -74,7 +94,15 @@ export function drawLine(
     if (node === undefined) {
       throw new Error(`stops: no street within ${String(snapMetres)} m of stop ${String(at + 1)}`);
     }
-    return node;
+    if (loop || (at > 0 && at < stops.length - 1) || onGround(graph, node)) return node;
+    const ground = nearestStreetNode(graph, stop, snapMetres, true);
+    if (ground === undefined) {
+      throw new Error(
+        `stops: no street on the ground within ${String(snapMetres)} m of stop ${String(at + 1)}; ` +
+          'a line may not start or end on a bridge or in a tunnel',
+      );
+    }
+    return ground;
   });
   if (loop) snapped.push(snapped[0] as number);
   const bridges = new Map<number, boolean>();
@@ -119,6 +147,16 @@ export function drawLine(
  * structure from one end to the other. The circuits' `densify` marks every
  * edge's first point ground, which is why a loop preset does not use it: the
  * circuits already drawn keep their heights.
+ *
+ * Two structures that meet at one node, a bridge straight into a tunnel's
+ * portal or two bridges either side of an island the road crosses in one
+ * vertex, are ramped as one, from the outer end of the first to the outer end
+ * of the second. That is on purpose: the node they share has no ground edge,
+ * so the bare earth there is the valley floor or the hillside, the reading
+ * D-10.1 corrects, and a ramp from it would put that error back. Nor can two
+ * structures be told from one: the street reader keeps no way id, and one
+ * bridge is often two ways, or two pieces where a tile's edge clips it. An
+ * author reads the profile across such a place before the file is committed.
  */
 export function densifyLine(
   points: readonly LocalPoint[],

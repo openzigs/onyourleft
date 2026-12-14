@@ -24,12 +24,16 @@
  *    the end (or, with `--loop`, back to the start), each leg the cheapest
  *    path along the streets. A stop is how an author keeps a leg on the
  *    famous road; the road's OSM route relation may help find where to put
- *    one, and its id never enters the file (D-7.1).
+ *    one, and its id never enters the file (D-7.1). An open line's start and
+ *    end are moved to the nearest street on the ground, never onto a bridge
+ *    or into a tunnel, or the script stops and says which stop.
  * 3. **The heights.** USGS 3DEP's bare-earth elevation service, sampled at
  *    every point (`author-circuit.ts` §`sampleHeights`), with the heights
  *    across each bridge or tunnel ramped between the structure's two ends
  *    (`line.ts` §`densifyLine`, `loop.ts` §`bridgeHeights`, D-10.1), for a
- *    loop as for an open line. **Never Copernicus-derived heights**,
+ *    loop as for an open line. Two structures that meet at one node are
+ *    ramped as one, from the outer end of the first to the outer end of the
+ *    second: read the profile across such a place. **Never Copernicus-derived heights**,
  *    and never the in-app terrain archive, which mixes them in (D-7.3).
  * 4. **The file.** Read back through the app's own reader
  *    (`src/game/presets/preset-file.ts` §`parsePresetFile`) before it is
@@ -76,7 +80,7 @@ import {
   sampleHeights,
   type StreetReading,
 } from '../circuits/author-circuit';
-import { bridgeHeights, buildGraph, type LocalPoint } from '../circuits/loop';
+import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
 import { densifyLine, drawLine, stopsAlong, tilesRound } from './line';
 
 /**
@@ -198,30 +202,78 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
   };
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+/** A preset's line before its heights: what {@link drawPreset} answers. */
+export interface DrawnPreset {
+  /** The line along the streets, before it is densified. */
+  readonly lengthMetres: number;
+  /** Every point to be written, no two over {@link WRITTEN_STEP_METRES} apart. */
+  readonly places: readonly { readonly latitude: number; readonly longitude: number }[];
+  /** Whether each of {@link places} is on a bridge or in a tunnel (D-10.1). */
+  readonly bridge: readonly boolean[];
+}
+
+/**
+ * The pure middle of {@link main}: the streets read round `frame`, through
+ * `stops` in turn (back to the first when `loop`), to the points to be
+ * written and which of them are on a structure. Steps 2 and the first half
+ * of 3 above, with no archive and no 3DEP.
+ */
+export function drawPreset(
+  streets: readonly StreetLine[],
+  frame: CorridorFrame,
+  stops: readonly CorridorFrame[],
+  loop: boolean,
+): DrawnPreset {
+  const graph = buildGraph(streets);
+  const line = drawLine(
+    graph,
+    stops.map((stop) => local(frame, stop)),
+    loop,
+    SNAP_METRES,
+  );
+  const corners = line.nodes.map((node) => graph.nodes[node] as LocalPoint);
+  const dense = densifyLine(corners, line.bridge, WRITTEN_STEP_METRES, loop);
+  return {
+    lengthMetres: line.lengthMetres,
+    places: dense.points.map((point) => geographic(frame, point)),
+    bridge: dense.bridge,
+  };
+}
+
+/**
+ * What {@link main} reads, asks and writes: the archive, 3DEP, the data
+ * directory and the terminal, or a test's stand-ins for them.
+ */
+export interface AuthorIo {
+  readonly readStreets: typeof readStreets;
+  readonly sampleHeights: typeof sampleHeights;
+  readonly writeFile: (path: string, text: string) => Promise<void>;
+  readonly print: (text: string) => void;
+}
+
+const NETWORK: AuthorIo = {
+  readStreets,
+  sampleHeights,
+  writeFile: (path, text) => writeFile(path, text),
+  print: (text) => {
+    process.stdout.write(text);
+  },
+};
+
+export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Promise<number> {
   const args = await parseArguments(argv);
   const frame = args.stops[0] as CorridorFrame;
-  const read = await readStreets(
+  const read = await io.readStreets(
     args.archive,
     frame,
     tilesRound(args.stops, MARGIN_METRES),
     PRESET_READING,
   );
-  const graph = buildGraph(read.streets);
-  const line = drawLine(
-    graph,
-    args.stops.map((stop) => local(frame, stop)),
-    args.loop,
-    SNAP_METRES,
-  );
-  process.stdout.write(
-    `line: ${line.lengthMetres.toFixed(0)} m through ${String(args.stops.length)} stops\n`,
-  );
-  const corners = line.nodes.map((node) => graph.nodes[node] as LocalPoint);
-  const dense = densifyLine(corners, line.bridge, WRITTEN_STEP_METRES, args.loop);
-  const places = dense.points.map((point) => geographic(frame, point));
-  const sampled = await sampleHeights(places, read.digest);
-  const heights = bridgeHeights(sampled.heights, dense.bridge);
+  const drawn = drawPreset(read.streets, frame, args.stops, args.loop);
+  io.print(`line: ${drawn.lengthMetres.toFixed(0)} m through ${String(args.stops.length)} stops\n`);
+  const places = drawn.places;
+  const sampled = await io.sampleHeights(places, read.digest);
+  const heights = bridgeHeights(sampled.heights, drawn.bridge);
   const points: PresetPoint[] = places.map(
     (each, at) =>
       [round(each.latitude, 6), round(each.longitude, 6), round(heights[at] as number, 1)] as const,
@@ -242,13 +294,13 @@ export async function main(argv: readonly string[]): Promise<number> {
   // Read back through the app's own reader before it is written.
   parsePresetFile(JSON.parse(serialisePreset(file)), args.id);
   const written = serialisePreset(file);
-  await writeFile(args.out, written);
+  await io.writeFile(args.out, written);
   let climb = 0;
   for (let at = 1; at < points.length; at += 1) {
     const rise = (points[at] as PresetPoint)[2] - (points[at - 1] as PresetPoint)[2];
     if (rise > 0) climb += rise;
   }
-  process.stdout.write(
+  io.print(
     `wrote ${args.id}: ${String(file.lengthMetres)} m, ${String(points.length)} points, ` +
       `about ${climb.toFixed(0)} m of climbing, ${String(file.segments.length)} segments, ` +
       `${String(Buffer.byteLength(written))} bytes, 3DEP resolution ${String(sampled.resolution)} m\n` +

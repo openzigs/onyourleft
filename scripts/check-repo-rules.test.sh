@@ -5606,6 +5606,68 @@ head -c 8193 /dev/zero | tr '\0' 'x' > "${fixture_root}/scripts/fixtures/CLAUDE.
 assert_violation "a CLAUDE.md outside apps/ and packages/ is held to 8 KiB too" AGENT003 \
   "scripts/fixtures/CLAUDE.md: 8193 bytes"
 
+# --- PRESET001: the built-in preset routes have a size ceiling ----------------
+#
+# #4335, ADR 0112 D-2.3, owner ruling 2026-12-13: 512 KiB a preset file and
+# 2 MiB for them all, in raw bytes as committed. Each edge is held both ways,
+# and so is what is counted: only `.json` directly in the directory, a link by
+# what it points at, and a link that points at nothing is a finding.
+
+# preset_file <name> <bytes>: a preset file of exactly that many bytes.
+preset_file() {
+  mkdir -p "${fixture_root}/apps/web/src/game/presets/data"
+  head -c "$2" /dev/zero | tr '\0' 'x' > "${fixture_root}/apps/web/src/game/presets/data/$1"
+}
+
+new_fixture
+preset_file a.json 524288
+assert_clean "a preset file of exactly 512 KiB passes"
+
+new_fixture
+preset_file a.json 524289
+assert_violation "a preset file one byte over 512 KiB is PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data/a.json: 524289 bytes, over the 524288-byte (512 KiB) ceiling"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+assert_clean "preset files of exactly 2 MiB in all pass"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+preset_file e.json 1
+assert_violation "preset files one byte over 2 MiB in all are PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data: 2097153 bytes of preset files in all, over the 2097152-byte (2 MiB) ceiling"
+
+new_fixture
+preset_file a.json 524288
+preset_file b.json 524288
+preset_file c.json 524288
+preset_file d.json 524288
+preset_file LICENCE-ODbL.txt 524289
+preset_file notes.json.txt 524289
+mkdir -p "${fixture_root}/apps/web/src/game/presets/data/more"
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/apps/web/src/game/presets/data/more/e.json"
+assert_clean "a file the loader does not read, beside the presets or below them, is not counted"
+
+new_fixture
+preset_file a.json 1
+head -c 524289 /dev/zero | tr '\0' 'x' > "${fixture_root}/big.bin.txt"
+ln -s ../../../../../../big.bin.txt "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset linked to a file over 512 KiB is counted by what it points at" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: 524289 bytes"
+
+new_fixture
+preset_file a.json 1
+ln -s nowhere.json "${fixture_root}/apps/web/src/game/presets/data/b.json"
+assert_violation "a preset link that points at nothing is PRESET001" PRESET001 \
+  "apps/web/src/game/presets/data/b.json: cannot be read"
+
 # --- REL005: the hosted box runs Docker Hardened Images (#3776) ---------------
 
 # vps_compose <yaml lines...>: a VPS compose file with these lines under one service.

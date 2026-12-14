@@ -98,6 +98,9 @@
 #   AGENT003 an area CLAUDE.md anywhere below the root stays short: at most
 #           8 KiB, because Claude Code loads it whenever a session works
 #           beneath it (#1170)
+#   PRESET001 a built-in preset route file is at most 512 KiB as committed,
+#           and the files together at most 2 MiB (#4335, ADR 0112 D-2.3,
+#           owner ruling 2026-12-13)
 #
 # Usage: scripts/check-repo-rules.sh [ROOT]   (ROOT defaults to the repo root)
 # Exit:  0 clean, 1 if any rule is violated.
@@ -3186,6 +3189,40 @@ while IFS= read -r area_file; do
     report AGENT003 "${area_file#"${ROOT}"/}: ${area_bytes} bytes, over the ${AGENT_AREA_MAX_BYTES}-byte (8 KB) budget for an area CLAUDE.md, which every session working beneath it loads; move the detail into a topic file under ${AGENT_DIR}/ and point at it"
   fi
 done < <(find "${ROOT}" \( "${GENERATED[@]}" \) -prune -o -type f -name CLAUDE.md -print | LC_ALL=C sort)
+
+# --- PRESET001: the built-in preset routes have a size ceiling ---------------
+#
+# #4335, ADR 0112 D-2.3: each preset is a `.json` file in one directory, every
+# one of them shipped in the app and precached, so the owner set a ceiling on
+# them (2026-12-13): 512 KiB a file and 2 MiB for all of them together. It is
+# the bytes on disk as committed (`wc -c`), not the gzip a browser is sent,
+# because those are what the repository and the app's install carry. The
+# files counted are the ones the app's loader reads, `data/*.json` directly in
+# the directory (`src/game/presets/presets.ts`, `import.meta.glob`); a link
+# among them is counted by what it points at, and one that cannot be read is
+# a finding, not a file of no size. Skipped where there is no such directory.
+PRESET_DIR="apps/web/src/game/presets/data"
+PRESET_FILE_MAX_BYTES=524288
+PRESET_TOTAL_MAX_BYTES=2097152
+
+if [ -d "${ROOT}/${PRESET_DIR}" ]; then
+  preset_total=0
+  while IFS= read -r preset_file; do
+    preset_rel="${preset_file#"${ROOT}"/}"
+    if ! preset_bytes="$(wc -c < "${preset_file}" 2>/dev/null | tr -d ' ')" \
+      || [ -z "${preset_bytes}" ]; then
+      report PRESET001 "${preset_rel}: cannot be read, so its size cannot be checked against the ${PRESET_FILE_MAX_BYTES}-byte (512 KiB) ceiling"
+      continue
+    fi
+    preset_total=$((preset_total + preset_bytes))
+    if [ "${preset_bytes}" -gt "${PRESET_FILE_MAX_BYTES}" ]; then
+      report PRESET001 "${preset_rel}: ${preset_bytes} bytes, over the ${PRESET_FILE_MAX_BYTES}-byte (512 KiB) ceiling for one preset file (ADR 0112 D-2.3); draw it with fewer points or split the route"
+    fi
+  done < <(find "${ROOT}/${PRESET_DIR}" -mindepth 1 -maxdepth 1 \( -type f -o -type l \) -name '*.json' | LC_ALL=C sort)
+  if [ "${preset_total}" -gt "${PRESET_TOTAL_MAX_BYTES}" ]; then
+    report PRESET001 "${PRESET_DIR}: ${preset_total} bytes of preset files in all, over the ${PRESET_TOTAL_MAX_BYTES}-byte (2 MiB) ceiling for them together (ADR 0112 D-2.3)"
+  fi
+fi
 
 # --- Result -------------------------------------------------------------------
 
