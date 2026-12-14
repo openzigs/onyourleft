@@ -21,13 +21,20 @@ import {
   SIDE_ROAD_STRUCTURE_MARGIN_METRES,
   UNCACHED_SIDE_ROAD_CLEARANCE,
 } from './cross-streets';
-import { footprintPlans } from './footprint-buildings';
-import { buildingBeside, rectangleBeside } from './footprint-fixtures-testing';
+import { FOOTPRINT_MAX_VERTICES, footprintPlans, mappedTown } from './footprint-buildings';
+import {
+  buildingBeside,
+  cityStreetscapeFixture,
+  rectangleBeside,
+} from './footprint-fixtures-testing';
 import { landClassMask, NO_LAND_CLASS } from './land-class';
 import { mappedBuildingsOf, onDriveway } from './mapped-buildings';
+import type { SceneFrame } from './port';
+import { climbBendRoute } from './road-signs-fixtures-testing';
 import { nearestOnDrawnRoad } from './road-grid';
 import {
   circuitRoute,
+  hillRoute,
   levelHairpinRoute,
   northRoute,
   OUT_AND_BACK_NORTH_METRES,
@@ -35,7 +42,8 @@ import {
   valleyRoute,
 } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
-import { sceneFrame } from './scene';
+import { sceneFrame, type SceneInput } from './scene';
+import { NO_MAPPED_TOWN } from './settlements';
 import { atStartLine } from './simulation';
 import { corridorOrigin, drawnRoadFrame, type CorridorOrigin } from './terrain';
 import {
@@ -54,6 +62,7 @@ import {
   type SignalPost,
   type StandingBesideTheRoad,
 } from './traffic-lights';
+import { urbanClassMap } from './urban-class';
 import { CHANNEL_BANK_METRES, inWater, waterways } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -433,6 +442,25 @@ describe('a light stands clear of what else is beside the road — #4369’s rev
       clear: { guardRails: [{ ...rail(4, 1.2) }] },
     },
     {
+      // A rail 0.6 m wide: its face, not its line, 0.9 m from the pole, then 1.1 m.
+      name: 'a wide guard rail',
+      crowds: { guardRails: [{ ...rail(4, 1.2), width: 0.6 }] },
+      clear: { guardRails: [{ ...rail(4, 1.4), width: 0.6 }] },
+    },
+    {
+      // An 8 m piece running square to the road, its middle 4.5 m off: its end
+      // is 0.5 m from the pole, then 1.2 m, while its middle is never within reach.
+      name: 'the end of a fence that runs up to the light',
+      crowds: { scatter: [{ ...at(0, 4.5), kind: 'fence', scale: 1, variant: 0 }] },
+      clear: { scatter: [{ ...at(0, 5.2), kind: 'fence', scale: 1, variant: 0 }] },
+    },
+    {
+      // A house 9 m square: its wall 0.5 m from the pole, then 1.2 m.
+      name: 'the wall of a scenery house',
+      crowds: { scatter: [{ ...at(0, 5), kind: 'building', scale: 1, variant: 0 }] },
+      clear: { scatter: [{ ...at(0, 5.7), kind: 'building', scale: 1, variant: 0 }] },
+    },
+    {
       // Nose along +z: its back bumper 0.75 m from the pole, then 1.25 m.
       name: 'a parked car',
       crowds: { parkedCars: [{ x: 0, y: 0, z: 3, heading: 0 }] },
@@ -468,6 +496,37 @@ describe('a light stands clear of what else is beside the road — #4369’s rev
     expect(TRAFFIC_LIGHT_STANDING_GAP_METRES).toBe(1);
   });
 
+  it('given the rider, keeps the nearest clear lights a frame carries, as capping the whole answer would', () => {
+    const signals = Array.from({ length: TRAFFIC_LIGHTS_PER_FRAME + 8 }, (_, k) =>
+      signalAt(ROUTE, ORIGIN, 200 + k * 50),
+    );
+    const all = lightsOn(ROUTE, ORIGIN, signals);
+    expect(all).toHaveLength(TRAFFIC_LIGHTS_PER_FRAME + 8);
+    const rider = 1_000;
+    // A marker post on every fourth light's pole: more lights left clear than a frame carries.
+    const beside: StandingBesideTheRoad = {
+      markerPosts: all
+        .filter((_, k) => k % 4 === 0)
+        .map((light) => ({ ...light, kind: 'post', scale: 1, variant: 0 })),
+    };
+    const whole = nearestTrafficLights(
+      trafficLightsClearOf(all, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, beside),
+      rider,
+    );
+    // Non-vacuity: the cap bites, and posts stand among the lights it keeps.
+    expect(whole).toHaveLength(TRAFFIC_LIGHTS_PER_FRAME);
+    const nearestSixteen = nearestTrafficLights(all, rider);
+    expect(nearestSixteen.some((light) => !whole.includes(light))).toBe(true);
+    expect(
+      trafficLightsClearOf(all, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, beside, rider),
+    ).toStrictEqual(whole);
+    // At or under the cap, the same as without the rider.
+    const few = all.slice(0, TRAFFIC_LIGHTS_PER_FRAME);
+    expect(
+      trafficLightsClearOf(few, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, beside, rider),
+    ).toStrictEqual(trafficLightsClearOf(few, [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, beside));
+  });
+
   it('drops, in a frame, the light that would stand at a marker post, and keeps one between posts', () => {
     const probe = frameAt(ROUTE, ORIGIN, 900, { worldCorridor: corridorOf(ORIGIN, []) });
     // A post on the rider's right, well inside the frame's road.
@@ -501,6 +560,228 @@ describe('a light stands clear of what else is beside the road — #4369’s rev
       }
     }
   });
+});
+
+describe('a frame hands the lights everything else it stands beside the road — #4369’s review', () => {
+  type Kind = keyof StandingBesideTheRoad;
+  const KINDS: readonly Kind[] = [
+    'signs',
+    'streets',
+    'markerPosts',
+    'guardRails',
+    'parkedCars',
+    'scatter',
+  ];
+
+  /** Each kind as the frame hands it the view: what the lights must stand clear of. */
+  function besideOf(frame: SceneFrame, kind: Kind): StandingBesideTheRoad {
+    switch (kind) {
+      case 'signs':
+        return { signs: frame.signs };
+      case 'streets':
+        return { streets: frame.streets };
+      case 'markerPosts':
+        return { markerPosts: frame.markerPosts };
+      case 'guardRails':
+        return { guardRails: frame.guardRails };
+      case 'parkedCars':
+        return { parkedCars: frame.parkedCars?.cars };
+      case 'scatter':
+        return { scatter: frame.scatter };
+    }
+  }
+
+  /** Every kind of thing `frame` draws that `light` would stand inside. */
+  function crowdedBy(frame: SceneFrame, light: SignalPost): Kind[] {
+    return KINDS.filter(
+      (kind) =>
+        trafficLightsClearOf(
+          [light],
+          [],
+          UNCACHED_SIDE_ROAD_CLEARANCE,
+          undefined,
+          besideOf(frame, kind),
+        ).length === 0,
+    );
+  }
+
+  /** A ride a frame is taken on: its route, its map less signals, and the rider's place. */
+  interface Ride {
+    readonly profile: RouteProfile;
+    readonly origin: CorridorOrigin;
+    readonly corridor: WorldCorridor;
+    readonly input: Partial<SceneInput>;
+    readonly rider: number;
+  }
+
+  function frameOn(ride: Ride, signalAlongs: readonly number[]): SceneFrame {
+    const start = atStartLine(ride.profile);
+    return sceneFrame({
+      profile: ride.profile,
+      origin: ride.origin,
+      state: { ...start, ride: { ...start.ride, distance: metres(ride.rider) } },
+      ...ride.input,
+      worldCorridor: {
+        ...ride.corridor,
+        signals: signalAlongs.map((along) => signalAt(ride.profile, ride.origin, along)),
+      },
+    });
+  }
+
+  /** Where a light stands, `along` the road: behind the kerb on the rider's right. */
+  function lightAt(ride: Ride, along: number): SignalPost {
+    const road = drawnRoadFrame(ride.profile, ride.origin, along);
+    if (road === undefined) throw new Error('no road');
+    return {
+      along,
+      x: road.x + road.normalX * TRAFFIC_LIGHT_LATERAL_METRES,
+      z: road.z + road.normalZ * TRAFFIC_LIGHT_LATERAL_METRES,
+      y: 0,
+      rotation: Math.atan2(-road.normalZ, road.normalX),
+    };
+  }
+
+  /** Whether `light` stands off every side road and driveway `frame` has. */
+  function offTheirSurfaces(ride: Ride, frame: SceneFrame, light: SignalPost): boolean {
+    return (
+      trafficLightsClearOf(
+        [light],
+        frame.sideRoads,
+        UNCACHED_SIDE_ROAD_CLEARANCE,
+        ride.input.mappedBuildings,
+      ).length === 1
+    );
+  }
+
+  /**
+   * The first place in the frame's road ahead where a light would stand inside
+   * something of `kind` alone, and the first after it where it would stand
+   * clear of everything: the probe frame, with no signal, says.
+   */
+  function placesFor(ride: Ride, kind: Kind): { crowded: number; clear: number } {
+    const probe = frameOn(ride, []);
+    const ends = probe.corridor.centre;
+    const to = Math.min(ride.rider + 250, (ends[ends.length - 1] as { along: number }).along - 20);
+    let crowded: number | undefined;
+    for (let along = ride.rider + 15; along < to; along += 1) {
+      const light = lightAt(ride, along);
+      if (!offTheirSurfaces(ride, probe, light)) continue;
+      const kinds = crowdedBy(probe, light);
+      if (crowded === undefined) {
+        if (kinds.length === 1 && kinds[0] === kind) crowded = along;
+      } else if (kinds.length === 0 && along - crowded >= 3) {
+        return { crowded, clear: along };
+      }
+    }
+    throw new Error(
+      `no light inside ${kind} alone, and then clear, ahead of ${String(ride.rider)} m`,
+    );
+  }
+
+  function pressed(fixture: {
+    readonly profile: RouteProfile;
+    readonly origin: CorridorOrigin;
+    readonly corridor: WorldCorridor;
+  }): Omit<Ride, 'rider'> {
+    const land = landClassMask(fixture.corridor);
+    const urban = urbanClassMap(fixture.corridor, land, fixture.profile);
+    const { plans } = footprintPlans(
+      fixture.corridor,
+      land,
+      fixture.profile,
+      fixture.origin,
+      FOOTPRINT_MAX_VERTICES,
+      urban,
+    );
+    return {
+      ...fixture,
+      input: {
+        landClass: land,
+        mappedBuildings: mappedBuildingsOf(plans),
+        mappedTown: mappedTown(fixture.corridor, plans, urban),
+        parkedCars: true,
+      },
+    };
+  }
+
+  function plainRide(profile: RouteProfile, rider: number): Ride {
+    const origin = corridorOrigin(profile);
+    return { profile, origin, corridor: corridorOf(origin, []), input: {}, rider };
+  }
+
+  /**
+   * A chain-link piece running square to the road at 1 020 m, as a mapped
+   * ground's side fence runs up to the verge: its middle 8.2 m out, its end
+   * 4.2 m out, where `settlements.ts` §`structuresAt` keeps it. Nothing the
+   * fixtures' scenery places stands nearer the road than 4.85 m, so nothing
+   * else of it ever comes within a metre of a light 3.85 m out.
+   */
+  function fencedRide(): Ride {
+    const ride = plainRide(ROUTE, 900);
+    const road = drawnRoadFrame(ROUTE, ORIGIN, 1_020);
+    if (road === undefined) throw new Error('no road');
+    const out = 8.2;
+    const fence = {
+      kind: 'fence' as const,
+      x: road.x + road.normalX * out,
+      y: 0,
+      z: road.z + road.normalZ * out,
+      // Its length along its own +z, `(sin, cos)` of its yaw: square to the road.
+      rotation: Math.atan2(road.normalX, road.normalZ),
+      scale: 1,
+      variant: 0,
+    };
+    return {
+      ...ride,
+      input: {
+        mappedTown: { ...NO_MAPPED_TOWN, chainLinkAt: () => [{ item: fence, along: 1_020 }] },
+      },
+    };
+  }
+
+  const rides: readonly (readonly [Kind, string, () => Ride])[] = [
+    ['signs', 'a road sign before a climb’s bend', () => plainRide(climbBendRoute(), 300)],
+    [
+      'streets',
+      'a city centre’s street furniture',
+      () => ({ ...pressed(cityStreetscapeFixture()), rider: 1_798 }),
+    ],
+    ['guardRails', 'a guard rail up a climb', () => plainRide(hillRoute(), 600)],
+    ['scatter', 'a fence’s end, by its footprint and not its middle', fencedRide],
+  ];
+
+  it.each(rides)(
+    'drops, in a frame, the light that would stand inside %s (%s), and keeps one clear of it',
+    (kind, _, rideOf) => {
+      const ride = rideOf();
+      const { crowded, clear } = placesFor(ride, kind);
+      const inside = frameOn(ride, [crowded + TRAFFIC_LIGHT_SETBACK_METRES]);
+      const unfiltered = trafficLightsAt(
+        ride.profile,
+        ride.origin,
+        scatterSeed(ride.profile),
+        {
+          ...ride.corridor,
+          signals: [signalAt(ride.profile, ride.origin, crowded + TRAFFIC_LIGHT_SETBACK_METRES)],
+        },
+        0,
+        ride.profile.totalDistance,
+        ride.input.landClass ?? NO_LAND_CLASS,
+      );
+      // Non-vacuity: the light was built, and what it stands inside is drawn in
+      // the very frame that drops it, and is of this kind alone.
+      expect(unfiltered).toHaveLength(1);
+      const light = unfiltered[0] as SignalPost;
+      expect(light.along).toBeCloseTo(crowded, 0);
+      expect(crowdedBy(inside, light)).toStrictEqual([kind]);
+      expect(offTheirSurfaces(ride, inside, light)).toBe(true);
+      expect(inside.signalPosts).toStrictEqual([]);
+      // The control, a few metres on: built, and kept.
+      const beyond = frameOn(ride, [clear + TRAFFIC_LIGHT_SETBACK_METRES]);
+      expect(beyond.signalPosts).toHaveLength(1);
+      expect(crowdedBy(beyond, beyond.signalPosts?.[0] as SignalPost)).toStrictEqual([]);
+    },
+  );
 });
 
 /** The module, by its repository path, as `cannot-reach-trainer-testing.ts` reads one. */

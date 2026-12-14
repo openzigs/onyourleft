@@ -78,7 +78,7 @@ import { roadSegmentsNear } from './road-grid';
 import { SIGN_FOOTPRINT, type RoadSign } from './road-signs';
 import type { GuardRailPart } from './roadside-safety';
 import type { ScatterItem } from './scatter';
-import { footprintClearance, type Footprint } from './settlements';
+import { footprintClearance, STRUCTURE_FOOTPRINTS, type Footprint } from './settlements';
 import type { VillageStreet } from './streets';
 import { drawnRoadFrame, ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import { inWater, waterways } from './waterways';
@@ -433,6 +433,32 @@ function toSegment(x: number, z: number, ax: number, az: number, bx: number, bz:
   return Math.hypot(x - (ax + dx * t), z - (az + dz * t));
 }
 
+/** A structure's footprint (`settlements.ts` §`STRUCTURE_FOOTPRINTS`), or `undefined` for a scattered kind. */
+function structureFootprintOf(item: ScatterItem): Footprint | undefined {
+  return Object.hasOwn(STRUCTURE_FOOTPRINTS, item.kind)
+    ? STRUCTURE_FOOTPRINTS[item.kind as keyof typeof STRUCTURE_FOOTPRINTS]
+    : undefined;
+}
+
+/**
+ * The distance in plan from `(x, z)` to a footprint standing at `at`, turned
+ * as `settlements.ts` §`footprintClearance` turns one: nought inside it.
+ */
+function toFootprint(
+  point: { readonly x: number; readonly z: number },
+  at: { readonly x: number; readonly z: number; readonly rotation: number },
+  footprint: Footprint,
+): number {
+  const dx = point.x - at.x;
+  const dz = point.z - at.z;
+  const cos = Math.cos(at.rotation);
+  const sin = Math.sin(at.rotation);
+  const across = Math.abs(dx * cos - dz * sin) - footprint.x;
+  const along = dx * sin + dz * cos;
+  const beyond = Math.max(footprint.back - along, along - footprint.front);
+  return Math.hypot(Math.max(0, across), Math.max(0, beyond));
+}
+
 /** Whether a light's pole stands within {@link TRAFFIC_LIGHT_STANDING_GAP_METRES} of anything in `beside`. */
 function crowded(light: SignalPost, beside: StandingBesideTheRoad): boolean {
   const gap = TRAFFIC_LIGHT_STANDING_GAP_METRES;
@@ -456,7 +482,17 @@ function crowded(light: SignalPost, beside: StandingBesideTheRoad): boolean {
     for (const item of street.furniture) if (near(item.x, item.z, 0)) return true;
   }
   for (const post of beside.markerPosts ?? []) if (near(post.x, post.z, 0)) return true;
-  for (const item of beside.scatter ?? []) if (near(item.x, item.z, 0)) return true;
+  for (const item of beside.scatter ?? []) {
+    // A building, a wall, a hedge or a fence by its whole footprint, which may
+    // reach metres from where it stands; a tree, a shrub, a rock or a post at
+    // its foot, as a light's pole stands beside a street tree's trunk.
+    const footprint = structureFootprintOf(item);
+    if (
+      footprint === undefined ? near(item.x, item.z, 0) : toFootprint(light, item, footprint) < gap
+    ) {
+      return true;
+    }
+  }
   for (const part of beside.guardRails ?? []) {
     const halfX = (part.axisX * part.length) / 2;
     const halfZ = (part.axisZ * part.length) / 2;
@@ -489,6 +525,12 @@ function crowded(light: SignalPost, beside: StandingBesideTheRoad): boolean {
  * rule, by each surface's own existing rule — or within
  * {@link TRAFFIC_LIGHT_STANDING_GAP_METRES} of anything else `beside` the
  * road. The same array where nothing is in the way.
+ *
+ * Given `riderMetres`, and more lights than a frame carries, it checks what
+ * stands beside the road nearest the rider first and stops at
+ * {@link TRAFFIC_LIGHTS_PER_FRAME} kept, in order along the road: the lights
+ * {@link nearestTrafficLights} would keep of the whole answer, without the
+ * check on the ones it would drop (#4369's review).
  */
 export function trafficLightsClearOf(
   lights: readonly SignalPost[],
@@ -496,6 +538,7 @@ export function trafficLightsClearOf(
   clearance: SideRoadClearance,
   buildings: MappedBuildings | undefined,
   beside: StandingBesideTheRoad = NOTHING_BESIDE,
+  riderMetres?: number,
 ): readonly SignalPost[] {
   if (lights.length === 0) return lights;
   const offRoads = boardsClearOfSideRoads(lights, sideRoads, TRAFFIC_LIGHT_FOOTPRINT, clearance);
@@ -511,6 +554,20 @@ export function trafficLightsClearOf(
               SIDE_ROAD_STRUCTURE_MARGIN_METRES,
             ),
         );
+  if (riderMetres !== undefined && offDriveways.length > TRAFFIC_LIGHTS_PER_FRAME) {
+    // A stable sort, as `nearestTrafficLights`' is, so a tie falls the same way.
+    const nearest = offDriveways
+      .slice()
+      .sort(
+        (one, other) => Math.abs(one.along - riderMetres) - Math.abs(other.along - riderMetres),
+      );
+    const capped: SignalPost[] = [];
+    for (const light of nearest) {
+      if (capped.length === TRAFFIC_LIGHTS_PER_FRAME) break;
+      if (!crowded(light, beside)) capped.push(light);
+    }
+    return capped.sort((one, other) => one.along - other.along);
+  }
   const kept = offDriveways.filter((light) => !crowded(light, beside));
   return kept.length === lights.length ? lights : kept;
 }
