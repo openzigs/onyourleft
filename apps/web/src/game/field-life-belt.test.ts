@@ -4,8 +4,8 @@
 /**
  * The field life's shapes and its belt — #3286 (`field-life-shapes.ts`,
  * `three-renderer.ts` §`FieldLifeBelt`), built since the owner's ruling of
- * 2026-11-28 on #3384 from the COMMITTED shapes — Quaternius's cow and sheep
- * and the pipeline's bale (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+ * 2026-11-28 on #3384 from the COMMITTED shapes — since #4387 the cow, the
+ * sheep and the bale the pipeline models (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
  * read off disk by `realistic-bytes-testing.ts`) — and read back off the one
  * mesh the belt fills:
  *
@@ -175,7 +175,7 @@ const JANUARY_20 = { year: 2027, month: 1, day: 20 };
 const APRIL_20 = { year: 2026, month: 4, day: 20 };
 const JULY_1 = { year: 2026, month: 7, day: 1 };
 
-describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () => {
+describe('the shapes — #3286, the modelled cow and sheep since #4387', () => {
   it('carries every shape the view draws, and nothing else, each where its mesh is, with no picture', () => {
     expect([...FACTS.shapes.keys()].sort()).toEqual(
       FIELD_LIFE_NODES.map((node) => node.name).sort(),
@@ -193,7 +193,7 @@ describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () =>
     ).toBeUndefined();
   });
 
-  it('holds every kind, coat, pose and level to its class’s ceiling, the far level a tenth of the near', () => {
+  it('holds every kind, coat, pose and level to its class’s ceiling, the far level a fraction of the near', () => {
     for (const node of FIELD_LIFE_NODES) {
       const each = SHAPES.get(node.name) as FieldLifeShape;
       const ceiling =
@@ -209,11 +209,11 @@ describe('the shapes — #3286, Quaternius’s cow and sheep since #3384', () =>
       expect(each.normal).toHaveLength(each.triangles * 9);
       expect(each.colour).toHaveLength(each.triangles * 9);
     }
-    // The issue's proposal, unchanged by the models.
-    expect(REALISTIC_TRIANGLES.animal).toBe(600);
-    expect(REALISTIC_TRIANGLES['animal-far']).toBe(60);
+    // #4387's ceilings: raised from 600 and 60 for the modelled animals.
+    expect(REALISTIC_TRIANGLES.animal).toBe(1200);
+    expect(REALISTIC_TRIANGLES['animal-far']).toBe(150);
     expect(REALISTIC_TRIANGLES.bale).toBe(60);
-    // Two levels, not one shape twice: the pack's cow is near ten times its far level.
+    // Two levels, not one shape twice: each animal's near level is more than five times its far.
     for (const kind of ANIMALS) {
       expect(shape(kind, 'grazing', 'near').triangles).toBeGreaterThan(
         5 * shape(kind, 'grazing', 'far').triangles,
@@ -396,7 +396,7 @@ describe('the belt — #3286', () => {
     // A quarter turn: its nose, +z in its own frame, points along +x, and its
     // head, held up, is the highest of it.
     expect(topAt).toBeGreaterThan(0.6);
-    // In the pack's own colours, a corner at a time.
+    // In the shape's own colours, a corner at a time.
     expect(attributeOf(belt, 'color')).toStrictEqual(alone.colour);
     belt.dispose();
   });

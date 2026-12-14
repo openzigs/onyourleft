@@ -169,7 +169,7 @@ describe('#3286 field life, read back off the frame', () => {
     // Non-vacuity: a field of herds, both animals, in every pose.
     expect(ANIMALS.length).toBeGreaterThan(20);
     expect(new Set(ANIMALS.map((piece) => piece.kind))).toStrictEqual(new Set(['cow', 'sheep']));
-    // Since #3384's ruling of 2026-11-28 the pack's two poses: none lies down.
+    // Since #3384's ruling of 2026-11-28 two poses: none lies down.
     expect(new Set(ANIMALS.map((piece) => piece.pose))).toStrictEqual(
       new Set(['grazing', 'head-up']),
     );

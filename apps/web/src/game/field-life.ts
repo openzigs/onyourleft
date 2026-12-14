@@ -41,8 +41,8 @@
  *
  * No walk cycle: an animal is grazing (head down) or head up, chosen by its
  * hash. Since the owner's ruling of 2026-11-28 on #3384 the animals are
- * Quaternius's models (`field-life-shapes.ts`), held in those two poses; none
- * lies down.
+ * models (`field-life-shapes.ts`; since #4387 modelled by the asset pipeline),
+ * held in those two poses; none lies down.
  *
  * ## The season is the view's
  *
@@ -150,8 +150,8 @@ export const FIELD_LIFE_NEAR_METRES = 60;
 
 /**
  * How many animals a frame draws at their near level at most: **6**. The rest
- * of {@link FIELD_ANIMALS_MAX} are the far level, the pack's animal cut to
- * about 54 triangles (`field-life-shapes.ts`).
+ * of {@link FIELD_ANIMALS_MAX} are the far level, since #4387 the modelled
+ * animal at 140 triangles (`field-life-shapes.ts`).
  */
 export const FIELD_ANIMALS_NEAR_MAX = 6;
 

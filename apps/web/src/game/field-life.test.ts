@@ -224,7 +224,7 @@ describe('#3286 what a frame is handed', () => {
     expect(new Set(animals.map((piece) => piece.pose))).toStrictEqual(
       new Set(['grazing', 'head-up']),
     );
-    // Since the owner's ruling of 2026-11-28 on #3384, held in the pack's two poses: none lies down.
+    // Since the owner's ruling of 2026-11-28 on #3384, held in two poses: none lies down.
     expect(new Set(animals.map((piece) => piece.heading)).size).toBe(animals.length);
     expect(new Set(animals.map((piece) => fieldLifeLook(piece, 4))).size).toBeGreaterThan(1);
     expect(fieldLifeLook({ look: 7 }, 4)).toBe(3);

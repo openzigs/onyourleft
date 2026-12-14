@@ -8043,9 +8043,9 @@ interface RealisticWorld {
    */
   readonly deliveryCar?: DeliveryCarGeometry;
   /**
-   * The cows, the sheep and the bale in the fields — #3286, since the owner's
-   * ruling of 2026-11-28 on #3384 Quaternius's Farm Animal Pack's
-   * (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`), every shape by its
+   * The cows, the sheep and the bale in the fields — #3286, since #4387
+   * modelled by the asset pipeline (`realistic-assets.ts`
+   * §`REALISTIC_FIELD_LIFE`), every shape by its
    * node's name. Absent where a loader gave a scene without every shape (a
    * test's), and then no field life is drawn: there is no other shape to
    * draw it as.
@@ -20432,10 +20432,10 @@ export interface FieldLifeStats {
  * bale and an autumn ride the same fields baled.
  *
  * Its shapes are the field life's GLB's (`realistic-assets.ts`
- * §`REALISTIC_FIELD_LIFE`, read by {@link fieldLifeShapesOf}): Quaternius's
- * cow and sheep since the owner's ruling of 2026-11-28 on #3384, where they
- * were boxes built in code. So the belt is built only once the realistic
- * world has loaded them.
+ * §`REALISTIC_FIELD_LIFE`, read by {@link fieldLifeShapesOf}): a cow and a
+ * sheep the asset pipeline models since #4387 (Quaternius's from #3384, and
+ * boxes built in code before that). So the belt is built only once the
+ * realistic world has loaded them.
  *
  * Held to `realistic-budget.ts` §`REALISTIC_FIELD_LIFE_TRIANGLES` and
  * §`REALISTIC_FIELD_LIFE_DRAW_CALLS`. No texture, no shadow caster, nothing

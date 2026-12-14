@@ -388,16 +388,26 @@ export const REALISTIC_TRIANGLES: Readonly<
    */
   'chain-link': 180,
   /**
-   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1:
-   * **600**, the issue's proposal. Since the owner's ruling of 2026-11-28 on
-   * #3384, Quaternius's CC0 Farm Animal Pack's cow and sheep, cut to 556 by
-   * the pipeline (`field-life-shapes.ts` §`FIELD_LIFE_SHAPE_TRIANGLES`, 560 at
-   * most). Held by `field-life-belt.test.ts`, which reads every committed
-   * shape off `field_life.glb` and counts.
+   * One grazing animal at its near level — #3286, ADR 0099 D-4 item 1: 600
+   * until #4387, the pack's cow cut to 556. **1 200** since #4387: the owner
+   * judged the pack's animals unrealistic on 2026-12-14, and the cow and the
+   * sheep the pipeline now models (`field-life-shapes.ts`
+   * §`FIELD_LIFE_SHAPE_TRIANGLES`) are 1 082 and 726 — a body, neck and head
+   * smooth enough to read round, four legs with a knee, a hock and a hoof, and
+   * ears, a tail and an udder. Raised to the first round figure over the cow,
+   * and no further: six of them are 6 492 triangles on a frame, about 2 % of
+   * {@link REALISTIC_FRAME_TRIANGLES}. Held by `field-life-belt.test.ts`,
+   * which reads every committed shape off `field_life.glb` and counts.
    */
-  animal: 600,
-  /** The same animal at its far level — #3286: **60**; the pack's animal cut to 54 today. */
-  'animal-far': 60,
+  animal: 1200,
+  /**
+   * The same animal at its far level — #3286: 60 until #4387, the pack's
+   * animal cut to 54, which drew a far sheep as a lump with barely a leg.
+   * **150** since #4387: the modelled animals' far level is 140, a six-sided
+   * body, a neck and a head, and four three-sided legs, so a cow 60 m away
+   * still stands on four legs.
+   */
+  'animal-far': 150,
   /** One round bale, either level — #3286: **60**; the pipeline's 14-sided bale, 52 today. */
   bale: 60,
 };
@@ -1471,24 +1481,27 @@ export const REALISTIC_PARKED_CAR_DRAW_CALLS = 1;
 
 /**
  * The most triangles a frame's field life may add — #3286 (`field-life.ts`):
- * **6 120**, every slot priced at its class's CEILING and not at what is
- * built — `field-life.ts` §`FIELD_ANIMALS_NEAR_MAX` (6) animals at
- * {@link REALISTIC_TRIANGLES}' `animal` (600), the rest of §`FIELD_ANIMALS_MAX`
- * (24) at `animal-far` (60), and §`FIELD_BALES_MAX` (18) bales at `bale` (60).
- * As built, since #3384's models, the worst is 6 × 556 + 24 × 54 + 18 × 52 =
- * 5 568 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the committed
- * shapes), inside this figure.
+ * **11 880** since #4387 (6 120 before it), every slot priced at its class's
+ * CEILING and not at what is built — `field-life.ts`
+ * §`FIELD_ANIMALS_NEAR_MAX` (6) animals at {@link REALISTIC_TRIANGLES}'
+ * `animal` (1 200), the rest of §`FIELD_ANIMALS_MAX` (30), 24, at
+ * `animal-far` (150), and §`FIELD_BALES_MAX` (18) bales at `bale` (60). As
+ * built, since #4387's modelled animals, the worst is 6 × 1 082 + 24 × 140 +
+ * 18 × 52 = 10 788 (`three-renderer.ts` §`fieldLifeWorstTriangles`, on the
+ * committed shapes), inside this figure. The 5 760 it rose by came out of the
+ * fullest frame's headroom: with every term in it, that frame was 290 900 of
+ * 300 000 and is 296 660.
  *
  * ⚠️ **INSIDE {@link REALISTIC_FRAME_TRIANGLES}**, by that constant's own
  * rule: the realistic world's alone. `realistic-budget.test.ts` adds it to the
  * fullest frame the caps allow, a street of parked cars included, and holds
  * the sum; no ceiling was raised to make the room. Since #3384 the shapes are
- * one GLB, `field_life.glb` (about 373 KB of {@link REALISTIC_BUILD_BYTES}),
- * with no texture.
+ * one GLB, `field_life.glb` (about 237 KB of {@link REALISTIC_BUILD_BYTES}
+ * since #4387, 373 KB before it), with no texture.
  *
  * @test-facing held by `realistic-budget.test.ts` and `field-life-belt.test.ts`
  */
-export const REALISTIC_FIELD_LIFE_TRIANGLES = 6_120;
+export const REALISTIC_FIELD_LIFE_TRIANGLES = 11_880;
 
 /**
  * The draw calls a frame's field life may add — #3286: **1**, one merged mesh
