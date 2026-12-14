@@ -8,6 +8,14 @@
  * arithmetic that jsdom can check. What is left for `three-renderer.ts` is only
  * turning the result into pixels.
  *
+ * ⚠️ **One exception, and it is the caller's** (#4363): a ride's moving cars
+ * beside the pacer or a group are remembered from frame to frame — a car
+ * hidden from somebody's way stays hidden, a crossing under way ends as it
+ * began — in the {@link MovingCarMemory} the caller hands in
+ * ({@link SceneInput.movingCarMemory}). No module state holds any of it, so
+ * a frame depends on no other caller's frames, and a frame handed none is a
+ * function of its input alone.
+ *
  * ⚠️ **The three markers are placed here and told apart in the renderer.** This
  * file decides *where* each is; `three-renderer.ts` decides what each looks
  * like. #93's third criterion — that a rider glancing at a bar-mounted phone
@@ -262,11 +270,16 @@ import {
   crossingCarsInReach,
   movingCarsClearOf,
   movingCarTouches,
+  CROSSING_CAR_PACE,
+  CROSSING_REACH_METRES,
+  JUNCTION_CLEAR_METRES,
+  MOVING_CAR_DRAW_METRES,
   MOVING_CAR_LANE_METRES,
   MOVING_CARS_MAX,
   oncomingCarsInReach,
   oncomingCarWillMeet,
   trafficSettingAt,
+  type CrossingInReach,
   type OncomingCar,
   type TrafficSettingAt,
 } from './moving-cars';
@@ -692,6 +705,22 @@ export interface SceneInput {
    * `GameView` asked `sceneFrame` for.
    */
   readonly groupRide?: boolean | undefined;
+  /**
+   * What this ride remembers of its moving cars between frames — #4363
+   * ({@link MovingCarMemory}, made by {@link movingCarMemory}): the cars
+   * hidden from the pacer's or a group's way, kept hidden while in reach, and
+   * what placed each crossing car under way. The caller holds one a ride and
+   * hands the same one to every frame of it: `GameView` makes one as each
+   * ride starts. Nothing else reads or writes it, so a frame depends on the
+   * frames before it through this alone, and never on another caller's.
+   * Absent, a frame remembers nothing, and is a function of its input alone.
+   *
+   * ⚠️ **Optional the UNSAFE way round**, which `check-wiring.mjs` §Limits
+   * names: a ride that forgot it brings a car it hid back into view in the
+   * middle of the road. `GameView.test.tsx` §"#4363" reads it back off what
+   * `GameView` asked `sceneFrame` for.
+   */
+  readonly movingCarMemory?: MovingCarMemory | undefined;
   /**
    * #2973's nearby streets left undrawn: only the route, its junctions'
    * stubs and its overpasses' roads (`nearby-streets.ts`) — the realistic
@@ -1924,15 +1953,62 @@ function movingCarsAllowed(
 }
 
 /**
- * The moving cars a ride with others on the road has hidden — #4363, by the
- * car (an oncoming car by its meeting point, a crossing car by its junction
- * on its lap) — and the road they were hidden on. A hidden car stays hidden
- * while it is in reach, so none comes back into view in the middle of the
- * road once the rider it was hidden for is out of its way. Cleared by a frame
- * with nobody else on the road, so a solo ride's frames are a function of
- * their input alone, as they were.
+ * What one ride remembers of its moving cars from one frame to the next —
+ * #4363. Made by {@link movingCarMemory}, held by whoever draws the ride
+ * (`GameView`, one a ride) and handed in as {@link SceneInput.movingCarMemory}
+ * on each of its frames; never shared, so one caller's frames cannot change
+ * another's. Read and written by {@link placedMovingCars} alone.
  */
-let hiddenCars: { readonly profile: RouteProfile; readonly ids: Set<string> } | undefined;
+export interface MovingCarMemory {
+  held: HeldMovingCars | undefined;
+}
+
+/** What a {@link MovingCarMemory} holds, for the road it was held on. */
+interface HeldMovingCars {
+  readonly profile: RouteProfile;
+  /**
+   * The cars hidden, by the car (an oncoming car by its meeting point, a
+   * crossing car by its junction on its lap): each stays hidden while it is
+   * in reach, on every frame, so none comes back into view in the middle of
+   * the road once whoever it was hidden for is out of its way.
+   */
+  readonly hidden: Set<string>;
+  /** The crossing cars on their path last frame, and how each was placed. @see crossingCarsHeld */
+  crossing: ReadonlyMap<string, HeldCrossing>;
+  /** The crossing cars that have left their path, or are held off it, by their junction. @see crossingCarsHeld */
+  readonly gone: Map<string, number>;
+  /** Last frame's rider's distance, the distance its crossing cars were placed by, and whether anybody else was on the road. */
+  last: { readonly rider: number; readonly front: number; readonly shared: boolean } | undefined;
+}
+
+/** A crossing car on its path, as a ride's memory holds it. @see crossingCarsHeld */
+interface HeldCrossing {
+  /** The distance it was placed by last frame (`moving-cars.ts` §`crossingCarAt`). */
+  readonly front: number;
+  /** Whether it was kept for riders sharing the road (`moving-cars.ts` §`crossingCarKept`). */
+  readonly shared: boolean;
+  /** Its junction's route distance on its lap. */
+  readonly junction: number;
+}
+
+/** A new ride's {@link MovingCarMemory}: nothing held yet. */
+export function movingCarMemory(): MovingCarMemory {
+  return { held: undefined };
+}
+
+/** What `memory` holds for `profile`, afresh where it held another road's or none. */
+function heldFor(memory: MovingCarMemory, profile: RouteProfile): HeldMovingCars {
+  if (memory.held?.profile !== profile) {
+    memory.held = {
+      profile,
+      hidden: new Set(),
+      crossing: new Map(),
+      gone: new Map(),
+      last: undefined,
+    };
+  }
+  return memory.held;
+}
 
 /** A moving car placed, before the frame keeps the nearest: how near the rider, and which car it is. */
 interface PlacedMovingCar {
@@ -1959,7 +2035,7 @@ function pacerLateralAt(lineAt: (along: number) => number, gap: number): (along:
 }
 
 /**
- * `placed` without the cars that are in a drawn rider's way — #4363, the
+ * Hides the cars of `placed` that are in a drawn rider's way — #4363, the
  * owner's ruling of 2026-12-14: a car never looks like it runs over anyone.
  * An oncoming car is yet to pass another rider drawn in its way
  * (`moving-cars.ts` §`oncomingCarWillMeet`) — the pacer where its line, by
@@ -1968,22 +2044,18 @@ function pacerLateralAt(lineAt: (along: number) => number, gap: number): (along:
  * rider's or a cyclist's bicycle this frame (§`movingCarTouches`). The rider
  * of a ride that steers nobody is not looked ahead for: `moving-cars.ts`
  * §`oncomingCarKept` plans for their line. `lineAt` is absent where the
- * riders are drawn down the middle, with no line. Each hidden car is kept in
- * {@link hiddenCars}.
+ * riders are drawn down the middle, with no line. Each car hidden is added to
+ * `ids`, the ride's {@link HeldMovingCars.hidden} or one frame's own.
  */
 function outOfTheWay(
-  profile: RouteProfile,
+  ids: Set<string>,
   placed: readonly PlacedMovingCar[],
   riders: readonly PlacedRider[],
   cyclists: readonly SceneryCyclist[],
   rider: number,
   steered: boolean,
   lineAt: ((along: number) => number) | undefined,
-): readonly PlacedMovingCar[] {
-  if (hiddenCars?.profile !== profile) hiddenCars = { profile, ids: new Set() };
-  const { ids } = hiddenCars;
-  const inReach = new Set(placed.map((each) => each.id));
-  for (const id of ids) if (!inReach.has(id)) ids.delete(id);
+): void {
   for (const each of placed) {
     if (ids.has(each.id)) continue;
     const { oncoming } = each;
@@ -2009,7 +2081,6 @@ function outOfTheWay(
       ids.add(each.id);
     }
   }
-  return ids.size === 0 ? placed : placed.filter((each) => !ids.has(each.id));
 }
 
 /** The last ride's traffic settings, and everything they were read from. @see trafficOf */
@@ -2066,7 +2137,9 @@ const MOVING_PITCH_SPAN_METRES = 2.6;
  * #4363: with others on the road — the pacer, a group — each crossing car is
  * placed by whoever of `riders` leads, and {@link outOfTheWay} hides what is
  * in a drawn rider's or a cyclist's (`cyclists`, {@link placedCyclists}' on
- * the same corridor) way.
+ * the same corridor) way. What a ride remembers from frame to frame — what it
+ * hid, and what placed each crossing under way ({@link crossingCarsHeld}) —
+ * is in the {@link SceneInput.movingCarMemory} its caller hands in.
  *
  * Its own export for {@link placedCyclists}' reason: a test sweeping
  * thousands of rider positions places them without building the scenery.
@@ -2145,14 +2218,15 @@ export function placedMovingCars(
         ...(input.raceBots ?? []).map((bot) => bot.distanceMetres),
       )
     : undefined;
-  const crossing = crossingCarsInReach(
-    { profile, origin },
-    seed,
-    setting,
-    town,
-    junctions,
+  // #4363: what this ride remembers, where its caller holds it a memory.
+  const held =
+    input.movingCarMemory === undefined ? undefined : heldFor(input.movingCarMemory, profile);
+  const crossing = crossingCarsHeld(
+    (at, front, kept) =>
+      crossingCarsInReach({ profile, origin }, seed, setting, town, junctions, at, front, kept),
     rider,
     lead,
+    held,
   );
   if (crossing.length > 0) {
     const ground = routeGround(profile, origin, seed, input.landClass ?? NO_LAND_CLASS);
@@ -2189,19 +2263,131 @@ export function placedMovingCars(
     }
   }
   placed.sort((a, b) => a.distance - b.distance);
-  if (!shared) hiddenCars = undefined;
-  const shown = shared
-    ? outOfTheWay(
-        profile,
-        placed,
-        riders,
-        cyclists,
-        rider,
-        steered,
-        line === undefined ? undefined : lateralAt,
-      )
-    : placed;
+  // #4363: the ride's hidden cars, each forgotten once it is out of reach and
+  // never before: a frame with nobody else on the road brings none back.
+  const hidden = held?.hidden ?? new Set<string>();
+  const inReach = new Set([...placed.map((each) => each.id), ...crossing.map(crossingId)]);
+  for (const id of hidden) if (!inReach.has(id)) hidden.delete(id);
+  if (shared) {
+    outOfTheWay(
+      hidden,
+      placed,
+      riders,
+      cyclists,
+      rider,
+      steered,
+      line === undefined ? undefined : lateralAt,
+    );
+  }
+  const shown = hidden.size === 0 ? placed : placed.filter((each) => !hidden.has(each.id));
   return shown.slice(0, MOVING_CARS_MAX).map((each) => each.car);
+}
+
+/** A crossing car's name in a {@link MovingCarMemory}: its junction, on its lap. */
+function crossingId(car: CrossingInReach): string {
+  return `x${String(car.junction)}`;
+}
+
+/**
+ * How far past a junction the rider is when nothing places its crossing car
+ * any more, metres: `moving-cars.ts` §`crossingCarsInReach`'s reach, which is
+ * measured from the lead, never behind the rider.
+ */
+const CROSSING_GONE_METRES =
+  MOVING_CAR_DRAW_METRES + JUNCTION_CLEAR_METRES + CROSSING_REACH_METRES / CROSSING_CAR_PACE[0];
+
+/**
+ * How much faster than its own pace a crossing car placed behind the lead
+ * drives until it is placed by the lead, as a share of that pace: **1**, so
+ * at most twice its pace, `moving-cars.ts` §`CROSSING_CAR_PACE`'s 0.7 of the
+ * rider's speed doubled — still a car's speed beside a bicycle's.
+ */
+const CROSSING_CATCH_UP = 1;
+
+/**
+ * The crossing cars on their paths this frame — #4363: each placed by `place`
+ * at the rider's distance `rider`, by the distance `front` (where its car is,
+ * `moving-cars.ts` §`crossingCarAt`) and kept for the riders as `shared`
+ * says (§`crossingCarKept`). The frame's own is the `lead`'s, or with nobody
+ * else on the road the rider's; a ride's `held` memory changes that for a
+ * car it holds:
+ *
+ * - **A car on its path last frame keeps its `shared`, and its `front` never
+ *   jumps.** It moves on with the rider, and toward the lead at most
+ *   {@link CROSSING_CATCH_UP} faster: where a ride gains a lead (the pacer, a
+ *   group), a crossing under way speeds up to clear for it rather than jump
+ *   along its path; where a ride loses one, it carries on as far ahead of the
+ *   rider as it was. Placed by the lead, as every car of a ride that had one
+ *   all along is, it stays placed by the lead. One caught short of the lead
+ *   has {@link outOfTheWay}'s last resort, as every car has.
+ * - **A car that has left its path is not placed again** until the rider is
+ *   {@link CROSSING_GONE_METRES} past its junction, when nothing would: by
+ *   the rider's distance, behind a lead's, it may be on its path still.
+ * - **A car is not brought into view part way along its path.** At a frame
+ *   that gained or lost a lead, one already on its path at the frame before
+ *   by the frame's own placing, and not by the old, is held as gone too.
+ *
+ * With no `held`, the frame's own placing, as a frame with nothing to
+ * remember has always had.
+ */
+function crossingCarsHeld(
+  place: (rider: number, front: number, shared: boolean) => readonly CrossingInReach[],
+  rider: number,
+  lead: number | undefined,
+  held: HeldMovingCars | undefined,
+): readonly CrossingInReach[] {
+  const shared = lead !== undefined;
+  const front = lead ?? rider;
+  const byFrame = place(rider, front, shared);
+  if (held === undefined) return byFrame;
+  const { gone, last } = held;
+  for (const [id, junction] of gone) if (rider - junction > CROSSING_GONE_METRES) gone.delete(id);
+  const placings = new Map<string, readonly CrossingInReach[]>([
+    [`${String(front)} ${String(shared)}`, byFrame],
+  ]);
+  const placedBy = (by: number, kept: boolean): readonly CrossingInReach[] => {
+    const key = `${String(by)} ${String(kept)}`;
+    let found = placings.get(key);
+    if (found === undefined) {
+      found = place(rider, by, kept);
+      placings.set(key, found);
+    }
+    return found;
+  };
+  const switched = last !== undefined && last.shared !== shared;
+  // How far the rider moved, and the lead, since the frame before: a lead
+  // gained or lost moves nobody.
+  const rode = last === undefined ? 0 : Math.max(0, rider - last.rider);
+  const led = last === undefined || switched ? 0 : Math.max(0, front - last.front);
+  const toward = (1 + CROSSING_CATCH_UP) * Math.max(rode, led);
+  const out: CrossingInReach[] = [];
+  const onPath = new Map<string, HeldCrossing>();
+  for (const [id, was] of held.crossing) {
+    const by = Math.max(was.front + rode, Math.min(front, was.front + toward));
+    const car = placedBy(by, was.shared).find((each) => crossingId(each) === id);
+    if (car === undefined) {
+      gone.set(id, was.junction);
+      continue;
+    }
+    out.push(car);
+    onPath.set(id, { front: by, shared: was.shared, junction: car.junction });
+  }
+  const before =
+    last === undefined || !switched ? [] : place(last.rider, last.rider + front - rider, shared);
+  for (const car of byFrame) {
+    const id = crossingId(car);
+    if (onPath.has(id) || gone.has(id)) continue;
+    if (before.some((each) => crossingId(each) === id)) {
+      gone.set(id, car.junction);
+      continue;
+    }
+    out.push(car);
+    onPath.set(id, { front, shared, junction: car.junction });
+  }
+  held.crossing = onPath;
+  held.last = { rider, front, shared };
+  out.sort((a, b) => a.distance - b.distance);
+  return out;
 }
 
 /**

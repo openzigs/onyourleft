@@ -50,10 +50,12 @@ import { nearestOnDrawnRoad } from './road-grid';
 import { windingRoute } from './route-fixtures-testing';
 import {
   drawnRiderDistance,
+  movingCarMemory,
   placedCyclists,
   placedMovingCars,
   placedRiders,
   sceneFrame,
+  type MovingCarMemory,
   type PlacedRider,
   type SceneInput,
 } from './scene';
@@ -548,6 +550,8 @@ type PacerPlan = (frame: number) => { readonly rider: number; readonly pacer: nu
 
 function pacerRide(plan: PacerPlan, frames: number, speed = 8): readonly Handed[] {
   const out: Handed[] = [];
+  // One ride, one memory of its cars, as `GameView` holds one.
+  const memory = movingCarMemory();
   for (let frame = 0; frame < frames; frame += 1) {
     const { rider, pacer } = plan(frame);
     out.push(
@@ -555,6 +559,7 @@ function pacerRide(plan: PacerPlan, frames: number, speed = 8): readonly Handed[
         freeRide(ROAD, rider, {
           state: stateAt(ROAD.profile, rider, speed),
           botDistance: metres(pacer),
+          movingCarMemory: memory,
         }),
       ),
     );
@@ -575,6 +580,7 @@ const SINGLE_FILE: readonly GroupPlace[] = [6, 4, 2, -2, -4, -6, -8].map((gap) =
 }));
 
 function groupFrame(
+  memory: MovingCarMemory,
   rider: number,
   bots: readonly GroupPlace[],
   steered: number,
@@ -583,6 +589,7 @@ function groupFrame(
   return handed(
     freeRide(ROAD, rider, {
       state: stateAt(ROAD.profile, rider, speed),
+      movingCarMemory: memory,
       groupRide: true,
       steeredLateral: steered,
       raceBots: bots.map((bot) => ({
@@ -595,10 +602,39 @@ function groupFrame(
   );
 }
 
+/**
+ * A frame with the pacer 40 m up the road and an oncoming car drawn: the
+ * input, its corridor and riders, and the car, which the pacer is not in the
+ * way of — the "last resort" tests stand the pacer's marker on it by hand.
+ */
+function pacerOverAnOncomingCar(): {
+  readonly along: number;
+  readonly input: SceneInput;
+  readonly corridor: ReturnType<typeof roadCorridor>;
+  readonly riders: readonly PlacedRider[];
+  readonly car: MovingCar;
+} {
+  const along = Array.from({ length: 300 }, (_, index) => 300 + index * 10).find((each) =>
+    placedAt(freeRide(ROAD, each)).cars.some((car) => car.kind === 'oncoming'),
+  );
+  if (along === undefined) throw new Error('no frame with an oncoming car');
+  const input = freeRide(ROAD, along, { botDistance: metres(along + 40) });
+  const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
+  const riders = placedRiders(input, corridor);
+  const car = placedMovingCars(input, corridor, riders).find((each) => each.kind === 'oncoming');
+  if (car === undefined) throw new Error('the pacer took the car');
+  return { along, input, corridor, riders, car };
+}
+
 describe('traffic beside the pacer and a group, never over a rider — #4363', () => {
   const STRETCH = 600;
   const frames = Math.round(STRETCH / FRAME_METRES);
   const at = (frame: number, from = 200): number => from + frame * FRAME_METRES;
+  /** One group ride's frames, with one memory of its cars. */
+  const groupRide = (frame: (memory: MovingCarMemory, f: number) => Handed): readonly Handed[] => {
+    const memory = movingCarMemory();
+    return Array.from({ length: frames }, (_, f) => frame(memory, f));
+  };
   const PACER: readonly (readonly [string, readonly Handed[]])[] = [
     ['on the wheel', pacerRide((f) => ({ rider: at(f), pacer: at(f) + 2.5 }), frames)],
     ['level', pacerRide((f) => ({ rider: at(f), pacer: at(f) }), frames)],
@@ -626,21 +662,22 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
         ];
   };
   const GROUP: readonly (readonly [string, readonly Handed[]])[] = [
-    ['single file', Array.from({ length: frames }, (_, f) => groupFrame(at(f), SINGLE_FILE, 0))],
+    ['single file', groupRide((memory, f) => groupFrame(memory, at(f), SINGLE_FILE, 0))],
     [
       'a bot pulling off',
-      Array.from({ length: frames }, (_, f) => groupFrame(at(f, 1_400), PULL_OFF(f), 0)),
+      groupRide((memory, f) => groupFrame(memory, at(f, 1_400), PULL_OFF(f), 0)),
     ],
     [
       'the rider pulled off',
-      Array.from({ length: frames }, (_, f) =>
-        groupFrame(at(f, 2_600), SINGLE_FILE, LANE_OFFSETS_METRES[0] as number, 10),
+      groupRide((memory, f) =>
+        groupFrame(memory, at(f, 2_600), SINGLE_FILE, LANE_OFFSETS_METRES[0] as number, 10),
       ),
     ],
     [
       'two abreast',
-      Array.from({ length: frames }, (_, f) =>
+      groupRide((memory, f) =>
         groupFrame(
+          memory,
           at(f),
           SINGLE_FILE.map((bot, index) => ({ ...bot, lateral: index % 2 === 0 ? 0.55 : -0.55 })),
           0,
@@ -649,8 +686,9 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     ],
     [
       'the rider stopped, the group riding on',
-      Array.from({ length: frames }, (_, f) =>
+      groupRide((memory, f) =>
         groupFrame(
+          memory,
           800,
           SINGLE_FILE.map((bot) => ({ ...bot, gap: bot.gap + f * FRAME_METRES })),
           0,
@@ -745,33 +783,108 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     // Nothing a ride hands the frame puts anybody there — the plan and the look
     // ahead see to that — so the riders and the cyclists are handed in by hand:
     // the pacer's marker stood on an oncoming car, on its own side of the road.
-    const along = Array.from({ length: 300 }, (_, index) => 300 + index * 10).find((each) =>
-      placedAt(freeRide(ROAD, each)).cars.some((car) => car.kind === 'oncoming'),
+    const { along, input, corridor, riders, car } = pacerOverAnOncomingCar();
+    const pacer = riders[1];
+    if (pacer === undefined) throw new Error('no pacer');
+    const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
+    const memory = movingCarMemory();
+    const ridden = { ...input, movingCarMemory: memory };
+    expect(placedMovingCars(ridden, corridor, [riders[0] as PlacedRider, over])).not.toContainEqual(
+      car,
     );
-    if (along === undefined) throw new Error('no frame with an oncoming car');
-    const input = freeRide(ROAD, along, { botDistance: metres(along + 40) });
-    const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
-    const riders = placedRiders(input, corridor);
-    try {
-      const free = placedMovingCars(input, corridor, riders);
-      const car = free.find((each) => each.kind === 'oncoming');
-      if (car === undefined) throw new Error('the pacer took the car');
-      const pacer = riders[1];
-      if (pacer === undefined) throw new Error('no pacer');
-      const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
-      expect(
-        placedMovingCars(input, corridor, [riders[0] as PlacedRider, over]),
-      ).not.toContainEqual(car);
-      // Hidden, it stays hidden with the pacer back where it was.
-      expect(placedMovingCars(input, corridor, riders)).not.toContainEqual(car);
-      // And a cyclist over it does the same, on a ride that hid nothing yet.
-      placedAt(freeRide(ROAD, along));
-      const cyclist = { ...car, headingX: 0, headingZ: 1 } as unknown as SceneryCyclist;
-      expect(placedMovingCars(input, corridor, riders, [cyclist])).not.toContainEqual(car);
-    } finally {
-      // A frame with nobody else on the road forgets what was hidden.
-      placedAt(freeRide(ROAD, along));
+    // Hidden, it stays hidden with the pacer back where it was.
+    expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+    // And a cyclist over it does the same, on a ride that hid nothing yet.
+    const cyclist = { ...car, headingX: 0, headingZ: 1 } as unknown as SceneryCyclist;
+    const fresh = { ...input, movingCarMemory: movingCarMemory() };
+    expect(placedMovingCars(fresh, corridor, riders, [cyclist])).not.toContainEqual(car);
+    // Not vacuous: with nobody over it, the same frame draws it.
+    expect(
+      placedMovingCars({ ...input, movingCarMemory: movingCarMemory() }, corridor, riders),
+    ).toContainEqual(car);
+    expect(along).toBeGreaterThan(0);
+  });
+
+  it('keeps a hidden car hidden on a frame with nobody else on the road, and forgets it once out of reach', () => {
+    // The pacer switched off: the car hidden from its way is still in the
+    // middle of the road, and comes back into view on no frame of the ride.
+    const { along, input, corridor, riders, car } = pacerOverAnOncomingCar();
+    const pacer = riders[1];
+    if (pacer === undefined) throw new Error('no pacer');
+    const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
+    const memory = movingCarMemory();
+    expect(
+      placedMovingCars({ ...input, movingCarMemory: memory }, corridor, [
+        riders[0] as PlacedRider,
+        over,
+      ]),
+    ).not.toContainEqual(car);
+    const alone = freeRide(ROAD, along, { movingCarMemory: memory });
+    const aloneRiders = placedRiders(alone, corridor);
+    expect(placedMovingCars(alone, corridor, aloneRiders)).not.toContainEqual(car);
+    // Nor on the pacer's next frame where it is now out of the car's way.
+    expect(
+      placedMovingCars({ ...input, movingCarMemory: memory }, corridor, riders),
+    ).not.toContainEqual(car);
+    // Out of reach, forgotten: the same place drawn again, on the same ride, has it.
+    const away = freeRide(ROAD, along + 1_000, { movingCarMemory: memory });
+    placedAt(away);
+    expect(placedMovingCars(alone, corridor, aloneRiders)).toContainEqual(car);
+  });
+
+  it('makes one ride’s frames depend on none of another’s — two rides drawn in turn draw what each draws alone', () => {
+    // The pacer 40 m up the road and a group with a bot pulling off, on the
+    // same stretch of the same road: what one hides is in the other's reach.
+    const count = 150;
+    const pacerAt = (memory: MovingCarMemory, f: number): SceneInput =>
+      freeRide(ROAD, 1_400 + f * FRAME_METRES, {
+        botDistance: metres(1_440 + f * FRAME_METRES),
+        movingCarMemory: memory,
+      });
+    const groupAt = (memory: MovingCarMemory, f: number): SceneInput => {
+      const rider = 1_400 + f * FRAME_METRES;
+      const into = f % 100;
+      const bots =
+        into >= 40
+          ? SINGLE_FILE
+          : [
+              ...SINGLE_FILE.slice(1),
+              { gap: 6 - into * 0.4, lateral: LANE_OFFSETS_METRES[0] as number },
+            ];
+      return freeRide(ROAD, rider, {
+        movingCarMemory: memory,
+        groupRide: true,
+        steeredLateral: 0,
+        raceBots: bots.map((bot) => ({
+          distanceMetres: rider + bot.gap,
+          speedMetresPerSecond: 8,
+          lateralMetres: bot.lateral,
+          laidOut: true,
+        })),
+      });
+    };
+    const alone = (frame: (memory: MovingCarMemory, f: number) => SceneInput): Placed[] => {
+      const memory = movingCarMemory();
+      return Array.from({ length: count }, (_, f) => placedAt(frame(memory, f)));
+    };
+    const pacerAlone = alone(pacerAt);
+    const groupAlone = alone(groupAt);
+    const pacerMemory = movingCarMemory();
+    const groupMemory = movingCarMemory();
+    const pacerInTurn: Placed[] = [];
+    const groupInTurn: Placed[] = [];
+    for (let f = 0; f < count; f += 1) {
+      pacerInTurn.push(placedAt(pacerAt(pacerMemory, f)));
+      groupInTurn.push(placedAt(groupAt(groupMemory, f)));
+      // And a third caller, a probe of the same place with no memory, between them.
+      placedAt(freeRide(ROAD, 1_400 + f * FRAME_METRES, { botDistance: metres(1_400) }));
     }
+    expect(pacerInTurn).toEqual(pacerAlone);
+    expect(groupInTurn).toEqual(groupAlone);
+    // Not vacuous: the two rides draw different cars at the same places.
+    expect(pacerAlone.some((frame, f) => frame.cars.length !== groupAlone[f]?.cars.length)).toBe(
+      true,
+    );
   });
 
   it('never brings a hidden car back into view while it is in reach', () => {
@@ -794,6 +907,114 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
       });
     }
     expect(comebacks.slice(0, 3)).toEqual([]);
+  });
+
+  it('moves no crossing car in view along its path at a stroke, nor brings one into view part way along it, when the pacer is switched on or off', () => {
+    // A ride alone, then with the pacer up the road, then alone again: the
+    // lead a crossing car is placed by jumps at each switch. Every crossing
+    // car drawn on two frames running has moved no further than its pace lets
+    // it in a frame; one first drawn is drawn at its path's start, or at the
+    // draw distance, and never twice; one last drawn is drawn at its path's
+    // end, or there.
+    const SWITCH = 60;
+    const ride = (
+      from: number,
+      ahead: number,
+      memory: MovingCarMemory | undefined,
+    ): readonly Placed[] =>
+      Array.from({ length: 3 * SWITCH }, (_, f) => {
+        const rider = from + f * FRAME_METRES;
+        const paced = f >= SWITCH && f < 2 * SWITCH;
+        return placedAt(
+          freeRide(ROAD, rider, {
+            ...(paced ? { botDistance: metres(rider + ahead) } : {}),
+            ...(memory === undefined ? {} : { movingCarMemory: memory }),
+          }),
+        );
+      });
+    /** How far along its cross street from the route a crossing car is, metres. */
+    const offTheRoute = (car: MovingCar): number =>
+      Math.abs(nearestOnDrawnRoad(ROAD.profile, ROAD.origin, car.x, car.z, 80)?.lateral ?? 80);
+    const pops = (frames: readonly Placed[]): readonly string[] => {
+      const found: string[] = [];
+      // Each car that has crossed, and left the frame with room in it.
+      const crossed = new Set<number>();
+      frames.forEach((frame, f) => {
+        const before = frames[f - 1];
+        if (before === undefined) return;
+        const crossingOf = (each: Placed): readonly MovingCar[] =>
+          each.cars.filter((car) => car.kind === 'crossing');
+        for (const car of crossingOf(frame)) {
+          const was = crossingOf(before).find((each) => each.look === car.look);
+          if (was !== undefined) {
+            const moved = Math.hypot(car.x - was.x, car.z - was.z);
+            // CROSSING_CAR_PACE's 0.7 of the rider's frame, twice that while
+            // it catches a lead up (`scene.ts` §`CROSSING_CATCH_UP`), and a bend's give.
+            if (moved > 2 * 0.7 * FRAME_METRES + 0.5) {
+              found.push(`frame ${String(f)}: ${moved.toFixed(1)} m in a frame`);
+            }
+          } else if (crossed.has(car.look)) {
+            found.push(`frame ${String(f)}: a car that had crossed, drawn again`);
+          } else if (
+            before.cars.length < MOVING_CARS_MAX &&
+            offTheRoute(car) < 35 &&
+            Math.hypot(car.x - frame.rider.x, car.z - frame.rider.z) < 140
+          ) {
+            found.push(
+              `frame ${String(f)}: drawn first ${offTheRoute(car).toFixed(1)} m off the route`,
+            );
+          }
+        }
+        for (const was of crossingOf(before)) {
+          if (frame.cars.some((each) => each.look === was.look)) continue;
+          if (frame.cars.length < MOVING_CARS_MAX) crossed.add(was.look);
+          if (
+            frame.cars.length < MOVING_CARS_MAX &&
+            offTheRoute(was) < 35 &&
+            Math.hypot(was.x - before.rider.x, was.z - before.rider.z) < 140
+          ) {
+            found.push(`frame ${String(f)}: gone ${offTheRoute(was).toFixed(1)} m off the route`);
+          }
+        }
+      });
+      return found;
+    };
+    const RIDES = [
+      [400, 120],
+      [520, 120],
+      [640, 60],
+      [1_300, 200],
+      [1_900, 90],
+      [700, 50],
+      [1_000, 70],
+      [2_500, 40],
+    ] as const;
+    let switchedInView = 0;
+    let goneHeld = 0;
+    for (const [from, ahead] of RIDES) {
+      const memory = movingCarMemory();
+      const frames = ride(from, ahead, memory);
+      // What it holds as gone it forgets once nothing would place it again.
+      goneHeld += memory.held?.gone.size ?? 0;
+      placedAt(freeRide(ROAD, from + 3 * SWITCH * FRAME_METRES + 500, { movingCarMemory: memory }));
+      expect(memory.held?.gone.size).toBe(0);
+      expect(
+        pops(frames).slice(0, 3),
+        `${String(from)} m, the pacer ${String(ahead)} m ahead`,
+      ).toEqual([]);
+      for (const f of [SWITCH, 2 * SWITCH]) {
+        const crossing = (frame: Placed | undefined): boolean =>
+          frame?.cars.some((car) => car.kind === 'crossing') === true;
+        if (crossing(frames[f - 1]) && crossing(frames[f])) switchedInView += 1;
+      }
+    }
+    // Not vacuous: crossings under way at the switches, and the same rides
+    // with nothing remembered do jump — the control.
+    expect(switchedInView).toBeGreaterThan(0);
+    expect(goneHeld).toBeGreaterThan(0);
+    expect(
+      RIDES.flatMap(([from, ahead]) => pops(ride(from, ahead, undefined))).length,
+    ).toBeGreaterThan(0);
   });
 
   it('carries cars beside the pacer and in a group ride, and none for the same group frames unsaid', () => {

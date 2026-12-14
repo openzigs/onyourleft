@@ -31,6 +31,14 @@
  * ({@link ONCOMING_CAR_PACE}, {@link CROSSING_CAR_PACE}): a rider who stops
  * holds the traffic, as a held ride holds the people and the cyclists.
  *
+ * ⚠️ **Except beside the pacer and a group** (#4363, below): which car is
+ * DRAWN there also follows from the frames before — a car hidden from
+ * somebody's way stays hidden while in reach, and a crossing under way keeps
+ * what placed it — remembered in the ride's own `scene.ts`
+ * §`MovingCarMemory`, which its caller holds and hands in, never in module
+ * state. Where each car would be is still a function of distance alone; a
+ * solo ride's frames are a function of their input, as they were.
+ *
  * ## Where a car is, by the setting
  *
  * The ridden road's {@link TrafficSetting} at each place ({@link trafficSettingAt}):
@@ -77,7 +85,7 @@
  *
  * The owner's ruling of 2026-12-14: **a car must never look like it runs over
  * anyone** — the rider, the pacer, a bot, a ghost or a scenery cyclist. With
- * other riders on the road three things change:
+ * other riders on the road:
  *
  * - **A crossing car gives way to whoever is in front.** It is placed by the
  *   *lead* drawn rider's distance ({@link crossingCarsInReach}'s `lead`), not
@@ -97,7 +105,12 @@
  *   hides a car that
  *   will pass one too near, and, the last resort, one that touches anybody
  *   ({@link movingCarTouches}). Once hidden, a car stays hidden while it is in
- *   reach, so none comes back into view in the middle of the road.
+ *   reach, so none comes back into view in the middle of the road — on every
+ *   frame of the ride, one with nobody else on the road too.
+ * - **A crossing under way ends as it began.** A ride that gains a lead or
+ *   loses one would move every crossing car's `front` at a stroke;
+ *   `scene.ts` §`crossingCarsHeld` keeps each car on its path placed by what
+ *   placed it, and never brings one into view part way along its path.
  *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message.
  *
@@ -1119,6 +1132,8 @@ export interface CrossingInReach extends CrossingPose {
  * included: each car is then placed by where the lead is drawn, so it has
  * left the carriageway before the front rider is {@link JUNCTION_CLEAR_METRES}
  * short of its junction, and kept as {@link crossingCarKept}'s `shared` says.
+ * `shared` says so apart from `lead` for `scene.ts` §`crossingCarsHeld`,
+ * which places a car kept for the rider alone by a lead it is catching up.
  */
 export function crossingCarsInReach(
   road: RiddenRoad,
@@ -1128,6 +1143,7 @@ export function crossingCarsInReach(
   junctions: readonly Junction[],
   rider: number,
   lead?: number,
+  shared: boolean = lead !== undefined,
 ): readonly CrossingInReach[] {
   if (junctions.length === 0) return [];
   const { profile, origin } = road;
@@ -1142,7 +1158,7 @@ export function crossingCarsInReach(
     const laps = lap > 0 ? Math.round((front - each.along) / lap) : 0;
     const junction = each.along + laps * lap;
     if (Math.abs(junction - front) > reach) return;
-    const car = crossingCarKept(road, seed, setting, town, junctions, index, lead !== undefined);
+    const car = crossingCarKept(road, seed, setting, town, junctions, index, shared);
     if (car === undefined) return;
     const s = crossingCarAt(car, junction, front);
     if (s < car.from || s > car.to) return;

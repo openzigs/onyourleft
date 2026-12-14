@@ -141,7 +141,7 @@ import {
 import { DEFAULT_RIDING_POSITION, rideConditionsFor, type RidingPosition } from './rider';
 import { pacerBodyFor } from './rider-body';
 import { FramePacer } from './frame-pacer';
-import { sceneFrame } from './scene';
+import { movingCarMemory, sceneFrame, type MovingCarMemory } from './scene';
 import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
@@ -2716,6 +2716,13 @@ function GameScreen({
     | undefined
   >(undefined);
   const simulationRef = useRef<GameSimulation | undefined>(undefined);
+  /**
+   * #4363: what this ride's moving cars remember from frame to frame
+   * (`scene.ts` §`MovingCarMemory`), made afresh as each ride starts and
+   * handed to every frame of it, so no other ride's frames, and no other
+   * caller of `sceneFrame`, can change what this one draws.
+   */
+  const movingCarMemoryRef = useRef<MovingCarMemory>(movingCarMemory());
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
@@ -3983,6 +3990,7 @@ function GameScreen({
         ...(withDraftRef.current ? offeredDraft : {}),
       });
       simulationRef.current = simulation;
+      movingCarMemoryRef.current = movingCarMemory();
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
         openRoad === undefined ? { profile, origin: 0 } : { ...openRoad.view, follower: openRoad };
@@ -6018,6 +6026,8 @@ function GameScreen({
           // #4363: a group ride's frame, the one ride that draws bots and
           // steers the rider that the two above may put anything on the road for.
           groupRide: racing === undefined && grouping !== undefined,
+          // #4363: and this ride's own memory of its cars, the same every frame.
+          movingCarMemory: movingCarMemoryRef.current,
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is

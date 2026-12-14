@@ -2522,7 +2522,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ride too — a crossing car is placed by the LEAD rider,
                         and an oncoming car is hidden before it meets anybody
                         in its way (`scene.ts` §`outOfTheWay`, latched while in
-                        reach). Drawn by §`ParkedCarBelt` in
+                        reach). What a ride remembers between frames — the
+                        cars hidden, what placed each crossing under way
+                        (§`crossingCarsHeld`) — is the caller's
+                        `SceneInput.movingCarMemory`, one a ride in `GameView`,
+                        never module state. Drawn by §`ParkedCarBelt` in
                         its one call, ≤ `MOVING_CARS_MAX` (3), each with its
                         wheels and in a parked car's place, so the belt's worst
                         frame is #3278's; pose by `deliveryCarPose`, baked on
