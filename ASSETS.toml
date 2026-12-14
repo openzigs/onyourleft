@@ -2941,6 +2941,18 @@ tool = "Node.js 26.13.0, pmtiles 4.5.0"
 # and the `sha256` and `inputsha256` that script prints (D-6.3); #4335 shipped
 # none, and #4336 to #4345 add one each.
 
+[[asset]]
+path = "apps/web/src/game/presets/data/tunnel-of-trees.json"
+source = "This project's own basemap archive (ADR 0062), built from OpenStreetMap (OpenStreetMap contributors, ODbL 1.0); heights from the USGS 3D Elevation Program (public domain); made by the committed authoring script (#4340)"
+licence = "ODbL-1.0"
+read = "2026-12-14"
+sha256 = "7a4f89b32dd84847b0d35d1c85a0e4c5db9ee30f2d1a07878bac9758a84ab17c"
+modified = "the archive's street lines round the route, clipped to their tiles and joined into one line along the road from its start to its end, keeping no OSM identifier and no name; heights sampled from USGS 3DEP at every point and ramped across bridges and tunnels (ADR 0112 D-7, D-10.1)"
+input = "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles"
+inputsha256 = "83d8e3f0a4587fa8ef84806096b6fbda19563eec16b53275d9248eadbf3695db"
+script = "apps/web/tools/presets/author-preset.ts"
+tool = "Node.js 26.13.0, pmtiles 4.5.0"
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under
