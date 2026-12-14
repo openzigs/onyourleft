@@ -105,6 +105,7 @@ import { corridorOrigin, type CorridorOrigin } from '../game/terrain';
 import { gameTrainerPortOver } from '../game/trainer-port';
 import { urbanClassMap } from '../game/urban-class';
 import { writeRealisticWorldChoice } from '../game/world-preference';
+import { REALISTIC_LOADING_TEXT } from '../game/realistic-start';
 import type { WorldCorridor } from '../game/world-data/corridor';
 import { athleteKeysFrom, syncWithInstance, type SyncTransport } from '../instance/sync';
 import { rideSummaryOf, type RideSummaryStore } from '../ride-analysis/ride-summary';
@@ -502,6 +503,16 @@ async function rideFor(signal: AbortSignal, course: Course): Promise<Ridden> {
     await Promise.resolve();
   });
   await settle();
+  // #4362: a realistic ride waits for its first frame to be prepared, at the
+  // press's instant, so the scripted frames below are the ride's own.
+  for (
+    let held = 0;
+    held < 10 && (mounted.container.textContent ?? '').includes(REALISTIC_LOADING_TEXT);
+    held += 1
+  ) {
+    await pump(0);
+    await settle();
+  }
   const frameMs = course.frameMs ?? FRAME_MS;
   for (let index = 0; index < (FRAMES * FRAME_MS) / frameMs; index += 1) {
     await pump(frameMs);

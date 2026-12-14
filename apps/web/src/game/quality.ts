@@ -1390,7 +1390,14 @@ export const INITIAL_REALISTIC_QUALITY: WorldQualityState = {
  * frame is `prepare`'s**, drawn into one pixel before any is shown
  * (`GameView.tsx` §`prepareRoundRef`), so the frames this window ignores are
  * mostly the wait for it, in which nothing is drawn; the window is kept for
- * whatever a warm-up does not reach. ⚠️ **That the swap was what
+ * whatever a warm-up does not reach. ⚠️ **Since #4362 there is no swap**: a
+ * realistic ride waits for its world on a loading screen, the view is handed
+ * it before its first frame, and the ride starts once that frame is prepared
+ * — so the frames ignored are the ride's first, drawn with everything
+ * uploaded. The window stays, unchanged, as cheap insurance against what a
+ * warm-up does not reach; the realistic report (`realistic-report.ts`) still
+ * records what those frames cost, so a tablet reading can retire it.
+ * ⚠️ **That the swap was what
  * took the Pixel 8 out of realism is NOT what was measured**: the owner's
  * 2026-11-06 reading on #2289 put load-phase pressure at a peak of 3 of 30,
  * and the heat forecast, since removed from the ladder, was the cause. This
@@ -1419,7 +1426,9 @@ export const REALISTIC_SETTLING_SAMPLES = SUSTAINED_SAMPLES;
  * #2289. The ladder is not fed at all: what the view draws meanwhile is the
  * stylised world (`three-renderer.ts` §`#applyWorld`), and its frame times say
  * nothing about the realistic one. {@link realisticWorldArrived} starts the
- * settling.
+ * settling. ⚠️ Since #4362 the world has arrived before the view is built,
+ * so this holds only from the press until the view is handed the world,
+ * before any frame is drawn.
  */
 export const ARRIVING_REALISTIC_QUALITY: WorldQualityState = {
   ...INITIAL_REALISTIC_QUALITY,
@@ -1433,34 +1442,6 @@ export const ARRIVING_REALISTIC_QUALITY: WorldQualityState = {
  */
 export function realisticWorldArrived(state: WorldQualityState): WorldQualityState {
   return state.realistic ? { ...state, settling: REALISTIC_SETTLING_SAMPLES } : state;
-}
-
-/**
- * How long a realistic world may arrive before the ladder is fed anyway, from
- * the moment the load starts — #2289's review. A load that never settles would
- * otherwise leave {@link ARRIVING_REALISTIC_QUALITY} in place for the whole
- * ride, and a device that is slow on the stylised world it draws meanwhile
- * would never be stepped down. Generous on purpose: the ~33 MiB set on a slow
- * connection takes tens of seconds, and two minutes is several times that. The
- * frame thresholds are not touched.
- */
-export const REALISTIC_ARRIVAL_LIMIT_MS = 120_000;
-
-/**
- * The state once {@link REALISTIC_ARRIVAL_LIMIT_MS} has passed since the load
- * started with the world still arriving: the ladder is fed from the next
- * sample, with no settling window, because no world was swapped in. Any other
- * state is returned as it is.
- */
-export function realisticArrivalLapsed(
-  state: WorldQualityState,
-  msSinceLoadStart: number,
-): WorldQualityState {
-  return state.realistic &&
-    state.settling === Number.POSITIVE_INFINITY &&
-    msSinceLoadStart >= REALISTIC_ARRIVAL_LIMIT_MS
-    ? { ...state, settling: 0 }
-    : state;
 }
 
 /**

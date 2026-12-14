@@ -136,6 +136,7 @@ import { gameTrainerPortOver, type GameTrainerPort, type GradientTrainer } from 
 import { urbanClassMap } from './urban-class';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
 import { REALISTIC_WORLD_STORAGE_KEY, writeRealisticWorldChoice } from './world-preference';
+import { REALISTIC_LOADING_TEXT } from './realistic-start';
 import { endRideAnswer } from './end-ride-testing';
 
 /**
@@ -3364,6 +3365,16 @@ describe('a built-in levelâ€™s parked cars change nothing the trainer is sent â€
     );
     await settle();
     await clickThrough(buttonStarting('Ride '));
+    // #4362: the realistic ride waits for its first frame to be prepared, at
+    // the press's instant, so the scripted frames below are the ride's own.
+    for (
+      let held = 0;
+      held < 10 && document.body.textContent?.includes(REALISTIC_LOADING_TEXT);
+      held += 1
+    ) {
+      await pump(0);
+      await settle();
+    }
     if (frameMs === FRAME_MS) {
       let index = 0;
       for (const step of frameSteps(fine)) {

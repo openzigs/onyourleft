@@ -88,7 +88,6 @@ import {
   keepsShadowMap,
   nextWorldQuality,
   qualitySettings,
-  realisticArrivalLapsed,
   realisticWorldArrived,
   readShadowMapChoice,
   rungFor,
@@ -106,12 +105,15 @@ import {
   rideStoppedText,
   type RideMode,
 } from './ride-fault';
-import {
-  REALISTIC_WORLD_LEFT_NOTICE,
-  realisticWorldNotice,
-  type RealisticWorldOutcome,
-} from './realistic-assets';
+import { REALISTIC_WORLD_LEFT_NOTICE, realisticWorldNotice } from './realistic-assets';
 import { writeRealisticReport } from './realistic-report';
+import {
+  REALISTIC_LOADING_TEXT,
+  SIMPLE_WORLD_OFFERED_AFTER_MS,
+  START_SIMPLE_TEXT,
+  worldWait,
+  type WorldWait,
+} from './realistic-start';
 import { RealisticWatch } from './realistic-watch';
 import { readDraftReadingChoice } from './draft-preference';
 import { readSoloDraftChoice } from './solo-draft-preference';
@@ -1018,6 +1020,22 @@ export const RIDE_NOT_RECORDED_TEXT = {
 /** Why this ride's recording did not start, if it did not — #2381. @see RIDE_NOT_RECORDED_TEXT */
 type NotRecordedAs = GameNotRecordedReason | 'failed';
 
+/**
+ * Starts a game ride's recording through the one way the game starts one
+ * (`trainer-port.ts` §`recordGameRide`) and says why not, if not — #2381. A
+ * start that fails or throws leaves the ride unrecorded, and the ride still
+ * starts. #4362: a function because a realistic ride held for its first
+ * frame starts its recording when it starts, not at the press.
+ */
+async function recordGameRideAs(trainer: GameTrainerPort): Promise<NotRecordedAs | undefined> {
+  if (trainer.recordGameRide === undefined) return undefined;
+  try {
+    return (await trainer.recordGameRide()) ? undefined : (trainer.whyNotRecording?.() ?? 'failed');
+  } catch {
+    return 'failed';
+  }
+}
+
 /** How the last game ride was ended, as the picker says it — #2349. */
 type RideEndedAs = 'saved' | 'not-saved' | 'discarded' | 'not-deleted' | 'not-recorded';
 
@@ -1045,6 +1063,34 @@ export const RIDE_ENDED_LABEL: Readonly<Record<RideEndedAs, string>> = {
   'not-deleted': 'Not deleted',
   'not-recorded': 'Ride ended',
 };
+
+/**
+ * The screen a realistic ride waits on — #4362, the owner's ruling of
+ * 2026-12-14. Drawn over the whole stage, so no world is seen until the
+ * realistic one is ready (`realistic-start.ts` says how the wait runs). Its
+ * sentence is a polite live region; the bar is indeterminate, because the
+ * load reports no progress of its own. The way off it is offered only once
+ * the wait has been long, and the wait goes on behind it.
+ */
+function RealisticLoading({
+  simpleOffered,
+  onSimple,
+}: {
+  readonly simpleOffered: boolean;
+  readonly onSimple: () => void;
+}): JSX.Element {
+  return (
+    <div className="oyl-game__loading">
+      <p role="status">{REALISTIC_LOADING_TEXT}</p>
+      <progress aria-label={REALISTIC_LOADING_TEXT} />
+      {simpleOffered ? (
+        <button type="button" className="oyl-button" onClick={onSimple}>
+          {START_SIMPLE_TEXT}
+        </button>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * The picker's one sentence about the ride that just ended — #2349. Live,
@@ -2298,12 +2344,6 @@ function GameScreen({
    */
   const realisticWatchRef = useRef<RealisticWatch | undefined>(undefined);
   /**
-   * The loop clock's reading when this ride's realistic load started, or
-   * undefined for a ride that has not started one — #2289's review.
-   * @see REALISTIC_ARRIVAL_LIMIT_MS
-   */
-  const arrivingSinceRef = useRef<number | undefined>(undefined);
-  /**
    * The kit colour THIS ride is drawn in — #623. Read when the ride starts, as
    * the mass is, and handed to the view when the view exists: the view may be
    * built after `start`, because `three` arrives asynchronously.
@@ -2336,6 +2376,39 @@ function GameScreen({
    * (ADR 0026 D-7).
    */
   const realisticWantedRef = useRef(false);
+  /**
+   * The loading screen a realistic ride waits on, while it is up, and whether
+   * it offers the simple world yet — #4362. `undefined` on every other screen.
+   * @see RealisticLoading
+   */
+  const [worldLoading, setWorldLoading] = useState<{ readonly simpleOffered: boolean } | undefined>(
+    undefined,
+  );
+  /**
+   * The wait the loading screen is on, in either stage — #4362. Its button and
+   * `teardown` end it; the load (stage 1) and the loop (stage 2) end it too.
+   * @see realistic-start.ts
+   */
+  const worldWaitRef = useRef<WorldWait | undefined>(undefined);
+  /**
+   * Stage 2 of the wait: the ride is built and the loop runs, and the ride
+   * has NOT started — #4362. While this is set the loop builds and prepares
+   * the first frame and nothing else: no step, no grade, no countdown, nothing
+   * to the recording. `begin` clears it once the recording has started.
+   */
+  const worldHeldRef = useRef<WorldWait | undefined>(undefined);
+  /** The timer that offers the simple world, while one is running — #4362. */
+  const simpleOfferRef = useRef<number | undefined>(undefined);
+  /**
+   * The renderer THIS ride's press loaded for its loading screen, and whether
+   * the realistic world loaded with it — #4362. The loop builds the view from
+   * it and hands the view the loaded world at once, rather than asking for
+   * either again: one load a ride, as before. `undefined` for a ride that
+   * loaded nothing at its press.
+   */
+  const pressLoadedRef = useRef<
+    { readonly renderer: GameRenderer; readonly world: boolean } | undefined
+  >(undefined);
   /**
    * What the rider is told about the world they are riding in, and the ride
    * time at which it was first shown — #475. `undefined` for a ride in the
@@ -2903,13 +2976,14 @@ function GameScreen({
    * not count its first house until the realistic world has loaded or has
    * failed to load, so no house is scored or missed in the stylised world drawn
    * while the town arrives. Set at the press, for a realistic ride only, and
-   * taken once by {@link beginWaitingRound}: when the load settles either way,
-   * or when the arrival window lapses (`quality.ts`
-   * §`REALISTIC_ARRIVAL_LIMIT_MS`), so a load that never settles does not hold
-   * the round for the whole ride. (The ladder cannot leave realism before
-   * either: it is not fed while the world arrives.) It begins from where the
-   * rider is then (`targets.ts` picks the houses ahead of them), and a ride
-   * ended first has begun no round, so its week is as it was.
+   * taken once by {@link beginWaitingRound}. ⚠️ Since #4362 a realistic ride
+   * waits for its town on the loading screen, before it is built, so the
+   * wait this holds is short: the round begins when the view is handed the
+   * loaded town, before the ride's first frame — or, failing a view, when
+   * `three` fails to arrive, or when the rider starts in the simple world.
+   * It begins from where the rider is then (`targets.ts` picks the houses
+   * ahead of them), and a ride ended first has begun no round, so its week
+   * is as it was.
    */
   const deliveryWaitingRef = useRef<(() => void) | undefined>(undefined);
   /** What is still to be said about the round, offered on every call until said (#1812). */
@@ -3324,6 +3398,17 @@ function GameScreen({
     // ride just as surely as one who pressed the button — validation 0002 L7.
     gradientRef.current?.stop();
     gradientRef.current = undefined;
+    // #4362: a ride still on its loading screen ends having started nothing.
+    // Its wait is ended, so `begin` returns from it rather than starting the
+    // ride; the files still arriving are kept for the visit, as any loaded
+    // realistic world is (`three-renderer.ts` §`loadRealisticWorldOnce`).
+    const neverStarted = worldHeldRef.current !== undefined;
+    worldHeldRef.current = undefined;
+    worldWaitRef.current?.end({ kind: 'left' });
+    worldWaitRef.current = undefined;
+    window.clearTimeout(simpleOfferRef.current);
+    simpleOfferRef.current = undefined;
+    setWorldLoading(undefined);
     // #2896: an open-world ride's reads end with the ride, as they do when
     // the screen is left (the effect that opens the session). After the
     // gradient's release, which is first for #362's reason above.
@@ -3345,8 +3430,10 @@ function GameScreen({
       // #1312: the lap the rider was part-way round is a PART lap of the
       // recording, stated as one and never as a slow lap — or, on the line,
       // nothing but that no lap is open any more.
+      // #4362: and no lap at all of a ride that never started, whose line was
+      // never crossed.
       const course = courseRef.current;
-      if (course !== undefined) {
+      if (course !== undefined && !neverStarted) {
         trainerPortRef.current?.courseLine?.(
           courseEndEvent(course, simulationRef.current.state.ride.distance),
         );
@@ -3844,6 +3931,83 @@ function GameScreen({
       // it switches the pacer off with the group on.
       const groupChoice =
         raceChoice === undefined && !deliveryWanted && roomId === undefined ? groupRide : undefined;
+      // #2362, the owner's ruling of 2026-11-08 on PR #2378: a built-in level
+      // rides in the realistic world for this ride only, whatever Settings
+      // chose, and the choice is never written. Where that world cannot load,
+      // D-7's fallback below says so, as for any realistic ride.
+      const realisticAsked = onLevel || readRealisticWorldChoice(deviceStorage());
+      // #4362, the owner's ruling of 2026-12-14: a realistic ride starts in
+      // the realistic world, or in the stylised one by the rider's word or
+      // D-7's fallback — never in the stylised world with the realistic one
+      // swapped in under a running ride (#475's way until then). Stage 1 of the
+      // wait (`realistic-start.ts`): the renderer and the world's files, on the
+      // loading screen, BEFORE anything below is built, recorded or asked of
+      // the trainer. Only where something can draw it: with no renderer the
+      // ride starts as it always did, and no loading screen is shown.
+      let realistic = realisticAsked;
+      pressLoadedRef.current = undefined;
+      /** D-7's notice for a ride whose realistic world did not load. */
+      let fellBack: string | undefined;
+      /** Stage 2's wait, for a ride whose world loaded. */
+      let held: WorldWait | undefined;
+      const loadRenderer = props.renderer;
+      if (realisticAsked && loadRenderer !== undefined) {
+        const files = worldWait();
+        worldWaitRef.current = files;
+        setWorldLoading({ simpleOffered: false });
+        window.clearTimeout(simpleOfferRef.current);
+        simpleOfferRef.current = window.setTimeout(() => {
+          simpleOfferRef.current = undefined;
+          setWorldLoading((shown) => (shown === undefined ? shown : { simpleOffered: true }));
+        }, SIMPLE_WORLD_OFFERED_AFTER_MS);
+        // #2289's review: a load that REJECTS takes D-7's fallback too, as a
+        // failed one does — and so does a renderer that does not arrive.
+        let arrivedRenderer: GameRenderer | undefined;
+        void (async () => {
+          try {
+            const renderer = await loadRenderer();
+            arrivedRenderer = renderer;
+            // Left, or started in the simple world, while `three` arrived:
+            // the world's files are never asked for. ⚠️ Once asked, a fetch
+            // runs to its end — the loaders take no abort — and the world is
+            // kept for the visit (`three-renderer.ts` §`loadRealisticWorldOnce`),
+            // so it is nothing this ride waits on or starts.
+            if (worldWaitRef.current !== files) return;
+            const outcome = await renderer.loadRealisticWorld();
+            files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
+          } catch (error: unknown) {
+            files.end({
+              kind: 'failed',
+              outcome: { loaded: false, offline: false, detail: String(error) },
+            });
+          }
+        })();
+        const ended = await files.ended;
+        // #509: the rider may have left while the world arrived. `teardown`
+        // ended the wait, and nothing below has started.
+        if (unmountedRef.current || ended.kind === 'left' || worldWaitRef.current !== files) {
+          return;
+        }
+        pressLoadedRef.current =
+          arrivedRenderer === undefined
+            ? undefined
+            : { renderer: arrivedRenderer, world: ended.kind === 'loaded' };
+        if (ended.kind === 'loaded') {
+          // Stage 2: the loading screen stays up until the first frame is prepared.
+          held = worldWait();
+          worldWaitRef.current = held;
+        } else {
+          // D-7's fallback, said; or the rider's own *Start in the simple
+          // world*, which is not news to them. The stylised world from the
+          // start, either way, and no loading screen.
+          realistic = false;
+          fellBack = ended.kind === 'failed' ? realisticWorldNotice(ended.outcome) : undefined;
+          worldWaitRef.current = undefined;
+          window.clearTimeout(simpleOfferRef.current);
+          simpleOfferRef.current = undefined;
+          setWorldLoading(undefined);
+        }
+      }
       // #2381, the owner's ruling of 2026-11-08: a game ride is RECORDED by
       // default, through the one way the game starts a recording
       // (`trainer-port.ts` §`recordGameRide`, the ride controller's
@@ -3858,26 +4022,18 @@ function GameScreen({
       // as one with no recording was before: the ride still starts.
       // #2381 (the owner's ruling, item 3): a start that fails is SAID, on
       // the HUD's notice cell and once through its one region.
+      // #4362: and a realistic ride held for its first frame starts it when
+      // the ride starts (below), never on the loading screen.
       let unrecorded: NotRecordedAs | undefined;
-      if (roomId === undefined && props.trainer?.recordGameRide !== undefined) {
-        try {
-          unrecorded = (await props.trainer.recordGameRide())
-            ? undefined
-            : (props.trainer.whyNotRecording?.() ?? 'failed');
-        } catch {
-          unrecorded = 'failed';
-        }
+      const recorder = props.trainer;
+      if (held === undefined && roomId === undefined && recorder?.recordGameRide !== undefined) {
+        unrecorded = await recordGameRideAs(recorder);
         // #509: the rider may have left while the recording started. It runs
         // on, as one started on the Ride screen does, which is where it is.
         if (unmountedRef.current) {
           return;
         }
       }
-      // #2362, the owner's ruling of 2026-11-08 on PR #2378: a built-in level
-      // rides in the realistic world for this ride only, whatever Settings
-      // chose, and the choice is never written. Where that world cannot load,
-      // D-7's fallback below says so, as for any realistic ride.
-      const realistic = onLevel || readRealisticWorldChoice(deviceStorage());
       realisticWantedRef.current = realistic;
       // #623: the rider's kit colour, read at the start of the ride and held
       // for it, like the mass below. A view left from a previous ride is
@@ -3908,14 +4064,16 @@ function GameScreen({
       // arrived and settled. @see quality.ts REALISTIC_SETTLING_SAMPLES
       qualityRef.current = realistic ? ARRIVING_REALISTIC_QUALITY : STYLISED_START;
       realisticWatchRef.current = realistic ? new RealisticWatch() : undefined;
-      arrivingSinceRef.current = undefined;
       setQualityLevel(INITIAL_QUALITY.level);
       setRealisticRung(realistic);
-      setWorldNotice(undefined);
+      // #4362: D-7's notice from the ride's first second, for a world that did not load.
+      setWorldNotice(fellBack === undefined ? undefined : { text: fellBack, from: 0 });
       // #3404: a new ride starts with no fault said of the last.
       setModeEnded(undefined);
       setRideStopped(undefined);
-      shadowMapRef.current = !realistic && readShadowMapChoice(deviceStorage());
+      // #4362: a ride that asked for realism and fell back lands where D-7's
+      // fallback always landed — the stylised top, with no map.
+      shadowMapRef.current = !realisticAsked && readShadowMapChoice(deviceStorage());
       // #3401: and an iPhone or iPad starts at 0.67 unless it stored its own.
       renderScaleCapRef.current = startingRenderScaleCap(deviceStorage(), {
         shell: shellKind(platformCapacitor()),
@@ -4093,7 +4251,8 @@ function GameScreen({
       lapOwedRef.current = undefined;
       setLapNotice(undefined);
       setRideLaps([]);
-      if (!onOpenWorld) props.trainer?.courseLine?.({ kind: 'started' });
+      // #4362: a ride held for its first frame begins its lap when it starts.
+      if (!onOpenWorld && held === undefined) props.trainer?.courseLine?.({ kind: 'started' });
       // ⚠️ #362: the line that makes #90's whole gradient path reachable from a
       // ride. `createSimulationDriver` and `createSimulationWriter` were both
       // written, both unit-tested and both green, and nothing under `apps/`
@@ -4146,11 +4305,14 @@ function GameScreen({
       replansOffOwedRef.current = false;
       mayStopSaidRef.current = false;
       // #2381: this ride's own answer, and never the last ride's.
-      setNotRecorded(unrecorded);
-      notRecordedOwedRef.current =
-        unrecorded === undefined
-          ? undefined
-          : `${RIDE_NOT_RECORDED_TEXT.label}: ${RIDE_NOT_RECORDED_TEXT[unrecorded]}`;
+      const sayUnrecorded = (why: NotRecordedAs | undefined): void => {
+        setNotRecorded(why);
+        notRecordedOwedRef.current =
+          why === undefined
+            ? undefined
+            : `${RIDE_NOT_RECORDED_TEXT.label}: ${RIDE_NOT_RECORDED_TEXT[why]}`;
+      };
+      sayUnrecorded(unrecorded);
       gradientRef.current =
         found.control === undefined
           ? undefined
@@ -4474,6 +4636,8 @@ function GameScreen({
       }
       setState(simulation.state);
       setChosen(route);
+      // #4362: before the loop's first frame, so that frame is held.
+      worldHeldRef.current = held;
       setPhase('riding');
       const lock = (await props.screenLock?.acquire()) ?? NO_SCREEN_LOCK;
       // #509: the same shape one await later. `teardown` has released the
@@ -4484,6 +4648,40 @@ function GameScreen({
         return;
       }
       lockRef.current = lock;
+      if (held === undefined) return;
+      // #4362, stage 2: the loop builds the ride's first frame and prepares
+      // the view with it, and ends this wait once it is prepared — or the
+      // rider presses *Start in the simple world*, or leaves.
+      const ended = await held.ended;
+      if (unmountedRef.current || ended.kind === 'left' || worldHeldRef.current !== held) {
+        return;
+      }
+      if (ended.kind === 'simple') {
+        // The stylised world's top, as D-7's fallback lands, unsaid: the rider
+        // chose it. Prepared before it is drawn (#2663), and a round waiting
+        // for the town begins in it (#2392).
+        qualityRef.current = STYLISED_START;
+        realisticWatchRef.current = undefined;
+        setQualityLevel(INITIAL_QUALITY.level);
+        setRealisticRung(false);
+        prepareRoundRef.current += 1;
+        preparedViewRef.current = undefined;
+        preparingViewRef.current = undefined;
+        beginWaitingRound(deliveryWaitingRef);
+      }
+      // The ride starts: its recording first, and its first lap once that has
+      // answered, in the order a ride that was never held starts them.
+      if (roomId === undefined && props.trainer?.recordGameRide !== undefined) {
+        const why = await recordGameRideAs(props.trainer);
+        if (unmountedRef.current || worldHeldRef.current !== held) return;
+        sayUnrecorded(why);
+      }
+      if (!onOpenWorld) props.trainer?.courseLine?.({ kind: 'started' });
+      worldHeldRef.current = undefined;
+      worldWaitRef.current = undefined;
+      window.clearTimeout(simpleOfferRef.current);
+      simpleOfferRef.current = undefined;
+      setWorldLoading(undefined);
     },
     [
       port,
@@ -4583,9 +4781,11 @@ function GameScreen({
   // would remove the chrome from a *form*, which is the one state of this
   // screen that needs it.
   const onTheStage = phase !== 'choosing' && chosen !== undefined && state !== undefined;
+  // #4362: and the loading screen a realistic ride waits on, which is the stage's.
+  const immersed = onTheStage || worldLoading !== undefined;
   const onImmersive = props.onImmersive;
   useEffect(() => {
-    if (!onTheStage || onImmersive === undefined) {
+    if (!immersed || onImmersive === undefined) {
       return;
     }
     onImmersive(true);
@@ -4594,7 +4794,7 @@ function GameScreen({
       // so neither path can leave the shell without its header.
       onImmersive(false);
     };
-  }, [onTheStage, onImmersive]);
+  }, [immersed, onImmersive]);
 
   // #2362: whether the chosen card is the level, as the chooser chooses it:
   // the card the address or a press picked, else the first, which is the level.
@@ -4655,7 +4855,8 @@ function GameScreen({
     loopRunningRef.current = true;
     // #476: which animation frames are drawn under the rung's cap, and what the
     // ladder is told about them. @see FramePacer
-    const pacer = new FramePacer();
+    // #4362: `let`, because a ride held for its first frame starts with a new one.
+    let pacer = new FramePacer();
     // #1994: the chase camera's heading on the last DRAWN frame, and when it
     // was drawn, which `camera.ts` §`dampedHeading` turns from. Undefined until
     // the first, which takes the road's own: a resumed ride starts afresh.
@@ -4692,7 +4893,9 @@ function GameScreen({
       // simulation advances regardless, which is exactly the decoupling
       // `simulation.ts` is about. A rider whose GPU is slow to hand over a
       // context still gets a HUD and a ride.
-      void load().then(
+      // #4362: the renderer the press already loaded, where it loaded one.
+      const pressLoaded = pressLoadedRef.current;
+      void (pressLoaded === undefined ? load() : Promise.resolve(pressLoaded.renderer)).then(
         (renderer) => {
           // ⚠️ Not after this effect has been cleaned up — found by #475's
           // tests. A rider who ends the ride while `three` is still arriving has
@@ -4715,62 +4918,29 @@ function GameScreen({
             // #1622: the season this ride started with, not a fresh read.
             view.setSeason(seasonRef.current);
             view.resize(canvas.clientWidth || 320, canvas.clientHeight || 180);
-            // #475: the realistic world, for a ride that asked for it — AFTER
-            // the view exists, so the rider rides the stylised world while ~33
-            // MiB arrive rather than a black canvas, and the swap is one whole
-            // world for another (ADR 0026 D-3) the moment it is all here.
-            if (realisticWantedRef.current) {
-              // #2289: when the load started, for REALISTIC_ARRIVAL_LIMIT_MS.
-              arrivingSinceRef.current = clock();
-              const arrived = (outcome: RealisticWorldOutcome): void => {
-                // The ride this was for may have ended while the files arrived,
-                // or the arrival window may have lapsed and the ladder left
-                // realism on the stylised world's frames.
-                if (viewRef.current !== view || !qualityRef.current.realistic) {
-                  return;
-                }
-                if (outcome.loaded) {
-                  // #2289: the next frames upload the world; they are not counted.
-                  qualityRef.current = realisticWorldArrived(qualityRef.current);
-                  view.setQuality(
-                    rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
-                  );
-                  // #2663: and the view is PREPARED again before it draws the
-                  // world it now holds, as it was for the ride's first frame
-                  // (#547). Drawn at once, its programs linked and its
-                  // textures uploaded inside one shown frame — read off the
-                  // code, not a tablet trace, as the 1.5–3 s stall logged
-                  // around a lap race's start: a race counts down ten seconds
-                  // from the press, while this load is still arriving. The
-                  // loop asks the next frame's `prepare` and draws nothing
-                  // until it settles; the canvas keeps the last stylised
-                  // frame meanwhile, and the HUD, the simulation and the
-                  // trainer run on.
-                  prepareRoundRef.current += 1;
-                  preparedViewRef.current = undefined;
-                  preparingViewRef.current = undefined;
-                  // #2392: the town is here, so the round begins from where the rider is.
-                  beginWaitingRound(deliveryWaitingRef);
-                  return;
-                }
-                // D-7: the stylised world's TOP, every kind at once, and said.
-                qualityRef.current = STYLISED_START;
-                setQualityLevel(INITIAL_QUALITY.level);
-                setRealisticRung(false);
-                const text = realisticWorldNotice(outcome);
-                if (text !== undefined) {
-                  setWorldNotice({ text, from: simulationRef.current?.state.elapsed ?? 0 });
-                }
-                // #2392: the round begins in the world the ride fell back to.
-                beginWaitingRound(deliveryWaitingRef);
-              };
-              // #2289's review: a load that REJECTS takes D-7's fallback too, as
-              // a failed one does — otherwise the ride would stay arriving until
-              // the window lapsed, drawing the stylised world under a realistic
-              // rung. The port does not promise never to reject.
-              void renderer.loadRealisticWorld().then(arrived, (error: unknown) => {
-                arrived({ loaded: false, offline: false, detail: String(error) });
-              });
+            // #475, #4362: the realistic world, for a ride that asked for it.
+            // Its press loaded it on the loading screen (`realistic-start.ts`),
+            // so it is handed to the view HERE, before the view's first frame:
+            // the first `prepare` (#547) is the realistic world's, no stylised
+            // frame is drawn, and the swap #475 made mid-ride is no more. A
+            // ride that wanted it and did not get it was started stylised by
+            // `begin`, so a realistic ride here always holds a loaded world
+            // (a ride with no renderer builds no view at all).
+            if (realisticWantedRef.current && qualityRef.current.realistic) {
+              // #2289: the ride's first frames upload the world; they are not counted.
+              qualityRef.current = realisticWorldArrived(qualityRef.current);
+              view.setQuality(
+                rungOf(qualityRef.current, shadowMapRef.current, renderScaleCapRef.current),
+              );
+              // #2663's guarantee, kept: a view is prepared with the world it
+              // holds before it draws it, and a warm-up of the world it held
+              // before readies nothing. No frame has asked one yet; this is
+              // defence in depth, and the round any later ask must match.
+              prepareRoundRef.current += 1;
+              preparedViewRef.current = undefined;
+              preparingViewRef.current = undefined;
+              // #2392: the town is here, so the round begins from where the rider is.
+              beginWaitingRound(deliveryWaitingRef);
             }
           }
         },
@@ -4831,7 +5001,7 @@ function GameScreen({
      * One animation frame of the ride. Returns whether the loop goes on: it
      * stops when the ride has gone. A throw is {@link tick}'s to answer.
      */
-    const rideFrame = (): boolean => {
+    const rideFrame = (held = false): boolean => {
       const simulation = simulationRef.current;
       if (simulation === undefined) {
         return false;
@@ -4863,7 +5033,9 @@ function GameScreen({
       // until the room's first frame, whatever this device's clock says.
       const roomRaceNow = roomRef.current?.race();
       const solo = lapRaceRef.current;
-      const counted = solo === undefined ? undefined : countLapRaceDown(solo, lastFrameAt, at);
+      // #4362: and not on a frame of a ride held for its world: it has not started.
+      const counted =
+        solo === undefined || held ? undefined : countLapRaceDown(solo, lastFrameAt, at);
       if (counted !== undefined) lapRaceRef.current = counted.ride;
       const race =
         roomRaceNow ??
@@ -4890,7 +5062,13 @@ function GameScreen({
         },
         sensors.rider,
       );
-      if (heldOnTheLine(race)) {
+      if (held) {
+        // #4362: a ride held for its world has no clock yet. With no origin
+        // (`simulation.ts` §`advanceTo` sets it) this keeps the reading and
+        // nothing else, so the ride's first second starts when the ride does.
+        simulation.skipTo(at, sensors.rider);
+        standing = true;
+      } else if (heldOnTheLine(race)) {
         // The reading kept for the HUD's Power, and no step run with it.
         simulation.holdAt(at, sensors.rider);
         heldOnLineMsRef.current += Math.max(0, at - lastFrameAt);
@@ -4915,7 +5093,8 @@ function GameScreen({
       // #3088, the owner's ruling of 2026-11-25: every frame of an open-world
       // ride marks the recording under it, so the saved ride is matched
       // against no segment. Before anything below can record a position.
-      if (following !== undefined) trainerPortRef.current?.rodeOpenWorld?.();
+      // #4362: nothing to the recording before the ride has started.
+      if (following !== undefined && !held) trainerPortRef.current?.rodeOpenWorld?.();
       if (following !== undefined && followed !== undefined) {
         rideRoadRef.current = { ...followed, follower: following };
         simulation.followRoad(followed.profile, followed.origin);
@@ -4934,7 +5113,7 @@ function GameScreen({
       // #3059: where the rider is on the open-world street, to the recording
       // under the ride, so the saved ride carries the streets ridden.
       const ridden = following?.position;
-      if (ridden !== undefined) trainerPortRef.current?.rodeAt?.(ridden);
+      if (ridden !== undefined && !held) trainerPortRef.current?.rodeAt?.(ridden);
       const road = rideRoadRef.current;
       // The ride as a reader of `road.profile` reads it: its odometer at the
       // view's own distance. The simulation's own state is the ride's.
@@ -4957,7 +5136,13 @@ function GameScreen({
       // the recorder, and a recording that cannot start leaves the ride
       // unrecorded, as a ride with no recording is today (the HUD's moving
       // time a dash).
-      if (room !== undefined && !roomRecordAskedRef.current && room.status().kind === 'joined') {
+      // #4362: and not before a ride held for its world has started.
+      if (
+        room !== undefined &&
+        !held &&
+        !roomRecordAskedRef.current &&
+        room.status().kind === 'joined'
+      ) {
         roomRecordAskedRef.current = true;
         void trainerPortRef.current?.recordRoomRide?.();
       }
@@ -5017,7 +5202,7 @@ function GameScreen({
       }
       // #2451, ADR 0066 D-5.3: the in-draft state and the road behind it, to
       // the recording under the ride, so the saved ride says it was drafted.
-      if (simulation.state.soloDraft !== undefined) {
+      if (simulation.state.soloDraft !== undefined && !held) {
         trainerPortRef.current?.soloDraftStepped?.(simulation.state.soloDraft);
       }
       // #2712, ADR 0072, and #2835, ADR 0083: the AI pacer — the device
@@ -5344,8 +5529,9 @@ function GameScreen({
       // nothing is said. #2982: an open-world ride is no course, and has no
       // line and no laps (`begin` keeps no {@link courseRef} for one).
       const course = courseRef.current;
+      // #4362: a ride held for its world has begun no lap, and crosses no line.
       const crossed =
-        course === undefined
+        course === undefined || held
           ? undefined
           : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
       if (course !== undefined && crossed !== undefined) {
@@ -5414,7 +5600,7 @@ function GameScreen({
       // its next checkpoint, and a flush is seconds apart. After the line's
       // event, so the stretch said is the new lap's and not the old one's end.
       const second = Math.floor(simulation.state.elapsed);
-      if (course !== undefined && second !== lapProgressSecondRef.current) {
+      if (course !== undefined && !held && second !== lapProgressSecondRef.current) {
         lapProgressSecondRef.current = second;
         const progress = courseProgressEvent(course, simulation.state.ride.distance);
         if (progress !== undefined) {
@@ -5595,11 +5781,15 @@ function GameScreen({
       const heightsUnknown =
         road.follower?.realHeights === true &&
         !road.follower.heightsKnownAt(simulation.state.ride.distance);
-      gradientRef.current?.sample(
-        simulation.state.elapsed,
-        simulation.state.ride.distance,
-        simulation.correcting || heightsUnknown,
-      );
+      // #4362: no grade reaches the trainer before a ride held for its world
+      // has started — the safety half of "do not start the ride".
+      if (!held) {
+        gradientRef.current?.sample(
+          simulation.state.elapsed,
+          simulation.state.ride.distance,
+          simulation.correcting || heightsUnknown,
+        );
+      }
       // On any change, whatever the road: a ride on a road with no height
       // source after one that ended on unknown ground must not keep its notice.
       if (heightsUnknown !== heightsUnknownRef.current) {
@@ -6375,15 +6565,10 @@ function GameScreen({
       const frameMs = paced.frameMs;
       lastFrameAt = at;
       if (frameMs !== undefined) {
-        // #2289's review: a load that never settles stops holding the ladder
-        // off once REALISTIC_ARRIVAL_LIMIT_MS has passed since it started.
-        const since = arrivingSinceRef.current;
-        const previous =
-          since === undefined
-            ? qualityRef.current
-            : realisticArrivalLapsed(qualityRef.current, at - since);
-        // #2392: a load that has not settled in the arrival window holds the round no longer.
-        if (previous !== qualityRef.current) beginWaitingRound(deliveryWaitingRef);
+        // #4362: no ride runs while its realistic world arrives any more, so
+        // #2289's arrival window (once `REALISTIC_ARRIVAL_LIMIT_MS`) is gone:
+        // the loading screen's *Start in the simple world* bounds the wait.
+        const previous = qualityRef.current;
         // #2289: frame time alone. The thermal forecast is not read — the
         // owner's ruling; Android throttles a hot device itself.
         const sample = { frameMs };
@@ -6496,6 +6681,28 @@ function GameScreen({
      * trainer holding the last grade it was sent.
      */
     const tick = (): void => {
+      // #4362, stage 2 of `realistic-start.ts`: a realistic ride held until
+      // its view is prepared. A frame is built only to ask that `prepare` —
+      // again if the world's arrival overtook the ask (#2663) — and the wait
+      // is ended once it has settled. `begin` starts the ride.
+      const holding = worldHeldRef.current;
+      if (holding !== undefined) {
+        const view = viewRef.current;
+        if (view !== undefined && view === preparedViewRef.current) {
+          holding.end({ kind: 'prepared' });
+        } else if (view !== undefined && view !== preparingViewRef.current) {
+          try {
+            if (!rideFrame(true)) return;
+          } catch (error: unknown) {
+            if (!frameFailed(error)) return;
+          }
+        }
+        // The wait is no part of the ride: no countdown, step or frame time counts it.
+        lastFrameAt = clock();
+        pacer = new FramePacer();
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       try {
         if (!rideFrame()) return;
       } catch (error: unknown) {
@@ -6580,7 +6787,11 @@ function GameScreen({
     setEndAsk(undefined);
     setEndAtFinish(false);
   };
-  useRideBack(onTheStage, () => {
+  // #4362: but not while a realistic ride is held on its loading screen. It
+  // has started nothing, so there is nothing to ask about: Back leaves, and
+  // leaving ends the wait (`teardown`).
+  const askedBeforeLeaving = onTheStage && worldLoading === undefined;
+  useRideBack(askedBeforeLeaving, () => {
     if (endAsk === undefined) {
       askToEnd();
     } else {
@@ -6593,7 +6804,7 @@ function GameScreen({
   // (`shell/ride-leave.ts`), so it OPENS the question — and, with it open, is
   // *Keep riding*, as Android's back is just above (#2356: the two platforms
   // used to differ). Nothing is released until *Save ride* or *Discard ride*.
-  useRideLeave(onTheStage, () => {
+  useRideLeave(askedBeforeLeaving, () => {
     if (endAsk === undefined) {
       askToEnd();
     } else {
@@ -6677,6 +6888,26 @@ function GameScreen({
       });
   };
 
+  // #4362: the loading screen, over the whole stage, and the one way off it.
+  const loading =
+    worldLoading === undefined ? null : (
+      <RealisticLoading
+        simpleOffered={worldLoading.simpleOffered}
+        onSimple={() => {
+          worldWaitRef.current?.end({ kind: 'simple' });
+        }}
+      />
+    );
+  if (!onTheStage && loading !== null) {
+    // Stage 1 (`realistic-start.ts`): before the ride is built. The same
+    // element is the first child of the stage below, so it is not mounted
+    // again — nor said again — when stage 2 builds the stage under it.
+    return (
+      <section className="oyl-game oyl-game--riding" aria-label="Trainer game">
+        {loading}
+      </section>
+    );
+  }
   if (!onTheStage && preview !== undefined) {
     // PR #2113: the preview's own screen, between the press and its first
     // frame — never a picker, whose Ride this screen has no trainer for.
@@ -7149,6 +7380,7 @@ function GameScreen({
     // #419 measured, with *Pause* below the fold, and a gate that could not see
     // that would be green over anything.
     <section className="oyl-game oyl-game--riding" aria-label="Trainer game">
+      {loading}
       <canvas
         ref={canvasRef}
         className="oyl-game__world"
