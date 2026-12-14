@@ -27,7 +27,7 @@ import type { WaterLineFeature } from '@onyourleft/map-features';
 
 import { footprintPlans, mappedTown } from './footprint-buildings';
 import { besideRoad, landBeside, ringBeside } from './footprint-fixtures-testing';
-import { landClassMask } from './land-class';
+import { NO_LAND_CLASS, landClassMask } from './land-class';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
 import { anchorScenery, elevationBand } from './scenery-anchor';
@@ -38,6 +38,7 @@ import {
   CHANNEL_BANK_METRES,
   CHANNEL_DRAPE_METRES,
   MAXIMUM_CHANNELS,
+  MAXIMUM_WATERWAYS,
   STREAM_SURFACE_HALF_WIDTH_METRES,
   crossingWiden,
   onOpenWater,
@@ -476,5 +477,217 @@ describe('a drain past more crossings than the channels’ bound keeps its water
     );
     expect(drains).toHaveLength(MAXIMUM_CHANNELS);
     expect(Math.max(...drains.map((lake) => lake.to))).toBeLessThan(rivers[MAXIMUM_CHANNELS] ?? 0);
+  });
+
+  it('with a drain down each side, more pieces than the waterways’ bound, keeps each side’s nearest', () => {
+    // The review's probe: the same drain on the right too, so 82 pieces for
+    // 64 places. Cut in the order found, the right kept all 41 to 7.9 km and
+    // the left lost everything past about 3.5 km.
+    const both: WorldCorridor = {
+      ...corridor,
+      waterLines: [
+        ...(corridor.waterLines ?? []),
+        line('drain', [
+          [100, DRAIN],
+          [7_900, DRAIN],
+        ]),
+      ],
+    };
+    const found = waterways(LONG, scatterSeed(LONG), landClassMask(both));
+    const pieces = found.lakes.filter((lake) => lake.channel === 'drain');
+    expect(pieces).toHaveLength(MAXIMUM_WATERWAYS);
+    const reach = (side: 1 | -1): number =>
+      Math.max(...pieces.filter((lake) => lake.side === side).map((lake) => lake.to));
+    // Each side reaches the same stretch, within one, and no further.
+    expect(Math.abs(reach(1) - reach(-1))).toBeLessThanOrEqual(150);
+    // Read back as a placement reads it: both sides wet in every stretch up to there.
+    const kept = Math.min(reach(1), reach(-1));
+    const stretches = rivers.slice(1).filter((at) => at - 75 < kept);
+    expect(stretches.length).toBeGreaterThanOrEqual(MAXIMUM_WATERWAYS / 2 - 1);
+    for (const lateral of [DRAIN, -DRAIN]) {
+      expect(stretches.map((at) => onOpenWater(found, LONG, at - 75, lateral))).toEqual(
+        stretches.map(() => true),
+      );
+    }
+  });
+
+  it('leaves invented lakes the room they had, and the channels theirs', () => {
+    // A valley floor 40 km long first, which the map does not reach: more
+    // invented lakes than the channels left room for before #4348. Then the
+    // two drains and the rivers beside a level road the map covers, past it:
+    // more pieces than the waterways' bound. Each keeps what it had, half.
+    const VALLEY = 41_000;
+    const route = northRoute(VALLEY + 8_000, (along) => {
+      if (along <= 300) return 30;
+      if (along <= 600) return 30 - ((along - 300) / 300) * 30;
+      if (along <= 40_000) return 0;
+      return Math.min(30, ((along - 40_000) / 300) * 30);
+    });
+    const unmapped = waterways(route, scatterSeed(route), NO_LAND_CLASS).lakes;
+    expect(unmapped.length).toBeGreaterThan(MAXIMUM_WATERWAYS - MAXIMUM_CHANNELS);
+    const routeOrigin = corridorOrigin(route);
+    const beside = (
+      kind: WaterLineFeature['kind'],
+      pairs: readonly (readonly [number, number])[],
+    ): WaterLineFeature => ({
+      kind,
+      line: ringBeside(
+        route,
+        routeOrigin,
+        pairs.map(([along, lateral]) => [VALLEY + along, lateral] as const),
+      ),
+    });
+    const [, mapStart] = besideRoad(route, routeOrigin, VALLEY - 100, 0);
+    const mapped: WorldCorridor = {
+      ...corridorOf([]),
+      origin: routeOrigin,
+      landUse: [],
+      covered: (_x, z) => z >= mapStart,
+      coveredBoxes: [{ minX: -3_000, maxX: 3_000, minZ: mapStart, maxZ: mapStart + 9_000 }],
+      waterLines: [
+        beside('drain', [
+          [100, -DRAIN],
+          [7_900, -DRAIN],
+        ]),
+        beside('drain', [
+          [100, DRAIN],
+          [7_900, DRAIN],
+        ]),
+        ...rivers.map((at) =>
+          beside('river', [
+            [at, -300],
+            [at, 300],
+          ]),
+        ),
+      ],
+    };
+    const lakes = waterways(route, scatterSeed(route), landClassMask(mapped)).lakes;
+    const invented = lakes.filter((lake) => lake.channel === undefined);
+    expect(invented).toHaveLength(MAXIMUM_WATERWAYS - MAXIMUM_CHANNELS);
+    expect(invented.every((lake) => lake.to < VALLEY)).toBe(true);
+    expect(lakes.filter((lake) => lake.channel === 'drain')).toHaveLength(MAXIMUM_CHANNELS);
+  });
+});
+
+describe('a channel goes on past a crossing only as the same channel — #4348', () => {
+  /**
+   * A level road 6 km north. Short separate drains down its left side from
+   * 100 m, each 60 m long and 100 m apart, use up `fill` of the
+   * {@link MAXIMUM_CHANNELS} the route counts; then each case's lines from
+   * 4 km, beside a river's line under the road at 4 402 m (its banks 4 372 to
+   * 4 432 m). With 31 used, the drain reaching the bank is the last counted,
+   * so whatever comes past the bank is drawn only if it is that drain's piece.
+   */
+  const ROAD = northRoute(6_000, () => 10);
+  const ROAD_ORIGIN = corridorOrigin(ROAD);
+  const RIVER = 4_402;
+  const line = (
+    kind: WaterLineFeature['kind'],
+    lateral: number,
+    from: number,
+    to: number,
+  ): WaterLineFeature => ({
+    kind,
+    line: ringBeside(ROAD, ROAD_ORIGIN, [
+      [from, lateral],
+      [to, lateral],
+    ]),
+  });
+  const river = (at: number): WaterLineFeature => ({
+    kind: 'river',
+    line: ringBeside(ROAD, ROAD_ORIGIN, [
+      [at, -300],
+      [at, 300],
+    ]),
+  });
+  /** The route's channels with `fill` short drains first, then `lines`. */
+  function channelsWith(fill: number, lines: readonly WaterLineFeature[]): readonly Lake[] {
+    const fillers = Array.from({ length: fill }, (_, index) =>
+      line('drain', -DRAIN, 100 + index * 100, 160 + index * 100),
+    );
+    const corridor: WorldCorridor = {
+      ...corridorOf([]),
+      origin: ROAD_ORIGIN,
+      landUse: [],
+      waterLines: [...fillers, ...lines],
+    };
+    return waterways(ROAD, scatterSeed(ROAD), landClassMask(corridor)).lakes.filter(
+      (lake) => lake.channel !== undefined,
+    );
+  }
+  const before = (lakes: readonly Lake[]): readonly Lake[] =>
+    lakes.filter((lake) => lake.from >= 3_900 && lake.to < RIVER);
+  const past = (lakes: readonly Lake[]): readonly Lake[] =>
+    lakes.filter((lake) => lake.from > RIVER);
+
+  it('control: a drain on past the bank, the last one counted, keeps its far piece', () => {
+    const lakes = channelsWith(MAXIMUM_CHANNELS - 1, [
+      line('drain', -DRAIN, 4_000, 5_000),
+      river(RIVER),
+    ]);
+    expect(before(lakes)).toHaveLength(1);
+    expect(past(lakes)).toMatchObject([{ channel: 'drain', side: -1 }]);
+  });
+
+  it('counts afresh a drain past the bank 12 m further out, so the bound drops it', () => {
+    // Its own line from inside the bank on, beyond CHANNEL_JUMP_METRES of the first.
+    const lakes = channelsWith(MAXIMUM_CHANNELS - 1, [
+      line('drain', -DRAIN, 4_000, 4_410),
+      line('drain', -(DRAIN + 12), 4_395, 5_000),
+      river(RIVER),
+    ]);
+    expect(before(lakes)).toHaveLength(1);
+    expect(past(lakes)).toEqual([]);
+  });
+
+  it('counts afresh a ditch past the bank in the drain’s place, so the bound drops it', () => {
+    const lakes = channelsWith(MAXIMUM_CHANNELS - 1, [
+      line('drain', -DRAIN, 4_000, 4_410),
+      line('ditch', -DRAIN, 4_395, 5_000),
+      river(RIVER),
+    ]);
+    expect(before(lakes)).toHaveLength(1);
+    expect(past(lakes)).toEqual([]);
+  });
+
+  it('carries nothing when the line on the bank is another kind', () => {
+    // A ditch nearer the road from 5 m before the bank's top (the road's
+    // samples are about 10 m apart, the last open one about 4 362 m) to its
+    // middle: the drain's run ends on a ditch's bank, so the drain past it
+    // is a new channel.
+    const lakes = channelsWith(MAXIMUM_CHANNELS - 1, [
+      line('drain', -DRAIN, 4_000, 5_000),
+      line('ditch', -7, RIVER - CHANNEL_BANK_METRES - 5, RIVER),
+      river(RIVER),
+    ]);
+    // The drain ran up to the last sample before the bank, not ended by the ditch earlier.
+    expect(before(lakes)).toMatchObject([{ channel: 'drain' }]);
+    expect(before(lakes)[0]?.to).toBeGreaterThan(RIVER - CHANNEL_BANK_METRES - 11);
+    expect(past(lakes)).toEqual([]);
+  });
+
+  it('carries a drain on through a piece too short to draw between two banks', () => {
+    // A second river 95 m on: between the banks only 4 432 to 4 467 m is open,
+    // shorter than a channel is drawn; the piece past both is still the drain's.
+    const lakes = channelsWith(MAXIMUM_CHANNELS - 1, [
+      line('drain', -DRAIN, 4_000, 5_000),
+      river(RIVER),
+      river(RIVER + 95),
+    ]);
+    expect(before(lakes)).toHaveLength(1);
+    expect(lakes.filter((lake) => lake.from > RIVER && lake.to < RIVER + 95)).toEqual([]);
+    expect(lakes.filter((lake) => lake.from > RIVER + 95)).toMatchObject([
+      { channel: 'drain', side: -1 },
+    ]);
+  });
+
+  it('carries nothing from a drain past the bound: its piece past the bank is dropped too', () => {
+    const lakes = channelsWith(MAXIMUM_CHANNELS, [
+      line('drain', -DRAIN, 4_000, 5_000),
+      river(RIVER),
+    ]);
+    expect(lakes).toHaveLength(MAXIMUM_CHANNELS);
+    expect(before(lakes)).toEqual([]);
+    expect(past(lakes)).toEqual([]);
   });
 });

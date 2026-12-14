@@ -698,8 +698,34 @@ function besideTheMap(profile: RouteProfile, invented: Waterways, land: LandClas
   }
   return {
     crossings,
-    lakes: [...mapped, ...channels, ...kept].slice(0, MAXIMUM_WATERWAYS),
+    lakes: [...mapped, ...nearestChannels(channels, mapped.length, kept.length), ...kept].slice(
+      0,
+      MAXIMUM_WATERWAYS,
+    ),
   };
+}
+
+/**
+ * The channels {@link MAXIMUM_WATERWAYS} has room for after `mapped` mapped
+ * lakes, nearest the route's start first — #4348. Since a channel's pieces
+ * past its crossings count once against {@link MAXIMUM_CHANNELS}, a route
+ * lined with drains on both sides can find more pieces than that bound has
+ * room for. Cut in the order they were found, side by side, the right side
+ * kept its far pieces and the left lost its near ones; so they are cut by
+ * where they begin along the route (a route's waterways are found once, not
+ * per rider, so its start is the one place they can be nearest to), and both
+ * sides keep the water the rider reaches first.
+ *
+ * ⚠️ **And `kept` invented lakes keep the room they had.** Before #4348 the
+ * channels took at most {@link MAXIMUM_CHANNELS} places, so an invented lake
+ * had whatever was left after the mapped lakes and those. It still has: the
+ * pieces past the first {@link MAXIMUM_CHANNELS} take only room no invented
+ * lake wants.
+ */
+function nearestChannels(channels: readonly Lake[], mapped: number, kept: number): Lake[] {
+  const room = Math.max(0, MAXIMUM_WATERWAYS - mapped);
+  const invented = Math.min(kept, Math.max(0, room - Math.min(channels.length, MAXIMUM_CHANNELS)));
+  return [...channels].sort((a, b) => a.from - b.from).slice(0, room - invented);
 }
 
 /**
@@ -1301,7 +1327,11 @@ export const CHANNEL_PARALLEL_COSINE = Math.cos(Math.PI / 6);
  */
 export const CHANNEL_JUMP_METRES = 8;
 
-/** #2974: the most channels one route carries, within {@link MAXIMUM_WATERWAYS}. */
+/**
+ * #2974: the most channels one route counts, within {@link MAXIMUM_WATERWAYS}.
+ * The pieces one channel is cut into at crossings count once (#4348), so a
+ * route can carry more channel lakes than this.
+ */
 export const MAXIMUM_CHANNELS = 32;
 
 /**
@@ -1369,7 +1399,8 @@ interface ChannelRun {
  * hostile lines costs its budget and not the press. The pieces one channel is
  * cut into at crossings count once against the first bound (#4348), so a
  * long drain past many bridges keeps its water past the thirty-second; every
- * piece still counts against {@link MAXIMUM_WATERWAYS}.
+ * piece still counts against {@link MAXIMUM_WATERWAYS}, where
+ * {@link nearestChannels} cuts them nearest the start first.
  */
 function mappedChannels(
   profile: RouteProfile,
