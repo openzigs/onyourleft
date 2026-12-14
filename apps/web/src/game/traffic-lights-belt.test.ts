@@ -4,7 +4,9 @@
  * The traffic lights' belt — #4365 (`three-renderer.ts` §`SignalPostBelt`):
  * one instanced mesh, built in code, each light standing where the frame
  * says, and its lamps a fixed look — the green lit, the red and amber dark —
- * that never changes from frame to frame.
+ * that never changes from frame to frame. Since the owner's ride of
+ * 2026-12-14 the light is modelled as a signal is built: a round pole on its
+ * base, a head on a backplate, three round lenses and a visor over each.
  */
 
 import { describe, expect, it } from 'vitest';
@@ -16,8 +18,17 @@ import {
   SignalPostBelt,
   signalPostGeometry,
 } from './three-renderer';
+import { ROAD_WIDTH_METRES } from './terrain';
 import {
+  TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
+  TRAFFIC_LIGHT_BASE,
+  TRAFFIC_LIGHT_FOOTING_METRES,
+  TRAFFIC_LIGHT_FOOTPRINT,
   TRAFFIC_LIGHT_HEAD,
+  TRAFFIC_LIGHT_HEAD_DEPTHS,
+  TRAFFIC_LIGHT_LAMP_METRES,
+  TRAFFIC_LIGHT_POLE_METRES,
+  TRAFFIC_LIGHT_ROAD_CLEAR_METRES,
   TRAFFIC_LIGHT_TOP_METRES,
   TRAFFIC_LIGHTS_PER_FRAME,
   type SignalPost,
@@ -38,52 +49,233 @@ function linear(hex: number): readonly [number, number, number] {
 describe('one light’s geometry — #4365', () => {
   const geometry = signalPostGeometry();
   const positions = geometry.getAttribute('position');
+  const normals = geometry.getAttribute('normal');
   const colours = geometry.getAttribute('color');
   const glow = geometry.getAttribute(DECORATION_GLOW_ATTRIBUTE);
+  const count = positions.count;
+  const point = (at: number): readonly [number, number, number] => [
+    positions.getX(at),
+    positions.getY(at),
+    positions.getZ(at),
+  ];
+  const paintOf = (at: number): string =>
+    [colours.getX(at), colours.getY(at), colours.getZ(at)].map((v) => v.toFixed(4)).join();
+  const paint = (hex: number): string =>
+    linear(hex)
+      .map((v) => v.toFixed(4))
+      .join();
+  /** Every vertex painted `hex`. */
+  const painted = (hex: number): number[] => {
+    const found: number[] = [];
+    for (let at = 0; at < count; at += 1) if (paintOf(at) === paint(hex)) found.push(at);
+    return found;
+  };
 
-  it('is 28 triangles, standing on its footing and no taller than its top', () => {
-    expect(positions.count / 3).toBe(28);
+  // Where the head's parts are, from the kit's own dimensions.
+  const headTop = TRAFFIC_LIGHT_TOP_METRES - TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES;
+  const face =
+    TRAFFIC_LIGHT_POLE_METRES / 2 +
+    TRAFFIC_LIGHT_HEAD_DEPTHS.standoff +
+    TRAFFIC_LIGHT_HEAD_DEPTHS.housing;
+  const section = TRAFFIC_LIGHT_HEAD.height / 3;
+
+  /**
+   * The lenses, read off the geometry and not off its paint: every triangle
+   * that lies flat a hair in front of the housing's face, grouped by the
+   * section of the head it is in, the top one first.
+   */
+  const lenses = ((): number[][] => {
+    const bySection: number[][] = [[], [], []];
+    for (let first = 0; first < count; first += 3) {
+      const corners = [first, first + 1, first + 2];
+      const flat = corners.every((at) => {
+        const z = positions.getZ(at);
+        return z > face + 0.001 && z < face + 0.01;
+      });
+      if (!flat) continue;
+      const middle = corners.reduce((sum, at) => sum + positions.getY(at), 0) / 3;
+      bySection[Math.floor((headTop - middle) / section)]?.push(...corners);
+    }
+    return bySection;
+  })();
+
+  it('is 208 triangles, standing on its footing and no taller than its top', () => {
+    expect(count / 3).toBe(208);
     let low = Number.POSITIVE_INFINITY;
     let high = Number.NEGATIVE_INFINITY;
-    for (let at = 0; at < positions.count; at += 1) {
+    for (let at = 0; at < count; at += 1) {
       low = Math.min(low, positions.getY(at));
       high = Math.max(high, positions.getY(at));
     }
-    expect(low).toBeLessThan(0);
+    expect(low).toBeCloseTo(-TRAFFIC_LIGHT_FOOTING_METRES, 6);
     expect(high).toBeCloseTo(TRAFFIC_LIGHT_TOP_METRES, 6);
   });
 
-  it('lights the green lamp alone, at the foot of the head, facing +z', () => {
+  it('has three round lenses in a column on the housing’s face: red over amber over green', () => {
+    const order = [
+      [TRAFFIC_LIGHT_COLOURS.red],
+      [TRAFFIC_LIGHT_COLOURS.amber],
+      [TRAFFIC_LIGHT_COLOURS.green, TRAFFIC_LIGHT_COLOURS.greenCore],
+    ];
+    expect(lenses.map((lens) => lens.length / 3)).toEqual([12, 12, 12]);
+    lenses.forEach((lens, index) => {
+      const y = headTop - section * (index + 0.5);
+      const allowed = (order[index] ?? []).map(paint);
+      let rim = 0;
+      for (const at of lens) {
+        expect(allowed).toContain(paintOf(at));
+        // Facing the rider.
+        expect([normals.getX(at), normals.getY(at), normals.getZ(at)]).toEqual([0, 0, 1]);
+        // Round: each corner is the lens's middle or on its rim.
+        const [x, py] = point(at);
+        const out = Math.hypot(x, py - y);
+        if (out > 1e-6) {
+          expect(out).toBeCloseTo(TRAFFIC_LIGHT_LAMP_METRES / 2, 5);
+          rim += 1;
+        }
+      }
+      // Twelve triangles, two rim corners each.
+      expect(rim).toBe(24);
+    });
+  });
+
+  it('lights the green lens alone, at the foot of the head, brighter at its middle', () => {
     const lit: number[] = [];
-    for (let at = 0; at < glow.count; at += 1) if (glow.getX(at) === 1) lit.push(at);
-    // One lamp: two triangles.
-    expect(lit).toHaveLength(6);
-    const green = linear(TRAFFIC_LIGHT_COLOURS.green);
+    for (let at = 0; at < count; at += 1) if (glow.getX(at) !== 0) lit.push(at);
+    // The whole of the lowest lens, fully lit, and nothing else at all.
+    expect([...lit].sort((a, b) => a - b)).toEqual([...(lenses[2] ?? [])].sort((a, b) => a - b));
+    expect(lit).toHaveLength(36);
+    const y = headTop - section * 2.5;
     for (const at of lit) {
-      expect(
-        [colours.getX(at), colours.getY(at), colours.getZ(at)].map((v) => v.toFixed(4)),
-      ).toEqual(green.map((v) => v.toFixed(4)));
-      // In the head's lowest third, on its face.
-      expect(positions.getY(at)).toBeLessThan(
-        TRAFFIC_LIGHT_TOP_METRES - (2 * TRAFFIC_LIGHT_HEAD.height) / 3 + 1e-6,
-      );
-      expect(positions.getZ(at)).toBeGreaterThan(TRAFFIC_LIGHT_HEAD.depth);
-    }
-    // The red and amber are there, and dark: not lit, and painted their own dark colours.
-    const painted = new Set<string>();
-    for (let at = 0; at < colours.count; at += 1) {
-      painted.add(
-        [colours.getX(at), colours.getY(at), colours.getZ(at)].map((v) => v.toFixed(4)).join(),
+      expect(glow.getX(at)).toBe(1);
+      const [x, py] = point(at);
+      const middle = Math.hypot(x, py - y) < 1e-6;
+      expect(paintOf(at)).toBe(
+        paint(middle ? TRAFFIC_LIGHT_COLOURS.greenCore : TRAFFIC_LIGHT_COLOURS.green),
       );
     }
+    // The red and amber are there, dark: their own colours, and not lit.
     for (const hex of [TRAFFIC_LIGHT_COLOURS.red, TRAFFIC_LIGHT_COLOURS.amber]) {
-      expect(
-        painted.has(
-          linear(hex)
-            .map((v) => v.toFixed(4))
-            .join(),
-        ),
-      ).toBe(true);
+      const dark = painted(hex);
+      expect(dark).toHaveLength(36);
+      for (const at of dark) expect(glow.getX(at)).toBe(0);
+    }
+  });
+
+  it('hoods each lens with a visor, drawn inside and out, that stays inside the footprint', () => {
+    // A visor is everything in front of the lenses' plane.
+    const hood = TRAFFIC_LIGHT_LAMP_METRES / 2 + 0.02;
+    const tips: number[] = [];
+    for (let at = 0; at < count; at += 1) if (positions.getZ(at) > face + 0.01) tips.push(at);
+    const outside = tips.filter((at) => paintOf(at) === paint(TRAFFIC_LIGHT_COLOURS.housing));
+    const inside = tips.filter((at) => paintOf(at) === paint(TRAFFIC_LIGHT_COLOURS.visorInside));
+    expect(outside.length).toBeGreaterThan(0);
+    expect(inside.length).toBe(outside.length);
+    expect(inside.length + outside.length).toBe(tips.length);
+    let reach = 0;
+    [0, 1, 2].forEach((index) => {
+      const y = headTop - section * (index + 0.5);
+      const own = tips.filter((at) => Math.abs(positions.getY(at) - y) < section / 2);
+      // Bent round its own lens, clear of the glass, and over its top.
+      expect(own.length).toBeGreaterThan(0);
+      let highest = Number.NEGATIVE_INFINITY;
+      for (const at of own) {
+        const [x, py, z] = point(at);
+        expect(Math.hypot(x, py - y)).toBeCloseTo(hood, 5);
+        highest = Math.max(highest, py - y);
+        reach = Math.max(reach, z);
+      }
+      expect(highest).toBeCloseTo(hood, 5);
+    });
+    // Its longest reach is the head's depth, the footprint's front, and no further.
+    expect(reach).toBeCloseTo(TRAFFIC_LIGHT_FOOTPRINT.front, 6);
+    expect(
+      TRAFFIC_LIGHT_HEAD_DEPTHS.standoff +
+        TRAFFIC_LIGHT_HEAD_DEPTHS.housing +
+        TRAFFIC_LIGHT_HEAD_DEPTHS.visor,
+    ).toBeCloseTo(TRAFFIC_LIGHT_HEAD.depth, 9);
+  });
+
+  it('stands the head on a backplate with a yellow border that stays behind the kerb', () => {
+    const border = painted(TRAFFIC_LIGHT_COLOURS.border);
+    // Four mitred strips on the plate's front.
+    expect(border).toHaveLength(24);
+    const edge = TRAFFIC_LIGHT_HEAD.width / 2 + TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES;
+    let widest = 0;
+    let highest = Number.NEGATIVE_INFINITY;
+    let lowest = Number.POSITIVE_INFINITY;
+    for (const at of border) {
+      const [x, y] = point(at);
+      widest = Math.max(widest, Math.abs(x));
+      highest = Math.max(highest, y);
+      lowest = Math.min(lowest, y);
+      expect(normals.getZ(at)).toBe(1);
+    }
+    expect(widest).toBeCloseTo(edge, 6);
+    expect(highest).toBeCloseTo(TRAFFIC_LIGHT_TOP_METRES, 6);
+    expect(lowest).toBeCloseTo(
+      TRAFFIC_LIGHT_TOP_METRES -
+        TRAFFIC_LIGHT_HEAD.height -
+        2 * TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
+      6,
+    );
+    // Nothing of the light is wider than its plate …
+    for (let at = 0; at < count; at += 1) {
+      expect(Math.abs(positions.getX(at))).toBeLessThanOrEqual(edge + 1e-6);
+    }
+    // … and the plate's border is inside the gap the placement keeps between
+    // the footprint and the kerb, so the plate overhangs no kerb.
+    expect(TRAFFIC_LIGHT_FOOTPRINT.x).toBe(TRAFFIC_LIGHT_HEAD.width / 2);
+    expect(TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES).toBeLessThan(
+      TRAFFIC_LIGHT_ROAD_CLEAR_METRES - ROAD_WIDTH_METRES / 2,
+    );
+  });
+
+  it('is a round pole on a wider base, narrower across than the housing', () => {
+    const pole = painted(TRAFFIC_LIGHT_COLOURS.pole);
+    /** The pole's corners at one height: how far out each is, and the directions they stand in. */
+    const ring = (height: number): { readonly radii: string[]; readonly sides: number } => {
+      const radii = new Set<string>();
+      const corners = new Set<string>();
+      for (const at of pole) {
+        const [x, y, z] = point(at);
+        if (Math.abs(y - height) > 1e-6) continue;
+        radii.add(Math.hypot(x, z).toFixed(4));
+        corners.add(`${(x + 1).toFixed(4)} ${(z + 1).toFixed(4)}`);
+      }
+      return { radii: [...radii], sides: corners.size };
+    };
+    const shaft = (TRAFFIC_LIGHT_POLE_METRES / 2).toFixed(4);
+    const base = TRAFFIC_LIGHT_BASE.radius.toFixed(4);
+    // The base, from the footing to its shoulder, then drawn in to the shaft,
+    // which is one radius up to its cap: eight sides all the way.
+    expect(ring(-TRAFFIC_LIGHT_FOOTING_METRES)).toEqual({ radii: [base], sides: 8 });
+    expect(ring(TRAFFIC_LIGHT_BASE.shoulder)).toEqual({ radii: [base], sides: 8 });
+    expect(ring(TRAFFIC_LIGHT_BASE.neck)).toEqual({ radii: [shaft], sides: 8 });
+    expect(ring(TRAFFIC_LIGHT_TOP_METRES - 0.04)).toEqual({ radii: [shaft], sides: 8 });
+    // Capped at a point, at the light's top.
+    expect(ring(TRAFFIC_LIGHT_TOP_METRES).radii).toEqual(['0.0000']);
+    expect(TRAFFIC_LIGHT_BASE.radius).toBeGreaterThan(TRAFFIC_LIGHT_POLE_METRES / 2);
+    expect(TRAFFIC_LIGHT_BASE.radius).toBeLessThan(TRAFFIC_LIGHT_FOOTPRINT.x);
+  });
+
+  it('winds every triangle to face the way its normals point, each normal a unit long', () => {
+    for (let first = 0; first < count; first += 3) {
+      const [a, b, c] = [point(first), point(first + 1), point(first + 2)];
+      const wound = [
+        (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+        (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+        (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+      ] as const;
+      // No triangle is a sliver with no face.
+      expect(Math.hypot(...wound)).toBeGreaterThan(1e-7);
+      for (const at of [first, first + 1, first + 2]) {
+        const normal = [normals.getX(at), normals.getY(at), normals.getZ(at)] as const;
+        expect(Math.hypot(...normal)).toBeCloseTo(1, 5);
+        expect(wound[0] * normal[0] + wound[1] * normal[1] + wound[2] * normal[2]).toBeGreaterThan(
+          0,
+        );
+      }
     }
   });
 });

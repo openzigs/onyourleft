@@ -130,19 +130,48 @@ export const TRAFFIC_LIGHTS_PER_FRAME = 16;
  * The kit's dimensions — what `three-renderer.ts` §`signalPostGeometry` builds
  * ========================================================================== */
 
-/** The pole's side, square: **12 cm**. */
+/** The pole's shaft, across: **12 cm**, eight-sided. */
 export const TRAFFIC_LIGHT_POLE_METRES = 0.12;
 
 /** How far into the ground the pole is set: **0.3 m**, so it never floats over a dip. */
 export const TRAFFIC_LIGHT_FOOTING_METRES = 0.3;
 
-/** The signal head's housing: **0.34 m** wide, **0.9 m** tall and **0.3 m** deep. */
+/**
+ * The pole's cast base: **0.11 m** in radius to **0.38 m** above the ground,
+ * then drawn in to the shaft by **0.5 m**. Narrower across than the housing,
+ * so it adds nothing to {@link TRAFFIC_LIGHT_FOOTPRINT}'s width.
+ */
+export const TRAFFIC_LIGHT_BASE = { radius: 0.11, shoulder: 0.38, neck: 0.5 } as const;
+
+/**
+ * The signal head: **0.34 m** wide and **0.9 m** tall, three sections of
+ * 0.3 m, and **0.3 m** from the pole's face to the visors' tips.
+ */
 export const TRAFFIC_LIGHT_HEAD = { width: 0.34, height: 0.9, depth: 0.3 } as const;
 
-/** How high the housing's top stands above the ground: **3.25 m**, the pole's top. */
+/**
+ * How {@link TRAFFIC_LIGHT_HEAD}'s depth is spent, from the pole outward:
+ * the brackets' **0.04 m** stand-off, the housing's **0.12 m**, and the
+ * visors' **0.14 m** over each lens. They sum to the head's depth.
+ */
+export const TRAFFIC_LIGHT_HEAD_DEPTHS = { standoff: 0.04, housing: 0.12, visor: 0.14 } as const;
+
+/**
+ * How far the backplate stands out round the housing: **0.07 m**, its outer
+ * half the yellow reflective border.
+ *
+ * ⚠️ **Wider than {@link TRAFFIC_LIGHT_FOOTPRINT}, and still behind the
+ * kerb.** The footprint is the housing's, as it was, so that no light moves
+ * or is dropped for the plate. The plate's edge is this far nearer the road,
+ * which is inside the 0.1 m {@link TRAFFIC_LIGHT_ROAD_CLEAR_METRES} keeps
+ * between the footprint and the kerb (`traffic-lights-belt.test.ts`).
+ */
+export const TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES = 0.07;
+
+/** How high the head's top stands above the ground: **3.25 m**, the backplate's top and the pole's. */
 export const TRAFFIC_LIGHT_TOP_METRES = 3.25;
 
-/** Each lamp's side: **0.22 m**, three in a column, red over amber over green. */
+/** Each lens, across: **0.22 m**, round, three in a column, red over amber over green. */
 export const TRAFFIC_LIGHT_LAMP_METRES = 0.22;
 
 /**

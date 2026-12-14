@@ -1569,15 +1569,24 @@ export const REALISTIC_MOVING_CAR_TRIANGLES = 1_344;
 export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
 
 /**
- * The most triangles a frame's traffic lights may submit — #4365: **448**,
+ * The most triangles a frame's traffic lights may submit — #4365: **3 328**,
  * the belt's room (`traffic-lights.ts` §`TRAFFIC_LIGHTS_PER_FRAME`, 16) at one
  * light's triangles as `three-renderer.ts` §`signalPostGeometry` builds it,
- * 28: a pole's four sides and its top, a housing's six faces and three lamps.
+ * 208: an eight-sided pole on its base, two brackets, a backplate, a housing,
+ * three round lenses and a visor over each.
+ *
+ * It was 448, at 28 a light, until the owner rode it on 2026-12-14 and asked
+ * for a light that looks like one: a square post with three flat squares on
+ * it did not. The 180 more a light are the round pole and base (46), the
+ * brackets (16), the backplate (18), the round lenses (30) and the visors
+ * (72), less the housing's hidden back (2).
  *
  * A light is in the roadside class — a lamp post, a barrier, a sign — and is
  * held to its {@link REALISTIC_TRIANGLES} `roadside` figure of 240 a model,
- * which at 28 it is far inside. It carries no file and no texture: its paint
- * is in its vertex colours.
+ * which at 208 it is inside. It carries no file and no texture: its paint
+ * is in its vertex colours. Still one instanced draw call
+ * ({@link REALISTIC_TRAFFIC_LIGHT_DRAW_CALLS}), so the 2 880 more a full
+ * belt submits cost a frame vertices and no state change.
  *
  * ⚠️ **Not a raise of any ceiling.** The frame's
  * {@link REALISTIC_FRAME_TRIANGLES} is unchanged, and
@@ -1589,7 +1598,7 @@ export const REALISTIC_ROAD_SIGN_TRIANGLES = 576;
  * room at the geometry the renderer builds; the product builds the belt and
  * does not read this number
  */
-export const REALISTIC_TRAFFIC_LIGHT_TRIANGLES = 448;
+export const REALISTIC_TRAFFIC_LIGHT_TRIANGLES = 3_328;
 
 /**
  * The draw calls a frame's traffic lights may add — #4365: **1**, one

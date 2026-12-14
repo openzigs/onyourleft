@@ -927,7 +927,7 @@ describe('the set as a whole inside the budget — ADR 0026 D-6', () => {
     const geometry = signalPostGeometry();
     const light = geometry.getAttribute('position').count / 3;
     geometry.dispose();
-    expect(light).toBe(28);
+    expect(light).toBe(208);
     // A light is a roadside model: held to the class's 240 a model.
     expect(light).toBeLessThanOrEqual(REALISTIC_TRIANGLES.roadside);
     // The belt's room, exactly: a light re-cut heavier, or a bigger belt, is red here.
