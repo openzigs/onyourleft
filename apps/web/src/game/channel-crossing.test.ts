@@ -20,9 +20,9 @@
  * `landform.ts` or `waterways.ts`.
  */
 
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 
-import { metres } from '@onyourleft/domain';
+import { metres, type RouteProfile } from '@onyourleft/domain';
 import type { WaterLineFeature } from '@onyourleft/map-features';
 
 import { footprintPlans, mappedTown } from './footprint-buildings';
@@ -30,15 +30,19 @@ import { besideRoad, landBeside, ringBeside } from './footprint-fixtures-testing
 import { landClassMask } from './land-class';
 import { northRoute } from './route-fixtures-testing';
 import { scatterSeed } from './scatter';
+import { anchorScenery, elevationBand } from './scenery-anchor';
 import { sceneFrame } from './scene';
 import { atStartLine } from './simulation';
 import { corridorOrigin } from './terrain';
 import {
   CHANNEL_BANK_METRES,
   CHANNEL_DRAPE_METRES,
+  MAXIMUM_CHANNELS,
   STREAM_SURFACE_HALF_WIDTH_METRES,
+  crossingWiden,
   onOpenWater,
   waterways,
+  type Crossing,
   type Lake,
 } from './waterways';
 import type { WorldCorridor } from './world-data/corridor';
@@ -94,16 +98,20 @@ function corridorOf(waterLines: readonly WaterLineFeature[]): WorldCorridor {
 }
 
 /** The ride's frame with the rider at `odometer`, as `GameView` asks for it. */
-function frameAt(odometer: number, corridor: WorldCorridor): ReturnType<typeof sceneFrame> {
+function frameAt(
+  odometer: number,
+  corridor: WorldCorridor,
+  profile: RouteProfile = LEVEL,
+): ReturnType<typeof sceneFrame> {
   const land = landClassMask(corridor);
-  const start = atStartLine(LEVEL);
+  const start = atStartLine(profile);
   return sceneFrame({
-    profile: LEVEL,
+    profile,
     origin: ORIGIN,
     state: { ...start, ride: { ...start.ride, distance: metres(odometer) } },
     worldCorridor: corridor,
     landClass: land,
-    mappedTown: mappedTown(corridor, footprintPlans(corridor, land, LEVEL, ORIGIN).plans),
+    mappedTown: mappedTown(corridor, footprintPlans(corridor, land, profile, ORIGIN).plans),
   });
 }
 
@@ -174,26 +182,73 @@ function alongsOf(frame: ReturnType<typeof sceneFrame>): number[] {
   return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => first + index);
 }
 
-function drainsOf(corridor: WorldCorridor): readonly Lake[] {
-  return waterways(LEVEL, SEED, landClassMask(corridor)).lakes.filter(
+function drainsOf(corridor: WorldCorridor, profile: RouteProfile = LEVEL): readonly Lake[] {
+  return waterways(profile, scatterSeed(profile), landClassMask(corridor)).lakes.filter(
     (lake) => lake.channel === 'drain',
   );
+}
+
+/**
+ * Every place 8 to 12 m out either side of the road `frame` draws water
+ * standing above what it may — over the ground, its drape; over the stream
+ * within `overStream` of the crossing at `bridge`, the stream's own surface —
+ * and how many places were read, all told and within 60 m of the bridge's banks.
+ */
+function raisedIn(
+  frame: ReturnType<typeof sceneFrame>,
+  bridge: number,
+  overStream: number,
+  stream: number,
+): { readonly raised: readonly string[]; readonly checked: number; readonly nearBridge: number } {
+  const raised: string[] = [];
+  let checked = 0;
+  let nearBridge = 0;
+  for (const along of alongsOf(frame)) {
+    // Out past each drain's far shore, where #4348 saw the surface run on.
+    for (let across = 8; across <= 12; across += 0.25) {
+      for (const lateral of [across, -across]) {
+        const { water, ground } = drawnAt(frame, along, lateral);
+        if (Number.isNaN(water)) continue;
+        checked += 1;
+        if (Math.abs(along - bridge) < overStream + 44) nearBridge += 1;
+        // Over the stream's own surface, nothing stands above it: no
+        // drain's sheet floating over the river under the bridge.
+        const allowed =
+          Math.abs(along - bridge) <= overStream + 0.5
+            ? stream + TOLERANCE
+            : ground + CHANNEL_DRAPE_METRES + TOLERANCE;
+        if (water > allowed) {
+          raised.push(
+            `${String(along)} m, ${lateral.toFixed(2)} out: ${(water - allowed).toFixed(2)} m`,
+          );
+        }
+      }
+    }
+  }
+  return { raised, checked, nearBridge };
 }
 
 describe('a mapped drain that waterways places as a channel has water drawn in it — #4348', () => {
   for (const side of [1, -1] as const) {
     const lateral = DRAIN * side;
-    const corridor = corridorOf([RIVER_LINE, drain(lateral, 600, 900)]);
-    const ways = waterways(LEVEL, SEED, landClassMask(corridor));
-    const frame = frameAt(750, corridor);
-    const placed = drainsOf(corridor);
-    const wet = [700, 750, 800].flatMap((along) =>
-      [lateral * 0.97, lateral, lateral * 1.03].map((across) => wetAt(frame, along, across)),
-    );
-    const open = [700, 750, 800].map((along) => onOpenWater(ways, LEVEL, along, lateral));
-    // The control, read before the next frame reuses the surface's buffers.
-    const dry = frameAt(750, corridorOf([RIVER_LINE]));
-    const dryWet = [700, 750, 800].map((along) => wetAt(dry, along, lateral));
+    let placed: readonly Lake[] = [];
+    let wet: boolean[] = [];
+    let open: boolean[] = [];
+    let dryWet: boolean[] = [];
+    // In a hook, not at collection: a throw fails a named test, and `-t` skips the work.
+    beforeAll(() => {
+      const corridor = corridorOf([RIVER_LINE, drain(lateral, 600, 900)]);
+      const ways = waterways(LEVEL, SEED, landClassMask(corridor));
+      const frame = frameAt(750, corridor);
+      placed = drainsOf(corridor);
+      wet = [700, 750, 800].flatMap((along) =>
+        [lateral * 0.97, lateral, lateral * 1.03].map((across) => wetAt(frame, along, across)),
+      );
+      open = [700, 750, 800].map((along) => onOpenWater(ways, LEVEL, along, lateral));
+      // The control, read before the next frame reuses the surface's buffers.
+      const dry = frameAt(750, corridorOf([RIVER_LINE]));
+      dryWet = [700, 750, 800].map((along) => wetAt(dry, along, lateral));
+    });
 
     it(`places it ${side === 1 ? 'right' : 'left'} of the road, 9 to 10 m out, as #3595's fixture does`, () => {
       expect(placed).toHaveLength(1);
@@ -247,9 +302,12 @@ describe('a mapped drain that waterways places as a channel has water drawn in i
 
 describe('a channel’s water never stands above the ground at a crossing’s banks — #4348', () => {
   const corridor = corridorOf([RIVER_LINE, drain(DRAIN, 600, 1_400), drain(-DRAIN, 600, 1_400)]);
-  const ways = waterways(LEVEL, SEED, landClassMask(corridor));
-  const crossing = ways.crossings[0];
-  const stream = (crossing?.waterElevation ?? Number.NaN) - ORIGIN.elevation;
+  let ways: ReturnType<typeof waterways>;
+  let stream = Number.NaN;
+  beforeAll(() => {
+    ways = waterways(LEVEL, SEED, landClassMask(corridor));
+    stream = (ways.crossings[0]?.waterElevation ?? Number.NaN) - ORIGIN.elevation;
+  });
 
   it('bridges the river, with a drain either side of the road', () => {
     expect(ways.crossings.map((each) => each.distance)).toEqual([expect.closeTo(BRIDGE, 3)]);
@@ -278,36 +336,145 @@ describe('a channel’s water never stands above the ground at a crossing’s ba
 
   for (const odometer of [802, 900, 1_000]) {
     it(`stands no water above the drawn ground beside the road, the rider at ${String(odometer)} m`, () => {
-      const frame = frameAt(odometer, corridor);
-      const raised: string[] = [];
-      let checked = 0;
-      let nearBridge = 0;
-      for (const along of alongsOf(frame)) {
-        // Out past each drain's far shore, where #4348 saw the surface run on.
-        for (let across = 8; across <= 12; across += 0.25) {
-          for (const lateral of [across, -across]) {
-            const { water, ground } = drawnAt(frame, along, lateral);
-            if (Number.isNaN(water)) continue;
-            checked += 1;
-            if (Math.abs(along - BRIDGE) < 60) nearBridge += 1;
-            // Over the stream's own surface, nothing stands above it: no
-            // drain's sheet floating over the river under the bridge.
-            const allowed =
-              Math.abs(along - BRIDGE) <= STREAM_SURFACE_HALF_WIDTH_METRES + 0.5
-                ? stream + TOLERANCE
-                : ground + CHANNEL_DRAPE_METRES + TOLERANCE;
-            if (water > allowed) {
-              raised.push(
-                `${String(along)} m, ${lateral.toFixed(2)} out: ${(water - allowed).toFixed(2)} m`,
-              );
-            }
-          }
-        }
-      }
+      const { raised, checked, nearBridge } = raisedIn(
+        frameAt(odometer, corridor),
+        BRIDGE,
+        STREAM_SURFACE_HALF_WIDTH_METRES,
+        stream,
+      );
       expect(raised).toEqual([]);
       // Non-vacuity: the drains and the stream are drawn, near the bridge too.
       expect(checked).toBeGreaterThan(500);
       expect(nearBridge).toBeGreaterThan(50);
     });
   }
+});
+
+describe('a channel ends at the banks of a crossing the map gives a width — #4348, #3105', () => {
+  /**
+   * The same level road, its scenery anchored as an open-world view's is, so
+   * the water the map draws under the road is a crossing at its own width
+   * (`waterUnderRoad`): a 40 m river's polygon from 982 to 1 022 m, and no line.
+   */
+  const WIDE = northRoute(3_000, () => 10);
+  const corridor: WorldCorridor = {
+    ...corridorOf([drain(DRAIN, 600, 1_400), drain(-DRAIN, 600, 1_400)]),
+    landUse: [TOWN, landBeside(LEVEL, ORIGIN, 'water', 'water', 982, 1_022, -300, 300)],
+  };
+  let crossing: Crossing | undefined;
+  beforeAll(() => {
+    anchorScenery(WIDE, { seed: SEED, origin: 0, band: elevationBand(WIDE) });
+    crossing = waterways(WIDE, scatterSeed(WIDE), landClassMask(corridor)).crossings[0];
+  });
+
+  it('bridges the river at its mapped width, wider than a stream’s', () => {
+    expect(crossing?.distance).toBeCloseTo(1_002, -1);
+    expect(crossingWiden(crossing ?? { distance: 0, waterElevation: 0 })).toBeGreaterThan(10);
+  });
+
+  it('ends each drain at the top of the widened bank, and begins it again past the far one', () => {
+    const middle = crossing?.distance ?? Number.NaN;
+    // The bank's top: the bank's length past the mapped water's own edge.
+    const bank =
+      crossingWiden(crossing ?? { distance: 0, waterElevation: 0 }) + CHANNEL_BANK_METRES;
+    for (const side of [1, -1]) {
+      const drains = drainsOf(corridor, WIDE).filter((lake) => lake.side === side);
+      expect(drains).toHaveLength(2);
+      const before = drains.find((lake) => lake.to < middle);
+      const after = drains.find((lake) => lake.from > middle);
+      expect(before?.to).toBeLessThanOrEqual(middle - bank);
+      expect(before?.to).toBeGreaterThan(middle - bank - 11);
+      expect(after?.from).toBeGreaterThanOrEqual(middle + bank);
+      expect(after?.from).toBeLessThan(middle + bank + 11);
+    }
+  });
+
+  it('stands no water above the drawn ground beside the road, the rider at the bridge', () => {
+    const widen = crossingWiden(crossing ?? { distance: 0, waterElevation: 0 });
+    const { raised, checked, nearBridge } = raisedIn(
+      frameAt(1_000, corridor, WIDE),
+      crossing?.distance ?? Number.NaN,
+      STREAM_SURFACE_HALF_WIDTH_METRES + widen,
+      (crossing?.waterElevation ?? Number.NaN) - ORIGIN.elevation,
+    );
+    expect(raised).toEqual([]);
+    expect(checked).toBeGreaterThan(500);
+    expect(nearBridge).toBeGreaterThan(50);
+  });
+});
+
+describe('a drain past more crossings than the channels’ bound keeps its water — #4348', () => {
+  /**
+   * A level road 8 km north, one drain down its left side from 100 to 7 900 m,
+   * and a river's line under the road every 150 m from 200 m: more crossings
+   * than {@link MAXIMUM_CHANNELS}, so the drain is cut into more pieces than
+   * that. Each piece is the one channel's, and none is dropped.
+   */
+  const LONG = northRoute(8_000, () => 10);
+  const LONG_ORIGIN = corridorOrigin(LONG);
+  const RIVERS = MAXIMUM_CHANNELS + 8;
+  const rivers = Array.from({ length: RIVERS }, (_, index) => 200 + index * 150);
+  const line = (
+    kind: WaterLineFeature['kind'],
+    pairs: readonly (readonly [number, number])[],
+  ): WaterLineFeature => ({ kind, line: ringBeside(LONG, LONG_ORIGIN, pairs) });
+  const riverLines = rivers.map((at) =>
+    line('river', [
+      [at, -300],
+      [at, 300],
+    ]),
+  );
+  const corridor: WorldCorridor = {
+    ...corridorOf([]),
+    origin: LONG_ORIGIN,
+    landUse: [],
+    waterLines: [
+      line('drain', [
+        [100, -DRAIN],
+        [7_900, -DRAIN],
+      ]),
+      ...riverLines,
+    ],
+  };
+  let ways: ReturnType<typeof waterways>;
+  beforeAll(() => {
+    ways = waterways(LONG, scatterSeed(LONG), landClassMask(corridor));
+  });
+
+  it('bridges every river', () => {
+    expect(ways.crossings).toHaveLength(RIVERS);
+  });
+
+  it('draws the drain between every two crossings, and past the last', () => {
+    const pieces = ways.lakes.filter((lake) => lake.channel === 'drain');
+    expect(pieces).toHaveLength(RIVERS + 1);
+    // Read back as a placement reads it: open water beside the road in every
+    // stretch between two bridges, the last stretch too.
+    const stretches = [...rivers.slice(1), 7_900].map((at) => at - 75);
+    expect(stretches.map((along) => onOpenWater(ways, LONG, along, -DRAIN))).toEqual(
+      stretches.map(() => true),
+    );
+  });
+
+  it('control: as many separate drains, each ending at a bank, still count one each', () => {
+    // Each its own line, from 100 m before a crossing into its near bank, and
+    // none past it: the bound still holds, at the nearest first.
+    const separate: WorldCorridor = {
+      ...corridor,
+      waterLines: [
+        ...rivers.map((at) =>
+          line('drain', [
+            [at - 100, -DRAIN],
+            [at - 5, -DRAIN],
+          ]),
+        ),
+        ...riverLines,
+      ],
+    };
+    const drains = waterways(LONG, scatterSeed(LONG), landClassMask(separate)).lakes.filter(
+      (lake) => lake.channel === 'drain',
+    );
+    expect(drains).toHaveLength(MAXIMUM_CHANNELS);
+    expect(Math.max(...drains.map((lake) => lake.to))).toBeLessThan(rivers[MAXIMUM_CHANNELS] ?? 0);
+  });
 });

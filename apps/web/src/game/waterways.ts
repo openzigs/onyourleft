@@ -1335,6 +1335,12 @@ interface ChannelRun {
   readonly nears: number[];
   readonly fars: number[];
   readonly levels: number[];
+  /**
+   * #4348: whether it goes on a channel that ended at a crossing's bank, past
+   * the far one: a piece of that channel, not counted again against
+   * {@link MAXIMUM_CHANNELS}.
+   */
+  readonly continues: boolean;
 }
 
 /**
@@ -1360,7 +1366,10 @@ interface ChannelRun {
  *
  * Bounded twice: at most {@link MAXIMUM_CHANNELS}, and at most
  * {@link MAPPED_CHANNEL_MAX_WORK} cells and segment tests, so a corridor of
- * hostile lines costs its budget and not the press.
+ * hostile lines costs its budget and not the press. The pieces one channel is
+ * cut into at crossings count once against the first bound (#4348), so a
+ * long drain past many bridges keeps its water past the thirty-second; every
+ * piece still counts against {@link MAXIMUM_WATERWAYS}.
  */
 function mappedChannels(
   profile: RouteProfile,
@@ -1457,16 +1466,26 @@ function mappedChannels(
     }
   }
   const channels: Lake[] = [];
+  // #4348: the channels counted against the bound, each split one once.
+  let counted = 0;
   for (const side of [1, -1] as const) {
     let run: ChannelRun | undefined;
-    const finish = (): void => {
+    // #4348: the channel that ended at a crossing's bank and may go on past
+    // the far one — its kind and its line's place — while the road is between.
+    let carried: { readonly kind: WaterLineFeature['kind']; readonly lateral: number } | undefined;
+    const finish = (atBank: boolean): void => {
       if (run === undefined) return;
-      const { from, to, kind } = run;
+      const { from, to, kind, lateral, continues } = run;
       const nears = middles(run.nears);
       const fars = middles(run.fars);
       const levels = run.levels;
       run = undefined;
-      if (to - from < CHANNEL_MIN_LENGTH_METRES || channels.length >= MAXIMUM_CHANNELS) return;
+      const long = to - from >= CHANNEL_MIN_LENGTH_METRES;
+      const kept = long && (continues || counted < MAXIMUM_CHANNELS);
+      // A piece too short to draw between two banks still carries its channel on.
+      carried = atBank && (kept || continues) ? { kind, lateral } : undefined;
+      if (!kept) return;
+      if (!continues) counted += 1;
       channels.push({
         from,
         to,
@@ -1491,31 +1510,46 @@ function mappedChannels(
       let near = 0;
       let far = 0;
       let found = false;
+      // #4348: the line is there, but the road is between a crossing's banks.
+      let banked = false;
       if (kind !== undefined) {
         const shape = CHANNEL_SHAPES[kind];
         near = Math.max(CHANNEL_NEAR_METRES, lateral - shape.halfWidth);
         far = lateral + shape.halfWidth;
-        found =
-          far - near >= shape.halfWidth &&
-          !inMappedLake(lakes, profile, at, side, near, far) &&
-          !onCrossingBank(crossings, profile, at) &&
-          coveredBeside(profile, origin, land, at, side, (near + far) / 2);
+        const open =
+          far - near >= shape.halfWidth && !inMappedLake(lakes, profile, at, side, near, far);
+        banked = open && onCrossingBank(crossings, profile, at);
+        found = open && !banked && coveredBeside(profile, origin, land, at, side, (near + far) / 2);
       }
       if (
         run !== undefined &&
         (!found || kind !== run.kind || Math.abs(lateral - run.lateral) > CHANNEL_JUMP_METRES)
       ) {
-        finish();
+        finish(banked && kind === run.kind);
       }
+      if (!found && !banked) carried = undefined;
       if (!found || kind === undefined) continue;
-      run ??= { from: at, to: at, kind, lateral, nears: [], fars: [], levels: [] };
+      run ??= {
+        from: at,
+        to: at,
+        kind,
+        lateral,
+        nears: [],
+        fars: [],
+        levels: [],
+        continues:
+          carried !== undefined &&
+          carried.kind === kind &&
+          Math.abs(lateral - carried.lateral) <= CHANNEL_JUMP_METRES,
+      };
+      carried = undefined;
       run.to = at;
       run.lateral = lateral;
       run.nears.push(near);
       run.fars.push(far);
       run.levels.push(elevationAt(profile, at) - CHANNEL_SHAPES[kind].belowRoad);
     }
-    finish();
+    finish(false);
   }
   return channels;
 }
