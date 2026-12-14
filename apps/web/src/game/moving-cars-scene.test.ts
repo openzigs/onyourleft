@@ -35,6 +35,7 @@ import { buildingBeside, rectangleBeside, ringBeside } from './footprint-fixture
 import { landClassMask } from './land-class';
 import { LANE_OFFSETS_METRES } from './lanes';
 import { mappedBuildingsOf } from './mapped-buildings';
+import type { StreetGround } from './nearby-streets';
 import {
   MOVING_CAR_CLEAR_METRES,
   MOVING_CARS_MAX,
@@ -72,7 +73,11 @@ import type { WorldCorridor } from './world-data/corridor';
  * (`sceneFrame` keeping the moving cars off the parked cars it draws) is read
  * back with the planner's answer stood in.
  */
-const planted = vi.hoisted(() => ({ cars: undefined as readonly unknown[] | undefined }));
+const planted = vi.hoisted(() => ({
+  cars: undefined as readonly unknown[] | undefined,
+  /** #4363: where the ground answers none, as over water or off the drawn ground. */
+  noGround: undefined as ((x: number, z: number) => boolean) | undefined,
+}));
 vi.mock('./parked-cars', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./parked-cars')>();
   return {
@@ -81,6 +86,18 @@ vi.mock('./parked-cars', async (importOriginal) => {
       planted.cars === undefined
         ? actual.parkedCarsAt(...args)
         : { cars: planted.cars as readonly ParkedCar[] },
+  };
+});
+vi.mock('./nearby-streets', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./nearby-streets')>();
+  return {
+    ...actual,
+    routeGround: (...args: Parameters<typeof actual.routeGround>): StreetGround => {
+      const ground = actual.routeGround(...args);
+      return {
+        about: (x, z) => (planted.noGround?.(x, z) === true ? undefined : ground.about(x, z)),
+      };
+    },
   };
 });
 
@@ -832,6 +849,42 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(placedMovingCars(alone, corridor, aloneRiders)).toContainEqual(car);
   });
 
+  it('keeps a hidden crossing car hidden through a frame where no ground is under it, while it is on its path', () => {
+    // A crossing car the pacer's marker is stood on, hidden as the last
+    // resort; then a frame where the ground under it answers none, as over
+    // water or off the drawn ground part way along its path, which places it
+    // nowhere; then the ground back. Still on its path, it is still hidden.
+    const along = Array.from({ length: 300 }, (_, index) => 300 + index * 10).find((each) =>
+      placedAt(freeRide(ROAD, each, { botDistance: metres(each + 40) })).cars.some(
+        (car) => car.kind === 'crossing',
+      ),
+    );
+    if (along === undefined) throw new Error('no frame with a crossing car');
+    const input = freeRide(ROAD, along, { botDistance: metres(along + 40) });
+    const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
+    const riders = placedRiders(input, corridor);
+    const car = placedMovingCars(input, corridor, riders).find((each) => each.kind === 'crossing');
+    const pacer = riders[1];
+    if (car === undefined || pacer === undefined) throw new Error('no crossing car, or no pacer');
+    const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
+    const memory = movingCarMemory();
+    const ridden = { ...input, movingCarMemory: memory };
+    expect(placedMovingCars(ridden, corridor, [riders[0] as PlacedRider, over])).not.toContainEqual(
+      car,
+    );
+    try {
+      planted.noGround = (x, z) => Math.hypot(x - car.x, z - car.z) < 5;
+      expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+    } finally {
+      planted.noGround = undefined;
+    }
+    expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+    // Not vacuous: the same frame on a ride that hid nothing draws it.
+    expect(
+      placedMovingCars({ ...input, movingCarMemory: movingCarMemory() }, corridor, riders),
+    ).toContainEqual(car);
+  });
+
   it('makes one ride’s frames depend on none of another’s — two rides drawn in turn draw what each draws alone', () => {
     // The pacer 40 m up the road and a group with a bot pulling off, on the
     // same stretch of the same road: what one hides is in the other's reach.
@@ -1015,6 +1068,58 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(
       RIDES.flatMap(([from, ahead]) => pops(ride(from, ahead, undefined))).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('never draws a crossing car that has crossed again when the lead is lost, as the rider rides past its junction', () => {
+    // The pacer up the road places each crossing car; one that has crossed by
+    // the pacer's distance is, by the rider's own, behind, still on its path
+    // until the rider is some way past its junction. The pacer switched off
+    // with such a car held as gone: the ride forgets it only once nothing would
+    // place it again, not as the rider passes its junction.
+    const PACED = 80;
+    const RIDES = [
+      [600, 60],
+      [700, 150],
+      [1_200, 100],
+      [1_800, 150],
+      [2_100, 60],
+    ] as const;
+    let goneAtTheSwitch = 0;
+    for (const [from, ahead] of RIDES) {
+      const memory = movingCarMemory();
+      const frames: Placed[] = [];
+      for (let f = 0; f < PACED + 150; f += 1) {
+        const rider = from + f * FRAME_METRES;
+        if (f === PACED) goneAtTheSwitch += memory.held?.gone.size ?? 0;
+        frames.push(
+          placedAt(
+            freeRide(ROAD, rider, {
+              ...(f < PACED ? { botDistance: metres(rider + ahead) } : {}),
+              movingCarMemory: memory,
+            }),
+          ),
+        );
+      }
+      const crossed = new Set<number>();
+      const again: string[] = [];
+      frames.forEach((frame, f) => {
+        const before = frames[f - 1];
+        if (before === undefined) return;
+        for (const car of frame.cars) {
+          if (car.kind !== 'crossing' || !crossed.has(car.look)) continue;
+          if (!before.cars.some((each) => each.look === car.look)) {
+            again.push(`frame ${String(f)}: car ${String(car.look)} drawn again`);
+          }
+        }
+        for (const was of before.cars) {
+          if (was.kind !== 'crossing' || frame.cars.length >= MOVING_CARS_MAX) continue;
+          if (!frame.cars.some((each) => each.look === was.look)) crossed.add(was.look);
+        }
+      });
+      expect(again, `${String(from)} m, the pacer ${String(ahead)} m ahead`).toEqual([]);
+    }
+    // Not vacuous: cars held as gone when the pacer is switched off.
+    expect(goneAtTheSwitch).toBeGreaterThan(0);
   });
 
   it('carries cars beside the pacer and in a group ride, and none for the same group frames unsaid', () => {

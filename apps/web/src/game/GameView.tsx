@@ -2720,9 +2720,10 @@ function GameScreen({
    * #4363: what this ride's moving cars remember from frame to frame
    * (`scene.ts` §`MovingCarMemory`), made afresh as each ride starts and
    * handed to every frame of it, so no other ride's frames, and no other
-   * caller of `sceneFrame`, can change what this one draws.
+   * caller of `sceneFrame`, can change what this one draws. Made on first use
+   * rather than on every render.
    */
-  const movingCarMemoryRef = useRef<MovingCarMemory>(movingCarMemory());
+  const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
@@ -6027,7 +6028,7 @@ function GameScreen({
           // steers the rider that the two above may put anything on the road for.
           groupRide: racing === undefined && grouping !== undefined,
           // #4363: and this ride's own memory of its cars, the same every frame.
-          movingCarMemory: movingCarMemoryRef.current,
+          movingCarMemory: (movingCarMemoryRef.current ??= movingCarMemory()),
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is
