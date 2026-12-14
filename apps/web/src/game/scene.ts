@@ -2293,7 +2293,7 @@ function crossingId(car: CrossingInReach): string {
  * any more, metres: `moving-cars.ts` §`crossingCarsInReach`'s reach, which is
  * measured from the lead, never behind the rider.
  */
-const CROSSING_GONE_METRES =
+export const CROSSING_GONE_METRES =
   MOVING_CAR_DRAW_METRES + JUNCTION_CLEAR_METRES + CROSSING_REACH_METRES / CROSSING_CAR_PACE[0];
 
 /**

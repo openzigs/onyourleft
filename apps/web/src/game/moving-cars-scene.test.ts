@@ -37,6 +37,9 @@ import { LANE_OFFSETS_METRES } from './lanes';
 import { mappedBuildingsOf } from './mapped-buildings';
 import type { StreetGround } from './nearby-streets';
 import {
+  CROSSING_CAR_PACE,
+  CROSSING_REACH_METRES,
+  JUNCTION_CLEAR_METRES,
   MOVING_CAR_CLEAR_METRES,
   MOVING_CARS_MAX,
   movingCarOutline,
@@ -50,6 +53,7 @@ import type { RiderMarker } from './port';
 import { nearestOnDrawnRoad } from './road-grid';
 import { windingRoute } from './route-fixtures-testing';
 import {
+  CROSSING_GONE_METRES,
   drawnRiderDistance,
   movingCarMemory,
   placedCyclists,
@@ -1068,6 +1072,17 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     expect(
       RIDES.flatMap(([from, ahead]) => pops(ride(from, ahead, undefined))).length,
     ).toBeGreaterThan(0);
+  });
+
+  it('holds a crossed car as gone at least as far past its junction as any crossing car can still be placed', () => {
+    // #4371 review (round 3): the lead-lost test below pins CROSSING_GONE_METRES
+    // from below only on its own road. This is the bound from the constants: a
+    // car placed by the rider's own distance is on its path at most
+    // CROSSING_REACH_METRES / its slowest pace past the point it starts, less
+    // the junction's clearance, so forgetting it sooner could draw it again.
+    expect(CROSSING_GONE_METRES).toBeGreaterThanOrEqual(
+      CROSSING_REACH_METRES / CROSSING_CAR_PACE[0] - JUNCTION_CLEAR_METRES,
+    );
   });
 
   it('never draws a crossing car that has crossed again when the lead is lost, as the rider rides past its junction', () => {
