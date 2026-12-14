@@ -673,8 +673,10 @@ export interface SceneFrame {
    */
   readonly markerPosts?: readonly ScatterItem[] | undefined;
   /**
-   * The cows and sheep grazing on the mapped meadows and grassland in reach,
-   * and the round bales on its mapped farmland — #3286 (`field-life.ts`),
+   * The cows and sheep grazing on the mapped meadows, grassland and farmland
+   * in reach, and since #4366 on the open rural ground its land mask reads
+   * where no land use is mapped, and the round bales on its mapped farmland —
+   * #3286 (`field-life.ts`),
    * each a place, a heading, a pose and a level of detail, drawn in ONE call
    * of their own (`three-renderer.ts` §`FieldLifeBelt`), the bales only in
    * the late summer and autumn the view was told of ({@link GameView.setSeason}).
