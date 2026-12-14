@@ -212,6 +212,8 @@ async function started(): Promise<void> {
   ) {
     await frames(1000 / 60, 1);
   }
+  // The precondition every case after this reads: the ride has started.
+  expect(mounted?.container.textContent ?? '').not.toContain(REALISTIC_LOADING_TEXT);
   await frames(1000 / 60, 1);
 }
 

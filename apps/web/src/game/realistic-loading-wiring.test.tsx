@@ -160,8 +160,12 @@ function renderer(): GameRenderer {
   };
 }
 
-/** A trainer that has granted control and can simulate, over a controller that records. */
-function trainer(recording?: Promise<boolean>): GameTrainerPort {
+/**
+ * A trainer that has granted control and can simulate, over a controller that
+ * records — or, `refused`, one that never grants control, so the ride has a
+ * road notice to say on its first frame (#445).
+ */
+function trainer(recording?: Promise<boolean>, refused = false): GameTrainerPort {
   const control: GradientTrainer = {
     setSimulationParameters: async (parameters) => {
       controller.written.push(parameters);
@@ -171,7 +175,7 @@ function trainer(recording?: Promise<boolean>): GameTrainerPort {
   };
   return gameTrainerPortOver({
     getSnapshot: () => ({
-      trainer: { paired: true, controllable: true, canSimulate: true, hasControl: true },
+      trainer: { paired: true, controllable: true, canSimulate: true, hasControl: !refused },
       workout: undefined,
     }),
     simulationControl: () => control,
@@ -238,6 +242,18 @@ const simpleButton = (): HTMLButtonElement | undefined =>
     (button) => button.textContent === START_SIMPLE_TEXT,
   );
 
+/** The HUD, built beneath the loading screen in stage 2. */
+const hud = (): HTMLElement | null =>
+  (mounted?.container ?? document).querySelector<HTMLElement>('[aria-label="Ride metrics"]');
+/** What the HUD's one region has said. */
+const said = (): string =>
+  (mounted?.container ?? document).querySelector('[data-oyl-announcer="hud"]')?.textContent ?? '';
+/** The picker's *Ride* button, which is on no screen once a ride has been pressed. */
+const rideButton = (): HTMLButtonElement | undefined =>
+  queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find((button) =>
+    (button.textContent ?? '').startsWith('Ride '),
+  );
+
 /** Opens the game with a trainer and a renderer, and presses *Ride*. */
 async function pressRide(
   props: {
@@ -249,10 +265,12 @@ async function pressRide(
     readonly recording?: Promise<boolean>;
     /** The room the shell names (#785): a room ride records once the room lets the rider in. */
     readonly room?: ScriptedRoom;
+    /** A trainer that never grants control, so the ride has a road notice to say. */
+    readonly refused?: boolean;
   } = {},
 ): Promise<void> {
   const loaded = 'renderer' in props ? props.renderer : renderer();
-  const tray = trainer(props.recording);
+  const tray = trainer(props.recording, props.refused);
   const game = (): ReactElement => {
     const screen = (
       <GameView
@@ -579,7 +597,6 @@ describe('a realistic ride waits for its world on a loading screen — #4362', (
     // The ride is starting: its recording has been asked for, and not answered.
     expect(controller.recordings).toBe(1);
     expect(controller.laps).toEqual([]);
-    // The ride ends while the screen stays up, as a changed port ends it.
     // The ride is ended from its own screen, which stays up: *End ride*.
     const endRide = (): HTMLButtonElement | undefined =>
       queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
@@ -616,6 +633,66 @@ describe('a realistic ride waits for its world on a loading screen — #4362', (
     await pump(3);
     expect(loadingShown()).toBe(false);
     expect(leave.attempt()).toBe(true);
+  });
+});
+
+describe('nothing reaches the rider from under the loading screen — #4362’s review', () => {
+  it('holds the HUD inert while the screen covers it, and gives it back as the ride starts', async () => {
+    await pressRide();
+    await arrive({ loaded: true });
+    await pump(3);
+    // Stage 2: the HUD is built under the screen, out of Tab's reach and
+    // out of the accessibility tree — its *Pause* with it.
+    expect(loadingShown()).toBe(true);
+    expect(hud()).not.toBeNull();
+    expect(hud()?.hasAttribute('inert')).toBe(true);
+    const pause = queryAll<HTMLButtonElement>(hud() ?? document, 'button').find(
+      (button) => button.textContent === 'Pause',
+    );
+    expect(pause?.closest('[inert]')).toBe(hud());
+    await settlePrepare();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
+    expect(hud()?.hasAttribute('inert')).toBe(false);
+  });
+
+  it('says the road notice when the ride appears, never beneath the screen', async () => {
+    await pressRide({ refused: true });
+    await arrive({ loaded: true });
+    // Held frames, every one of them a frame the notice could be taken on.
+    await pump(6);
+    expect(loadingShown()).toBe(true);
+    expect(said()).not.toContain('The road is not reaching your trainer');
+    await settlePrepare();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
+    // Offered on the ride's first frame, so it is said, once the ride is shown.
+    expect(said()).toContain('The road is not reaching your trainer');
+  });
+
+  it('keeps the screen up over D-7’s fallback until the stage is up: no picker, no header, between', async () => {
+    let recorded: (started: boolean) => void = () => undefined;
+    const recording = new Promise<boolean>((resolve) => {
+      recorded = resolve;
+    });
+    const heard: boolean[] = [];
+    await pressRide({ recording, onImmersive: (on) => heard.push(on) });
+    await arrive({ loaded: false, offline: true, detail: 'offline' });
+    // The recording is being started: the ride is not up yet, and the
+    // loading screen is still what the rider sees — not the picker.
+    expect(controller.recordings).toBe(1);
+    expect(loadingShown()).toBe(true);
+    expect(rideButton()).toBeUndefined();
+    await act(async () => {
+      recorded(true);
+      await Promise.resolve();
+    });
+    await settle();
+    await pump(3);
+    expect(loadingShown()).toBe(false);
+    expect(hud()).not.toBeNull();
+    // The shell's header was hidden from the press to the ride, never shown between.
+    expect(heard).toEqual([true]);
   });
 });
 

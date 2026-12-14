@@ -3968,10 +3968,14 @@ function GameScreen({
             const renderer = await loadRenderer();
             arrivedRenderer = renderer;
             // Left, or started in the simple world, while `three` arrived:
-            // the world's files are never asked for. ⚠️ Once asked, a fetch
-            // runs to its end — the loaders take no abort — and the world is
+            // the world's files are never asked for. That is the part of
+            // "leaving cancels the load" this ride can do. ⚠️ What it cannot,
+            // yet: the `three` chunk's `import()` has no abort, and once the
+            // files are asked for they download to their end and the world is
             // kept for the visit (`three-renderer.ts` §`loadRealisticWorldOnce`),
-            // so it is nothing this ride waits on or starts.
+            // so it is nothing this ride waits on or starts. That load is
+            // joined by any later ride, so aborting it needs a count of who
+            // waits on it and its loaders under one `LoadingManager`: #4375.
             if (worldWaitRef.current !== files) return;
             const outcome = await renderer.loadRealisticWorld();
             files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
@@ -3999,13 +4003,15 @@ function GameScreen({
         } else {
           // D-7's fallback, said; or the rider's own *Start in the simple
           // world*, which is not news to them. The stylised world from the
-          // start, either way, and no loading screen.
+          // start, either way. #4362's review: the loading screen stays up
+          // over the recording's await below and goes as the stage comes up,
+          // so the picker does not flash between — unless the trainer must be
+          // asked for control, which the picker says (#509, below).
           realistic = false;
           fellBack = ended.kind === 'failed' ? realisticWorldNotice(ended.outcome) : undefined;
           worldWaitRef.current = undefined;
           window.clearTimeout(simpleOfferRef.current);
           simpleOfferRef.current = undefined;
-          setWorldLoading(undefined);
         }
       }
       // #2381, the owner's ruling of 2026-11-08: a game ride is RECORDED by
@@ -4273,6 +4279,10 @@ function GameScreen({
       let found = props.trainer?.readTrainer() ?? NO_GAME_TRAINER;
       if (found.kind === 'no-control' && props.trainer !== undefined) {
         // #509: said on the picker for as long as the machine takes to answer.
+        // #4362's review: so a ride that is not held — D-7's fallback — takes
+        // the loading screen down for it, whose sentence is no longer true. A
+        // held ride asks under the screen, its world loaded and not yet shown.
+        if (held === undefined) setWorldLoading(undefined);
         setAsking(true);
         try {
           await props.trainer.askForControlOnRide();
@@ -4639,6 +4649,8 @@ function GameScreen({
       // #4362: before the loop's first frame, so that frame is held.
       worldHeldRef.current = held;
       setPhase('riding');
+      // A ride that is not held takes the loading screen down in the same render.
+      if (held === undefined) setWorldLoading(undefined);
       const lock = (await props.screenLock?.acquire()) ?? NO_SCREEN_LOCK;
       // #509: the same shape one await later. `teardown` has released the
       // placeholder already; this lock would keep the screen awake with
@@ -5313,432 +5325,439 @@ function GameScreen({
         setState(simulation.state);
       }
 
-      // #397: the announcer, on the RIDE's clock (`elapsed`, the wall clock:
-      // no frame runs while the game is paused, so nothing announces then,
-      // and the pause is counted on resume), from the same
-      // readings the HUD renders. Pure: its carry-over lives in the ref.
-      // #2420: spoken power is the power the HUD shows, 3 s or instant as the
-      // rider chose (owner ruling, 2026-11-09), from the same average.
-      const readings = hudReadings({
-        state: onRoad,
-        profile: road.profile,
-        cadence: sensors.cadence,
-        heartRate: sensors.heartRate,
-        units: unitsRef.current,
-        shownPower: { view: powerViewRef.current, average: powerAverageRef.current.average },
-        // #2982, #2990: an open-world ride goes nowhere in particular, so its
-        // "to go" is a dash, which `remainingFrom` reads as nothing to say.
-        openEnded: road.follower !== undefined,
-      });
-      // #399: "to go" is the HUD's own reading, parsed — see `remainingFrom`.
-      const remaining = remainingFrom(readings, spokenDistanceUnit(unitsRef.current));
-      // #399: a climb or a descent ahead, from the SAME wrapped position the
-      // strip and the plan view use (`climb-ahead.ts` says why that matters).
-      const slope = slopeEvent(slopeAnnouncedRef.current, {
-        slopes: slopesRef.current,
-        profile: road.profile,
-        distance: onRoad.ride.distance,
-        // #1440: the step of the rider's own units nearest the one stored.
-        lead: announcementsRef.current.enabled
-          ? climbLeadIn(announcementsRef.current.climbLeadMetres, unitsRef.current)
-          : 'never',
-        units: unitsRef.current,
-      });
-      slopeAnnouncedRef.current = slope.announced;
-      // #445: the trainer's sentences go through the SAME core, so the order in
-      // `announce.ts` is the order a rider hears. @see roadNoticeRef
-      const events: AnnouncementEvent[] = [];
-      // #585: the road notice's frame is the one frame the eased sentence
-      // must wait out — see below.
-      const noticeThisFrame = roadNoticeRef.current !== undefined;
-      if (roadNoticeRef.current !== undefined) {
-        events.push({ kind: 'trainer-lost', text: roadNoticeRef.current });
-        roadNoticeRef.current = undefined;
-      }
-      const fault = gradientRef.current?.state().fault;
-      if (fault !== gradientFaultRef.current) {
-        gradientFaultRef.current = fault;
-        if (fault !== undefined) events.push({ kind: 'trainer-lost', text: `Trainer: ${fault}` });
-      }
-      // #585: a workout's stall rescue, as `workout-fault` — the Ride screen's
-      // kind for the same sentence (`ride/RideAnnouncer.tsx`), said when it
-      // appears or its reason changes and never when it clears.
-      //
-      // ⚠️ **Not on the road notice's frame.** A workout that owns the trainer
-      // always HAS a road notice, and `announce.ts` DROPS the lower of two
-      // events in one call rather than queueing it — so a rescue already in
-      // force when the ride starts was compared, recorded as said, and never
-      // said. Left for the next frame, it waits for the window instead.
-      const eased = easedText(trainerPortRef.current?.workoutRescue());
-      if (!noticeThisFrame && eased !== easedRef.current) {
-        easedRef.current = eased;
-        if (eased !== undefined) {
-          events.push({ kind: 'workout-fault', text: `${EASED_SPOKEN_PREFIX}${eased}` });
-        } else {
-          // Cleared while its sentence was still waiting for the window: take
-          // it back, or "Eased" is said after the full target is back (N1).
-          announcerRef.current = withdrawPending(announcerRef.current, isEasedAnnouncement);
+      // #4362's review: none of the announcer on a frame held for the
+      // realistic world. The ride has not started and its HUD is inert under
+      // the loading screen, so a one-shot sentence taken here — the road
+      // notice, a fault, a climb ahead — would be marked as said and never
+      // heard. Each is offered on the ride's first frame instead.
+      if (!held) {
+        // #397: the announcer, on the RIDE's clock (`elapsed`, the wall clock:
+        // no frame runs while the game is paused, so nothing announces then,
+        // and the pause is counted on resume), from the same
+        // readings the HUD renders. Pure: its carry-over lives in the ref.
+        // #2420: spoken power is the power the HUD shows, 3 s or instant as the
+        // rider chose (owner ruling, 2026-11-09), from the same average.
+        const readings = hudReadings({
+          state: onRoad,
+          profile: road.profile,
+          cadence: sensors.cadence,
+          heartRate: sensors.heartRate,
+          units: unitsRef.current,
+          shownPower: { view: powerViewRef.current, average: powerAverageRef.current.average },
+          // #2982, #2990: an open-world ride goes nowhere in particular, so its
+          // "to go" is a dash, which `remainingFrom` reads as nothing to say.
+          openEnded: road.follower !== undefined,
+        });
+        // #399: "to go" is the HUD's own reading, parsed — see `remainingFrom`.
+        const remaining = remainingFrom(readings, spokenDistanceUnit(unitsRef.current));
+        // #399: a climb or a descent ahead, from the SAME wrapped position the
+        // strip and the plan view use (`climb-ahead.ts` says why that matters).
+        const slope = slopeEvent(slopeAnnouncedRef.current, {
+          slopes: slopesRef.current,
+          profile: road.profile,
+          distance: onRoad.ride.distance,
+          // #1440: the step of the rider's own units nearest the one stored.
+          lead: announcementsRef.current.enabled
+            ? climbLeadIn(announcementsRef.current.climbLeadMetres, unitsRef.current)
+            : 'never',
+          units: unitsRef.current,
+        });
+        slopeAnnouncedRef.current = slope.announced;
+        // #445: the trainer's sentences go through the SAME core, so the order in
+        // `announce.ts` is the order a rider hears. @see roadNoticeRef
+        const events: AnnouncementEvent[] = [];
+        // #585: the road notice's frame is the one frame the eased sentence
+        // must wait out — see below.
+        const noticeThisFrame = roadNoticeRef.current !== undefined;
+        if (roadNoticeRef.current !== undefined) {
+          events.push({ kind: 'trainer-lost', text: roadNoticeRef.current });
+          roadNoticeRef.current = undefined;
         }
-      }
-      // #647: the ride may stop if the screen goes off — offered on every
-      // frame until it has been SAID once (@see mayStopSaidRef), never again
-      // while it stands, and taken back if the service comes up while the
-      // sentence waits. Not on the road notice's frame, for the eased
-      // sentence's reason above.
-      const mayStop = trainerPortRef.current?.recordingMayStop() ?? false;
-      if (!mayStop) {
-        mayStopSaidRef.current = false;
-        announcerRef.current = withdrawPending(
-          announcerRef.current,
-          (event) => event.kind === 'screen-off-risk',
-        );
-      } else if (!noticeThisFrame && !mayStopSaidRef.current) {
-        events.push({ kind: 'screen-off-risk', text: RIDE_MAY_STOP_SPOKEN });
-      }
-      // #2381: this ride is not being recorded — owed until said, once, and
-      // not on the road notice's frame, for the eased sentence's reason above.
-      if (!noticeThisFrame && notRecordedOwedRef.current !== undefined) {
-        events.push({ kind: 'not-recording', text: notRecordedOwedRef.current });
-      }
-      if (slope.event !== undefined) events.push(slope.event);
-      // #551: the side camera's link going, once, when it goes.
-      //
-      // ⚠️ Two cases where "once" is NONE, both stated rather than fixed
-      // (#577's review, finding 6). (a) `announce.ts` holds one pending event
-      // and DROPS a lower one rather than queueing it, by design: a climb
-      // announced in the same window outranks this and the sentence is not
-      // said later, although `sideLostRef` has already recorded the link as
-      // gone. (b) While the ride is paused this loop does not run, so a link
-      // lost then is said on resume. In both the notice (or, once the pairing
-      // has ended, the actions panel's line) is on the screen for a rider who
-      // can see it; `docs/validation/0003` is where the spoken half is checked.
-      // #782: the room's connection going, said once per loss (`announce.ts` rank 5a′).
-      const roomLost = room?.status().kind === 'lost';
-      if (roomLost && !roomLostSaidRef.current) {
-        roomLostSaidRef.current = true;
-        events.push({ kind: 'room-lost', text: ROOM_LOST_SPOKEN });
-      } else if (!roomLost) {
-        roomLostSaidRef.current = false;
-      }
-      // #785: the race's countdown, its start and its end, each said once —
-      // and on the HUD, re-rendered as it moves (@see setRaceShown).
-      // #2546: the same for a solo lap race's countdown and its "Go.", which
-      // stands on the HUD for a moment from the frame this device saw it.
-      const raced = raceEvent(raceSaidRef.current, race, at);
-      // "Go." stands on the HUD, and is said, only for a rider who saw the
-      // race held: a rider who joins a room whose race is already running
-      // neither sees nor hears one.
-      const sawItHeld = raceSaidRef.current === 'waiting' || raceSaidRef.current === 'counting';
-      if (raced.said === 'running' && sawItHeld) {
-        raceWentAtRef.current = at;
-      }
-      raceSaidRef.current = raced.said;
-      if (raced.event !== undefined && (raced.said !== 'running' || sawItHeld)) {
-        events.push(raced.event);
-      }
-      const raceWords = raceNotice(race, at, madeTheRoomRef.current, raceWentAtRef.current) ?? '';
-      if (raceWords !== raceShownRef.current) {
-        raceShownRef.current = raceWords;
-        setRaceShown(raceWords);
-      }
-      // #784: a rider joining or leaving the room, with announcements on.
-      // The room as it was found is the baseline: nobody "joined" it. So not
-      // until the room has sent this rider a frame.
-      if (room !== undefined && room.own() !== undefined) {
-        const seen = riderEvents(
-          ridersSeenRef.current,
-          room.others(at).map((rider) => rider.riderId),
-        );
-        ridersSeenRef.current = seen.seen;
-        events.push(...seen.events);
-      }
-      // #787: into and out of the room's draft, from the HUD's own figure —
-      // only with the draft indicator on, and (not in `ALWAYS_SPOKEN`) only
-      // with announcements on. Nothing while the room is lost: its last frame
-      // is not a draft the rider is in now.
-      if (draftShownRef.current && room?.status().kind === 'joined') {
-        const drafted = draftEvent(inDraftRef.current, roomNow?.hud.draft);
-        inDraftRef.current = drafted.inDraft;
-        if (drafted.event !== undefined) events.push(drafted.event);
-      } else if (room?.status().kind !== 'joined') {
-        // #2426: the shelter mark follows the same state, so it goes with the
-        // room. A lost room applies no draft (`RoomSession.draftFactor()` is 1),
-        // and the last frame's draft is not one the rider is in now.
-        inDraftRef.current = false;
-      }
-      const side = sidePairingRef.current?.currentSideCamera()?.control.sideControlState();
-      const sideLost = sideCameraLostEvent(sideLostRef.current, side);
-      sideLostRef.current = sideCameraLost(side);
-      if (sideLost !== undefined) events.push(sideLost);
-      // #1240: the workout's heart-rate hold, when its sentence changes —
-      // `hold-changed`, below every trainer and workout fault, announcements
-      // on only, at most once a minute (`workout/hold-text.ts`).
-      const holdNow = trainerPortRef.current?.workoutHold?.();
-      const holdSaid = holdAnnouncement(
-        holdSeenRef.current,
-        holdNow === undefined ? undefined : holdSentence(holdNow),
-        simulation.state.elapsed,
-        undefined,
-      );
-      holdSeenRef.current = holdSaid.next;
-      // Not in `ALWAYS_SPOKEN`: with announcements off the core drops it.
-      if (holdSaid.event !== undefined) {
-        events.push(holdSaid.event);
-      }
-      // #1244: an accepted re-plan waiting for the workout's next block —
-      // `plan-changed`, below the hold's sentence, announcements on only, once
-      // for each accepted move and never in a stretch above threshold
-      // (`workout/replan-text.ts`).
-      const planNow = trainerPortRef.current?.workoutPlanChange?.();
-      const planSaid = planChangeAnnouncement(
-        planOfferedRef.current,
-        planNow === undefined || planNow.quiet ? undefined : planNow.waiting,
-        undefined,
-      );
-      planOfferedRef.current = planSaid.offered;
-      if (planSaid.event !== undefined) {
-        events.push(planSaid.event);
-      }
-      // #1244: a waiting move a pause or a lost trainer discarded — its one
-      // sentence, once, through the same kind and the same region.
-      const planDiscarded = planDiscardedAnnouncement(
-        planDiscardedSaidRef.current,
-        trainerPortRef.current?.workoutPlanDiscarded?.(),
-        // Only of the move this region was offered. Since #1324 the HUD
-        // shows a held move's sentence beside *Keep the plan*, but it was
-        // never heard, so it is not said to have been dropped.
-        planOfferedRef.current,
-      );
-      planDiscardedSaidRef.current = planDiscarded.said;
-      if (planDiscarded.event !== undefined) {
-        events.push(planDiscarded.event);
-      }
-      // #1329: the answer to *Switch re-plans off*, owed until it is said.
-      if (replansOffOwedRef.current) {
-        if (announcementsRef.current.enabled) {
-          events.push({ kind: 'plan-changed', text: REPLANS_OFF_SAID });
-        } else {
-          replansOffOwedRef.current = false;
+        const fault = gradientRef.current?.state().fault;
+        if (fault !== gradientFaultRef.current) {
+          gradientFaultRef.current = fault;
+          if (fault !== undefined) events.push({ kind: 'trainer-lost', text: `Trainer: ${fault}` });
         }
-      }
-      // #1312: the line of the course. The game says only WHERE it was; the
-      // lap that comes back is the recording's own (`recording/laps.ts`): its
-      // times, distance and climb are the row the ride's page will list, and
-      // its averages are that row's but for a reading still on its way as the
-      // line was crossed — and with nothing recording there is no lap, and
-      // nothing is said. #2982: an open-world ride is no course, and has no
-      // line and no laps (`begin` keeps no {@link courseRef} for one).
-      const course = courseRef.current;
-      // #4362: a held frame needs no guard here: its odometer is 0, which
-      // crosses no line and has no lap progress to tell.
-      const crossed =
-        course === undefined
-          ? undefined
-          : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
-      if (course !== undefined && crossed !== undefined) {
-        lapsDoneRef.current = courseLapsDone(course, simulation.state.ride.distance);
-        // #3336, the owner's ruling of 2026-11-26: the end of a point-to-point
-        // route is a finish, with *End ride* or *Keep riding* — the end-of-ride
-        // question, opened by the line. Asking changes nothing: the ride runs
-        // on, on the road `scene.ts` draws on past the end, until it is
-        // answered. Never over a question the rider has open already.
-        if (!course.loop && endAskRef.current === undefined) {
-          setEndAsk('ask');
-          setEndAtFinish(true);
-          setAnnouncement(
-            `${END_RIDE_TEXT.finishLabel} ${endQuestionSentence(trainerPortRef.current)}`,
-          );
+        // #585: a workout's stall rescue, as `workout-fault` — the Ride screen's
+        // kind for the same sentence (`ride/RideAnnouncer.tsx`), said when it
+        // appears or its reason changes and never when it clears.
+        //
+        // ⚠️ **Not on the road notice's frame.** A workout that owns the trainer
+        // always HAS a road notice, and `announce.ts` DROPS the lower of two
+        // events in one call rather than queueing it — so a rescue already in
+        // force when the ride starts was compared, recorded as said, and never
+        // said. Left for the next frame, it waits for the window instead.
+        const eased = easedText(trainerPortRef.current?.workoutRescue());
+        if (!noticeThisFrame && eased !== easedRef.current) {
+          easedRef.current = eased;
+          if (eased !== undefined) {
+            events.push({ kind: 'workout-fault', text: `${EASED_SPOKEN_PREFIX}${eased}` });
+          } else {
+            // Cleared while its sentence was still waiting for the window: take
+            // it back, or "Eased" is said after the full target is back (N1).
+            announcerRef.current = withdrawPending(announcerRef.current, isEasedAnnouncement);
+          }
         }
-        // #3153, the review of PR #3160: a capture keeps its laps in memory, as its figures.
-        const capture = captureRecordingRef.current;
-        const laps =
-          capture === undefined
-            ? trainerPortRef.current?.courseLine?.(crossed)
-            : capture.courseLine(crossed);
-        if (capture !== undefined && crossed.kind === 'lap') {
-          captureLogRef.current?.note({ kind: 'lap', lap: lapsDoneRef.current });
-          setCaptureFigures({
-            seconds: capture.seconds,
-            lapSeconds: capture.lapSeconds,
-            lapPower: capture.lapAveragePower,
-            totals: capture.totals(),
-          });
-        }
-        if (laps !== undefined) {
-          setRideLaps(laps);
-        }
-        // #2319: a solo lap race's whole lap of the rider's own loop, offered
-        // to the store, which keeps it if it is the fastest. A lap time and
-        // nothing else (ADR 0060 D-12.2). Never a simulated rider's, a capture
-        // included: `bestLapRef` is unset for one, where the ride begins.
-        const best = bestLapRef.current;
-        const raceLap =
-          best === undefined ||
-          crossed.kind !== 'lap' ||
-          lapRaceRef.current === undefined ||
-          laps === undefined
-            ? undefined
-            : raceLapToKeep(laps, course.totalDistance);
-        if (best !== undefined && raceLap !== undefined) {
-          // A lap not kept costs the rider a best time, never the ride.
-          void best.keep(best.route, raceLap).catch(() => undefined);
-        }
-        const summary = laps === undefined ? undefined : lapSummary(laps, unitsRef.current);
-        if (summary !== undefined) {
-          setLapNotice({
-            summary,
-            from: simulation.state.elapsed,
-            status: !announcementsRef.current.enabled,
-          });
-          lapOwedRef.current = {
-            text: summary.sentence,
-            until: simulation.state.elapsed + LAP_NOTICE_SECONDS,
-          };
-        }
-      }
-      // #1322: how far round the lap the rider is, once a second of the ride
-      // rather than every frame — the recording keeps only the latest, for
-      // its next checkpoint, and a flush is seconds apart. After the line's
-      // event, so the stretch said is the new lap's and not the old one's end.
-      const second = Math.floor(simulation.state.elapsed);
-      if (course !== undefined && second !== lapProgressSecondRef.current) {
-        lapProgressSecondRef.current = second;
-        const progress = courseProgressEvent(course, simulation.state.ride.distance);
-        if (progress !== undefined) {
-          trainerPortRef.current?.courseLine?.(progress);
-        }
-      }
-      // Said ONCE, and only while its notice is on the HUD: offered on every
-      // call until the core says it (a lower event behind a higher one is
-      // dropped, `announce.ts` rank 5e), and taken back — waiting or not —
-      // once the notice has gone, so a lap is never said late.
-      const lapOwed = lapOwedRef.current;
-      if (lapOwed !== undefined) {
-        if (simulation.state.elapsed < lapOwed.until) {
-          events.push({ kind: 'lap-ended', text: lapOwed.text });
-        } else {
-          lapOwedRef.current = undefined;
+        // #647: the ride may stop if the screen goes off — offered on every
+        // frame until it has been SAID once (@see mayStopSaidRef), never again
+        // while it stands, and taken back if the service comes up while the
+        // sentence waits. Not on the road notice's frame, for the eased
+        // sentence's reason above.
+        const mayStop = trainerPortRef.current?.recordingMayStop() ?? false;
+        if (!mayStop) {
+          mayStopSaidRef.current = false;
           announcerRef.current = withdrawPending(
             announcerRef.current,
-            (event) => event.kind === 'lap-ended',
+            (event) => event.kind === 'screen-off-risk',
           );
+        } else if (!noticeThisFrame && !mayStopSaidRef.current) {
+          events.push({ kind: 'screen-off-risk', text: RIDE_MAY_STOP_SPOKEN });
         }
-      }
-      // #1812: the round's sentences, owed until said (`hud/delivery-announce.ts`);
-      // and #1818's one sentence on a ride that asked for a round and has none.
-      events.push(...deliveryEvents(deliveryOwedRef.current));
-      // #3013: an open-world ride's next junction — its ways as the prompt
-      // appears, each change of choice, the lock — owed until said
-      // (`hud/junction-text.ts`). Nothing on every other ride.
-      // #3058: and what a turn press, or a dead end, says beside it.
-      const junctionOffered = junctionEvent(
-        junctionSaidRef.current,
-        junctionRef.current?.prompt(simulation.state.ride.distance),
-        junctionRef.current?.notice(simulation.state.ride.distance),
-      );
-      junctionSaidRef.current = junctionOffered.announced;
-      if (junctionOffered.event !== undefined) events.push(junctionOffered.event);
-      // #1906: the lap race's laps, hits, items, place and finish, owed until said.
-      // #2546: the announcer's clock is the ride's and the time held on a
-      // race's line together. @see heldOnLineMsRef
-      const sayAt = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
-      const raceAnnounced = lapRaceRef.current;
-      if (raceAnnounced !== undefined) {
-        events.push(...lapRaceSaid(raceAnnounced, sayAt));
-      }
-      // #2712, ADR 0072 D-4: the AI pacer's line, screened twice, said only
-      // with announcements on (`announce.ts` rank 5i).
-      if (pacerArrived !== undefined) events.push({ kind: 'pacer-say', text: pacerArrived });
-      // #3305, ADR 0101 D-5.5: the group ride's cue, to the HUD line for its
-      // shown time and to the announcer once, on the frame it was selected
-      // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
-      // queued, and stays on the line. The pull's countdown is never offered.
-      // #3425: the line is the first-ride walkthrough's while it is the newer.
-      const groupCued = groupRideRef.current;
-      const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
-      const groupCueNow =
-        groupCued === undefined
-          ? undefined
-          : groupRideCueShowing(
-              groupLine,
-              groupCued.state.atMs / 1_000,
-              // #3422: Quiet draws no cue line; the strip carries it.
-              groupCued.cues.level,
-              // #3493: off the front, the line says so at every level.
-              groupCued.role,
+        // #2381: this ride is not being recorded — owed until said, once, and
+        // not on the road notice's frame, for the eased sentence's reason above.
+        if (!noticeThisFrame && notRecordedOwedRef.current !== undefined) {
+          events.push({ kind: 'not-recording', text: notRecordedOwedRef.current });
+        }
+        if (slope.event !== undefined) events.push(slope.event);
+        // #551: the side camera's link going, once, when it goes.
+        //
+        // ⚠️ Two cases where "once" is NONE, both stated rather than fixed
+        // (#577's review, finding 6). (a) `announce.ts` holds one pending event
+        // and DROPS a lower one rather than queueing it, by design: a climb
+        // announced in the same window outranks this and the sentence is not
+        // said later, although `sideLostRef` has already recorded the link as
+        // gone. (b) While the ride is paused this loop does not run, so a link
+        // lost then is said on resume. In both the notice (or, once the pairing
+        // has ended, the actions panel's line) is on the screen for a rider who
+        // can see it; `docs/validation/0003` is where the spoken half is checked.
+        // #782: the room's connection going, said once per loss (`announce.ts` rank 5a′).
+        const roomLost = room?.status().kind === 'lost';
+        if (roomLost && !roomLostSaidRef.current) {
+          roomLostSaidRef.current = true;
+          events.push({ kind: 'room-lost', text: ROOM_LOST_SPOKEN });
+        } else if (!roomLost) {
+          roomLostSaidRef.current = false;
+        }
+        // #785: the race's countdown, its start and its end, each said once —
+        // and on the HUD, re-rendered as it moves (@see setRaceShown).
+        // #2546: the same for a solo lap race's countdown and its "Go.", which
+        // stands on the HUD for a moment from the frame this device saw it.
+        const raced = raceEvent(raceSaidRef.current, race, at);
+        // "Go." stands on the HUD, and is said, only for a rider who saw the
+        // race held: a rider who joins a room whose race is already running
+        // neither sees nor hears one.
+        const sawItHeld = raceSaidRef.current === 'waiting' || raceSaidRef.current === 'counting';
+        if (raced.said === 'running' && sawItHeld) {
+          raceWentAtRef.current = at;
+        }
+        raceSaidRef.current = raced.said;
+        if (raced.event !== undefined && (raced.said !== 'running' || sawItHeld)) {
+          events.push(raced.event);
+        }
+        const raceWords = raceNotice(race, at, madeTheRoomRef.current, raceWentAtRef.current) ?? '';
+        if (raceWords !== raceShownRef.current) {
+          raceShownRef.current = raceWords;
+          setRaceShown(raceWords);
+        }
+        // #784: a rider joining or leaving the room, with announcements on.
+        // The room as it was found is the baseline: nobody "joined" it. So not
+        // until the room has sent this rider a frame.
+        if (room !== undefined && room.own() !== undefined) {
+          const seen = riderEvents(
+            ridersSeenRef.current,
+            room.others(at).map((rider) => rider.riderId),
+          );
+          ridersSeenRef.current = seen.seen;
+          events.push(...seen.events);
+        }
+        // #787: into and out of the room's draft, from the HUD's own figure —
+        // only with the draft indicator on, and (not in `ALWAYS_SPOKEN`) only
+        // with announcements on. Nothing while the room is lost: its last frame
+        // is not a draft the rider is in now.
+        if (draftShownRef.current && room?.status().kind === 'joined') {
+          const drafted = draftEvent(inDraftRef.current, roomNow?.hud.draft);
+          inDraftRef.current = drafted.inDraft;
+          if (drafted.event !== undefined) events.push(drafted.event);
+        } else if (room?.status().kind !== 'joined') {
+          // #2426: the shelter mark follows the same state, so it goes with the
+          // room. A lost room applies no draft (`RoomSession.draftFactor()` is 1),
+          // and the last frame's draft is not one the rider is in now.
+          inDraftRef.current = false;
+        }
+        const side = sidePairingRef.current?.currentSideCamera()?.control.sideControlState();
+        const sideLost = sideCameraLostEvent(sideLostRef.current, side);
+        sideLostRef.current = sideCameraLost(side);
+        if (sideLost !== undefined) events.push(sideLost);
+        // #1240: the workout's heart-rate hold, when its sentence changes —
+        // `hold-changed`, below every trainer and workout fault, announcements
+        // on only, at most once a minute (`workout/hold-text.ts`).
+        const holdNow = trainerPortRef.current?.workoutHold?.();
+        const holdSaid = holdAnnouncement(
+          holdSeenRef.current,
+          holdNow === undefined ? undefined : holdSentence(holdNow),
+          simulation.state.elapsed,
+          undefined,
+        );
+        holdSeenRef.current = holdSaid.next;
+        // Not in `ALWAYS_SPOKEN`: with announcements off the core drops it.
+        if (holdSaid.event !== undefined) {
+          events.push(holdSaid.event);
+        }
+        // #1244: an accepted re-plan waiting for the workout's next block —
+        // `plan-changed`, below the hold's sentence, announcements on only, once
+        // for each accepted move and never in a stretch above threshold
+        // (`workout/replan-text.ts`).
+        const planNow = trainerPortRef.current?.workoutPlanChange?.();
+        const planSaid = planChangeAnnouncement(
+          planOfferedRef.current,
+          planNow === undefined || planNow.quiet ? undefined : planNow.waiting,
+          undefined,
+        );
+        planOfferedRef.current = planSaid.offered;
+        if (planSaid.event !== undefined) {
+          events.push(planSaid.event);
+        }
+        // #1244: a waiting move a pause or a lost trainer discarded — its one
+        // sentence, once, through the same kind and the same region.
+        const planDiscarded = planDiscardedAnnouncement(
+          planDiscardedSaidRef.current,
+          trainerPortRef.current?.workoutPlanDiscarded?.(),
+          // Only of the move this region was offered. Since #1324 the HUD
+          // shows a held move's sentence beside *Keep the plan*, but it was
+          // never heard, so it is not said to have been dropped.
+          planOfferedRef.current,
+        );
+        planDiscardedSaidRef.current = planDiscarded.said;
+        if (planDiscarded.event !== undefined) {
+          events.push(planDiscarded.event);
+        }
+        // #1329: the answer to *Switch re-plans off*, owed until it is said.
+        if (replansOffOwedRef.current) {
+          if (announcementsRef.current.enabled) {
+            events.push({ kind: 'plan-changed', text: REPLANS_OFF_SAID });
+          } else {
+            replansOffOwedRef.current = false;
+          }
+        }
+        // #1312: the line of the course. The game says only WHERE it was; the
+        // lap that comes back is the recording's own (`recording/laps.ts`): its
+        // times, distance and climb are the row the ride's page will list, and
+        // its averages are that row's but for a reading still on its way as the
+        // line was crossed — and with nothing recording there is no lap, and
+        // nothing is said. #2982: an open-world ride is no course, and has no
+        // line and no laps (`begin` keeps no {@link courseRef} for one).
+        const course = courseRef.current;
+        // #4362: a held frame does not reach here (`!held` above), and its
+        // odometer is 0 anyway, which crosses no line and has no lap progress.
+        const crossed =
+          course === undefined
+            ? undefined
+            : courseLineEvent(course, lapsDoneRef.current, simulation.state.ride.distance);
+        if (course !== undefined && crossed !== undefined) {
+          lapsDoneRef.current = courseLapsDone(course, simulation.state.ride.distance);
+          // #3336, the owner's ruling of 2026-11-26: the end of a point-to-point
+          // route is a finish, with *End ride* or *Keep riding* — the end-of-ride
+          // question, opened by the line. Asking changes nothing: the ride runs
+          // on, on the road `scene.ts` draws on past the end, until it is
+          // answered. Never over a question the rider has open already.
+          if (!course.loop && endAskRef.current === undefined) {
+            setEndAsk('ask');
+            setEndAtFinish(true);
+            setAnnouncement(
+              `${END_RIDE_TEXT.finishLabel} ${endQuestionSentence(trainerPortRef.current)}`,
             );
-      if (groupCueNow !== groupCueRef.current) {
-        groupCueRef.current = groupCueNow;
-        setGroupCue(groupCueNow);
-      }
-      // #3631: the pull length the rider chose, read back through the same
-      // region at the cue's rank, offered once for each change. The announcer
-      // holds one event of a rank for its window and the newest takes its
-      // place (`announce.ts` §`pending`), so several presses in one window
-      // are one sentence, the length they ended on. Offered before the cue: a
-      // cue selected on the same frame, or after, is the one that is said.
-      // The length a ride starts with is not news.
-      const groupPull = groupCued?.riderPullSeconds;
-      if (
-        groupPull !== undefined &&
-        groupPullSaidRef.current !== undefined &&
-        groupPull !== groupPullSaidRef.current
-      ) {
-        events.push(groupRidePullLengthEvent(groupPull));
-      }
-      groupPullSaidRef.current = groupPull;
-      const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
-      groupCueOfferedRef.current = groupCueOffer.offered;
-      if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
-      // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
-      // held or dropped by the announcer's window, which only the sentence
-      // waits for (the rule the interval sound follows). `RideCues` is silent
-      // for a rider with sounds off or muted; no power reading selects no cue.
-      // #3486: a walkthrough line plays its step's (`GROUP_RIDE_WALKTHROUGH_SOUND`).
-      const groupCueSound =
-        groupCueOffer.event === undefined || groupCueOffer.offered === undefined
-          ? undefined
-          : groupRideLineSound(groupCueOffer.offered);
-      if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
+          }
+          // #3153, the review of PR #3160: a capture keeps its laps in memory, as its figures.
+          const capture = captureRecordingRef.current;
+          const laps =
+            capture === undefined
+              ? trainerPortRef.current?.courseLine?.(crossed)
+              : capture.courseLine(crossed);
+          if (capture !== undefined && crossed.kind === 'lap') {
+            captureLogRef.current?.note({ kind: 'lap', lap: lapsDoneRef.current });
+            setCaptureFigures({
+              seconds: capture.seconds,
+              lapSeconds: capture.lapSeconds,
+              lapPower: capture.lapAveragePower,
+              totals: capture.totals(),
+            });
+          }
+          if (laps !== undefined) {
+            setRideLaps(laps);
+          }
+          // #2319: a solo lap race's whole lap of the rider's own loop, offered
+          // to the store, which keeps it if it is the fastest. A lap time and
+          // nothing else (ADR 0060 D-12.2). Never a simulated rider's, a capture
+          // included: `bestLapRef` is unset for one, where the ride begins.
+          const best = bestLapRef.current;
+          const raceLap =
+            best === undefined ||
+            crossed.kind !== 'lap' ||
+            lapRaceRef.current === undefined ||
+            laps === undefined
+              ? undefined
+              : raceLapToKeep(laps, course.totalDistance);
+          if (best !== undefined && raceLap !== undefined) {
+            // A lap not kept costs the rider a best time, never the ride.
+            void best.keep(best.route, raceLap).catch(() => undefined);
+          }
+          const summary = laps === undefined ? undefined : lapSummary(laps, unitsRef.current);
+          if (summary !== undefined) {
+            setLapNotice({
+              summary,
+              from: simulation.state.elapsed,
+              status: !announcementsRef.current.enabled,
+            });
+            lapOwedRef.current = {
+              text: summary.sentence,
+              until: simulation.state.elapsed + LAP_NOTICE_SECONDS,
+            };
+          }
+        }
+        // #1322: how far round the lap the rider is, once a second of the ride
+        // rather than every frame — the recording keeps only the latest, for
+        // its next checkpoint, and a flush is seconds apart. After the line's
+        // event, so the stretch said is the new lap's and not the old one's end.
+        const second = Math.floor(simulation.state.elapsed);
+        if (course !== undefined && second !== lapProgressSecondRef.current) {
+          lapProgressSecondRef.current = second;
+          const progress = courseProgressEvent(course, simulation.state.ride.distance);
+          if (progress !== undefined) {
+            trainerPortRef.current?.courseLine?.(progress);
+          }
+        }
+        // Said ONCE, and only while its notice is on the HUD: offered on every
+        // call until the core says it (a lower event behind a higher one is
+        // dropped, `announce.ts` rank 5e), and taken back — waiting or not —
+        // once the notice has gone, so a lap is never said late.
+        const lapOwed = lapOwedRef.current;
+        if (lapOwed !== undefined) {
+          if (simulation.state.elapsed < lapOwed.until) {
+            events.push({ kind: 'lap-ended', text: lapOwed.text });
+          } else {
+            lapOwedRef.current = undefined;
+            announcerRef.current = withdrawPending(
+              announcerRef.current,
+              (event) => event.kind === 'lap-ended',
+            );
+          }
+        }
+        // #1812: the round's sentences, owed until said (`hud/delivery-announce.ts`);
+        // and #1818's one sentence on a ride that asked for a round and has none.
+        events.push(...deliveryEvents(deliveryOwedRef.current));
+        // #3013: an open-world ride's next junction — its ways as the prompt
+        // appears, each change of choice, the lock — owed until said
+        // (`hud/junction-text.ts`). Nothing on every other ride.
+        // #3058: and what a turn press, or a dead end, says beside it.
+        const junctionOffered = junctionEvent(
+          junctionSaidRef.current,
+          junctionRef.current?.prompt(simulation.state.ride.distance),
+          junctionRef.current?.notice(simulation.state.ride.distance),
+        );
+        junctionSaidRef.current = junctionOffered.announced;
+        if (junctionOffered.event !== undefined) events.push(junctionOffered.event);
+        // #1906: the lap race's laps, hits, items, place and finish, owed until said.
+        // #2546: the announcer's clock is the ride's and the time held on a
+        // race's line together. @see heldOnLineMsRef
+        const sayAt = simulation.state.elapsed + heldOnLineMsRef.current / 1000;
+        const raceAnnounced = lapRaceRef.current;
+        if (raceAnnounced !== undefined) {
+          events.push(...lapRaceSaid(raceAnnounced, sayAt));
+        }
+        // #2712, ADR 0072 D-4: the AI pacer's line, screened twice, said only
+        // with announcements on (`announce.ts` rank 5i).
+        if (pacerArrived !== undefined) events.push({ kind: 'pacer-say', text: pacerArrived });
+        // #3305, ADR 0101 D-5.5: the group ride's cue, to the HUD line for its
+        // shown time and to the announcer once, on the frame it was selected
+        // (`announce.ts` rank 5d′): behind a higher sentence it is dropped, not
+        // queued, and stays on the line. The pull's countdown is never offered.
+        // #3425: the line is the first-ride walkthrough's while it is the newer.
+        const groupCued = groupRideRef.current;
+        const groupLine = groupCued === undefined ? undefined : groupRideLineOf(groupCued);
+        const groupCueNow =
+          groupCued === undefined
+            ? undefined
+            : groupRideCueShowing(
+                groupLine,
+                groupCued.state.atMs / 1_000,
+                // #3422: Quiet draws no cue line; the strip carries it.
+                groupCued.cues.level,
+                // #3493: off the front, the line says so at every level.
+                groupCued.role,
+              );
+        if (groupCueNow !== groupCueRef.current) {
+          groupCueRef.current = groupCueNow;
+          setGroupCue(groupCueNow);
+        }
+        // #3631: the pull length the rider chose, read back through the same
+        // region at the cue's rank, offered once for each change. The announcer
+        // holds one event of a rank for its window and the newest takes its
+        // place (`announce.ts` §`pending`), so several presses in one window
+        // are one sentence, the length they ended on. Offered before the cue: a
+        // cue selected on the same frame, or after, is the one that is said.
+        // The length a ride starts with is not news.
+        const groupPull = groupCued?.riderPullSeconds;
+        if (
+          groupPull !== undefined &&
+          groupPullSaidRef.current !== undefined &&
+          groupPull !== groupPullSaidRef.current
+        ) {
+          events.push(groupRidePullLengthEvent(groupPull));
+        }
+        groupPullSaidRef.current = groupPull;
+        const groupCueOffer = groupRideCueEvent(groupLine, groupCueOfferedRef.current);
+        groupCueOfferedRef.current = groupCueOffer.offered;
+        if (groupCueOffer.event !== undefined) events.push(groupCueOffer.event);
+        // #3306, ADR 0101 D-5.5: and its sound, once, on the same frame: never
+        // held or dropped by the announcer's window, which only the sentence
+        // waits for (the rule the interval sound follows). `RideCues` is silent
+        // for a rider with sounds off or muted; no power reading selects no cue.
+        // #3486: a walkthrough line plays its step's (`GROUP_RIDE_WALKTHROUGH_SOUND`).
+        const groupCueSound =
+          groupCueOffer.event === undefined || groupCueOffer.offered === undefined
+            ? undefined
+            : groupRideLineSound(groupCueOffer.offered);
+        if (groupCueSound !== undefined) cuesRef.current?.cue(groupCueSound);
 
-      // #2546: no power on its cadence while the rider is held on a race's
-      // line, in a room's lobby or a countdown, as on `main` where this clock
-      // stood still there: a reading would also close the window "Go." needs.
-      const preference = heldOnTheLine(race)
-        ? { ...announcementsRef.current, powerEverySeconds: 'never' as const }
-        : announcementsRef.current;
-      const heard = announce(announcerRef.current, {
-        now: sayAt,
-        readings,
-        ...(remaining === undefined ? {} : { remaining }),
-        events,
-        preference,
-      });
-      announcerRef.current = heard.state;
-      if (heard.sentence !== undefined) {
-        setAnnouncement(heard.sentence);
-      }
-      if (heard.kind === 'screen-off-risk') {
-        mayStopSaidRef.current = true;
-      }
-      if (heard.kind === 'not-recording') {
-        notRecordedOwedRef.current = undefined;
-      }
-      if (heard.kind === 'lap-ended') {
-        lapOwedRef.current = undefined;
-      }
-      deliveryOwedRef.current = deliverySpoken(deliveryOwedRef.current, heard.kind);
-      junctionSaidRef.current = junctionSpoken(junctionSaidRef.current, heard.kind);
-      if (raceAnnounced !== undefined) {
-        lapRaceRef.current = lapRaceHeard(raceAnnounced, heard.kind, sayAt);
-      }
-      if (heard.sentence === REPLANS_OFF_SAID) {
-        replansOffOwedRef.current = false;
-      }
-      // #400: the distance sound plays on the frame its SENTENCE is said and
-      // on no other, so it is never the only carrier of a mark passed.
-      if (heard.kind === 'distance-tick') {
-        cuesRef.current?.cue('distance');
+        // #2546: no power on its cadence while the rider is held on a race's
+        // line, in a room's lobby or a countdown, as on `main` where this clock
+        // stood still there: a reading would also close the window "Go." needs.
+        const preference = heldOnTheLine(race)
+          ? { ...announcementsRef.current, powerEverySeconds: 'never' as const }
+          : announcementsRef.current;
+        const heard = announce(announcerRef.current, {
+          now: sayAt,
+          readings,
+          ...(remaining === undefined ? {} : { remaining }),
+          events,
+          preference,
+        });
+        announcerRef.current = heard.state;
+        if (heard.sentence !== undefined) {
+          setAnnouncement(heard.sentence);
+        }
+        if (heard.kind === 'screen-off-risk') {
+          mayStopSaidRef.current = true;
+        }
+        if (heard.kind === 'not-recording') {
+          notRecordedOwedRef.current = undefined;
+        }
+        if (heard.kind === 'lap-ended') {
+          lapOwedRef.current = undefined;
+        }
+        deliveryOwedRef.current = deliverySpoken(deliveryOwedRef.current, heard.kind);
+        junctionSaidRef.current = junctionSpoken(junctionSaidRef.current, heard.kind);
+        if (raceAnnounced !== undefined) {
+          lapRaceRef.current = lapRaceHeard(raceAnnounced, heard.kind, sayAt);
+        }
+        if (heard.sentence === REPLANS_OFF_SAID) {
+          replansOffOwedRef.current = false;
+        }
+        // #400: the distance sound plays on the frame its SENTENCE is said and
+        // on no other, so it is never the only carrier of a mark passed.
+        if (heard.kind === 'distance-tick') {
+          cuesRef.current?.cue('distance');
+        }
       }
 
       const origin = corridorOrigin(road.profile);
@@ -7399,6 +7418,8 @@ function GameScreen({
           live region: the HUD's gap field says the same as text. */}
       <div ref={offScreenRef} className="oyl-game__off-screens" aria-hidden="true" />
       <HudPanel
+        // #4362's review: inert while the loading screen covers it.
+        inert={worldLoading !== undefined}
         // #2982: the view the loop followed, and the ride on it at its own
         // distance — the profile and the odometer every reader in the loop read.
         profile={rideRoad?.profile ?? chosen.profile}

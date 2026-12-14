@@ -627,8 +627,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   rather than 25 165 824 (`realistic-budget.ts` §`environmentMapBytes`).
   The generated trees stay recorded as made on three 0.185.1; their digests are unchanged under
   0.187.0, and `generated-trees.test.ts` holds that.
-- **2026-12-14** — **A realistic ride waits for its world before it starts.** *Proposed: awaiting
-  the owner's acceptance.* On the owner's ruling of 2026-12-14 on
+- **2026-12-14** — **A realistic ride waits for its world before it starts.** *Accepted by the
+  owner on 2026-12-14.* On the owner's ruling of 2026-12-14 on
   [#4362](https://github.com/openzigs/onyourleft/issues/4362), a ride on a device that can draw the
   realistic world, with that world chosen, no longer starts in the stylised world and swaps when the
   realistic set arrives (#475's order). It shows a loading screen, *"Loading the realistic world…"*
@@ -637,7 +637,9 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   countdown, no trainer target or resistance, for every kind of ride. After 20 seconds it keeps
   waiting and offers *"Start in the simple world"*. D-7's fallback is unchanged: a load that fails
   or rejects starts the ride at once in the stylised world and says so, without waiting the 20
-  seconds. Leaving the screen while it waits cancels the ride and starts nothing. A device with no
+  seconds. Leaving the screen while it waits cancels the ride and starts nothing; files of the world
+  already asked for still finish downloading and are kept for the visit, and aborting them is
+  [#4375](https://github.com/openzigs/onyourleft/issues/4375). A device with no
   renderer, or with the stylised world chosen, starts as before.
   What this leaves of the arrival machinery, in `apps/web/src/game/quality.ts`:
   `REALISTIC_ARRIVAL_LIMIT_MS` (120 s, #2289) and `realisticArrivalLapsed` are **removed**: they
@@ -645,7 +647,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   `REALISTIC_SETTLING_SAMPLES` is **kept, unchanged**: the world is uploaded by the prepare before
   the ride's first counted frame, so the window should find nothing to discount, and it stays as
   cheap insurance against a first frame that still links a program. Tiles that stream in after the
-  ride has started are not part of this entry. Nothing else in this ADR's decisions changes. Two
-  questions for the owner, each with a recommendation: (1) accept this entry as written —
-  *recommended*; (2) keep the settling window rather than remove it on the strength of the tablet's
-  moving-ride frame check — *recommended: keep it until that check has been read*.
+  ride has started are not part of this entry. Nothing else in this ADR's decisions changes. The
+  owner's answers of 2026-12-14: (1) this entry is accepted as written; (2) the settling window is
+  kept for now, and revisited once the tablet's moving-ride frame check has been read. The owner
+  approved the two sentences the rider sees, *"Loading the realistic world…"* and *"Start in the
+  simple world"*, the same day.
