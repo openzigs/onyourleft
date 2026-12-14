@@ -31,7 +31,7 @@ import {
 } from './footprint-fixtures-testing';
 import { footprintPlans } from './footprint-buildings';
 import { landClassMask, NO_LAND_CLASS } from './land-class';
-import { ROAD_CLEARANCE_METRES, terrainHeightAt } from './landform';
+import { groundHeightReader, ROAD_CLEARANCE_METRES, terrainHeightAt } from './landform';
 import {
   NEARBY_STREET_FRAME_TRIANGLES,
   NEARBY_STREET_HANDOVER_METRES,
@@ -260,14 +260,19 @@ describe('a street that never touches the route is drawn — #2973', () => {
       ),
     ]);
     const land = landClassMask(corridor);
-    const drawn = streetsOf(frameAt(corridor, 1_000, { landClass: land }));
+    const frame = frameAt(corridor, 1_000, { landClass: land });
+    const drawn = streetsOf(frame);
     expect(drawn.length).toBeGreaterThan(0);
+    // #4355's review: where the frame draws ground. Past its ends a street
+    // carries the nearest drawn ground on (`nearby-streets-ground.test.ts`).
+    const under = groundHeightReader(frame.terrain.mesh);
     let checked = 0;
     for (const road of drawn) {
       const p = road.mesh.positions;
       for (let at = 0; at + 2 < p.length; at += 3) {
         const x = p[at] as number;
         const z = p[at + 2] as number;
+        if (Number.isNaN(under(x, z))) continue;
         const near = nearestOnDrawnRoad(ROLLING, ORIGIN, x, z, 2_000);
         if (near === undefined) throw new Error('no road');
         const ground = terrainHeightAt(ROLLING, ORIGIN, SEED, near.along, near.lateral, land);

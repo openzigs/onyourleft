@@ -276,6 +276,13 @@ export interface Junction {
  * it reads the main road's.
  */
 export interface SideRoadMesh {
+  /**
+   * ⚠️ `readonly` holds the array, not what is in it: a side street laid on
+   * the ground (`SideRoad.laid`) has its heights rewritten IN PLACE every
+   * frame the ground under it moves (`nearby-streets.ts` §`layOnDrawnGround`,
+   * #4349), and {@link SideRoadMesh.revision} says when. Read a laid
+   * street's heights in the frame they were laid for, and copy them to keep.
+   */
   readonly positions: Float32Array;
   readonly colours: Float32Array;
   readonly across: Float32Array;
@@ -285,9 +292,10 @@ export interface SideRoadMesh {
    * frame's ground (`nearby-streets.ts` §`layOnDrawnGround`); absent on a
    * mesh that never is. The same mesh with a new revision keeps its colours,
    * `across` and indices, so `three-renderer.ts` §`SideRoadBelt` rewrites its
-   * positions alone and merges nothing again.
+   * positions alone and merges nothing again. Not `readonly`: it is raised
+   * in place.
    */
-  readonly revision?: number;
+  revision?: number;
 }
 
 /**

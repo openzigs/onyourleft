@@ -3271,7 +3271,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         way out (`way-roads.ts`) too; a deck, a stub and the
                         track keep the heights they were built at. A parked
                         car, a crossing car and a street name read
-                        §`drawnStreetGround`, the same ground.
+                        §`drawnStreetGround`, the same ground. A vertex with
+                        no ground under it (past the ground's ends, over the
+                        carriageway) carries the nearest drawn ground on,
+                        never its built height (#4355's review).
                         ⚠️ **Since #3106 only the streets near the road are
                         read**: this file and `cross-streets.ts`
                         §`mappedJunctions` skip every segment off the road's

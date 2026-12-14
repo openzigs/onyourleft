@@ -229,6 +229,7 @@ import {
   type Object3D,
   type SkinnedMesh,
   type Skeleton,
+  type Sphere,
   type Texture,
 } from 'three';
 // ⚠️ **Both of these ship inside `three@0.185.1` itself** — MIT, zero runtime
@@ -12748,6 +12749,23 @@ function pavementGeometry(
 }
 
 /**
+ * Whether every point of `positions` (`x, y, z` a point) lies within `sphere`
+ * — #4355's review: a null sphere holds nothing.
+ */
+function withinSphere(sphere: Sphere | null, positions: Float32Array): boolean {
+  if (sphere === null) return false;
+  const { center, radius } = sphere;
+  const most = radius * radius;
+  for (let at = 0; at + 2 < positions.length; at += 3) {
+    const dx = (positions[at] as number) - center.x;
+    const dy = (positions[at + 1] as number) - center.y;
+    const dz = (positions[at + 2] as number) - center.z;
+    if (dx * dx + dy * dy + dz * dz > most) return false;
+  }
+  return true;
+}
+
+/**
  * Every cross street in view — #1565 (`cross-streets.ts`): the side roads a
  * short way off the route at each junction, and their give-way lines — and
  * since #2699 each overpass's road (`overpasses.ts`), its deck's top and its
@@ -12818,22 +12836,33 @@ export class SideRoadBelt {
     this.#mesh.visible = drawn.length > 0;
   }
 
-  /** Copies the positions of each of `drawn` whose mesh's revision moved into the mesh's buffer. */
+  /**
+   * Copies the positions of each of `drawn` whose mesh's revision moved into
+   * the mesh's buffer — #4355's review: and uploads those ranges alone, and
+   * recomputes the bounding sphere only when a rewritten vertex has left it.
+   * A sphere that is too big only culls less, so one that still holds every
+   * vertex is left as it is.
+   */
   #rewriteHeights(drawn: readonly SideRoad[]): void {
+    const geometry = this.#mesh.geometry;
     let attribute: BufferAttribute | undefined;
+    let outside = false;
     let at = 0;
     drawn.forEach((road, index) => {
       const revision = road.mesh.revision ?? 0;
+      const positions = road.mesh.positions;
       if (revision !== this.#revisions[index]) {
-        attribute ??= this.#mesh.geometry.getAttribute('position') as BufferAttribute;
-        (attribute.array as Float32Array).set(road.mesh.positions, at);
+        attribute ??= geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(positions, at);
+        attribute.addUpdateRange(at, positions.length);
         this.#revisions[index] = revision;
+        outside ||= !withinSphere(geometry.boundingSphere, positions);
       }
-      at += road.mesh.positions.length;
+      at += positions.length;
     });
     if (attribute !== undefined) {
       attribute.needsUpdate = true;
-      this.#mesh.geometry.computeBoundingSphere();
+      if (outside) geometry.computeBoundingSphere();
     }
   }
 

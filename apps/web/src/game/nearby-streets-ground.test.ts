@@ -14,7 +14,7 @@
  * higher. Residential streets lie in the fields between the two legs.
  */
 
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { metres, metresPerSecond, seconds } from '@onyourleft/domain';
 import type { StreetFeature } from '@onyourleft/map-features';
@@ -23,7 +23,13 @@ import type { SideRoad } from './cross-streets';
 import { footprintPlans } from './footprint-buildings';
 import { buildingBeside, rectangleBeside, ringBeside } from './footprint-fixtures-testing';
 import { landClassMask, NO_LAND_CLASS } from './land-class';
-import { groundHeightsUnder, terrainCorridor, type TerrainMesh } from './landform';
+import {
+  groundEdgeHeightNear,
+  groundHeightReader,
+  groundHeightsUnder,
+  terrainCorridor,
+  type TerrainMesh,
+} from './landform';
 import { mappedBuildingsOf } from './mapped-buildings';
 import {
   drawnStreetGround,
@@ -53,6 +59,7 @@ import {
   type SceneInput,
 } from './scene';
 import { anchorScenery } from './scenery-anchor';
+import { NO_MAPPED_TOWN } from './settlements';
 import { atStartLine } from './simulation';
 import { STREET_NAME_LIFT_METRES, streetNameLabels } from './street-names';
 import { corridorOrigin, drawnRoadFrame, roadCorridor } from './terrain';
@@ -235,6 +242,59 @@ describe('the side streets on the ground the frame draws — #4349', () => {
     expect(checked).toBeGreaterThan(2_000);
   });
 
+  it('carries a street on off the drawn ground at the ground’s height, never at another pass’s — #4355’s review', () => {
+    // Riding 500 to 560 m along the way back, the parallel street crosses the
+    // ground's far end about 400 m ahead, and cross streets lie wholly past it
+    // and wholly behind the ground's near end.
+    let off = 0;
+    let wholly = 0;
+    let steepest = 0;
+    let farthest = 0;
+    for (let back = 500; back <= 560; back += 4) {
+      const frame = frameAt(back);
+      const mesh = frame.terrain.mesh;
+      for (const road of streetsOf(frame)) {
+        const p = road.mesh.positions;
+        const ground = groundUnder(road, mesh);
+        const bare = ground.filter(Number.isNaN).length;
+        if (bare === ground.length) wholly += 1;
+        // No step between two vertices of one of its triangles: the fault was
+        // a 240 m one where the street crossed the ground's far end.
+        for (let at = 0; at + 2 < road.mesh.indices.length; at += 3) {
+          for (const [a, b] of [
+            [0, 1],
+            [1, 2],
+            [2, 0],
+          ] as const) {
+            const from = road.mesh.indices[at + a] as number;
+            const to = road.mesh.indices[at + b] as number;
+            steepest = Math.max(
+              steepest,
+              Math.abs((p[from * 3 + 1] as number) - (p[to * 3 + 1] as number)),
+            );
+          }
+        }
+        // And every vertex with no ground under it near the ground's own edge.
+        ground.forEach((under, vertex) => {
+          if (!Number.isNaN(under)) return;
+          off += 1;
+          const edge = groundEdgeHeightNear(
+            mesh,
+            p[vertex * 3] as number,
+            p[vertex * 3 + 2] as number,
+          );
+          farthest = Math.max(farthest, Math.abs((p[vertex * 3 + 1] as number) - edge));
+        });
+      }
+    }
+    // Non-vacuity: hundreds of vertices off the ground, and streets wholly off it.
+    expect(off).toBeGreaterThan(1_000);
+    expect(wholly).toBeGreaterThan(20);
+    // The ground's own relief, 4 m a row: under 3 m between grounded rows on this fixture.
+    expect(steepest).toBeLessThan(5);
+    expect(farthest).toBeLessThan(20);
+  });
+
   it('stands its parked cars on the street as it is drawn', () => {
     // A house every 60 m beyond the parallel street: a kerb car stands only on a street with one.
     const houses = [];
@@ -245,6 +305,7 @@ describe('the side streets on the ground the frame draws — #4349', () => {
     const land = landClassMask(housed);
     const mappedBuildings = mappedBuildingsOf(footprintPlans(housed, land, DESCENT, ORIGIN).plans);
     let checked = 0;
+    let off = 0;
     for (const back of [500, 700, 900]) {
       const frame = frameAt(back, {
         parkedCars: true,
@@ -253,15 +314,25 @@ describe('the side streets on the ground the frame draws — #4349', () => {
         mappedBuildings,
       });
       const cars = frame.parkedCars?.cars ?? [];
+      const drawn = groundHeightReader(frame.terrain.mesh);
       for (const car of cars) {
         const surface = surfaceUnder(streetsOf(frame), car.x, car.z);
         if (surface === undefined) continue;
+        if (Number.isNaN(drawn(car.x, car.z))) {
+          // #4355's review: behind the ground's near end, where no ground is
+          // drawn, on its edge, as the street there carries it on — within a
+          // few metres of it, never the other pass's height.
+          expect(Math.abs(car.y - surface)).toBeLessThan(6);
+          off += 1;
+          continue;
+        }
         // Its wheels' mean on the street's slope: within the hold and a little for the slope.
         expect(Math.abs(car.y - surface)).toBeLessThan(NEARBY_STREET_GROUND_HOLD_METRES + 0.05);
         checked += 1;
       }
     }
     expect(checked).toBeGreaterThan(5);
+    expect(off).toBeGreaterThan(0);
   });
 
   it('paints its street names on the street as it is drawn', () => {
@@ -301,10 +372,82 @@ describe('the side streets on the ground the frame draws — #4349', () => {
     expect(Number.isNaN(under)).toBe(false);
     expect(on(level)).toBeCloseTo(under + (lift as number), 6);
     expect((on(raised) as number) - (on(level) as number)).toBeCloseTo(7, 4);
-    // Where the frame draws no ground (far behind the rider), the street's own reading.
+    // #4355's review: where the frame draws no ground (far behind the rider),
+    // its nearest edge and the street's lift, and not the street's own
+    // reading, which beside the earlier leg is that pass's.
     const [bx, bz] = besideWayBack(-400, 110);
-    expect(drawnStreetGround(base, frame.terrain.mesh).about(bx, bz)?.(bx, bz)).toBe(
-      base.about(bx, bz)?.(bx, bz),
+    const behind = base.about(bx, bz);
+    const edge = groundEdgeHeightNear(frame.terrain.mesh, bx, bz);
+    expect(Number.isNaN(edge)).toBe(false);
+    expect(drawnStreetGround(base, frame.terrain.mesh).about(bx, bz)?.(bx, bz)).toBeCloseTo(
+      edge + (behind?.lift as number),
+      6,
+    );
+    // Non-vacuity: the street's own reading there is tens of metres off it.
+    expect(Math.abs((behind?.(bx, bz) as number) - edge)).toBeGreaterThan(20);
+  });
+});
+
+describe('the pavements on the way back — #4355’s review', () => {
+  it('stands a city centre’s pavements at their kerb over the drawn ground, nearer the earlier leg or not', () => {
+    // Measured, not changed: a pavement stands on its own road's height (its
+    // kerb's foot, `streets.ts`), and the frame draws the ground along the
+    // stretch it draws that road on, so the earlier leg never enters it. The
+    // kerb's top is 0.37 m over the verge's foot and the back face 0.2 m under.
+    const town = { ...NO_MAPPED_TOWN, urban: { classAt: () => 'city-centre' as const } };
+    let checked = 0;
+    for (let back = 0; back <= 1_400; back += 100) {
+      const frame = frameAt(back, { mappedTown: town });
+      const streets = frame.streets ?? [];
+      expect(streets.length).toBeGreaterThan(0);
+      for (const street of streets) {
+        const p = street.pavement.positions;
+        const points = new Float64Array((p.length / 3) * 2);
+        for (let vertex = 0; vertex < p.length / 3; vertex += 1) {
+          points[vertex * 2] = p[vertex * 3] as number;
+          points[vertex * 2 + 1] = p[vertex * 3 + 2] as number;
+        }
+        const ground = groundHeightsUnder(
+          frame.terrain.mesh,
+          points,
+          new Float64Array(p.length / 3),
+        );
+        ground.forEach((under, vertex) => {
+          if (Number.isNaN(under)) return;
+          const over = (p[vertex * 3 + 1] as number) - under;
+          expect(over).toBeGreaterThan(-0.25);
+          expect(over).toBeLessThan(0.4);
+          checked += 1;
+        });
+      }
+    }
+    expect(checked).toBeGreaterThan(50_000);
+  });
+});
+
+describe('one ground reader a frame — #4355’s review', () => {
+  it('builds one reader a ground mesh, and none for a street ground never asked', () => {
+    const level = groundAbout(600);
+    expect(groundHeightReader(level)).toBe(groundHeightReader(level));
+    expect(groundHeightReader(groundAbout(600))).not.toBe(groundHeightReader(level));
+    // A mesh whose vertices may not be read yet: handing it over reads nothing.
+    let armed = false;
+    const trap: TerrainMesh = {
+      ...level,
+      get vertices(): Float32Array {
+        if (!armed) throw new Error('read before it was asked');
+        return level.vertices;
+      },
+    };
+    const ground = drawnStreetGround(routeGround(DESCENT, ORIGIN, SEED, LAND), trap);
+    armed = true;
+    const [x, z] = besideWayBack(700, 110);
+    expect(ground.about(x, z)?.(x, z)).toBeCloseTo(
+      drawnStreetGround(routeGround(DESCENT, ORIGIN, SEED, LAND), level).about(x, z)?.(
+        x,
+        z,
+      ) as number,
+      6,
     );
   });
 });
@@ -346,7 +489,8 @@ describe('a crossing car on the street as it is drawn — #4349', () => {
     const land = landClassMask(corridor);
     const seed = scatterSeed(profile);
     let rose = 0;
-    for (let distance = 50; distance < 3_950 && rose === 0; distance += 2) {
+    let onRoad = 0;
+    for (let distance = 50; distance < 3_950 && onRoad === 0; distance += 2) {
       const start = atStartLine(profile);
       const input: SceneInput = {
         profile,
@@ -373,17 +517,25 @@ describe('a crossing car on the street as it is drawn — #4349', () => {
       const low = crossingOf(level);
       const high = crossingOf(raised);
       expect(high.length).toBe(low.length);
+      const own = routeGround(profile, origin, seed, land);
+      const drawn = groundHeightReader(level);
       low.forEach((car, index) => {
         const up = (high[index] as (typeof high)[number]).y - car.y;
         // Over drawn ground the car rises with it; over the carriageway, where
-        // none is drawn, it keeps its street's own reading.
-        if (Math.abs(up) > 1e-3) {
-          expect(up).toBeCloseTo(7, 3);
-          rose += 1;
-        }
+        // none is drawn, with the ground's edge beside it (#4355's review).
+        expect(up).toBeCloseTo(7, 3);
+        rose += 1;
+        // And beside the road it is ridden on, the street's own reading is
+        // that pass's: the car stands there, within the ground's relief.
+        expect(Math.abs(car.y - (own.about(car.x, car.z)?.(car.x, car.z) as number))).toBeLessThan(
+          0.5,
+        );
+        if (Number.isNaN(drawn(car.x, car.z))) onRoad += 1;
       });
     }
     expect(rose).toBeGreaterThan(0);
+    // Non-vacuity: a car on the carriageway, where no ground is drawn.
+    expect(onRoad).toBeGreaterThan(0);
   });
 });
 
@@ -391,6 +543,11 @@ describe('a side street follows the ground in place — #4349', () => {
   it('rewrites a street once the ground under it moves past the hold, and not before, and the belt uploads it', () => {
     const frame = frameAt(600);
     const roads = frame.sideRoads;
+    // Laid exactly on the frame-600 ground first, whatever laid these cached
+    // streets before (#4355's review: an earlier test within the hold of it
+    // left some vertices where the hold would not move them).
+    layOnDrawnGround(roads, groundAbout(600, 10));
+    layOnDrawnGround(roads, groundAbout(600));
     const laid = roads.filter((road) => road.laid !== undefined);
     expect(laid.length).toBeGreaterThan(10);
     const belt = new SideRoadBelt(aMaterial());
@@ -430,6 +587,52 @@ describe('a side street follows the ground in place — #4349', () => {
       offset += road.mesh.positions.length;
     }
     // Laid back on the frame's own ground, for the frames after this one.
+    layOnDrawnGround(roads, groundAbout(600));
+  });
+
+  it('uploads only the streets that moved, and keeps the bounding sphere while it holds them — #4355’s review', () => {
+    const frame = frameAt(600);
+    const roads = frame.sideRoads;
+    layOnDrawnGround(roads, groundAbout(600, 10));
+    layOnDrawnGround(roads, groundAbout(600));
+    const belt = new SideRoadBelt(aMaterial());
+    belt.update(roads);
+    const geometry = belt.mesh.geometry;
+    const attribute = geometry.getAttribute('position') as PositionAttribute;
+    const sphere = vi.spyOn(geometry, 'computeBoundingSphere');
+    // One street moved 4 cm, past the hold: its range alone goes up.
+    const moved = roads.findIndex((road) => road.laid !== undefined);
+    const one = roads[moved] as SideRoad;
+    layOnDrawnGround([one], groundAbout(600, 2 * NEARBY_STREET_GROUND_HOLD_METRES));
+    attribute.clearUpdateRanges();
+    belt.update(roads);
+    let start = 0;
+    for (const road of roads.slice(0, moved)) start += road.mesh.positions.length;
+    expect(attribute.updateRanges).toEqual([{ start, count: one.mesh.positions.length }]);
+    expect(attribute.array.subarray(start, start + one.mesh.positions.length)).toEqual(
+      one.mesh.positions,
+    );
+    // Still inside the sphere: not computed again.
+    expect(sphere).not.toHaveBeenCalled();
+    // Every street moved 2 km up, out of it: one range a street, and the sphere computed again.
+    layOnDrawnGround(roads, groundAbout(600, 2_000));
+    attribute.clearUpdateRanges();
+    belt.update(roads);
+    const laid = roads.filter((road) => road.laid !== undefined).length;
+    expect(attribute.updateRanges).toHaveLength(laid);
+    expect(sphere).toHaveBeenCalledTimes(1);
+    const { center, radius } = geometry.boundingSphere ?? { center: undefined, radius: 0 };
+    for (const road of roads) {
+      const p = road.mesh.positions;
+      for (let at = 0; at < p.length; at += 3) {
+        const gap = Math.hypot(
+          (p[at] as number) - (center?.x ?? Number.NaN),
+          (p[at + 1] as number) - (center?.y ?? Number.NaN),
+          (p[at + 2] as number) - (center?.z ?? Number.NaN),
+        );
+        expect(gap).toBeLessThanOrEqual(radius + 1e-3);
+      }
+    }
     layOnDrawnGround(roads, groundAbout(600));
   });
 
@@ -504,6 +707,12 @@ describe('a deck keeps its own level — #4349', () => {
     decks.forEach((deck, index) => expect(deck.mesh.positions).toEqual(before[index]));
   });
 });
+
+/** The belt's position attribute, whose update ranges a test reads: no `three` import here (`three-seam.test.ts`). */
+type PositionAttribute = Extract<
+  ReturnType<SideRoadBelt['mesh']['geometry']['getAttribute']>,
+  { clearUpdateRanges(): void }
+>;
 
 /** A material for the belt: the pavements' own, as `overpasses.test.ts` takes one. */
 function aMaterial(): ConstructorParameters<typeof SideRoadBelt>[0] {
