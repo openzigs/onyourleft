@@ -164,7 +164,7 @@ import {
 } from '../workout/replan-text';
 import { hrefForWorkouts } from '../workouts/built-in';
 import type { OfferedWorkout } from '../workouts/built-in-ride';
-import { FIND_YOURS_BEFORE } from '../workouts/find-threshold/text';
+import { CAUTION, FIND_YOURS_BEFORE, STOP_LINE } from '../workouts/find-threshold/text';
 import { FIND_THRESHOLD_ROUTE, hrefFor } from '../shell/routes';
 import { workoutRow } from '../workouts/library';
 import { thresholdTestOf } from '../workouts/threshold-test-result';
@@ -189,6 +189,14 @@ import type { RideWorkoutSnapshot, TrainerSnapshot, WorkoutChoices } from './con
  */
 export const WORKOUT_TRAINER_PROMISE =
   'Your trainer will follow the workout’s power: Ride takes control of it, starts recording and sets every target.';
+
+/**
+ * {@link WORKOUT_TRAINER_PROMISE} under the ready-to-ride card — D4, #3836:
+ * the press there is *Start*, so the sentence names it. ⚠️ Draft wording for
+ * the owner.
+ */
+export const READY_TRAINER_PROMISE =
+  'Your trainer will follow the workout’s power: Start takes control of it, starts recording and sets every target.';
 
 /** Said while a *Ride* press waits for the trainer to grant control — #3616. */
 export const ASKING_FOR_CONTROL = 'Asking the trainer for control…';
@@ -287,6 +295,14 @@ export interface WorkoutPanelProps {
    */
   readonly onErgSwitch?: ((on: boolean) => void) | undefined;
   /**
+   * The Ride screen is idle: no ride recording, paused or stopped — Owner
+   * decision D4 (#3836). Then a workout ready to ride ({@link readyToRide}) is
+   * drawn as the ready-to-ride card, whose *Start* is the screen's one
+   * primary, and `RideView` puts *Start recording* under *More options*.
+   * Absent or `false`, the offered workout is one row of the list, as before.
+   */
+  readonly idle?: boolean | undefined;
+  /**
    * Whether a ride is in progress — #1244's review. The per-ride switch goes
    * back to off whenever this changes, so *"off at the start of every ride"*
    * holds for a rider who switched it on and started no workout.
@@ -332,6 +348,36 @@ export interface WorkoutPanelProps {
   readonly lap?: { readonly number: number; readonly sentence: string } | undefined;
 }
 
+/** D4 (#3836): the ready-to-ride card's one press. ⚠️ Draft wording for the owner. */
+export const START = 'Start';
+
+/**
+ * The workout the Ride screen is loaded with — Owner decision D4 (#3836): the
+ * one the address offers (#2306: *Ride it* on Workouts, or *Before you start*'s
+ * link to a test), when it can be started from here — a trainer this app can
+ * control, no workout already loaded, and a number to ride it against: the
+ * rider's own threshold or (#3682) the test's starting point. `undefined`
+ * otherwise, and then the screen is as it was before D4.
+ *
+ * ONE answer for both halves of D4, so they cannot disagree: `WorkoutPanel`
+ * draws the card for it, and `RideView` moves *Start recording* under *More
+ * options* for it. A card with no *Start recording* anywhere, or *Start
+ * recording* tucked away with no card, is the failure this prevents.
+ */
+export function readyToRide(
+  trainer: TrainerSnapshot,
+  workout: RideWorkoutSnapshot | undefined,
+  offered: OfferedWorkout | undefined,
+  thresholdPower: Watts | undefined,
+): WorkoutRecord | undefined {
+  if (!trainer.controllable || workout !== undefined || offered?.status !== 'offered') {
+    return undefined;
+  }
+  return thresholdPower !== undefined || offered.startingPoint !== undefined
+    ? offered.record
+    : undefined;
+}
+
 /** D1 (#3833): an ordinary workout's one end action. */
 export const END_AND_SAVE = 'End workout and save';
 
@@ -356,6 +402,13 @@ const NO_THRESHOLD_SENTENCE =
 
 /** The id of a test's starting-point line, which describes its *Ride* — #3682. */
 const STARTING_POINT_LINE_ID = 'oyl-starting-point-line';
+
+/** The id of the ready-to-ride card's workout line, which describes its *Start* — #3836. */
+const READY_ROW_ID = 'oyl-ready-to-ride-row';
+
+/** The ids of a test's caution and stop line on the ready-to-ride card — #3836. */
+const READY_CAUTION_ID = 'oyl-ready-to-ride-caution';
+const READY_STOP_LINE_ID = 'oyl-ready-to-ride-stop-line';
 
 /** "or find it with a test": the built-in threshold tests, on the Workouts screen — #3682. */
 const FIND_IT_WITH_A_TEST_HREF = hrefForWorkouts({ category: 'test' });
@@ -387,6 +440,7 @@ export function WorkoutPanel({
   onKeepPlan,
   onReplansOff,
   onErgSwitch,
+  idle = false,
   rideInProgress,
   announcements,
   announcementPreference,
@@ -958,6 +1012,9 @@ export function WorkoutPanel({
     // threshold and a workout to ride: a saved one, or (#2306) the built-in
     // sent here. The swap library is still the saved workouts only.
     const withReplans = offerReplans && replans;
+    // D4, #3836: on the idle screen, the workout the address loaded is the
+    // ready-to-ride card, and its *Start* the screen's one primary.
+    const ready = idle ? readyToRide(trainer, workout, offered, thresholdPower) : undefined;
     /** The answer to the rider's own *Ride* while control is asked for. */
     const askingLine = (): JSX.Element | null =>
       asking ? (
@@ -973,7 +1030,7 @@ export function WorkoutPanel({
      * One workout in the chooser: its row, its *Ride* and, for any workout but
      * a threshold test, the other places it may start (#3616, #3677).
      */
-    function workoutItem(record: WorkoutRecord): JSX.Element {
+    function workoutItem(record: WorkoutRecord, asCard = false): JSX.Element {
       const row = workoutRow(record);
       const test = thresholdTestOf(record.id);
       // #3682: the offered test, ridden from the address's starting point.
@@ -999,6 +1056,39 @@ export function WorkoutPanel({
       // not offered (#48).
       const isTest = test !== undefined;
       const skip = isTest ? undefined : skipWarmUpAt(record.workout);
+      if (asCard) {
+        return (
+          <ReadyCard
+            key={record.id}
+            line={`${row.name} — ${row.duration}${isTest ? '' : `, ${row.shape}`}`}
+            startingPoint={
+              point === undefined ? undefined : startingPointSentence(point.kind, point.watts)
+            }
+            test={isTest}
+            onStart={() => {
+              ride(record, replanChoice);
+            }}
+            later={
+              <>
+                {skip === undefined ? null : (
+                  <Button
+                    variant="secondary"
+                    size="ride"
+                    type="button"
+                    onClick={() => {
+                      rideFrom(skip);
+                    }}
+                  >
+                    Skip warm-up
+                    <span className="oyl-visually-hidden">: {row.name}</span>
+                  </Button>
+                )}
+                {isTest ? null : <StartLater record={record} name={row.name} onRide={rideFrom} />}
+              </>
+            }
+          />
+        );
+      }
       return (
         <li key={record.id}>
           {/*
@@ -1153,8 +1243,14 @@ export function WorkoutPanel({
               // floor at 1280 × 800 in the Android shell
               // (`ride-chooser.browser.spec.ts` §"#3682").
               <>
-                <ul>{workoutItem(offered.record)}</ul>
-                <p data-oyl-kept-visible="">{WORKOUT_TRAINER_PROMISE}</p>
+                {ready === undefined ? (
+                  <ul>{workoutItem(offered.record)}</ul>
+                ) : (
+                  workoutItem(ready, true)
+                )}
+                <p data-oyl-kept-visible="">
+                  {ready === undefined ? WORKOUT_TRAINER_PROMISE : READY_TRAINER_PROMISE}
+                </p>
                 {askingLine()}
                 <p data-oyl-kept-visible="">{NO_THRESHOLD_SENTENCE}</p>
               </>
@@ -1183,7 +1279,16 @@ export function WorkoutPanel({
           <>
             {/* The list stands in for a refused address, so its words come first. */}
             {offered?.status === 'refused' ? offeredLine() : null}
-            <ul>{ridable.map((record) => workoutItem(record))}</ul>
+            {ready === undefined ? (
+              <ul>{ridable.map((record) => workoutItem(record))}</ul>
+            ) : (
+              // D4, #3836: the loaded workout as the card, then the saved ones
+              // as rows, each with its own secondary *Ride*, as before.
+              <>
+                {workoutItem(ready, true)}
+                {saved.length === 0 ? null : <ul>{saved.map((record) => workoutItem(record))}</ul>}
+              </>
+            )}
             {/*
               #3616: trainer-control text, kept on the screen (the mark, not a
               wrapper, so the measured layout does not move): what a press
@@ -1195,7 +1300,9 @@ export function WorkoutPanel({
               for control when Ride is pressed (`TrainerPanel.tsx`
               §`controlSentence`), before the press.
             */}
-            <p data-oyl-kept-visible="">{WORKOUT_TRAINER_PROMISE}</p>
+            <p data-oyl-kept-visible="">
+              {ready === undefined ? WORKOUT_TRAINER_PROMISE : READY_TRAINER_PROMISE}
+            </p>
             {askingLine()}
           </>
         )}
@@ -1230,6 +1337,101 @@ function RideDock({
   readonly children: JSX.Element;
 }): JSX.Element {
   return primary ? <FoldDock inline>{children}</FoldDock> : children;
+}
+
+/**
+ * The ready-to-ride card — Owner decision D4 (#3836): the workout the Ride
+ * screen is loaded with ({@link readyToRide}), on the idle screen, with ONE
+ * big *Start*, the screen's one primary (#668). *Start* is the same press as
+ * the row's *Ride* (#3616): it asks the trainer for control, starts the
+ * recording and starts the workout (`RideController.rideWorkout`).
+ *
+ * ## Focus lands on *Start*
+ *
+ * A rider who followed a link here — *Before you start*'s *Go to the Ride
+ * screen*, or *Ride it* on Workouts — pressed it to ride this, so focus moves
+ * to *Start* when the card appears, as `Button`'s `focusOnMount` does for a
+ * control that replaces the one pressed. ⚠️ Only while focus is where the
+ * route change put it (`<main>`) or nowhere (`<body>`): a card that appears
+ * once the rider's threshold has been read must not take focus from a control
+ * the rider has moved to meanwhile. `preventScroll`, as the shell's own move
+ * to `<main>` is (#4011): where *Start* is under the fold, `FoldDock` puts it
+ * on the screen, and a scroll would move the page under the rider.
+ *
+ * ## A test keeps its caution
+ *
+ * For a threshold test, *Before you start*'s caution and stop line, word for
+ * word as the owner approved them on #3676 (questions 1 and 2), come with it
+ * here: they are what a rider reads before a maximal effort, and this card is
+ * where the effort starts. Under *Start*, for #3682's fold reason (above it,
+ * the test's press went under the fold floor at 1280 × 800), and *Start* is
+ * described by them, so a screen reader hears them with it.
+ */
+function ReadyCard({
+  line,
+  startingPoint,
+  test,
+  onStart,
+  later,
+}: {
+  /** The workout's name and length, and its shape for any workout but a test. */
+  readonly line: string;
+  /** #3682: the starting point the test is ridden from, in a sentence. */
+  readonly startingPoint: string | undefined;
+  /** A threshold test, which carries its caution. */
+  readonly test: boolean;
+  readonly onStart: () => void;
+  /** *Skip warm-up* and *Start later in it*, where the workout offers them. */
+  readonly later: JSX.Element;
+}): JSX.Element {
+  const start = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (focused === null || focused === document.body || focused.tagName === 'MAIN') {
+      start.current?.focus({ preventScroll: true });
+    }
+  }, []);
+  const describedBy = [
+    READY_ROW_ID,
+    ...(startingPoint === undefined ? [] : [STARTING_POINT_LINE_ID]),
+    ...(test ? [READY_CAUTION_ID, READY_STOP_LINE_ID] : []),
+  ].join(' ');
+  return (
+    <div className="oyl-ready" data-oyl-ready-to-ride="">
+      <p id={READY_ROW_ID} className="oyl-ready__workout">
+        {line}
+      </p>
+      {startingPoint === undefined ? null : (
+        // #3682: the number and what it does. Kept: it says what the trainer is sent.
+        <p id={STARTING_POINT_LINE_ID} data-oyl-kept-visible="" data-oyl-starting-point="">
+          {startingPoint}
+        </p>
+      )}
+      <RideDock primary>
+        <Button
+          ref={start}
+          size="ride"
+          type="button"
+          className="oyl-ready__start"
+          describedBy={describedBy}
+          onClick={onStart}
+        >
+          {START}
+        </Button>
+      </RideDock>
+      {later}
+      {test ? (
+        <>
+          <p id={READY_CAUTION_ID} data-oyl-kept-visible="" data-oyl-ready-caution="">
+            {CAUTION}
+          </p>
+          <p id={READY_STOP_LINE_ID} data-oyl-kept-visible="" data-oyl-ready-stop-line="">
+            {STOP_LINE}
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
 }
 
 /** The *Start at* choice that means "a time into it" rather than a step. */

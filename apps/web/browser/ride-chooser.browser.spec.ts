@@ -495,3 +495,79 @@ test.describe('a workout’s primary control is on the screen with no scrolling 
     expect(covered).toEqual([]);
   });
 });
+
+/**
+ * Owner decision D4, #3836 — the ready-to-ride card. The Ride screen idle with
+ * a threshold test in its address (`rideview.html?ride=idle&threshold=none&
+ * from=150`, *Before you start*'s link): exactly one primary on the page,
+ * *Start*, on the screen with no scrolling, and *Start recording* not drawn
+ * until *More options* is opened — then drawn, and secondary. At the tablet in
+ * the shell and at a phone.
+ *
+ * The control is the same page with no test in its address (`?ride=idle`):
+ * there *Start recording* is the one primary and there is no *More options*,
+ * as before D4 — so the first half is measuring the card and not a page that
+ * never drew *Start recording* at all.
+ */
+const READY_SIZES: readonly Viewport[] = [
+  {
+    name: 'tablet in the shell 1280×800, insets 36/32',
+    width: 1280,
+    height: 800,
+    insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+  },
+  { name: 'phone 390×844', width: 390, height: 844, insets: NO_INSETS },
+];
+
+/** Every button on the page drawn as a primary (`a11y/button-hierarchy.ts`'s selector). */
+const PRIMARY =
+  'button.oyl-button:not(.oyl-button--secondary):not(.oyl-button--tertiary):not(.oyl-button--toggle):not(.oyl-button--danger)';
+
+test.describe('a workout loaded on the idle Ride screen: one Start — D4, #3836', () => {
+  for (const viewport of READY_SIZES) {
+    test(`Start is the one primary, on the screen; Start recording only under More options — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRideView(page, viewport, '?ride=idle&threshold=none&from=150', false);
+      const primaries = page.locator(PRIMARY);
+      await expect(primaries).toHaveCount(1);
+      const start = page.getByRole('button', { name: 'Start', exact: true });
+      await expect(start).toHaveCount(1);
+      await expect(primaries.first()).toHaveAccessibleName('Start');
+      await expect(start).toBeVisible();
+      // On the screen with no scrolling, and nothing drawn over it.
+      const fold = await foldOf(page, viewport);
+      await expect
+        .poll(async () => {
+          const box = await start.boundingBox();
+          return box === null ? Number.NaN : box.y + box.height;
+        })
+        .toBeLessThanOrEqual(fold);
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      expect(await onTop(start)).toBe(true);
+      // The caution came with the test.
+      await expect(page.locator('[data-oyl-ready-caution]')).toBeVisible();
+
+      const startRecording = page.getByRole('button', { name: 'Start recording' });
+      await expect(startRecording).toHaveCount(0);
+      const more = page.locator('[data-oyl-ride-more-options] > summary');
+      await expect(more).toHaveText('More options');
+      await more.click();
+      await expect(startRecording).toBeVisible();
+      await expect(startRecording).toHaveClass(/oyl-button--secondary/u);
+      await expect(primaries).toHaveCount(1);
+    });
+
+    test(`the control: no workout loaded, Start recording is the one primary — ${viewport.name}`, async ({
+      page,
+    }) => {
+      await openRideView(page, viewport, '?ride=idle', false);
+      const primaries = page.locator(PRIMARY);
+      await expect(primaries).toHaveCount(1);
+      await expect(primaries.first()).toHaveAccessibleName('Start recording');
+      await expect(page.getByRole('button', { name: 'Start recording' })).toBeVisible();
+      await expect(page.locator('[data-oyl-ride-more-options]')).toHaveCount(0);
+      await expect(page.locator('[data-oyl-ready-to-ride]')).toHaveCount(0);
+    });
+  }
+});
