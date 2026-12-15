@@ -238,7 +238,7 @@ const EAR_WAIT = { least: 2.5, most: 6.5 } as const;
 
 /** The tail's idle swing, radians, and one swing's length, seconds. */
 const TAIL_SWING = 0.1;
-const TAIL_SWING_SECONDS = { least: 2.4, most: 3.6 } as const;
+const TAIL_SWING_SECONDS = { least: 2.4, most: 3.8 } as const;
 
 /** The tail's swish: how far, how many times a second, how long, and how long between, seconds. */
 const TAIL_SWISH = 0.5;
