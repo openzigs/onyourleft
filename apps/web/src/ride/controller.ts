@@ -2481,9 +2481,21 @@ export function createRideController(options: RideControllerOptions): RideContro
     const records = lastSetpoint.get(id) ?? [];
     records.push(record);
     lastSetpoint.set(id, records);
-    unknownSinceLoss.delete(id);
+    /**
+     * The write may now be on the machine — it landed, or timed out and is
+     * kept as {@link lastSetpointOf} keeps it — so it, and not what was there
+     * before, is what the machine is known by. Only while this record is
+     * still in the device's current list: a loss after the attempt forgot it.
+     */
+    const mayBeOnTheMachine = (): void => {
+      if (lastSetpoint.get(id) === records && records.includes(record)) {
+        unknownSinceLoss.delete(id);
+        easedAndReleased.delete(id);
+      }
+    };
     return write().then(
       (written) => {
+        mayBeOnTheMachine();
         // Landed: every record before it is history.
         const at = records.indexOf(record);
         if (at > 0) {
@@ -2492,7 +2504,9 @@ export function createRideController(options: RideControllerOptions): RideContro
         return written;
       },
       (error: unknown) => {
-        if (!isSensorError(error, 'control-timed-out')) {
+        if (isSensorError(error, 'control-timed-out')) {
+          mayBeOnTheMachine();
+        } else {
           const at = records.indexOf(record);
           if (at !== -1) {
             records.splice(at, 1);
@@ -2512,14 +2526,23 @@ export function createRideController(options: RideControllerOptions): RideContro
    * resistance ({@link unknownSinceLoss}).
    */
   const forgetSetpoint = (id: DeviceId, afterLoss: boolean): void => {
-    const had = lastSetpointOf(id) !== undefined;
+    // Nothing is in doubt where the last thing this app did was an ease and a
+    // Stop the machine confirmed: it was left easy and released.
+    const had = lastSetpointOf(id) !== undefined && !easedAndReleased.has(id);
     lastSetpoint.delete(id);
+    easedAndReleased.delete(id);
     // Not cleared by a let-go: a trainer let go while its link was down was
     // sent no Stop, and is no better known paired again.
     if (afterLoss && had) {
       unknownSinceLoss.add(id);
     }
   };
+  /**
+   * Trainers whose last release's ease and Stop were both confirmed, and that
+   * have had nothing land since ({@link remembering}). Forgetting their
+   * memory after a loss raises no notice.
+   */
+  const easedAndReleased = new Set<DeviceId>();
   /**
    * Trainers whose {@link lastSetpoint} was forgotten when control or the link
    * went, and that have been written nothing since: what they hold is not
@@ -3088,12 +3111,19 @@ export function createRideController(options: RideControllerOptions): RideContro
         }
         const confirmed = eased === true;
         floorEased = easedBy === 'floor' ? confirmed : confirmed ? undefined : false;
+        // A Stop refused is said first, as it was: the notice for a Stop sent
+        // alone after a loss is for one the machine took.
         releaseFault =
-          (ease !== undefined && !confirmed) || unknownHeld
+          ease !== undefined && !confirmed
             ? STEP_DOWN_UNCONFIRMED
-            : outcome.kind === 'stopped'
-              ? undefined
-              : RELEASE_INCOMPLETE;
+            : outcome.kind !== 'stopped'
+              ? RELEASE_INCOMPLETE
+              : unknownHeld
+                ? STEP_DOWN_UNCONFIRMED
+                : undefined;
+        if (releasedId !== undefined && confirmed && outcome.kind === 'stopped') {
+          easedAndReleased.add(releasedId);
+        }
         // #2348, the owner's ruling of 2026-11-07: only when both the
         // step-down and the Stop were confirmed may the panel say so.
         easedOffTo =

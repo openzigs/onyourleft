@@ -2418,13 +2418,15 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
-  it('control granted again after a release forgets the last write: the Stop alone, and it is said', async () => {
+  it('control granted again after a release forgets the last write: the Stop alone, and no notice where that release was confirmed', async () => {
     // A `0xFF` after a release is not reported as a loss, so nothing else
     // would forget the floor the release wrote; the grant does.
     const rig = await controlled();
     await rig.controller.setTargetPower(watts(200));
     await rig.controller.clearTargetPower();
     await flushMicrotasks(20);
+    // The floor and the Stop both confirmed: left easy, and released.
+    expect(rig.controller.getSnapshot().trainer.easedOffTo).toBe(FLOOR);
     rig.permissionLost();
     await flushMicrotasks(20);
     await rig.controller.requestTrainerControl();
@@ -2436,7 +2438,49 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     await flushMicrotasks(20);
 
     expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    // Nothing in doubt: the last thing done was a confirmed ease and Stop.
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a write refused after a loss does not take the notice away: the climb may still be on', async () => {
+    const rig = await onAGrade(CLIMB.grade);
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    // The game tries a gradient while control is gone: refused before the wire.
+    await rig.controller
+      .simulationControl()
+      ?.setSimulationParameters({ grade: gradePercent(4) })
+      .catch(() => undefined);
+    await flushMicrotasks(20);
+    await rig.controller.requestTrainerControl();
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(true);
+    expect(ftms(rig)?.simulation?.grade).toBe(CLIMB.grade);
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    rig.controller.dispose();
+  });
+
+  it('a Stop sent alone after a loss and refused is said as not released, first', async () => {
+    const rig = await controlled({ refuseStop: true });
+    await rig.controller.setTargetPower(watts(200));
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    await rig.controller.requestTrainerControl();
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([STOP_OR_PAUSE]);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
     rig.controller.dispose();
   });
 
