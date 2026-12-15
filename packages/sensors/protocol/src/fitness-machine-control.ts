@@ -922,6 +922,11 @@ export function createTrainerControl(
   let closed = false;
   let target: TargetPower = { kind: 'none' };
   let pending: Pending | undefined;
+  /**
+   * Ends the wait of a procedure whose answer has come but whose GATT write is
+   * still open; `linkLost()` and `close()` call it. @see runProcedure
+   */
+  let endOpenWrite: (() => void) | undefined;
   let queue: Promise<unknown> = Promise.resolve();
 
   const lossListeners: Array<Listener<ControlLossReason>> = [];
@@ -1065,23 +1070,34 @@ export function createTrainerControl(
     // the `await answered` below reports it, and a write left settling after
     // that has nobody awaiting it.
     //
+    // Any rejection of the answer ends the wait — a wrong op code included,
+    // and then the next procedure's write may overlap the one still open.
+    //
     // An answer that SUCCEEDS first still waits for its write: an indication
     // that beats the write's own promise must not let the next procedure's
     // GATT write overlap the open one on a stack that allows one GATT
-    // operation at a time. The price: an answer followed by a write that
-    // never settles leaves this procedure pending until the link drops or
-    // the client closes, because the answer cancelled the timer. A machine
-    // that answers a write the stack never completes is not one we know of.
+    // operation at a time. The answer cancelled the timer, so a write that
+    // then never settles would leave this procedure pending for good; the
+    // link dropping or the client closing ends that wait too (`gone`, below),
+    // reported as `not-connected`. A machine that answers a write the stack
+    // never completes is not one we know of.
     //
     // The call is inside the `try`, so a channel that throws rather than
     // rejecting is still an ATT refusal, with the timer cancelled below.
+    let wentAway = false;
+    const gone = new Promise<void>((resolve) => {
+      endOpenWrite = () => {
+        wentAway = true;
+        resolve();
+      };
+    });
     try {
       const written = channel.writeControlPoint(bytes);
       written.catch(() => undefined);
       await Promise.race([
         written,
         answered.then(
-          async () => written,
+          async () => Promise.race([written, gone]),
           () => undefined,
         ),
       ]);
@@ -1106,9 +1122,15 @@ export function createTrainerControl(
       // Settled above, and nothing is awaiting it on this path.
       answered.catch(() => undefined);
       throw refused;
+    } finally {
+      endOpenWrite = undefined;
     }
 
     const response = await answered;
+    if (wentAway) {
+      // Answered, but the connection ended with the write still open.
+      throw fail('not-connected', 'the connection ended while the control point write was open');
+    }
     if (response.result === 'control-not-permitted') {
       // The routine case on a phone that reconnected. No status notification
       // arrives; the machine simply says no. A client that kept believing it
@@ -1425,6 +1447,7 @@ export function createTrainerControl(
     linkLost(): void {
       linkUp = false;
       indicationsEnabled = false;
+      endOpenWrite?.();
       const waiting = pending;
       pending = undefined;
       if (waiting !== undefined) {
@@ -1449,6 +1472,7 @@ export function createTrainerControl(
 
     close(): void {
       closed = true;
+      endOpenWrite?.();
       stopIndications();
       stopStatus();
       // The indication is unsubscribed above, so the answer this procedure is

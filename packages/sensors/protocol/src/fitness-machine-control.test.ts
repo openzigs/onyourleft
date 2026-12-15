@@ -1013,6 +1013,67 @@ describe('the link dropping mid-ERG', () => {
       await inFlight();
     });
 
+    /** A channel whose next write is answered at once, then held open for good. */
+    function answeredButOpenMachine() {
+      let holding = false;
+      const trainer = createTrainerControl(
+        {
+          ...machine.channel,
+          writeControlPoint: async (value) => {
+            await machine.channel.writeControlPoint(value);
+            if (holding) {
+              holding = false;
+              await new Promise<void>(() => undefined);
+            }
+          },
+        },
+        { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+      );
+      return {
+        trainer,
+        holdNextWrite: () => {
+          holding = true;
+        },
+      };
+    }
+
+    it('answered, then the write never settles and the link drops: the procedure ends and the next call goes through', async () => {
+      const open = answeredButOpenMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+      expect(machine.writes).toHaveLength(2);
+
+      open.trainer.linkLost();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      open.trainer.linkRestored();
+      await open.trainer.requestControl();
+      await open.trainer.setSimulationParameters({ grade: gradePercent(2) });
+      expect(machine.writes).toHaveLength(4);
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
+    it('answered, then the write never settles and the client closes: the procedure ends', async () => {
+      const open = answeredButOpenMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.close();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
     it('the write never settles after close: the procedure ends', async () => {
       const open = openWriteMachine();
       await open.trainer.requestControl();
