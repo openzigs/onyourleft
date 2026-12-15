@@ -38,7 +38,7 @@ import { athleteId, recordingSessionId, workoutId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { mount, settle as settleView, type Mounted } from '../testing/mount';
-import { MISSED_IN_BACKGROUND } from '../workout/session';
+import { FLAT_ROAD, MISSED_IN_BACKGROUND } from '../workout/session';
 import { documentInForeground, trainerForShell } from './foreground-trainer';
 import { TargetHeldBack } from './held-back';
 import { createRememberedSensors, transportSeed } from './remembered-sensors';
@@ -366,6 +366,32 @@ describe('the gate itself', () => {
     foreground = true;
     await control.setSimulationParameters({} as never);
     expect(calls).toEqual(['gradient']);
+  });
+
+  it('lets the release’s flat road through from the background, and no other gradient', async () => {
+    const sent: unknown[] = [];
+    const client = {
+      setSimulationParameters: async (parameters: unknown, procedure: unknown) => {
+        sent.push([parameters, procedure]);
+        return Promise.resolve();
+      },
+    };
+    const open = (async () =>
+      Promise.resolve({
+        choice: { kind: 'none' },
+        connection: { control: client, canSetPower: true, canSimulate: true, powerRange: {} },
+      })) as unknown as OpenTrainer;
+    const attachment = await trainerForShell(open, 'ios', () => false)(KICKR.deviceId as never);
+    const control = attachment.connection?.control;
+    if (control === undefined) throw new Error('no client');
+
+    await expect(control.setSimulationParameters({ grade: 0 } as never)).rejects.toBeInstanceOf(
+      TargetHeldBack,
+    );
+    const procedure = { answerWithinSeconds: 1 as never };
+    await control.setSimulationParameters(FLAT_ROAD, procedure);
+    // The one object, and the release's deadline, passed on as they came.
+    expect(sent).toStrictEqual([[FLAT_ROAD, procedure]]);
   });
 
   it('reads a page as in the foreground only while it is visible', () => {

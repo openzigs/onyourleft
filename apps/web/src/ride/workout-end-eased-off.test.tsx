@@ -106,7 +106,9 @@ async function riding(refuseTargetsBelow?: number): Promise<Rig> {
     now: () => bench.now,
     openTrainer: simulatedOpenTrainer(bench, {
       written,
-      ...(refuseTargetsBelow === undefined ? {} : { refuseTargetsBelow }),
+      // A refused floor is followed by a flat road where the machine takes
+      // one; these cases are about the notice, so their machine takes none.
+      ...(refuseTargetsBelow === undefined ? {} : { refuseTargetsBelow, canSimulate: false }),
     }),
   });
   rig = {

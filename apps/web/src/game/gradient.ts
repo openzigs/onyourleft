@@ -64,9 +64,9 @@
  * can take control again — which it can — and reversed that on 2026-12-15: a
  * ride must not end with its last grade on the machine. So
  * {@link GradientSession.stop} calls `control.letGo()`, which is the ride
- * controller's ONE release: it writes the machine's floor (or, where the
- * machine takes no ERG target, a flat road) and then sends a Stop, so what a
- * retaining machine keeps is the easy setting, not the climb. The value of it being one method is that the next time hardware says
+ * controller's ONE release: after a gradient it writes a flat road and then
+ * sends a Stop, so what a retaining machine keeps is the flat road, not the
+ * climb. The value of it being one method is that the next time hardware says
  * what a release should send, it changes in one place.
  *
  * ⚠️ If the machine refuses or does not answer the Stop, the rider is told the

@@ -178,6 +178,7 @@ import {
   createRideController,
   PAIRING_ROLE_CAPABILITIES,
   pairedAgainBeforeForgetLanded,
+  RELEASE_EASE_ANSWER_SECONDS,
   RIDE_NOTIFICATION_REFUSED,
   RIDE_REPLAN_RECORDS_LIMIT,
   type PacerRideFacts,
@@ -212,7 +213,7 @@ import {
 
 import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
-import { STEP_DOWN_UNCONFIRMED } from '../workout/session';
+import { FLOOR_EASE_CEILING, STEP_DOWN_UNCONFIRMED } from '../workout/session';
 import {
   heldElsewhere,
   linkNotMade,
@@ -318,6 +319,13 @@ interface Bench {
    * A no-op when nothing is held.
    */
   readonly deliverHeldControlAnswer: () => void;
+  /**
+   * With {@link BenchOptions.manualTimeouts}: every procedure deadline armed
+   * and not yet cancelled, in seconds, and a way to fire the ones of at most
+   * `seconds`. Empty and a no-op otherwise.
+   */
+  readonly armedTimeouts: () => number[];
+  readonly fireTimeouts: (seconds: number) => void;
 }
 
 interface BenchOptions {
@@ -364,10 +372,11 @@ interface BenchOptions {
     'retainsTargetsThroughStop' | 'minTargetPower' | 'supportsSimulation'
   >;
   /**
-   * Target Setting bit 3 as the controller is told it — a machine that takes a
-   * gradient but no ERG target. Defaults to `true`.
+   * Hand the control client a `scheduleTimeout` the test fires by hand
+   * ({@link Bench.fireTimeouts}), as production hands it a real one. Off by
+   * default, so a procedure the machine never answers waits for ever.
    */
-  readonly canSetPower?: boolean;
+  readonly manualTimeouts?: boolean;
   /** The same for the `two-trainers` NEO, which `machine` does not reach (#1305). */
   readonly secondMachine?: Pick<FtmsOptions, 'retainsTargetsThroughStop' | 'minTargetPower'>;
   /**
@@ -449,6 +458,7 @@ function benchWith(options: BenchOptions = {}): Bench {
   });
 
   let control: TrainerControl | undefined;
+  const timeouts: Array<{ readonly after: number; readonly run: () => void }> = [];
   const sessionIds: RecordingSessionId[] = [];
   const written: number[][] = [];
 
@@ -575,6 +585,20 @@ function benchWith(options: BenchOptions = {}): Bench {
         },
         {
           powerRange,
+          ...(options.manualTimeouts === true
+            ? {
+                scheduleTimeout: (after: number, run: () => void) => {
+                  const armed = { after, run };
+                  timeouts.push(armed);
+                  return () => {
+                    const at = timeouts.indexOf(armed);
+                    if (at >= 0) {
+                      timeouts.splice(at, 1);
+                    }
+                  };
+                },
+              }
+            : {}),
           // #721: the controller's answer is honoured, as `ride/trainer.ts`
           // honours it in production.
           reacquireControl:
@@ -583,7 +607,7 @@ function benchWith(options: BenchOptions = {}): Bench {
             (opened.mayReacquireControl ?? (() => true)),
         },
       ),
-      canSetPower: options.canSetPower ?? true,
+      canSetPower: true,
       // #3619: Target Setting bit 13 as the machine was built, so a machine
       // that refuses `0x11` is also one the controller is told cannot simulate.
       canSimulate: options.machine?.supportsSimulation ?? true,
@@ -657,6 +681,13 @@ function benchWith(options: BenchOptions = {}): Bench {
     deliverHeldControlAnswer: () => {
       for (const deliver of heldControlAnswers.splice(0)) {
         deliver();
+      }
+    },
+    armedTimeouts: () => timeouts.map((armed) => armed.after),
+    fireTimeouts: (seconds) => {
+      for (const armed of timeouts.filter((each) => each.after <= seconds)) {
+        timeouts.splice(timeouts.indexOf(armed), 1);
+        armed.run();
       }
     },
   };
@@ -1877,6 +1908,12 @@ const STOP_OR_PAUSE = 0x08;
 const STEP_DOWN_TO_ZERO = [0x05, 0, 0];
 // FTMS Set Indoor Bike Simulation Parameters.
 const SET_SIMULATION = 0x11;
+/**
+ * The op codes of a game ride's release: a flat road, then the Stop. After a
+ * gradient the release eases to a flat road, never to an ERG floor, which on a
+ * descent or a slow climb would be a raise.
+ */
+const FLAT_THEN_STOP = [SET_SIMULATION, STOP_OR_PAUSE];
 
 describe('ending ERG by hand — the "End ERG" button', () => {
   it('takes the trainer out of ERG without ending the ride', async () => {
@@ -2102,7 +2139,7 @@ describe('a release is one Stop, and it is not a loss — #372', () => {
     await flushMicrotasks(20);
 
     expect(outcome).toStrictEqual({ kind: 'stopped' });
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
     expect(rig.controller.getSnapshot().trainer.lost).toBeUndefined();
     rig.controller.dispose();
   });
@@ -2237,56 +2274,79 @@ describe('the rider’s ERG switch in a running workout, through the real contro
 describe('every way a ride or a trainer mode ends leaves the trainer easy to pedal', () => {
   // ⚠️ A Stop alone leaves the last setpoint applied on the measured trainer
   // (#372, #2348): a game ride ended on a climb kept its grade, and End ERG
-  // kept its target. So every release writes the machine's floor — or, on a
-  // machine that takes no ERG target, a flat road — immediately before its
-  // Stop. Every assertion reads what the simulated FTMS machine was sent, in
-  // order, and what it holds afterwards.
+  // kept its target. So every release writes an ease immediately before its
+  // Stop, chosen by what this app last wrote so that it never raises
+  // resistance: a flat road after a gradient, the machine's floor after an
+  // ERG target, nothing after nothing. Every assertion reads what the
+  // simulated FTMS machine was sent, in order, and what it holds afterwards.
   const FLOOR = 30;
   const CLIMB = { grade: gradePercent(9) };
+  const ftms = (rig: Bench) => rig.bench.device(TRAINER).inspect().ftms;
+  const FLOOR_THEN_STOP = [
+    [0x05, FLOOR, 0],
+    [STOP_OR_PAUSE, 0x01],
+  ];
+  const opsOf = (writes: readonly number[][]): number[] => writes.map((write) => write[0] ?? -1);
 
-  async function onAClimb(options: BenchOptions = {}): Promise<Bench> {
+  async function controlled(options: BenchOptions = {}): Promise<Bench> {
     const rig = benchWith({
-      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
       ...options,
+      machine: {
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(FLOOR),
+        ...options.machine,
+      },
     });
     await rig.controller.pair('trainer');
     await rig.controller.requestTrainerControl();
     await rig.controller.start();
-    await rig.controller.simulationControl()?.setSimulationParameters(CLIMB);
-    expect(rig.bench.device(TRAINER).inspect().ftms?.simulation?.grade).toBe(9);
     return rig;
   }
-  const ftms = (rig: Bench) => rig.bench.device(TRAINER).inspect().ftms;
-  const EASE_THEN_STOP = [
-    [0x05, FLOOR, 0],
-    [STOP_OR_PAUSE, 0x01],
-  ];
+  async function onAGrade(grade: number, options: BenchOptions = {}): Promise<Bench> {
+    const rig = await controlled(options);
+    await rig.controller
+      .simulationControl()
+      ?.setSimulationParameters({ grade: gradePercent(grade) });
+    expect(ftms(rig)?.simulation?.grade).toBe(grade);
+    return rig;
+  }
+  /** On a flat road: grade 0, and no ERG target at all. */
+  const expectAFlatRoad = (rig: Bench): void => {
+    expect(ftms(rig)?.simulation?.grade).toBe(0);
+    expect(ftms(rig)?.targetPower).toBeUndefined();
+  };
 
-  it('a game ride ended on a climb: the floor, then the Stop, and the grade is gone', async () => {
-    const rig = await onAClimb();
+  it('a game ride ended on a climb: a flat road, then the Stop — never an ERG target', async () => {
+    const rig = await onAGrade(CLIMB.grade);
     const before = rig.written.length;
 
     const outcome = await rig.controller.simulationControl()?.letGo();
     await flushMicrotasks(20);
 
     expect(outcome).toStrictEqual({ kind: 'stopped' });
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
-    expect(ftms(rig)?.simulation).toBeUndefined();
-    expect(ftms(rig)?.targetPower).toBe(FLOOR);
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     const trainer = rig.controller.getSnapshot().trainer;
     expect(trainer.releaseFault).toBeUndefined();
     expect(trainer.lost).toBeUndefined();
-    expect(trainer.easedOffTo).toBe(FLOOR);
+    expect(trainer.easedOffTo).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a game ride ended on a descent: a flat road, not the floor in ERG', async () => {
+    const rig = await onAGrade(-5);
+    const before = rig.written.length;
+
+    await rig.controller.simulationControl()?.letGo();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     rig.controller.dispose();
   });
 
   it('End ERG: the floor, then the Stop, and the hand-set target is gone', async () => {
-    const rig = benchWith({
-      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
-    });
-    await rig.controller.pair('trainer');
-    await rig.controller.start();
-    await rig.controller.requestTrainerControl();
+    const rig = await controlled();
     await rig.controller.setTargetPower(watts(280));
     expect(rig.targetOnTheTrainer()).toBe(280);
     const before = rig.written.length;
@@ -2294,7 +2354,7 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     await rig.controller.clearTargetPower();
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
+    expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
     expect(rig.targetOnTheTrainer()).toBe(FLOOR);
     expect(targetSentence(rig.controller.getSnapshot().trainer)).toBe(
       `The trainer was eased off to its lowest setting, ${String(FLOOR)} W, and released.`,
@@ -2303,55 +2363,77 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
-  it('stopping the ride mid-climb: the floor, then the Stop', async () => {
-    const rig = await onAClimb();
+  it('a ride that wrote the trainer nothing ends with the Stop alone', async () => {
+    const rig = await controlled();
     const before = rig.written.length;
 
     rig.controller.armStop();
     await rig.controller.confirmStop();
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    expect(ftms(rig)?.targetPower).toBeUndefined();
     expect(ftms(rig)?.simulation).toBeUndefined();
-    expect(ftms(rig)?.targetPower).toBe(FLOOR);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('stopping the ride mid-climb: a flat road, then the Stop', async () => {
+    const rig = await onAGrade(CLIMB.grade);
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     expect(rig.controller.getSnapshot().phase).toBe('stopped');
     rig.controller.dispose();
   });
 
-  it('forgetting the trainer mid-climb: the floor, then the Stop, before it is let go', async () => {
-    const rig = await onAClimb();
+  it('forgetting the trainer mid-climb: a flat road, then the Stop, before it is let go', async () => {
+    const rig = await onAGrade(CLIMB.grade);
     const before = rig.written.length;
 
     await rig.controller.unpair(TRAINER);
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
-    expect(ftms(rig)?.simulation).toBeUndefined();
-    expect(ftms(rig)?.targetPower).toBe(FLOOR);
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     rig.controller.dispose();
   });
 
-  it('leaving the ride (dispose) mid-climb: the floor, then the Stop', async () => {
-    const rig = await onAClimb();
+  it('leaving the ride (dispose) mid-climb: a flat road, then the Stop', async () => {
+    const rig = await onAGrade(CLIMB.grade);
     const before = rig.written.length;
 
     rig.controller.dispose();
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
-    expect(ftms(rig)?.simulation).toBeUndefined();
-    expect(ftms(rig)?.targetPower).toBe(FLOOR);
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
   });
 
-  it('a workout that ends at the floor is still stepped down before its Stop', async () => {
-    // The session hands no step-down when it believes the machine is at its
-    // floor already; the release writes one anyway, so no end is a bare Stop.
-    const rig = benchWith({
-      machine: { retainsTargetsThroughStop: true, minTargetPower: watts(FLOOR) },
-    });
+  it('a trainer forgotten after a climb and paired again is still eased by what was last written', async () => {
+    // By device, not by client: the new pairing builds a new client that has
+    // written nothing, and the machine still holds the flat road.
+    const rig = await onAGrade(CLIMB.grade);
+    await rig.controller.unpair(TRAINER);
+    await flushMicrotasks(20);
     await rig.controller.pair('trainer');
     await rig.controller.requestTrainerControl();
-    await rig.controller.start();
+    const before = rig.written.length;
+
+    await rig.controller.simulationControl()?.letGo();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    rig.controller.dispose();
+  });
+
+  it('a workout that ends on a free stretch keeps its flat road: no ERG floor after it', async () => {
+    const rig = await controlled();
     rig.controller.startWorkout(
       {
         id: workoutId('w-free-end'),
@@ -2365,43 +2447,111 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     );
     await ride(rig, 3);
     await flushMicrotasks(20);
+    expectAFlatRoad(rig);
     const before = rig.written.length;
 
     rig.controller.endWorkout();
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
-    expect(ftms(rig)?.simulation).toBeUndefined();
-    expect(ftms(rig)?.targetPower).toBe(FLOOR);
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     rig.controller.dispose();
   });
 
-  it('a machine that takes no ERG target is put on a flat road before its Stop', async () => {
-    const rig = await onAClimb({ canSetPower: false });
+  it('a floor the machine refuses is followed by a flat road and a second Stop', async () => {
+    const rig = await controlled({ refuseTargetsBelow: FLOOR + 1 });
+    await rig.controller.setTargetPower(watts(200));
     const before = rig.written.length;
 
-    await rig.controller.simulationControl()?.letGo();
+    await rig.controller.clearTargetPower();
     await flushMicrotasks(20);
 
-    const sent = rig.written.slice(before);
-    expect(sent.map((write) => write[0])).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
-    expect(sent.some((write) => write[0] === 0x05)).toBe(false);
-    expect(ftms(rig)?.simulation?.grade).toBe(0);
-    expect(ftms(rig)?.targetPower).toBeUndefined();
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([
+      0x05,
+      STOP_OR_PAUSE,
+      SET_SIMULATION,
+      STOP_OR_PAUSE,
+    ]);
+    expectAFlatRoad(rig);
+    const trainer = rig.controller.getSnapshot().trainer;
+    expect(trainer.releaseFault).toBeUndefined();
+    expect(trainer.easedOffTo).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a floor refused by a machine that takes no gradient: the Stop, and it is said', async () => {
+    const rig = await controlled({
+      refuseTargetsBelow: FLOOR + 1,
+      machine: { supportsSimulation: false },
+    });
+    await rig.controller.setTargetPower(watts(200));
+    const before = rig.written.length;
+
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    expect(rig.controller.getSnapshot().trainer.easedOffTo).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a reported floor above the ceiling is not written: a flat road instead', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const rig = await controlled({ machine: { minTargetPower: watts(high) } });
+    await rig.controller.setTargetPower(watts(high + 50));
+    const before = rig.written.length;
+
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
     rig.controller.dispose();
   });
 
-  it('an ease the machine refuses is said, and the Stop is still sent', async () => {
-    const rig = await onAClimb({ refuseTargetsBelow: FLOOR + 1 });
+  it('a reported floor above the ceiling, on a machine with no gradient: the Stop alone, and it is said', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const rig = await controlled({
+      machine: { minTargetPower: watts(high), supportsSimulation: false },
+    });
+    await rig.controller.setTargetPower(watts(high + 50));
     const before = rig.written.length;
 
-    await rig.controller.simulationControl()?.letGo();
+    await rig.controller.clearTargetPower();
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual(EASE_THEN_STOP);
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    expect(rig.targetOnTheTrainer()).toBe(high + 50);
+    const trainer = rig.controller.getSnapshot().trainer;
+    expect(trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    expect(trainer.easedOffTo).toBeUndefined();
+    expect(targetSentence(trainer)).not.toContain('eased off');
+    rig.controller.dispose();
+  });
+
+  it('an ease the machine does not answer holds its Stop back for about a second, not five', async () => {
+    const rig = await controlled({ manualTimeouts: true, holdTargetAnswer: true });
+    const setting = rig.controller.setTargetPower(watts(200));
+    await flushMicrotasks(20);
+    rig.deliverHeldTargetAnswers();
+    await setting;
+    await flushMicrotasks(20);
+    const before = rig.written.length;
+
+    const clearing = rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+    // Only the ease is on the wire, waiting on its shortened deadline.
+    expect(rig.written.slice(before)).toStrictEqual([[0x05, FLOOR, 0]]);
+    expect(rig.armedTimeouts()).toStrictEqual([RELEASE_EASE_ANSWER_SECONDS]);
+
+    rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+    await clearing;
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
     expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
-    expect(rig.controller.getSnapshot().trainer.easedOffTo).toBeUndefined();
     rig.controller.dispose();
   });
 });
@@ -2562,7 +2712,16 @@ describe('the end of a workout steps the trainer down before it lets go — #234
   it('a step-down the trainer refuses: still the Stop, and one instruction — stop pedalling', async () => {
     // Every 0x05 under 41 W is refused at the ATT layer, so the floor is the
     // one write that does not land; the workout's own 300 W did.
-    const rig = await riding({ refuseTargetsBelow: FLOOR + 1 });
+    const rig = await riding({
+      refuseTargetsBelow: FLOOR + 1,
+      // A machine that takes no gradient, so there is no flat road to fall
+      // back on when its floor is refused (that fallback has its own test).
+      machine: {
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(FLOOR),
+        supportsSimulation: false,
+      },
+    });
     rig.controller.startWorkout(hardAndLong(), THRESHOLD);
     await ride(rig, 3);
     await flushMicrotasks();
@@ -2606,7 +2765,16 @@ describe('the end of a workout steps the trainer down before it lets go — #234
   });
 
   it('a workout that finishes with its step-down refused says so on the workout too', async () => {
-    const rig = await riding({ refuseTargetsBelow: FLOOR + 1 });
+    const rig = await riding({
+      refuseTargetsBelow: FLOOR + 1,
+      // A machine that takes no gradient, so there is no flat road to fall
+      // back on when its floor is refused (that fallback has its own test).
+      machine: {
+        retainsTargetsThroughStop: true,
+        minTargetPower: watts(FLOOR),
+        supportsSimulation: false,
+      },
+    });
     rig.controller.startWorkout(rampTest(), THRESHOLD);
     await ride(rig, 25);
     await flushMicrotasks(20);
@@ -2726,7 +2894,7 @@ describe('forgetting the trainer lets it go first — #659’s review', () => {
     await expect(late).rejects.toHaveProperty('hold', 'letting-go-to-forget');
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
     expect(rig.controller.getSnapshot().trainer.paired).toBe(false);
     rig.controller.dispose();
   });
@@ -2752,7 +2920,7 @@ describe('forgetting the trainer lets it go first — #659’s review', () => {
       'That gradient was held back: this app asked the trainer to let go so it can be forgotten.',
     );
     // Nothing but the release reached the machine.
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
     rig.controller.dispose();
   });
 
@@ -2784,7 +2952,7 @@ describe('forgetting the trainer lets it go first — #659’s review', () => {
     );
     expect(fault).not.toMatch(/has let|is being let go|let the trainer go|released/);
     // Only the refused release reached the machine: no gradient followed it.
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
 
     // #732: and the hold lifts with the abandoned forget. The trainer is still
     // this app's, so the next sample reaches it and the fault clears.
@@ -3258,7 +3426,7 @@ describe('disposing the controller lets a held trainer go first — #695', () =>
     await handle?.letGo().catch(() => undefined);
     await flushMicrotasks(20);
 
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
   });
 
   it('tells a game ride the app has stopped driving the trainer, not that it refused the gradient (#728)', async () => {
@@ -3279,7 +3447,7 @@ describe('disposing the controller lets a held trainer go first — #695', () =>
     expect(session.state().fault).toBe(
       'The hills are no longer being sent: this app has stopped driving the trainer.',
     );
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
   });
 
   it('does not tell a game ride the trainer was let go when the dispose’s Stop is refused (#729)', async () => {
@@ -3308,7 +3476,7 @@ describe('disposing the controller lets a held trainer go first — #695', () =>
     );
     expect(fault).not.toMatch(/has let|let the trainer go|released/);
     // The refused Stop and nothing else: no gradient reached the machine.
-    expect(rig.written.slice(before)).toStrictEqual([STEP_DOWN_TO_ZERO, [STOP_OR_PAUSE, 0x01]]);
+    expect(rig.written.slice(before).map((write) => write[0])).toStrictEqual(FLAT_THEN_STOP);
   });
 
   it('joins a release already on the wire — Stop pressed, then disposed — and sends one Stop', async () => {
@@ -5298,9 +5466,9 @@ describe('no trainer control while a timed-out forget is still running — #718'
       expect(opcodes(rig)).not.toContain(SIMULATION);
 
       // ⚠️ The gate never holds back a release: a refused Stop is resistance
-      // left on. The floor before it is an ease, which the gate lets through.
+      // left on. Nothing was written to ease from, so the Stop goes alone.
       await road.letGo();
-      expect(opcodes(rig)).toEqual([TARGET_POWER, STOP]);
+      expect(opcodes(rig)).toEqual([STOP]);
       rig.controller.dispose();
     });
 
@@ -5538,8 +5706,8 @@ describe('no trainer control while a timed-out forget is still running — #718'
         TargetHeldBack,
       );
       await road.letGo();
-      // The floor is an ease and passes the hold; nothing that raises does.
-      expect(opcodes(rig)).toEqual([TARGET_POWER, STOP]);
+      // Nothing reached the machine, so there is nothing to ease: the Stop.
+      expect(opcodes(rig)).toEqual([STOP]);
 
       // LATE: the bound passes and the call runs on. Still nothing, and a
       // Stop still goes.
@@ -5552,9 +5720,8 @@ describe('no trainer control while a timed-out forget is still running — #718'
       );
       await rig.controller.clearTargetPower();
       await flushMicrotasks(20);
-      expect(opcodes(rig)).toEqual([TARGET_POWER, STOP, TARGET_POWER, STOP]);
-      // No 250 W reached it: what it holds is the floor every release wrote.
-      expect(rig.targetOnTheTrainer()).toBe(0);
+      expect(opcodes(rig)).toEqual([STOP, STOP]);
+      expect(rig.targetOnTheTrainer()).toBeUndefined();
 
       // LANDED: the hold is over, and the trainer can be driven.
       late.land();
@@ -5562,16 +5729,26 @@ describe('no trainer control while a timed-out forget is still running — #718'
       expect(rig.controller.getSnapshot().trainer.refusal).toBeUndefined();
       await rig.controller.setTargetPower(watts(250));
       await flushMicrotasks(20);
-      expect(opcodes(rig)).toEqual([TARGET_POWER, STOP, TARGET_POWER, STOP, TARGET_POWER]);
+      expect(opcodes(rig)).toEqual([STOP, STOP, TARGET_POWER]);
       expect(rig.targetOnTheTrainer()).toBe(250);
       rig.controller.dispose();
     });
 
-    it('a machine without ERG gets no flat road while the hold lasts, and its Stop still goes', async () => {
+    it('a release after a gradient gets no flat road while the hold lasts, and its Stop still goes', async () => {
       // A gradient has no floor and always waits (#721), and the release's
-      // flat road is a gradient: on a machine that takes no ERG target there
-      // is no ease the hold lets through, so the release is the Stop alone.
-      const rig = twoTrainers({ holdControlAnswer: true, canSetPower: false });
+      // flat road is a gradient: with control that is not the rider's, the
+      // release after a game ride is the Stop alone.
+      const rig = twoTrainers({ holdControlAnswer: true });
+      await rig.controller.pair('trainer');
+      const granting = rig.controller.requestTrainerControl();
+      await flushMicrotasks(20);
+      rig.deliverHeldControlAnswer();
+      await granting;
+      // A game ride's climb, then the trainer forgotten and paired again: the
+      // device is remembered as last on a gradient.
+      await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(6) });
+      await rig.controller.unpair(TRAINER);
+      await flushMicrotasks(20);
       await rig.controller.pair('trainer');
       const neo = await neoPairedAsAPowerMeter(rig);
       const asking = rig.controller.requestTrainerControl();
@@ -5587,7 +5764,6 @@ describe('no trainer control while a timed-out forget is still running — #718'
       await rig.controller.simulationControl()?.letGo();
       await flushMicrotasks(20);
       expect(opcodes(rig)).toEqual([STOP]);
-      expect(rig.bench.device(TRAINER).inspect().ftms?.simulation).toBeUndefined();
 
       held.finish();
       await unpairing;
@@ -6189,9 +6365,11 @@ describe('a workout target under the trainer’s minimum — #1297', () => {
     await rig.controller.setTargetPower(watts(200));
     await rig.controller.unpair(TRAINER);
     await flushMicrotasks(20);
-    // The Forget's release eased the machine to its floor before its Stop,
-    // and the floor is the target this app last had acknowledged.
-    expect(rig.targetOnTheTrainer()).toBe(150);
+    // This machine's 150 W floor is over the ceiling a release will write as
+    // an ease, so the Forget's release put it on a flat road instead. The
+    // 200 W is still what this app last had acknowledged.
+    expect(rig.targetOnTheTrainer()).toBeUndefined();
+    expect(rig.bench.device(TRAINER).inspect().ftms?.simulation?.grade).toBe(0);
     await rig.controller.pair('trainer');
     await rig.controller.requestTrainerControl();
     expect(rig.controller.getSnapshot().trainer.target).toEqual({ kind: 'none' });
@@ -6246,9 +6424,9 @@ describe('a workout target under the trainer’s minimum — #1297', () => {
     await startOn(rig, [[600, 0.3]]);
 
     await expectTheMinimumWritten(rig, before);
-    // The NEO holds only what its own release left — its floor, written before
-    // the Stop that ended the refused workout — and nothing of the KICKR's.
-    expect(rig.bench.device(neo).inspect().ftms?.targetPower).toBe(150);
+    // Nothing was ever written to the NEO, so its release was the Stop alone,
+    // and nothing of the KICKR's reached it.
+    expect(rig.bench.device(neo).inspect().ftms?.targetPower).toBeUndefined();
     rig.controller.dispose();
   });
   it('a target is remembered for the trainer that acknowledged it, not for whichever sensor was paired first — #1305', async () => {

@@ -30,8 +30,9 @@
  *    goes through `requestTrainerControl`, which is a thing the rider does.
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
- *    which eases the machine to its floor (or a flat road) and then sends an
- *    FTMS Stop. A release is not a loss and is not reported as
+ *    which eases the machine by what this app last wrote to it (a flat road
+ *    after a gradient, its floor after an ERG target) and then sends an FTMS
+ *    Stop. A release is not a loss and is not reported as
  *    one (no warning, and a workout ends rather than pausing), and nothing
  *    takes control back after one. ⚠️ PR #442 first made that release a Reset,
  *    which revoked control; a reviewer who remembers the screen returning to
@@ -108,6 +109,8 @@ import {
 } from '@onyourleft/sensors';
 import type {
   ControlLossReason,
+  ProcedureOptions,
+  SimulationParameters,
   SupportedPowerRange,
   TargetPower,
   TrainerControl,
@@ -194,6 +197,7 @@ import { NO_TRAINER_CONTROL, type OpenTrainer, type TrainerConnection } from './
 import {
   createWorkoutSession,
   FLAT_ROAD,
+  FLOOR_EASE_CEILING,
   RELEASE_INCOMPLETE,
   STEP_DOWN_UNCONFIRMED,
   type WorkoutRelease,
@@ -1249,6 +1253,14 @@ const WORKOUT_OWNS_THE_TRAINER = 'a workout is driving the trainer';
 const MAX_AUTOMATIC_REACQUISITIONS_PER_RIDE = 2;
 
 /**
+ * How long a release's ease waits for the machine's answer before its Stop
+ * goes anyway — @see beginRelease. The procedure timeout is five seconds, and
+ * a Stop queued behind an ease the machine does not answer would otherwise
+ * wait all of it with the last setpoint still applied.
+ */
+export const RELEASE_EASE_ANSWER_SECONDS: Seconds = seconds(1);
+
+/**
  * What a finished ride needs to become an activity — #14's fourth criterion,
  * and the "store it" in `CLAUDE.md` §1's description of the milestone.
  *
@@ -1974,14 +1986,33 @@ interface SensorEntry {
   retry: ReconnectTry | undefined;
 }
 
-/** One sensor's next try at its link — #2669. @see SensorEntry.retry */
 /**
- * What a release writes immediately before its Stop — the machine's floor as
- * an ERG target, or a flat road. @see beginRelease in `createRideController`.
+ * What a release writes immediately before its Stop — @see beginRelease in
+ * `createRideController`. `floor` is the machine's floor as an ERG target,
+ * with a flat road to try when the machine refuses it (`fallbackFlat`);
+ * `flat` is a flat road; `over-ceiling` is an ERG ease that was wanted and
+ * not written, because the floor the machine reported is above
+ * {@link FLOOR_EASE_CEILING} and it takes no flat road.
  */
 type ReleaseEase =
-  { readonly kind: 'floor'; readonly to: Watts; readonly floor: Watts } | { readonly kind: 'flat' };
+  | {
+      readonly kind: 'floor';
+      readonly to: Watts;
+      readonly floor: Watts;
+      readonly fallbackFlat: boolean;
+    }
+  | { readonly kind: 'flat' }
+  | { readonly kind: 'over-ceiling' };
 
+/**
+ * What this app last asked a trainer to hold, by device — @see lastSetpoint
+ * in `createRideController`. `target` is `undefined` for a workout's step-down,
+ * whose session knows the machine holds more than its floor.
+ */
+type LastSetpoint =
+  { readonly kind: 'erg'; readonly target: Watts | undefined } | { readonly kind: 'gradient' };
+
+/** One sensor's next try at its link — #2669. @see SensorEntry.retry */
 interface ReconnectTry {
   /** How many tries have failed, counting from zero. */
   readonly attempt: number;
@@ -2389,19 +2420,55 @@ export function createRideController(options: RideControllerOptions): RideContro
     client: TrainerControl,
     floor: Watts,
   ): Pick<TrainerControl, 'setTargetPower'> => ({
-    setTargetPower: (target) =>
-      mustWaitForForget(client, { target, floor })
-        ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-        : client.setTargetPower(target).then((acknowledged) => {
-            const id = [...sensors.values()].find((entry) => entry.trainer?.control === client)
-              ?.device.identity.id;
-            if (id !== undefined) {
-              lastAcknowledgedTarget.set(id, acknowledged);
-              options.trainerTargets?.remember(id, acknowledged, options.now());
-            }
-            return acknowledged;
-          }),
+    setTargetPower: (target, procedure) => {
+      if (mustWaitForForget(client, { target, floor })) {
+        return Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET));
+      }
+      // ⚠️ The device is found NOW, not when the answer lands: a `dispose`
+      // empties the sensor map before its release's ease is answered, and
+      // the floor it wrote must still be what the device memory holds.
+      const id = deviceOf(client);
+      if (id !== undefined) {
+        lastSetpoint.set(id, { kind: 'erg', target });
+      }
+      return client.setTargetPower(target, procedure).then((acknowledged) => {
+        if (id !== undefined) {
+          lastAcknowledgedTarget.set(id, acknowledged);
+          options.trainerTargets?.remember(id, acknowledged, options.now());
+        }
+        return acknowledged;
+      });
+    },
   });
+  /** The device a control client drives, while it is paired. */
+  const deviceOf = (client: TrainerControl): DeviceId | undefined =>
+    [...sensors.values()].find((entry) => entry.trainer?.control === client)?.device.identity.id;
+  /**
+   * A gradient this app is about to write, recorded by device before it goes —
+   * every `0x11` in the client: a game's gradient, a workout's flat road, and
+   * a release's. @see lastSetpoint
+   */
+  const simulate = (
+    client: TrainerControl,
+    parameters: SimulationParameters,
+    procedure?: ProcedureOptions,
+  ): Promise<void> => {
+    const id = deviceOf(client);
+    if (id !== undefined) {
+      lastSetpoint.set(id, { kind: 'gradient' });
+    }
+    return client.setSimulationParameters(parameters, procedure);
+  };
+  /**
+   * What this app last asked each trainer to hold — an ERG target or a
+   * gradient — by device, recorded when the write is attempted. The release
+   * eases by it ({@link releaseEaseFor}): a flat road after a gradient, the
+   * floor after an ERG target, and nothing where this app wrote nothing.
+   * By device rather than by client, as {@link lastAcknowledgedTarget} is, so
+   * a trainer paired again, or reconnected, is still known. Recorded on the
+   * ATTEMPT because a write that timed out may still be on the machine.
+   */
+  const lastSetpoint = new Map<DeviceId, LastSetpoint>();
   /**
    * The last ERG target each trainer acknowledged to this app, by device —
    * #1305's review. Every ERG target in the client is written through
@@ -2838,17 +2905,30 @@ export function createRideController(options: RideControllerOptions): RideContro
    * no way out of a ride can skip it.** A Stop leaves the last setpoint
    * applied on the trainer measured (#372, #2348): a ramp test's top target,
    * a hand-set target after *End ERG*, a game ride's last climb. So before
-   * the Stop this writes {@link releaseEaseFor}'s ease — the machine's own
-   * floor as a `0x05`, or a flat road where the machine takes no ERG target
-   * — or `stepDown`, a workout's floor, when its session hands one in. Both
-   * are put on the control client's one queue in this call, in that order,
-   * behind whatever target is already on it, so nothing can land between
-   * them. The floor goes through {@link gatedTargets} like every ERG target
-   * (an ease to the floor always passes the forget rule), so the device's
-   * memory of what the trainer holds is the floor afterwards. A release
-   * already on the wire is joined and NOT eased: a `0x05` after its Stop
-   * would take the machine back into ERG. An ease the trainer did not
-   * confirm is {@link STEP_DOWN_UNCONFIRMED} on
+   * the Stop this writes {@link releaseEaseFor}'s ease, chosen by what this
+   * app last asked the machine to hold so that it never RAISES resistance:
+   * a flat road after a gradient, the machine's floor after an ERG target
+   * (never above that target, never above {@link FLOOR_EASE_CEILING}), and
+   * nothing where this app wrote nothing. `stepDown` is a workout's floor,
+   * which its session hands in when it knows the machine holds more (#2348).
+   *
+   * The ease and the Stop are put on the control client's one queue in this
+   * call, in that order, behind whatever is already on it, so nothing can
+   * land between them. The ease waits {@link RELEASE_EASE_ANSWER_SECONDS} for
+   * its answer, not the procedure timeout, so a machine that does not answer
+   * holds the Stop back for about a second, not five. A floor the machine
+   * REFUSES, on a machine that takes a flat road, is followed by a flat road
+   * and a second Stop, queued together: the machine is left on the flat road
+   * rather than on the target the refused floor was to replace.
+   *
+   * The floor goes through {@link gatedTargets} like every ERG target (an
+   * ease to the floor always passes the forget rule), so the device's memory
+   * of what the trainer holds is the floor afterwards. A flat road waits for a
+   * forget like every gradient (#721), and the release then sends the Stop
+   * alone. A release already on the wire is joined and NOT eased: a `0x05`
+   * after its Stop would take the machine back into ERG. An ease the trainer
+   * did not confirm, or one not written because the floor was over the
+   * ceiling, is {@link STEP_DOWN_UNCONFIRMED} on
    * {@link TrainerSnapshot.releaseFault}, ahead of anything the Stop said.
    */
   const beginRelease = (
@@ -2856,7 +2936,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     stepDown?: { readonly to: Watts; readonly floor: Watts },
   ): {
     readonly stop: Promise<TrainerRelease>;
-    /** Whether the trainer confirmed the step-down; `undefined` when none was written. */
+    /** Whether the trainer confirmed the step-down; `undefined` when none was wanted. */
     readonly steppedDown: Promise<boolean | undefined>;
   } => {
     // A release ends a hand-set target too, and its rescue with it (#567): a
@@ -2866,26 +2946,54 @@ export function createRideController(options: RideControllerOptions): RideContro
     if (releasing !== undefined) {
       return { stop: releasing, steppedDown: Promise.resolve(undefined) };
     }
+    const procedure: ProcedureOptions = { answerWithinSeconds: RELEASE_EASE_ANSWER_SECONDS };
+    const flatRoad = (): Promise<boolean> =>
+      simulate(client, FLAT_ROAD, procedure).then(
+        () => true,
+        () => false,
+      );
     // ⚠️ Called before `letGo` below, in the same synchronous run: the order
     // of the two calls is the order on the wire.
-    const ease: ReleaseEase | undefined =
-      stepDown === undefined ? releaseEaseFor(client) : { kind: 'floor', ...stepDown };
-    const steppedDown: Promise<boolean | undefined> =
+    const ease = releaseEaseFor(client, stepDown);
+    /** `true` written and confirmed, `'refused'` answered no, `false` otherwise. */
+    const firstEase: Promise<boolean | 'refused' | undefined> =
       ease === undefined
         ? Promise.resolve(undefined)
-        : (ease.kind === 'floor'
-            ? gatedTargets(client, ease.floor).setTargetPower(ease.to)
-            : client.setSimulationParameters(FLAT_ROAD)
-          ).then(
-            () => true,
-            () => false,
-          );
+        : ease.kind === 'over-ceiling'
+          ? Promise.resolve(false)
+          : ease.kind === 'flat'
+            ? flatRoad()
+            : gatedTargets(client, ease.floor)
+                .setTargetPower(ease.to, procedure)
+                .then(
+                  () => true,
+                  (error: unknown) =>
+                    isSensorError(error, 'control-timed-out') ? false : 'refused',
+                );
+    /** What the step-down came to: the floor confirmed, not confirmed, or a flat road instead. */
+    let floorEased: boolean | undefined;
     const attempt = client.letGo().then(
-      async (outcome) => {
+      async (stopped) => {
         // Settled already: it was ahead of the Stop on the one queue.
-        const eased = await steppedDown;
+        let eased = await firstEase;
+        let outcome = stopped;
+        let easedBy = ease?.kind;
+        if (
+          eased === 'refused' &&
+          ease?.kind === 'floor' &&
+          ease.fallbackFlat &&
+          stopped.kind === 'stopped'
+        ) {
+          // Queued together, in this order, so nothing lands between them.
+          const fallback = flatRoad();
+          outcome = await client.letGo();
+          eased = await fallback;
+          easedBy = 'flat';
+        }
+        const confirmed = eased === true;
+        floorEased = easedBy === 'floor' ? confirmed : confirmed ? undefined : false;
         releaseFault =
-          eased === false
+          ease !== undefined && !confirmed
             ? STEP_DOWN_UNCONFIRMED
             : outcome.kind === 'stopped'
               ? undefined
@@ -2893,7 +3001,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         // #2348, the owner's ruling of 2026-11-07: only when both the
         // step-down and the Stop were confirmed may the panel say so.
         easedOffTo =
-          eased === true && outcome.kind === 'stopped' && ease?.kind === 'floor'
+          confirmed && outcome.kind === 'stopped' && easedBy === 'floor' && ease?.kind === 'floor'
             ? ease.to
             : undefined;
         // A setpoint the rider asked for can no longer be answered.
@@ -2906,6 +3014,13 @@ export function createRideController(options: RideControllerOptions): RideContro
         throw error;
       },
     );
+    const steppedDown: Promise<boolean | undefined> =
+      ease === undefined
+        ? Promise.resolve(undefined)
+        : attempt.then(
+            () => floorEased,
+            () => false,
+          );
     releasing = attempt;
     void attempt
       .finally(() => {
@@ -2916,28 +3031,59 @@ export function createRideController(options: RideControllerOptions): RideContro
     return { stop: attempt, steppedDown };
   };
   /**
-   * What a release writes before its Stop when its caller names nothing —
-   * @see beginRelease. The machine's own reported floor where it takes an ERG
-   * target (Target Setting bit 3), which is the least it can be asked to
-   * hold; a flat road where it takes only a gradient (bit 13); and nothing
-   * where it takes neither, or where the flat road would have to wait for a
-   * forget (#721: a gradient has no floor and always waits, and the release
-   * must not).
+   * What a release writes before its Stop — @see beginRelease. Chosen so the
+   * ease never raises resistance, by what this app last asked the machine to
+   * hold ({@link lastSetpoint}):
+   *
+   * - **a gradient** (a game ride, a workout's free stretch, ERG switched off):
+   *   a flat road. The floor only where the machine takes no gradient.
+   * - **an ERG target** (hand-set, a workout's): the machine's floor, as #2348
+   *   does — at or below that target, so never a raise — with a flat road to
+   *   fall back on if the machine refuses it. A floor above
+   *   {@link FLOOR_EASE_CEILING} is not trusted as an ease: a flat road
+   *   where the machine takes one, otherwise nothing and a notice.
+   * - **nothing from this app**: nothing. The Stop goes alone.
+   *
+   * ⚠️ Where a forget holds control back (#721) a flat road waits like every
+   * gradient, and the release must not, so it sends the Stop alone.
    */
-  const releaseEaseFor = (client: TrainerControl): ReleaseEase | undefined => {
-    const connection = [...sensors.values()].find(
-      (entry) => entry.trainer?.control === client,
-    )?.trainer;
-    if (connection === undefined) {
+  const releaseEaseFor = (
+    client: TrainerControl,
+    stepDown: { readonly to: Watts; readonly floor: Watts } | undefined,
+  ): ReleaseEase | undefined => {
+    const entry = [...sensors.values()].find((each) => each.trainer?.control === client);
+    const connection = entry?.trainer;
+    if (entry === undefined || connection === undefined) {
       return undefined;
     }
-    if (connection.canSetPower) {
-      const floor = connection.powerRange.minimum;
-      return { kind: 'floor', to: floor, floor };
+    const last: LastSetpoint | undefined =
+      stepDown === undefined
+        ? lastSetpoint.get(entry.device.identity.id)
+        : { kind: 'erg', target: undefined };
+    if (last === undefined) {
+      return undefined;
     }
-    return connection.canSimulate && !mustWaitForForget(client, 'gradient')
-      ? { kind: 'flat' }
-      : undefined;
+    const floor = stepDown?.to ?? connection.powerRange.minimum;
+    const flatAllowed = connection.canSimulate && !mustWaitForForget(client, 'gradient');
+    const floorEase = (fallbackFlat: boolean): ReleaseEase => ({
+      kind: 'floor',
+      to: floor,
+      floor: stepDown?.floor ?? floor,
+      fallbackFlat,
+    });
+    if (last.kind === 'gradient') {
+      if (flatAllowed) {
+        return { kind: 'flat' };
+      }
+      return !connection.canSimulate && floor <= FLOOR_EASE_CEILING ? floorEase(false) : undefined;
+    }
+    if (last.target !== undefined && floor > last.target) {
+      return undefined;
+    }
+    if (floor <= FLOOR_EASE_CEILING) {
+      return floorEase(flatAllowed);
+    }
+    return flatAllowed ? { kind: 'flat' } : { kind: 'over-ceiling' };
   };
   /** {@link beginRelease} with the ease it chooses itself: every release but a workout's. */
   const releaseTrainer = (client: TrainerControl): Promise<TrainerRelease> =>
@@ -5960,7 +6106,7 @@ export function createRideController(options: RideControllerOptions): RideContro
             }
             return mustWaitForForget(to.control, 'workout')
               ? Promise.reject(new TargetHeldBack('forget-running', TARGET_WAITS_FOR_FORGET))
-              : to.control.setSimulationParameters(FLAT_ROAD);
+              : simulate(to.control, FLAT_ROAD);
           },
         },
         // #441: what an ease writes — the machine's own reported minimum.
@@ -6276,7 +6422,7 @@ export function createRideController(options: RideControllerOptions): RideContro
           endManualErg();
           // #2348: a gradient replaces "eased off and released".
           easedOffTo = undefined;
-          return client.setSimulationParameters(parameters);
+          return simulate(client, parameters);
         },
         letGo: () => releaseTrainer(client),
       };
@@ -6495,10 +6641,10 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
 
   /**
-   * Let the trainer go, best effort, through {@link releaseTrainer} (#372) — the
-   * machine's floor, then an FTMS Stop. ⚠️ On the trainer #372 was measured on,
-   * what it holds stays applied after the Stop, which is why the floor goes
-   * first (@see beginRelease).
+   * Let the trainer go, best effort, through {@link releaseTrainer} (#372) — an
+   * ease, then an FTMS Stop. ⚠️ On the trainer #372 was measured on, what it
+   * holds stays applied after the Stop, which is why the ease goes first
+   * (@see beginRelease).
    *
    * Failures are swallowed on purpose: this runs while the ride is being
    * stopped, and a rejection here must not leave the recording unstopped.

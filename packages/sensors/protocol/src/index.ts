@@ -157,6 +157,7 @@ export type {
   MachineStatus,
   ScheduleTimeout,
   SimulationParameters,
+  ProcedureOptions,
   TargetPower,
   TrainerControl,
   TrainerControlOptions,
