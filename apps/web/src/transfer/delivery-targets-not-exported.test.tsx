@@ -124,9 +124,16 @@ import type { DownloadableFile } from './store-port';
 // ---------------------------------------------------------------------------
 
 /** Houses off round numbers, so a target's point is digits nothing else in the ride spells. */
-const town = deliveryTown('delivery-targets', DISTINCTIVE_TOWN_LAYOUT);
+const town = deliveryTown('c7a1e9d2-route', DISTINCTIVE_TOWN_LAYOUT);
+/**
+ * The rider's own route. #4351: a game ride now saves the id of the route it
+ * rode (`ActivityRecord.routeId`), and a saved route's id is minted opaque
+ * (`main.tsx` §`newRouteId`, a random UUID), so this one is opaque too —
+ * an id that spelt Delivery's own words would be found by the scan below as
+ * though the round had left them.
+ */
 const ROUTE: RidableRoute = {
-  id: 'delivery-targets',
+  id: 'c7a1e9d2-route',
   name: 'Delivery town',
   profile: town.profile,
   attempts: 0,

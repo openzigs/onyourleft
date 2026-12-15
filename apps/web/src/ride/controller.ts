@@ -127,6 +127,7 @@ import type {
   RecordingSessionId,
   RideFacts,
   RoomRaceFact,
+  RouteId,
   WorkoutRecord,
 } from '@onyourleft/store';
 
@@ -1648,6 +1649,15 @@ export interface RideController {
    */
   noteGroupRide(fact: GroupRideFact): void;
   /**
+   * The game is riding this route — #4351, ADR 0112 D-8.2: a saved route's
+   * id, or a built-in circuit's, level's or preset's. Told on every frame of
+   * a game ride on one, so a recording started part-way through the ride is
+   * linked too; the newest replaces the last, and the saved ride carries it as
+   * `ActivityRecord.routeId`, where `listRouteAttempts` finds it. Ignored
+   * unless a ride is recording or paused. Decides no write to the trainer.
+   */
+  noteRoute(route: RouteId): void;
+  /**
    * A game ride on a course left the line, crossed it, or ended part-way
    * round — #1312. The laps of a course belong to the RECORDING: each is
    * marked here on the recorder's own clock, kept by the recorder (and so in
@@ -2034,6 +2044,8 @@ export function createRideController(options: RideControllerOptions): RideContro
   let soloDraft = NO_SOLO_DRAFT;
   /** The group ride of the ride being recorded — #3303. @see RideController.noteGroupRide */
   let groupRide: GroupRideFact | undefined;
+  /** The route the game rode in the ride being recorded — #4351. @see RideController.noteRoute */
+  let gameRoute: RouteId | undefined;
   /** The AI pacer's log of the ride being recorded — #2712. @see RideController.notePacerDecision */
   let pacerDecisions: PacerDecisionRecord[] = [];
   /**
@@ -3988,6 +4000,7 @@ export function createRideController(options: RideControllerOptions): RideContro
     draft?: Pick<RideFacts, 'drafted' | 'draftSpans'>,
     pacerModel?: PacerModelFact,
     group?: GroupRideFact,
+    route?: RouteId,
   ): FinishedRide | undefined => {
     const series = current.session.series();
     return rideToSave({
@@ -4029,6 +4042,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       ...(pacerModel === undefined ? {} : { pacerModel }),
       // #3303: and of its group ride. A recovered ride passes none.
       ...(group === undefined ? {} : { groupRide: group }),
+      // #4351: and the route the game rode. A recovered ride passes none.
+      ...(route === undefined ? {} : { routeId: route }),
       // #3088: the recorder's own, so a recovered ride keeps it by this path.
       ...(current.openWorld ? { openWorld: true } : {}),
     });
@@ -4122,6 +4137,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraftFacts(soloDraft, current.session.timeline),
       pacerModelToSave(pacerDecisions, pacerRide),
       groupRide,
+      gameRoute,
     );
     // #2307: a test's estimate, from the blocks and power this save writes —
     // since #3834 by the read the ride's page makes, from the fact the ride
@@ -5456,6 +5472,12 @@ export function createRideController(options: RideControllerOptions): RideContro
       groupRide = fact;
     },
 
+    noteRoute(route: RouteId): void {
+      // #4351. A phase check, as `noteGroupRide` has.
+      if (phase !== 'recording' && phase !== 'paused') return;
+      gameRoute = route;
+    },
+
     noteCourseLine(event: CourseLineEvent): readonly LapFigures[] | undefined {
       // #1318: whether a course is under the ride, followed with or without a
       // recording: the game ride has left the line and not yet ended or
@@ -5745,6 +5767,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       soloDraft = NO_SOLO_DRAFT;
       // #3303: and the group ride of that ride.
       groupRide = undefined;
+      // #4351: and the route it rode.
+      gameRoute = undefined;
       // #2712: and the AI pacer's log of that ride.
       pacerDecisions = [];
       pacerRide = undefined;

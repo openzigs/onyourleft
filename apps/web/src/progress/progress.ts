@@ -65,7 +65,13 @@ import {
   type UnixSeconds,
   type Watts,
 } from '@onyourleft/domain';
-import type { ActivityId, ActivitySummary } from '@onyourleft/store';
+import {
+  isCircuitRouteId,
+  isLevelRouteId,
+  isPresetRouteId,
+  type ActivityId,
+  type ActivitySummary,
+} from '@onyourleft/store';
 
 /**
  * A recording counts as a ride from this much moving time — five minutes. A
@@ -163,6 +169,11 @@ function streakOf(weeks: ReadonlySet<number>, thisWeek: number): Streak {
  *
  * The summaries need not be in order; they are put in start order here.
  */
+/** Whether a ride's route link names a built-in course rather than a saved route — #4351. */
+function isBuiltInCourse(id: string): boolean {
+  return isCircuitRouteId(id) || isLevelRouteId(id) || isPresetRouteId(id);
+}
+
 export function deriveProgress(summaries: readonly ActivitySummary[], now: UnixSeconds): Progress {
   const rides = summaries
     .filter((summary) => countsAsRide(summary))
@@ -214,7 +225,9 @@ export function deriveProgress(summaries: readonly ActivitySummary[], now: UnixS
     };
     first('ride', true);
     first('workout', facts?.workoutFinished === true);
-    first('route', ride.routeId !== undefined);
+    // #4351: a SAVED route — a ride on a built-in circuit, level or preset
+    // is linked to it too, and is not the rider's own route.
+    first('route', ride.routeId !== undefined && !isBuiltInCourse(ride.routeId));
     first('ghost', facts?.ghostRaced === true);
 
     if (facts === undefined) {

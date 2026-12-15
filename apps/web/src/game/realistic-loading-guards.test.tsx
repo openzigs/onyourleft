@@ -110,7 +110,7 @@ function port(open: boolean): GamePort {
 }
 
 /** What the recording under the ride was told. */
-let told = { drafts: [] as SoloDraftState[], opened: 0, places: 0 };
+let told = { drafts: [] as SoloDraftState[], opened: 0, places: 0, routes: [] as string[] };
 let answer: (outcome: RealisticWorldOutcome) => void = () => undefined;
 let prepares: (() => void)[] = [];
 let pending: FrameRequestCallback[] = [];
@@ -149,6 +149,9 @@ const trainer: GameTrainerPort = {
   rodeOpenWorld: () => {
     told.opened += 1;
   },
+  rodeRoute: (id) => {
+    told.routes.push(id);
+  },
   rodeAt: () => {
     told.places += 1;
   },
@@ -157,7 +160,7 @@ const trainer: GameTrainerPort = {
 };
 
 beforeEach(() => {
-  told = { drafts: [], opened: 0, places: 0 };
+  told = { drafts: [], opened: 0, places: 0, routes: [] };
   answer = () => undefined;
   prepares = [];
   pending = [];
@@ -263,5 +266,15 @@ describe('a ride held for its realistic world tells the recording nothing — #4
     await startTheRide();
     expect(told.opened).toBeGreaterThan(0);
     expect(told.places).toBeGreaterThan(0);
+    // #4351: the open world's card is not a route, and links the recording to none.
+    expect(told.routes).toEqual([]);
+  });
+
+  it('links the recording to no route until the ride has started, and then to the route ridden — #4351', async () => {
+    await holdTheRide(false);
+    expect(told.routes).toEqual([]);
+    await startTheRide();
+    expect(told.routes.length).toBeGreaterThan(0);
+    expect(new Set(told.routes)).toStrictEqual(new Set([levelRoute().id]));
   });
 });

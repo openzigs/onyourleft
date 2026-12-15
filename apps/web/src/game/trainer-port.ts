@@ -98,7 +98,12 @@ import type {
   Watts,
   WorkoutRescue,
 } from '@onyourleft/domain';
-import type { GroupRideFact, RoomRaceFact } from '@onyourleft/store';
+import {
+  ridableRouteId,
+  type GroupRideFact,
+  type RoomRaceFact,
+  type RouteId,
+} from '@onyourleft/store';
 import type { TrainerControl } from '@onyourleft/sensors/protocol';
 
 import type { CourseLineEvent, LapFigures } from '../recording/laps';
@@ -496,6 +501,16 @@ export interface GameTrainerPort {
    */
   rodeOpenWorld?(): void;
   /**
+   * This frame was ridden on this route — #4351, ADR 0112 D-8.2: the id of a
+   * saved route, or of a built-in circuit, level or preset. Told on every
+   * frame of a started ride on one, for {@link rodeOpenWorld}'s reason, so the
+   * recording under it is linked to it (the ride controller's `noteRoute`)
+   * and the saved ride is found by `listRouteAttempts`. ⚠️ Not about the
+   * trainer: on this port for {@link gameRideEnded}'s reason. Optional, as
+   * {@link rodeOpenWorld} is; `gameTrainerPortOver` always supplies it.
+   */
+  rodeRoute?(id: string): void;
+  /**
    * Whether the recording under this ride is PAUSED by the rider — #1360's
    * review (N1): the game says so while it rides in a room, and resumes
    * nothing (#516). `false` with nothing recording. Read through
@@ -787,6 +802,8 @@ interface GameTrainerSource {
   noteOpenWorld?(): void;
   /** #3303. @see GameTrainerPort.groupRideStepped. Optional for a source with no recording. */
   noteGroupRide?(fact: GroupRideFact): void;
+  /** #4351. @see GameTrainerPort.rodeRoute. Optional for a source with no recording. */
+  noteRoute?(route: RouteId): void;
   /**
    * #2656. @see GameTrainerPort.pauseRecording, GameTrainerPort.resumeRecording.
    * Optional for {@link recordForRoom}'s reason; the ride controller has both.
@@ -973,6 +990,9 @@ export function gameTrainerPortOver(controller: GameTrainerSource | undefined): 
     },
     groupRideStepped: (fact) => {
       controller?.noteGroupRide?.(fact);
+    },
+    rodeRoute: (id) => {
+      controller?.noteRoute?.(ridableRouteId(id));
     },
     lapRaceEnded: (race) => {
       controller?.noteLapRace?.(race);
