@@ -1993,7 +1993,8 @@ interface SensorEntry {
  * with a flat road to try when the machine refuses it (`fallbackFlat`);
  * `flat` is a flat road; `over-ceiling` is an ERG ease that was wanted and
  * not written, because the floor the machine reported is above
- * {@link FLOOR_EASE_CEILING} and it takes no flat road.
+ * {@link FLOOR_EASE_CEILING}, it takes no flat road, and no higher target is
+ * confirmed on it.
  */
 type ReleaseEase =
   | {
@@ -3081,13 +3082,17 @@ export function createRideController(options: RideControllerOptions): RideContro
    * hold ({@link lastSetpoint}):
    *
    * - **a gradient** (a game ride, a workout's free stretch, ERG switched off):
-   *   a flat road. The floor only where the machine takes no gradient.
+   *   a flat road. Nothing where the machine takes no gradient: none can
+   *   have landed there.
    * - **an ERG target** (hand-set, a workout's): the machine's floor, as #2348
    *   does — at or below that target, so never a raise — with a flat road to
    *   fall back on if the machine refuses it. A floor above
    *   {@link FLOOR_EASE_CEILING} is not trusted as an ease: a flat road
-   *   where the machine takes one, otherwise nothing and a notice.
-   * - **nothing from this app**: nothing. The Stop goes alone.
+   *   where the machine takes one; otherwise the floor only under a CONFIRMED
+   *   higher target, where it is provably a step down (owner, 2026-12-15),
+   *   and else nothing and a notice.
+   * - **nothing known**: nothing written by this app, a write that failed, or
+   *   control or the link gone since. The Stop goes alone.
    *
    * ⚠️ Where a forget holds control back (#721) a flat road waits like every
    * gradient, and the release must not, so it sends the Stop alone.
