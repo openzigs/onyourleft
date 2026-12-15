@@ -2481,6 +2481,9 @@ export function createRideController(options: RideControllerOptions): RideContro
     const records = lastSetpoint.get(id) ?? [];
     records.push(record);
     lastSetpoint.set(id, records);
+    // Asked to hold something else now: the machine is no longer known to be
+    // left as a confirmed release left it, whatever this write comes to.
+    easedAndReleased.delete(id);
     /**
      * The write may now be on the machine — it landed, or timed out and is
      * kept as {@link lastSetpointOf} keeps it — so it, and not what was there
@@ -2490,7 +2493,6 @@ export function createRideController(options: RideControllerOptions): RideContro
     const mayBeOnTheMachine = (): void => {
       if (lastSetpoint.get(id) === records && records.includes(record)) {
         unknownSinceLoss.delete(id);
-        easedAndReleased.delete(id);
       }
     };
     return write().then(
@@ -2539,7 +2541,9 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
   /**
    * Trainers whose last release's ease and Stop were both confirmed, and that
-   * have had nothing land since ({@link remembering}). Forgetting their
+   * have been asked to hold nothing since — dropped on the ATTEMPT
+   * ({@link remembering}), because a write in flight when control goes may
+   * land on the machine. Forgetting their
    * memory after a loss raises no notice.
    */
   const easedAndReleased = new Set<DeviceId>();

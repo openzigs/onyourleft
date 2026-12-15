@@ -2467,6 +2467,40 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
+  it('a write in flight when control goes, after a confirmed release, still raises the notice', async () => {
+    const rig = await controlled({ holdTargetAnswer: true });
+    const first = rig.controller.setTargetPower(watts(200));
+    await flushMicrotasks(20);
+    rig.deliverHeldTargetAnswers();
+    await first;
+    const clearing = rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+    rig.deliverHeldTargetAnswers();
+    await clearing;
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().trainer.easedOffTo).toBe(FLOOR);
+    await rig.controller.requestTrainerControl();
+    // 250 W written, its answer held: in flight when control is taken.
+    const raising = rig.controller.setTargetPower(watts(250)).catch(() => undefined);
+    await flushMicrotasks(20);
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    rig.deliverHeldTargetAnswers();
+    await raising;
+    await flushMicrotasks(20);
+    await rig.controller.requestTrainerControl();
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(true);
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    rig.controller.dispose();
+  });
+
   it('a Stop sent alone after a loss and refused is said as not released, first', async () => {
     const rig = await controlled({ refuseStop: true });
     await rig.controller.setTargetPower(watts(200));
