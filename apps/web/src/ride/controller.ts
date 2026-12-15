@@ -2463,9 +2463,11 @@ export function createRideController(options: RideControllerOptions): RideContro
    * be on the machine; and put back as it was when the write FAILS any other
    * way — refused before the wire (no control, out of range, a feature the
    * machine did not claim), by the attribute protocol, or by the machine —
-   * because none of those changed what the machine holds. Put back only if
-   * nothing has replaced it meanwhile: a later write, or a loss that
-   * forgot it.
+   * because none of those changed what the machine holds. A failed write's
+   * record is taken out of the device's list, so what is left on top is the
+   * last write that did NOT fail — however many writes, of whichever kinds,
+   * were queued and failed after it — or nothing. A record a loss has
+   * already forgotten is not in the list, and stays forgotten.
    */
   const remembering = <T>(
     id: DeviceId | undefined,
@@ -2475,19 +2477,57 @@ export function createRideController(options: RideControllerOptions): RideContro
     if (id === undefined) {
       return write();
     }
-    const before = lastSetpoint.get(id);
-    lastSetpoint.set(id, setpoint);
-    return write().catch((error: unknown) => {
-      if (!isSensorError(error, 'control-timed-out') && lastSetpoint.get(id) === setpoint) {
-        if (before === undefined) {
-          lastSetpoint.delete(id);
-        } else {
-          lastSetpoint.set(id, before);
+    const record = { setpoint };
+    const records = lastSetpoint.get(id) ?? [];
+    records.push(record);
+    lastSetpoint.set(id, records);
+    unknownSinceLoss.delete(id);
+    return write().then(
+      (written) => {
+        // Landed: every record before it is history.
+        const at = records.indexOf(record);
+        if (at > 0) {
+          records.splice(0, at);
         }
-      }
-      throw error;
-    });
+        return written;
+      },
+      (error: unknown) => {
+        if (!isSensorError(error, 'control-timed-out')) {
+          const at = records.indexOf(record);
+          if (at !== -1) {
+            records.splice(at, 1);
+          }
+        }
+        throw error;
+      },
+    );
   };
+  /** What {@link lastSetpoint} says `id`'s trainer was last asked to hold. */
+  const lastSetpointOf = (id: DeviceId): LastSetpoint | undefined =>
+    lastSetpoint.get(id)?.at(-1)?.setpoint;
+  /**
+   * Forget what `id`'s trainer was asked to hold, because control or the link
+   * went (`afterLoss`) or the trainer was let go. After a loss, a release that
+   * then has nothing to ease by says the machine may still be holding
+   * resistance ({@link unknownSinceLoss}).
+   */
+  const forgetSetpoint = (id: DeviceId, afterLoss: boolean): void => {
+    const had = lastSetpointOf(id) !== undefined;
+    lastSetpoint.delete(id);
+    // Not cleared by a let-go: a trainer let go while its link was down was
+    // sent no Stop, and is no better known paired again.
+    if (afterLoss && had) {
+      unknownSinceLoss.add(id);
+    }
+  };
+  /**
+   * Trainers whose {@link lastSetpoint} was forgotten when control or the link
+   * went, and that have been written nothing since: what they hold is not
+   * known, and may be what this app wrote before the loss. A release that
+   * sends its Stop alone to one says so, in the existing
+   * `STEP_DOWN_UNCONFIRMED` words — no new write, no new wording.
+   */
+  const unknownSinceLoss = new Set<DeviceId>();
   /**
    * What this app last asked each trainer to hold — an ERG target or a
    * gradient — by device, recorded when the write is attempted. The release
@@ -2502,9 +2542,14 @@ export function createRideController(options: RideControllerOptions): RideContro
    * or paired again. The owner's ruling of 2026-12-15, after the 2026-12-12
    * decision for #4316: a Stop owed to a trainer that comes back is a Request
    * Control and a Stop, never a target. So the release then sends its Stop
-   * alone until this app writes again.
+   * alone until this app writes again. Forgotten too when the rider is granted
+   * control again: a `0xFF` the client did not report as a loss (one after a
+   * release) may sit between the old record and the grant.
+   *
+   * A list per device, oldest first, of the writes not known to have failed;
+   * the last is what counts ({@link lastSetpointOf}, {@link remembering}).
    */
-  const lastSetpoint = new Map<DeviceId, LastSetpoint>();
+  const lastSetpoint = new Map<DeviceId, { readonly setpoint: LastSetpoint }[]>();
   /**
    * The last ERG target each trainer acknowledged to this app, by device —
    * #1305's review. Every ERG target in the client is written through
@@ -3008,6 +3053,11 @@ export function createRideController(options: RideControllerOptions): RideContro
                 );
     /** What the step-down came to: the floor confirmed, not confirmed, or a flat road instead. */
     let floorEased: boolean | undefined;
+    // The Stop goes alone because what the machine held was forgotten when
+    // control or the link went: it may still hold this app's last setpoint.
+    const releasedId = deviceOf(client);
+    const unknownHeld =
+      ease === undefined && releasedId !== undefined && unknownSinceLoss.has(releasedId);
     const attempt = client.letGo().then(
       async (stopped) => {
         // Settled already: it was ahead of the Stop on the one queue.
@@ -3039,7 +3089,7 @@ export function createRideController(options: RideControllerOptions): RideContro
         const confirmed = eased === true;
         floorEased = easedBy === 'floor' ? confirmed : confirmed ? undefined : false;
         releaseFault =
-          ease !== undefined && !confirmed
+          (ease !== undefined && !confirmed) || unknownHeld
             ? STEP_DOWN_UNCONFIRMED
             : outcome.kind === 'stopped'
               ? undefined
@@ -3107,7 +3157,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       return undefined;
     }
     const last: LastSetpoint | undefined =
-      stepDown === undefined ? lastSetpoint.get(entry.device.identity.id) : { kind: 'erg' };
+      stepDown === undefined ? lastSetpointOf(entry.device.identity.id) : { kind: 'erg' };
     if (last === undefined) {
       return undefined;
     }
@@ -3813,7 +3863,7 @@ export function createRideController(options: RideControllerOptions): RideContro
             // Control or the link went: whatever the machine holds from here
             // is not known to be what this app last wrote, so a release eases
             // by nothing until this app writes again (@see lastSetpoint).
-            lastSetpoint.delete(id);
+            forgetSetpoint(id, true);
             // ⚠️ The workout pauses and keeps everything, which is #14's
             // "a disconnect preserves rather than loses the session". It is
             // NOT ended: control lost is a thing a rider takes back, and a
@@ -4126,7 +4176,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       detached.add(entry.trainer.control);
       // Let go to be forgotten, or closed: a pairing that follows is a new
       // link, and is eased by nothing it has not been written (@see lastSetpoint).
-      lastSetpoint.delete(entry.device.identity.id);
+      forgetSetpoint(entry.device.identity.id, false);
     }
     entry.trainer?.control.close();
     entry.trainer = undefined;
@@ -6356,6 +6406,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       refusal = undefined;
       changed();
       const begun = trainerForgetsBegun;
+      const heldAlready = client.hasControl();
       try {
         await client.requestControl();
         // ⚠️ #721: only AFTER the grant, and only when no trainer's forget
@@ -6367,6 +6418,13 @@ export function createRideController(options: RideControllerOptions): RideContro
           askedForByTheRider.add(client);
         }
         controlLost = undefined;
+        // What the machine holds now is not known to be this app's last write:
+        // a `0xFF` after a release is not reported as a loss, and another app
+        // may have written in between (@see lastSetpoint).
+        const granted = deviceOf(client);
+        if (granted !== undefined && !heldAlready) {
+          forgetSetpoint(granted, true);
+        }
         // Control is the rider's again; a notice about the last release would
         // now be describing a machine this client is driving.
         releaseFault = undefined;

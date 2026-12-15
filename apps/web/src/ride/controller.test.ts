@@ -2413,6 +2413,54 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     await flushMicrotasks(20);
 
     expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    // The machine may still hold the 200 W, and the rider is told so.
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    rig.controller.dispose();
+  });
+
+  it('control granted again after a release forgets the last write: the Stop alone, and it is said', async () => {
+    // A `0xFF` after a release is not reported as a loss, so nothing else
+    // would forget the floor the release wrote; the grant does.
+    const rig = await controlled();
+    await rig.controller.setTargetPower(watts(200));
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    await rig.controller.requestTrainerControl();
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(true);
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+    rig.controller.dispose();
+  });
+
+  it('two queued writes of different kinds that both fail leave the last write that did not', async () => {
+    // On a climb, then an ERG target under the floor and a gradient that is
+    // not a number, queued together: the client refuses both before the
+    // wire. The machine is still on the climb, so the release is a flat road.
+    const rig = await onAGrade(CLIMB.grade);
+    const refusedTarget = rig.controller.setTargetPower(watts(FLOOR - 5)).catch(() => undefined);
+    const refusedGrade = rig.controller
+      .simulationControl()
+      ?.setSimulationParameters({ grade: Number.NaN as ReturnType<typeof gradePercent> })
+      .catch(() => undefined);
+    await refusedTarget;
+    await refusedGrade;
+    await flushMicrotasks(20);
+    expect(ftms(rig)?.simulation?.grade).toBe(CLIMB.grade);
+    const before = rig.written.length;
+
+    await rig.controller.simulationControl()?.letGo();
+    await flushMicrotasks(20);
+
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expectAFlatRoad(rig);
     rig.controller.dispose();
   });
 
@@ -2436,7 +2484,7 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
-  it('a ride that wrote the trainer nothing ends with the Stop alone', async () => {
+  it('a ride that wrote the trainer nothing ends with the Stop alone, and no notice', async () => {
     const rig = await controlled();
     const before = rig.written.length;
 
@@ -2530,6 +2578,8 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     expect(opsOf(rig.written.slice(before)).filter((op) => op !== 0x00)).toStrictEqual([
       STOP_OR_PAUSE,
     ]);
+    // The machine may still be on the climb, and the rider is told so.
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
     rig.controller.dispose();
   });
 
