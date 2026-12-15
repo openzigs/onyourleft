@@ -1613,6 +1613,33 @@ describe('#1240 — the Ride screen builds the heart-rate hold context from the 
     ]);
   });
 
+  it('a stored threshold power above the maximum: no workout can be started against it', async () => {
+    // A row saved before the maximum existed. The Ride screen reads it as
+    // not set, so it offers no *Ride* and says to set a threshold first.
+    const stub = stubRideController(ridingSnapshot());
+    mounted = await mount(
+      <RideView
+        controller={stub.controller}
+        workouts={workoutStub(OWNER, [record])}
+        analysis={stubAnalysis(OWNER, [], {
+          id: OWNER,
+          displayName: 'A',
+          createdAt: unixSeconds(1),
+          thresholdPower: watts(2000),
+        })}
+      />,
+    );
+    for (let turn = 0; turn < 5; turn += 1) await settle();
+
+    expect(
+      queryAll(mounted.container, 'button').some((each) => each.textContent === 'Ride Hold'),
+    ).toBe(false);
+    expect(mounted.container.textContent).toContain(
+      'Set your threshold power on the Analysis screen first',
+    );
+    expect(stub.calls.startWorkoutWith).toStrictEqual([]);
+  });
+
   it('own power without a heart rate: no context, so every hold block rides steady and says why', async () => {
     const stub = await startFor({ thresholdPower: 250 });
     expect(stub.calls.startWorkoutWith).toStrictEqual([

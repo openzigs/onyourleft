@@ -422,6 +422,19 @@ describe('the primary leads to a Ride, never back here — #3683 with #3682', ()
     expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(230);
   });
 
+  it('with a stored threshold above the maximum: a starting point, never the stored number', async () => {
+    // Saved before the maximum existed. A ramp ridden against 2000 W would
+    // start its warm-up at 900 W; it is ridden as for a rider with none.
+    const { stub } = await follow(athlete(2000));
+    expect(globalThis.location.hash).toContain('from=160');
+    const ride = rideTest();
+    expect(ride).toBeDefined();
+    await activateWithKeyboard(ride as HTMLButtonElement);
+    await settle();
+    expect(stub.calls.startWorkoutWith[0]?.thresholdPower).toBe(160);
+    expect(stub.calls.startWorkoutWith[0]?.choices).toMatchObject({ against: 'starting-point' });
+  });
+
   it('takes the starting point from the rider’s rides first, under the ceiling', async () => {
     // 180 W for 21 minutes: the rides give 170 W, which the link carries
     // ahead of the 70 kg mass's 175 W and the answer's 160 W.

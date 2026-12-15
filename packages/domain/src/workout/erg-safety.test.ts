@@ -24,6 +24,8 @@ import {
   COLLAPSE_RPM,
   CADENCE_SILENT_REASON,
   createErgRescue,
+  ERG_CEILING_SHARE,
+  ergCeiling,
   LOW_POWER_REASON,
   LOW_POWER_SECONDS,
   LOW_POWER_SHARE,
@@ -574,5 +576,24 @@ describe('the power fallback, when no cadence is heard — #3620', () => {
       // The pattern reaches every step, so this is not a ride nothing judged.
       expect(kinds).toEqual(new Set(['full', 'relief', 'floor']));
     });
+  });
+});
+
+describe('ergCeiling — the per-ride bound on an ERG target', () => {
+  it("is the workout format's largest share of the threshold", () => {
+    expect(ERG_CEILING_SHARE).toBe(3);
+    expect(ergCeiling(watts(200), watts(25))).toBe(600);
+    expect(ergCeiling(watts(251), watts(25))).toBe(753);
+  });
+
+  it('takes a threshold above the maximum at the maximum', () => {
+    // A threshold that should never have been saved still gives a ceiling
+    // under the device's 2000 W cap.
+    expect(ergCeiling(watts(2000), watts(25))).toBe(1800);
+    expect(ergCeiling(watts(601), watts(25))).toBe(1800);
+  });
+
+  it('is never under the floor, so an ease to the floor is still written', () => {
+    expect(ergCeiling(watts(20), watts(100))).toBe(100);
   });
 });

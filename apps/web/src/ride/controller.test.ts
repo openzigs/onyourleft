@@ -54,6 +54,7 @@ import {
   REPLAN_MOVE_INTERVAL_SECONDS,
   RELIEF_SHARE,
   TRAINER_SILENT_REASON,
+  THRESHOLD_POWER_MAXIMUM,
 } from '@onyourleft/domain';
 import {
   type DeviceId,
@@ -212,7 +213,7 @@ import {
 
 import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
-import { STEP_DOWN_UNCONFIRMED } from '../workout/session';
+import { STEP_DOWN_UNCONFIRMED, THRESHOLD_NOT_RIDDEN } from '../workout/session';
 import {
   heldElsewhere,
   linkNotMade,
@@ -1256,6 +1257,50 @@ describe('#14 — riding a saved workout on this screen', () => {
     expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD)).toBe(false);
     expect(await rig.controller.rideWorkout(twoIntervals(), THRESHOLD)).toBe(false);
     expect(rig.controller.getSnapshot().phase).toBe('idle');
+    rig.controller.dispose();
+  });
+
+  it('refuses a workout against a threshold above the maximum, or not a number, and writes nothing', async () => {
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    await rig.controller.requestTrainerControl();
+    await rig.controller.start();
+    const before = rig.written.length;
+
+    for (const threshold of [
+      watts(THRESHOLD_POWER_MAXIMUM + 1),
+      watts(2000),
+      Number.NaN as Watts,
+    ]) {
+      expect(rig.controller.startWorkout(twoIntervals(), threshold)).toBe(false);
+      expect(await rig.controller.rideWorkout(twoIntervals(), threshold)).toBe(false);
+    }
+    await ride(rig, 3);
+
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().trainer.refusal).toBe(THRESHOLD_NOT_RIDDEN);
+    // Nothing at all reached the machine: no target, and no other command.
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    // And the maximum itself is ridden, and the refusal no longer stands.
+    expect(rig.controller.startWorkout(twoIntervals(), THRESHOLD_POWER_MAXIMUM)).toBe(true);
+    expect(rig.controller.getSnapshot().trainer.refusal).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('refuses the Ride press before asking for control or starting a recording', async () => {
+    // Paired, no control held, idle: the press would otherwise ask for
+    // control and begin a recording before the workout itself is refused.
+    const rig = benchWith();
+    await rig.controller.pair('trainer');
+    const before = rig.written.length;
+
+    expect(await rig.controller.rideWorkout(twoIntervals(), watts(2000))).toBe(false);
+    await ride(rig, 2);
+
+    expect(rig.written.slice(before)).toStrictEqual([]);
+    expect(rig.controller.getSnapshot().phase).toBe('idle');
+    expect(rig.controller.getSnapshot().workout).toBeUndefined();
+    expect(rig.controller.getSnapshot().trainer.refusal).toBe(THRESHOLD_NOT_RIDDEN);
     rig.controller.dispose();
   });
 
