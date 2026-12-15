@@ -5567,6 +5567,33 @@ describe('no trainer control while a timed-out forget is still running — #718'
       rig.controller.dispose();
     });
 
+    it('a machine without ERG gets no flat road while the hold lasts, and its Stop still goes', async () => {
+      // A gradient has no floor and always waits (#721), and the release's
+      // flat road is a gradient: on a machine that takes no ERG target there
+      // is no ease the hold lets through, so the release is the Stop alone.
+      const rig = twoTrainers({ holdControlAnswer: true, canSetPower: false });
+      await rig.controller.pair('trainer');
+      const neo = await neoPairedAsAPowerMeter(rig);
+      const asking = rig.controller.requestTrainerControl();
+      await flushMicrotasks(20);
+      const held = forgetHeld(rig.transport);
+      const unpairing = rig.controller.unpair(neo);
+      await flushMicrotasks(20);
+      rig.deliverHeldControlAnswer();
+      await asking;
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      rig.written.length = 0;
+
+      await rig.controller.simulationControl()?.letGo();
+      await flushMicrotasks(20);
+      expect(opcodes(rig)).toEqual([STOP]);
+      expect(rig.bench.device(TRAINER).inspect().ftms?.simulation).toBeUndefined();
+
+      held.finish();
+      await unpairing;
+      rig.controller.dispose();
+    });
+
     it('a refused Request Control is not asked for: control the client takes back later is held back too', async () => {
       const rig = twoTrainers({ refuseRequestControlOnce: true });
       await rig.controller.pair('trainer');
