@@ -1551,12 +1551,23 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     heartRate: { value: 140, live: true, paired: true },
   });
 
-  /** One quarter-second frame: every callback waiting, the ride's and the pad's poll. */
-  async function pump(): Promise<void> {
+  /**
+   * The frame a ride to the front is ridden in, ms: **one second**, the
+   * rotation's decision window. The ride there is 100 s whatever the frame:
+   * the simulation and the line are stepped in twentieths of a second for the
+   * time a frame covers (`simulation.ts` §`SIMULATION_STEP_SECONDS`), and the
+   * rotation decides once a window. In quarter-second frames it was 402
+   * frames, each drawing a scene and a HUD nothing read, and that was over
+   * half of Vitest's 5 s under coverage (#4233).
+   */
+  const WINDOW_FRAME_MS = 1_000;
+
+  /** One frame, a quarter of a second unless said: every callback waiting, the ride's and the pad's poll. */
+  async function pump(ms = FRAME_MS): Promise<void> {
     const due = pending;
     if (due.length === 0) throw new Error('the ride asked for no frame');
     pending = [];
-    nowMs += FRAME_MS;
+    nowMs += ms;
     seen.frame += 1;
     await act(async () => {
       for (const callback of due) callback(nowMs);
@@ -1581,17 +1592,18 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   /**
    * Start a group of three bots and ride, holding the wheel, until the rider
    * is on the front of a steady line; `each` runs before every frame on the
-   * way. Returns the log the recording had been handed by then.
+   * way, a decision window each ({@link WINDOW_FRAME_MS}), for at most 400 s
+   * of ride. Returns the log the recording had been handed by then.
    */
   async function rideToTheFront(each: () => Promise<void> = () => Promise.resolve()) {
     await open({ group: true, size: '3', port: ridePort(), read: holding });
     await clickThrough(rideButton());
-    for (let frame = 0; frame < 1_600; frame += 1) {
+    for (let frame = 0; frame < 400; frame += 1) {
       if (seen.session?.role === 'on-front' && seen.session.phase === 'steady') {
         return facts.at(-1)?.log ?? [];
       }
       await each();
-      await pump();
+      await pump(WINDOW_FRAME_MS);
     }
     throw new Error(`the rider never reached the front: ${JSON.stringify(kept())}`);
   }
@@ -1615,41 +1627,65 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
   }
 
   /**
-   * The log an unpressed ride to the front was handed, for the lane-key case
-   * to compare its pressed ride with. Every ride here starts from the same
-   * seed, clock and readings, so it is the control case's ride too. Ridden
-   * once, before every case, on a screen as a case finds it and left as a
-   * case leaves it, so the lane-key case rides once in any order and run
-   * alone: riding both in it ran past Vitest's 5 s on CI (#3391). A copy, so
-   * nothing ridden after can reach it.
+   * An unpressed ride to the front and a decision window on, read as the
+   * control case reads it and as the lane-key case compares its pressed ride
+   * with. Every ride here starts from the same seed, clock and readings.
+   * Ridden once, before every case, on a screen as a case finds it and left
+   * as a case leaves it, so the lane-key case rides once in any order and run
+   * alone: riding both in it ran past Vitest's 5 s on CI (#3391). The control
+   * case rides nothing of its own either (#4233): what it asserts is read
+   * here, from the screen, the line and the recording while the ride is
+   * mounted. Copies, so nothing ridden after can reach them.
    */
-  let unpressedLog: Awaited<ReturnType<typeof rideToTheFront>> | undefined;
+  let unpressed:
+    | {
+        /** The log the recording had been handed on reaching the front. */
+        readonly log: Awaited<ReturnType<typeof rideToTheFront>>;
+        /** On reaching the front: whether the HUD's pull-off button is unavailable. */
+        readonly pullOffUnavailable: boolean | undefined;
+        /** A decision window on, nothing pressed: the line, the recording and the frame drawn. */
+        readonly phase: GroupRideSession['phase'] | undefined;
+        readonly role: GroupRideSession['role'] | undefined;
+        readonly kept: ReturnType<typeof kept>;
+        readonly steeredLateral: number | undefined;
+        readonly presses: GroupRideFact['presses'];
+      }
+    | undefined;
 
   beforeAll(async () => {
     freshScreen();
     noPadsOneLine();
     try {
-      unpressedLog = structuredClone(await rideToTheFront());
+      const log = structuredClone(await rideToTheFront());
+      const pullOffUnavailable = hudButton(PULL_OFF_BUTTON_LABEL)?.hasAttribute('aria-disabled');
+      await aWindowOn();
+      unpressed = structuredClone({
+        log,
+        pullOffUnavailable,
+        phase: seen.session?.phase,
+        role: seen.session?.role,
+        kept: kept(),
+        steeredLateral: lastFrame()?.steeredLateral,
+        presses: facts.at(-1)?.presses,
+      });
     } finally {
       padsAndLineRestored();
       leaveScreen();
     }
   });
 
-  it('leaves a rider who presses nothing on the front: the control for the three below', async () => {
-    await rideToTheFront();
+  it('leaves a rider who presses nothing on the front: the control for the three below', () => {
+    expect(unpressed).toBeDefined();
     // On the front the button is available, and the rider is drawn in the line's lane.
-    expect(hudButton(PULL_OFF_BUTTON_LABEL)?.hasAttribute('aria-disabled')).toBe(false);
-    await aWindowOn();
-    expect(seen.session?.phase).toBe('steady');
-    expect(seen.session?.role).toBe('on-front');
-    expect(kept()).toMatchObject({ phase: 'steady', role: 'on-front' });
-    expect(lastFrame()?.steeredLateral).toBe(0);
-    expect(facts.at(-1)?.presses).toBeUndefined();
+    expect(unpressed?.pullOffUnavailable).toBe(false);
+    expect(unpressed?.phase).toBe('steady');
+    expect(unpressed?.role).toBe('on-front');
+    expect(unpressed?.kept).toMatchObject({ phase: 'steady', role: 'on-front' });
+    expect(unpressed?.steeredLateral).toBe(0);
+    expect(unpressed?.presses).toBeUndefined();
   });
 
   it('ends the pull on the lane key toward the pull-off side, and hears no key off the front', async () => {
-    const unpressed = unpressedLog;
     expect(unpressed).toBeDefined();
     // The same line again, the key pressed before every frame in every role but on-front…
     const roles = new Set<string>();
@@ -1662,7 +1698,7 @@ describe('the pull-off press and the sit-in choice reach the line — #3307', ()
     // …is the unpressed ride: no rotation started, no order changed, the lane never moved.
     expect(roles.has('second-wheel')).toBe(true);
     expect(pressed.length).toBeGreaterThan(4);
-    expect(pressed).toStrictEqual(unpressed);
+    expect(pressed).toStrictEqual(unpressed?.log);
     expect(seen.frames.every((frame) => (frame.steeredLateral ?? 0) === 0)).toBe(true);
 
     // Held on the front: one press, and its repeats.
