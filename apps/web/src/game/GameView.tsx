@@ -111,6 +111,7 @@ import {
   REALISTIC_LOADING_TEXT,
   SIMPLE_WORLD_OFFERED_AFTER_MS,
   START_SIMPLE_TEXT,
+  START_WITHOUT_SCENERY_TEXT,
   corridorRead,
   corridorReadEnded,
   worldWait,
@@ -1073,14 +1074,21 @@ export const RIDE_ENDED_LABEL: Readonly<Record<RideEndedAs, string>> = {
  * realistic one is ready (`realistic-start.ts` says how the wait runs). Its
  * sentence is a polite live region; the bar is indeterminate, because the
  * load reports no progress of its own. The way off it is offered only once
- * the wait has been long, and the wait goes on behind it.
+ * the wait has been long, and the wait goes on behind it. With the world
+ * loaded and only the route's map data still being read, a second way is
+ * offered beside it, after it in the focus order — the owner's ruling of
+ * 2026-12-14 on PR #4402.
  */
 function RealisticLoading({
   simpleOffered,
+  sceneryOffered,
   onSimple,
+  onWithoutScenery,
 }: {
   readonly simpleOffered: boolean;
+  readonly sceneryOffered: boolean;
   readonly onSimple: () => void;
+  readonly onWithoutScenery: () => void;
 }): JSX.Element {
   return (
     <div className="oyl-game__loading">
@@ -1089,6 +1097,11 @@ function RealisticLoading({
       {simpleOffered ? (
         <button type="button" className="oyl-button" onClick={onSimple}>
           {START_SIMPLE_TEXT}
+        </button>
+      ) : null}
+      {simpleOffered && sceneryOffered ? (
+        <button type="button" className="oyl-button" onClick={onWithoutScenery}>
+          {START_WITHOUT_SCENERY_TEXT}
         </button>
       ) : null}
     </div>
@@ -2382,11 +2395,15 @@ function GameScreen({
   /**
    * The loading screen a realistic ride waits on, while it is up, and whether
    * it offers the simple world yet — #4362. `undefined` on every other screen.
+   * `onlyScenery`: the world has loaded and stage 1 waits only on the route's
+   * corridor read, so *Start without scenery* can start a realistic ride
+   * (the owner's ruling of 2026-12-14 on PR #4402); offered once
+   * `simpleOffered` is too.
    * @see RealisticLoading
    */
-  const [worldLoading, setWorldLoading] = useState<{ readonly simpleOffered: boolean } | undefined>(
-    undefined,
-  );
+  const [worldLoading, setWorldLoading] = useState<
+    { readonly simpleOffered: boolean; readonly onlyScenery: boolean } | undefined
+  >(undefined);
   /**
    * The wait the loading screen is on, in either stage — #4362. Its button and
    * `teardown` end it; the load (stage 1) and the loop (stage 2) end it too.
@@ -3972,11 +3989,13 @@ function GameScreen({
       if (realisticAsked && loadRenderer !== undefined) {
         const files = worldWait();
         worldWaitRef.current = files;
-        setWorldLoading({ simpleOffered: false });
+        setWorldLoading({ simpleOffered: false, onlyScenery: false });
         window.clearTimeout(simpleOfferRef.current);
         simpleOfferRef.current = window.setTimeout(() => {
           simpleOfferRef.current = undefined;
-          setWorldLoading((shown) => (shown === undefined ? shown : { simpleOffered: true }));
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { ...shown, simpleOffered: true },
+          );
         }, SIMPLE_WORLD_OFFERED_AFTER_MS);
         // #2289's review: a load that REJECTS takes D-7's fallback too, as a
         // failed one does — and so does a renderer that does not arrive.
@@ -4003,6 +4022,13 @@ function GameScreen({
             // starts the ride at once, and one is waited on only for a world
             // that loaded: the stylised fallback starts as it did.
             if (outcome.loaded) {
+              // The owner's ruling of 2026-12-14 on PR #4402: from here the
+              // world can start without the corridor, at the rider's word.
+              // Cleared again as stage 1 ends, below; a read with nothing to
+              // wait on ends it at once, so nothing is shown for it.
+              setWorldLoading((shown) =>
+                shown === undefined ? shown : { ...shown, onlyScenery: true },
+              );
               await corridorReadEnded(() => corridorReadRef.current, route.id);
             }
             files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
@@ -4022,11 +4048,19 @@ function GameScreen({
         pressLoadedRef.current =
           arrivedRenderer === undefined
             ? undefined
-            : { renderer: arrivedRenderer, world: ended.kind === 'loaded' };
-        if (ended.kind === 'loaded') {
-          // Stage 2: the loading screen stays up until the first frame is prepared.
+            : {
+                renderer: arrivedRenderer,
+                world: ended.kind === 'loaded' || ended.kind === 'without-scenery',
+              };
+        if (ended.kind === 'loaded' || ended.kind === 'without-scenery') {
+          // Stage 2: the loading screen stays up until the first frame is
+          // prepared. *Start without scenery* has done its part: the corridor
+          // is fixed below from what is ready now, which is none (D-2.4).
           held = worldWait();
           worldWaitRef.current = held;
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { ...shown, onlyScenery: false },
+          );
         } else {
           // D-7's fallback, said; or the rider's own *Start in the simple
           // world*, which is not news to them. The stylised world from the
@@ -4041,7 +4075,9 @@ function GameScreen({
           simpleOfferRef.current = undefined;
           // #4370's review: and without its *Start in the simple world*,
           // which has nothing left to do while the recording starts.
-          setWorldLoading((shown) => (shown === undefined ? shown : { simpleOffered: false }));
+          setWorldLoading((shown) =>
+            shown === undefined ? shown : { simpleOffered: false, onlyScenery: false },
+          );
         }
       }
       // #2381, the owner's ruling of 2026-11-08: a game ride is RECORDED by
@@ -6943,8 +6979,12 @@ function GameScreen({
     worldLoading === undefined ? null : (
       <RealisticLoading
         simpleOffered={worldLoading.simpleOffered}
+        sceneryOffered={worldLoading.onlyScenery}
         onSimple={() => {
           worldWaitRef.current?.end({ kind: 'simple' });
+        }}
+        onWithoutScenery={() => {
+          worldWaitRef.current?.end({ kind: 'without-scenery' });
         }}
       />
     );

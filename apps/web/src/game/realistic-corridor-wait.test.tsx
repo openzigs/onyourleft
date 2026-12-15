@@ -43,6 +43,7 @@ import {
   REALISTIC_LOADING_TEXT,
   SIMPLE_WORLD_OFFERED_AFTER_MS,
   START_SIMPLE_TEXT,
+  START_WITHOUT_SCENERY_TEXT,
 } from './realistic-start';
 import type { SceneInput } from './scene';
 import type { CorridorState, WorldCorridor } from './world-data/corridor';
@@ -98,6 +99,8 @@ interface Read {
 let reads: Read[] = [];
 let world: ((outcome: RealisticWorldOutcome) => void) | undefined;
 let created = 0;
+/** The world each view was built to draw, as the renderer was asked. */
+let builtFor: string[] = [];
 let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
@@ -128,8 +131,9 @@ function renderer(): GameRenderer {
       new Promise<RealisticWorldOutcome>((resolve) => {
         world = resolve;
       }),
-    create: () => {
+    create: (_canvas, settings) => {
       created += 1;
+      builtFor.push(settings.world);
       return {
         hasContext: true,
         prepare: () => Promise.resolve(),
@@ -149,6 +153,7 @@ beforeEach(() => {
   reads = [];
   world = undefined;
   created = 0;
+  builtFor = [];
   pending = [];
   nowMs = 1_000_000;
   offers = [];
@@ -184,6 +189,10 @@ afterEach(() => {
 
 const text = (): string => mounted?.container.textContent ?? '';
 const loadingShown = (): boolean => text().includes(REALISTIC_LOADING_TEXT);
+const buttonNamed = (name: string): HTMLButtonElement | undefined =>
+  queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
+    (button) => button.textContent === name,
+  );
 
 async function pressRide(): Promise<void> {
   mounted = await mount(
@@ -202,7 +211,7 @@ async function pressRide(): Promise<void> {
   await settle();
 }
 
-async function act4367(step: () => void): Promise<void> {
+async function actAndSettle(step: () => void): Promise<void> {
   await act(async () => {
     step();
     await Promise.resolve();
@@ -228,7 +237,7 @@ async function pump(count: number): Promise<void> {
 describe('a realistic ride waits for its map data on the loading screen — #4367', () => {
   it('pressed before the corridor arrives, starts once it has, and every frame carries it from the first', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: true }));
+    await actAndSettle(() => world?.({ loaded: true }));
     await pump(4);
     // The world has loaded and the map data has not: still on stage 1, with
     // nothing built and no frame asked for.
@@ -237,7 +246,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
     expect(inputs).toEqual([]);
     // The read runs on under the screen.
     expect(reads[0]?.signal.aborted).toBe(false);
-    await act4367(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -249,10 +258,10 @@ describe('a realistic ride waits for its map data on the loading screen — #436
 
   it('starts at once without it when the read answers offline, with no wait beyond the world', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: true }));
+    await actAndSettle(() => world?.({ loaded: true }));
     await pump(2);
     expect(created).toBe(0);
-    await act4367(() => reads[0]?.answer({ kind: 'unavailable', why: 'offline' }));
+    await actAndSettle(() => reads[0]?.answer({ kind: 'unavailable', why: 'offline' }));
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -265,13 +274,13 @@ describe('a realistic ride waits for its map data on the loading screen — #436
       <GameView port={port()} renderer={() => Promise.resolve(renderer())} now={() => nowMs} />,
     );
     await settle();
-    await act4367(() => reads[0]?.answer({ kind: 'unavailable', why: 'offline' }));
+    await actAndSettle(() => reads[0]?.answer({ kind: 'unavailable', why: 'offline' }));
     const ride = queryAll<HTMLButtonElement>(mounted.container, 'button').find((button) =>
       (button.textContent ?? '').startsWith('Ride '),
     );
-    await act4367(() => ride?.click());
+    await actAndSettle(() => ride?.click());
     expect(loadingShown()).toBe(true);
-    await act4367(() => world?.({ loaded: true }));
+    await actAndSettle(() => world?.({ loaded: true }));
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -280,7 +289,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
 
   it('does not wait for the read when the world fails: the stylised fallback starts at once, as it did', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: false, offline: true, detail: 'offline' }));
+    await actAndSettle(() => world?.({ loaded: false, offline: true, detail: 'offline' }));
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -289,14 +298,14 @@ describe('a realistic ride waits for its map data on the loading screen — #436
 
   it('starts in the simple world at the rider’s press while the read is still running', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: true }));
-    await act4367(() => offers.shift()?.());
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
     const simple = queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find(
       (button) => button.textContent === START_SIMPLE_TEXT,
     );
     expect(simple).toBeDefined();
     expect(created).toBe(0);
-    await act4367(() => simple?.click());
+    await actAndSettle(() => simple?.click());
     await pump(10);
     expect(created).toBe(1);
     expect(loadingShown()).toBe(false);
@@ -304,7 +313,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
 
   it('waits on the read that replaced an abandoned one, and rides what it answers', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: true }));
+    await actAndSettle(() => world?.({ loaded: true }));
     // A new port: the chooser's read is abandoned and asked again, under the screen.
     await mounted?.rerender(
       <GameView port={port()} renderer={() => Promise.resolve(renderer())} now={() => nowMs} />,
@@ -318,7 +327,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
     await pump(4);
     expect(created).toBe(0);
     expect(loadingShown()).toBe(true);
-    await act4367(() => last?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await actAndSettle(() => last?.answer({ kind: 'ready', corridor: CORRIDOR }));
     await pump(10);
     expect(created).toBe(1);
     expect(inputs[0]?.worldCorridor).toBe(CORRIDOR);
@@ -326,7 +335,7 @@ describe('a realistic ride waits for its map data on the loading screen — #436
 
   it('cancels the read when the loading screen is left, and starts nothing', async () => {
     await pressRide();
-    await act4367(() => world?.({ loaded: true }));
+    await actAndSettle(() => world?.({ loaded: true }));
     expect(loadingShown()).toBe(true);
     const read = reads[0];
     expect(read?.signal.aborted).toBe(false);
@@ -340,5 +349,76 @@ describe('a realistic ride waits for its map data on the loading screen — #436
     });
     expect(created).toBe(0);
     expect(inputs).toEqual([]);
+  });
+});
+
+describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #4402', () => {
+  it('is offered at twenty seconds beside the simple world, with the world loaded and the read running', async () => {
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+    await actAndSettle(() => offers.shift()?.());
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeDefined();
+  });
+
+  it('is not offered while the world has not loaded, and is once it has', async () => {
+    await pressRide();
+    await actAndSettle(() => offers.shift()?.());
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+    await actAndSettle(() => world?.({ loaded: true }));
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeDefined();
+  });
+
+  it('is not offered when the world failed: the stylised fallback has started', async () => {
+    await pressRide();
+    await actAndSettle(() => offers.shift()?.());
+    await actAndSettle(() => world?.({ loaded: false, offline: true, detail: 'offline' }));
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+  });
+
+  it('goes when the read answers: stage 2 offers only the simple world', async () => {
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeDefined();
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    // No frame yet: the screen is up, waiting on the first frame's prepare.
+    expect(loadingShown()).toBe(true);
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+  });
+
+  it('starts the ride at once in the realistic world, with no corridor', async () => {
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    expect(created).toBe(0);
+    await actAndSettle(() => buttonNamed(START_WITHOUT_SCENERY_TEXT)?.click());
+    await pump(10);
+    expect(created).toBe(1);
+    expect(builtFor).toEqual(['realistic']);
+    expect(loadingShown()).toBe(false);
+    expect(inputs.length).toBeGreaterThan(3);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+  });
+
+  it('keeps the world fixed at the start: a corridor answered after it changes no frame (ADR 0054 D-2.4)', async () => {
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    await actAndSettle(() => buttonNamed(START_WITHOUT_SCENERY_TEXT)?.click());
+    await pump(4);
+    expect(created).toBe(1);
+    // The ride left the chooser, so its read was abandoned (D-2.4: no read
+    // while a ride records) …
+    expect(reads[0]?.signal.aborted).toBe(true);
+    // … and one that answers anyway reaches no frame of this ride.
+    const before = inputs.length;
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await pump(6);
+    expect(inputs.length).toBeGreaterThan(before);
+    for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
   });
 });

@@ -11,9 +11,13 @@
  * the ride is held on a loading screen in two stages, and `GameView` is what
  * holds it:
  *
- * 1. **The files.** Between the press on *Ride* and anything the ride starts,
- *    `begin` loads the renderer and the realistic world and waits. Nothing is
- *    built, recorded or asked of the trainer meanwhile.
+ * 1. **The files, and the route's map data.** Between the press on *Ride* and
+ *    anything the ride starts, `begin` loads the renderer and the realistic
+ *    world and waits. Once the world has loaded it also waits for the route's
+ *    corridor read, which the chooser began, to answer (#4367): the world is
+ *    fixed at the start (ADR 0054 D-2.4), so a ride started before it had no
+ *    corridor for its whole length. Nothing is built, recorded or asked of
+ *    the trainer meanwhile.
  * 2. **The first frame.** The world is loaded before the view exists, so the
  *    view's first `prepare` (#547) is the realistic world's and no stylised
  *    frame is drawn. The loop builds that frame with the ride not yet started
@@ -22,7 +26,10 @@
  *    view is prepared.
  *
  * After {@link SIMPLE_WORLD_OFFERED_AFTER_MS} either stage offers
- * {@link START_SIMPLE_TEXT}, so a rider is never held for ever. A load that
+ * {@link START_SIMPLE_TEXT}, so a rider is never held for ever; and where the
+ * world has loaded and only the corridor read is still running, it also offers
+ * {@link START_WITHOUT_SCENERY_TEXT} (the owner's ruling of 2026-12-14 on PR
+ * #4402), which starts the realistic world at once with no corridor. A load that
  * fails or rejects starts the ride in the stylised world at once, with ADR
  * 0026 D-7's notice (`realistic-assets.ts` §`realisticWorldNotice`), as it did.
  */
@@ -36,6 +43,17 @@ export const REALISTIC_LOADING_TEXT = 'Loading the realistic world…';
 export const START_SIMPLE_TEXT = 'Start in the simple world';
 
 /**
+ * The second way off the loading screen — the owner's ruling and wording of
+ * 2026-12-14 on PR #4402. Offered beside {@link START_SIMPLE_TEXT} only where
+ * the realistic world has loaded and the route's corridor read has not yet
+ * answered: it starts the ride at once in the realistic world, without the
+ * corridor. ADR 0054 D-2.4 still holds: the world is fixed at the start, so
+ * that ride has no corridor for its length, as a ride started before its read
+ * answered had until #4367.
+ */
+export const START_WITHOUT_SCENERY_TEXT = 'Start without scenery';
+
+/**
  * How long a realistic ride waits, from the press, before it offers
  * {@link START_SIMPLE_TEXT} — the owner's ruling: twenty seconds, and the wait
  * goes on behind the button.
@@ -45,13 +63,18 @@ export const SIMPLE_WORLD_OFFERED_AFTER_MS = 20_000;
 /**
  * How a wait on the loading screen ended.
  *
- * - `loaded` / `failed`: the realistic world's files, either way (stage 1).
+ * - `loaded` / `failed`: stage 1's end. `failed`: the realistic world's files
+ *   did not load, and nothing more is waited on. `loaded`: they did, **and**
+ *   the route's corridor read has answered, or there was none to wait on (#4367).
+ * - `without-scenery`: the rider pressed {@link START_WITHOUT_SCENERY_TEXT}:
+ *   the files had loaded and the corridor read had not answered (stage 1).
  * - `prepared`: the view has been prepared with the ride's first frame (stage 2).
  * - `simple`: the rider pressed {@link START_SIMPLE_TEXT}.
  * - `left`: the ride was ended, or the screen left, while it waited.
  */
 export type WorldWaitEnd =
   | { readonly kind: 'loaded' }
+  | { readonly kind: 'without-scenery' }
   | { readonly kind: 'failed'; readonly outcome: RealisticWorldOutcome }
   | { readonly kind: 'prepared' }
   | { readonly kind: 'simple' }
@@ -98,7 +121,7 @@ export interface CorridorRead {
   readonly routeId: string;
   /** Whether it has answered, or been abandoned. */
   readonly ended: boolean;
-  /** Settles when it does. */
+  /** Settles when it does: settled exactly when {@link ended} is true. */
   readonly answered: Promise<void>;
   /** It has answered, or been abandoned. A second call changes nothing. */
   end(): void;
@@ -106,20 +129,24 @@ export interface CorridorRead {
 
 /** A read of `routeId`'s corridor, not yet answered. */
 export function corridorRead(routeId: string): CorridorRead {
-  let settle: (() => void) | undefined;
+  // One flag behind `ended`, set in the one place `answered` is settled, so
+  // the two cannot disagree.
+  let settled = false;
+  let settle: () => void = () => undefined;
   const answered = new Promise<void>((resolve) => {
     settle = resolve;
   });
-  const read = {
+  return {
     routeId,
-    ended: false,
+    get ended() {
+      return settled;
+    },
     answered,
     end: () => {
-      read.ended = true;
-      settle?.();
+      settled = true;
+      settle();
     },
   };
-  return read;
 }
 
 /**
@@ -132,7 +159,13 @@ export async function corridorReadEnded(
   current: () => CorridorRead | undefined,
   routeId: string,
 ): Promise<void> {
-  for (let read = current(); read?.routeId === routeId && !read.ended; read = current()) {
+  let read = current();
+  while (read?.routeId === routeId && !read.ended) {
     await read.answered;
+    const next = current();
+    // A read that has answered is never awaited again, whatever its `ended`
+    // says: the wait moves on to a replacement or settles, and cannot spin.
+    if (next === read) return;
+    read = next;
   }
 }

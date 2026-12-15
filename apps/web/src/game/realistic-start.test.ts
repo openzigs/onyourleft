@@ -50,6 +50,31 @@ describe('corridorReadEnded — #4367', () => {
     expect(await settled(waiting)).toBe(true);
   });
 
+  it('never awaits a read again once it has answered, even if it is still the current one', async () => {
+    // A read whose `ended` disagreed with its `answered` (the two moving apart)
+    // fails here by name rather than spinning the wait for ever.
+    let settle: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      settle = resolve;
+    });
+    // Asked for more than twice, it hands a promise that never settles, so a
+    // wait that went round again on it stays pending instead of spinning.
+    let asked = 0;
+    const stuck: CorridorRead = {
+      routeId: 'route-a',
+      ended: false,
+      get answered() {
+        asked += 1;
+        return asked > 2 ? new Promise<void>(() => undefined) : answered;
+      },
+      end: () => undefined,
+    };
+    const waiting = corridorReadEnded(() => stuck, 'route-a');
+    expect(await settled(waiting)).toBe(false);
+    settle();
+    expect(await settled(waiting)).toBe(true);
+  });
+
   it('ends once: a second end changes nothing', async () => {
     const read = corridorRead('route-a');
     read.end();
