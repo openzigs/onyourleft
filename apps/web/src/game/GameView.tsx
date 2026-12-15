@@ -143,7 +143,7 @@ import {
 import { DEFAULT_RIDING_POSITION, rideConditionsFor, type RidingPosition } from './rider';
 import { pacerBodyFor } from './rider-body';
 import { FramePacer } from './frame-pacer';
-import { sceneFrame } from './scene';
+import { movingCarMemory, sceneFrame, type MovingCarMemory } from './scene';
 import { drawnLine } from './drawn-line';
 import {
   dampedHeading,
@@ -2789,6 +2789,14 @@ function GameScreen({
     | undefined
   >(undefined);
   const simulationRef = useRef<GameSimulation | undefined>(undefined);
+  /**
+   * #4363: what this ride's moving cars remember from frame to frame
+   * (`scene.ts` §`MovingCarMemory`), made afresh as each ride starts and
+   * handed to every frame of it, so no other ride's frames, and no other
+   * caller of `sceneFrame`, can change what this one draws. Made on first use
+   * rather than on every render.
+   */
+  const movingCarMemoryRef = useRef<MovingCarMemory | undefined>(undefined);
   const viewRef = useRef<RendererView | undefined>(undefined);
   /**
    * The view that has been prepared — #547. The loop draws the world only into
@@ -4150,6 +4158,7 @@ function GameScreen({
         ...(withDraftRef.current ? offeredDraft : {}),
       });
       simulationRef.current = simulation;
+      movingCarMemoryRef.current = movingCarMemory();
       // #2982: the road this ride reads, from its first frame. @see rideRoadRef
       rideRoadRef.current =
         openRoad === undefined ? { profile, origin: 0 } : { ...openRoad.view, follower: openRoad };
@@ -6201,32 +6210,38 @@ function GameScreen({
           // #2969: and on both verges of a built-in level's round, which maps
           // no footway and builds no village street.
           vergeWalkers: deliveryRef.current?.onLevel === true,
-          // #2722: other cyclists on the road, on a free ride or a workout
-          // only — never in a room, a lap race, a Delivery round, or beside
-          // the pacer or a ghost — and, through `people`, only where the rung
-          // draws people. Scenery only: no simulation or trainer reads them.
+          // #2722: other cyclists on the road, on a free ride or a workout,
+          // and since #4363 beside the pacer and in a group ride (where
+          // `scene.ts` draws only the oncoming ones) — never in a room, a lap
+          // race, a Delivery round, or beside a ghost — and, through
+          // `people`, only where the rung draws people. Scenery only: no
+          // simulation or trainer reads them.
           sceneryCyclists:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
             deliveryRef.current === undefined &&
-            drawn.botDistance === undefined &&
             ghostRef.current === undefined,
           // #3278: parked cars on the mapped driveways, aprons and side
           // streets, on every ride but a Delivery round, whose parked cars are
           // its own obstacles. Scenery only: no simulation or trainer reads one.
           parkedCars: deliveryRef.current === undefined,
-          // #3283: cars driving on the road, on a free ride or a workout only,
-          // as the cyclists above — never in a room, a lap race, a Delivery
-          // round, or beside the pacer or a ghost. Scenery only: no
-          // simulation, event or trainer reads one.
+          // #3283: cars driving on the road, on a free ride or a workout,
+          // and since #4363 beside the pacer and in a group ride, as the
+          // cyclists above — never in a room, a lap race, a Delivery round, or
+          // beside a ghost. Scenery only: no simulation, event or trainer
+          // reads one.
           movingCars:
             roomRef.current === undefined &&
             racing === undefined &&
             roomRacing === undefined &&
             deliveryRef.current === undefined &&
-            drawn.botDistance === undefined &&
             ghostRef.current === undefined,
+          // #4363: a group ride's frame, the one ride that draws bots and
+          // steers the rider that the two above may put anything on the road for.
+          groupRide: racing === undefined && grouping !== undefined,
+          // #4363: and this ride's own memory of its cars, the same every frame.
+          movingCarMemory: (movingCarMemoryRef.current ??= movingCarMemory()),
           // #349: how far the cranks have turned. `port.ts`
           // §`RiderMarker.crankAngle` records that an optional field nobody
           // supplies is a hole this repository's gates cannot see, which is

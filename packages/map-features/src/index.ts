@@ -110,6 +110,7 @@ export type {
   BuildingType,
   Box,
   CorridorFrame,
+  DecodedPathFeature,
   DecodedStreetFeature,
   DecodedTile,
   DecodeOptions,

@@ -4164,7 +4164,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(people.bodyFragmentsFlat).toBe(0);
   });
 
-  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, beside the pacer or with the people off, in no call of their own beside people', async ({
+  test('#2722 scenery cyclists: drawn on their own side, never through the rider, none in a race, a round or with the people off, in no call of their own beside people', async ({
     harnessRun,
   }, testInfo) => {
     const { sceneryCyclists: cyclists } = await realistic(harnessRun);
@@ -4189,7 +4189,7 @@ test.describe('the realistic world — ADR 0026', { tag: NIGHTLY }, () => {
     expect(cyclists.leastLevelGapInLane).toBeLessThan(CLEAR_METRES - 0.1);
     // One body on each bicycle, where it is drawn.
     expect(cyclists.bodyOffBicycle).toBeLessThan(0.001);
-    // None in a race, beside the pacer, or with the people switched off.
+    // None in a race, a Delivery round, or with the people switched off.
     expect(cyclists.drawnInRaceModes).toBe(0);
     expect(cyclists.drawnPeopleOff).toBe(0);
     // Instances of meshes already drawn: beside people, no call of their own;
