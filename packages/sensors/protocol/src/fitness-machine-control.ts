@@ -776,12 +776,12 @@ export interface TrainerControl {
    *
    * Bounds each value (the grade to {@link MAX_PLAUSIBLE_GRADE_PERCENT}) and
    * refuses what is past it. ⚠️ **It does not bound how fast the grade
-   * changes, and that is deliberate** (2026-12-15): a rate needs a clock and
-   * a memory of the grade the machine holds, and this client has neither — it
-   * is platform-free, so it has no clock, and it cannot know what a machine
-   * held before it connected, after a Reset, or after an ERG target. Refusing
-   * a step here would also strand a caller with no walk of its own (a
-   * workout's free stretch writes one flat road from ERG). The rate is bound
+   * changes, and that is deliberate** (2026-12-15), for two reasons. This
+   * client cannot know what grade the machine holds — not before it
+   * connected, not after a Reset, not after an ERG target — so a step limit
+   * here would be measured from a guess. And refusing a step would strand a
+   * caller with no walk of its own: `rideFlat` (a workout's free stretch)
+   * writes one flat road straight from ERG. The rate is bound
    * one level up, where the clock and the grade on the wire are: every grade
    * a ride writes leaves `apps/web/src/game/gradient.ts` §`send`, walked by
    * `@onyourleft/domain` §`limitGradeChange`, and `check:wiring` holds the
@@ -1054,8 +1054,24 @@ export function createTrainerControl(
       pending = { expectedOpCode, resolve, reject, cancelTimeout };
     });
 
+    // ⚠️ The write is raced against the answer, not awaited alone. The
+    // procedure timeout above is armed before the write, so it bounds the
+    // write as well as the indication: a GATT write that never settles would
+    // otherwise hold this procedure — and every later setpoint queued behind
+    // it — for the rest of the ride, with no fault for anyone to show. When
+    // the timeout fires, `answered` rejects, the race ends and the `await
+    // answered` below reports the timeout. A write left settling after that,
+    // or after an early indication, has nobody awaiting it.
+    const written = channel.writeControlPoint(bytes);
+    written.catch(() => undefined);
     try {
-      await channel.writeControlPoint(bytes);
+      await Promise.race([
+        written,
+        answered.then(
+          () => undefined,
+          () => undefined,
+        ),
+      ]);
     } catch (cause) {
       // An ATT error — `CCCD Improperly Configured`, `Procedure Already In
       // Progress`, or a link that went while the write was in flight. FTMS

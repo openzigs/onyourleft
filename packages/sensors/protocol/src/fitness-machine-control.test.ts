@@ -70,6 +70,12 @@ interface ScriptedMachine {
   holdIndicationEnable(): () => void;
   /** Reject the ATT write itself, as an ATT error does. */
   refuseWrites(error: Error): void;
+  /**
+   * Leave the ATT write itself unsettled — neither resolved nor rejected —
+   * and answer nothing, until the returned release. A stack whose GATT write
+   * never comes back.
+   */
+  hangWrites(): () => void;
   /** Push a Fitness Machine Status notification. */
   status(bytes: Uint8Array): void;
   /** Deliver a control point indication out of band. */
@@ -83,6 +89,7 @@ function scriptedMachine(): ScriptedMachine {
   const answers = new Map<number, number>();
   let silent = false;
   let writeError: Error | undefined;
+  let hanging = false;
   let enableGate: Promise<void> | undefined;
   let releaseEnable: (() => void) | undefined;
 
@@ -127,6 +134,9 @@ function scriptedMachine(): ScriptedMachine {
           return Promise.reject(new Error('CCCD Improperly Configured'));
         }
         writes.push(value.slice());
+        if (hanging) {
+          return new Promise<void>(() => undefined);
+        }
         if (!silent) {
           const requestOpCode = value[0] ?? 0;
           emitIndication(
@@ -157,6 +167,12 @@ function scriptedMachine(): ScriptedMachine {
     },
     refuseWrites(error) {
       writeError = error;
+    },
+    hangWrites() {
+      hanging = true;
+      return () => {
+        hanging = false;
+      };
     },
     status(bytes) {
       for (const listener of [...statusListeners]) {
@@ -604,6 +620,37 @@ describe('a procedure that is never answered', () => {
     await pending.catch((error: unknown) => {
       expect(isSensorError(error, 'control-timed-out')).toBe(true);
     });
+  });
+
+  it('times out a write the stack never settles, and the next setpoint goes through', async () => {
+    // 2026-12-15: the timeout is armed before the write, so it bounds a GATT
+    // write that never comes back as well as an answer that never comes.
+    const fire: Array<() => void> = [];
+    const trainer = control({
+      scheduleTimeout: (_after, run) => {
+        fire.push(run);
+        return () => {
+          fire.splice(fire.indexOf(run), 1);
+        };
+      },
+    });
+    await trainer.requestControl();
+    const release = machine.hangWrites();
+
+    const hung = trainer.setSimulationParameters({ grade: gradePercent(5) });
+    await inFlight();
+    expect(machine.writes).toHaveLength(2);
+    expect(fire).toHaveLength(1);
+    fire.splice(0).forEach((run) => {
+      run();
+    });
+
+    await expect(hung).rejects.toSatisfy((error: unknown) =>
+      isSensorError(error, 'control-timed-out'),
+    );
+    release();
+    await trainer.setSimulationParameters({ grade: gradePercent(3) });
+    expect(machine.writes).toHaveLength(3);
   });
 
   it('leaves the target UNKNOWN, because the machine may or may not have applied it', async () => {

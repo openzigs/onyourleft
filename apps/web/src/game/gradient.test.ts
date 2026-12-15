@@ -26,11 +26,18 @@ import {
   gradeAt,
   routeProfile,
   seconds,
+  watts,
   type RoutePoint,
   type RouteProfile,
 } from '@onyourleft/domain';
 import { SensorError } from '@onyourleft/sensors';
-import type { SimulationParameters, TrainerRelease } from '@onyourleft/sensors/protocol';
+import {
+  CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+  createTrainerControl,
+  type FitnessMachineChannel,
+  type SimulationParameters,
+  type TrainerRelease,
+} from '@onyourleft/sensors/protocol';
 
 /** A kilometre rising at a steady 4 %, then a kilometre falling at 4 %. */
 function hill(): RouteProfile {
@@ -1113,5 +1120,77 @@ describe('a slow or failing control point is walked from the grade on the wire â
     const grades = expectWalkedFromTheWire(machine.events);
     expect(machine.events.some((event) => event.kind === 'failed')).toBe(true);
     expect(grades.slice(0, 3)).toEqual([2, 2, 4]);
+  });
+  it('shows a fault and walks on when a write never settles at all', async () => {
+    // The real protocol client over a channel whose third grade write is
+    // neither resolved nor rejected by the stack: its procedure timeout has
+    // to free the session, or it stays busy for the rest of the ride with the
+    // trainer on its last grade and nothing on screen.
+    const events: Event[] = [];
+    const faults: string[] = [];
+    const listeners: ((value: DataView) => void)[] = [];
+    let gradeWrites = 0;
+    const channel: FitnessMachineChannel = {
+      enableControlPointIndications: () => Promise.resolve(),
+      onControlPointIndication: (listener) => {
+        listeners.push(listener);
+        return () => undefined;
+      },
+      onStatus: () => () => undefined,
+      writeControlPoint: (value) => {
+        const op = value[0] as number;
+        if (op === 0x11) {
+          const grade = new DataView(value.buffer, value.byteOffset).getInt16(3, true) / 100;
+          const unanswered =
+            events.filter((event) => event.kind === 'write').length -
+            events.filter((event) => event.kind !== 'write').length;
+          events.push({ kind: 'write', grade, unanswered });
+          gradeWrites += 1;
+          if (gradeWrites === 3) {
+            setTimeout(() => {
+              events.push({ kind: 'failed', grade });
+            }, CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS * 1_000);
+            return new Promise<void>(() => undefined);
+          }
+          queueMicrotask(() => {
+            events.push({ kind: 'confirmed', grade });
+          });
+        }
+        queueMicrotask(() => {
+          for (const listener of listeners) {
+            listener(new DataView(Uint8Array.of(0x80, op, 0x01).buffer));
+          }
+        });
+        return Promise.resolve();
+      },
+    };
+    vi.useFakeTimers();
+    try {
+      const control = createTrainerControl(channel, {
+        powerRange: { minimum: watts(0), maximum: watts(2_000), increment: watts(1) },
+        scheduleTimeout: (afterSeconds, run) => {
+          const handle = setTimeout(run, afterSeconds * 1_000);
+          return () => {
+            clearTimeout(handle);
+          };
+        },
+      });
+      await control.requestControl();
+      const session = createGradientSession({ profile: wall(), control });
+      for (let quarter = 0; quarter <= 14 * 4; quarter += 1) {
+        session.sample(seconds(quarter / 4), 1_000);
+        await vi.advanceTimersByTimeAsync(250);
+        const { fault } = session.state();
+        if (fault !== undefined) faults.push(fault);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+
+    const grades = expectWalkedFromTheWire(events);
+    // The rider was told, and the climb went on from the grade confirmed.
+    expect(faults).toContain('The trainer did not answer. The next gradient will be sent again.');
+    expect(grades.slice(0, 4)).toEqual([2, 4, 6, 6]);
+    expect(grades.at(-1)).toBeGreaterThan(8);
   });
 });

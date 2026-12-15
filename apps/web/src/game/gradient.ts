@@ -143,6 +143,7 @@ import {
   type SimulationWriter,
 } from '@onyourleft/sensors/protocol';
 
+import { isSensorError } from '@onyourleft/sensors';
 import type { GradientTrainer } from './trainer-port';
 import { TargetHeldBack } from '../ride/held-back';
 import { CORRECTION_GRADE_STEP_PERCENT_PER_SECOND } from '../net/correction';
@@ -708,7 +709,14 @@ function faultText(error: unknown, grade?: number): string {
   if (message.includes('control-not-held')) {
     return 'The trainer has not granted control, so the hills are not reaching it.';
   }
-  if (message.includes('timed out') || message.includes('timeout')) {
+  // 2026-12-15: the protocol client's own procedure timeout says "did not
+  // answer … within 5 s", which none of the words below match, so it is told
+  // by its code: it was told as a refusal until then.
+  if (
+    isSensorError(error, 'control-timed-out') ||
+    message.includes('timed out') ||
+    message.includes('timeout')
+  ) {
     return 'The trainer did not answer. The next gradient will be sent again.';
   }
   // #3104: and which gradient, and what refused it, where the protocol client
