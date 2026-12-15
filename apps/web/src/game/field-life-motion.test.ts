@@ -242,6 +242,29 @@ describe('#4388 the timing: how one animal idles', () => {
     for (const [name, moved] of Object.entries(most)) expect(moved, name).toBeGreaterThan(0);
   });
 
+  it('never cuts a head-up animal’s dip off at its cycle’s end: no head pops up in a frame', () => {
+    // Review of PR #4406: a dip is 1.6 s down, held 3 to 6 s, and 1.2 s up —
+    // up to 8.8 s — and a 9 s cycle has 8 s for it. Unfitted, the window ran
+    // past the cycle's end, and the next cycle began with the head up: 0.165
+    // of the way in one frame. Rooted animals, so only the head moves it.
+    let most = 0;
+    let dips = 0;
+    for (let each = 0; each < 150; each += 1) {
+      const cow = animal({ pose: 'head-up', stride: 0, beat: 0x4406_0000 + each * 7_919 });
+      let before = fieldAnimalMotion(0, cow).graze;
+      for (let frame = 1; frame <= 150 * 60; frame += 1) {
+        const now = fieldAnimalMotion(frame / 60, cow).graze;
+        most = Math.max(most, Math.abs(now - before));
+        if (before < 0.95 && now >= 0.95) dips += 1;
+        before = now;
+      }
+    }
+    // The bound the grazing head is held to above: its ease's steepest, a frame.
+    expect(most).toBeLessThan(0.03);
+    // Non-vacuity: these animals did dip, right down, many times.
+    expect(dips).toBeGreaterThan(300);
+  });
+
   it('holds a bale, and an animal with no hash of its own, as it was placed', () => {
     expect(fieldAnimalMotion(77, { kind: 'bale', pose: 'lying' })).toBe(FIELD_ANIMAL_AT_REST);
     expect(fieldAnimalMotion(77, { kind: 'cow', pose: 'head-up' })).toBe(FIELD_ANIMAL_AT_REST);

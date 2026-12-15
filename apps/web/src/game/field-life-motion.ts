@@ -197,6 +197,9 @@ export const FIELD_ANIMAL_AT_REST: FieldAnimalMotion = Object.freeze({
   turn: 0,
 });
 
+/** A grazing animal standing as it was placed: {@link FIELD_ANIMAL_AT_REST} with its head down. */
+const GRAZING_AT_REST: FieldAnimalMotion = Object.freeze({ ...FIELD_ANIMAL_AT_REST, graze: 1 });
+
 /** How long one animal's cycle is, seconds: between **9** and **16**, by its hash. */
 export const CYCLE_SECONDS = { least: 9, most: 16 } as const;
 
@@ -346,11 +349,17 @@ function headCycle(
 function headWindow(grazing: boolean, hash: number, length: number, into: number): number {
   const which = uniformFrom(hash, IN_CYCLE.which);
   if (!grazing && which >= DIP_SHARE) return 0;
-  const hold = between(grazing ? LIFT_HOLD : DIP_HOLD, uniformFrom(hash, IN_CYCLE.hold));
   const up = grazing ? HEAD_UP_SECONDS : HEAD_DOWN_SECONDS;
   const down = grazing ? HEAD_DOWN_SECONDS : HEAD_UP_SECONDS;
-  const start =
-    0.5 + uniformFrom(hash, IN_CYCLE.start) * Math.max(0, length - 1 - up - hold - down);
+  // Held no longer than the cycle has room for, half a second clear at each
+  // end: a dip's longest hold (6 s) with its way down and up is 8.8 s, more
+  // than the 8 s a 9 s cycle has, and a window cut off by the cycle's end is
+  // a head that pops up in one frame.
+  const hold = Math.min(
+    between(grazing ? LIFT_HOLD : DIP_HOLD, uniformFrom(hash, IN_CYCLE.hold)),
+    length - 1 - up - down,
+  );
+  const start = 0.5 + uniformFrom(hash, IN_CYCLE.start) * (length - 1 - up - hold - down);
   const depth = !grazing
     ? 1
     : which < FULL_LIFT_SHARE
@@ -420,7 +429,7 @@ export function fieldAnimalMotion(seconds: number, animal: FieldAnimal): FieldAn
   if (animal.kind === 'bale') return FIELD_ANIMAL_AT_REST;
   const grazing = animal.pose === 'grazing';
   if (animal.beat === undefined) {
-    return grazing ? { ...FIELD_ANIMAL_AT_REST, graze: 1 } : FIELD_ANIMAL_AT_REST;
+    return grazing ? GRAZING_AT_REST : FIELD_ANIMAL_AT_REST;
   }
   const beat = animal.beat;
   const at = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;

@@ -907,6 +907,69 @@ describe('the animals moved — #4388', () => {
     belt.dispose();
   });
 
+  it('asks the page for the rider’s setting once, and still hears it change mid-ride', () => {
+    // Review of PR #4406: `matchMedia` was called on every frame, a new list
+    // each time. One list is kept; its `matches` is live.
+    const belt = new FieldLifeBelt(RIGGED);
+    const view = { pieces: [mover(), mover({ level: 'far', x: 70, beat: 5 })] };
+    const list = { matches: false };
+    const media = vi.fn(() => list);
+    vi.stubGlobal('matchMedia', media);
+    try {
+      for (let frame = 0; frame < 120; frame += 1) belt.update(view, NO_SEASON, frame / 60);
+      expect(media).toHaveBeenCalledTimes(1);
+      expect(media).toHaveBeenCalledWith('(prefers-reduced-motion: reduce)');
+      expect(belt.stats.clock).toBe(119 / 60);
+      const moving = drawn(belt);
+      // The rider turns reduced motion on: the same list says so.
+      list.matches = true;
+      belt.update(view, NO_SEASON, 2);
+      expect(belt.stats.clock).toBeUndefined();
+      expect(furthest(drawn(belt), moving)).toBeGreaterThan(0.01);
+      // And off again.
+      list.matches = false;
+      belt.update(view, NO_SEASON, 119 / 60);
+      expect(furthest(drawn(belt), moving)).toBe(0);
+      expect(media).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    belt.dispose();
+  });
+
+  it('is the mesh a program is compiled for before it has a piece: skinned, with every attribute', () => {
+    // Review of PR #4406: three keys a program on the mesh being skinned and
+    // on its geometry having a position and normals. A belt whose empty mesh
+    // had none of them was compiled once empty and again, mid-ride, with its
+    // first herd.
+    const facts = (belt: FieldLifeBelt): unknown => ({
+      skinned: (belt.mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh === true,
+      attributes: Object.entries(belt.mesh.geometry.attributes)
+        .map(([name, each]) => `${name}/${String(each.itemSize)}`)
+        .sort(),
+      material: belt.mesh.material,
+    });
+    for (const shapes of [RIGGED, SHAPES]) {
+      const belt = new FieldLifeBelt(shapes);
+      const empty = facts(belt);
+      expect(belt.mesh.visible).toBe(false);
+      // A frame of a rung that draws field life, with none in reach.
+      belt.update(NO_FIELD_LIFE, NO_SEASON, 1);
+      expect(facts(belt)).toStrictEqual(empty);
+      expect(belt.mesh.visible).toBe(false);
+      belt.update({ pieces: [mover(), mover({ level: 'far', x: 70, beat: 5 })] }, NO_SEASON, 2);
+      expect(belt.mesh.visible).toBe(true);
+      expect(facts(belt)).toStrictEqual(empty);
+      belt.dispose();
+    }
+    const rigged = new FieldLifeBelt(RIGGED);
+    expect(facts(rigged)).toMatchObject({
+      skinned: true,
+      attributes: ['color/3', 'normal/3', 'position/3', 'skinIndex/4', 'skinWeight/4'],
+    });
+    rigged.dispose();
+  });
+
   it('moves no two of a herd alike: the same moment, the same coat, different heads', () => {
     const belt = new FieldLifeBelt(RIGGED);
     const herd = Array.from({ length: FIELD_ANIMALS_NEAR_MAX }, (_, at) =>

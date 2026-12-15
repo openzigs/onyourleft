@@ -1317,13 +1317,6 @@ export function parseConfig(search: string): RealisticPageConfig {
  */
 export const CITY_FAR_MOST = 4 * MAPPED_BUILDING_MAX;
 
-/**
- * `?cityfar=72` — #1638. A whole number above `MAPPED_BUILDING_MAX` and at
- * most {@link CITY_FAR_MOST}, beside `town=city`; anything else REFUSED: at or
- * under 36 it adds nothing, and on a road with no town, or a town with no
- * city-centre run, there is no far box to take, so either would measure
- * today's world under a candidate's name.
- */
 /** `?clock=` — #4388: a held frame's moment, so refused on a page that is not held. */
 function clockFrom(params: URLSearchParams, clock: number): number {
   if (!params.has('at')) {
@@ -1332,6 +1325,13 @@ function clockFrom(params: URLSearchParams, clock: number): number {
   return clock;
 }
 
+/**
+ * `?cityfar=72` — #1638. A whole number above `MAPPED_BUILDING_MAX` and at
+ * most {@link CITY_FAR_MOST}, beside `town=city`; anything else REFUSED: at or
+ * under 36 it adds nothing, and on a road with no town, or a town with no
+ * city-centre run, there is no far box to take, so either would measure
+ * today's world under a candidate's name.
+ */
 function cityFarFrom(params: URLSearchParams): number {
   const value = params.get('cityfar') ?? '';
   const cap = Number(value);

@@ -16956,15 +16956,34 @@ function rainShape(): BufferGeometry {
 }
 
 /**
+ * The one list {@link prefersReducedMotion} reads, and the `matchMedia` it
+ * was asked of: asked again only if the page's `matchMedia` is another
+ * function (a suite's stub). `null` where asking threw.
+ */
+let reducedMotion:
+  { readonly of: typeof globalThis.matchMedia; readonly list: MediaQueryList | null } | undefined;
+
+/**
  * Whether the rider asked for reduced motion: no falling rain is drawn for
  * them (#2366), and since #4388 the field animals stand as they were placed.
+ *
+ * Asked on every frame, so `matchMedia` is called ONCE and its list kept: a
+ * `MediaQueryList`'s `matches` is live, so a rider who changes the setting
+ * mid-ride is still heard on the next frame, with no list made a frame.
  */
 function prefersReducedMotion(): boolean {
-  try {
-    return globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
-  } catch {
-    return false;
+  const ask = globalThis.matchMedia;
+  if (typeof ask !== 'function') return false;
+  if (reducedMotion?.of !== ask) {
+    let list: MediaQueryList | null = null;
+    try {
+      list = ask.call(globalThis, '(prefers-reduced-motion: reduce)');
+    } catch {
+      // No answer: motion as drawn.
+    }
+    reducedMotion = { of: ask, list };
   }
+  return reducedMotion.list?.matches === true;
 }
 
 /**
@@ -20585,6 +20604,8 @@ export const FIELD_LIFE_BONES = 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES 
 /** One animal the belt moves: its piece, its rig where it is drawn by its parts, and its first bone. */
 interface MovedAnimal {
   readonly piece: FieldLife;
+  /** The piece with no hash to move by: how it is held still, made once a rebuild and not a frame. */
+  readonly held: FieldLife;
   readonly rig: FieldAnimalRig | undefined;
   readonly bone: number;
 }
@@ -20612,6 +20633,23 @@ interface MovedAnimal {
  * still shape and one bone, so it only steps and turns. Under
  * `prefers-reduced-motion` every animal is held as it was placed. A file with
  * no rig (a test's) gives a plain mesh and still animals, as before #4388.
+ *
+ * ⚠️ **The skinning assumes the mesh sits at the scene's ROOT, unmoved**: its
+ * corners and its bones' moves are both in the corridor's metres, the
+ * skeleton is bound with the identity, and each frame writes the bones'
+ * `matrixWorld` directly. That holds because {@link addTo} adds the mesh
+ * straight to the scene. Parent it under anything with a transform of its
+ * own, or move the mesh, and every animal is moved twice, with nothing here
+ * to say so.
+ *
+ * ⚠️ **Built with its attributes, before it has a piece**: three keys a
+ * program on whether the geometry has normals and a position
+ * (`WebGLPrograms.getParameters`), and on the mesh being skinned. So the
+ * belt's empty mesh already carries every attribute a rebuild gives it, and
+ * the view builds the belt on the first frame of a rung that draws field
+ * life rather than the first that carries a piece: `ThreeGameView.prepare`'s
+ * `compile` then links the one skinned program this mesh is ever drawn with,
+ * and no herd's first frame compiles it mid-ride.
  *
  * ⚠️ **The season is this belt's, not the scene's**: the bales are drawn only
  * while `field-life.ts` §`balesInSeason` says so of the season the view was
@@ -20670,13 +20708,13 @@ export class FieldLifeBelt {
     // #4388: bones only where a shape can be moved by them.
     if ([...shapes.values()].some((shape) => shape.rig !== undefined)) {
       this.#bones = Array.from({ length: FIELD_LIFE_BONES }, () => new Bone());
-      const skinned = new SkinnedMesh(new BufferGeometry(), material);
+      const skinned = new SkinnedMesh(fieldLifeGeometry(0, true), material);
       // The corners are baked in the corridor's metres, and so are the bones' moves.
       skinned.bind(new Skeleton([...this.#bones]), new Matrix4());
       this.#mesh = skinned;
     } else {
       this.#bones = [];
-      this.#mesh = new Mesh(new BufferGeometry(), material);
+      this.#mesh = new Mesh(fieldLifeGeometry(0, false), material);
     }
     // Spread over the fields: a sphere about them all culls nothing, and it is one call.
     this.#mesh.frustumCulled = false;
@@ -20723,13 +20761,18 @@ export class FieldLifeBelt {
     if (this.#mesh.visible) this.#pose(seconds, still);
   }
 
-  /** Writes every moved animal's bones for `seconds`; once a rebuild where `still`. */
+  /**
+   * Writes every moved animal's bones for `seconds`, or as it was placed
+   * where `still`. Run on every frame the mesh is drawn, still or not: a
+   * rebuild leaves the bones unwritten, and a rider may ask for reduced
+   * motion, or stop asking, mid-ride.
+   */
   #pose(seconds: number, still: boolean): void {
     this.#clock = still || this.#moved.length === 0 ? undefined : seconds;
     const scratch = this.#boneScratch;
-    for (const { piece, rig, bone } of this.#moved) {
+    for (const { piece, held, rig, bone } of this.#moved) {
       // Held still, an animal has no hash to move by: it stands as it was placed.
-      const motion = fieldAnimalMotion(seconds, still ? { ...piece, beat: undefined } : piece);
+      const motion = fieldAnimalMotion(seconds, still ? held : piece);
       writeFieldAnimalBones(scratch, 0, piece, motion, rig);
       const parts = rig === undefined ? 1 : FIELD_ANIMAL_BONES;
       for (let part = 0; part < parts; part += 1) {
@@ -20787,11 +20830,13 @@ export class FieldLifeBelt {
       if (rest?.rig !== undefined && rest.part !== undefined) {
         const bone = 1 + rigged * FIELD_ANIMAL_BONES;
         rigged += 1;
-        moved.push({ piece: shown, rig: rest.rig, bone });
+        moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: rest.rig, bone });
         drawn.push({ piece: shown, shape: rest, bone, rigged: true });
       } else {
         const bone = boned ? 1 + FIELD_ANIMALS_NEAR_MAX * FIELD_ANIMAL_BONES + animals : 0;
-        if (boned) moved.push({ piece: shown, rig: undefined, bone });
+        if (boned) {
+          moved.push({ piece: shown, held: { ...shown, beat: undefined }, rig: undefined, bone });
+        }
         drawn.push({
           piece: shown,
           shape: fieldLifeShapeOf(this.#shapes, shown),
@@ -20803,12 +20848,13 @@ export class FieldLifeBelt {
     }
     this.#moved = moved;
     const corners = drawn.reduce((sum, each) => sum + each.shape.triangles * 3, 0);
-    const position = new Float32Array(corners * 3);
-    const normal = new Float32Array(corners * 3);
-    const colour = new Float32Array(corners * 3);
+    const geometry = fieldLifeGeometry(corners, boned);
+    const position = geometry.getAttribute('position').array as Float32Array;
+    const normal = geometry.getAttribute('normal').array as Float32Array;
+    const colour = geometry.getAttribute('color').array as Float32Array;
     // #4388: each corner's one bone, whole.
-    const skinIndex = boned ? new Uint16Array(corners * 4) : undefined;
-    const skinWeight = boned ? new Float32Array(corners * 4) : undefined;
+    const skinIndex = geometry.getAttribute('skinIndex')?.array as Uint16Array | undefined;
+    const skinWeight = geometry.getAttribute('skinWeight')?.array as Float32Array | undefined;
     let at = 0;
     for (const { piece, shape, bone, rigged: byParts } of drawn) {
       this.#turn.setFromAxisAngle(this.#up, piece.heading);
@@ -20832,14 +20878,6 @@ export class FieldLifeBelt {
       colour.set(shape.colour, at * 3);
       at += shape.triangles * 3;
     }
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(position, 3));
-    geometry.setAttribute('normal', new BufferAttribute(normal, 3));
-    geometry.setAttribute('color', new BufferAttribute(colour, 3));
-    if (skinIndex !== undefined && skinWeight !== undefined) {
-      geometry.setAttribute('skinIndex', new BufferAttribute(skinIndex, 4));
-      geometry.setAttribute('skinWeight', new BufferAttribute(skinWeight, 4));
-    }
     this.#mesh.geometry.dispose();
     this.#mesh.geometry = geometry;
     this.#stats = {
@@ -20857,6 +20895,24 @@ export class FieldLifeBelt {
     (this.#mesh.material as Material).dispose();
     if (this.#mesh instanceof SkinnedMesh) this.#mesh.skeleton.dispose();
   }
+}
+
+/**
+ * The field life's mesh's geometry for `corners` corners, nothing written:
+ * the SAME attributes whether it has any corner or none, which is what lets
+ * the empty belt's program be the full one's (@see FieldLifeBelt), and a
+ * bone and its weight a corner where the mesh is `boned` — #4388.
+ */
+function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('normal', new BufferAttribute(new Float32Array(corners * 3), 3));
+  geometry.setAttribute('color', new BufferAttribute(new Float32Array(corners * 3), 3));
+  if (boned) {
+    geometry.setAttribute('skinIndex', new BufferAttribute(new Uint16Array(corners * 4), 4));
+    geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(corners * 4), 4));
+  }
+  return geometry;
 }
 
 /** No field life: a frame that carries none. @see FieldLifeBelt.update */
@@ -31071,7 +31127,8 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
 
 /**
  * What a view's field life's belt drew on its last frame — #3286, for the
- * browser gate's counts. `undefined` before a realistic frame carried a piece.
+ * browser gate's counts. `undefined` before a realistic frame on a rung that
+ * draws field life; all noughts until one carries a piece.
  *
  * @test-facing read by `realistic-harness.ts`; the product reads the stats nowhere
  */
@@ -32330,13 +32387,20 @@ class ThreeGameView implements GameView {
   }
 
   /**
-   * The cows, sheep and bales in reach — #3286: the belt built on the first
-   * realistic frame that carries a piece, and handed the season this view was
-   * last told ({@link setSeason}); hidden on every frame with none.
+   * The cows, sheep and bales in reach — #3286: the belt handed the season
+   * this view was last told ({@link setSeason}), and hidden on every frame
+   * with no piece.
+   *
+   * ⚠️ **Built on the first realistic frame of a rung that draws field life,
+   * whether or not it carries a piece** — PR #4406's review: a ride starts in
+   * a town more often than in a field, and {@link prepare} compiles what is
+   * in the scene when it runs. Built on the first frame WITH a piece, the
+   * belt's skinned program was compiled on the frame the first herd came
+   * into reach, mid-ride. @see FieldLifeBelt
    */
   #updateFieldLife(view: FieldLifeInView | undefined, seconds: number): void {
     const shapes = realisticWorld?.fieldLife;
-    if (this.#fieldLife === undefined && shapes !== undefined && (view?.pieces.length ?? 0) > 0) {
+    if (this.#fieldLife === undefined && shapes !== undefined && view !== undefined) {
       this.#fieldLife = new FieldLifeBelt(shapes);
       this.#fieldLife.addTo(this.#scene);
     }
