@@ -195,6 +195,21 @@ export interface DecodedStreetFeature extends StreetFeature, StreetRoadFields {
   readonly name?: string;
 }
 
+/**
+ * A footway as {@link decodeTile} answers it: a {@link PathFeature}, with its
+ * grade when the caller asked for it. Kept off `PathFeature` itself, as a
+ * street's name is kept off `StreetFeature`, so the corridor's footways carry
+ * only the fields #1551 names.
+ */
+export interface DecodedPathFeature extends PathFeature {
+  /**
+   * #4343: whether it is on a bridge or in a tunnel (`is_bridge`,
+   * `is_tunnel`, as a street's grade), when the caller asked for footway
+   * grades (`decodeTile`'s `footwayGrades`). Absent otherwise.
+   */
+  readonly grade?: StreetGrade;
+}
+
 /** What {@link decodeTile} is asked to read beyond its default. */
 export interface DecodeOptions {
   /**
@@ -202,6 +217,13 @@ export interface DecodeOptions {
    * route ride's corridor reads no name (ADR 0054 D-2.2 stands for it).
    */
   readonly streetNames?: boolean;
+  /**
+   * #4343: read each footway's grade onto it, for the preset authoring tool,
+   * which rides a road the map files as a pedestrian way and ramps its
+   * heights across a bridge (ADR 0112 D-10.1). Off by default: a ride's
+   * corridor reads no footway grade.
+   */
+  readonly footwayGrades?: boolean;
 }
 
 /**
@@ -224,7 +246,7 @@ export interface DecodedTile {
   readonly tile: TileId;
   readonly landUse: readonly LandUseFeature[];
   readonly buildings: readonly BuildingFeature[];
-  readonly paths: readonly PathFeature[];
+  readonly paths: readonly DecodedPathFeature[];
   /**
    * #1565: the streets, for the cross streets at their junctions with the
    * route; since #2892 each with its road fields, for the open-world graph.
