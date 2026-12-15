@@ -38,6 +38,7 @@ import {
   FIELD_ANIMAL_AT_REST,
   FIELD_ANIMAL_BONES,
   MOVE_EVERY_CYCLES,
+  fieldAnimalCycleAt,
   fieldAnimalCycleSeconds,
   fieldAnimalMotion,
   fieldAnimalPlace,
@@ -270,6 +271,55 @@ describe('#4388 the timing: how one animal idles', () => {
     expect(most).toBeLessThan(0.03);
     // Non-vacuity: these animals did dip, right down, many times.
     expect(dips).toBeGreaterThan(100);
+  });
+
+  it('keeps every head window half a second clear of both ends of its cycle', () => {
+    // Re-review of PR #4406: the case above samples 36 animals a frame at a
+    // time, and a window that began BEFORE its cycle did (an unfitted hold
+    // with an unclamped start) got past it. So the rule itself, of every
+    // cycle of many animals: in a cycle's first half second and its last, a
+    // head-up animal's head is up and a grazing one's is down. Rooted, so a
+    // step moves no head; a turn does, from its cycle's start, so a grazing
+    // animal is asked of a start only where it is not turning.
+    const EDGE = 0.5;
+    const NEARLY = 1e-6;
+    // The first few that break it, named: one `expect` a sample is most of a second.
+    const stray: string[] = [];
+    const held = (of: FieldAnimal, at: number, graze: number): void => {
+      if (fieldAnimalMotion(at, of).graze !== graze && stray.length < 5) {
+        stray.push(`${String(of.pose)} ${String(of.beat)} at ${String(at)}`);
+      }
+    };
+    let asked = 0;
+    let dips = 0;
+    let lifts = 0;
+    for (let each = 0; each < 600; each += 1) {
+      const beat = 0x4406_1000 + each * 7_919;
+      const up = animal({ pose: 'head-up', stride: 0, beat });
+      const down = animal({ pose: 'grazing', stride: 0, beat });
+      const first = fieldAnimalCycleAt(0, beat);
+      for (let cycle = 1; cycle <= 12; cycle += 1) {
+        const start = cycle * first.length - first.into;
+        const starts = [0, EDGE / 2, EDGE - NEARLY].map((into) => start + into);
+        const ends = [EDGE - NEARLY, EDGE / 2, NEARLY].map((left) => start + first.length - left);
+        for (const at of [...starts, ...ends]) held(up, at, 0);
+        const turning =
+          fieldAnimalMotion(start + NEARLY, down).turn !== fieldAnimalMotion(start + 1, down).turn;
+        for (const at of turning ? ends : [...starts, ...ends]) held(down, at, 1);
+        asked += 1;
+        // Non-vacuity: between its ends, the head did go down, and did come up.
+        const middle = Array.from(
+          { length: Math.floor(first.length - 2) },
+          (_, at) => start + 1 + at,
+        );
+        if (middle.some((at) => fieldAnimalMotion(at, up).graze > 0.95)) dips += 1;
+        if (middle.some((at) => fieldAnimalMotion(at, down).graze < 0.5)) lifts += 1;
+      }
+    }
+    expect(stray).toStrictEqual([]);
+    expect(asked).toBe(7_200);
+    expect(dips).toBeGreaterThan(2_000);
+    expect(lifts).toBeGreaterThan(2_000);
   });
 
   it('holds a bale, and an animal with no hash of its own, as it was placed', () => {

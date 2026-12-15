@@ -463,8 +463,8 @@ declare global {
       /**
        * #3286: the cows, sheep and bales the view's belt drew on the last
        * frame before the result was published (`three-renderer.ts`
-       * §`fieldLifeStatsOf`). Absent until a realistic frame on a rung that
-       * draws field life; all noughts until one carries a piece.
+       * §`fieldLifeStatsOf`). Absent until a realistic frame; all noughts
+       * until one carries a piece on a rung that draws field life.
        */
       readonly fieldLife?: FieldLifeStats;
       /**

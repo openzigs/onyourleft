@@ -76,6 +76,7 @@ import { NO_SEASON, seasonOn, type CalendarDay, type Season } from './season';
 import {
   FIELD_LIFE_BONES,
   FieldLifeBelt,
+  fieldLifeBeltFor,
   fieldLifeShapesOf,
   fieldLifeWorstTriangles,
   seasonOf,
@@ -968,6 +969,31 @@ describe('the animals moved — #4388', () => {
       attributes: ['color/3', 'normal/3', 'position/3', 'skinIndex/4', 'skinWeight/4'],
     });
     rigged.dispose();
+  });
+
+  it('is built, and in the scene, before a frame carries field life — whatever the rung', () => {
+    // Re-review of PR #4406: `ThreeGameView.prepare` compiles what is in the
+    // scene when it runs, so the belt has to be there on a frame with no
+    // field life at all: a ride that starts in a town, a rung that draws
+    // none (the ladder may step up to one mid-ride), a ride prepared before
+    // it has a corridor. This is the condition the view builds its belt by,
+    // and it is not asked what the frame carries.
+    const added: unknown[] = [];
+    const scene = { add: (mesh: unknown) => added.push(mesh) } as never;
+    const belt = fieldLifeBeltFor(scene, RIGGED, true);
+    expect(belt).toBeInstanceOf(FieldLifeBelt);
+    expect(added).toStrictEqual([belt?.mesh]);
+    expect((belt?.mesh as { isSkinnedMesh?: boolean }).isSkinnedMesh).toBe(true);
+    expect(belt?.mesh.visible).toBe(false);
+    // The frame the view then hands it: none, as on a rung that draws none.
+    belt?.update(undefined, NO_SEASON, 1);
+    expect(belt?.mesh.visible).toBe(false);
+    expect(belt?.stats).toMatchObject({ animals: 0, bales: 0, triangles: 0, rebuilds: 1 });
+    belt?.dispose();
+    // And none where there is nothing to build it from, or no realistic world drawn.
+    expect(fieldLifeBeltFor(scene, undefined, true)).toBeUndefined();
+    expect(fieldLifeBeltFor(scene, RIGGED, false)).toBeUndefined();
+    expect(added).toHaveLength(1);
   });
 
   it('moves no two of a herd alike: the same moment, the same coat, different heads', () => {

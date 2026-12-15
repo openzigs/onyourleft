@@ -16959,6 +16959,11 @@ function rainShape(): BufferGeometry {
  * The one list {@link prefersReducedMotion} reads, and the `matchMedia` it
  * was asked of: asked again only if the page's `matchMedia` is another
  * function (a suite's stub). `null` where asking threw.
+ *
+ * ⚠️ Kept for the whole module and keyed on the function's identity alone, as
+ * `hud/panel-tabs.ts` keys its own: a stub must be a NEW function to be asked
+ * again. The same `vi.fn` stubbed twice with another answer is not asked the
+ * second time, and the first list is read.
  */
 let reducedMotion:
   { readonly of: typeof globalThis.matchMedia; readonly list: MediaQueryList | null } | undefined;
@@ -20913,6 +20918,36 @@ function fieldLifeGeometry(corners: number, boned: boolean): BufferGeometry {
     geometry.setAttribute('skinWeight', new BufferAttribute(new Float32Array(corners * 4), 4));
   }
   return geometry;
+}
+
+/**
+ * The belt a view draws its field life with, added to `scene`, or `undefined`
+ * where there is none to build yet: the realistic world's shapes have not
+ * loaded, or the view is not drawing the realistic world.
+ *
+ * ⚠️ **Built whether or not the frame carries field life, and whatever the
+ * rung** — PR #4406's reviews. `ThreeGameView.prepare` compiles what is in the
+ * scene when it runs, and the belt's program is a skinned one of its own.
+ * Built on the first frame WITH a piece, that program was compiled on the
+ * frame the first herd came into reach, mid-ride; built on the first frame
+ * of a rung that draws field life, it was still compiled mid-ride where the
+ * quality ladder stepped UP to such a rung, and where the ride was prepared
+ * before it had a corridor. An empty belt is one hidden mesh: it is drawn
+ * nothing and written nothing until a frame hands it a piece.
+ *
+ * Exported for `field-life-belt.test.ts`, which holds this condition: no
+ * jsdom suite can construct a `ThreeGameView`. That the view calls it is the
+ * wiring gate's to hold (`WIRE002`), so it carries no test-facing tag.
+ */
+export function fieldLifeBeltFor(
+  scene: Scene,
+  shapes: FieldLifeShapes | undefined,
+  realistic: boolean,
+): FieldLifeBelt | undefined {
+  if (shapes === undefined || !realistic) return undefined;
+  const belt = new FieldLifeBelt(shapes);
+  belt.addTo(scene);
+  return belt;
 }
 
 /** No field life: a frame that carries none. @see FieldLifeBelt.update */
@@ -31127,8 +31162,8 @@ export function parkedCarStatsOf(view: GameView): ParkedCarStats | undefined {
 
 /**
  * What a view's field life's belt drew on its last frame — #3286, for the
- * browser gate's counts. `undefined` before a realistic frame on a rung that
- * draws field life; all noughts until one carries a piece.
+ * browser gate's counts. `undefined` before a realistic frame; all noughts
+ * until one carries a piece on a rung that draws field life.
  *
  * @test-facing read by `realistic-harness.ts`; the product reads the stats nowhere
  */
@@ -32391,19 +32426,16 @@ class ThreeGameView implements GameView {
    * this view was last told ({@link setSeason}), and hidden on every frame
    * with no piece.
    *
-   * ⚠️ **Built on the first realistic frame of a rung that draws field life,
-   * whether or not it carries a piece** — PR #4406's review: a ride starts in
-   * a town more often than in a field, and {@link prepare} compiles what is
-   * in the scene when it runs. Built on the first frame WITH a piece, the
-   * belt's skinned program was compiled on the frame the first herd came
-   * into reach, mid-ride. @see FieldLifeBelt
+   * ⚠️ **When it is built is {@link fieldLifeBeltFor}'s to say**, not this
+   * method's: on the first realistic frame, whatever the rung and whether or
+   * not the frame carries field life.
    */
   #updateFieldLife(view: FieldLifeInView | undefined, seconds: number): void {
-    const shapes = realisticWorld?.fieldLife;
-    if (this.#fieldLife === undefined && shapes !== undefined && view !== undefined) {
-      this.#fieldLife = new FieldLifeBelt(shapes);
-      this.#fieldLife.addTo(this.#scene);
-    }
+    this.#fieldLife ??= fieldLifeBeltFor(
+      this.#scene,
+      realisticWorld?.fieldLife,
+      this.#drawing === 'realistic',
+    );
     // #4388: its animals idle on the ride's clock, unless the rider asked for reduced motion.
     this.#fieldLife?.update(view, this.#season, seconds);
   }

@@ -332,8 +332,11 @@ function cycleAt(
 /** What {@link fieldAnimalMotion} reads of a piece. */
 export type FieldAnimal = Pick<FieldLife, 'kind' | 'pose' | 'beat' | 'stride' | 'rise'>;
 
-/** The animal's whole cycle: its length and where the clock is in it. */
-function headCycle(
+/**
+ * The animal's whole cycle: its length and where the clock is in it. Exported
+ * for `field-life-motion.test.ts`, which asks every cycle's two ends by it.
+ */
+export function fieldAnimalCycleAt(
   seconds: number,
   beat: number,
 ): { readonly length: number; readonly cycle: number; readonly into: number } {
@@ -443,7 +446,7 @@ export function fieldAnimalMotion(seconds: number, animal: FieldAnimal): FieldAn
   const beat = animal.beat;
   const at = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   const stride = Math.max(0, animal.stride ?? 0);
-  const { length, cycle, into } = headCycle(at, beat);
+  const { length, cycle, into } = fieldAnimalCycleAt(at, beat);
   const hash = mixInto(beat, cycle);
 
   const move = moveAt(animal.kind, stride, beat, cycle, into);
