@@ -337,8 +337,17 @@ function headCycle(
   seconds: number,
   beat: number,
 ): { readonly length: number; readonly cycle: number; readonly into: number } {
-  const length = between(CYCLE_SECONDS, uniformFrom(beat, STREAM.cycle));
+  const length = fieldAnimalCycleSeconds(beat);
   return { length, ...cycleAt(seconds, length, uniformFrom(beat, STREAM.phase)) };
+}
+
+/**
+ * How long the cycle of the animal with the hash `beat` is, seconds: within
+ * {@link CYCLE_SECONDS}. Exported for `field-life-motion.test.ts`, which
+ * picks by it the animals whose cycles are too short for a whole dip.
+ */
+export function fieldAnimalCycleSeconds(beat: number): number {
+  return between(CYCLE_SECONDS, uniformFrom(beat, STREAM.cycle));
 }
 
 /**
