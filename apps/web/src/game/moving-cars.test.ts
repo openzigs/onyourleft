@@ -163,7 +163,8 @@ describe('how many cars each setting holds — #3283', () => {
     const chance = (ONCOMING_CARS_PER_KM.lane * MOVING_CAR_CELL_METRES) / 1_000;
     const most = (cells * chance + 3 * Math.sqrt(cells * chance)) / (LENGTH / 1_000);
     expect(rural).toBeLessThanOrEqual(most);
-    expect(most).toBeLessThan(1);
+    // #4368: twice #3283's rate, and still under a town's at its most.
+    expect(most).toBeLessThan(ONCOMING_CARS_PER_KM.town);
     // Non-vacuity: a lane is not empty, and a main road holds several times as many.
     expect(rural).toBeGreaterThan(0);
     expect(major).toBeGreaterThan(3 * rural);
