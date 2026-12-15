@@ -1852,6 +1852,73 @@ export function groundHeightsUnder(
   return into;
 }
 
+/** Each ground mesh's {@link groundHeightReader}: `terrainCorridor` hands a new mesh object each frame. */
+const readers = new WeakMap<TerrainMesh, (x: number, z: number) => number>();
+
+/**
+ * {@link groundHeightsUnder} a point at a time — #4349: the height of `mesh`'s
+ * highest triangle over `(x, z)`, `NaN` where none is. For what stands on a
+ * side street and asks one point at a time (`parked-cars.ts`, a crossing car,
+ * a street name), so it stands on the street as `nearby-streets.ts`
+ * §`layOnDrawnGround` lays it. The row crossings and block boxes are copied
+ * out of the lent storage once, so the reader stays valid through the frame
+ * whatever else reads the ground in between; the mesh itself is lent, so not
+ * past the frame it was built in.
+ *
+ * One reader a mesh (#4355's review): the parked cars, the crossing cars and
+ * the street names of one frame share it, and the copies and the pass over
+ * the ground's vertices are made once a frame, not once a reader.
+ */
+export function groundHeightReader(mesh: TerrainMesh): (x: number, z: number) => number {
+  const known = readers.get(mesh);
+  if (known !== undefined) return known;
+  const across = Float64Array.from(rowCrossings(mesh));
+  const fanned = Uint8Array.from(fannedPairs(mesh));
+  const bounds = Float64Array.from(blockBounds(mesh));
+  const reader = (x: number, z: number): number => groundTop(mesh, across, fanned, bounds, x, z);
+  readers.set(mesh, reader);
+  return reader;
+}
+
+/**
+ * The height of the vertex of `mesh`'s edges nearest `(x, z)` — its first and
+ * last rows, its outermost column each side and its innermost, along the
+ * road's edge — or `NaN` for a mesh with no rows. #4355's review: for what is
+ * laid on the ground (`nearby-streets.ts` §`layOnDrawnGround`,
+ * §`drawnStreetGround`) where {@link groundHeightsUnder} finds nothing under
+ * it — past the ground's ends, beyond its last column, over the carriageway:
+ * the drawn ground's own height where it stops, and not a height read beside
+ * another pass of the route.
+ */
+export function groundEdgeHeightNear(mesh: TerrainMesh, x: number, z: number): number {
+  const { vertices, rows } = mesh;
+  let best = Number.POSITIVE_INFINITY;
+  let height = Number.NaN;
+  const consider = (vertex: number): void => {
+    const dx = (vertices[vertex * 3] as number) - x;
+    const dz = (vertices[vertex * 3 + 2] as number) - z;
+    const gap = dx * dx + dz * dz;
+    if (gap < best) {
+      best = gap;
+      height = vertices[vertex * 3 + 1] as number;
+    }
+  };
+  if (rows === 0) return height;
+  for (const row of rows === 1 ? [0] : [0, rows - 1]) {
+    for (let vertex = row * 2 * COLUMNS; vertex < (row + 1) * 2 * COLUMNS; vertex += 1) {
+      consider(vertex);
+    }
+  }
+  for (let row = 1; row < rows - 1; row += 1) {
+    for (let side = 0; side < 2; side += 1) {
+      const first = (row * 2 + side) * COLUMNS;
+      consider(first);
+      consider(first + COLUMNS - 1);
+    }
+  }
+  return height;
+}
+
 /**
  * A building's outline in its own frame — #2761, as `settlements.ts`
  * §`STRUCTURE_FOOTPRINTS` writes one: `x` its half-width across, `back` and

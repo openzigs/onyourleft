@@ -20,7 +20,8 @@ import type { StreetFeature } from '@onyourleft/map-features';
 
 import { footprintPlans } from './footprint-buildings';
 import { buildingBeside, rectangleBeside, ringBeside } from './footprint-fixtures-testing';
-import { landClassMask } from './land-class';
+import { landClassMask, NO_LAND_CLASS } from './land-class';
+import { terrainCorridor } from './landform';
 import { mappedBuildingsOf } from './mapped-buildings';
 import {
   MOVING_CAR_CLEAR_METRES,
@@ -42,6 +43,7 @@ import {
   sceneFrame,
   type SceneInput,
 } from './scene';
+import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import type { SceneryCyclist } from './scenery-cyclists';
 import { atStartLine, type GameState } from './simulation';
@@ -160,7 +162,19 @@ function placedAt(input: SceneInput): Placed {
   return {
     rider: own,
     cyclists: placedCyclists(input, corridor, riders),
-    cars: placedMovingCars(input, corridor, riders),
+    cars: placedMovingCars(
+      input,
+      corridor,
+      riders,
+      // The ground `sceneFrame` builds from the same corridor (#4349).
+      terrainCorridor(
+        input.profile,
+        input.origin,
+        corridor,
+        scatterSeed(input.profile),
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+    ),
   };
 }
 

@@ -3286,6 +3286,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`footprint-buildings.ts` rule 3b). `streetRibbon` names
                         no route: #2903's open world draws with it.
                         Lever `-nearby-streets`, page `town=streets`.
+                        ⚠️ **Since #4349 laid on THIS FRAME's drawn ground**
+                        (§`layOnDrawnGround`, in place, a 2.5 cm hold), not
+                        beside the nearest stretch of the route
+                        (§`routeGround`), which may be a pass the frame does
+                        not draw: between the two legs of a doubled-back
+                        descent a street stood up to 270 m off the ground. A
+                        way out (`way-roads.ts`) too; a deck, a stub and the
+                        track keep the heights they were built at. A parked
+                        car, a crossing car and a street name read
+                        §`drawnStreetGround`, the same ground. A vertex with
+                        no ground under it (past the ground's ends, over the
+                        carriageway) carries the nearest drawn ground on,
+                        never its built height (#4355's review).
                         ⚠️ **Since #3106 only the streets near the road are
                         read**: this file and `cross-streets.ts`
                         §`mappedJunctions` skip every segment off the road's
