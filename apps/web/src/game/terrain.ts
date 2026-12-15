@@ -50,8 +50,11 @@
  */
 
 import {
+  degreesLatitude,
+  degreesLongitude,
   distanceOnRoute,
   elevationAt,
+  geographicPosition,
   gradeAt,
   positionAt,
   type GeographicPosition,
@@ -551,6 +554,26 @@ export function localGroundPosition(
     x: (origin.longitude - position.longitude) * metresPerDegreeLongitude,
     z: (position.latitude - origin.latitude) * METRES_PER_DEGREE_LATITUDE,
   };
+}
+
+/**
+ * Where `(x, z)` in `origin`'s local metres is on the earth — #4364:
+ * {@link localGroundPosition}'s inverse, the arithmetic {@link reframedGround}
+ * does first. A course's junction node is found in local metres, from its
+ * corridor's streets, and handed to the scene as a position.
+ */
+export function geographicOfGround(
+  origin: CorridorOrigin,
+  x: number,
+  z: number,
+): GeographicPosition {
+  return geographicPosition(
+    degreesLatitude(origin.latitude + z / METRES_PER_DEGREE_LATITUDE),
+    degreesLongitude(
+      origin.longitude -
+        x / (METRES_PER_DEGREE_LATITUDE * Math.cos((origin.latitude * Math.PI) / 180)),
+    ),
+  );
 }
 
 /**

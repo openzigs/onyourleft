@@ -191,6 +191,7 @@ import {
 } from './nearby-streets';
 import { railTrack, railTrackAt } from './rail-track';
 import { TURNED_OFF_REACH_METRES, wayRoads, type WayReached } from './way-roads';
+import { courseJunctionsTurned } from './course-junctions';
 import { junctionSurfacesAt, type JunctionSurface, type TurnedJunction } from './junction-surface';
 import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
@@ -465,7 +466,9 @@ export interface SceneInput {
    * does not take. Each in view is drawn as the streets meeting there, each
    * arm to its own width, joined at a surface with rounded corners, and the
    * road's edge lines and centre line stop at its mouths
-   * (`junction-surface.ts`). Absent on every other ride.
+   * (`junction-surface.ts`). Absent on every other ride. A course ride with
+   * map data leaves it absent and has its own found from
+   * {@link worldCorridor}'s streets (`course-junctions.ts`, #4364).
    *
    * ⚠️ Optional the unsafe way round, like {@link waysOut}: with it gone a
    * junction turned through is one road bending again.
@@ -2784,7 +2787,9 @@ function waysReached(input: SceneInput, toMetres: number): readonly ReachedWay[]
 const NO_JUNCTION_SURFACES: readonly JunctionSurface[] = [];
 
 /**
- * The surfaces of the junctions of {@link SceneInput.junctionsTurned} that
+ * The surfaces of the junctions of {@link SceneInput.junctionsTurned} — or,
+ * on a course ride with map data, of those `course-junctions.ts` finds from
+ * its corridor's streets (#4364) — that
  * are near a rider at `riderDistance` — #3133: from `way-roads.ts`
  * §`TURNED_OFF_REACH_METRES` behind them, as far as the road turned off is
  * drawn back (#3123), to the view's reach ahead.
@@ -2795,16 +2800,30 @@ function junctionSurfacesInView(
   input: SceneInput,
   riderDistance: number,
 ): readonly JunctionSurface[] {
-  const junctions = input.junctionsTurned;
+  const fromMetres = riderDistance - TURNED_OFF_REACH_METRES;
+  const toMetres = riderDistance + VIEW_AHEAD_METRES;
+  const anchor = sceneryAnchor(input.profile);
+  // #4364: a course ride's, found from its corridor's mapped streets.
+  const junctions =
+    input.junctionsTurned ??
+    (input.worldCorridor === undefined || anchor !== undefined
+      ? undefined
+      : courseJunctionsTurned(
+          input.worldCorridor,
+          input.profile,
+          input.origin,
+          fromMetres,
+          toMetres,
+        ));
   if (junctions === undefined || junctions.length === 0) return NO_JUNCTION_SURFACES;
   return junctionSurfacesAt(
     input.profile,
     input.origin,
     junctions,
     // Both count ride distance from the view's first sample.
-    sceneryAnchor(input.profile)?.origin ?? 0,
-    riderDistance - TURNED_OFF_REACH_METRES,
-    riderDistance + VIEW_AHEAD_METRES,
+    anchor?.origin ?? 0,
+    fromMetres,
+    toMetres,
   );
 }
 
