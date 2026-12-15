@@ -3,6 +3,7 @@
 /**
  * `pnpm --filter @onyourleft/web presets:author -- --id <id> --name "<Name>" --group flat-or-rolling|climb --start <lat>,<lon> --end <lat>,<lon> [--via <lat>,<lon>]… [--loop] [--pedestrian] [--segment <id>:<Name>:<startMetres>:<endMetres>]…`
  * `pnpm --filter @onyourleft/web presets:author -- --redraw src/game/presets/data/<id>.json [--pedestrian]`
+ * `pnpm --filter @onyourleft/web presets:author -- --artefacts-only src/game/presets/data/<id>.json`
  *
  * Draws one built-in preset route — #4335, ADR 0112 D-7 — and writes it to
  * `src/game/presets/data/<id>.json`. **Run by a developer, by hand, never in
@@ -39,6 +40,10 @@
  *    ramped as one, from the outer end of the first to the outer end of the
  *    second: read the profile across such a place. **Never Copernicus-derived heights**,
  *    and never the in-app terrain archive, which mixes them in (D-7.3).
+ *    Then the elevation model's artefacts are interpolated across
+ *    (`artefacts.ts` §`removeArtefacts`, #4404): a step whose grade is more
+ *    than `ARTEFACT_EXCESS` off the grade of the 100 m round it, which the
+ *    trainer would feel as a sudden ramp the road does not have.
  * 4. **The file.** Read back through the app's own reader
  *    (`src/game/presets/preset-file.ts` §`parsePresetFile`) before it is
  *    written; no OSM id, no OSM name, no street name and no address goes in.
@@ -47,6 +52,12 @@
  * own points every {@link REDRAW_STOP_METRES} metres, keeps its name, group,
  * loop and segments, and draws it again, so a redraw after an archive refresh
  * is a reviewable diff with no stop written down anywhere.
+ *
+ * `--artefacts-only` reads a file already written and runs only step 3's
+ * artefact pass over its own heights. It reads no archive and no 3DEP, so the
+ * line, the length, the segments and the route's `inputsha256` stay as they
+ * were and only heights change: how the files drawn before #4404 were
+ * repaired.
  *
  * What it prints is lengths, counts and digests: the `sha256` of the file and
  * the `inputsha256` over every tile read and every 3DEP answer, which the
@@ -85,6 +96,7 @@ import {
   type StreetReading,
 } from '../circuits/author-circuit';
 import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
+import { removeArtefacts, steepestExcess } from './artefacts';
 import { densifyLine, drawLine, stopsAlong, tilesRound } from './line';
 
 /**
@@ -258,6 +270,7 @@ export function drawPreset(
 export interface AuthorIo {
   readonly readStreets: typeof readStreets;
   readonly sampleHeights: typeof sampleHeights;
+  readonly readFile: (path: string) => Promise<string>;
   readonly writeFile: (path: string, text: string) => Promise<void>;
   readonly print: (text: string) => void;
 }
@@ -265,13 +278,80 @@ export interface AuthorIo {
 const NETWORK: AuthorIo = {
   readStreets,
   sampleHeights,
+  readFile: (path) => readFile(path, 'utf8'),
   writeFile: (path, text) => writeFile(path, text),
   print: (text) => {
     process.stdout.write(text);
   },
 };
 
+/** How many times {@link writtenHeights} runs the pass over its own rounded answer, at most. */
+const SETTLE_ROUNDS = 8;
+
+/**
+ * The heights as written: the artefact pass (`artefacts.ts`, #4404), each
+ * rounded to 0.1 m, and the pass again over the rounded heights until it has
+ * nothing left to do — rounding can tip a step just over the bound — so a
+ * written file is one the pass leaves as it is. `along` is the distance along
+ * the written points, and `repaired` counts every stretch rewritten.
+ */
+export function writtenHeights(
+  heights: readonly number[],
+  along: readonly number[],
+): { readonly heights: readonly number[]; readonly repaired: number } {
+  let current = heights;
+  let repaired = 0;
+  for (let rounds = 0; rounds < SETTLE_ROUNDS; rounds += 1) {
+    const pass = removeArtefacts(current, along);
+    current = pass.heights.map((height) => round(height, 1));
+    repaired += pass.repaired;
+    if (pass.repaired === 0) break;
+  }
+  return { heights: current, repaired };
+}
+
+/** What the artefact pass did, as a line to print: a count and a percentage, no coordinate. */
+function artefactLine(
+  repaired: number,
+  heights: readonly number[],
+  along: readonly number[],
+): string {
+  const { excess } = steepestExcess(heights, along);
+  return (
+    `artefacts interpolated across: ${String(repaired)}; the steepest step is now ` +
+    `${(Math.abs(excess) * 100).toFixed(1)} % off the 100 m round it\n`
+  );
+}
+
+/** `--artefacts-only`: the artefact pass over a written file's own heights, and nothing else. */
+async function artefactsOnly(path: string, io: AuthorIo): Promise<number> {
+  const file = parsePresetFile(JSON.parse(await io.readFile(path)));
+  const along = distancesAlong(file.points);
+  const { heights, repaired } = writtenHeights(
+    file.points.map((point) => point[2]),
+    along,
+  );
+  const points: PresetPoint[] = file.points.map(
+    ([latitude, longitude], at) => [latitude, longitude, heights[at] as number] as const,
+  );
+  const written = serialisePreset({ ...file, points });
+  parsePresetFile(JSON.parse(written), file.id);
+  await io.writeFile(path, written);
+  io.print(
+    artefactLine(repaired, heights, along) +
+      `wrote ${file.id}: only its heights; no archive and no 3DEP read\n` +
+      `sha256 ${createHash('sha256').update(written).digest('hex')}\n`,
+  );
+  return 0;
+}
+
 export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Promise<number> {
+  const only = argv.indexOf('--artefacts-only');
+  if (only >= 0) {
+    const path = argv[only + 1];
+    if (path === undefined) throw new Error('arguments: --artefacts-only must name a preset file');
+    return artefactsOnly(path, io);
+  }
   const args = await parseArguments(argv);
   const frame = args.stops[0] as CorridorFrame;
   const read = await io.readStreets(
@@ -284,10 +364,13 @@ export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Pro
   io.print(`line: ${drawn.lengthMetres.toFixed(0)} m through ${String(args.stops.length)} stops\n`);
   const places = drawn.places;
   const sampled = await io.sampleHeights(places, read.digest);
-  const heights = bridgeHeights(sampled.heights, drawn.bridge);
-  const points: PresetPoint[] = places.map(
-    (each, at) =>
-      [round(each.latitude, 6), round(each.longitude, 6), round(heights[at] as number, 1)] as const,
+  const flat: PresetPoint[] = places.map(
+    (each) => [round(each.latitude, 6), round(each.longitude, 6), 0] as const,
+  );
+  const along = distancesAlong(flat);
+  const { heights, repaired } = writtenHeights(bridgeHeights(sampled.heights, drawn.bridge), along);
+  const points: PresetPoint[] = flat.map(
+    ([latitude, longitude], at) => [latitude, longitude, heights[at] as number] as const,
   );
   const file: PresetFile = {
     format: PRESET_FILE_FORMAT,
@@ -312,7 +395,8 @@ export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Pro
     if (rise > 0) climb += rise;
   }
   io.print(
-    `wrote ${args.id}: ${String(file.lengthMetres)} m, ${String(points.length)} points, ` +
+    artefactLine(repaired, heights, along) +
+      `wrote ${args.id}: ${String(file.lengthMetres)} m, ${String(points.length)} points, ` +
       `about ${climb.toFixed(0)} m of climbing, ${String(file.segments.length)} segments, ` +
       `${String(Buffer.byteLength(written))} bytes, 3DEP resolution ${String(sampled.resolution)} m\n` +
       `sha256 ${createHash('sha256').update(written).digest('hex')}\n` +

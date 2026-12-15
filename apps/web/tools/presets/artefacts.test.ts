@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The artefact pass over a preset's heights — #4404. Every profile here is
+ * arithmetic, a road of so many metres with heights a function of distance
+ * along it, so no test reads a real road's heights; `shipped-steps.test.ts`
+ * reads the shipped files.
+ */
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  ARTEFACT_EXCESS,
+  ARTEFACT_LONGEST_METRES,
+  removeArtefacts,
+  RETURN_METRES,
+  steepestExcess,
+  stepExcesses,
+} from './artefacts';
+
+/** Points every `spacing` metres over `length` metres, and the heights `height` gives them. */
+function road(
+  length: number,
+  height: (along: number) => number,
+  spacing = 12,
+): { readonly along: number[]; readonly heights: number[] } {
+  const along: number[] = [];
+  for (let at = 0; at <= length; at += spacing) along.push(at);
+  return { along, heights: along.map(height) };
+}
+
+/** A steady 5 % climb from 500 m. */
+const climb = (along: number): number => 500 + 0.05 * along;
+
+/** Every height on `line`; or, given a `within`, no further from it than that, every step in bounds. */
+function expectOn(
+  heights: readonly number[],
+  along: readonly number[],
+  line: (along: number) => number,
+  within?: number,
+): void {
+  heights.forEach((height, at) => {
+    const label = `the height at ${String(along[at])} m`;
+    const expected = line(along[at] as number);
+    if (within === undefined) expect(height, label).toBeCloseTo(expected, 6);
+    else expect(Math.abs(height - expected), label).toBeLessThanOrEqual(within + 1e-9);
+  });
+  if (within !== undefined) {
+    expect(Math.abs(steepestExcess(heights, along).excess)).toBeLessThanOrEqual(ARTEFACT_EXCESS);
+  }
+}
+
+describe('stepExcesses — #4404', () => {
+  it('holds each step against the 100 m round it, and a steady grade has no excess', () => {
+    const { along, heights } = road(1200, climb);
+    const excesses = stepExcesses(heights, along);
+    expect(excesses).toHaveLength(heights.length);
+    for (const excess of excesses) expect(excess).toBeCloseTo(0, 9);
+  });
+
+  it('takes a step shorter than the 10 m grid as 10 m long, as the trainer rides it', () => {
+    const along = [0, 50, 100, 101, 150, 200];
+    const heights = [0, 0, 0, 1.2, 1.2, 1.2];
+    // 1.2 m over a 1 m step is 120 %, but over the 10 m grid the game rides it on, 12 %.
+    const excess = stepExcesses(heights, along)[3] as number;
+    expect(excess).toBeLessThan(0.12);
+    expect(excess).toBeGreaterThan(0.1);
+  });
+});
+
+describe('removeArtefacts — #4404', () => {
+  it('interpolates across a stretch the model raised between two jumps, forward', () => {
+    // A 600 m stretch sampled 20 m above the road, from 900 to 1500 m.
+    const { along, heights } = road(3000, (at) => climb(at) + (at > 900 && at < 1500 ? 20 : 0));
+    const out = removeArtefacts(heights, along);
+    expectOn(out.heights, along, climb);
+    expect(out.repaired).toBeGreaterThan(0);
+    expect(Math.abs(steepestExcess(out.heights, along).excess)).toBeLessThanOrEqual(
+      ARTEFACT_EXCESS,
+    );
+  });
+
+  it('takes out a one-point spike and a one-point dip, and touches nothing else', () => {
+    const { along, heights } = road(2000, climb);
+    heights[40] = (heights[40] as number) + 4;
+    heights[100] = (heights[100] as number) - 3;
+    const out = removeArtefacts(heights, along);
+    expectOn(out.heights, along, climb);
+    expect(out.repaired).toBe(2);
+  });
+
+  it('takes out a hump with a sharp edge and a slow return, to where it is back within 1 m', () => {
+    // Up 15 m in one step at 1000 m, back down to the road over the next 300 m.
+    const hump = (at: number): number =>
+      at > 1000 && at < 1300 ? 15 * (1 - (at - 1000) / 300) : 0;
+    const { along, heights } = road(3000, (at) => climb(at) + hump(at));
+    const out = removeArtefacts(heights, along);
+    expectOn(out.heights, along, climb, RETURN_METRES);
+    // The road before the edge keeps every height it had.
+    along.forEach((metres, at) => {
+      if (metres <= 1000) expect(out.heights[at]).toBe(heights[at]);
+    });
+  });
+
+  it('reads backward for a drift that comes back in one step, which nothing ahead can end', () => {
+    // Away from the road over 300 m, then back onto it in one step at 1300 m.
+    const drift = (at: number): number => (at > 1000 && at < 1300 ? 15 * ((at - 1000) / 300) : 0);
+    const { along, heights } = road(3000, (at) => climb(at) - drift(at));
+    expectOn(removeArtefacts(heights, along).heights, along, climb, RETURN_METRES);
+  });
+
+  it('carries the grade beside it out to a first or a last point that samples the wrong ground', () => {
+    const { along, heights } = road(2000, climb);
+    heights[0] = (heights[0] as number) + 3.5;
+    heights[heights.length - 1] = (heights.at(-1) as number) - 4;
+    expectOn(removeArtefacts(heights, along).heights, along, climb);
+  });
+
+  it('spreads a step that never comes back over 50 m either side, and no further', () => {
+    // A road that is level, then 5 m higher and level again: no point within
+    // ARTEFACT_LONGEST_METRES either way is back on either side's line.
+    const length = 4 * ARTEFACT_LONGEST_METRES;
+    const step = (at: number): number => (at >= length / 2 ? 5 : 0);
+    const { along, heights } = road(length, step, 10);
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(1);
+    const changed = along.filter((_, at) => out.heights[at] !== heights[at]);
+    expect(Math.min(...changed)).toBeGreaterThanOrEqual(length / 2 - 60);
+    expect(Math.max(...changed)).toBeLessThanOrEqual(length / 2 + 60);
+    expect(Math.abs(steepestExcess(out.heights, along).excess)).toBeLessThanOrEqual(
+      ARTEFACT_EXCESS,
+    );
+  });
+
+  it('never flattens a real ramp: a 20 % pitch out of a 3 % road, all at once, is left as it is', () => {
+    const pitch = (at: number): number => (at < 1000 ? 0.03 * at : 30 + 0.2 * (at - 1000));
+    const { along, heights } = road(1500, pitch);
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(0);
+    expect(out.heights).toStrictEqual(heights);
+  });
+
+  it('ends on a profile of nothing but noise, with every step in bounds', () => {
+    const { along, heights } = road(2000, (at) => ((at / 12) % 2 === 0 ? 0 : 6));
+    const out = removeArtefacts(heights, along);
+    expect(out.heights).toHaveLength(heights.length);
+    expect(Math.abs(steepestExcess(out.heights, along).excess)).toBeLessThanOrEqual(
+      ARTEFACT_EXCESS,
+    );
+  });
+
+  it('refuses heights and distances of different lengths', () => {
+    expect(() => removeArtefacts([1, 2, 3], [0, 10])).toThrow(/same length/);
+  });
+});

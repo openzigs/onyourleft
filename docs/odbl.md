@@ -204,7 +204,8 @@ authoring script are #4335's; the ten route files are #4336 to #4345.
   `apps/web/src/game/presets/data/` (format `onyourleft-preset`, `presets/preset-file.ts`): the
   route's line, point to point or a closed loop, drawn on the project's own archive's streets by
   `apps/web/tools/presets/author-preset.ts` (run by hand, never in CI); its heights from USGS 3DEP,
-  never Copernicus; its real name; and its trainer segments as start and end distances along the
+  never Copernicus, with the elevation model's artefact steps interpolated across
+  (`tools/presets/artefacts.ts`, #4404); its real name; and its trainer segments as start and end distances along the
   same line, not a second copy of the points. No corridor, no OSM identifier, no street name, no
   address. Committed, named in `ASSETS.toml` with a digest each, and shipped inside the app, each
   file a chunk of its own loaded when the game first lists them, precached for offline use.
