@@ -1079,7 +1079,10 @@ export const RIDE_ENDED_LABEL: Readonly<Record<RideEndedAs, string>> = {
  * loaded and only the route's map data still being read, a second way is
  * offered beside it, after it in the focus order — the owner's ruling of
  * 2026-12-14 on PR #4402. The two refs are the buttons', so `GameView` can move
- * focus off the second before it goes (WCAG 2.4.3, PR #4402's review).
+ * focus off the second before it goes (WCAG 2.4.3, PR #4402's review). The
+ * third is the sentence's, focusable only from script, where focus goes when
+ * the second was pressed: nothing there can be pressed again by a held key
+ * (the review of 18d956482).
  */
 function RealisticLoading({
   simpleOffered,
@@ -1088,6 +1091,7 @@ function RealisticLoading({
   onWithoutScenery,
   simpleRef,
   sceneryRef,
+  statusRef,
 }: {
   readonly simpleOffered: boolean;
   readonly sceneryOffered: boolean;
@@ -1095,10 +1099,13 @@ function RealisticLoading({
   readonly onWithoutScenery: () => void;
   readonly simpleRef: RefObject<HTMLButtonElement | null>;
   readonly sceneryRef: RefObject<HTMLButtonElement | null>;
+  readonly statusRef: RefObject<HTMLParagraphElement | null>;
 }): JSX.Element {
   return (
     <div className="oyl-game__loading">
-      <p role="status">{REALISTIC_LOADING_TEXT}</p>
+      <p role="status" tabIndex={-1} ref={statusRef}>
+        {REALISTIC_LOADING_TEXT}
+      </p>
       <progress aria-label={REALISTIC_LOADING_TEXT} />
       {simpleOffered ? (
         <button type="button" className="oyl-button" onClick={onSimple} ref={simpleRef}>
@@ -2427,6 +2434,7 @@ function GameScreen({
   /** The loading screen's two buttons, for the focus move as the second goes. */
   const simpleButtonRef = useRef<HTMLButtonElement | null>(null);
   const sceneryButtonRef = useRef<HTMLButtonElement | null>(null);
+  const loadingStatusRef = useRef<HTMLParagraphElement | null>(null);
   /**
    * Stage 2 of the wait: the ride is built and the loop runs, and the ride
    * has NOT started — #4362. While this is set the loop builds and prepares
@@ -4083,13 +4091,17 @@ function GameScreen({
           held = worldWait();
           worldWaitRef.current = held;
           // PR #4402's review (WCAG 2.4.3): *Start without scenery* goes and
-          // the screen stays, so focus on it moves to *Start in the simple
-          // world*, which stays, rather than dropping to the page.
+          // the screen stays, so focus on it moves rather than dropping to
+          // the page. When the read answered, to *Start in the simple world*,
+          // which stays. When the button was pressed, to the screen's
+          // sentence instead (the review of 18d956482): on the simple world's
+          // button, a held Enter's repeat would press it and switch the ride.
           if (
             sceneryButtonRef.current !== null &&
             document.activeElement === sceneryButtonRef.current
           ) {
-            simpleButtonRef.current?.focus();
+            if (ended.kind === 'loaded') simpleButtonRef.current?.focus();
+            else loadingStatusRef.current?.focus();
           }
           setWorldLoading((shown) =>
             shown === undefined ? shown : { ...shown, onlyScenery: false },
@@ -7021,6 +7033,7 @@ function GameScreen({
         }}
         simpleRef={simpleButtonRef}
         sceneryRef={sceneryButtonRef}
+        statusRef={loadingStatusRef}
       />
     );
   if (!onTheStage && loading !== null) {

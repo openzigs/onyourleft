@@ -477,6 +477,59 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
     expect(document.activeElement).toBe(simple);
   });
 
+  // The review of 18d956482, from here on.
+  it('moves no focus the rider left elsewhere when the read answers', async () => {
+    prepareHeld = true;
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeDefined();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await pump(4);
+    expect(loadingShown()).toBe(true);
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it('puts focus on the screen’s sentence when pressed, on no button and not on the page', async () => {
+    prepareHeld = true;
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    const scenery = buttonNamed(START_WITHOUT_SCENERY_TEXT);
+    scenery?.focus();
+    expect(document.activeElement).toBe(scenery);
+    await actAndSettle(() => scenery?.click());
+    await pump(4);
+    // Stage 2 waits on the first frame, with the simple world still offered.
+    expect(loadingShown()).toBe(true);
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    const focused = document.activeElement;
+    expect(focused?.tagName).not.toBe('BUTTON');
+    expect(focused).not.toBe(document.body);
+    expect(focused?.getAttribute('role')).toBe('status');
+    expect(focused?.textContent).toBe(REALISTIC_LOADING_TEXT);
+  });
+
+  it('is not undone by a held Enter’s repeat: pressing what has focus again keeps the realistic world', async () => {
+    prepareHeld = true;
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    const scenery = buttonNamed(START_WITHOUT_SCENERY_TEXT);
+    scenery?.focus();
+    await actAndSettle(() => scenery?.click());
+    await pump(2);
+    expect(builtFor).toEqual(['realistic']);
+    // A key's repeat activates whatever now has focus.
+    await actAndSettle(() => (document.activeElement as HTMLElement | null)?.click());
+    await pump(6);
+    expect(builtFor).toEqual(['realistic']);
+    expect(loadingShown()).toBe(true);
+  });
+
   it('is not offered on a later ride by an earlier ride’s world arriving late', async () => {
     await pressRide();
     // Ride 1 leaves for the simple world before its realistic world arrives.
