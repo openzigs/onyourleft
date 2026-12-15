@@ -35,6 +35,7 @@ import {
   REALISTIC_LOADING_TEXT,
   SIMPLE_WORLD_OFFERED_AFTER_MS,
   START_SIMPLE_TEXT,
+  START_WITHOUT_SCENERY_TEXT,
 } from './realistic-start';
 import { writeRealisticWorldChoice } from './world-preference';
 
@@ -98,13 +99,29 @@ afterEach(() => {
   localStorage.clear();
 });
 
-async function pressRide(): Promise<void> {
+/**
+ * #4367: a port whose route's map data never arrives, and a renderer whose
+ * world has loaded — the screen waits on the read alone.
+ */
+const READING: GamePort = {
+  ...PORT,
+  loadWorldCorridor: (_route, _signal, progress) => {
+    progress({ kind: 'reading', done: 1, of: 40 });
+    return new Promise(() => undefined);
+  },
+};
+const LOADED: GameRenderer = {
+  loadRealisticWorld: () => Promise.resolve({ loaded: true }),
+  create: (canvas, settings) => WAITING.create(canvas, settings),
+};
+
+async function pressRide(port = PORT, renderer = WAITING): Promise<void> {
   // In a `main` under the route's title, as the app shell mounts every route:
   // the audit walks the whole document.
   mounted = await mount(
     <main>
       <h1>Ride</h1>
-      <GameView port={PORT} renderer={() => Promise.resolve(WAITING)} now={() => 0} />
+      <GameView port={port} renderer={() => Promise.resolve(renderer)} now={() => 0} />
     </main>,
   );
   await settle();
@@ -145,5 +162,21 @@ describe('the realistic world’s loading screen — #4362', () => {
     expect(violations, formatViolations(violations)).toEqual([]);
     const reachable = keyboardReachableElements(document);
     expect(reachable.map((each) => accessibleName(each))).toEqual([START_SIMPLE_TEXT]);
+  });
+
+  it('passes the audit with both ways off offered, the simple world first in the focus order — PR #4402', async () => {
+    await pressRide(READING, LOADED);
+    await act(async () => {
+      offers.shift()?.();
+      await Promise.resolve();
+    });
+    await settle();
+    const violations = auditAccessibility(document);
+    expect(violations, formatViolations(violations)).toEqual([]);
+    const reachable = keyboardReachableElements(document);
+    expect(reachable.map((each) => accessibleName(each))).toEqual([
+      START_SIMPLE_TEXT,
+      START_WITHOUT_SCENERY_TEXT,
+    ]);
   });
 });
