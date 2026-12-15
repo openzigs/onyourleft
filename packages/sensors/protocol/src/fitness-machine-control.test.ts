@@ -948,6 +948,88 @@ describe('the link dropping mid-ERG', () => {
     });
   });
 
+  // 2026-12-15: a link that drops, or a client closed, while the GATT write
+  // itself is still open. The drop cancels the procedure timeout, so it is the
+  // answer's rejection that has to end the wait on the write.
+  describe('while the GATT write itself is still open', () => {
+    /** A channel whose next write is held open until `settle` is called. */
+    function openWriteMachine() {
+      let hold: { settle?: (outcome: 'resolve' | 'reject') => void } | undefined;
+      const trainer = createTrainerControl(
+        {
+          ...machine.channel,
+          writeControlPoint: (value) => {
+            if (hold === undefined) return machine.channel.writeControlPoint(value);
+            const holding = hold;
+            return new Promise<void>((resolve, reject) => {
+              holding.settle = (outcome) => {
+                if (outcome === 'resolve') resolve();
+                else reject(new Error('the link went while the write was open'));
+              };
+            });
+          },
+        },
+        { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+      );
+      return {
+        trainer,
+        holdNextWrite: () => {
+          hold = {};
+          return {
+            settle: (outcome: 'resolve' | 'reject') => {
+              hold?.settle?.(outcome);
+            },
+            release: () => {
+              hold = undefined;
+            },
+          };
+        },
+      };
+    }
+
+    it.each([
+      ['the write rejects after the drop', 'reject'],
+      ['the write never settles after the drop', 'never'],
+    ] as const)('%s: the procedure ends and the next call goes through', async (_name, then) => {
+      const open = openWriteMachine();
+      await open.trainer.requestControl();
+      const held = open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.linkLost();
+      // A stack reports the failed write after the drop, not with it.
+      await inFlight();
+      if (then === 'reject') held.settle('reject');
+      held.release();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      open.trainer.linkRestored();
+      await open.trainer.requestControl();
+      await open.trainer.setSimulationParameters({ grade: gradePercent(2) });
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+
+    it('the write never settles after close: the procedure ends', async () => {
+      const open = openWriteMachine();
+      await open.trainer.requestControl();
+      open.holdNextWrite();
+      const pending = open.trainer.setSimulationParameters({ grade: gradePercent(4) });
+      await inFlight();
+
+      open.trainer.close();
+
+      await expect(pending).rejects.toSatisfy((error: unknown) =>
+        isSensorError(error, 'not-connected'),
+      );
+      // Vitest fails the run on a rejection nothing handled.
+      await inFlight();
+    });
+  });
+
   it('refuses every later setpoint until control is requested again', async () => {
     const trainer = control({ reacquireControl: false });
     await trainer.requestControl();
