@@ -95,6 +95,7 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
       'scenery.farPeople',
       'scenery.parkedCars',
       'scenery.fieldLife',
+      'scenery.signalPosts',
     ],
   },
   {
@@ -139,6 +140,7 @@ const STEPS: readonly { readonly to: string; readonly sheds: readonly string[] }
       'scenery.farPeople',
       'scenery.parkedCars',
       'scenery.fieldLife',
+      'scenery.signalPosts',
       'nearestTrees',
       'mappedBuildingReach',
     ],
@@ -304,6 +306,7 @@ const BELT_RUNGS: Readonly<Record<string, readonly string[] | { readonly core: s
   ParkDressingBelt: ['scenery.parkDressing'],
   ParkedCarBelt: ['scenery.parkedCars'],
   FieldLifeBelt: ['scenery.fieldLife'],
+  SignalPostBelt: ['scenery.signalPosts'],
   PeopleBelt: ['scenery.farPeople', 'scenery.sceneryCyclists'],
   RealisticRiderBelt: ['scenery.sceneryCyclists'],
   // What no rung sheds.

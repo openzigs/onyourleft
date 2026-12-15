@@ -66,6 +66,8 @@
  */
 
 import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 
 import {
   REALISTIC_BICYCLE_MAPS,
@@ -1727,62 +1729,51 @@ export const DOWNTOWN_KIT_SOURCE = {
 } as const;
 
 /**
- * The cows and sheep in the fields — #3286, the owner's ruling of 2026-11-28
- * on pull request #3384 (*"Replace the blocky cows, sheep and plain 8-sided
- * bales with real CC0 low-poly models"*), under ADR 0099 D-1: the cow and the
- * sheep of Quaternius's **Farm Animal Pack** (June 2018, seven animals).
+ * The cows and sheep in the fields — #3286, and since #4387 MODELLED by
+ * {@link FIELD_LIFE_SCRIPT} from the numbers committed in it: no pack, no
+ * download, nothing in the lock. From #3384 (the owner's ruling of 2026-11-28)
+ * until #4387 they were Quaternius's CC0 Farm Animal Pack's cow and sheep, cut
+ * to 560 triangles; on 2026-12-14 the owner judged them unrealistic (cows like
+ * folded paper on spike legs, far sheep like grey rocks) and asked for proper
+ * models. The pack's page stays in {@link QUATERNIUS_KIT_PAGES}, as admitted
+ * (ADR 0107), and nothing is taken from it.
  *
- * - `licencePage` is the pack's OWN page, whose details panel reads
- *   *"License CC0"* with a link to the CC0 1.0 deed, read on 2026-11-28.
- *   `realistic:fetch` reads it and refuses the pack unless it still says so.
- * - `page` is the pack's itch.io page, *"LowPoly Animated Animals"*, whose
- *   description reads *"6 Animated Animals … in FBX , OBJ and Blend format.
- *   CC0 License https://creativecommons.org/publicdomain/zero/1.0/"* and whose
- *   one download is `archive`. ⚠️ The names differ and the archive is the
- *   pack: its `Blends/`, `FBX/` and `OBJ/` hold the seven animals the pack's
- *   own page names (Cow, Horse, Llama, Pig, Pug, Sheep, Zebra), dated
- *   2018-06-08. The archive carries no licence file; the two pages state the
- *   grant. Quaternius's FAQ: *"none of the assets have any AI usage at all"*
- *   (ADR 0049 D-2, read for ADR 0099).
- * - The pack's own download, a shared Drive folder, answered *"Quota
- *   exceeded"* on 2026-11-28, as #3334 found for the kits. The archive was
- *   taken through itch.io's own free download, and is placed under
- *   `build/raw/<id>/`, unrenamed; its digest is in the lock.
- *
- * {@link FIELD_LIFE_SCRIPT} reads the two FBX files, never the pack's `.blend`
- * files, which can carry a script.
- *
- * ⚠️ **The bale is not the pack's.** No CC0 source ADR 0099 admits publishes
- * a round bale, of those read on 2026-11-28: this pack, the Ultimate
- * Animated Animal Pack, the Farm Buildings and Ultimate Crops packs, the
- * Medieval Village MegaKit and the Fantasy Props MegaKit (Quaternius), and
- * Poly Haven's models. The Medieval Village Pack has a `Hay.blend`, behind the
- * same exhausted Drive quota, and it is a `.blend`. So the script makes the
- * bale, and it is this repository's own work.
+ * ⚠️ **The bale was never the pack's.** No CC0 source ADR 0099 admits
+ * publishes a round bale, of those read on 2026-11-28: the Farm Animal Pack,
+ * the Ultimate Animated Animal Pack, the Farm Buildings and Ultimate Crops
+ * packs, the Medieval Village MegaKit and the Fantasy Props MegaKit
+ * (Quaternius), and Poly Haven's models. So the script has made the bale since
+ * #3384, and it is this repository's own work, as the animals now are.
  */
-export const FIELD_LIFE_SOURCE = {
-  id: 'quaternius-farm-animal-pack',
-  licencePage: 'https://quaternius.com/packs/farmanimal.html',
-  licencePhrase:
-    'License<div class="text-right"><a href="https://creativecommons.org/publicdomain/zero/1.0/" target="_blank" >CC0</a>',
-  page: 'https://quaternius.itch.io/lowpoly-animated-animals',
-  archive: 'Farm Animals Animated  by Quaternius.zip',
-  models: { cow: 'FBX/Cow.fbx', sheep: 'FBX/Sheep.fbx' },
-} as const;
+export const FIELD_LIFE_MODELLED_ON = '2026-12-14';
 
-/** One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s `<shape>`. */
+/**
+ * One shape as {@link FIELD_LIFE_SCRIPT} is told it: `process_field_life.py`'s
+ * `<shape>`, `name|kind|pose|coat|size|level|triangles`.
+ */
 export function fieldLifeShapeArgument(node: FieldLifeNode): string {
   if (node.kind === 'bale') {
-    return `${node.name}|made|lying|-|${String(BALE_SIZE.diameter)}|${String(FIELD_LIFE_SHAPE_TRIANGLES.bale)}`;
+    return `${node.name}|bale|lying|-|${String(BALE_SIZE.diameter)}|near|${String(FIELD_LIFE_SHAPE_TRIANGLES.bale)}`;
   }
   return [
     node.name,
-    FIELD_LIFE_SOURCE.models[node.kind],
+    node.kind,
     node.pose,
     node.coat,
     String(FIELD_LIFE_LENGTH_METRES[node.kind]),
+    node.level,
     String(FIELD_LIFE_SHAPE_TRIANGLES[node.level]),
   ].join('|');
+}
+
+/**
+ * The digest of a MODELLED output's input — #4387: the script itself, whose
+ * numbers are the model, read from this checkout. Its row's `inputsha256`.
+ */
+export function modelledDigest(script: string): string {
+  return createHash('sha256')
+    .update(readFileSync(fileURLToPath(new URL(script, import.meta.url))))
+    .digest('hex');
 }
 
 /** The picture {@link DOWNTOWN_KIT_SCRIPT} writes beside the kit's GLB, before `encode-ktx2.ts` — #3334. */
@@ -2096,23 +2087,6 @@ export const SOURCES: readonly AssetSource[] = [
       ],
     },
   },
-  // #3286: the cows and sheep in the fields (ADR 0099 D-1), taken through itch.io.
-  {
-    id: FIELD_LIFE_SOURCE.id,
-    licencePage: FIELD_LIFE_SOURCE.licencePage,
-    licencePhrase: FIELD_LIFE_SOURCE.licencePhrase,
-    licence: 'CC0-1.0',
-    author: 'Quaternius',
-    origin: {
-      from: 'placed',
-      host: 'itch.io',
-      issue: 3286,
-      downloadedBy: 'an agent of this repository under the owner’s ruling of 2026-11-28 on #3384',
-      archive: FIELD_LIFE_SOURCE.archive,
-      page: FIELD_LIFE_SOURCE.page,
-      members: Object.values(FIELD_LIFE_SOURCE.models).map((path) => ({ path })),
-    },
-  },
 ];
 
 /** The Blender version every derived asset was made with, and the one a re-run must use. */
@@ -2348,6 +2322,18 @@ export type OutputRecipe =
    * `inputsha256`.
    */
   | { readonly how: 'signs'; readonly ktx2: Ktx2Step }
+  /**
+   * A model this repository MAKES — #4387: its script builds it in Blender
+   * from the numbers committed in the script itself. No upstream input and
+   * nothing in the lock; the script is the input, and its digest
+   * ({@link modelledDigest}) is the row's `inputsha256`.
+   */
+  | {
+      readonly how: 'modelled';
+      readonly script: string;
+      /** The arguments after the output paths — which shapes, what budget. */
+      readonly args: readonly string[];
+    }
   /** Made by a Blender script: {@link inputDigest} of the source's locked files is its input. */
   | {
       readonly how: 'blender';
@@ -2506,6 +2492,12 @@ export const DRAW_SCRIPT = 'draw-bicycle-maps.ts';
  */
 export const DRAWN_FROM = 'this repository';
 
+/**
+ * What a modelled output's {@link OutputSpec.from} names: no {@link SOURCES}
+ * entry, because nothing was downloaded — #4387.
+ */
+export const MODELLED_FROM = 'this repository, modelled';
+
 /** The tools a drawn map is made with: the drawing runs under the repository's own Node. */
 export const DRAWN_TOOL = `Node.js 24 (.nvmrc), then ${PINNED_KTX}`;
 
@@ -2591,9 +2583,9 @@ export const EXPECTED_REPORTS: Readonly<Record<string, Readonly<Record<string, n
     sourceTriangles: 9567,
     repeatedTrianglesDropped: 0,
   },
-  // #3286: the field life's shapes. A run that lost a shape, or cut one
-  // differently, is not this one.
-  [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 3712 },
+  // #3286: the field life's shapes. A run that lost a shape, or modelled one
+  // differently (#4387), is not this one.
+  [REALISTIC_FIELD_LIFE]: { shapes: FIELD_LIFE_NODES.length, triangles: 6672 },
   [REALISTIC_DELIVERY_CAR]: {
     triangles: 1222,
     sourceTriangles: 1198,
@@ -2975,18 +2967,17 @@ export const OUTPUTS: readonly OutputSpec[] = [
     modified: `${String(KIT_PIECES.length)} facade pieces from ${String(downtownKitFiles().length)} of the kit's models (each named in inputs.lock.json; their names are too long to break on a narrow Credits screen), each read from its glTF: the faces nobody outside a building sees dropped (the kit's MI_InteriorWall, MI_FakeInterior, MI_InteriorFloor and MI_InteriorRoof), the roof piece stood upright, a door frame's opening closed with the kit's own door leaf or a pane of glass, its texture coordinates replaced by a projection straight onto the wall's plane into its cell of the pieces' atlas, a second set added that carries each face's colour class (wall, trim, accent or fixed), faces of no area dissolved and every face shaded flat, and its materials, pictures and vertex colours dropped; ${String(KIT_PIECES.filter((piece: KitPiece) => piece.mesh !== undefined).length)} of the pieces are another's mesh in a second cell of the atlas (the brick pieces walled in the kit's concrete) and have no mesh of their own; four are not the kit's: an awning, a sign band and a ladder made by this repository's script of a few boxes and quads, and a slab it lays under the kit's own railing; one mesh a piece named by its id, geometry and texture coordinates only, the picture in the atlas`,
     credit: { creator: 'Quaternius', url: DOWNTOWN_KIT_SOURCE.page },
   },
-  // #3286: the cows, the sheep and the bale in the fields (ADR 0099 D-1).
+  // #3286: the cows, the sheep and the bale in the fields; since #4387 all
+  // three modelled here, from the script's own numbers.
   {
     file: REALISTIC_FIELD_LIFE,
-    from: FIELD_LIFE_SOURCE.id,
+    from: MODELLED_FROM,
     recipe: {
-      how: 'blender',
+      how: 'modelled',
       script: FIELD_LIFE_SCRIPT,
       args: FIELD_LIFE_NODES.map(fieldLifeShapeArgument),
     },
-    // Kept short: the Credits screen lays it in a column (#2067's height case).
-    modified: `the pack's cow and sheep, held still head up or grazing, two cow coats and a fleece, cut to ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles, one colour a corner; the round bale is this repository's own`,
-    credit: { creator: 'Quaternius', url: FIELD_LIFE_SOURCE.page },
+    modified: `a cow and a sheep modelled from the numbers in the script, each part a loft of rings (body, neck, head, legs, ears, tail, udder), held still head up or grazing, two cow coats and a fleece, at most ${String(FIELD_LIFE_SHAPE_TRIANGLES.near)} triangles near and ${String(FIELD_LIFE_SHAPE_TRIANGLES.far)} far, one colour a corner; and a round bale`,
   },
 ];
 
@@ -3538,6 +3529,24 @@ export function assetRecord(file: string, lock: InputLock, sha256: string): Asse
       ['inputsha256', drawnDigest(output.recipe.map)],
       ['script', `${PIPELINE_DIRECTORY}${DRAW_SCRIPT}`],
       ['tool', DRAWN_TOOL],
+    ];
+  }
+  if (output.recipe.how === 'modelled') {
+    const script = `${PIPELINE_DIRECTORY}${output.recipe.script}`;
+    return [
+      ['path', `${OUTPUT_DIRECTORY}/${file}`],
+      [
+        'source',
+        `This repository, #4387 (https://github.com/openzigs/onyourleft/issues/4387) — modelled in Blender from the numbers in ${script}. Nothing was downloaded, scanned, traced, generated by a model or derived from another product's appearance (ADR 0009, ADR 0026 D-4)`,
+      ],
+      ['licence', 'CC0-1.0'],
+      ['read', FIELD_LIFE_MODELLED_ON],
+      ['sha256', sha256],
+      ['modified', output.modified ?? ''],
+      ['input', script],
+      ['inputsha256', modelledDigest(output.recipe.script)],
+      ['script', script],
+      ['tool', PINNED_BLENDER],
     ];
   }
   if (output.recipe.how === 'signs') {
