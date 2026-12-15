@@ -2501,17 +2501,17 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         starts; none in the tropics or with no hemisphere.
                         `scene.ts` asks about the road 40 m ahead, again per
                         16 m cell, and stands each on the frame's ground.
-                        Shapes since #3384's ruling: Quaternius's CC0 Farm
-                        Animal Pack cow and sheep and a pipeline-made bale,
-                        one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
+                        Shapes since #4387: a cow, a sheep and a bale the
+                        pipeline models from its script's numbers (Quaternius's
+                        pack from #3384), one GLB (`realistic-assets.ts` §`REALISTIC_FIELD_LIFE`,
                         nodes in `field-life-shapes.ts`, made by
                         `tools/realistic/blender/process_field_life.py`);
                         no shapes loaded, no belt. Shed at rung 2 with the
                         parked cars (`quality.ts` §`SCENERY_STOPS_AT`). Drawn by
                         `three-renderer.ts` §`FieldLifeBelt`: ONE merged mesh,
                         one call, inside `realistic-budget.ts`
-                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (6 120, the caps at
-                        `REALISTIC_TRIANGLES`' `animal` 600, `animal-far` 60
+                        §`REALISTIC_FIELD_LIFE_TRIANGLES` (11 880, the caps at
+                        `REALISTIC_TRIANGLES`' `animal` 1 200, `animal-far` 150
                         and `bale` 60) and §`REALISTIC_FIELD_LIFE_DRAW_CALLS`
                         (1). A mapped field's roadside gate stands where the
                         field starts past another mapped class (`settlements.ts`

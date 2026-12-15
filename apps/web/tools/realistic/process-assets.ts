@@ -120,7 +120,6 @@ import {
   alsoWritten,
   assetRecord,
   DOWNTOWN_KIT_SCRIPT,
-  FIELD_LIFE_SCRIPT,
   formatRecord,
   GENERATED_TREE_SCRIPT,
   generatedTreeMaps,
@@ -168,7 +167,7 @@ function blender(script: string, args: readonly string[]): string {
   return output;
 }
 
-/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847), the downtown kit's (#3334), or the farm animal pack's (#3286). */
+/** The input a script reads: a Poly Haven glTF, MakeHuman's directory, a texture's (#475), the car pack's (#2847) or the downtown kit's (#3334). */
 function inputFor(output: OutputSpec): string {
   if (output.from.startsWith('makehuman')) return join(RAW, output.from);
   if (
@@ -176,8 +175,7 @@ function inputFor(output: OutputSpec): string {
     (output.recipe.script === TEXTURE_SCRIPT ||
       output.recipe.script === HOUSE_SCRIPT ||
       output.recipe.script === VEHICLE_SCRIPT ||
-      output.recipe.script === DOWNTOWN_KIT_SCRIPT ||
-      output.recipe.script === FIELD_LIFE_SCRIPT)
+      output.recipe.script === DOWNTOWN_KIT_SCRIPT)
   ) {
     return join(RAW, output.from);
   }
@@ -256,6 +254,13 @@ function make(
     writeFileSync(picture, encodeRgbaPng(atlas));
     encodeKtx2(recipe.ktx2, picture, join(into, output.file));
     return { pixels: signAtlasDigest(atlas) };
+  }
+  if (recipe.how === 'modelled') {
+    // #4387: modelled from the script's own numbers, so no input directory.
+    const report = join(stage, `${output.file}.report.json`);
+    blender(recipe.script, [join(stage, output.file), report, ...recipe.args]);
+    copyFileSync(join(stage, output.file), join(into, output.file));
+    return JSON.parse(readFileSync(report, 'utf8')) as unknown;
   }
   if (recipe.how === 'wordmark') {
     // #966: keyed from the committed artwork, written as a PNG into the
