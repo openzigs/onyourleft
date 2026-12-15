@@ -21,6 +21,7 @@ import {
   type PresetFile,
 } from '../../src/game/presets/preset-file';
 import { artefactSteps, removeArtefacts } from './artefacts';
+import { writtenHeights } from './author-preset';
 
 const DATA = join(dirname(fileURLToPath(import.meta.url)), '../../src/game/presets/data');
 const IDS = readdirSync(DATA)
@@ -41,20 +42,106 @@ function read(id: string): {
   };
 }
 
+/** The height `metres` along, between the points either side of it; clamped at the ends. */
+function heightAt(heights: readonly number[], along: readonly number[], metres: number): number {
+  const after = along.findIndex((distance) => distance >= metres);
+  if (after < 0) return heights.at(-1) as number;
+  if (after === 0) return heights[0] as number;
+  const span = (along[after] as number) - (along[after - 1] as number);
+  const t = (metres - (along[after - 1] as number)) / span;
+  return (heights[after - 1] as number) * (1 - t) + (heights[after] as number) * t;
+}
+
 /** The steepest grade over any 100 m from `from` metres on, in steps of 5 m. */
 function steepestHundred(heights: readonly number[], along: readonly number[], from = 0): number {
-  const at = (metres: number): number => {
-    const after = along.findIndex((distance) => distance >= metres);
-    if (after <= 0) return heights[Math.max(after, 0)] as number;
-    const span = (along[after] as number) - (along[after - 1] as number);
-    const t = (metres - (along[after - 1] as number)) / span;
-    return (heights[after - 1] as number) * (1 - t) + (heights[after] as number) * t;
-  };
   let steepest = -Infinity;
   for (let metres = from; metres + 100 <= (along.at(-1) as number); metres += 5) {
-    steepest = Math.max(steepest, (at(metres + 100) - at(metres)) / 100);
+    steepest = Math.max(
+      steepest,
+      (heightAt(heights, along, metres + 100) - heightAt(heights, along, metres)) / 100,
+    );
   }
   return steepest;
+}
+
+/**
+ * Each step's grade, up or down, as the trainer rides it — over at least the
+ * 10 m grid — and how far it is off the grade of the 100 m round its middle
+ * (that 100 m clipped to the line). Measured here, from the heights alone, and
+ * not by `artefacts.ts`: these are the numbers the ceilings below bound.
+ */
+function stepMeasures(
+  heights: readonly number[],
+  along: readonly number[],
+): { readonly steepest: number; readonly furthestOff: number } {
+  const first = along[0] as number;
+  const last = along.at(-1) as number;
+  let steepest = 0;
+  let furthestOff = 0;
+  for (let k = 1; k < heights.length; k += 1) {
+    const length = (along[k] as number) - (along[k - 1] as number);
+    const grade = ((heights[k] as number) - (heights[k - 1] as number)) / Math.max(length, 10);
+    const middle = ((along[k] as number) + (along[k - 1] as number)) / 2;
+    const from = Math.max(first, middle - 50);
+    const to = Math.min(last, middle + 50);
+    const round =
+      to - from < 10
+        ? 0
+        : (heightAt(heights, along, to) - heightAt(heights, along, from)) / (to - from);
+    steepest = Math.max(steepest, Math.abs(grade));
+    furthestOff = Math.max(furthestOff, Math.abs(grade - round));
+  }
+  return { steepest, furthestOff };
+}
+
+/**
+ * Each route's ceilings, written down: the steepest single step, up or down,
+ * and the furthest a step may be off the 100 m round it, each a little over
+ * what the route's file has after the artefact pass of #4404. A change to the
+ * pass or the data that lets a step back over one moves a number here, which
+ * a reviewer has to approve. A real wall keeps its height: the ceilings are
+ * per route, not derived from the pass's rule.
+ */
+const CEILINGS: Readonly<
+  Record<string, { readonly step: number; readonly off: number; readonly why: string }>
+> = {
+  'brasstown-bald': { step: 0.24, off: 0.1, why: 'its real wall, 23.4 %; untouched by the pass' },
+  'central-park': { step: 0.08, off: 0.04, why: 'a park drive: 7.0 %, 3.4 off' },
+  'chuckanut-drive': {
+    step: 0.15,
+    off: 0.12,
+    why: '14.7 % at 28.8 km; 11.2 off',
+  },
+  'hurricane-ridge': {
+    step: 0.23,
+    off: 0.13,
+    why: '22.9 % at 14.4 km, which the pass of 7569c2ef5 left too; 12.9 off at 12.5 km, a level stretch into a 12 % pitch that does not come back within 200 m',
+  },
+  'kancamagus-highway': { step: 0.09, off: 0.06, why: '8.8 %; 5.5 off' },
+  'mount-blue-sky': { step: 0.13, off: 0.11, why: '12.3 %; 10.4 off' },
+  'mount-diablo': {
+    step: 0.18,
+    off: 0.08,
+    why: 'its real final pitch, 17.2 %; untouched by the pass',
+  },
+  'mount-lemmon': { step: 0.13, off: 0.08, why: '12.9 %; 7.0 off' },
+  'natchez-trace-parkway': { step: 0.12, off: 0.11, why: '11.1 %; 10.2 off' },
+  'tunnel-of-trees': { step: 0.12, off: 0.07, why: '11.2 %; 6.0 off; untouched by the pass' },
+};
+
+/** Model artefacts put on a route's heights: a 4 m spike, a 4 m dip and a hump two steps up and two down. */
+function withArtefacts(heights: readonly number[]): number[] {
+  const out = [...heights];
+  const quarter = Math.floor(out.length / 4);
+  const raise = (at: number, by: number): void => {
+    out[at] = (out[at] as number) + by;
+  };
+  raise(quarter, 4);
+  raise(2 * quarter, -4);
+  [2, 4, 2].forEach((by, at) => {
+    raise(3 * quarter + at, by);
+  });
+  return out;
 }
 
 describe('the shipped presets’ steepest single steps — #4404', () => {
@@ -72,6 +159,34 @@ describe('the shipped presets’ steepest single steps — #4404', () => {
       'tunnel-of-trees',
     ]);
   });
+
+  it('has written-down ceilings for exactly the ten', () => {
+    expect(Object.keys(CEILINGS).sort()).toStrictEqual(IDS);
+  });
+
+  it.each(IDS)('%s: no single step is over the route’s written-down ceilings', (id) => {
+    const { heights, along } = read(id);
+    const { steepest, furthestOff } = stepMeasures(heights, along);
+    const ceiling = CEILINGS[id];
+    expect(steepest, 'the steepest single step').toBeLessThanOrEqual(ceiling?.step ?? 0);
+    expect(furthestOff, 'the step furthest off its 100 m').toBeLessThanOrEqual(ceiling?.off ?? 0);
+  });
+
+  it.each(IDS)(
+    '%s: a spike, a dip and a hump put on its heights are written back under its ceilings',
+    (id) => {
+      const { heights, along } = read(id);
+      const spoilt = withArtefacts(heights);
+      const ceiling = CEILINGS[id];
+      // Each one alone is over every route's ceiling on the steepest step…
+      expect(stepMeasures(spoilt, along).steepest).toBeGreaterThan(ceiling?.step ?? 0);
+      // …and what the authoring script would write is back under both.
+      const written = writtenHeights(spoilt, along).heights;
+      const { steepest, furthestOff } = stepMeasures(written, along);
+      expect(steepest, 'the steepest single step').toBeLessThanOrEqual(ceiling?.step ?? 0);
+      expect(furthestOff, 'the step furthest off its 100 m').toBeLessThanOrEqual(ceiling?.off ?? 0);
+    },
+  );
 
   it.each(IDS)('%s: no step, up or down, is an artefact by the rule', (id) => {
     const { heights, along } = read(id);

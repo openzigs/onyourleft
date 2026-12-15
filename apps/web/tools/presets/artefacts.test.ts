@@ -141,6 +141,32 @@ describe('removeArtefacts — #4404', () => {
     expect(out.heights).toStrictEqual(heights);
   });
 
+  // Shapes too gradual on one side, or both, to leave the 50 m grade either
+  // side of their steepest step by more than the bound — the 50 m is set by
+  // their own other steps — so they are caught because they come back.
+  it.each([
+    ['a hump two steps up and two down', [1.0, 2.6, 1.0]],
+    ['a V-shaped dip two steps down and two up', [-1.0, -2.6, -1.0]],
+    ['a dip three steps down and two up', [-1.0, -2.0, -2.9, -1.2]],
+  ])('takes out %s, which comes back to the road within 200 m', (_, offsets) => {
+    const { along, heights } = road(2400, climb);
+    offsets.forEach((offset, at) => {
+      heights[100 + at] = (heights[100 + at] as number) + offset;
+    });
+    // At 1200 m, with a step over the bound against the 100 m round it.
+    expect(Math.abs(steepestExcess(heights, along).excess)).toBeGreaterThan(ARTEFACT_EXCESS);
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBeGreaterThan(0);
+    expect(artefactSteps(out.heights, along)).toStrictEqual([]);
+    expect(Math.abs(steepestExcess(out.heights, along).excess)).toBeLessThanOrEqual(
+      ARTEFACT_EXCESS,
+    );
+    // The road more than 200 m either side keeps every height it had.
+    along.forEach((metres, at) => {
+      if (Math.abs(metres - 1220) > 200) expect(out.heights[at]).toBe(heights[at]);
+    });
+  });
+
   // A change of grade carries on one side's grade, however sharp, so it is
   // not an artefact. Each turns at 1008 m, on a point (the 12 m spacing), so
   // the step either side of it is wholly on one grade: the sharpest the
@@ -148,6 +174,11 @@ describe('removeArtefacts — #4404', () => {
   it.each([
     ['a +14 % to −14 % crest', (at: number): number => 500 + 0.14 * (1008 - Math.abs(at - 1008))],
     ['a −14 % to +14 % valley', (at: number): number => 500 + 0.14 * Math.abs(at - 1008)],
+    [
+      'a 72 m ramp at 30 % up to a level top 300 m long, and the same down off it',
+      (at: number): number =>
+        500 + Math.min(0.3 * Math.max(0, at - 1008), 21.6, 0.3 * Math.max(0, 1452 - at)),
+    ],
     [
       'a level road that turns into a 30 % wall',
       (at: number): number => 500 + 0.3 * Math.max(0, at - 1008),
