@@ -653,6 +653,75 @@ describe('a procedure that is never answered', () => {
     expect(machine.writes).toHaveLength(3);
   });
 
+  it('reports a channel that throws rather than rejecting as a refusal, and cancels the timer', async () => {
+    const fire: Array<() => void> = [];
+    let throwing = false;
+    const trainer = createTrainerControl(
+      {
+        ...machine.channel,
+        writeControlPoint: (value) => {
+          if (throwing) throw new Error('the stack threw');
+          return machine.channel.writeControlPoint(value);
+        },
+      },
+      {
+        powerRange: POWER_RANGE,
+        scheduleTimeout: (_after, run) => {
+          fire.push(run);
+          return () => {
+            fire.splice(fire.indexOf(run), 1);
+          };
+        },
+      },
+    );
+    await trainer.requestControl();
+    throwing = true;
+
+    await expect(trainer.setSimulationParameters({ grade: gradePercent(5) })).rejects.toSatisfy(
+      (error: unknown) => isSensorError(error, 'control-rejected'),
+    );
+    // No timer is left to fire a rejection nobody awaits.
+    expect(fire).toHaveLength(0);
+  });
+
+  it('starts no write while the last one is open, even when its answer came first', async () => {
+    // A stack may deliver the indication before the write's own promise
+    // settles; the next procedure's GATT write must still wait for it.
+    const releases: Array<() => void> = [];
+    let holding = false;
+    const trainer = createTrainerControl(
+      {
+        ...machine.channel,
+        writeControlPoint: async (value) => {
+          await machine.channel.writeControlPoint(value);
+          if (holding) {
+            await new Promise<void>((resolve) => {
+              releases.push(resolve);
+            });
+          }
+        },
+      },
+      { powerRange: POWER_RANGE, scheduleTimeout: () => () => undefined },
+    );
+    await trainer.requestControl();
+    holding = true;
+
+    const first = trainer.setSimulationParameters({ grade: gradePercent(2) });
+    const second = trainer.setSimulationParameters({ grade: gradePercent(4) });
+    await inFlight();
+    // The first is answered, its write still open: the second has not begun.
+    expect(machine.writes).toHaveLength(2);
+    expect(releases).toHaveLength(1);
+
+    holding = false;
+    releases.splice(0).forEach((release) => {
+      release();
+    });
+    await first;
+    await second;
+    expect(machine.writes).toHaveLength(3);
+  });
+
   it('leaves the target UNKNOWN, because the machine may or may not have applied it', async () => {
     const fire: Array<() => void> = [];
     const trainer = control({

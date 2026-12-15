@@ -1034,6 +1034,10 @@ export function createTrainerControl(
     // ⚠️ Armed BEFORE the write, deliberately. A stack may dispatch the
     // indication before the write promise settles, and a client that subscribed
     // afterwards would wait for an answer it has already been given.
+    let timeUp = (): void => undefined;
+    const timedOut = new Promise<void>((resolve) => {
+      timeUp = resolve;
+    });
     const answered = new Promise<ControlResponse>((resolve, reject) => {
       const cancelTimeout =
         scheduleTimeout === undefined
@@ -1042,6 +1046,7 @@ export function createTrainerControl(
               if (pending?.resolve === resolve) {
                 pending = undefined;
               }
+              timeUp();
               reject(
                 fail(
                   'control-timed-out',
@@ -1054,24 +1059,24 @@ export function createTrainerControl(
       pending = { expectedOpCode, resolve, reject, cancelTimeout };
     });
 
-    // ⚠️ The write is raced against the answer, not awaited alone. The
-    // procedure timeout above is armed before the write, so it bounds the
-    // write as well as the indication: a GATT write that never settles would
-    // otherwise hold this procedure — and every later setpoint queued behind
-    // it — for the rest of the ride, with no fault for anyone to show. When
-    // the timeout fires, `answered` rejects, the race ends and the `await
-    // answered` below reports the timeout. A write left settling after that,
-    // or after an early indication, has nobody awaiting it.
-    const written = channel.writeControlPoint(bytes);
-    written.catch(() => undefined);
+    // ⚠️ The write is raced against the procedure timeout, and against
+    // nothing else. The timeout above is armed before the write, so it bounds
+    // the write as well as the indication: a GATT write that never settles
+    // would otherwise hold this procedure — and every later setpoint queued
+    // behind it — for the rest of the ride, with no fault for anyone to show.
+    // When it fires the race ends and the `await answered` below reports the
+    // timeout; a write left settling after that has nobody awaiting it.
+    //
+    // Not raced against the answer: an indication that beats the write's own
+    // promise would end the procedure with its GATT write still open, and the
+    // next procedure's write would overlap it on a stack that allows one GATT
+    // operation at a time. The call is inside the `try`, so a channel that
+    // throws rather than rejecting is still an ATT refusal, with the timer
+    // cancelled below.
     try {
-      await Promise.race([
-        written,
-        answered.then(
-          () => undefined,
-          () => undefined,
-        ),
-      ]);
+      const written = channel.writeControlPoint(bytes);
+      written.catch(() => undefined);
+      await Promise.race([written, timedOut]);
     } catch (cause) {
       // An ATT error — `CCCD Improperly Configured`, `Procedure Already In
       // Progress`, or a link that went while the write was in flight. FTMS
