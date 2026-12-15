@@ -36,6 +36,8 @@ import {
 
 import { mount, queryAll, settle, type Mounted } from '../testing/mount';
 
+import { endRideAnswer } from './end-ride-testing';
+
 import { GameView, type GamePort, type RidableRoute } from './GameView';
 import type { GameRenderer } from './port';
 import type { RealisticWorldOutcome } from './realistic-assets';
@@ -105,6 +107,8 @@ let pending: FrameRequestCallback[] = [];
 let nowMs = 0;
 let mounted: Mounted | undefined;
 let offers: (() => void)[] = [];
+/** Whether each view's `prepare` never answers, so stage 2 stays up for the test to look at. */
+let prepareHeld = false;
 
 function port(): GamePort {
   return {
@@ -136,7 +140,7 @@ function renderer(): GameRenderer {
       builtFor.push(settings.world);
       return {
         hasContext: true,
-        prepare: () => Promise.resolve(),
+        prepare: () => (prepareHeld ? new Promise<void>(() => undefined) : Promise.resolve()),
         render: () => undefined,
         setQuality: () => undefined,
         setRiderKit: () => undefined,
@@ -157,6 +161,7 @@ beforeEach(() => {
   pending = [];
   nowMs = 1_000_000;
   offers = [];
+  prepareHeld = false;
   localStorage.clear();
   writeRealisticWorldChoice(localStorage, true);
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
@@ -209,6 +214,12 @@ async function pressRide(): Promise<void> {
     await Promise.resolve();
   });
   await settle();
+}
+
+function rideButton(): HTMLButtonElement | undefined {
+  return queryAll<HTMLButtonElement>(mounted?.container ?? document, 'button').find((button) =>
+    (button.textContent ?? '').startsWith('Ride '),
+  );
 }
 
 async function actAndSettle(step: () => void): Promise<void> {
@@ -420,5 +431,70 @@ describe('Start without scenery — the owner’s ruling of 2026-12-14 on PR #44
     await pump(6);
     expect(inputs.length).toBeGreaterThan(before);
     for (const input of inputs) expect(input.worldCorridor).toBeUndefined();
+  });
+
+  // PR #4402's review, from here on.
+  it('ends no later wait when pressed in the render between the read answering and the button going', async () => {
+    prepareHeld = true;
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    const scenery = buttonNamed(START_WITHOUT_SCENERY_TEXT);
+    expect(scenery).toBeDefined();
+    await act(async () => {
+      reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR });
+      // Long enough for stage 1 to end on the answer and stage 2 to begin,
+      // inside one act, so nothing has been drawn again yet.
+      for (let tick = 0; tick < 50; tick += 1) await Promise.resolve();
+      expect(scenery?.isConnected).toBe(true);
+      scenery?.click();
+    });
+    await settle();
+    await pump(10);
+    // Stage 2 began on the corridor, and the press did not end it: the first
+    // frame is not prepared, so the ride has not started.
+    expect(created).toBe(1);
+    expect(inputs.length).toBeGreaterThan(0);
+    for (const input of inputs) expect(input.worldCorridor).toBe(CORRIDOR);
+    expect(loadingShown()).toBe(true);
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+  });
+
+  it('hands its focus to the simple world as it goes with the screen still up (WCAG 2.4.3)', async () => {
+    prepareHeld = true;
+    await pressRide();
+    await actAndSettle(() => world?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    const scenery = buttonNamed(START_WITHOUT_SCENERY_TEXT);
+    scenery?.focus();
+    expect(document.activeElement).toBe(scenery);
+    await actAndSettle(() => reads[0]?.answer({ kind: 'ready', corridor: CORRIDOR }));
+    await pump(4);
+    expect(loadingShown()).toBe(true);
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
+    const simple = buttonNamed(START_SIMPLE_TEXT);
+    expect(simple).toBeDefined();
+    expect(document.activeElement).toBe(simple);
+  });
+
+  it('is not offered on a later ride by an earlier ride’s world arriving late', async () => {
+    await pressRide();
+    // Ride 1 leaves for the simple world before its realistic world arrives.
+    const first = world;
+    await actAndSettle(() => offers.shift()?.());
+    await actAndSettle(() => buttonNamed(START_SIMPLE_TEXT)?.click());
+    await pump(6);
+    expect(loadingShown()).toBe(false);
+    await actAndSettle(() => buttonNamed('End ride')?.click());
+    await actAndSettle(() => endRideAnswer(document, 'End ride').click());
+    // Ride 2: its own world has not arrived.
+    await actAndSettle(() => rideButton()?.click());
+    expect(loadingShown()).toBe(true);
+    expect(world).not.toBe(first);
+    // Ride 1's world arrives now, and ride 2's twenty seconds pass.
+    await actAndSettle(() => first?.({ loaded: true }));
+    await actAndSettle(() => offers.shift()?.());
+    expect(buttonNamed(START_SIMPLE_TEXT)).toBeDefined();
+    expect(buttonNamed(START_WITHOUT_SCENERY_TEXT)).toBeUndefined();
   });
 });

@@ -35,6 +35,7 @@ import {
   useState,
   useSyncExternalStore,
   type JSX,
+  type RefObject,
 } from 'react';
 
 import {
@@ -1077,30 +1078,35 @@ export const RIDE_ENDED_LABEL: Readonly<Record<RideEndedAs, string>> = {
  * the wait has been long, and the wait goes on behind it. With the world
  * loaded and only the route's map data still being read, a second way is
  * offered beside it, after it in the focus order — the owner's ruling of
- * 2026-12-14 on PR #4402.
+ * 2026-12-14 on PR #4402. The two refs are the buttons', so `GameView` can move
+ * focus off the second before it goes (WCAG 2.4.3, PR #4402's review).
  */
 function RealisticLoading({
   simpleOffered,
   sceneryOffered,
   onSimple,
   onWithoutScenery,
+  simpleRef,
+  sceneryRef,
 }: {
   readonly simpleOffered: boolean;
   readonly sceneryOffered: boolean;
   readonly onSimple: () => void;
   readonly onWithoutScenery: () => void;
+  readonly simpleRef: RefObject<HTMLButtonElement | null>;
+  readonly sceneryRef: RefObject<HTMLButtonElement | null>;
 }): JSX.Element {
   return (
     <div className="oyl-game__loading">
       <p role="status">{REALISTIC_LOADING_TEXT}</p>
       <progress aria-label={REALISTIC_LOADING_TEXT} />
       {simpleOffered ? (
-        <button type="button" className="oyl-button" onClick={onSimple}>
+        <button type="button" className="oyl-button" onClick={onSimple} ref={simpleRef}>
           {START_SIMPLE_TEXT}
         </button>
       ) : null}
       {simpleOffered && sceneryOffered ? (
-        <button type="button" className="oyl-button" onClick={onWithoutScenery}>
+        <button type="button" className="oyl-button" onClick={onWithoutScenery} ref={sceneryRef}>
           {START_WITHOUT_SCENERY_TEXT}
         </button>
       ) : null}
@@ -2411,6 +2417,17 @@ function GameScreen({
    */
   const worldWaitRef = useRef<WorldWait | undefined>(undefined);
   /**
+   * The stage-1 wait *Start without scenery* ends, set once its world has
+   * loaded — PR #4402's review. Its own, not {@link worldWaitRef}: a press in
+   * the render between the read answering and the button going would
+   * otherwise end stage 2's wait, which takes it as the first frame prepared.
+   * Ending a stage-1 wait that has already ended changes nothing.
+   */
+  const sceneryWaitRef = useRef<WorldWait | undefined>(undefined);
+  /** The loading screen's two buttons, for the focus move as the second goes. */
+  const simpleButtonRef = useRef<HTMLButtonElement | null>(null);
+  const sceneryButtonRef = useRef<HTMLButtonElement | null>(null);
+  /**
    * Stage 2 of the wait: the ride is built and the loop runs, and the ride
    * has NOT started — #4362. While this is set the loop builds and prepares
    * the first frame and nothing else: no step, no grade, no countdown, nothing
@@ -3434,6 +3451,7 @@ function GameScreen({
     worldHeldRef.current = undefined;
     worldWaitRef.current?.end({ kind: 'left' });
     worldWaitRef.current = undefined;
+    sceneryWaitRef.current = undefined;
     window.clearTimeout(simpleOfferRef.current);
     simpleOfferRef.current = undefined;
     setWorldLoading(undefined);
@@ -4015,6 +4033,10 @@ function GameScreen({
             // waits on it and its loaders under one `LoadingManager`: #4375.
             if (worldWaitRef.current !== files) return;
             const outcome = await renderer.loadRealisticWorld();
+            // PR #4402's review: left, or started in the simple world, while
+            // the world arrived — this run's screen is gone, and the offer
+            // below must not land on a later ride's.
+            if (worldWaitRef.current !== files) return;
             // #4367: and the route's map data, whose read the chooser began
             // and which runs on under this screen. The world is fixed at the
             // start (ADR 0054 D-2.4), so a ride pressed before it arrived had
@@ -4026,6 +4048,7 @@ function GameScreen({
               // world can start without the corridor, at the rider's word.
               // Cleared again as stage 1 ends, below; a read with nothing to
               // wait on ends it at once, so nothing is shown for it.
+              sceneryWaitRef.current = files;
               setWorldLoading((shown) =>
                 shown === undefined ? shown : { ...shown, onlyScenery: true },
               );
@@ -4040,6 +4063,7 @@ function GameScreen({
           }
         })();
         const ended = await files.ended;
+        if (sceneryWaitRef.current === files) sceneryWaitRef.current = undefined;
         // #509: the rider may have left while the world arrived. `teardown`
         // ended the wait, and nothing below has started.
         if (unmountedRef.current || ended.kind === 'left' || worldWaitRef.current !== files) {
@@ -4058,6 +4082,15 @@ function GameScreen({
           // is fixed below from what is ready now, which is none (D-2.4).
           held = worldWait();
           worldWaitRef.current = held;
+          // PR #4402's review (WCAG 2.4.3): *Start without scenery* goes and
+          // the screen stays, so focus on it moves to *Start in the simple
+          // world*, which stays, rather than dropping to the page.
+          if (
+            sceneryButtonRef.current !== null &&
+            document.activeElement === sceneryButtonRef.current
+          ) {
+            simpleButtonRef.current?.focus();
+          }
           setWorldLoading((shown) =>
             shown === undefined ? shown : { ...shown, onlyScenery: false },
           );
@@ -6984,8 +7017,10 @@ function GameScreen({
           worldWaitRef.current?.end({ kind: 'simple' });
         }}
         onWithoutScenery={() => {
-          worldWaitRef.current?.end({ kind: 'without-scenery' });
+          sceneryWaitRef.current?.end({ kind: 'without-scenery' });
         }}
+        simpleRef={simpleButtonRef}
+        sceneryRef={sceneryButtonRef}
       />
     );
   if (!onTheStage && loading !== null) {
