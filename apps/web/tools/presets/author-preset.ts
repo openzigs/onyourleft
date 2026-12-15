@@ -293,7 +293,7 @@ const SETTLE_ROUNDS = 8;
  * rounded to 0.1 m, and the pass again over the rounded heights until it has
  * nothing left to do — rounding can tip a step just over the bound — so a
  * written file is one the pass leaves as it is. `along` is the distance along
- * the written points, and `repaired` counts every stretch rewritten. Throws,
+ * the written points, and `repaired` counts every repair in every round. Throws,
  * so that nothing is written, if the pass is still repairing after `rounds`
  * rounds or leaves an artefact step behind. `pass` and `rounds` default to
  * {@link removeArtefacts} and {@link SETTLE_ROUNDS}; a test stands in for them.

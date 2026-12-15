@@ -182,6 +182,61 @@ describe('removeArtefacts — #4404', () => {
     expectOn(out.heights, along, climb);
   });
 
+  it('leaves three raw steps of road between two repairs as they are: two raw steps is the most it joins', () => {
+    // As above, but four points between the raised and the lowered stretch,
+    // 0.5 m over and under the road by turns: three raw steps, not a seam.
+    const seam = [0.5, -0.5, 0.5, -0.5];
+    const { along, heights } = road(3600, (at) => {
+      const box = at >= 1200 && at < 1320 ? 10 : at >= 1368 && at < 1488 ? -10 : 0;
+      const between = at >= 1320 && at < 1368 ? (seam[(at - 1320) / 12] as number) : 0;
+      return climb(at) + box + between;
+    });
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(2);
+    // The two points inside the three steps keep the heights they had.
+    for (const metres of [1332, 1344]) {
+      const at = along.indexOf(metres);
+      expect(out.heights[at], `the height at ${String(metres)} m`).toBe(heights[at]);
+    }
+  });
+
+  it('joins a stretch overlapping or touching the one before it into that one before joining on', () => {
+    // A raised stretch whose repair ends 0.9 m over the road, a lowered one
+    // whose repair starts there, and, one raw step on, a raised one again:
+    // the join must run from the first stretch's start, or a kink is left.
+    const offset = (point: number): number => {
+      if (point >= 100 && point <= 109) return 10;
+      if (point >= 111 && point <= 120) return -10;
+      if (point >= 123 && point <= 132) return 10;
+      return ({ 110: 0.9, 121: -0.5, 122: 0.5 } as Record<number, number>)[point] ?? 0;
+    };
+    const along = Array.from({ length: 300 }, (_, point) => point * 12);
+    const heights = along.map((metres, point) => climb(metres) + offset(point));
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(4);
+    expectOn(out.heights, along, climb);
+  });
+
+  it('looks again after a join, and repairs an artefact step the join leaves', () => {
+    // A 5 % climb sampled every 13 m with a spike or a dip on one point in
+    // five, from a fixed seed: arithmetic, no road. On this profile a join
+    // drags a step just outside it over the bound, and only a further round
+    // takes it out.
+    let seed = 30;
+    const random = (): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed / 2_147_483_648;
+    };
+    const along = Array.from({ length: 200 }, (_, at) => at * 13);
+    const heights = along.map(
+      (metres) =>
+        100 + metres * 0.05 + (random() < 0.2 ? (random() - 0.5) * 16 : 0) + random() * 0.3,
+    );
+    const out = removeArtefacts(heights, along);
+    expect(artefactSteps(out.heights, along)).toStrictEqual([]);
+    expect(removeArtefacts(out.heights, along).repaired).toBe(0);
+  });
+
   // A change of grade carries on one side's grade, however sharp, so it is
   // not an artefact. Each turns at 1008 m, on a point (the 12 m spacing), so
   // the step either side of it is wholly on one grade: the sharpest the

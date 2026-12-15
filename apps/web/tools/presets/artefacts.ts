@@ -61,10 +61,14 @@
  * then joined into one interpolation across both: the steps between them are
  * what is left of an artefact the two repairs each ran up to, each ending
  * within {@link RETURN_METRES} of the road, and would otherwise stay as a
- * kink. Only rewritten stretches are joined, so a profile with no artefact
- * step is never touched.
+ * kink. A join rewrites, besides the two stretches, the points between them
+ * and the two ends the repairs kept: at most {@link SEAM_STEPS} + 1 points
+ * that no repair had moved. Only rewritten stretches are joined, so a profile
+ * with no artefact step is never touched; after a join the pass looks for
+ * artefact steps again.
  *
- * **What the rule guarantees.** Every point outside a repaired stretch keeps
+ * **What the rule guarantees.** Every point outside a repaired stretch, and
+ * outside the at most {@link SEAM_STEPS} + 1 kept points of a join, keeps
  * its height, and a profile with no artefact step comes out byte-identical:
  * among them a ±14 % crest or valley, a level road that turns into a 30 %
  * wall at one point, and 72 m ramps at 30 % up to and down off a level top
@@ -398,8 +402,10 @@ function joinSeams(
 /**
  * `heights` with every artefact step interpolated across, by the rule above,
  * and two rewritten stretches {@link SEAM_STEPS} raw steps apart or fewer
- * joined into one; and how many stretches were rewritten. A step whose
- * repair changes nothing is left as it is and the pass goes on past it.
+ * joined into one; and `repaired`, how many repairs changed a height — one
+ * per artefact step repaired, counted before any join, so two stretches
+ * joined into one still count two. A step whose repair changes nothing is
+ * left as it is and the pass goes on past it.
  */
 export function removeArtefacts(
   heights: readonly number[],
