@@ -30,7 +30,8 @@
  *    goes through `requestTrainerControl`, which is a thing the rider does.
  *    ⚠️ Since #372 every release — the end of a ride, of a workout, of manual
  *    ERG, of a game ride — goes through ONE function, {@link releaseTrainer},
- *    which sends an FTMS Stop. A release is not a loss and is not reported as
+ *    which eases the machine to its floor (or a flat road) and then sends an
+ *    FTMS Stop. A release is not a loss and is not reported as
  *    one (no warning, and a workout ends rather than pausing), and nothing
  *    takes control back after one. ⚠️ PR #442 first made that release a Reset,
  *    which revoked control; a reviewer who remembers the screen returning to
@@ -1853,9 +1854,11 @@ export interface RideController {
    */
   setTargetPower(target: Watts): Promise<void>;
   /**
-   * End ERG — release the trainer (#372) through the one release, an FTMS
-   * Stop. Control is kept. ⚠️ On the trainer measured the target stays applied
-   * after it, which the owner has accepted; setting a new one works.
+   * End ERG — release the trainer (#372) through the one release: the
+   * machine's floor, then an FTMS Stop. Control is kept. ⚠️ On the trainer
+   * measured whatever it holds stays applied after the Stop, so since
+   * 2026-12-15 that is the floor rather than the rider's target; setting a new
+   * one works.
    *
    * ⚠️ **While a workout is running this ends the workout** (#542's review),
    * whose session releases the trainer through the same one release. A Stop
@@ -1972,6 +1975,13 @@ interface SensorEntry {
 }
 
 /** One sensor's next try at its link — #2669. @see SensorEntry.retry */
+/**
+ * What a release writes immediately before its Stop — the machine's floor as
+ * an ERG target, or a flat road. @see beginRelease in `createRideController`.
+ */
+type ReleaseEase =
+  { readonly kind: 'floor'; readonly to: Watts; readonly floor: Watts } | { readonly kind: 'flat' };
+
 interface ReconnectTry {
   /** How many tries have failed, counting from zero. */
   readonly attempt: number;
@@ -2824,20 +2834,22 @@ export function createRideController(options: RideControllerOptions): RideContro
    * never reached from a path that meant to let go. Nothing re-requests
    * control after this either: rule 2 at the top of the file.
    *
-   * ⚠️ **`stepDown` is the end of a workout's, and it is written FIRST**
-   * (#2348). A Stop leaves the last ERG target applied on the trainer
-   * measured, and a ramp test's last target is the hardest of the ride. So a
-   * workout hands in its trainer's floor, and it is written as a `0x05`
-   * immediately before the Stop: both are put on the control client's one
-   * queue in this call, in that order, behind whatever target is already on
-   * it, so nothing can land between them. It goes through
-   * {@link gatedTargets} like every ERG target (an ease to the floor always
-   * passes the forget rule), so the device's memory of what the trainer
-   * holds is the floor afterwards. A release already on the wire is joined
-   * and NOT stepped down: a `0x05` after its Stop would take the machine
-   * back into ERG. A step-down the trainer did not confirm is
-   * {@link STEP_DOWN_UNCONFIRMED} on {@link TrainerSnapshot.releaseFault},
-   * ahead of anything the Stop said.
+   * ⚠️ **Every release eases the trainer FIRST, and it is written here so
+   * no way out of a ride can skip it.** A Stop leaves the last setpoint
+   * applied on the trainer measured (#372, #2348): a ramp test's top target,
+   * a hand-set target after *End ERG*, a game ride's last climb. So before
+   * the Stop this writes {@link releaseEaseFor}'s ease — the machine's own
+   * floor as a `0x05`, or a flat road where the machine takes no ERG target
+   * — or `stepDown`, a workout's floor, when its session hands one in. Both
+   * are put on the control client's one queue in this call, in that order,
+   * behind whatever target is already on it, so nothing can land between
+   * them. The floor goes through {@link gatedTargets} like every ERG target
+   * (an ease to the floor always passes the forget rule), so the device's
+   * memory of what the trainer holds is the floor afterwards. A release
+   * already on the wire is joined and NOT eased: a `0x05` after its Stop
+   * would take the machine back into ERG. An ease the trainer did not
+   * confirm is {@link STEP_DOWN_UNCONFIRMED} on
+   * {@link TrainerSnapshot.releaseFault}, ahead of anything the Stop said.
    */
   const beginRelease = (
     client: TrainerControl,
@@ -2856,15 +2868,18 @@ export function createRideController(options: RideControllerOptions): RideContro
     }
     // ⚠️ Called before `letGo` below, in the same synchronous run: the order
     // of the two calls is the order on the wire.
+    const ease: ReleaseEase | undefined =
+      stepDown === undefined ? releaseEaseFor(client) : { kind: 'floor', ...stepDown };
     const steppedDown: Promise<boolean | undefined> =
-      stepDown === undefined
+      ease === undefined
         ? Promise.resolve(undefined)
-        : gatedTargets(client, stepDown.floor)
-            .setTargetPower(stepDown.to)
-            .then(
-              () => true,
-              () => false,
-            );
+        : (ease.kind === 'floor'
+            ? gatedTargets(client, ease.floor).setTargetPower(ease.to)
+            : client.setSimulationParameters(FLAT_ROAD)
+          ).then(
+            () => true,
+            () => false,
+          );
     const attempt = client.letGo().then(
       async (outcome) => {
         // Settled already: it was ahead of the Stop on the one queue.
@@ -2878,8 +2893,8 @@ export function createRideController(options: RideControllerOptions): RideContro
         // #2348, the owner's ruling of 2026-11-07: only when both the
         // step-down and the Stop were confirmed may the panel say so.
         easedOffTo =
-          eased === true && outcome.kind === 'stopped' && stepDown !== undefined
-            ? stepDown.to
+          eased === true && outcome.kind === 'stopped' && ease?.kind === 'floor'
+            ? ease.to
             : undefined;
         // A setpoint the rider asked for can no longer be answered.
         requested = undefined;
@@ -2900,7 +2915,31 @@ export function createRideController(options: RideControllerOptions): RideContro
       .catch(() => undefined);
     return { stop: attempt, steppedDown };
   };
-  /** {@link beginRelease} with no step-down: every release but a workout's. */
+  /**
+   * What a release writes before its Stop when its caller names nothing —
+   * @see beginRelease. The machine's own reported floor where it takes an ERG
+   * target (Target Setting bit 3), which is the least it can be asked to
+   * hold; a flat road where it takes only a gradient (bit 13); and nothing
+   * where it takes neither, or where the flat road would have to wait for a
+   * forget (#721: a gradient has no floor and always waits, and the release
+   * must not).
+   */
+  const releaseEaseFor = (client: TrainerControl): ReleaseEase | undefined => {
+    const connection = [...sensors.values()].find(
+      (entry) => entry.trainer?.control === client,
+    )?.trainer;
+    if (connection === undefined) {
+      return undefined;
+    }
+    if (connection.canSetPower) {
+      const floor = connection.powerRange.minimum;
+      return { kind: 'floor', to: floor, floor };
+    }
+    return connection.canSimulate && !mustWaitForForget(client, 'gradient')
+      ? { kind: 'flat' }
+      : undefined;
+  };
+  /** {@link beginRelease} with the ease it chooses itself: every release but a workout's. */
   const releaseTrainer = (client: TrainerControl): Promise<TrainerRelease> =>
     beginRelease(client).stop;
 
@@ -6456,9 +6495,10 @@ export function createRideController(options: RideControllerOptions): RideContro
   };
 
   /**
-   * Let the trainer go, best effort, through {@link releaseTrainer} (#372) — an
-   * FTMS Stop. ⚠️ On the trainer #372 was measured on, the ERG target stays
-   * applied after it; the owner has accepted that.
+   * Let the trainer go, best effort, through {@link releaseTrainer} (#372) — the
+   * machine's floor, then an FTMS Stop. ⚠️ On the trainer #372 was measured on,
+   * what it holds stays applied after the Stop, which is why the floor goes
+   * first (@see beginRelease).
    *
    * Failures are swallowed on purpose: this runs while the ride is being
    * stopped, and a rejection here must not leave the recording unstopped.

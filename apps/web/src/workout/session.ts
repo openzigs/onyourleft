@@ -50,8 +50,11 @@
  * - **The end of the workout** — it finished, or the rider ended it, or the
  *   ride stopped — is {@link TrainerControl.letGo}, the ride controller's one
  *   release, which sends a Stop and keeps control. The owner accepted that the
- *   machine may keep its last target after a workout (#372, 2026-09-21).
- * - ⚠️ **So since #2348 the end of a workout steps the trainer down first.**
+ *   machine may keep its last target after a workout (#372, 2026-09-21), and
+ *   reversed that on 2026-12-15 for every release, not only a workout's.
+ * - ⚠️ **So since #2348 the end of a workout steps the trainer down first** —
+ *   and since 2026-12-15 every release does, written by the ride controller
+ *   whatever is handed in, so a `stepDownTo` of `undefined` still eases.
  *   A Stop leaves the last target applied, and the last target of a ramp test
  *   is the highest of the ride, under a rider who is spent: the measured
  *   trainer would have gone on holding 373 W with nothing judging cadence.
