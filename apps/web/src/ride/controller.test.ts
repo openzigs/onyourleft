@@ -213,7 +213,7 @@ import {
 
 import { METRIC_STALE_AFTER_SECONDS } from './metrics';
 import { targetSentence } from './TrainerPanel';
-import { FLOOR_EASE_CEILING, STEP_DOWN_UNCONFIRMED } from '../workout/session';
+import { FLOOR_EASE_CEILING, RELEASE_INCOMPLETE, STEP_DOWN_UNCONFIRMED } from '../workout/session';
 import {
   heldElsewhere,
   linkNotMade,
@@ -388,6 +388,11 @@ interface BenchOptions {
   readonly permissionLostBeforeStopAnswer?: boolean;
   /** Refuse every `0x08` write at the ATT layer, so a release cannot land. */
   readonly refuseStop?: boolean;
+  /**
+   * Notify `0xFF` Control Permission Lost as a `0x11` is written: control
+   * taken away on a release's fallback flat road, between its two Stops.
+   */
+  readonly permissionLostOnSimulation?: boolean;
   /**
    * Hold back the machine's answer to a Stop (`0x80 0x08 …`) until the test
    * calls {@link Bench.deliverHeldStopAnswer} — #695's review. The simulator
@@ -570,6 +575,11 @@ function benchWith(options: BenchOptions = {}): Bench {
             const outcome = controlPoint.write(requestFromOctets(value));
             if (outcome.kind === 'att-error') {
               return Promise.reject(new Error(outcome.error));
+            }
+            if (options.permissionLostOnSimulation === true && value[0] === SET_SIMULATION) {
+              for (const listener of [...statusListeners]) {
+                listener(viewOf([0xff]));
+              }
             }
             if (options.permissionLostBeforeStopAnswer === true && value[0] === STOP_OR_PAUSE) {
               for (const listener of [...statusListeners]) {
@@ -2478,9 +2488,9 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     expectAFlatRoad(rig);
   });
 
-  it('a trainer forgotten after a climb and paired again is still eased by what was last written', async () => {
-    // By device, not by client: the new pairing builds a new client that has
-    // written nothing, and the machine still holds the flat road.
+  it('a trainer forgotten after a climb and paired again gets its Stop alone, until this app writes again', async () => {
+    // The owner's ruling of 2026-12-15: what a trainer holds after the link
+    // went is not known, so no ease is chosen from what was written before.
     const rig = await onAGrade(CLIMB.grade);
     await rig.controller.unpair(TRAINER);
     await flushMicrotasks(20);
@@ -2491,7 +2501,35 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     await rig.controller.simulationControl()?.letGo();
     await flushMicrotasks(20);
 
-    expect(opsOf(rig.written.slice(before))).toStrictEqual([SET_SIMULATION, STOP_OR_PAUSE]);
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([STOP_OR_PAUSE]);
+    rig.controller.dispose();
+  });
+
+  it('a trainer whose link dropped after a climb gets its Stop alone when it comes back', async () => {
+    const rig = await onAGrade(CLIMB.grade, {
+      simulator: { traits: { canReconnectWithoutUserGesture: true } },
+    });
+    rig.bench.device(TRAINER).script({ kind: 'disconnect', recoverAfter: seconds(3) });
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().trainer.lost).toBe('link-lost');
+    for (let second = 0; second < 5; second += 1) {
+      await ride(rig, 1);
+      await flushMicrotasks(20);
+    }
+    expect(rig.controller.getSnapshot().sensors.map((each) => each.state)).toEqual(['connected']);
+    // The machine came back still on the climb this app wrote before the drop.
+    expect(ftms(rig)?.simulation?.grade).toBe(CLIMB.grade);
+    await rig.controller.requestTrainerControl();
+    await flushMicrotasks(20);
+    const before = rig.written.length;
+
+    await rig.controller.simulationControl()?.letGo();
+    await flushMicrotasks(20);
+
+    // Request Control (if the reconnect did not already) and the Stop: never a target.
+    expect(opsOf(rig.written.slice(before)).filter((op) => op !== 0x00)).toStrictEqual([
+      STOP_OR_PAUSE,
+    ]);
     rig.controller.dispose();
   });
 
@@ -2542,6 +2580,81 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
+  it('control taken on the fallback flat road: said as a release that did not land, and nothing left requested', async () => {
+    const rig = await controlled({
+      refuseTargetsBelow: FLOOR + 1,
+      permissionLostOnSimulation: true,
+    });
+    await rig.controller.setTargetPower(watts(200));
+    const before = rig.written.length;
+
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+
+    // The refused floor, the first Stop, the flat road — and no second Stop
+    // without control.
+    expect(opsOf(rig.written.slice(before))).toStrictEqual([0x05, STOP_OR_PAUSE, SET_SIMULATION]);
+    const trainer = rig.controller.getSnapshot().trainer;
+    expect(trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+    expect(trainer.requested).toBeUndefined();
+    expect(trainer.easedOffTo).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  for (const stopAnswerHeld of [false, true]) {
+    it(`an ease answered after its deadline${stopAnswerHeld ? ', while the Stop is still unanswered' : ''}: the Stop is written, and the ease is said to be unconfirmed`, async () => {
+      const rig = await controlled({
+        manualTimeouts: true,
+        holdTargetAnswer: true,
+        holdStopAnswer: stopAnswerHeld,
+      });
+      const setting = rig.controller.setTargetPower(watts(200));
+      await flushMicrotasks(20);
+      rig.deliverHeldTargetAnswers();
+      await setting;
+      await flushMicrotasks(20);
+      const before = rig.written.length;
+
+      const clearing = rig.controller.clearTargetPower();
+      await flushMicrotasks(20);
+      rig.fireTimeouts(RELEASE_EASE_ANSWER_SECONDS);
+      await flushMicrotasks(20);
+      // The Stop went at the deadline, before the late answer.
+      expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
+      rig.deliverHeldTargetAnswers();
+      await flushMicrotasks(20);
+      if (stopAnswerHeld) {
+        rig.deliverHeldStopAnswer();
+      }
+      await clearing;
+      await flushMicrotasks(20);
+
+      expect(rig.written.slice(before)).toStrictEqual(FLOOR_THEN_STOP);
+      const trainer = rig.controller.getSnapshot().trainer;
+      // Not "eased off to 30 W": the answer did not come in time to say so.
+      expect(trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
+      expect(trainer.easedOffTo).toBeUndefined();
+      expect(trainer.lost).toBeUndefined();
+      expect(trainer.requested).toBeUndefined();
+      rig.controller.dispose();
+    });
+  }
+
+  it('a target the client refuses before the wire is not remembered as written', async () => {
+    const rig = await controlled();
+    await rig.controller.setTargetPower(watts(5000)).catch(() => undefined);
+    await flushMicrotasks(20);
+    const before = rig.written.length;
+
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+
+    // Nothing reached the machine, so it holds nothing to ease from.
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    expect(rig.targetOnTheTrainer()).toBeUndefined();
+    rig.controller.dispose();
+  });
+
   it('a floor refused by a machine that takes no gradient: the Stop, and it is said', async () => {
     const rig = await controlled({
       refuseTargetsBelow: FLOOR + 1,
@@ -2574,7 +2687,8 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
-  it('a reported floor above the ceiling, on a machine with no gradient: the Stop alone, and it is said', async () => {
+  it('a reported floor above the ceiling, on a machine with no gradient, is written under a confirmed higher target', async () => {
+    // The owner's ruling of 2026-12-15: provably a step down, so it is written.
     const high = FLOOR_EASE_CEILING + 50;
     const rig = await controlled({
       machine: { minTargetPower: watts(high), supportsSimulation: false },
@@ -2585,8 +2699,29 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     await rig.controller.clearTargetPower();
     await flushMicrotasks(20);
 
+    expect(rig.written.slice(before)).toStrictEqual([
+      [0x05, high, 0],
+      [STOP_OR_PAUSE, 0x01],
+    ]);
+    expect(rig.targetOnTheTrainer()).toBe(high);
+    expect(rig.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    rig.controller.dispose();
+  });
+
+  it('a reported floor above the ceiling, on a machine with no gradient and no confirmed higher target: the Stop alone, and it is said', async () => {
+    const high = FLOOR_EASE_CEILING + 50;
+    const rig = await controlled({
+      machine: { minTargetPower: watts(high), supportsSimulation: false },
+    });
+    // At the floor itself: the floor would be no step down.
+    await rig.controller.setTargetPower(watts(high));
+    const before = rig.written.length;
+
+    await rig.controller.clearTargetPower();
+    await flushMicrotasks(20);
+
     expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
-    expect(rig.targetOnTheTrainer()).toBe(high + 50);
+    expect(rig.targetOnTheTrainer()).toBe(high);
     const trainer = rig.controller.getSnapshot().trainer;
     expect(trainer.releaseFault).toBe(STEP_DOWN_UNCONFIRMED);
     expect(trainer.easedOffTo).toBeUndefined();
@@ -5801,27 +5936,20 @@ describe('no trainer control while a timed-out forget is still running — #718'
       // A gradient has no floor and always waits (#721), and the release's
       // flat road is a gradient: with control that is not the rider's, the
       // release after a game ride is the Stop alone.
-      const rig = twoTrainers({ holdControlAnswer: true });
+      const rig = twoTrainers();
       await rig.controller.pair('trainer');
-      const granting = rig.controller.requestTrainerControl();
+      // Control taken back by the client itself, not asked for by the rider.
+      rig.permissionLost();
       await flushMicrotasks(20);
-      rig.deliverHeldControlAnswer();
-      await granting;
-      // A game ride's climb, then the trainer forgotten and paired again: the
-      // device is remembered as last on a gradient.
+      expect(rig.trainerControl()?.hasControl()).toBe(true);
+      // A game ride's climb before anything is being forgotten: written, and
+      // remembered as a gradient.
       await rig.controller.simulationControl()?.setSimulationParameters({ grade: gradePercent(6) });
-      await rig.controller.unpair(TRAINER);
-      await flushMicrotasks(20);
-      await rig.controller.pair('trainer');
+      expect(rig.bench.device(TRAINER).inspect().ftms?.simulation?.grade).toBe(6);
       const neo = await neoPairedAsAPowerMeter(rig);
-      const asking = rig.controller.requestTrainerControl();
-      await flushMicrotasks(20);
       const held = forgetHeld(rig.transport);
       const unpairing = rig.controller.unpair(neo);
       await flushMicrotasks(20);
-      rig.deliverHeldControlAnswer();
-      await asking;
-      expect(rig.trainerControl()?.hasControl()).toBe(true);
       rig.written.length = 0;
 
       await rig.controller.simulationControl()?.letGo();

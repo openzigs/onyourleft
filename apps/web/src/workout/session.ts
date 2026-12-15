@@ -192,6 +192,16 @@ export const CARRY_ON_RAMP_SECONDS = 10;
 export const FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
 
 /**
+ * The flat road a release writes before its Stop (`ride/controller.ts`
+ * §`beginRelease`) — the same road as {@link FLAT_ROAD}, as a different
+ * object. ⚠️ **The identity is the point**: `ride/foreground-trainer.ts` lets
+ * THIS one through from the background on iOS, because a release is never
+ * held, and holds {@link FLAT_ROAD} like every other setpoint, because a
+ * workout's free stretch is not a release (D-15, #1764; owner, 2026-12-15).
+ */
+export const RELEASE_FLAT_ROAD: SimulationParameters = Object.freeze({ grade: gradePercent(0) });
+
+/**
  * The highest reported floor this app will write as an ease — the release's
  * step-down (#2348) and a workout's pause or stalled-rider ease (#441).
  *

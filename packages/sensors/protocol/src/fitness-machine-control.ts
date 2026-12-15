@@ -675,7 +675,8 @@ export interface ProcedureOptions {
   /**
    * How long to wait for the machine's answer, at most
    * {@link CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS}. Only shortens the wait,
-   * and only where a `scheduleTimeout` was given.
+   * and only where a `scheduleTimeout` was given; anything but a finite
+   * positive number is ignored.
    */
   readonly answerWithinSeconds?: Seconds;
 }
@@ -1007,9 +1008,12 @@ export function createTrainerControl(
     request: ControlRequest,
     answerWithinSeconds: Seconds = CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
   ): Promise<ControlResponse> => {
-    const deadline = Math.min(
-      answerWithinSeconds,
-      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+    // Only a finite, positive number shortens the wait: NaN, 0 or a negative
+    // would time the write out before the machine could answer it.
+    const deadline = (
+      Number.isFinite(answerWithinSeconds) && answerWithinSeconds > 0
+        ? Math.min(answerWithinSeconds, CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS)
+        : CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS
     ) as Seconds;
     if (request.opCode !== 'stop') {
       // This client is using control again, so a `0xFF` from here on is a loss

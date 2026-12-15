@@ -14,7 +14,7 @@
  * machine.
  */
 
-import { seconds, thresholdShare, unixSeconds, watts } from '@onyourleft/domain';
+import { gradePercent, seconds, thresholdShare, unixSeconds, watts } from '@onyourleft/domain';
 import {
   createCapacitorFitnessMachineChannel,
   createCapacitorTransport,
@@ -38,7 +38,7 @@ import { athleteId, recordingSessionId, workoutId } from '@onyourleft/store';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { mount, settle as settleView, type Mounted } from '../testing/mount';
-import { FLAT_ROAD, MISSED_IN_BACKGROUND } from '../workout/session';
+import { FLAT_ROAD, MISSED_IN_BACKGROUND, RELEASE_FLAT_ROAD } from '../workout/session';
 import { documentInForeground, trainerForShell } from './foreground-trainer';
 import { TargetHeldBack } from './held-back';
 import { createRememberedSensors, transportSeed } from './remembered-sensors';
@@ -307,6 +307,33 @@ describe('#1764 — the iOS app sends no trainer command from the background', (
   });
 });
 
+describe('#1764 — a release from the background eases first, as it does in the foreground', () => {
+  it('a game ride let go from the background on a climb: its flat road, then the Stop', async () => {
+    const app = openApp('ios');
+    await app.controller.pair('trainer');
+    await settle();
+    await app.controller.requestTrainerControl();
+    await settle();
+    await app.controller.start();
+    const game = app.controller.simulationControl();
+    if (game === undefined) throw new Error('no gradient handle');
+    await game.setSimulationParameters({ grade: gradePercent(6) });
+    await settle();
+    const before = app.plugin.writes.length;
+    app.show('hidden');
+
+    await game.letGo();
+    await settle();
+
+    // Not held: the release's own flat road, `RELEASE_FLAT_ROAD`, at grade 0.
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x11, 0x08]);
+    const flat = app.plugin.writes.slice(before).find((write) => write.value.getUint8(0) === 0x11);
+    expect(flat?.value.getInt16(3, true)).toBe(0);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBeUndefined();
+    app.controller.dispose();
+  });
+});
+
 describe('#1764 — Android is unchanged', () => {
   it('keeps writing a step boundary’s target with the page hidden, as its foreground service allows', async () => {
     const app = openApp('android');
@@ -388,10 +415,12 @@ describe('the gate itself', () => {
     await expect(control.setSimulationParameters({ grade: 0 } as never)).rejects.toBeInstanceOf(
       TargetHeldBack,
     );
+    // A workout's free stretch is the same road, and is held as before (D-15).
+    await expect(control.setSimulationParameters(FLAT_ROAD)).rejects.toBeInstanceOf(TargetHeldBack);
     const procedure = { answerWithinSeconds: 1 as never };
-    await control.setSimulationParameters(FLAT_ROAD, procedure);
+    await control.setSimulationParameters(RELEASE_FLAT_ROAD, procedure);
     // The one object, and the release's deadline, passed on as they came.
-    expect(sent).toStrictEqual([[FLAT_ROAD, procedure]]);
+    expect(sent).toStrictEqual([[RELEASE_FLAT_ROAD, procedure]]);
   });
 
   it('reads a page as in the foreground only while it is visible', () => {

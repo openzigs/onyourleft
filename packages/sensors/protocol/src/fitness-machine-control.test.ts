@@ -10,7 +10,13 @@
  * `fitness-machine-simulator.test.ts`; neither needs hardware.
  */
 
-import type { GradePercent, MetresPerSecond, ResistanceLevel, Watts } from '@onyourleft/domain';
+import type {
+  GradePercent,
+  MetresPerSecond,
+  ResistanceLevel,
+  Seconds,
+  Watts,
+} from '@onyourleft/domain';
 import { gradePercent, metresPerSecond, resistanceLevel, seconds, watts } from '@onyourleft/domain';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -659,11 +665,18 @@ describe('a procedure that is never answered', () => {
       { answerWithinSeconds: seconds(1) },
     );
     await trainer.setTargetPower(watts(110), { answerWithinSeconds: seconds(60) });
+    // Nothing that is not a finite positive number shortens it.
+    for (const bad of [Number.NaN, 0, -1]) {
+      await trainer.setTargetPower(watts(120), { answerWithinSeconds: bad as Seconds });
+    }
 
     expect(armed).toStrictEqual([
       CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
       1,
       1,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
+      CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
       CONTROL_POINT_PROCEDURE_TIMEOUT_SECONDS,
     ]);
   });
