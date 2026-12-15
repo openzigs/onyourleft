@@ -57,6 +57,13 @@
  * 4. Failing that, across {@link FALLBACK_METRES} either side of the step: a
  *    level road that is suddenly higher and level again.
  *
+ * Two rewritten stretches no more than {@link SEAM_STEPS} raw steps apart are
+ * then joined into one interpolation across both: the steps between them are
+ * what is left of an artefact the two repairs each ran up to, each ending
+ * within {@link RETURN_METRES} of the road, and would otherwise stay as a
+ * kink. Only rewritten stretches are joined, so a profile with no artefact
+ * step is never touched.
+ *
  * **What the rule guarantees.** Every point outside a repaired stretch keeps
  * its height, and a profile with no artefact step comes out byte-identical:
  * among them a ±14 % crest or valley, a level road that turns into a 30 %
@@ -96,6 +103,9 @@ export const RETURN_METRES = 1;
 
 /** How soon the profile must come back to the grade beside a step for the step to be an artefact. */
 export const RETURN_WITHIN_METRES = 200;
+
+/** How many raw steps between two rewritten stretches {@link removeArtefacts} joins across. */
+export const SEAM_STEPS = 2;
 
 /** How far either side of a step the last resort interpolates. */
 export const FALLBACK_METRES = 50;
@@ -300,9 +310,15 @@ function interpolate(heights: number[], along: readonly number[], from: number, 
 
 /**
  * Repairs the step into point `step`, whose excess has the sign `sign`, in
- * place, by the rule above; whether any height changed.
+ * place, by the rule above: the first and last point of the stretch it
+ * rewrote, or nothing if no height changed.
  */
-function repair(heights: number[], along: readonly number[], step: number, sign: number): boolean {
+function repair(
+  heights: number[],
+  along: readonly number[],
+  step: number,
+  sign: number,
+): readonly [number, number] | undefined {
   const before = step - 1;
   const last = heights.length - 1;
   const was = [...heights];
@@ -313,26 +329,29 @@ function repair(heights: number[], along: readonly number[], step: number, sign:
   const forward = returnPoint(heights, along, step, sign, 1, ARTEFACT_LONGEST_METRES);
   if (typeof forward === 'number') {
     interpolate(heights, along, before, forward);
-    return true;
+    return [before, forward];
   }
   // 2. Backward, along the grade after the step, to the first point back on it.
   const backward = returnPoint(heights, along, step, sign, -1, ARTEFACT_LONGEST_METRES);
   if (typeof backward === 'number') {
     interpolate(heights, along, backward, step);
-    return true;
+    return [backward, step];
   }
   const ahead = gradeBetween(heights, along, sAt(before) - SURROUNDING_METRES, sAt(before));
   const behind = gradeBetween(heights, along, sAt(step), sAt(step) + SURROUNDING_METRES);
 
   // 3. To the end the artefact runs off, along the grade beside the step.
+  let stretch: readonly [number, number];
   if (forward === 'end') {
     for (let at = step; at <= last; at += 1) {
       heights[at] = hAt(before) + ahead * (sAt(at) - sAt(before));
     }
+    stretch = [before, last];
   } else if (backward === 'end') {
     for (let at = before; at >= 0; at -= 1) {
       heights[at] = hAt(step) - behind * (sAt(step) - sAt(at));
     }
+    stretch = [0, step];
   } else {
     // 4. Across a little either side.
     let from = before;
@@ -340,14 +359,47 @@ function repair(heights: number[], along: readonly number[], step: number, sign:
     let to = step;
     while (to < last && sAt(to) - sAt(step) < FALLBACK_METRES) to += 1;
     interpolate(heights, along, from, to);
+    stretch = [from, to];
   }
+  return heights.some((height, at) => height !== was[at]) ? stretch : undefined;
+}
+
+/**
+ * Joins, in place, every two rewritten stretches no more than
+ * {@link SEAM_STEPS} raw steps apart into one interpolation from the first's
+ * start to the second's end: the steps between them are what is left of an
+ * artefact both repairs ran up to, not road. `stretches` are each repair's
+ * first and last point; whether any height changed.
+ */
+function joinSeams(
+  heights: number[],
+  along: readonly number[],
+  stretches: (readonly [number, number])[],
+): boolean {
+  const sorted = [...stretches].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const was = [...heights];
+  const joined: (readonly [number, number])[] = [];
+  for (const [from, to] of sorted) {
+    const previous = joined.at(-1);
+    const gap = previous === undefined ? Infinity : from - previous[1];
+    if (previous !== undefined && gap >= 1 && gap <= SEAM_STEPS) {
+      joined[joined.length - 1] = [previous[0], Math.max(previous[1], to)];
+      interpolate(heights, along, previous[0], Math.max(previous[1], to));
+    } else if (previous !== undefined && gap < 1) {
+      joined[joined.length - 1] = [previous[0], Math.max(previous[1], to)];
+    } else {
+      joined.push([from, to]);
+    }
+  }
+  stretches.splice(0, stretches.length, ...joined);
   return heights.some((height, at) => height !== was[at]);
 }
 
 /**
  * `heights` with every artefact step interpolated across, by the rule above,
- * and how many stretches were rewritten. A step whose repair changes nothing
- * is left as it is and the pass goes on past it.
+ * and two rewritten stretches {@link SEAM_STEPS} raw steps apart or fewer
+ * joined into one; and how many stretches were rewritten. A step whose
+ * repair changes nothing is left as it is and the pass goes on past it.
  */
 export function removeArtefacts(
   heights: readonly number[],
@@ -359,14 +411,22 @@ export function removeArtefacts(
   const out = [...heights];
   let repaired = 0;
   const left = new Set<number>();
-  // Each pass rewrites at least one height or leaves one more step alone, so
+  const stretches: (readonly [number, number])[] = [];
+  // Each round rewrites at least one height or leaves one more step alone, so
   // it ends; the bound only stops a pathological profile from spinning.
   for (let guard = 0; guard < 4 * heights.length; guard += 1) {
     const step = artefactSteps(out, along).find((at) => !left.has(at));
-    if (step === undefined) break;
+    if (step === undefined) {
+      if (joinSeams(out, along, stretches)) continue;
+      break;
+    }
     const excess = stepExcesses(out, along)[step] as number;
-    if (repair(out, along, step, Math.sign(excess))) repaired += 1;
-    else left.add(step);
+    const stretch = repair(out, along, step, Math.sign(excess));
+    if (stretch === undefined) left.add(step);
+    else {
+      repaired += 1;
+      stretches.push(stretch);
+    }
   }
   return { heights: out, repaired };
 }

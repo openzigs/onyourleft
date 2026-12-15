@@ -113,9 +113,9 @@ const CEILINGS: Readonly<
     why: '14.7 % at 28.8 km; 11.2 off',
   },
   'hurricane-ridge': {
-    step: 0.23,
-    off: 0.13,
-    why: '22.9 % at 14.4 km, which the pass of 7569c2ef5 left too; 12.9 off at 12.5 km, a level stretch into a 12 % pitch that does not come back within 200 m',
+    step: 0.22,
+    off: 0.12,
+    why: '21.8 % at 23.9 km, where a long repaired stretch meets the road; 12.0 off',
   },
   'kancamagus-highway': { step: 0.09, off: 0.06, why: '8.8 %; 5.5 off' },
   'mount-blue-sky': { step: 0.13, off: 0.11, why: '12.3 %; 10.4 off' },
@@ -191,7 +191,9 @@ describe('the shipped presets’ steepest single steps — #4404', () => {
   it.each(IDS)('%s: no step, up or down, is an artefact by the rule', (id) => {
     const { heights, along } = read(id);
     // A real crest or wall may stay more than ARTEFACT_EXCESS off the 100 m
-    // round it (#4334); a step that leaves the grade on both sides may not.
+    // round it (#4334); a step that is an artefact by the rule — over that
+    // bound, and coming back to the road's grade within 200 m or leaving the
+    // grade on both sides — may not.
     const left = artefactSteps(heights, along);
     // The message names the distance along, never a coordinate (ADR 0004 D).
     expect(

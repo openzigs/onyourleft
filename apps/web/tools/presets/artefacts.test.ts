@@ -167,6 +167,21 @@ describe('removeArtefacts — #4404', () => {
     });
   });
 
+  it('joins two repairs two raw steps apart into one, so no kink is left between them', () => {
+    // 10 m up from 1200 m and 10 m down from 1356 m, each over 120 m, with the
+    // two points between them 0.9 m over and 0.5 m under the road: each
+    // repair ends within RETURN_METRES of it, and the kink between them is
+    // not an artefact on its own.
+    const { along, heights } = road(3600, (at) => {
+      const box = at >= 1200 && at < 1320 ? 10 : at > 1344 && at < 1464 ? -10 : 0;
+      const seam = at === 1320 ? 0.9 : at === 1332 ? -0.5 : 0;
+      return climb(at) + box + seam;
+    });
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(2);
+    expectOn(out.heights, along, climb);
+  });
+
   // A change of grade carries on one side's grade, however sharp, so it is
   // not an artefact. Each turns at 1008 m, on a point (the 12 m spacing), so
   // the step either side of it is wholly on one grade: the sharpest the
