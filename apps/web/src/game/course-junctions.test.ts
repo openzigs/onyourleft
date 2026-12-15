@@ -415,6 +415,9 @@ describe('a course lapping a loop — #4364', () => {
     const lap = courseJunctionsTurned(corridor, loop, corner.origin, total, total + 900);
     expect(lap).toHaveLength(1);
     expect((lap[0]?.junction ?? 0) - (first[0]?.junction ?? 0)).toBeCloseTo(total, 6);
+    // A view across the line reads both laps' junctions, each at its own reading.
+    const across = courseJunctionsTurned(corridor, loop, corner.origin, total - 100, total + 900);
+    expect(across.map((each) => each.junction)).toEqual([first[0]?.junction, lap[0]?.junction]);
     // The same objects each frame on that lap.
     expect(courseJunctionsTurned(corridor, loop, corner.origin, total, total + 900)).toBe(lap);
     const frame = frameAt(loop, total + 480, corridor);
