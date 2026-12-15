@@ -134,6 +134,7 @@ import {
   type TrainerControl,
   type TrainerRelease,
 } from '@onyourleft/sensors/protocol';
+import { isSensorError } from '@onyourleft/sensors';
 import { TargetHeldBack } from '../ride/held-back';
 import { METRIC_STALE_AFTER_SECONDS } from '../ride/metrics';
 import { reliefAtFloorReason } from './rescue-text';
@@ -1353,7 +1354,14 @@ function faultText(error: unknown): string {
   if (message.includes('control-not-permitted') || message.includes('Control Not Permitted')) {
     return 'The trainer stopped accepting targets. Take control again to carry on.';
   }
-  if (message.includes('timed out') || message.includes('timeout')) {
+  // 2026-12-15: the protocol client's own procedure timeout says "did not
+  // answer … within 5 s", which neither word below matches, so it is told by
+  // its code: until then it was told as a refusal.
+  if (
+    isSensorError(error, 'control-timed-out') ||
+    message.includes('timed out') ||
+    message.includes('timeout')
+  ) {
     return 'The trainer did not answer. The next target will be sent again.';
   }
   return 'The trainer refused that target. The next one will be sent again.';
