@@ -179,6 +179,8 @@ import { footwaysInView, NO_FOOTWAYS } from './footway-surfaces';
 import { NO_PAVEMENT_DATA, pavementSides, type PavementSides } from './footways';
 import { riddenSpanParts, riddenSpans, sideDeckParts } from './mapped-spans';
 import {
+  drawnStreetGround,
+  layOnDrawnGround,
   NEARBY_STREET_LIFT_METRES,
   nearbyStreets,
   nearbyStreetsAt,
@@ -1168,6 +1170,9 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     seed,
     input.landClass ?? NO_LAND_CLASS,
   );
+  // #4349: the side streets on the ground this frame draws, not on the
+  // nearest stretch's, which may be another pass of the route.
+  layOnDrawnGround(sideRoads, ground);
   const { scatter: items, billboards } = scenery(
     corridor,
     input,
@@ -1232,7 +1237,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
   const parked =
     input.worldCorridor === undefined || input.parkedCars !== true
       ? undefined
-      : parkedCars(input, input.worldCorridor, nearbyFound, seed, riderDistance);
+      : parkedCars(input, input.worldCorridor, nearbyFound, seed, riderDistance, ground);
   // #679: what stands at the lines, in the rider's units, near the rider.
   // #3336: at the ROUTE's lines, on a route drawn past its end too.
   const lines = linesNear(
@@ -1253,6 +1258,8 @@ export function sceneFrame(given: SceneInput): SceneFrame {
           camera.x,
           camera.z,
           streets,
+          // #4333: laid on this frame's ground, not the nearest stretch's.
+          ground,
         );
   const roadside = roadsideInView({
     profile: input.profile,
@@ -1302,10 +1309,14 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     // cyclists and every parked car this frame draws. #4363: and of every
     // other rider it draws, and every cyclist, along the ways out too.
     ...movingCarsOf(
-      movingCarsClearOf(placedMovingCars(input, corridor, riders, cyclists), parked?.cars ?? []),
+      movingCarsClearOf(
+        placedMovingCars(input, corridor, riders, ground, cyclists),
+        parked?.cars ?? [],
+      ),
     ),
-    // #3286: the cows and sheep on the mapped meadows and the bales on the
-    // mapped farmland about the road ahead — scenery, stood on this frame's ground.
+    // #3286: the cows and sheep on the mapped fields (and, #4366, open rural
+    // ground) and the bales on the mapped farmland about the road ahead —
+    // scenery, stood on this frame's ground.
     ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
@@ -1351,7 +1362,7 @@ export function sceneFrame(given: SceneInput): SceneFrame {
             input.streetNames,
             (riders[0] as PlacedRider).marker,
             riderDistance,
-            streetSurfaceAt(input, seed),
+            streetSurfaceAt(input, seed, ground),
             // #3261's tablet checks: a route ride's labels drawn on the
             // rider's own pass only, on the road's own height at their route
             // distance, as a nearby street stands.
@@ -1628,6 +1639,7 @@ function parkedCars(
   streets: NearbyStreets,
   seed: number,
   riderDistance: number,
+  drawn: TerrainMesh,
 ): ParkedCarsInView {
   const buildings = input.mappedBuildings;
   if ((buildings?.plans.length ?? 0) === 0 && streets.pieces.length === 0) return NO_PARKED_CARS;
@@ -1657,7 +1669,8 @@ function parkedCars(
   }
   const { profile, origin } = input;
   const land = input.landClass ?? NO_LAND_CLASS;
-  const ground = routeGround(profile, origin, seed, land);
+  // #4349: on the side streets as they are drawn, on this frame's ground.
+  const ground = drawnStreetGround(routeGround(profile, origin, seed, land), drawn);
   const planned = parkedCarsAt(
     {
       seed,
@@ -1738,6 +1751,7 @@ function fieldLife(
       seed,
       landUse: corridor.landUse,
       land,
+      buildings: corridor.buildings,
       streets: corridor.streets,
       paths: corridor.paths,
       road: (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),
@@ -2149,6 +2163,8 @@ export function placedMovingCars(
   input: SceneInput,
   corridor: RoadCorridor,
   riders: readonly PlacedRider[],
+  /** #4349: this frame's ground, which a crossing car's street is laid on. */
+  drawn: TerrainMesh,
   cyclists: readonly SceneryCyclist[] = [],
 ): readonly MovingCar[] {
   if (!movingCarsAllowed(input)) return [];
@@ -2229,7 +2245,11 @@ export function placedMovingCars(
     held,
   );
   if (crossing.length > 0) {
-    const ground = routeGround(profile, origin, seed, input.landClass ?? NO_LAND_CLASS);
+    // #4349: on its street as it is drawn, on this frame's ground.
+    const ground = drawnStreetGround(
+      routeGround(profile, origin, seed, input.landClass ?? NO_LAND_CLASS),
+      drawn,
+    );
     const half = MOVING_PITCH_SPAN_METRES / 2;
     for (const each of crossing) {
       const about = ground.about(each.x, each.z);
@@ -3865,14 +3885,20 @@ function drawnRider(input: SceneInput): EasedPlace {
 /** A rider on the road, and how far across it they were drawn. */
 /**
  * The height of a street's surface at `(x, z)`, as the side streets stand
- * (`nearby-streets.ts` §`routeGround`) — #3052's names are painted on it —
- * or `undefined` off the drawn ground.
+ * — #3052's names are painted on it — or `undefined` off the drawn ground.
+ * #4349: on `drawn`, this frame's ground, as `nearby-streets.ts`
+ * §`layOnDrawnGround` lays the streets (`nearby-streets.ts`
+ * §`drawnStreetGround`).
  */
 function streetSurfaceAt(
   input: SceneInput,
   seed: number,
+  drawn: TerrainMesh,
 ): (x: number, z: number) => number | undefined {
-  const ground = routeGround(input.profile, input.origin, seed, input.landClass ?? NO_LAND_CLASS);
+  const ground = drawnStreetGround(
+    routeGround(input.profile, input.origin, seed, input.landClass ?? NO_LAND_CLASS),
+    drawn,
+  );
   return (x, z) => ground.about(x, z)?.(x, z);
 }
 

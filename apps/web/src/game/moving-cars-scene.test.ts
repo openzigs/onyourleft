@@ -32,7 +32,8 @@ import type { StreetFeature } from '@onyourleft/map-features';
 import { BICYCLE_LENGTH_METRES, RIDER_HALF_WIDTH_METRES } from './bicycle';
 import { footprintPlans } from './footprint-buildings';
 import { buildingBeside, rectangleBeside, ringBeside } from './footprint-fixtures-testing';
-import { landClassMask } from './land-class';
+import { landClassMask, NO_LAND_CLASS } from './land-class';
+import { terrainCorridor, type TerrainMesh } from './landform';
 import { LANE_OFFSETS_METRES } from './lanes';
 import { mappedBuildingsOf } from './mapped-buildings';
 import type { StreetGround } from './nearby-streets';
@@ -64,10 +65,11 @@ import {
   type PlacedRider,
   type SceneInput,
 } from './scene';
+import { scatterSeed } from './scatter';
 import { anchorScenery } from './scenery-anchor';
 import type { SceneryCyclist } from './scenery-cyclists';
 import { atStartLine, type GameState } from './simulation';
-import { corridorOrigin, roadCorridor, type CorridorOrigin } from './terrain';
+import { corridorOrigin, roadCorridor, type CorridorOrigin, type RoadCorridor } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 /**
@@ -189,6 +191,17 @@ interface Placed {
   readonly cars: readonly MovingCar[];
 }
 
+/** The ground `sceneFrame` builds from a corridor (#4349), for a frame placed by hand. */
+function groundOf(input: SceneInput, corridor: RoadCorridor): TerrainMesh {
+  return terrainCorridor(
+    input.profile,
+    input.origin,
+    corridor,
+    scatterSeed(input.profile),
+    input.landClass ?? NO_LAND_CLASS,
+  );
+}
+
 /** One frame's rider, cyclists and cars, placed without the scenery. */
 function placedAt(input: SceneInput): Placed {
   const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
@@ -198,7 +211,19 @@ function placedAt(input: SceneInput): Placed {
   return {
     rider: own,
     cyclists: placedCyclists(input, corridor, riders),
-    cars: placedMovingCars(input, corridor, riders),
+    cars: placedMovingCars(
+      input,
+      corridor,
+      riders,
+      // The ground `sceneFrame` builds from the same corridor (#4349).
+      terrainCorridor(
+        input.profile,
+        input.origin,
+        corridor,
+        scatterSeed(input.profile),
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+    ),
   };
 }
 
@@ -642,7 +667,9 @@ function pacerOverAnOncomingCar(): {
   const input = freeRide(ROAD, along, { botDistance: metres(along + 40) });
   const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
   const riders = placedRiders(input, corridor);
-  const car = placedMovingCars(input, corridor, riders).find((each) => each.kind === 'oncoming');
+  const car = placedMovingCars(input, corridor, riders, groundOf(input, corridor)).find(
+    (each) => each.kind === 'oncoming',
+  );
   if (car === undefined) throw new Error('the pacer took the car');
   return { along, input, corridor, riders, car };
 }
@@ -810,18 +837,32 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
     const memory = movingCarMemory();
     const ridden = { ...input, movingCarMemory: memory };
-    expect(placedMovingCars(ridden, corridor, [riders[0] as PlacedRider, over])).not.toContainEqual(
-      car,
-    );
+    expect(
+      placedMovingCars(
+        ridden,
+        corridor,
+        [riders[0] as PlacedRider, over],
+        groundOf(ridden, corridor),
+      ),
+    ).not.toContainEqual(car);
     // Hidden, it stays hidden with the pacer back where it was.
-    expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+    expect(
+      placedMovingCars(ridden, corridor, riders, groundOf(ridden, corridor)),
+    ).not.toContainEqual(car);
     // And a cyclist over it does the same, on a ride that hid nothing yet.
     const cyclist = { ...car, headingX: 0, headingZ: 1 } as unknown as SceneryCyclist;
     const fresh = { ...input, movingCarMemory: movingCarMemory() };
-    expect(placedMovingCars(fresh, corridor, riders, [cyclist])).not.toContainEqual(car);
+    expect(
+      placedMovingCars(fresh, corridor, riders, groundOf(fresh, corridor), [cyclist]),
+    ).not.toContainEqual(car);
     // Not vacuous: with nobody over it, the same frame draws it.
     expect(
-      placedMovingCars({ ...input, movingCarMemory: movingCarMemory() }, corridor, riders),
+      placedMovingCars(
+        { ...input, movingCarMemory: movingCarMemory() },
+        corridor,
+        riders,
+        groundOf({ ...input, movingCarMemory: movingCarMemory() }, corridor),
+      ),
     ).toContainEqual(car);
     expect(along).toBeGreaterThan(0);
   });
@@ -835,22 +876,33 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
     const memory = movingCarMemory();
     expect(
-      placedMovingCars({ ...input, movingCarMemory: memory }, corridor, [
-        riders[0] as PlacedRider,
-        over,
-      ]),
+      placedMovingCars(
+        { ...input, movingCarMemory: memory },
+        corridor,
+        [riders[0] as PlacedRider, over],
+        groundOf({ ...input, movingCarMemory: memory }, corridor),
+      ),
     ).not.toContainEqual(car);
     const alone = freeRide(ROAD, along, { movingCarMemory: memory });
     const aloneRiders = placedRiders(alone, corridor);
-    expect(placedMovingCars(alone, corridor, aloneRiders)).not.toContainEqual(car);
+    expect(
+      placedMovingCars(alone, corridor, aloneRiders, groundOf(alone, corridor)),
+    ).not.toContainEqual(car);
     // Nor on the pacer's next frame where it is now out of the car's way.
     expect(
-      placedMovingCars({ ...input, movingCarMemory: memory }, corridor, riders),
+      placedMovingCars(
+        { ...input, movingCarMemory: memory },
+        corridor,
+        riders,
+        groundOf({ ...input, movingCarMemory: memory }, corridor),
+      ),
     ).not.toContainEqual(car);
     // Out of reach, forgotten: the same place drawn again, on the same ride, has it.
     const away = freeRide(ROAD, along + 1_000, { movingCarMemory: memory });
     placedAt(away);
-    expect(placedMovingCars(alone, corridor, aloneRiders)).toContainEqual(car);
+    expect(
+      placedMovingCars(alone, corridor, aloneRiders, groundOf(alone, corridor)),
+    ).toContainEqual(car);
   });
 
   it('keeps a hidden crossing car hidden through a frame where no ground is under it, while it is on its path', () => {
@@ -867,25 +919,41 @@ describe('traffic beside the pacer and a group, never over a rider — #4363', (
     const input = freeRide(ROAD, along, { botDistance: metres(along + 40) });
     const corridor = roadCorridor(input.profile, input.origin, drawnRiderDistance(input));
     const riders = placedRiders(input, corridor);
-    const car = placedMovingCars(input, corridor, riders).find((each) => each.kind === 'crossing');
+    const car = placedMovingCars(input, corridor, riders, groundOf(input, corridor)).find(
+      (each) => each.kind === 'crossing',
+    );
     const pacer = riders[1];
     if (car === undefined || pacer === undefined) throw new Error('no crossing car, or no pacer');
     const over = { ...pacer, marker: { ...pacer.marker, x: car.x, z: car.z } };
     const memory = movingCarMemory();
     const ridden = { ...input, movingCarMemory: memory };
-    expect(placedMovingCars(ridden, corridor, [riders[0] as PlacedRider, over])).not.toContainEqual(
-      car,
-    );
+    expect(
+      placedMovingCars(
+        ridden,
+        corridor,
+        [riders[0] as PlacedRider, over],
+        groundOf(ridden, corridor),
+      ),
+    ).not.toContainEqual(car);
     try {
       planted.noGround = (x, z) => Math.hypot(x - car.x, z - car.z) < 5;
-      expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+      expect(
+        placedMovingCars(ridden, corridor, riders, groundOf(ridden, corridor)),
+      ).not.toContainEqual(car);
     } finally {
       planted.noGround = undefined;
     }
-    expect(placedMovingCars(ridden, corridor, riders)).not.toContainEqual(car);
+    expect(
+      placedMovingCars(ridden, corridor, riders, groundOf(ridden, corridor)),
+    ).not.toContainEqual(car);
     // Not vacuous: the same frame on a ride that hid nothing draws it.
     expect(
-      placedMovingCars({ ...input, movingCarMemory: movingCarMemory() }, corridor, riders),
+      placedMovingCars(
+        { ...input, movingCarMemory: movingCarMemory() },
+        corridor,
+        riders,
+        groundOf({ ...input, movingCarMemory: movingCarMemory() }, corridor),
+      ),
     ).toContainEqual(car);
   });
 

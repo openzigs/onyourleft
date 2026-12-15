@@ -2200,12 +2200,21 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ⚠️ Its drawn water can still lie over the map's land,
                         so since #2728 `onOpenWater` (the drawn water, not the
                         mask's) drops a mapped footprint over it and draws
-                        nobody on it. Since #2974 a water line of any kind
+                        nobody on it. ⚠️ Since #3595 a footprint's or a
+                        lot's WHOLE outline is read against it, every
+                        `OPEN_WATER_STEP_METRES`, wherever `openWaterNear`
+                        finds water close enough to meet it — not only its
+                        corners. Since #2974 a water line of any kind
                         that runs BESIDE the road is a channel (a `Lake` with
                         `channel` set, `CHANNEL_SHAPES` by kind, its water
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
-                        never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        never bridged (`BRIDGED_WATER_LINE_KINDS`). Since
+                        #4348 a channel ends where a crossing's bank begins
+                        (`onCrossingBank`): its water follows the road, so a
+                        channel run on past the bank's top stood over the
+                        falling ground. Its pieces count once against
+                        `MAXIMUM_CHANNELS`.
                         Since #4065 a mapped lake's water lies under the
                         road beside each sample (`LakeShores.level`), not
                         its run's lowest; its far shore reaches the ground's
@@ -2286,7 +2295,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         commercial land) along the route's road where the land
                         is mapped built-up and no mapped footprint stands —
                         every corner on built-up land, never on wood, water or
-                        park, nothing where no tile was read. Since #1637 none
+                        park, nothing where no tile was read. ⚠️ Since #3595
+                        a lot or a mapped footprint whose ring meets ANY mask
+                        `water` cell is dropped, between its corners too
+                        (`land-class.ts` §`ringMeetsWater`: every cell the
+                        ring's box reaches, at most `RING_WATER_MAX_CELLS`),
+                        and one whose outline meets the drawn open water
+                        (`onOpenWater`, above) — corners on each bank of a
+                        narrow river built a house across it. Since #1637 none
                         where the urban class is `city-centre`: there
                         `footprint-buildings.ts` §`terracePlans` plans 3–4
                         storey terraced shops at the press, edge to edge,
@@ -2463,7 +2479,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
     src/game/field-life.ts
                         life in the mapped fields (#3286): SCENERY, never read
                         by a simulation or the trainer. Small seeded herds of
-                        cows and sheep on a mapped `meadow` or `grassland`,
+                        cows and sheep on a mapped `meadow`, `grassland` or
+                        (#4366) `farmland`, and on open rural ground where no
+                        land use is mapped (mask `other`, ≥ 100 m from
+                        built-up land, ≤ 12 footprints within 200 m; share
+                        0.12, against 0.4 on a mapped field),
                         still (grazing or head up, by hash; no walk cycle),
                         and round bales on mapped `farmland`. Hashed
                         from the seed and a fixed cell of the ground, so a
@@ -2471,9 +2491,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
                         the mask says `farmland`, ≥ 25 m from ANY stretch of
                         the ridden road and 10 m from every mapped street and
-                        path: never on a road or a verge. ⚠️ **Mapped fields
-                        only**: the procedural world, the owner's village and
-                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        path, and 10 m from every footprint's box: never on
+                        a road, a verge or a yard. ⚠️ **Read corridors only**:
+                        the procedural world, the owner's village and wooded
+                        holds have none. ⚠️ **The bales are the VIEW's
                         to show** (`balesInSeason`, from the season it was told
                         by `GameView.setSeason`): late summer and autumn, from
                         1 September (the clock's first autumn) until its winter
@@ -3073,8 +3094,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         off the carriageway by its own half-width, off the
                         mapped side roads (`people.ts` §`besideSideRoads`), off
                         mapped water, and off a drawn village pavement
-                        (#1620's rule, `people.ts` §`onPavement`). Chunked,
-                        grounded the first time a chunk is in reach, ≤
+                        (#1620's rule, `people.ts` §`onPavement`). ⚠️ Since
+                        #4333 laid on THIS FRAME's drawn ground
+                        (`landform.ts` §`groundHeightsUnder`), not beside
+                        the nearest stretch of the route, which may be a pass
+                        the frame does not draw: a path between two legs rose
+                        100 m into the sky. Chunked, planned the first time a
+                        chunk is in reach, ≤
                         `FOOTWAY_FRAME_TRIANGLES` within `FOOTWAY_DRAW_METRES`
                         of the camera, nearest first; `SceneFrame.footways`,
                         drawn in ONE call by `three-renderer.ts`
@@ -3270,6 +3296,19 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         (`footprint-buildings.ts` rule 3b). `streetRibbon` names
                         no route: #2903's open world draws with it.
                         Lever `-nearby-streets`, page `town=streets`.
+                        ⚠️ **Since #4349 laid on THIS FRAME's drawn ground**
+                        (§`layOnDrawnGround`, in place, a 2.5 cm hold), not
+                        beside the nearest stretch of the route
+                        (§`routeGround`), which may be a pass the frame does
+                        not draw: between the two legs of a doubled-back
+                        descent a street stood up to 270 m off the ground. A
+                        way out (`way-roads.ts`) too; a deck, a stub and the
+                        track keep the heights they were built at. A parked
+                        car, a crossing car and a street name read
+                        §`drawnStreetGround`, the same ground. A vertex with
+                        no ground under it (past the ground's ends, over the
+                        carriageway) carries the nearest drawn ground on,
+                        never its built height (#4355's review).
                         ⚠️ **Since #3106 only the streets near the road are
                         read**: this file and `cross-streets.ts`
                         §`mappedJunctions` skip every segment off the road's
