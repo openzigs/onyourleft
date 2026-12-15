@@ -44,6 +44,7 @@ import {
   tileBounds,
   tileBox,
   POI_CLASSES,
+  SIGNAL_KINDS,
   WATER_LINE_KINDS,
   type Box,
   type BuildingFeature,
@@ -58,6 +59,7 @@ import {
   type PitchSport,
   type PlaceFeature,
   type RailFeature,
+  type SignalFeature,
   type StreetFeature,
   type StreetGrade,
   type TileId,
@@ -111,9 +113,11 @@ export const READ_TIMEOUT_MS = 120_000;
  * adds one, so it is 7 at reader 8; #2688 adds another, so it is 8 at reader 9.
  * **10** since #3245 (ADR 0100), which keeps a street's name a
  * version-9 record never decoded, so a route kept before it gains its names on
- * its next read; the packed version is 9 at reader 10.
+ * its next read; the packed version is 9 at reader 10. **11** since #4365
+ * (ADR 0054's entry of 2026-12-14), which keeps the traffic signals a
+ * version-10 record never decoded; the packed version is 10 at reader 11.
  */
-export const CORRIDOR_READER_VERSION = 10;
+export const CORRIDOR_READER_VERSION = 11;
 
 /** What the chooser says about the corridor, and what a ride starts from. */
 export type CorridorState =
@@ -190,6 +194,14 @@ export interface WorldCorridor {
    * a harness's, may carry them.
    */
   readonly railCrossings?: readonly RailCrossingTag[];
+  /**
+   * #4365: the mapped traffic signals, each a kind and a point. Read by
+   * `traffic-lights.ts` alone, which stands a light at the roadside where one
+   * is near the route — **scenery only**: no simulation, score, announcer or
+   * trainer reads them (`traffic-lights.test.ts`). Optional for
+   * {@link places}' reason: absent is none.
+   */
+  readonly signals?: readonly SignalFeature[];
 }
 
 /** A level crossing's protection as the map tags it — #3253. A point and two flags, never a name. */
@@ -424,6 +436,8 @@ export interface CorridorFeatures {
   readonly waterLines?: readonly WaterLineFeature[];
   /** #2660: the railway lines. Optional for {@link waterLines}' reason. Every read sets it. */
   readonly rails?: readonly RailFeature[];
+  /** #4365: the traffic signals. Optional for {@link waterLines}' reason. Every read sets it. */
+  readonly signals?: readonly SignalFeature[];
 }
 
 /**
@@ -456,6 +470,7 @@ export function joinCorridorFeatures(
     places: [...first.places, ...second.places],
     waterLines: [...(first.waterLines ?? []), ...(second.waterLines ?? [])],
     rails: [...(first.rails ?? []), ...(second.rails ?? [])],
+    signals: [...(first.signals ?? []), ...(second.signals ?? [])],
   };
 }
 
@@ -482,6 +497,7 @@ export function reframeCorridorFeatures(
     places: features.places.map((f) => ({ ...f, ...to.point(f.x, f.z) })),
     waterLines: (features.waterLines ?? []).map((f) => ({ ...f, line: move(f.line) })),
     rails: (features.rails ?? []).map((f) => ({ ...f, line: move(f.line) })),
+    signals: (features.signals ?? []).map((f) => ({ ...f, ...to.point(f.x, f.z) })),
   };
 }
 
@@ -649,6 +665,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
     const places: PlaceFeature[] = [];
     const waterLines: WaterLineFeature[] = [];
     const rails: RailFeature[] = [];
+    const signals: SignalFeature[] = [];
     for (const decoded of decodedTiles) {
       if (decoded === undefined) continue;
       for (const feature of decoded.landUse) landUse.push(feature);
@@ -658,6 +675,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
       for (const feature of decoded.places) places.push(feature);
       for (const feature of decoded.waterLines ?? []) waterLines.push(feature);
       for (const feature of decoded.rails ?? []) rails.push(feature);
+      for (const feature of decoded.signals ?? []) signals.push(feature);
     }
     const tiles = plan.tiles.map((tile) => {
       const state = states.get(key(tile));
@@ -671,7 +689,7 @@ export async function readCorridorTiles(options: CorridorReadOptions): Promise<C
       kind: 'read',
       identity: opening.identity,
       tiles,
-      features: { landUse, buildings, paths, streets, places, waterLines, rails },
+      features: { landUse, buildings, paths, streets, places, waterLines, rails, signals },
       tileStreets,
     };
   } finally {
@@ -689,9 +707,9 @@ const PACK_SCALE = 100;
  * added the places, 4 since #1789 added the building fields, 5 since #2659
  * added the water lines, 6 since #2660 added the railway lines, 7 since #2975
  * added a footprint's POI class, 8 since #2688 added a pitch's sport, 9 since
- * #3245 added a street's name.
+ * #3245 added a street's name, 10 since #4365 added the traffic signals.
  */
-const PACKED_VERSION = 9;
+const PACKED_VERSION = 10;
 
 /**
  * #1789: each building field's name in the packed format, short because a
@@ -844,6 +862,12 @@ interface PackedFeatures {
    * did at version 5 but for its `v`.
    */
   readonly rails?: readonly { detail: RailFeature['kindDetail']; g: StreetGrade; line: number[] }[];
+  /**
+   * #4365: a traffic signal's kind and point (`x`, `z` in centimetres). Absent
+   * where a corridor has none, as {@link rails} are, so a corridor with no
+   * signal packs as it did at version 9 but for its `v`.
+   */
+  readonly signals?: readonly { kind: SignalFeature['kind']; x: number; z: number }[];
 }
 
 const toInts = (values: Float32Array): number[] =>
@@ -959,6 +983,15 @@ export function packedCorridorFeatures(features: CorridorFeatures): PackedCorrid
             detail: f.kindDetail,
             g: f.grade,
             line: toInts(f.line),
+          })),
+        }),
+    ...(features.signals === undefined || features.signals.length === 0
+      ? {}
+      : {
+          signals: features.signals.map((f) => ({
+            kind: f.kind,
+            x: Math.round(f.x * PACK_SCALE),
+            z: Math.round(f.z * PACK_SCALE),
           })),
         }),
   };
@@ -1133,6 +1166,15 @@ export function corridorFeaturesOfPacked(packed: PackedCorridorFeatures): Corrid
         grade: f.g === 'bridge' || f.g === 'tunnel' ? f.g : 'ground',
         line: fromInts(f.line),
       })),
+    // #4365: held to the decoder's own kinds again, and to a finite point.
+    signals: (packed.signals ?? [])
+      .filter(
+        (f) =>
+          (SIGNAL_KINDS as readonly string[]).includes(f.kind) &&
+          Number.isFinite(f.x) &&
+          Number.isFinite(f.z),
+      )
+      .map((f) => ({ kind: f.kind, x: f.x / PACK_SCALE, z: f.z / PACK_SCALE })),
   };
 }
 
@@ -1190,5 +1232,6 @@ export function worldCorridorOf(
     places: features.places,
     waterLines: features.waterLines ?? [],
     rails: features.rails ?? [],
+    signals: features.signals ?? [],
   };
 }
