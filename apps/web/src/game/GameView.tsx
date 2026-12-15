@@ -111,7 +111,10 @@ import {
   REALISTIC_LOADING_TEXT,
   SIMPLE_WORLD_OFFERED_AFTER_MS,
   START_SIMPLE_TEXT,
+  corridorRead,
+  corridorReadEnded,
   worldWait,
+  type CorridorRead,
   type WorldWait,
 } from './realistic-start';
 import { RealisticWatch } from './realistic-watch';
@@ -3247,6 +3250,14 @@ function GameScreen({
   const [corridorState, setCorridorState] = useState<CorridorState | undefined>(undefined);
   const corridorStateRef = useRef<CorridorState | undefined>(undefined);
   /**
+   * The picker's corridor read while one is running, and whether it has ended
+   * — #4367. A realistic ride's loading screen waits on it (`begin`), so a
+   * ride pressed before its map data arrived is not without it for its whole
+   * length. Ended by an answer other than `reading`, or by the read being
+   * abandoned; an ended one may stay here, and waits on nothing.
+   */
+  const corridorReadRef = useRef<CorridorRead | undefined>(undefined);
+  /**
    * The corridor THIS ride's world was given — #1539, ADR 0054 D-2.4. Set once,
    * at the press, from whatever was ready then, and never during the ride: a
    * read that finishes mid-ride changes the picker's line, not the world.
@@ -3666,14 +3677,21 @@ function GameScreen({
     // (`open-world/session.ts`), never as a route's corridor.
     if (isOpenWorldRouteId(corridorRoute.id)) return;
     const controller = new AbortController();
+    const read = corridorRead(corridorRoute.id);
+    corridorReadRef.current = read;
     const shown = (next: CorridorState): void => {
       if (controller.signal.aborted) return;
       corridorStateRef.current = next;
       setCorridorState(next);
+      // #4367: ready, off or unavailable is the read's answer; a ride waiting
+      // on it starts now, with the corridor or without it.
+      if (next.kind !== 'reading') read.end();
     };
     void port.loadWorldCorridor(corridorRoute, controller.signal, shown).then(shown);
     return () => {
       controller.abort();
+      // Abandoned — the screen left, or another route chosen: nothing waits on it.
+      read.end();
     };
   }, [port, corridorRoute, choosing, level]);
 
@@ -3978,6 +3996,15 @@ function GameScreen({
             // waits on it and its loaders under one `LoadingManager`: #4375.
             if (worldWaitRef.current !== files) return;
             const outcome = await renderer.loadRealisticWorld();
+            // #4367: and the route's map data, whose read the chooser began
+            // and which runs on under this screen. The world is fixed at the
+            // start (ADR 0054 D-2.4), so a ride pressed before it arrived had
+            // no corridor for its whole length. A read that answers with none
+            // starts the ride at once, and one is waited on only for a world
+            // that loaded: the stylised fallback starts as it did.
+            if (outcome.loaded) {
+              await corridorReadEnded(() => corridorReadRef.current, route.id);
+            }
             files.end(outcome.loaded ? { kind: 'loaded' } : { kind: 'failed', outcome });
           } catch (error: unknown) {
             files.end({

@@ -84,3 +84,55 @@ export function worldWait(): WorldWait {
     },
   };
 }
+
+/**
+ * The chosen route's corridor read, as the loading screen waits on it —
+ * #4367. A ride pressed before its map data arrived had no corridor for its
+ * whole length (ADR 0054 D-2.4 fixes the world at the start), so a realistic
+ * ride's first stage waits for the files **and** this read's answer. A read
+ * that ends with no corridor (offline, outside the archive, off) ends the wait
+ * as one that ends with one does: the ride starts without it, at once.
+ */
+export interface CorridorRead {
+  /** The route this read is for: a ride on another route does not wait on it. */
+  readonly routeId: string;
+  /** Whether it has answered, or been abandoned. */
+  readonly ended: boolean;
+  /** Settles when it does. */
+  readonly answered: Promise<void>;
+  /** It has answered, or been abandoned. A second call changes nothing. */
+  end(): void;
+}
+
+/** A read of `routeId`'s corridor, not yet answered. */
+export function corridorRead(routeId: string): CorridorRead {
+  let settle: (() => void) | undefined;
+  const answered = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  const read = {
+    routeId,
+    ended: false,
+    answered,
+    end: () => {
+      read.ended = true;
+      settle?.();
+    },
+  };
+  return read;
+}
+
+/**
+ * Settles once no read of `routeId`'s corridor is running: at once with none,
+ * or with one already answered. `current` is asked again after each answer,
+ * because an abandoned read may have been replaced by a new one of the same
+ * route (the chooser's effect running again), and that one is waited on too.
+ */
+export async function corridorReadEnded(
+  current: () => CorridorRead | undefined,
+  routeId: string,
+): Promise<void> {
+  for (let read = current(); read?.routeId === routeId && !read.ended; read = current()) {
+    await read.answered;
+  }
+}
