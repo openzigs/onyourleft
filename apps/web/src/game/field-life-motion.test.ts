@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest';
 import type { BuildingFeature, LandUseFeature, StreetFeature } from '@onyourleft/map-features';
 
 import {
+  FIELD_ANIMALS_MAX,
   FIELD_LIFE_BUILDING_CLEAR_METRES,
   FIELD_LIFE_EDGE_METRES,
   FIELD_LIFE_ROAD_CLEAR_METRES,
@@ -531,6 +532,34 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     }
   });
 
+  it('asks how far an animal may step only of a herd it draws, and each rule once of an animal clear of it', () => {
+    // A stride is asked for at four points, and by every rule a place is. So
+    // it is asked only of the herds that put an animal among those drawn, and
+    // each rule once of the animal's own place with the stride added to its
+    // clearance: of the samples only where that fails. Counted on the road's
+    // rule, which a place asks to its clearance and a stride from further.
+    let places = 0;
+    let strides = 0;
+    const wide: FieldLifeSite = {
+      ...siteOf(4_388),
+      landUse: [rectangle('meadow', -900, 900, -900, 900)],
+      streets: [],
+      road: (_x, _z, reach) => {
+        if (reach > FIELD_LIFE_ROAD_CLEAR_METRES) strides += 1;
+        else places += 1;
+        return Number.POSITIVE_INFINITY;
+      },
+    };
+    const animals = fieldLifeAt(wide, 0, 0, 0, 0).pieces.filter((each) => each.kind !== 'bale');
+    // More were planned than a frame draws, and the drawn ones may step.
+    expect(animals).toHaveLength(FIELD_ANIMALS_MAX);
+    expect(animals.filter((each) => (each.stride ?? 0) > 0).length).toBeGreaterThan(20);
+    // Every drawn animal's herd was asked, each member once, and no other herd.
+    expect(strides).toBeGreaterThanOrEqual(FIELD_ANIMALS_MAX);
+    expect(strides).toBeLessThan(2 * FIELD_ANIMALS_MAX);
+    expect(strides).toBeLessThan(places / 2);
+  });
+
   it('refuses the stride that would end nearer the road, the field’s edge, a track or another animal', () => {
     // Each rule refuses some animal here that no other rule would: the rule and not luck.
     const half = (kind: FieldLife['kind']): number =>
@@ -552,6 +581,26 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
       expect(nearEdge(each)).toBe(false);
       expect(nearTrack(each)).toBe(false);
     }
+  });
+
+  it('refuses no stride for where the animal stands: one beside the road, the edge or a track may step along it or away', () => {
+    // A stride is asked first of the animal's own place, a whole stride
+    // further clear than a sample need be. Where that fails the samples are
+    // asked, and they are what decides: so some animal that stands within a
+    // stride of each rule's clearance still steps.
+    const room = (kind: FieldLife['kind']): number => {
+      const length = FIELD_LIFE_STRIDE_METRES[kind as 'cow' | 'sheep'];
+      return length + length / FIELD_LIFE_STRIDE_SAMPLES / 2;
+    };
+    const byRoad = (each: FieldLife): boolean =>
+      each.x < FIELD_LIFE_ROAD_CLEAR_METRES + room(each.kind);
+    const byEdge = (each: FieldLife): boolean =>
+      each.x > FAR_EDGE - FIELD_LIFE_EDGE_METRES - room(each.kind);
+    const byTrack = (each: FieldLife): boolean =>
+      fromTrack(each.z) < FIELD_LIFE_STREET_CLEAR_METRES + room(each.kind);
+    expect(striding.filter(byRoad).length).toBeGreaterThan(0);
+    expect(striding.filter(byEdge).length).toBeGreaterThan(0);
+    expect(striding.filter(byTrack).length).toBeGreaterThan(0);
   });
 
   it('refuses the stride that would end off the farmland the animal was placed on', () => {
@@ -587,6 +636,41 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     }
   }
 
+  it('keeps a stepping animal inside a field whose edges run across the axes', () => {
+    // Every other field here is a rectangle, which its own box describes. A
+    // row of diamonds, 100 m from middle to corner: how far inside one a
+    // point is, measured along an axis as the edge's rule measures it, is
+    // what is left of that 100 m.
+    const HALF = 100;
+    const middleOf = (z: number): number => 150 + Math.round((z - 150) / 300) * 300;
+    const inside = ({ x, z }: { readonly x: number; readonly z: number }): number =>
+      HALF - Math.abs(x - 130) - Math.abs(z - middleOf(z));
+    const diamonds = Array.from({ length: LENGTH / 300 }, (_, at) => {
+      const z = 150 + at * 300;
+      return {
+        layer: 'landuse',
+        kind: 'meadow',
+        rings: [Float32Array.from([130 - HALF, z, 130, z - HALF, 130 + HALF, z, 130, z + HALF])],
+      } as unknown as LandUseFeature;
+    });
+    const animals = SEEDS.slice(0, 3).flatMap((seed) =>
+      animalsOf({ ...siteOf(seed), landUse: diamonds, streets: [] }),
+    );
+    const steps = animals.filter((each) => (each.stride ?? 0) > 0);
+    expect(steps.length).toBeGreaterThan(20);
+    // Some of them stand within a stride of the edge's margin, and step along it or away.
+    expect(
+      steps.filter((each) => inside(each) < FIELD_LIFE_EDGE_METRES + (each.stride as number))
+        .length,
+    ).toBeGreaterThan(0);
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const place of placesOf(animals)) nearest = Math.min(nearest, inside(place));
+    // Between two of a stride's points an animal on a slanting edge is at
+    // most 5 cm nearer it than either: the half gap, less what it is spared.
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_EDGE_METRES - 0.06);
+    expect(nearest).toBeLessThan(FIELD_LIFE_EDGE_METRES + 0.5);
+  });
+
   it('keeps a stepping animal clear of a mapped building, as its place is — #4366', () => {
     // A 3 m shed in the middle of the meadow every 40 m.
     const sheds = Array.from({ length: LENGTH / 40 }, (_, at) => ({ x: 30, z: 20 + at * 40 }));
@@ -602,23 +686,32 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     );
     const animals = SEEDS.flatMap((seed) => animalsOf({ ...siteOf(seed), buildings }));
     expect(animals.filter((each) => (each.stride ?? 0) > 0).length).toBeGreaterThan(20);
-    let nearest = Number.POSITIVE_INFINITY;
-    for (const { x, z } of placesOf(animals)) {
-      // The sheds are 40 m apart: the one nearest along the road is the nearest.
+    /** How far `(x, z)` is from the nearest shed: they are 40 m apart, so the nearest along the road. */
+    const fromShed = ({ x, z }: { readonly x: number; readonly z: number }): number => {
       const shed = 20 + Math.round((z - 21.5) / 40) * 40;
-      nearest = Math.min(
-        nearest,
-        Math.hypot(Math.max(30 - x, 0, x - 33), Math.max(shed - z, 0, z - shed - 3)),
-      );
-    }
+      return Math.hypot(Math.max(30 - x, 0, x - 33), Math.max(shed - z, 0, z - shed - 3));
+    };
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const place of placesOf(animals)) nearest = Math.min(nearest, fromShed(place));
     expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_BUILDING_CLEAR_METRES);
     // The rule and not luck: some animal comes within a stride of the clearance.
     expect(nearest).toBeLessThan(FIELD_LIFE_BUILDING_CLEAR_METRES + 0.25);
+    // And it is the stride's own points that are held clear, not the place
+    // by a stride more: an animal standing that near a shed may still step.
+    expect(
+      animals.filter(
+        (each) =>
+          (each.stride ?? 0) > 0 &&
+          fromShed(each) < FIELD_LIFE_BUILDING_CLEAR_METRES + (each.stride as number),
+      ).length,
+    ).toBeGreaterThan(0);
   });
 
   it('keeps a stepping animal clear of the bales of its own field — #4366', () => {
     // Farmland is grazed and baled both, so herds and bales share the field.
-    const pieces = SEEDS.flatMap((seed) => {
+    // Two more rides than the rest ask: on 16 and 25 an animal that may step
+    // stands within a stride of a bale's spacing, which the eight have none of.
+    const pieces = [...SEEDS, 16, 25].flatMap((seed) => {
       const site: FieldLifeSite = {
         ...siteOf(seed),
         landUse: [rectangle('farmland', NEAR_EDGE, FAR_EDGE, 0, LENGTH)],
@@ -639,8 +732,19 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     });
     let nearest = Number.POSITIVE_INFINITY;
     let striding = 0;
+    let stridingByABale = 0;
     for (const { animals, bales } of pieces) {
       striding += animals.filter((each) => (each.stride ?? 0) > 0).length;
+      // An animal standing within a stride of a bale's spacing may still step.
+      stridingByABale += animals.filter(
+        (each) =>
+          (each.stride ?? 0) > 0 &&
+          bales.some(
+            (bale) =>
+              Math.hypot(bale.x - each.x, bale.z - each.z) <
+              FIELD_LIFE_SPACING_METRES + (each.stride as number),
+          ),
+      ).length;
       expect(bales.length).toBeGreaterThan(0);
       for (const { x, z } of placesOf(animals)) {
         for (const bale of bales) {
@@ -650,6 +754,7 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
       }
     }
     expect(striding).toBeGreaterThan(20);
+    expect(stridingByABale).toBeGreaterThan(0);
     expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_SPACING_METRES);
     expect(nearest).toBeLessThan(FIELD_LIFE_SPACING_METRES + 1);
   });

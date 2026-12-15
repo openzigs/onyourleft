@@ -2537,6 +2537,13 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         half a gap to spare, against the other members and
                         the strides already granted; none granted, it only
                         turns about its middle. No place moved for it.
+                        ⚠️ **A stride costs about what a place does, and
+                        that is held** (PR #4406): each rule is asked once
+                        of the animal's own place with the stride added to
+                        its clearance, and of the four points only where
+                        that fails; and only a herd that puts an animal
+                        among those a frame draws is asked at all (`Herd`).
+                        `field-life-motion.test.ts` counts the asks.
                         `scene.ts` §`withStrideRise` stands the stride's end
                         on the frame's ground. **Drawn by bones, still ONE
                         merged mesh and one call**: `FieldLifeBelt` is a
