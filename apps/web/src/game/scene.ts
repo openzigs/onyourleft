@@ -1255,8 +1255,9 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...movingCarsOf(
       movingCarsClearOf(placedMovingCars(input, corridor, riders, ground), parked?.cars ?? []),
     ),
-    // #3286: the cows and sheep on the mapped meadows and the bales on the
-    // mapped farmland about the road ahead — scenery, stood on this frame's ground.
+    // #3286: the cows and sheep on the mapped fields (and, #4366, open rural
+    // ground) and the bales on the mapped farmland about the road ahead —
+    // scenery, stood on this frame's ground.
     ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
@@ -1692,6 +1693,7 @@ function fieldLife(
       seed,
       landUse: corridor.landUse,
       land,
+      buildings: corridor.buildings,
       streets: corridor.streets,
       paths: corridor.paths,
       road: (x, z, reach) => distanceToDrawnRoad(profile, origin, x, z, reach),

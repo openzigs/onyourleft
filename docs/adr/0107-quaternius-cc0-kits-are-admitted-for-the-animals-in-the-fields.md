@@ -142,3 +142,15 @@ Nothing in the row's rules changes for an animal:
   Then the amendment was enough, and this ADR is withdrawn before acceptance.
 - The Farm Animal Pack's page stops stating CC0. The pipeline's fetch reads the page and refuses
   the pack, and the animals would have to come from elsewhere.
+
+## Amendments
+
+Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has been edited.
+
+- **2026-12-14** — **D-1's For cell is superseded in part by
+  [ADR 0113](0113-the-animals-in-the-fields-may-stand-on-open-rural-ground-no-land-use-maps.md),
+  which reads the animals in the fields as a mapped meadow, grassland or farmland and open rural
+  ground no land use maps.** ADR 0113 was accepted by the owner on 2026-12-14 on pull request
+  [#4372](https://github.com/openzigs/onyourleft/pull/4372) (#4366). The row's licence, its other
+  uses, D-1's exclusion of a rider, a person, a pet on a street and a wild animal, and D-2's rules
+  are unchanged.

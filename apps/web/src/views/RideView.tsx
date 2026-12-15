@@ -44,6 +44,15 @@
  * `confirmStop` unless the question was opened and `confirmDiscard` unless the
  * discard was asked, so the guarantee does not rest on this component
  * rendering the buttons in the right order.
+ *
+ * ## A workout ends in one press — Owner decision D1 (#3833)
+ *
+ * With a workout loaded, `WorkoutPanel`'s *End workout and save* (and a
+ * threshold test's *Finish and save ride*) ends the workout, releases the
+ * trainer and saves the ride in one press (`RideController.finishAndSave`):
+ * a save loses nothing, so it does not ask. *Discard* is still the one end
+ * that asks twice. A test's cool-down is one screen: *Stop* is not shown there
+ * and *Resume* steps down, so *Finish and save ride* is its one primary.
  */
 
 import { useEffect, useId, useMemo, useRef, useState, type JSX, type RefObject } from 'react';
@@ -83,6 +92,7 @@ import {
   KEEP_SCREEN_ON_LABEL,
   rideInProgress,
   RIDE_MAY_STOP_WITH_SCREEN_OFF,
+  type OpenThresholdOffer,
   type RideController,
   type RideSnapshot,
 } from '../ride/controller';
@@ -92,7 +102,7 @@ import { useRideBack } from '../shell/ride-back';
 import { WorkoutGraph } from '../workout/WorkoutGraph';
 import { RideResultCard } from '../ride/RideResultCard';
 import { ThresholdOffer } from '../ride/ThresholdOffer';
-import { rideResultOf } from '../ride/ride-result';
+import { rideResultOf, type SavedRide } from '../ride/ride-result';
 import { useRideScreenLock, useRideSnapshot } from '../ride/useRideController';
 import type { ScreenLockSource } from '../game/hud/wake-lock';
 import { SideCameraOnRide } from '../ride/SideCameraOnRide';
@@ -485,8 +495,9 @@ function LiveRide({
               />
             )
           }
-          // D3, #3835: a test with no estimate brings the screen's one primary.
-          offerLeads={cardRide?.thresholdTest?.estimate.kind === 'refused'}
+          // D3, #3835: a test with no estimate brings the screen's one primary;
+          // D2, #3834: so does an estimate, until it is answered.
+          offerLeads={offerLeads(cardRide, snapshot.thresholdOffer, analysis)}
           controller={controller}
           snapshot={snapshot}
           zoom={zoom}
@@ -555,6 +566,8 @@ function LiveRide({
               setOfferAnsweredHere(offerBeside.activityId);
               controller.noteThresholdOfferAnswered(offerBeside.activityId);
             }}
+            // D2, #3834: beside a new ride *Stop* is the primary, so Set is not.
+            primary={false}
             onNotNow={() => {
               // #3626's re-review, WCAG 2.2 SC 2.4.3: the section goes with
               // focus in it, so focus moves first to the next heading in
@@ -679,9 +692,24 @@ function LiveRide({
                 : choices,
             );
           }}
+          // D1, #3833: *Keep riding without the workout*, under More.
           onEnd={() => {
             controller.endWorkout();
           }}
+          // D1, #3833: the one end action — *End workout and save*, and a
+          // test's *Finish and save ride*. A save that fails says so on the
+          // stopped screen (`saveState`), as *Save ride*'s does.
+          onEndAndSave={() => {
+            controller.finishAndSave().catch(() => undefined);
+          }}
+          // D1: *Discard ride* on a test's cool-down screen opens the ride's
+          // own discard question, whose second press is the one that deletes.
+          onDiscard={() => {
+            controller.armStop();
+            controller.armDiscard();
+          }}
+          endAsked={snapshot.stopArmed}
+          touchLocked={touchLocked}
           // #3677: *Stop the test* in a threshold test's effort.
           onFinishTestEffort={() => {
             controller.finishTestEffort();
@@ -936,10 +964,28 @@ function RecoveryOffer({
   );
 }
 
+/**
+ * Whether the result card's threshold offer holds the screen's one primary,
+ * so the card's *Done* steps down (#668): a test with no estimate, whose way
+ * on leads (D3, #3835), and an estimate not yet answered, whose *Set my
+ * threshold to N W* leads (D2, #3834). Once it is answered, or where this
+ * browser has no store to write it to, *Set* is not drawn and *Done* leads.
+ */
+function offerLeads(
+  card: SavedRide | undefined,
+  offer: OpenThresholdOffer | undefined,
+  analysis: AnalysisPort | undefined,
+): boolean {
+  const test = card?.thresholdTest;
+  if (card === undefined || test === undefined) return false;
+  if (test.estimate.kind === 'refused') return true;
+  return analysis !== undefined && offer?.activityId === card.activityId && !offer.answered;
+}
+
 /** #1432: what the ride screen says while its touch lock is on. ⚠️ Draft wording for the owner. */
 export const TOUCH_LOCK_ON_LABEL = 'Locked';
 export const TOUCH_LOCK_ON_TEXT =
-  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG and End workout still work.';
+  'Taps on this screen do nothing. Hold Lock for a second to unlock. End ERG still works, and End workout and save releases the trainer without saving the ride until you unlock.';
 
 function RideControls({
   controller,
@@ -1026,6 +1072,11 @@ function RideControls({
   };
   // #2349: Android's back, on this screen while a ride is on, is the
   // question's own key — it opens it, and is Keep riding once it is open.
+  // D1, #3833: a threshold test's cool-down is one screen whose one primary
+  // is the workout panel's *Finish and save ride*, with *Discard ride* beside
+  // it. *Stop* would be a third way to end it, so it is not shown, and a
+  // paused rider's *Resume* steps down. Android's back still asks (below).
+  const coolDownScreen = snapshot.workout?.test?.stage === 'cool-down';
   useRideBack(rideInProgress(snapshot.phase), () => {
     if (snapshot.stopArmed) {
       keepRiding();
@@ -1182,7 +1233,7 @@ function RideControls({
             // paused rider's Resume steps down beside it rather than being a
             // second heaviest control.
             <Button
-              variant={snapshot.stopArmed ? 'secondary' : 'primary'}
+              variant={snapshot.stopArmed || coolDownScreen ? 'secondary' : 'primary'}
               size="ride"
               onClick={() => {
                 void controller.resume();
@@ -1191,7 +1242,7 @@ function RideControls({
               Resume
             </Button>
           )}
-          {snapshot.stopArmed ? null : (
+          {snapshot.stopArmed || coolDownScreen ? null : (
             <Button
               variant="secondary"
               size="ride"

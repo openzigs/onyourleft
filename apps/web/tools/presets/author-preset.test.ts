@@ -1,0 +1,265 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+/**
+ * The preset authoring script's wiring — #4335, ADR 0112 D-10.1: which
+ * streets `main` asks the archive for, whether it draws a loop when asked,
+ * and that the street reader keeps a tunnel for a preset and ramps it. The
+ * archive, 3DEP and the data directory are stand-ins (`AuthorIo`), over a
+ * synthetic loop at the frame's origin: no coordinate of a real road.
+ */
+
+import { createHash } from 'node:crypto';
+
+import { describe, expect, it } from 'vitest';
+
+import {
+  METRES_PER_DEGREE_LATITUDE,
+  type Box,
+  type CorridorFrame,
+  type StreetFeature,
+  type StreetGrade,
+} from '@onyourleft/map-features';
+
+import { parsePresetFile } from '../../src/game/presets/preset-file';
+import {
+  CIRCUIT_READING,
+  geographic,
+  streetsOf,
+  TRUNK_WEIGHT,
+  type StreetReading,
+} from '../circuits/author-circuit';
+import { bridgeHeights, type LocalPoint } from '../circuits/loop';
+import {
+  drawPreset,
+  main,
+  PRESET_READING,
+  WRITTEN_STEP_METRES,
+  type AuthorIo,
+  type DrawnPreset,
+} from './author-preset';
+
+const FRAME: CorridorFrame = { latitude: 0, longitude: 0 };
+const BOX: Box = { minX: -10_000, minZ: -10_000, maxX: 10_000, maxZ: 10_000 };
+
+function street(
+  grade: StreetGrade,
+  points: readonly LocalPoint[],
+  kind = 'minor_road',
+  kindDetail = 'residential',
+): StreetFeature {
+  return {
+    kind,
+    kindDetail,
+    grade,
+    line: new Float32Array(points.flatMap((point) => [point.x, point.z])),
+  };
+}
+
+/**
+ * A loop of 2400 by 400 m. Out along z = 0, the middle 1200 m is a tunnel of
+ * two edges, from x = 600 to 1800, under a hill whose bare earth is 300 m;
+ * everywhere else the ground is 100 m.
+ */
+const TILE: readonly StreetFeature[] = [
+  street('ground', [
+    { x: 0, z: 0 },
+    { x: 600, z: 0 },
+  ]),
+  street('tunnel', [
+    { x: 600, z: 0 },
+    { x: 1200, z: 0 },
+    { x: 1800, z: 0 },
+  ]),
+  street('ground', [
+    { x: 1800, z: 0 },
+    { x: 2400, z: 0 },
+    { x: 2400, z: 400 },
+    { x: 0, z: 400 },
+    { x: 0, z: 0 },
+  ]),
+];
+const LOOP_METRES = 2 * 2400 + 2 * 400;
+
+/** The start, a stop inside the tunnel, and the far corner. */
+const STOPS: readonly LocalPoint[] = [
+  { x: 0, z: 0 },
+  { x: 1200, z: 0 },
+  { x: 2400, z: 400 },
+];
+
+function localOf(place: { readonly latitude: number; readonly longitude: number }): LocalPoint {
+  // The frame is at the equator, where a degree of longitude is a degree of latitude.
+  return {
+    x: -(place.longitude - FRAME.longitude) * METRES_PER_DEGREE_LATITUDE,
+    z: (place.latitude - FRAME.latitude) * METRES_PER_DEGREE_LATITUDE,
+  };
+}
+
+/** The bare earth: the hill over the tunnel, and 100 m everywhere else. */
+function bareEarth(point: LocalPoint): number {
+  return Math.abs(point.z) < 1 && point.x > 601 && point.x < 1799 ? 300 : 100;
+}
+
+function argument(point: LocalPoint): string {
+  const place = geographic(FRAME, point);
+  return `${String(place.latitude)},${String(place.longitude)}`;
+}
+
+describe('streetsOf, the street reader’s one tile — #4335, D-10.1', () => {
+  it('keeps a tunnel for a preset, as a deck, and leaves it out for a circuit', () => {
+    const tunnel = [TILE[1] as StreetFeature];
+    expect(streetsOf(tunnel, BOX, PRESET_READING).map((line) => line.bridge)).toStrictEqual([true]);
+    expect(streetsOf(tunnel, BOX, CIRCUIT_READING)).toStrictEqual([]);
+  });
+
+  it('keeps a bridge as a deck and a street at grade as ground, whichever the reading', () => {
+    for (const reading of [PRESET_READING, CIRCUIT_READING]) {
+      const lines = streetsOf([street('bridge', STOPS), street('ground', STOPS)], BOX, reading);
+      expect(lines.map((line) => line.bridge)).toStrictEqual([true, false]);
+    }
+  });
+
+  it('rides a trunk road for a preset only', () => {
+    const trunk = [street('ground', STOPS, 'major_road', 'trunk')];
+    expect(streetsOf(trunk, BOX, PRESET_READING).map((line) => line.weight)).toStrictEqual([
+      TRUNK_WEIGHT,
+    ]);
+    expect(streetsOf(trunk, BOX, CIRCUIT_READING)).toStrictEqual([]);
+  });
+
+  it('clips a street to the tile', () => {
+    const lines = streetsOf(
+      [
+        street('ground', [
+          { x: -50, z: 0 },
+          { x: 50, z: 0 },
+        ]),
+      ],
+      { minX: 0, minZ: -10, maxX: 100, maxZ: 10 },
+      PRESET_READING,
+    );
+    expect(lines.map((line) => line.points)).toStrictEqual([
+      [
+        { x: 0, z: 0 },
+        { x: 50, z: 0 },
+      ],
+    ]);
+  });
+});
+
+describe('drawPreset, the pure middle of main — #4335, D-10.1', () => {
+  function draw(): { readonly drawn: DrawnPreset; readonly points: readonly LocalPoint[] } {
+    const stops = STOPS.map((stop) => geographic(FRAME, stop));
+    const drawn = drawPreset(streetsOf(TILE, BOX, PRESET_READING), FRAME, stops, true);
+    return { drawn, points: drawn.places.map(localOf) };
+  }
+
+  it('draws the loop through every stop and back to the start, not repeating it', () => {
+    const { drawn, points } = draw();
+    expect(drawn.lengthMetres).toBeCloseTo(LOOP_METRES, 6);
+    expect(points[0]?.x).toBeCloseTo(0, 6);
+    expect(points[0]?.z).toBeCloseTo(0, 6);
+    for (let at = 0; at < points.length; at += 1) {
+      const a = points[at] as LocalPoint;
+      const b = points[(at + 1) % points.length] as LocalPoint;
+      const step = Math.hypot(a.x - b.x, a.z - b.z);
+      expect(step, `the step after point ${String(at)}`).toBeGreaterThan(1);
+      expect(step, `the step after point ${String(at)}`).toBeLessThanOrEqual(
+        WRITTEN_STEP_METRES + 1e-6,
+      );
+    }
+  });
+
+  it('marks the tunnel’s inside, and only that, so its heights ramp between the portals', () => {
+    const { drawn, points } = draw();
+    points.forEach((point, at) => {
+      expect(drawn.bridge[at], `point ${String(at)}`).toBe(bareEarth(point) === 300);
+    });
+    const heights = bridgeHeights(points.map(bareEarth), drawn.bridge);
+    expect(Math.max(...heights)).toBe(100);
+  });
+});
+
+describe('main, with the archive, 3DEP and the data directory stood in — #4335', () => {
+  async function author(): Promise<{
+    readonly readings: readonly (StreetReading | undefined)[];
+    readonly written: readonly [string, string][];
+    readonly printed: string;
+  }> {
+    const readings: (StreetReading | undefined)[] = [];
+    const written: [string, string][] = [];
+    let printed = '';
+    const io: AuthorIo = {
+      readStreets: (_archive, _frame, _tiles, reading) => {
+        readings.push(reading);
+        return Promise.resolve({
+          streets: streetsOf(TILE, BOX, reading ?? CIRCUIT_READING),
+          parks: [],
+          digest: createHash('sha256'),
+        });
+      },
+      sampleHeights: (places) =>
+        Promise.resolve({
+          heights: places.map((place) => bareEarth(localOf(place))),
+          resolution: 1,
+        }),
+      writeFile: (path, text) => {
+        written.push([path, text]);
+        return Promise.resolve();
+      },
+      print: (text) => {
+        printed += text;
+      },
+    };
+    const argv = [
+      '--id',
+      'test-loop',
+      '--name',
+      'Test Loop',
+      '--group',
+      'flat-or-rolling',
+      '--archive',
+      'https://tiles.example/test.pmtiles',
+      '--start',
+      argument(STOPS[0] as LocalPoint),
+      '--via',
+      argument(STOPS[1] as LocalPoint),
+      '--via',
+      argument(STOPS[2] as LocalPoint),
+      '--loop',
+    ];
+    expect(await main(argv, io)).toBe(0);
+    return { readings, written, printed };
+  }
+
+  it('reads the streets with the preset’s reading: its tunnels and trunk roads', async () => {
+    const { readings } = await author();
+    expect(readings).toStrictEqual([PRESET_READING]);
+  });
+
+  it('with --loop, writes a closed loop through the tunnel, ramped between its portals', async () => {
+    const { written, printed } = await author();
+    expect(written).toHaveLength(1);
+    const [path, text] = written[0] as [string, string];
+    expect(path.endsWith('/src/game/presets/data/test-loop.json')).toBe(true);
+    const file = parsePresetFile(JSON.parse(text), 'test-loop');
+    expect(file.loop).toBe(true);
+    // Measured on the sphere, which the local frame's flat metres are within 0.2 % of here.
+    expect(Math.abs(file.lengthMetres - LOOP_METRES)).toBeLessThanOrEqual(LOOP_METRES * 0.002);
+    const ends = [file.points.at(-1), file.points[0]].map((point) =>
+      localOf({ latitude: point?.[0] as number, longitude: point?.[1] as number }),
+    );
+    const [last, first] = ends as [LocalPoint, LocalPoint];
+    expect(Math.hypot(last.x - first.x, last.z - first.z)).toBeLessThanOrEqual(
+      WRITTEN_STEP_METRES + 1,
+    );
+    expect(new Set(file.points.map((point) => point[2]))).toStrictEqual(new Set([100]));
+    // What it prints is lengths, counts and digests, never a coordinate.
+    // No number with a coordinate's decimals, so no stop's latitude or longitude…
+    expect(printed).not.toMatch(/\d\.\d{4,}/);
+    // …and, named, the one stop off both of the frame's axes.
+    const [latitude, longitude] = argument(STOPS[2] as LocalPoint).split(',') as [string, string];
+    expect(printed).not.toContain(latitude);
+    expect(printed).not.toContain(longitude);
+  });
+});

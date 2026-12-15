@@ -40,6 +40,7 @@ import {
 import {
   isCircuitRouteId,
   isLevelRouteId,
+  isPresetRouteId,
   type KitColour,
   type RiderBody,
 } from '@onyourleft/store';
@@ -265,8 +266,10 @@ import {
 } from './cue-preference';
 import { SoundControls } from './SoundControls';
 import {
+  firstPreset,
   RoutePicker,
   type DeliveryCourse,
+  type PresetCard,
   type RecordingOffer,
   type RidableRoute,
 } from './StageChooser';
@@ -555,6 +558,16 @@ export interface GamePort {
    * `check:wiring`; `circuits/circuits-wiring.test.tsx` is what goes red.
    */
   listCircuits?(): Promise<readonly RidableRoute[]>;
+  /**
+   * The app's built-in preset routes on famous US roads — #4335, ADR 0112:
+   * shipped in the bundle (`presets/presets.ts` §`loadBuiltInPresets`), each
+   * whole route and trainer segment with an id in the `preset:` namespace,
+   * ridden alone like one of the rider's own routes and never a room's
+   * course. Absent, the chooser offers none. ⚠️ An optional member threaded
+   * through JSX, so a `main.tsx` that stopped supplying it is GREEN in
+   * `check:wiring`; `presets/presets-wiring.test.tsx` is what goes red.
+   */
+  listPresets?(): Promise<readonly PresetCard[]>;
   /**
    * Keep a lap of one of the rider's loops, ridden in a solo lap race, as its
    * best lap if it is the fastest — #2319 (`@onyourleft/store`
@@ -1757,6 +1770,21 @@ function GameScreen({
    * the rider's routes, and a circuit is never a room's course (D-8.1).
    */
   const [circuits, setCircuits] = useState<readonly RidableRoute[]>([]);
+  /**
+   * The app's built-in preset routes — #4335, ADR 0112: `GamePort.listPresets`,
+   * read with the routes. Never in {@link routes}, for the circuits' reason: a
+   * room's course list is the rider's routes, and a preset is never a room's
+   * course (D-8.1).
+   */
+  const [presetsListed, setPresets] = useState<readonly PresetCard[]>([]);
+  // In the shell's room none is offered at all (ADR 0112 D-8.1, ADR 0060
+  // D-11.3): a preset is ridden alone, and this list is the only way one
+  // reaches `begin`.
+  const presets = useMemo(
+    () => (props.roomId === undefined ? presetsListed : []),
+    [props.roomId, presetsListed],
+  );
+  const presetRoutes = useMemo(() => presets.map((card) => card.route), [presets]);
   const [chosen, setChosen] = useState<RidableRoute | undefined>(undefined);
   /**
    * #2896: the open-world ride, while its start is read and once it is a
@@ -3197,6 +3225,11 @@ function GameScreen({
     const builtIn = (port.listCircuits?.() ?? Promise.resolve([])).catch(
       (): readonly RidableRoute[] => [],
     );
+    // #4335: the built-in presets with them, for the same reason: a rider with
+    // no route of their own is offered the suggested first ride at once.
+    const presetsRead = (port.listPresets?.() ?? Promise.resolve([])).catch(
+      (): readonly PresetCard[] => [],
+    );
     // #2362: the level the Delivery picker opened this on, read with the
     // routes for the same reason, so its card is there when the chooser is.
     const levelId = openedOn.current === undefined ? undefined : levelOfRouteId(openedOn.current);
@@ -3215,10 +3248,11 @@ function GameScreen({
               : (port.loadDeliveryLevel?.(levelId) ?? Promise.resolve(undefined));
           })
     ).catch((): undefined => undefined);
-    void Promise.all([port.listRoutes(), builtIn, levelRead]).then(
-      ([found, circuitsFound, levelFound]) => {
+    void Promise.all([port.listRoutes(), builtIn, levelRead, presetsRead]).then(
+      ([found, circuitsFound, levelFound, presetsFound]) => {
         if (!cancelled) {
           setCircuits(circuitsFound);
+          setPresets(presetsFound);
           setLevel(
             levelFound === undefined
               ? undefined
@@ -3456,10 +3490,12 @@ function GameScreen({
   const corridorRoute =
     routes === undefined
       ? undefined
-      : ([...openWorldRoutes, ...levelRoutes, ...routes, ...circuits].find(
+      : ([...openWorldRoutes, ...levelRoutes, ...routes, ...presetRoutes, ...circuits].find(
           (route) => route.id === picked,
         ) ??
         routes[0] ??
+        // #4335: with none of the rider's own, the preset the chooser offers first.
+        firstPreset(presets) ??
         circuits[0]);
   // #3303: the group asked for on the route chosen, or why it cannot be made
   // there; #3423: a speed to suggest from the rider's own solo pace, held to
@@ -3658,6 +3694,12 @@ function GameScreen({
       if (onLevel && (levelRidden === undefined || props.roomId !== undefined)) {
         return;
       }
+      // #4335, ADR 0112 D-8.1: a built-in preset is ridden alone, never as a
+      // room's ride (ADR 0060 D-11.3). None is offered in a room (`presets`),
+      // and that list is the only way a preset reaches here: the chooser
+      // offers no other, a preview rides only the rider's own routes, and a
+      // room's Ride rides `room:<id>`.
+      const onPreset = isPresetRouteId(route.id);
       const circuitRace = props.lapRace ?? lapRace;
       if (
         onCircuit &&
@@ -3686,6 +3728,8 @@ function GameScreen({
         onLevel ||
         (!onCircuit &&
           !onOpenWorld &&
+          // #4335: and never on a preset, which the chooser offers no round on.
+          !onPreset &&
           (props.delivery ?? (delivery || gameDeliveryFromHash(globalThis.location.hash))));
       effectsRef.current?.end();
       effectsRef.current = deliveryWanted
@@ -3701,7 +3745,7 @@ function GameScreen({
         // #3153: a capture races a bundled synthetic best, or nobody — never
         // the rider's own attempts, nor another rider's.
         ghostRef.current = captureScene.ghost === true ? captureGhostTrack() : undefined;
-      } else if (riderGhost) {
+      } else if (riderGhost && !onPreset) {
         // #331: ONE other rider's ghost, in place of the rider's own. Asked
         // for at the press, and never kept: it lives in this ref for this ride.
         const asked: RiderGhostLoad = (await port?.loadRiderGhost?.(route.id)) ?? {
@@ -4035,6 +4079,8 @@ function GameScreen({
         onOpenWorld ||
         onCircuit ||
         onLevel ||
+        // #4335: a preset is not the rider's route, so no lap is kept on it.
+        onPreset ||
         simulated !== undefined ||
         !profile.loop
           ? undefined
@@ -4195,7 +4241,8 @@ function GameScreen({
       // #2293, ADR 0064 D-5.3: the road this ride draws is a circuit's line,
       // drawn from OpenStreetMap, so the credit is owed in every world; and
       // #2362, ADR 0065 D-6.5, a level's line and its buildings, the same.
-      setRideOnBuiltIn(onCircuit || onLevel);
+      // #4335, ADR 0112 D-5.3: and a preset's line, the same, in every world.
+      setRideOnBuiltIn(onCircuit || onLevel || onPreset);
       // #1546: the mask every placement rule reads, built ONCE, here — never
       // per frame — and `scene.ts` takes `NO_LAND_CLASS` when there is none.
       landClassRef.current =
@@ -4556,7 +4603,9 @@ function GameScreen({
     level !== undefined &&
     (picked === undefined ||
       picked === level.route.id ||
-      ![...openWorldRoutes, ...(routes ?? []), ...circuits].some((route) => route.id === picked));
+      ![...openWorldRoutes, ...(routes ?? []), ...presetRoutes, ...circuits].some(
+        (route) => route.id === picked,
+      ));
   const onLevelChosen = props.onLevelChosen;
   useEffect(() => {
     if (onLevelChosen === undefined) return;
@@ -5458,7 +5507,7 @@ function GameScreen({
       // held or dropped by the announcer's window, which only the sentence
       // waits for (the rule the interval sound follows). `RideCues` is silent
       // for a rider with sounds off or muted; no power reading selects no cue.
-      // #3425: a walkthrough line has no cue kind, and so no sound.
+      // #3486: a walkthrough line plays its step's (`GROUP_RIDE_WALKTHROUGH_SOUND`).
       const groupCueSound =
         groupCueOffer.event === undefined || groupCueOffer.offered === undefined
           ? undefined
@@ -5775,6 +5824,12 @@ function GameScreen({
         // #3425: the first-ride walkthrough ridden to its end is seen on this device.
         if (grouped.walkthrough?.ended === undefined && timed.walkthrough?.ended === 'completed') {
           seeGroupWalkthroughRef.current();
+        }
+        // #3486: and it hands the ride to the speed chosen in the setup, a
+        // change of the target the planner solves off this thread, as a press's.
+        const handedOn = finished ? undefined : groupRetargetWant(timed);
+        if (handedOn !== undefined && timed.retarget !== grouped.retarget) {
+          groupRetargetPlanner().want([handedOn]);
         }
         // D-3.2: the rider's draft from the line, ridden from the next step
         // on as a race's is: a multiplier on the rider's drag in the
@@ -6841,6 +6896,9 @@ function GameScreen({
           // #2293: the built-in circuits, beside the race they are raced in,
           // with the OpenStreetMap credit the chooser cannot import.
           circuits={{ circuits, credit: OSM_ATTRIBUTION }}
+          // #4335: the built-in presets, beside the rider's own routes, with the
+          // OpenStreetMap credit the chooser cannot import (ADR 0112 D-5.1).
+          presets={{ presets, credit: OSM_ATTRIBUTION }}
           onStart={start}
           previewRefused={previewRefused}
           // PR #2113: *Preview without a trainer*, on an ordinary screen only.

@@ -2930,6 +2930,17 @@ inputsha256 = "3712a11785134d1a96ef6e05892c595a4c65bd78b01abf076eb27284d256d651"
 script = "apps/web/tools/circuits/author-circuit.ts"
 tool = "Node.js 26.13.0, pmtiles 4.5.0"
 
+# ⚠️ **The built-in preset routes on famous US roads (#4335, ADR 0112) are
+# DATABASES too**, the third ODbL one. Each preset's line follows streets drawn
+# from this project's own basemap archive, so each file is offered under
+# `ODbL-1.0` (D-4), with the licence fields inside it and `LICENCE-ODbL.txt`
+# beside it. `ASSET004` admits `ODbL-1.0` for `.json` files directly in
+# `apps/web/src/game/presets/data/` and, beyond the circuits' and the levels'
+# directories, nowhere else (D-6.2). Each preset file gets a row in the shape
+# of the circuits' rows, with `script = "apps/web/tools/presets/author-preset.ts"`
+# and the `sha256` and `inputsha256` that script prints (D-6.3); #4335 shipped
+# none, and #4336 to #4345 add one each.
+
 # ⚠️ **The built-in Delivery levels (#2361, ADR 0065) are DATABASES too**, the
 # second ODbL one. Each level's line and its corridor's building footprints are
 # drawn from this project's own basemap archive, so each file is offered under

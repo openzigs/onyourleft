@@ -1399,10 +1399,12 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         one sentence; a rider brought round by the
                         hand-over (#3499) ends it at *done* (#3542,
                         `GROUP_RIDE_CODE_VERSION` **18**). The fact says so
-                        (`GroupRideFact.walkthrough`). ⚠️ No suggested speed
-                        is handed to it yet (#3423), and after it the ride
-                        keeps the walkthrough's speed: changing to the
-                        chosen one waits on #3424's re-plan.
+                        (`GroupRideFact.walkthrough`). Since #3486 its
+                        choice names Learn and the setup's fade, and ridden
+                        to its end it hands the ride to the setup's speed:
+                        a `chosen-speed` change of the target, solved and
+                        taken as a *Faster* press is (version **27**); a
+                        rider who sat in keeps its speed.
                         `walkthrough.test.ts` holds each sentence's frame
                         before its change in the line's own log
     src/game/group-ride/group-ride-cannot-reach-trainer.test.tsx
@@ -1912,9 +1914,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         sentence, so a sentence dropped from the window keeps
                         its sound; a quiet mark and a ride with no power
                         reading select no cue and sound nothing; a
-                        walkthrough line (#3425) is no cue kind and sounds
-                        nothing (`groupRideLineSound`); in *Quiet* every cue
-                        offered still sounds.
+                        walkthrough line plays the sound of the cue that
+                        names its change (#3486,
+                        `GROUP_RIDE_WALKTHROUGH_SOUND`); in *Quiet* every
+                        cue offered still sounds.
                         `group-ride/cue-sounds.test.ts` reads every sound's
                         notes back off a fake context (`notesOf`) and rides a
                         scripted rotation; `group-ride-wiring.test.tsx`
@@ -2197,12 +2200,21 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         ⚠️ Its drawn water can still lie over the map's land,
                         so since #2728 `onOpenWater` (the drawn water, not the
                         mask's) drops a mapped footprint over it and draws
-                        nobody on it. Since #2974 a water line of any kind
+                        nobody on it. ⚠️ Since #3595 a footprint's or a
+                        lot's WHOLE outline is read against it, every
+                        `OPEN_WATER_STEP_METRES`, wherever `openWaterNear`
+                        finds water close enough to meet it — not only its
+                        corners. Since #2974 a water line of any kind
                         that runs BESIDE the road is a channel (a `Lake` with
                         `channel` set, `CHANNEL_SHAPES` by kind, its water
                         following the road), laid on the frame's drawn ground
                         where the columns cannot cut it; a ditch or drain is
-                        never bridged (`BRIDGED_WATER_LINE_KINDS`).
+                        never bridged (`BRIDGED_WATER_LINE_KINDS`). Since
+                        #4348 a channel ends where a crossing's bank begins
+                        (`onCrossingBank`): its water follows the road, so a
+                        channel run on past the bank's top stood over the
+                        falling ground. Its pieces count once against
+                        `MAXIMUM_CHANNELS`.
                         Since #4065 a mapped lake's water lies under the
                         road beside each sample (`LakeShores.level`), not
                         its run's lowest; its far shore reaches the ground's
@@ -2283,7 +2295,14 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         commercial land) along the route's road where the land
                         is mapped built-up and no mapped footprint stands —
                         every corner on built-up land, never on wood, water or
-                        park, nothing where no tile was read. Since #1637 none
+                        park, nothing where no tile was read. ⚠️ Since #3595
+                        a lot or a mapped footprint whose ring meets ANY mask
+                        `water` cell is dropped, between its corners too
+                        (`land-class.ts` §`ringMeetsWater`: every cell the
+                        ring's box reaches, at most `RING_WATER_MAX_CELLS`),
+                        and one whose outline meets the drawn open water
+                        (`onOpenWater`, above) — corners on each bank of a
+                        narrow river built a house across it. Since #1637 none
                         where the urban class is `city-centre`: there
                         `footprint-buildings.ts` §`terracePlans` plans 3–4
                         storey terraced shops at the press, edge to edge,
@@ -2460,7 +2479,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
     src/game/field-life.ts
                         life in the mapped fields (#3286): SCENERY, never read
                         by a simulation or the trainer. Small seeded herds of
-                        cows and sheep on a mapped `meadow` or `grassland`,
+                        cows and sheep on a mapped `meadow`, `grassland` or
+                        (#4366) `farmland`, and on open rural ground where no
+                        land use is mapped (mask `other`, ≥ 100 m from
+                        built-up land, ≤ 12 footprints within 200 m; share
+                        0.12, against 0.4 on a mapped field),
                         still (grazing or head up, by hash; no walk cycle),
                         and round bales on mapped `farmland`. Hashed
                         from the seed and a fixed cell of the ground, so a
@@ -2468,9 +2491,10 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         its own polygon by `FIELD_LIFE_EDGE_METRES` (4), where
                         the mask says `farmland`, ≥ 25 m from ANY stretch of
                         the ridden road and 10 m from every mapped street and
-                        path: never on a road or a verge. ⚠️ **Mapped fields
-                        only**: the procedural world, the owner's village and
-                        wooded holds have none. ⚠️ **The bales are the VIEW's
+                        path, and 10 m from every footprint's box: never on
+                        a road, a verge or a yard. ⚠️ **Read corridors only**:
+                        the procedural world, the owner's village and wooded
+                        holds have none. ⚠️ **The bales are the VIEW's
                         to show** (`balesInSeason`, from the season it was told
                         by `GameView.setSeason`): late summer and autumn, from
                         1 September (the clock's first autumn) until its winter

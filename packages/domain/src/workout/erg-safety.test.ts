@@ -16,19 +16,29 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { revolutionsPerMinute, seconds } from '../quantities';
+import { revolutionsPerMinute, seconds, watts } from '../quantities';
 
 import {
   assessErgCadence,
+  assessErgPower,
   COLLAPSE_RPM,
   CADENCE_SILENT_REASON,
   createErgRescue,
+  LOW_POWER_REASON,
+  LOW_POWER_SECONDS,
+  LOW_POWER_SHARE,
+  NO_POWER_REASON,
+  POWER_RECOVERING_REASON,
   RECOVERING_REASON,
   RELIEF_SHARE,
   STALLING_CADENCE,
   STOPPED_CADENCE,
+  STOPPED_POWER,
+  TRAINER_SILENT_REASON,
   TREND_WINDOW,
   type CadenceReading,
+  type PowerEvidence,
+  type PowerReading,
 } from './erg-safety';
 
 /** A cadence history, one reading per second, ending at `at`. */
@@ -323,5 +333,246 @@ describe('the rescue latch — #567', () => {
   it('never rescues a trainer that reports no cadence', () => {
     const rescue = createErgRescue();
     expect(rescue.judge(undefined, seconds(10))).toEqual({ kind: 'full' });
+  });
+});
+
+describe('the power fallback, when no cadence is heard — #3620', () => {
+  const TARGET = watts(250);
+  /** The ride's stale limit, as `apps/web/src/ride/metrics.ts` has it. */
+  const SILENT_AFTER = seconds(3);
+
+  /** One power reading per second, ending at `at`. */
+  const powers = (at: number, values: readonly number[]): PowerReading[] =>
+    values.map((power, index) => ({
+      at: seconds(at - (values.length - 1 - index)),
+      power: watts(power),
+    }));
+
+  const evidence = (
+    readings: readonly PowerReading[],
+    changes: Partial<PowerEvidence> = {},
+  ): PowerEvidence => ({
+    readings,
+    target: TARGET,
+    since: seconds(0),
+    silentAfter: SILENT_AFTER,
+    ...changes,
+  });
+
+  describe('the verdict', () => {
+    it('holds a rider whose power is at the target', () => {
+      const readings = powers(20, [250, 248, 251, 250, 249, 250]);
+      expect(assessErgPower(evidence(readings), seconds(20))).toEqual({ kind: 'holding' });
+    });
+
+    it('eases when power falls under the line and stays there for the time named', () => {
+      // 250 W target: the line is 125 W. Six readings over five seconds, every
+      // one under it, the last well above nought.
+      const readings = powers(20, [120, 110, 100, 90, 80, 70]);
+      expect(assessErgPower(evidence(readings), seconds(20))).toEqual({
+        kind: 'spiralling',
+        relief: RELIEF_SHARE,
+        reason: LOW_POWER_REASON,
+      });
+    });
+
+    it('drops to the floor when power has fallen to nothing', () => {
+      const readings = powers(20, [100, 60, 30, 12, 4, 0]);
+      expect(assessErgPower(evidence(readings), seconds(20))).toEqual({
+        kind: 'stalled',
+        reason: NO_POWER_REASON,
+      });
+    });
+
+    it('holds when one reading of the run is at the line', () => {
+      const line = TARGET * LOW_POWER_SHARE;
+      const readings = powers(20, [100, 100, line, 100, 100, 100]);
+      expect(assessErgPower(evidence(readings), seconds(20)).kind).toBe('holding');
+    });
+
+    it('holds a dip shorter than the time named', () => {
+      // Four seconds under the line, after a stretch at the target.
+      const readings = powers(20, [250, 250, 90, 90, 90, 90]);
+      expect(assessErgPower(evidence(readings), seconds(20)).kind).toBe('holding');
+    });
+
+    it('does not judge readings from before `since` against the target', () => {
+      // The trainer was asked for 250 W at 18 s, from 100 W: what it reported
+      // before then is not low against a target it had not been asked for.
+      const readings = powers(20, [100, 100, 100, 100, 100, 100]);
+      expect(assessErgPower(evidence(readings, { since: seconds(18) }), seconds(20)).kind).toBe(
+        'holding',
+      );
+      expect(assessErgPower(evidence(readings, { since: seconds(15) }), seconds(20)).kind).toBe(
+        'spiralling',
+      );
+    });
+
+    it('judges nothing but silence with no `since`', () => {
+      const low = powers(20, [0, 0, 0, 0, 0, 0]);
+      expect(assessErgPower(evidence(low, { since: undefined }), seconds(20)).kind).toBe('holding');
+    });
+
+    it('reads a trainer gone quiet past the stale limit as stalled, and says so', () => {
+      const readings = powers(10, [250, 250, 250]);
+      expect(assessErgPower(evidence(readings), seconds(10 + SILENT_AFTER)).kind).toBe('holding');
+      expect(assessErgPower(evidence(readings), seconds(10 + SILENT_AFTER + 1))).toEqual({
+        kind: 'stalled',
+        reason: TRAINER_SILENT_REASON,
+      });
+      // Before anything has been written, too: silence needs no target.
+      const nothing = evidence([], { since: undefined });
+      expect(assessErgPower(nothing, seconds(10)).kind).toBe('stalled');
+    });
+
+    it('reads the readings on the clock it was given', () => {
+      const startedAt = 1_700_000_000;
+      const readings = powers(startedAt + 20, [120, 110, 100, 90, 80, 70]);
+      const verdict = assessErgPower(
+        evidence(readings, { since: seconds(startedAt) }),
+        seconds(startedAt + 20),
+      );
+      expect(verdict.kind).toBe('spiralling');
+    });
+
+    it('names its picks', () => {
+      // A change to any of these is a change to a judgement #137 re-measures.
+      expect(LOW_POWER_SHARE).toBe(0.5);
+      expect(LOW_POWER_SECONDS).toBe(5);
+      expect(STOPPED_POWER).toBe(10);
+      expect(LOW_POWER_SECONDS).toBeLessThan(TREND_WINDOW);
+    });
+  });
+
+  describe('in the latch', () => {
+    it('with no cadence, power falling to a share of the target over the window gives a relief', () => {
+      const rescue = createErgRescue();
+      const readings = powers(20, [120, 110, 100, 90, 80, 70]);
+      expect(rescue.judge(undefined, seconds(20), evidence(readings))).toEqual({
+        kind: 'relief',
+        share: RELIEF_SHARE,
+        reason: LOW_POWER_REASON,
+      });
+    });
+
+    it('with no cadence, power near zero gives the floor', () => {
+      const rescue = createErgRescue();
+      const readings = powers(20, [100, 60, 30, 12, 4, 0]);
+      expect(rescue.judge([], seconds(20), evidence(readings))).toEqual({
+        kind: 'floor',
+        reason: NO_POWER_REASON,
+      });
+    });
+
+    it('with cadence heard, power changes nothing', () => {
+      // A steady 90 rpm while power reads nought: the cadence rule wins
+      // whenever cadence is heard.
+      const rescue = createErgRescue();
+      const cadence = history(20, [90, 90, 90, 90, 90, 90]);
+      const low = evidence(powers(20, [0, 0, 0, 0, 0, 0]));
+      expect(rescue.judge(cadence, seconds(20), low)).toEqual({ kind: 'full' });
+      // And a trainer gone quiet beside a cadence sensor that has not.
+      expect(rescue.judge(cadence, seconds(20), evidence([]))).toEqual({ kind: 'full' });
+      // The same rider spiralling is eased for the cadence's reason, not power's.
+      const collapsing = history(30, [80, 74, 68, 62, 56]);
+      const step = rescue.judge(collapsing, seconds(30), evidence(powers(30, [250, 250])));
+      expect(step.kind).toBe('relief');
+      expect(step.kind === 'relief' ? step.reason : undefined).not.toBe(LOW_POWER_REASON);
+    });
+
+    it('ends a rescue power started on a whole window of power back over the line', () => {
+      const rescue = createErgRescue();
+      const readings = powers(20, [120, 110, 100, 90, 80, 70]);
+      expect(rescue.judge(undefined, seconds(20), evidence(readings)).kind).toBe('relief');
+      // The relief is on: the trainer holds 167 W and the rider holds it.
+      const eased = watts(Math.round(TARGET * RELIEF_SHARE));
+      for (let at = 21; at < 21 + TREND_WINDOW; at += 1) {
+        readings.push({ at: seconds(at), power: eased });
+        const step = rescue.judge(
+          undefined,
+          seconds(at),
+          evidence(readings, { since: seconds(21) }),
+        );
+        expect(step).toEqual({
+          kind: 'relief',
+          share: RELIEF_SHARE,
+          reason: POWER_RECOVERING_REASON,
+        });
+      }
+      const end = 21 + TREND_WINDOW;
+      readings.push({ at: seconds(end), power: eased });
+      expect(rescue.judge(undefined, seconds(end), evidence(readings))).toEqual({ kind: 'full' });
+    });
+
+    it('keeps the relief on for a rider still under the line drawn from the full target', () => {
+      // 100 W under a 167 W relief of a 250 W block: still losing. Judged
+      // against the relief they would be handed the 250 W back.
+      const rescue = createErgRescue();
+      const readings = powers(20, [120, 110, 100, 90, 80, 70]);
+      expect(rescue.judge(undefined, seconds(20), evidence(readings)).kind).toBe('relief');
+      for (let at = 21; at <= 60; at += 1) {
+        readings.push({ at: seconds(at), power: watts(100) });
+        expect(rescue.judge(undefined, seconds(at), evidence(readings)).kind).toBe('relief');
+      }
+    });
+
+    it('does not end a rescue cadence started on power alone (#567 holds)', () => {
+      const rescue = createErgRescue();
+      expect(rescue.judge(history(10, [80, 74, 68, 62, 56]), seconds(10)).kind).toBe('relief');
+      // The cadence sensor goes quiet; power reads the target for half a minute.
+      const readings = powers(10, [250]);
+      for (let at = 11; at <= 40; at += 1) {
+        readings.push({ at: seconds(at), power: TARGET });
+        const step = rescue.judge(undefined, seconds(at), evidence(readings));
+        expect(step.kind).toBe('relief');
+        expect(step.kind === 'relief' ? step.reason : undefined).toBe(CADENCE_SILENT_REASON);
+      }
+    });
+
+    it('drops to the floor when the trainer goes quiet, and steps back up through a relief', () => {
+      const rescue = createErgRescue();
+      const readings = powers(10, [250, 250, 250]);
+      expect(rescue.judge(undefined, seconds(10), evidence(readings))).toEqual({ kind: 'full' });
+      expect(rescue.judge(undefined, seconds(14), evidence(readings))).toEqual({
+        kind: 'floor',
+        reason: TRAINER_SILENT_REASON,
+      });
+      // Readings again: a relief first, never straight back to the full target.
+      readings.push({ at: seconds(15), power: TARGET });
+      expect(rescue.judge(undefined, seconds(15), evidence(readings)).kind).toBe('relief');
+    });
+
+    it('never answers a step above the full target, whatever power does', () => {
+      // A long, rough ride on power alone: every step is full, a relief of
+      // under one, or the floor. Nothing this fallback answers raises.
+      const rescue = createErgRescue();
+      const readings: PowerReading[] = [];
+      // Seconds of each power, in turn; `undefined` is the trainer gone quiet.
+      const stretches: ReadonlyArray<readonly [number, number | undefined]> = [
+        [20, 250],
+        [8, 80],
+        [12, 170],
+        [8, 0],
+        [6, undefined],
+        [10, 300],
+        [7, 40],
+        [20, 250],
+      ];
+      const pattern = stretches.flatMap(([length, power]) => Array.from({ length }, () => power));
+      const kinds = new Set<string>();
+      for (let at = 1; at <= 3 * pattern.length; at += 1) {
+        const power = pattern[at % pattern.length];
+        if (power !== undefined) {
+          readings.push({ at: seconds(at), power: watts(power) });
+        }
+        const step = rescue.judge(undefined, seconds(at), evidence(readings));
+        kinds.add(step.kind);
+        if (step.kind === 'relief') {
+          expect(step.share).toBeLessThan(1);
+        }
+      }
+      // The pattern reaches every step, so this is not a ride nothing judged.
+      expect(kinds).toEqual(new Set(['full', 'relief', 'floor']));
+    });
   });
 });

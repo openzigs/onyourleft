@@ -647,6 +647,47 @@ export interface CircuitsOffer {
 }
 
 /**
+ * One card of the app's built-in preset routes on famous US roads — #4335,
+ * [ADR 0112](../../../../docs/adr/0112-preset-routes-on-famous-us-roads-shipped-in-the-app-under-odbl.md):
+ * a whole route, or one of its trainer segments (D-3.2), ridden alone like
+ * one of the rider's own routes (D-8.1) and never a room's course.
+ */
+export interface PresetCard {
+  /** Its id in the `preset:` namespace (`@onyourleft/store` §`presetRouteId`). */
+  readonly route: RidableRoute;
+  /** The chooser's group: flat or rolling first, then climbs (D-10.4). */
+  readonly group: 'flat-or-rolling' | 'climb';
+  /** For a trainer segment, its whole route's id; `undefined` for a whole route. */
+  readonly segmentOf?: string | undefined;
+  /** The suggested first ride, offered first to a rider with no route of their own (D-10.3). */
+  readonly suggested: boolean;
+}
+
+/**
+ * The built-in preset routes, as the chooser offers them — #4335, ADR 0112
+ * D-8.1: wherever a rider picks a route for a solo ride, beside the rider's
+ * own routes, in the order {@link presets} gives (flat or rolling first, then
+ * climbs, each segment after its whole route).
+ */
+export interface PresetsOffer {
+  readonly presets: readonly PresetCard[];
+  /**
+   * `map/basemap.ts` §`OSM_ATTRIBUTION`, handed in for {@link CircuitsOffer.credit}'s
+   * reason. Shown beside the presets (D-5.1).
+   */
+  readonly credit: string;
+}
+
+/**
+ * The preset the chooser offers first where the rider has no route of their
+ * own: the one marked as the suggested first ride (D-10.3), else the first.
+ * `GameView` asks it too, so the corridor read is the chosen card's.
+ */
+export function firstPreset(presets: readonly PresetCard[]): RidableRoute | undefined {
+  return (presets.find((card) => card.suggested) ?? presets[0])?.route;
+}
+
+/**
  * The built-in Delivery level the setup was opened on — #2362, ADR 0065:
  * its card is among {@link RoutePickerProps.routes}, first, and this says
  * which one it is. It is never one of the rider's own routes, so the cards'
@@ -841,6 +882,11 @@ interface RoutePickerProps {
    * `undefined`, or none, draws nothing. @see CircuitsOffer
    */
   readonly circuits?: CircuitsOffer | undefined;
+  /**
+   * The built-in preset routes — #4335. Offered beside the rider's own routes
+   * for any solo ride; `undefined`, or none, draws nothing. @see PresetsOffer
+   */
+  readonly presets?: PresetsOffer | undefined;
   /** The built-in level among {@link routes} — #2362. `undefined`, none is. @see LevelOffer */
   readonly level?: LevelOffer | undefined;
   /**
@@ -964,14 +1010,21 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
     props.level !== undefined &&
     (props.picked === undefined ||
       props.picked === props.level.routeId ||
-      ![...props.routes, ...(props.circuits?.circuits ?? [])].some(
-        (route) => route.id === props.picked,
-      ));
+      ![
+        ...props.routes,
+        ...(props.circuits?.circuits ?? []),
+        ...(props.presets?.presets ?? []).map((card) => card.route),
+      ].some((route) => route.id === props.picked));
   const circuits =
     props.lapRace === undefined || props.circuits === undefined || levelChosen
       ? []
       : props.circuits.circuits;
-  const first = props.routes[0] ?? circuits[0];
+  // #4335: the presets beside the rider's own routes, and none while a level's
+  // card is chosen, for the circuits' reason. With no route of the rider's own,
+  // the suggested first ride is the card chosen first (ADR 0112 D-10.3).
+  const presets = props.presets === undefined || levelChosen ? [] : props.presets.presets;
+  const presetRoutes = presets.map((card) => card.route);
+  const first = props.routes[0] ?? firstPreset(presets) ?? circuits[0];
   if (first === undefined) {
     // ⚠️ #232's second criterion: an empty picker says **how a route gets
     // here**, not only that there are none. The sentence it used to carry named
@@ -1022,9 +1075,17 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // ride in still air after the rider had asked for a gale — #237's defect
   // arriving from the side the rider can see, which is what the pacer control
   // already refuses for its own box.
-  const chosen = [...props.routes, ...circuits].find((route) => route.id === props.picked) ?? first;
+  const chosen =
+    [...props.routes, ...presetRoutes, ...circuits].find((route) => route.id === props.picked) ??
+    first;
   // #2293: a built-in circuit is raced, and only raced (ADR 0064 D-8.1).
   const onCircuit = circuits.includes(chosen);
+  // #4335, ADR 0112 D-8: a preset is ridden alone, as the rider's own route
+  // is, with the pacer, the ghost's switch, the wind and, on a loop, the race;
+  // but it is not the rider's route, so no other rider's ghost, no preview,
+  // no Delivery round and no group (a group's road is the rider's own, and a
+  // preset is never a room's course).
+  const onPreset = presetRoutes.includes(chosen);
   // #2990: the open-world card is ridden alone (`GameView` §`start`, #2982):
   // no ghost, pacer, round or race is offered on it, and nor is a preview,
   // which plays a saved route.
@@ -1042,7 +1103,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   // own, whose road is fixed for the group's plan. A group the setup cannot
   // make blocks the ride as a pacer's does: a ride that quietly had no group
   // in it would be #237's defect again.
-  const groupRide = onCircuit || onOpenWorld || onLevel ? undefined : props.groupRide;
+  const groupRide = onCircuit || onOpenWorld || onLevel || onPreset ? undefined : props.groupRide;
   const groupRefused = groupRide?.asked.problem !== undefined;
   // #3614: the group's plan is being made. *Ride* is busy, described by the
   // line that says so, and a press is ignored until the plan is known: a ride
@@ -1061,7 +1122,12 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
   const ownRoutes = props.routes.filter((route) => route.id !== levelId);
   // #1818: offered with the realistic world only (DL6), so asked for only
   // then, or on a built-in level, which rides in it for that ride (#2362).
-  const deliveryOffer = props.worldChosen || onLevel ? props.delivery : undefined;
+  // #4335: and never on a preset (`onPreset`).
+  const deliveryOffer = onPreset
+    ? undefined
+    : props.worldChosen || onLevel
+      ? props.delivery
+      : undefined;
   /**
    * A ride on a route that is not a built-in circuit, with `group`: *Ride*'s
    * own press, and the first-ride walkthrough's (#3425), which is the same
@@ -1071,7 +1137,8 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
     // #331: another rider's ghost REPLACES the rider's own — one
     // ghost at a time (ADR 0021 D-4.1) — so the two are never both
     // sent as true.
-    const riderGhost = props.riderGhostOffered === true && props.withRiderGhost === true;
+    const riderGhost =
+      !onPreset && props.riderGhostOffered === true && props.withRiderGhost === true;
     void props.onStart(
       chosen,
       !riderGhost && props.withGhost && chosen.attempts > 0,
@@ -1185,7 +1252,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
     lapRace !== undefined && chosen.profile.loop && (onCircuit || props.lapRace?.chosen === true);
   // #3647: *Preview without a trainer* plays a saved route, so not a circuit or the open world.
   const preview =
-    props.onPreview === undefined || onCircuit || onOpenWorld ? null : (
+    props.onPreview === undefined || onCircuit || onOpenWorld || onPreset ? null : (
       <PreviewControl
         route={chosen}
         asking={props.asking}
@@ -1378,12 +1445,27 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         idPrefix={ids}
         level={props.level}
         course={courseOf}
+        presets={
+          presets.length === 0 || props.presets === undefined ? undefined : (
+            <PresetCards
+              presets={presets}
+              credit={props.presets.credit}
+              noRoutes={props.routes.length === 0}
+              chosen={chosen}
+              onPick={props.onPick}
+              units={props.units}
+              idPrefix={ids}
+            />
+          )
+        }
         circuits={
           circuits.length === 0 || props.circuits === undefined ? undefined : (
             <CircuitCards
               circuits={circuits}
               credit={props.circuits.credit}
-              noRoutes={props.routes.length === 0}
+              // #4335: with presets offered, they are what a rider with no
+              // routes is pointed at first, and say how to import one.
+              noRoutes={props.routes.length === 0 && presets.length === 0}
               chosen={chosen}
               onPick={props.onPick}
               units={props.units}
@@ -1420,6 +1502,7 @@ export function RoutePicker(props: RoutePickerProps): JSX.Element {
         )}
         {!onCircuit &&
         !onOpenWorld &&
+        !onPreset &&
         props.riderGhostOffered === true &&
         props.onRiderGhost !== undefined ? (
           <RiderGhostControl
@@ -1770,6 +1853,11 @@ function RouteCards(props: {
    * same fieldset and radio group: a route and a circuit are one choice.
    */
   readonly circuits?: JSX.Element | undefined;
+  /**
+   * #4335: the built-in preset routes' cards, after the rider's own and
+   * before the circuits, INSIDE the same fieldset and radio group.
+   */
+  readonly presets?: JSX.Element | undefined;
   /** #2362: which of {@link routes} is a built-in level, its credit drawn beside its card. */
   readonly level?: LevelOffer | undefined;
 }): JSX.Element {
@@ -1816,6 +1904,7 @@ function RouteCards(props: {
           {own.map(({ route, index }) => card(route, index))}
         </ul>
       )}
+      {props.presets}
       {props.circuits}
     </fieldset>
   );
@@ -1831,10 +1920,13 @@ function RouteCard(props: {
   readonly onPick: (routeId: string) => void;
   readonly units: UnitSystem;
   readonly course?: CourseLine | undefined;
+  /** #4335: a line under the name, such as the suggested first ride's; the radio is described by it. */
+  readonly mark?: string | undefined;
 }): JSX.Element {
-  const { route, radioId, course } = props;
+  const { route, radioId, course, mark } = props;
   const factsId = `${radioId}-facts`;
   const courseId = `${radioId}-course`;
+  const markId = `${radioId}-mark`;
   return (
     <li
       className={`oyl-chooser__card${course?.holds === false ? ' oyl-chooser__card--no-round' : ''} tw:relative tw:grid tw:gap-x-sm tw:items-center tw:overflow-hidden tw:bg-surface-raised tw:text-ink tw:border-2 tw:border-surface-raised tw:rounded-card`}
@@ -1846,7 +1938,13 @@ function RouteCard(props: {
         name={props.group}
         value={route.id}
         checked={props.chosen}
-        aria-describedby={course === undefined ? factsId : `${factsId} ${courseId}`}
+        aria-describedby={[
+          mark === undefined ? undefined : markId,
+          factsId,
+          course === undefined ? undefined : courseId,
+        ]
+          .filter((id) => id !== undefined)
+          .join(' ')}
         onChange={() => {
           props.onPick(route.id);
         }}
@@ -1875,6 +1973,14 @@ function RouteCard(props: {
           </span>
         ) : undefined}
       </div>
+      {mark === undefined ? null : (
+        <p
+          className="oyl-chooser__mark tw:col-span-full tw:m-0 tw:px-md tw:pb-sm tw:text-accent-text"
+          id={markId}
+        >
+          {mark}
+        </p>
+      )}
       <ProfileShape
         className="oyl-chooser__shape tw:col-span-full tw:block tw:w-full"
         profile={route.profile}
@@ -1968,6 +2074,123 @@ function CircuitCards(props: {
       <p className="oyl-chooser__circuits-credit" data-credit="circuits">
         {props.credit} ·{' '}
         <a href={hrefFor(routeById('credits'))}>{BUILT_IN_CIRCUITS_TEXT.licence}</a>
+      </p>
+    </details>
+  );
+}
+
+/**
+ * The rider-facing words of #4335's preset routes. ⚠️ Draft wording for the
+ * owner's approval. A preset's own name is real (ADR 0112 D-9.2); no closure,
+ * permit or bicycle-rule note is said for any (D-10.2).
+ */
+export const PRESET_ROUTES_TEXT = {
+  heading: 'Famous roads',
+  lead:
+    'Real roads in the United States, to ride on your own. They are in the app, so they ' +
+    'need no account and no connection.',
+  flat: 'Flat or rolling',
+  climbs: 'Climbs',
+  suggested: 'Suggested first ride',
+  segment: (whole: string): string => `A trainer-length part of ${whole}`,
+  noRoutes: BUILT_IN_CIRCUITS_TEXT.noRoutes,
+  licence: BUILT_IN_CIRCUITS_TEXT.licence,
+} as const;
+
+/**
+ * #4335: the built-in preset routes, after the rider's own routes inside the
+ * chooser's one radio group, in two lists — flat or rolling, then climbs
+ * (ADR 0112 D-10.4) — each segment straight after its whole route, with the
+ * OpenStreetMap credit beside them and the way to the licence they are
+ * offered under (D-5.1).
+ *
+ * ⚠️ **A disclosure, closed for a rider who has routes of their own** and has
+ * not chosen a preset, for {@link CircuitCards}' reason: ten more cards
+ * between the rider's routes and the loadout would push #1970's race switch
+ * under the fold. Open from the start for a rider with no routes, whose first
+ * card is the suggested first ride, marked as such (D-10.3).
+ */
+function PresetCards(props: {
+  readonly presets: readonly PresetCard[];
+  readonly credit: string;
+  /** Whether the rider has no routes of their own: the suggested first ride is marked and chosen. */
+  readonly noRoutes: boolean;
+  readonly chosen: RidableRoute;
+  readonly onPick: (routeId: string) => void;
+  readonly units: UnitSystem;
+  readonly idPrefix: string;
+}): JSX.Element {
+  const group = `${props.idPrefix}-route`;
+  const [open, setOpen] = useState(
+    () => props.noRoutes || props.presets.some((card) => card.route === props.chosen),
+  );
+  const names = new Map(props.presets.map((card) => [card.route.id, card.route.name]));
+  const list = (cards: readonly PresetCard[], heading: string, key: string): JSX.Element | null =>
+    cards.length === 0 ? null : (
+      <>
+        {/*
+          A label rather than a heading: each card's name is the h3 here, and
+          a group heading at the same level would make every card its sibling.
+        */}
+        <p className="oyl-chooser__presets-group tw:mt-md tw:mb-sm" id={`${group}-presets-${key}`}>
+          <strong>{heading}</strong>
+        </p>
+        <ul
+          className="oyl-chooser__cards tw:grid tw:gap-sm tw:m-0 tw:p-0 tw:list-none"
+          aria-labelledby={`${group}-presets-${key}`}
+          data-preset-group={key}
+        >
+          {cards.map((card) => {
+            const whole = card.segmentOf === undefined ? undefined : names.get(card.segmentOf);
+            return (
+              <RouteCard
+                key={card.route.id}
+                route={card.route}
+                radioId={`${group}-preset-${String(props.presets.indexOf(card))}`}
+                group={group}
+                chosen={card.route.id === props.chosen.id}
+                onPick={props.onPick}
+                units={props.units}
+                mark={
+                  card.suggested && props.noRoutes
+                    ? PRESET_ROUTES_TEXT.suggested
+                    : whole === undefined
+                      ? undefined
+                      : PRESET_ROUTES_TEXT.segment(whole)
+                }
+              />
+            );
+          })}
+        </ul>
+      </>
+    );
+  return (
+    <details
+      className="oyl-details oyl-chooser__presets tw:mt-md"
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+    >
+      <summary>{PRESET_ROUTES_TEXT.heading}</summary>
+      <p>{PRESET_ROUTES_TEXT.lead}</p>
+      {props.noRoutes ? (
+        <p>
+          <a href={hrefFor(routeById('routes'))}>{PRESET_ROUTES_TEXT.noRoutes}</a>
+        </p>
+      ) : null}
+      {list(
+        props.presets.filter((card) => card.group === 'flat-or-rolling'),
+        PRESET_ROUTES_TEXT.flat,
+        'flat-or-rolling',
+      )}
+      {list(
+        props.presets.filter((card) => card.group === 'climb'),
+        PRESET_ROUTES_TEXT.climbs,
+        'climb',
+      )}
+      <p className="oyl-chooser__circuits-credit" data-credit="presets">
+        {props.credit} · <a href={hrefFor(routeById('credits'))}>{PRESET_ROUTES_TEXT.licence}</a>
       </p>
     </details>
   );
