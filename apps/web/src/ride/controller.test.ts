@@ -2406,6 +2406,26 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
+  it('a gradient refused for want of control is not remembered as written', async () => {
+    // The client refuses a write without control before the wire, so the
+    // machine holds whatever the app that took it wrote, not this gradient.
+    const rig = await controlled();
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(false);
+    await expect(
+      rig.controller.simulationControl()?.setSimulationParameters(CLIMB) ?? Promise.resolve(),
+    ).rejects.toThrow();
+    await rig.controller.requestTrainerControl();
+    const before = rig.written.length;
+
+    await rig.controller.simulationControl()?.letGo();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    rig.controller.dispose();
+  });
+
   it('a ride that wrote the trainer nothing ends with the Stop alone', async () => {
     const rig = await controlled();
     const before = rig.written.length;

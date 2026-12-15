@@ -2427,9 +2427,9 @@ export function createRideController(options: RideControllerOptions): RideContro
       // empties the sensor map before its release's ease is answered, and
       // the floor it wrote must still be what the device memory holds.
       const id = deviceOf(client);
-      // A target under the floor is refused by the client before the wire,
-      // so it is not one the machine can be holding.
-      if (id !== undefined && target >= floor) {
+      // A target under the floor, or one written without control, is refused
+      // by the client before the wire, so it is not one the machine can hold.
+      if (id !== undefined && target >= floor && client.hasControl()) {
         lastSetpoint.set(id, { kind: 'erg' });
       }
       return client.setTargetPower(target, procedure).then((acknowledged) => {
@@ -2455,7 +2455,8 @@ export function createRideController(options: RideControllerOptions): RideContro
     procedure?: ProcedureOptions,
   ): Promise<void> => {
     const id = deviceOf(client);
-    if (id !== undefined) {
+    // Without control the client refuses it before the wire.
+    if (id !== undefined && client.hasControl()) {
       lastSetpoint.set(id, { kind: 'gradient' });
     }
     return client.setSimulationParameters(parameters, procedure);
