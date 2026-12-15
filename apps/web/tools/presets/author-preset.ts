@@ -96,7 +96,7 @@ import {
   type StreetReading,
 } from '../circuits/author-circuit';
 import { bridgeHeights, buildGraph, type LocalPoint, type StreetLine } from '../circuits/loop';
-import { removeArtefacts, steepestExcess } from './artefacts';
+import { artefactSteps, removeArtefacts, steepestExcess } from './artefacts';
 import { densifyLine, drawLine, stopsAlong, tilesRound } from './line';
 
 /**
@@ -293,19 +293,38 @@ const SETTLE_ROUNDS = 8;
  * rounded to 0.1 m, and the pass again over the rounded heights until it has
  * nothing left to do — rounding can tip a step just over the bound — so a
  * written file is one the pass leaves as it is. `along` is the distance along
- * the written points, and `repaired` counts every stretch rewritten.
+ * the written points, and `repaired` counts every stretch rewritten. Throws,
+ * so that nothing is written, if the pass is still repairing after `rounds`
+ * rounds or leaves an artefact step behind. `pass` and `rounds` default to
+ * {@link removeArtefacts} and {@link SETTLE_ROUNDS}; a test stands in for them.
  */
 export function writtenHeights(
   heights: readonly number[],
   along: readonly number[],
+  pass: typeof removeArtefacts = removeArtefacts,
+  rounds = SETTLE_ROUNDS,
 ): { readonly heights: readonly number[]; readonly repaired: number } {
   let current = heights;
   let repaired = 0;
-  for (let rounds = 0; rounds < SETTLE_ROUNDS; rounds += 1) {
-    const pass = removeArtefacts(current, along);
-    current = pass.heights.map((height) => round(height, 1));
-    repaired += pass.repaired;
-    if (pass.repaired === 0) break;
+  let settled = false;
+  for (let count = 0; count < rounds && !settled; count += 1) {
+    const once = pass(current, along);
+    current = once.heights.map((height) => round(height, 1));
+    repaired += once.repaired;
+    settled = once.repaired === 0;
+  }
+  if (!settled) {
+    throw new Error(
+      `artefacts: the pass was still repairing after ${String(rounds)} rounds; nothing written`,
+    );
+  }
+  const left = artefactSteps(current, along);
+  if (left.length > 0) {
+    // The distance along, never a coordinate (ADR 0004 D).
+    const metres = (along[left[0] as number] as number).toFixed(0);
+    throw new Error(
+      `artefacts: ${String(left.length)} artefact steps left, the worst ending ${metres} m along; nothing written`,
+    );
   }
   return { heights: current, repaired };
 }
@@ -346,10 +365,15 @@ async function artefactsOnly(path: string, io: AuthorIo): Promise<number> {
 }
 
 export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Promise<number> {
-  const only = argv.indexOf('--artefacts-only');
-  if (only >= 0) {
-    const path = argv[only + 1];
-    if (path === undefined) throw new Error('arguments: --artefacts-only must name a preset file');
+  if (argv.includes('--artefacts-only')) {
+    // The flag and one file: anything more is a drawing argument, refused here.
+    const [, path, ...rest] = argv;
+    if (rest.length > 0) {
+      throw new Error('arguments: --artefacts-only takes one preset file and no other argument');
+    }
+    if (path === undefined || path.startsWith('--')) {
+      throw new Error('arguments: --artefacts-only must name a preset file');
+    }
     return artefactsOnly(path, io);
   }
   const args = await parseArguments(argv);

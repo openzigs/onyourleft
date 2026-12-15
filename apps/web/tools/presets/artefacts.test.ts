@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ARTEFACT_EXCESS,
   ARTEFACT_LONGEST_METRES,
+  artefactSteps,
   removeArtefacts,
   RETURN_METRES,
   steepestExcess,
@@ -135,6 +136,28 @@ describe('removeArtefacts — #4404', () => {
   it('never flattens a real ramp: a 20 % pitch out of a 3 % road, all at once, is left as it is', () => {
     const pitch = (at: number): number => (at < 1000 ? 0.03 * at : 30 + 0.2 * (at - 1000));
     const { along, heights } = road(1500, pitch);
+    const out = removeArtefacts(heights, along);
+    expect(out.repaired).toBe(0);
+    expect(out.heights).toStrictEqual(heights);
+  });
+
+  // A change of grade carries on one side's grade, however sharp, so it is
+  // not an artefact. Each turns at 1008 m, on a point (the 12 m spacing), so
+  // the step either side of it is wholly on one grade: the sharpest the
+  // profile can be sampled.
+  it.each([
+    ['a +14 % to −14 % crest', (at: number): number => 500 + 0.14 * (1008 - Math.abs(at - 1008))],
+    ['a −14 % to +14 % valley', (at: number): number => 500 + 0.14 * Math.abs(at - 1008)],
+    [
+      'a level road that turns into a 30 % wall',
+      (at: number): number => 500 + 0.3 * Math.max(0, at - 1008),
+    ],
+  ])('never touches a real change of grade: %s is left byte-identical', (_, height) => {
+    const { along, heights } = road(2016, height);
+    // The turn is over the bound against the 100 m round it…
+    expect(Math.abs(steepestExcess(heights, along).excess)).toBeGreaterThan(ARTEFACT_EXCESS);
+    // …but it is not an artefact, and the pass leaves every height as it was.
+    expect(artefactSteps(heights, along)).toStrictEqual([]);
     const out = removeArtefacts(heights, along);
     expect(out.repaired).toBe(0);
     expect(out.heights).toStrictEqual(heights);

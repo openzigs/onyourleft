@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * Every shipped preset's steepest single step, held against the 100 m round
- * it — #4404. A step the elevation model made, at a bridge end, a culvert or a
- * cut, is a sudden ramp on a smart trainer in sim mode; `artefacts.ts` takes
- * them out when a file is drawn, and this reads each shipped file to see that
+ * Every shipped preset's steps, held against the artefact rule — #4404. A
+ * step the elevation model made, at a bridge end, a culvert or a cut, is a
+ * sudden ramp on a smart trainer in sim mode; `artefacts.ts` takes them out
+ * when a file is drawn, and this reads each shipped file to see that
  * it did. Only the files' heights and the distances along them are read, as
  * ADR 0112 D-6.4 allows: nothing here draws a ride on a real road.
  */
@@ -20,7 +20,7 @@ import {
   parsePresetFile,
   type PresetFile,
 } from '../../src/game/presets/preset-file';
-import { ARTEFACT_EXCESS, removeArtefacts, steepestExcess } from './artefacts';
+import { artefactSteps, removeArtefacts } from './artefacts';
 
 const DATA = join(dirname(fileURLToPath(import.meta.url)), '../../src/game/presets/data');
 const IDS = readdirSync(DATA)
@@ -73,18 +73,16 @@ describe('the shipped presets’ steepest single steps — #4404', () => {
     ]);
   });
 
-  it.each(IDS)(
-    '%s: no step, up or down, is more than ARTEFACT_EXCESS off its 100 m grade',
-    (id) => {
-      const { heights, along } = read(id);
-      const { step, excess } = steepestExcess(heights, along);
-      // The message names the distance along, never a coordinate (ADR 0004 D).
-      expect(
-        Math.abs(excess),
-        `the step ending ${(along[step] as number).toFixed(0)} m along`,
-      ).toBeLessThanOrEqual(ARTEFACT_EXCESS);
-    },
-  );
+  it.each(IDS)('%s: no step, up or down, is an artefact by the rule', (id) => {
+    const { heights, along } = read(id);
+    // A real crest or wall may stay more than ARTEFACT_EXCESS off the 100 m
+    // round it (#4334); a step that leaves the grade on both sides may not.
+    const left = artefactSteps(heights, along);
+    // The message names the distance along, never a coordinate (ADR 0004 D).
+    expect(
+      left.map((step) => `the step ending ${(along[step] as number).toFixed(0)} m along`),
+    ).toStrictEqual([]);
+  });
 
   it.each(IDS)('%s: is what a redraw writes, a file the artefact pass leaves alone', (id) => {
     const { heights, along } = read(id);

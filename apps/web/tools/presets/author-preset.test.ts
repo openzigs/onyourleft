@@ -247,6 +247,26 @@ describe('writtenHeights, the heights as the file holds them — #4404', () => {
     expect(removeArtefacts(heights, along).repaired).toBe(0);
     expect(Math.abs(steepestExcess(heights, along).excess)).toBeLessThanOrEqual(ARTEFACT_EXCESS);
   });
+
+  it('refuses, writing nothing, when the pass is still repairing after its last round', () => {
+    const { along, raw } = noisyClimb();
+    // The profile above needs a second round; one is all it is given here.
+    expect(() => writtenHeights(raw, along, removeArtefacts, 1)).toThrow(
+      /still repairing after 1 rounds/,
+    );
+  });
+
+  it('refuses, writing nothing, when an artefact step is left over the bound', () => {
+    const along = Array.from({ length: 100 }, (_, at) => at * 12);
+    const spiked = along.map((metres, at) => 100 + metres * 0.05 + (at === 50 ? 6 : 0));
+    // A pass that settles at once but repairs nothing: both steps of the spike at 600 m stay.
+    const idle: typeof removeArtefacts = (heights) => ({ heights, repaired: 0 });
+    expect(() => writtenHeights(spiked, along, idle)).toThrow(
+      /2 artefact steps left, the worst ending 6(00|12) m along; nothing written/,
+    );
+    // The same profile through the real pass is written.
+    expect(writtenHeights(spiked, along).repaired).toBe(1);
+  });
 });
 
 describe('main, with the archive, 3DEP and the data directory stood in — #4335', () => {
@@ -392,5 +412,24 @@ describe('main --artefacts-only, over a file already written — #4404', () => {
 
   it('refuses the flag with no file after it', async () => {
     await expect(main(['--artefacts-only'])).rejects.toThrow(/--artefacts-only must name/);
+  });
+
+  it.each([
+    ['a second file', ['--artefacts-only', 'a.json', 'b.json']],
+    ['a drawing flag after the file', ['--artefacts-only', 'a.json', '--id', 'other']],
+    ['a drawing flag before it', ['--id', 'other', '--artefacts-only', 'a.json']],
+  ])('refuses any other argument beside it: %s', async (_, argv) => {
+    const io: AuthorIo = {
+      readStreets: () => Promise.reject(new Error('read the archive')),
+      sampleHeights: () => Promise.reject(new Error('asked 3DEP')),
+      readFile: () => Promise.reject(new Error('read a file')),
+      writeFile: () => Promise.reject(new Error('wrote a file')),
+      print: () => undefined,
+    };
+    await expect(main(argv, io)).rejects.toThrow(/takes one preset file and no other argument/);
+  });
+
+  it('refuses a flag where the file should be', async () => {
+    await expect(main(['--artefacts-only', '--id'])).rejects.toThrow(/--artefacts-only must name/);
   });
 });

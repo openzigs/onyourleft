@@ -10,14 +10,24 @@
  * and the profile gets a step the road does not have. On a smart trainer in
  * sim mode such a step is a sudden ramp a few metres long.
  *
- * **The rule.** A step between two points is an artefact when its grade —
- * its rise over its length, the length taken as at least
- * {@link STEP_FLOOR_METRES}, the grid the game rides a profile on
- * (`PROFILE_RESOLUTION_METRES`) — differs from the grade of the
- * {@link SURROUNDING_METRES} round its middle by more than
- * {@link ARTEFACT_EXCESS}. Each one, the furthest off first, is
- * interpolated across — the furthest first because a jump also drags the
- * surrounding grade of the honest steps beside it over the bound:
+ * **The rule.** A step between two points is an artefact when both hold:
+ *
+ * - its grade — its rise over its length, the length taken as at least
+ *   {@link STEP_FLOOR_METRES}, the grid the game rides a profile on
+ *   (`PROFILE_RESOLUTION_METRES`) — differs from the grade of the
+ *   {@link SURROUNDING_METRES} round its middle by more than
+ *   {@link ARTEFACT_EXCESS}; and
+ * - it differs by more than {@link ARTEFACT_EXCESS} from the grade of the
+ *   {@link TREND_METRES} before it **and** from the grade of the
+ *   {@link TREND_METRES} after it, where the line has them. A step the model
+ *   made leaves the road's trend on both sides: a spike or a dip, or the edge
+ *   of a stretch raised or lowered and parallel to the road. A change of grade
+ *   — a crest, a valley, the foot of a wall — carries on one side's grade, so
+ *   it is not an artefact, however sharp.
+ *
+ * Each one, the furthest off first, is interpolated across — the furthest
+ * first because a jump also drags the surrounding grade of the honest steps
+ * beside it over the bound:
  *
  * 1. **Forward**: from the point before the step, along the grade of the
  *    {@link SURROUNDING_METRES} before it, to the first later point that is
@@ -30,14 +40,21 @@
  * 3. Failing both, where the line ends within {@link ARTEFACT_LONGEST_METRES}
  *    of the step, from the step to that end along the grade beside it: a
  *    first or last point that samples the wrong ground.
- * 4. Failing that, across {@link FALLBACK_METRES} either side of the step.
+ * 4. Failing that, across {@link FALLBACK_METRES} either side of the step: a
+ *    level road that is suddenly higher and level again.
  *
- * Every point outside such a stretch keeps its height. **A real ramp is never
- * flattened**: a road's grade changes over tens of metres, so its steepest
- * step stays within {@link ARTEFACT_EXCESS} of its own 100 m grade, and the
- * pass leaves it alone (Brasstown Bald's and Mount Diablo's final pitches,
- * `shipped-steps.test.ts`). The steepest a step may be is not capped: the
- * owner's ruling that steep ramps are ridden as they are (#4334) stands.
+ * **What the rule guarantees.** Every point outside a repaired stretch keeps
+ * its height. A step within {@link ARTEFACT_EXCESS} of the grade of the
+ * {@link TREND_METRES} on either side of it never starts a repair, so a
+ * profile with no artefact step — a ±14 % crest or valley, a level road that
+ * turns into a 30 % wall at one point (`artefacts.test.ts`) — comes out
+ * byte-identical. A repair started by an artefact may still run across such
+ * a step, up to {@link ARTEFACT_LONGEST_METRES} away, when the profile has
+ * not come back to the trend before it. Neither a step's grade nor its excess
+ * over the 100 m round it is capped: a real crest stays over
+ * {@link ARTEFACT_EXCESS}, and the owner's ruling that steep ramps are ridden
+ * as they are (#4334) stands (Brasstown Bald's and Mount Diablo's final
+ * pitches, `shipped-steps.test.ts`).
  *
  * Pure: heights and the distance along the line at each, in metres, in and
  * out. A loop is read as an open line from its first point to its last.
@@ -50,6 +67,9 @@ export const STEP_FLOOR_METRES = PROFILE_RESOLUTION_METRES;
 
 /** The stretch of road a step's grade is held against, centred on the step. */
 export const SURROUNDING_METRES = 100;
+
+/** The stretch either side of a step whose grade it must leave, both sides, to be an artefact. */
+export const TREND_METRES = SURROUNDING_METRES / 2;
 
 /** How far, as a fraction (0.12 is 12 percentage points), a step's grade may be from its surroundings'. */
 export const ARTEFACT_EXCESS = 0.12;
@@ -121,6 +141,47 @@ export function steepestExcess(
     if (Math.abs(excess) > Math.abs(worst.excess)) worst = { step, excess };
   });
   return worst;
+}
+
+/**
+ * Whether the step into point `step` leaves the grade of the
+ * {@link TREND_METRES} before it and of the {@link TREND_METRES} after it,
+ * each by more than {@link ARTEFACT_EXCESS}. A side shorter than
+ * {@link STEP_FLOOR_METRES} has no grade to keep, and counts as left.
+ */
+function leavesBothSides(
+  heights: readonly number[],
+  along: readonly number[],
+  step: number,
+): boolean {
+  const start = along[step - 1] as number;
+  const end = along[step] as number;
+  const grade =
+    ((heights[step] as number) - (heights[step - 1] as number)) /
+    Math.max(end - start, STEP_FLOOR_METRES);
+  const leaves = (from: number, to: number): boolean =>
+    to - from < STEP_FLOOR_METRES ||
+    Math.abs(grade - gradeBetween(heights, along, from, to)) > ARTEFACT_EXCESS;
+  const first = along[0] as number;
+  const last = along.at(-1) as number;
+  return (
+    leaves(Math.max(first, start - TREND_METRES), start) &&
+    leaves(end, Math.min(last, end + TREND_METRES))
+  );
+}
+
+/**
+ * The steps that are artefacts by the rule above, as {@link stepExcesses}
+ * indexes them, furthest off first: what {@link removeArtefacts} repairs, and
+ * nothing once it has.
+ */
+export function artefactSteps(heights: readonly number[], along: readonly number[]): number[] {
+  const excesses = stepExcesses(heights, along);
+  return excesses
+    .map((excess, step) => ({ excess: Math.abs(excess), step }))
+    .filter(({ excess, step }) => excess > ARTEFACT_EXCESS && leavesBothSides(heights, along, step))
+    .sort((a, b) => b.excess - a.excess || a.step - b.step)
+    .map(({ step }) => step);
 }
 
 /** Heights `from` to `to` (exclusive) on the straight line between theirs. */
@@ -223,14 +284,10 @@ export function removeArtefacts(
   // Each pass rewrites at least one height or leaves one more step alone, so
   // it ends; the bound only stops a pathological profile from spinning.
   for (let guard = 0; guard < 4 * heights.length; guard += 1) {
-    const excesses = stepExcesses(out, along);
-    let step = -1;
-    excesses.forEach((excess, at) => {
-      const worse = step < 0 || Math.abs(excess) > Math.abs(excesses[step] as number);
-      if (Math.abs(excess) > ARTEFACT_EXCESS && !left.has(at) && worse) step = at;
-    });
-    if (step < 0) break;
-    if (repair(out, along, step, Math.sign(excesses[step] as number))) repaired += 1;
+    const step = artefactSteps(out, along).find((at) => !left.has(at));
+    if (step === undefined) break;
+    const excess = stepExcesses(out, along)[step] as number;
+    if (repair(out, along, step, Math.sign(excess))) repaired += 1;
     else left.add(step);
   }
   return { heights: out, repaired };
