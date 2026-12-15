@@ -2504,6 +2504,8 @@ function water(
           input.landClass ?? NO_LAND_CLASS,
           camera.x,
           camera.z,
+          // #4357: on the ground this frame draws, not the nearest stretch's.
+          ground,
         );
   const bridges = crossings.parts.length === 0 ? streams : [...streams, ...crossings.parts];
   // #3105: and the parapets of the side streets' decks in view, in what room

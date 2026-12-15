@@ -25,13 +25,31 @@
  * Pure: names no rendering library, and formats no coordinate into a string.
  * Built once a corridor; each pool's ground is read the first time it comes
  * into reach and kept.
+ *
+ * ## On the ground the frame draws — #4357
+ *
+ * That first reading is `landform.ts` §`terrainHeightAt` beside the nearest
+ * stretch of the WHOLE route. Where the route passes close twice — a tight
+ * hairpin's two legs, 40 m apart and climbing — that stretch can be the
+ * other pass, whose ground the frame does not draw there: measured on
+ * `hairpinRoute(20)`, a pool's water stood up to 33 m over the drawn ground
+ * and 33 m under it, and 25.8 m under it on the stacked `switchbacks()`. So
+ * since #4357, where a frame hands {@link poolsInView} its ground, each pool
+ * is laid on that ground: its water {@link POOL_WATER_LIFT_METRES} over the
+ * highest drawn ground under its outline and its skirt's foot under the
+ * lowest, as #4333 laid the footways and #4349 the side streets. A pool with
+ * no drawn ground under any point of its outline is not drawn that frame:
+ * its own stretch of road is not drawn either. The kept surface is handed
+ * again while the drawn ground under it stays within
+ * {@link POOL_GROUND_HOLD_METRES} of the ground it was laid on, so a frame
+ * whose ground has not moved allocates nothing.
  */
 
 import type { RouteProfile } from '@onyourleft/domain';
 import { triangulate, type LandUseFeature } from '@onyourleft/map-features';
 
 import type { LandClassMask } from './land-class';
-import { terrainHeightAt } from './landform';
+import { groundHeightReader, terrainHeightAt, type TerrainMesh } from './landform';
 import { nearestOnDrawnRoad } from './road-grid';
 import { ROAD_WIDTH_METRES, type CorridorOrigin } from './terrain';
 import type { PoolSurface } from './waterways';
@@ -82,6 +100,13 @@ const POOL_SKIRT_METRES = 0.1;
  */
 export const POOL_ROAD_CLEARANCE_METRES = ROAD_WIDTH_METRES / 2 + 1;
 
+/**
+ * How far the drawn ground under a pool may move before the pool is laid on
+ * it again, in metres: **0.05** — #4357. Under the coping's 0.12 m rise, so
+ * water never shows under its own edge.
+ */
+export const POOL_GROUND_HOLD_METRES = 0.05;
+
 /** One mapped pool, before its ground is read. */
 interface Pool {
   /** Its outline, `x, z` pairs, open (no repeated last point). */
@@ -94,6 +119,8 @@ interface Pool {
   readonly z: number;
   /** Its surface, once read; `null` where it stands off the ground or on the road. */
   surface: PoolSurface | null | undefined;
+  /** #4357: its surface as last laid on a frame's drawn ground. @see layOnDrawnGround */
+  drawn: PoolSurface | undefined;
 }
 
 interface Pools {
@@ -109,7 +136,9 @@ const built = new WeakMap<WorldCorridor, Pools>();
 /**
  * The pools a frame draws round the camera — at most {@link POOLS_DRAWN}
  * within {@link POOL_REACH_METRES}, nearest first, each on the ground under
- * it. None where the corridor maps none.
+ * it: since #4357 the frame's drawn `ground` where one is handed, and none
+ * with no drawn ground under its whole outline (the header says why). None
+ * where the corridor maps none.
  */
 export function poolsInView(
   corridor: WorldCorridor,
@@ -119,6 +148,8 @@ export function poolsInView(
   land: LandClassMask,
   cameraX: number,
   cameraZ: number,
+  /** #4357: the ground the frame draws, which each pool is laid on. */
+  ground?: TerrainMesh,
 ): readonly PoolSurface[] {
   const { pools } = poolsOf(corridor, profile, origin, seed, land);
   if (pools.length === 0) return NO_POOLS;
@@ -131,12 +162,54 @@ export function poolsInView(
   if (near.length === 0) return NO_POOLS;
   near.sort((a, b) => a.squared - b.squared);
   const drawn: PoolSurface[] = [];
+  const reader = ground === undefined ? undefined : groundHeightReader(ground);
   for (const { pool } of near) {
     if (drawn.length >= POOLS_DRAWN) break;
     pool.surface ??= surfaceOf(pool, profile, origin, seed, land);
-    if (pool.surface !== null) drawn.push(pool.surface);
+    if (pool.surface === null) continue;
+    if (reader === undefined) {
+      drawn.push(pool.surface);
+      continue;
+    }
+    const laid = layOnDrawnGround(pool, pool.surface, reader);
+    if (laid !== undefined) drawn.push(laid);
   }
   return drawn;
+}
+
+/**
+ * `pool` laid on the drawn ground `reader` reads — #4357: its water
+ * {@link POOL_WATER_LIFT_METRES} over the highest ground under its outline,
+ * its skirt's foot under the lowest; the surface it was last laid as while
+ * the ground under it holds within {@link POOL_GROUND_HOLD_METRES}; and
+ * `undefined` where any point of its outline has no drawn ground under it.
+ */
+function layOnDrawnGround(
+  pool: Pool,
+  surface: PoolSurface,
+  reader: (x: number, z: number) => number,
+): PoolSurface | undefined {
+  let high = Number.NEGATIVE_INFINITY;
+  let low = Number.POSITIVE_INFINITY;
+  const points = pool.ring.length / 2;
+  for (let point = 0; point < points; point += 1) {
+    const ground = reader(pool.ring[point * 2] as number, pool.ring[point * 2 + 1] as number);
+    if (Number.isNaN(ground)) return undefined;
+    high = Math.max(high, ground);
+    low = Math.min(low, ground);
+  }
+  const water = high + POOL_WATER_LIFT_METRES;
+  const foot = low - POOL_SKIRT_METRES;
+  const last = pool.drawn;
+  if (
+    last !== undefined &&
+    Math.abs(last.water - water) <= POOL_GROUND_HOLD_METRES &&
+    Math.abs(last.foot - foot) <= POOL_GROUND_HOLD_METRES
+  ) {
+    return last;
+  }
+  pool.drawn = { ...surface, water, edge: water + POOL_EDGE_RISE_METRES, foot };
+  return pool.drawn;
 }
 
 const NO_POOLS: readonly PoolSurface[] = Object.freeze([]);
@@ -208,6 +281,7 @@ function poolOf(feature: LandUseFeature): Pool | undefined {
     x: sumX / points,
     z: sumZ / points,
     surface: undefined,
+    drawn: undefined,
   };
 }
 
