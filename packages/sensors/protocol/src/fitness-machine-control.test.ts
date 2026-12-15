@@ -1194,6 +1194,11 @@ describe('the simulation gradient', () => {
     await expect(
       trainer.setSimulationParameters({ grade: gradePercent(-MAX_PLAUSIBLE_GRADE_PERCENT - 1) }),
     ).rejects.toThrow(SensorError);
+    // 2026-12-15: 25 %, the course ceiling, so 30 % — under the old 40 % — is refused too.
+    expect(MAX_PLAUSIBLE_GRADE_PERCENT).toBe(25);
+    await expect(trainer.setSimulationParameters({ grade: gradePercent(30) })).rejects.toThrow(
+      SensorError,
+    );
     expect(machine.writes).toHaveLength(writes);
   });
 

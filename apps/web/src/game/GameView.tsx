@@ -499,6 +499,7 @@ import {
   metres,
   metresPerSecond,
   pacerGap,
+  seconds,
   type BeatsPerMinute,
   type BotPacerPlan,
   type CueLevel,
@@ -5817,7 +5818,14 @@ function GameScreen({
       // has started — the safety half of "do not start the ride".
       if (!held) {
         gradientRef.current?.sample(
-          simulation.state.elapsed,
+          // 2026-12-15: every write is walked from the last at a rate per
+          // second, and a race's rider held on the line is on no simulation
+          // clock (`simulation.ts` §`holdAt`). On the announcer's clock
+          // instead — the two together, @see heldOnLineMsRef — the walk onto
+          // the line's grade goes on through the countdown, as it does for a
+          // rider standing still on an ordinary ride, and a race still sends
+          // the trainer an ordinary ride's writes.
+          seconds(simulation.state.elapsed + heldOnLineMsRef.current / 1000),
           simulation.state.ride.distance,
           simulation.correcting || heightsUnknown,
         );

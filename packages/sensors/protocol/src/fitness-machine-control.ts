@@ -214,14 +214,17 @@ const WIND_RESISTANCE_UNITS_PER_KILOGRAM_PER_METRE = 100;
 export const MAX_ENCODABLE_RESISTANCE_LEVEL = 255 / RESISTANCE_UNITS_PER_LEVEL;
 
 /**
- * The steepest gradient this client will simulate, in either direction.
+ * The steepest gradient this client will simulate, in either direction: **25 %**.
  *
- * The parameter is a `sint16` at 0.01 %, so the wire allows ±327.67 %. The
- * steepest paved road in the world is about 35 %. A grade beyond this is a
- * course-file fault or a hostile input, and it reaches a brake that a rider is
- * pushing against.
+ * The parameter is a `sint16` at 0.01 %, so the wire allows ±327.67 %. A grade
+ * beyond this is a course-file fault or a hostile input, and it reaches a brake
+ * that a rider is pushing against. It was 40 % — "steeper than the steepest
+ * paved road", about 35 % — until 2026-12-15, when the course ceiling
+ * (`@onyourleft/domain` §`MAX_SIMULATED_GRADE_PERCENT`) fell to 25 % for the
+ * reasons given there, and this falls with it so that no caller of this client,
+ * walked or not, can ask for more than a course can.
  */
-export const MAX_PLAUSIBLE_GRADE_PERCENT = 40;
+export const MAX_PLAUSIBLE_GRADE_PERCENT = 25;
 
 /** Rolling resistance is a `uint8` at 0.0001. */
 const MAX_ROLLING_RESISTANCE_COEFFICIENT = 255 / ROLLING_RESISTANCE_UNITS_PER_UNIT;

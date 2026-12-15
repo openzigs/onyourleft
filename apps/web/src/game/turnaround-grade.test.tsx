@@ -13,7 +13,7 @@
  * Two halves. The first rides the real `GameView` through such a turnaround
  * — +2.7 % up to a single vertex, 174° there, −0.5 % back — and reads every
  * gradient the trainer was handed through the real wire encoder: each finite,
- * inside the protocol client's ±40 %, signed as the road is, and no further
+ * inside the protocol client's ±25 %, signed as the road is, and no further
  * from the road's own grade at the rider than the deadband. That is the grade
  * path, and on this route it is clean. The second makes the next refusal say
  * which: a refusal from the real protocol client puts the gradient and the

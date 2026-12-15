@@ -339,3 +339,23 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   next. The comparison holds per write: `gradient.ts` writes at most once a second, so each write
   of a walk moves the grade by at most 1 %, ten times the 0.1 % deadband. (#2959, from the review
   of #2948)
+- **2026-12-15** — **Every grade write is walked, and the ceiling is 25 %, in every ride.** By the
+  owner's ruling of 2026-12-15 this entry changes two decisions above, which ADR 0013 otherwise
+  reserves for a superseding ADR. (1) D-6.5's clamp is **±25 %**, not ±40 %
+  (`MAX_SIMULATED_GRADE_PERCENT` in `packages/domain/src/trainer/simulation.ts`, and the protocol
+  client's `MAX_PLAUSIBLE_GRADE_PERCENT` with it). 40 % bounded what a course file can claim; 25 %
+  bounds what a rider is put under: few paved streets pass it, and the smart trainers this program
+  drives are rated to simulate about 16 to 25 % at most. (2) D-1 said nothing here changes what a
+  route ride's trainer is sent; now **every** grade written to a trainer, in a route ride, an
+  open-world ride and a room alike, is at most **2 % a second** from the last write
+  (`MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`), with the time since that write capped at one
+  write interval, and the first write of a ride walks from flat. One function applies it,
+  `limitGradeChange`: the driver uses it for ordinary riding, and `apps/web/src/game/gradient.ts`
+  §`send` puts every write it makes through it, so a path that does not walk is walked anyway. 2 %
+  a second sits above what `route/profile.ts`'s 100 m slope window lets a real road do at a real
+  speed (a 10 % ramp at 50 km/h is about 1.4 % a second), so it smooths a step in a file's heights
+  and leaves a real road as it was. D-6.4's walk at 1 % a second for a U-turn, a dead end, a late
+  tile, a room's correction and the start of an open-world ride is unchanged, and so is the
+  deadband. What the rider sees and the distance ridden are unchanged: only the trainer write is
+  walked and capped. D-3's height-step row stays at 4 m (40 % over a 10 m sample): it decides which
+  tile heights are believed at all, and a grade it lets through is still clamped and walked.

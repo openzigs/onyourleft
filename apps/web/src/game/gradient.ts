@@ -21,12 +21,16 @@
  * ## What a sample does
  *
  * One call, at most one write offered, **never awaited**. The driver's own rate
- * limit (once a second), deadband (0.1 %) and clamp (±40 %) decide whether
- * there is anything to say at all, so this file adds no policy of its own about
- * what may be written — which is deliberate: bounding a setpoint is
- * `packages/domain`'s job precisely so that one implementation binds every
- * caller, and a second opinion here would be a second source of truth for how
- * steep a hill a rider may be given.
+ * limit (once a second), deadband (0.1 %), clamp (±25 %) and walk (2 % a
+ * second) decide whether there is anything to say at all, so this file adds no
+ * policy of its own about what may be written — which is deliberate: bounding
+ * a setpoint is `packages/domain`'s job precisely so that one implementation
+ * binds every caller, and a second opinion here would be a second source of
+ * truth for how steep a hill a rider may be given. ⚠️ What this file does add
+ * (2026-12-15) is that it **applies** that one implementation, the domain's
+ * `limitGradeChange`, to every write it makes and not only the driver's: the
+ * corrections, the ease past the end and a fault's re-offer all leave through
+ * one function, `send`, so no path here reaches the trainer unwalked.
  *
  * ## Three things this owns that neither package can
  *
@@ -116,14 +120,17 @@
 import {
   createSimulationDriver,
   distanceOnRoute,
+  GRADE_BEFORE_ANY_WRITE_PERCENT,
   gradeAt,
   gradePercent,
+  limitGradeChange,
   MAX_SIMULATED_GRADE_PERCENT,
   metres,
   SIMULATION_GRADE_DEADBAND_PERCENT,
   SIMULATION_SETPOINT_INTERVAL_SECONDS,
   unixSeconds,
   type GradePercent,
+  type HeldGrade,
   type RouteProfile,
   type Seconds,
   type SimulationDriver,
@@ -161,8 +168,9 @@ export interface GradientSessionOptions {
    * path. With it the first write is at most one step
    * (`CORRECTION_GRADE_STEP_PERCENT_PER_SECOND`) from this grade, and the
    * writes after it walk to the road's own at that rate; without it the
-   * first write is the driver's, the road's grade at once, as on a route the
-   * rider chose. `GameView` hands 0 % for an open-world road whose heights
+   * first write is the driver's, walked from flat at the driver's own rate
+   * (`MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`) — since 2026-12-15, a
+   * route the rider chose included. `GameView` hands 0 % for an open-world road whose heights
    * come from tiles the rider did not choose.
    */
   readonly walkFrom?: GradePercent | undefined;
@@ -283,7 +291,10 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       : 0;
   };
 
-  const driver: SimulationDriver = createSimulationDriver({ profile: followed });
+  const driver: SimulationDriver = createSimulationDriver({
+    profile: followed,
+    walkFrom: options.walkFrom,
+  });
   let fault: string | undefined;
   let stopped = false;
   /** The grade last handed to the writer, and the ride second it was. */
@@ -309,9 +320,39 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     },
   };
 
-  const offer = (grade: GradePercent): void => {
+  /** What the driver is told the trainer holds: the grade, and when if a clock read it. */
+  const held = (grade: number, at: number): HeldGrade =>
+    Number.isFinite(at)
+      ? { grade: gradePercent(grade), at: unixSeconds(at) }
+      : { grade: gradePercent(grade) };
+
+  /**
+   * **The one place a grade leaves this session for the trainer**
+   * (2026-12-15). Every write — the driver's, a correction's walk, the ease
+   * past a route's end, a fault's re-offer — is handed here, and here it is
+   * walked from the grade last handed to the writer by the domain's
+   * `limitGradeChange`: at most `MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`
+   * from it, and never past `MAX_SIMULATED_GRADE_PERCENT`. With nothing handed
+   * yet it walks from `walkFrom`, or flat.
+   *
+   * The paths above it already walk, so on today's tree it cuts nothing; it is
+   * here so that a path that forgets to walk is walked anyway. ⚠️ **A cut
+   * write is owed, never dropped**: what it fell short by is walked on the
+   * next samples by `sample`'s bounded path, so a cut never leaves the trainer
+   * holding a grade the road does not have — the driver would otherwise hold
+   * its deadband against a grade it believes it wrote. Returns what was written.
+   */
+  const send = (wanted: number, at: number): number => {
+    const from = sent ?? {
+      grade: options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT,
+      at: Number.NEGATIVE_INFINITY,
+    };
+    const grade = limitGradeChange(from.grade, wanted, at - from.at);
+    if (grade !== wanted) owed = true;
+    sent = { grade, at };
     offers += 1;
-    writer.offer({ grade });
+    writer.offer({ grade: gradePercent(grade) });
+    return grade;
   };
 
   const writer: SimulationWriter = createSimulationWriter(sink, {
@@ -322,8 +363,18 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // deadband would suppress the identical value for as long as the road
       // stays similar — leaving the trainer on the hill from before the
       // failure, with this code thinking it had already corrected it. That is
-      // `SimulationDriver.restart`'s stated purpose, word for word.
-      driver.restart();
+      // `SimulationDriver.restart`'s stated purpose, word for word. It walks
+      // on from the grade last confirmed, or with none from where the first
+      // write walked from: never from the refused grade, which the trainer
+      // may not hold.
+      driver.restart(
+        held(
+          acknowledged ?? options.walkFrom ?? GRADE_BEFORE_ANY_WRITE_PERCENT,
+          acknowledged === undefined
+            ? Number.NEGATIVE_INFINITY
+            : (sent?.at ?? Number.NEGATIVE_INFINITY),
+        ),
+      );
       // #782: and the bounded path's own memory of what was written, for the
       // same reason — the next write is a fresh one.
       //
@@ -346,7 +397,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
         // the trainer is asked for nothing it does not already hold, and the
         // walk resumes from there on the next sample.
         const waiting = offers > writer.attempted() + writer.coalesced();
-        if (owed && waiting) offer(gradePercent(acknowledged));
+        if (owed && waiting) send(acknowledged, at);
       }
       changed();
     },
@@ -413,14 +464,13 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     }
     // With nothing written and nothing to walk from, the target itself, which
     // is never further from flat than the road's own grade the driver would
-    // have written. The driver is told nothing it would believe it wrote.
-    driver.restart();
-    sent = { grade, at };
+    // have written — and `send` walks even that. The driver is told only
+    // what was written.
     // #932: the walk is owed, so a fault mid-ease replaces a waiting write
     // (walked from the refused grade) with the confirmed grade itself.
     owed = true;
     fault = undefined;
-    offer(gradePercent(grade));
+    driver.restart(held(send(grade, at), at));
     changed();
   };
 
@@ -464,13 +514,15 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
         const grade = Math.max(last.grade - step, Math.min(last.grade + step, onRoad));
         if (!bounded && grade === onRoad) owed = false;
         // The driver is told nothing it would believe it wrote, so when this
-        // hands back it writes the road afresh rather than trusting a deadband.
-        driver.restart();
+        // hands back it writes the road afresh rather than trusting a deadband
+        // — walked from the grade the trainer was last asked for.
         // The first write is made whatever it is: the trainer has been told nothing yet.
-        if (!first && Math.abs(grade - last.grade) < SIMULATION_GRADE_DEADBAND_PERCENT) return;
-        sent = { grade, at };
+        if (!first && Math.abs(grade - last.grade) < SIMULATION_GRADE_DEADBAND_PERCENT) {
+          driver.restart(held(last.grade, last.at));
+          return;
+        }
         fault = undefined;
-        offer(gradePercent(grade));
+        driver.restart(held(send(grade, at), at));
         changed();
         return;
       }
@@ -485,8 +537,7 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
         return;
       }
       fault = undefined;
-      sent = { grade: setpoint.grade, at };
-      offer(setpoint.grade);
+      send(setpoint.grade, at);
       changed();
     },
 

@@ -358,3 +358,8 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
      built in [#4351](https://github.com/openzigs/onyourleft/issues/4351), which saves the ridden
      route's or preset's id on the activity, and not in #4335. D-8.2 itself is unchanged.
   3. **The wording of the chooser and of the credits** (D-5, D-10.4) was approved as written.
+
+- **2026-12-15** — **The clamp named in Context and D-2 is now 25 %, not 40 %.** ADR 0087's
+  amendment of this date lowered `MAX_SIMULATED_GRADE_PERCENT` to 25 % and walks every grade write
+  at most 2 % a second, for presets as for every route. A preset's trainer path is still the
+  ordinary route ride's; this entry is a pointer, and the body above is not edited.
