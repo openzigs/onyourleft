@@ -59,16 +59,24 @@ const IDENTITY = { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1] };
 /**
  * Loaders that answer from memory, count what they were asked for, and record
  * every file released. `offline` refuses everything, as a lost network does.
+ * With `hold`, every answer waits in `held` until the test lets it go, as a
+ * file still downloading does; `aborted` counts the loaders' `abort` (#4375).
  */
 function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   asked: string[];
   released: number;
   offline: boolean;
+  hold: boolean;
+  held: (() => void)[];
+  aborted: number;
 } {
   const state = {
     asked: [] as string[],
     released: 0,
     offline: false,
+    hold: false,
+    held: [] as (() => void)[],
+    aborted: 0,
   };
   const geometry = (): unknown => {
     const mesh = new renderer.ScatterBelt(new Map()).meshesOf('rock')[0];
@@ -130,6 +138,14 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
   };
   const answer = <T,>(url: string, make: () => T): Promise<T> => {
     state.asked.push(url);
+    if (state.hold) {
+      return new Promise<T>((resolve, reject) => {
+        state.held.push(() => {
+          if (state.offline) reject(new Error(`${url}: Failed to fetch`));
+          else resolve(make());
+        });
+      });
+    }
     return state.offline
       ? Promise.reject(new Error(`${url}: Failed to fetch`))
       : Promise.resolve(make());
@@ -138,6 +154,9 @@ function loadersFor(renderer: RendererModule): Renderer.RealisticLoaders & {
     sky: (url: string) => answer(url, sky) as never,
     texture: (url: string) => answer(url, texture) as never,
     model: (url: string) => answer(url, scene) as never,
+    abort: () => {
+      state.aborted += 1;
+    },
   });
 }
 
@@ -192,6 +211,102 @@ describe('the realistic world is loaded once per visit — #475’s review', () 
       loaded: true,
     });
   }, 2_000);
+});
+
+/** Lets every held answer go, as the files still downloading arrive (or fail, `offline`). */
+async function letGo(loaders: { held: (() => void)[] }): Promise<void> {
+  const now = loaders.held.splice(0);
+  for (const each of now) each();
+  // The load's own awaits, after its last file has settled.
+  await new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
+}
+
+describe('a load nobody waits on any longer is aborted — #4375', () => {
+  it('aborts the load when its only ride leaves, and swaps in nothing of what then arrives', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const leave = new AbortController();
+    const outcome = renderer.loadRealisticWorldOnce(loaders, leave.signal);
+    expect(loadsOf(loaders)).toBe(1);
+    expect(loaders.aborted).toBe(0);
+    leave.abort();
+    expect(loaders.aborted).toBe(1);
+    // Every file had arrived before the abort reached it: the load settles
+    // whole, and still nothing is swapped in, and all of it is let go.
+    const asked = loaders.asked.length;
+    await letGo(loaders);
+    await expect(outcome).resolves.toMatchObject({ loaded: false });
+    expect(renderer.realisticWorldLoaded()).toBe(false);
+    expect(loaders.asked.length).toBe(asked);
+    expect(loaders.released).toBeGreaterThan(0);
+  });
+
+  it('does not abort a load another ride still waits on', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const first = new AbortController();
+    const left = renderer.loadRealisticWorldOnce(loaders, first.signal);
+    const stays = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
+    first.abort();
+    expect(loaders.aborted).toBe(0);
+    await letGo(loaders);
+    await expect(stays).resolves.toEqual({ loaded: true });
+    await expect(left).resolves.toEqual({ loaded: true });
+    expect(loadsOf(loaders)).toBe(1);
+    expect(loaders.released).toBe(0);
+    expect(renderer.realisticWorldLoaded()).toBe(true);
+  });
+
+  it('never aborts for a caller that hands no signal', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const leave = new AbortController();
+    const kept = renderer.loadRealisticWorldOnce(loaders);
+    void renderer.loadRealisticWorldOnce(loaders, leave.signal);
+    leave.abort();
+    expect(loaders.aborted).toBe(0);
+    await letGo(loaders);
+    await expect(kept).resolves.toEqual({ loaded: true });
+  });
+
+  it('gives a ride that asks while an aborted load settles a fresh load, not D-7’s notice', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    loaders.hold = true;
+    const leave = new AbortController();
+    void renderer.loadRealisticWorldOnce(loaders, leave.signal);
+    leave.abort();
+    // The next ride asks before the aborted requests have come back.
+    const next = renderer.loadRealisticWorldOnce(loaders, new AbortController().signal);
+    // ⚠️ Not joined to the aborted requests, which fail as an abort fails:
+    // the fresh load waits for them to settle, and asks again after.
+    expect(loadsOf(loaders)).toBe(1);
+    loaders.offline = true;
+    await letGo(loaders);
+    loaders.offline = false;
+    expect(loadsOf(loaders)).toBe(2);
+    await letGo(loaders);
+    await expect(next).resolves.toEqual({ loaded: true });
+    expect(renderer.realisticWorldLoaded()).toBe(true);
+  });
+
+  it('starts nothing for a ride that left before it asked', async () => {
+    const renderer = await freshRenderer();
+    const loaders = loadersFor(renderer);
+    const leave = new AbortController();
+    leave.abort();
+    await expect(renderer.loadRealisticWorldOnce(loaders, leave.signal)).resolves.toMatchObject({
+      loaded: false,
+    });
+    expect(loaders.asked).toEqual([]);
+    // And a ride after it loads as any first ride does.
+    await expect(renderer.loadRealisticWorldOnce(loaders)).resolves.toEqual({ loaded: true });
+  });
 });
 
 function flatRoute(): RidableRoute {

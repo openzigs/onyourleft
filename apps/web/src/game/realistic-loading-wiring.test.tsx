@@ -107,6 +107,8 @@ interface Controller {
 
 let calls: Call[] = [];
 let asked = 0;
+/** The signal each ask handed the renderer's load — #4375. */
+let signals: (AbortSignal | undefined)[] = [];
 let answer: (outcome: RealisticWorldOutcome) => void = () => undefined;
 let refuse: (error: unknown) => void = () => undefined;
 let prepares: (() => void)[] = [];
@@ -122,8 +124,9 @@ let offers: { readonly run: () => void; readonly delay: number | undefined }[] =
 function renderer(): GameRenderer {
   let loaded = false;
   return {
-    loadRealisticWorld: () => {
+    loadRealisticWorld: (signal) => {
       asked += 1;
+      signals.push(signal);
       return new Promise<RealisticWorldOutcome>((resolve, reject) => {
         answer = (outcome) => {
           loaded = outcome.loaded;
@@ -196,6 +199,7 @@ function trainer(recording?: Promise<boolean>, refused = false): GameTrainerPort
 beforeEach(() => {
   calls = [];
   asked = 0;
+  signals = [];
   answer = () => undefined;
   refuse = () => undefined;
   prepares = [];
@@ -548,6 +552,35 @@ describe('a realistic ride waits for its world on a loading screen — #4362', (
     expect(controller.recordings).toBe(0);
     expect(controller.laps).toEqual([]);
     expect(controller.written).toEqual([]);
+  });
+
+  it('aborts the world’s load when the screen is left while the files arrive — #4375', async () => {
+    await pressRide();
+    expect(asked).toBe(1);
+    expect(signals[0]?.aborted).toBe(false);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it('does not abort the load for *Start in the simple world*, nor when that ride is left — #4375', async () => {
+    await pressRide();
+    await offerSimple();
+    await press(simpleButton());
+    await pump(3);
+    expect(signals[0]?.aborted).toBe(false);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(signals[0]?.aborted).toBe(false);
+  });
+
+  it('aborts nothing once the files have arrived and the first frame is prepared — #4375', async () => {
+    await pressRide();
+    await arrive({ loaded: true });
+    await pump(3);
+    mounted?.unmount();
+    mounted = undefined;
+    expect(signals[0]?.aborted).toBe(false);
   });
 
   it('starts nothing when the screen is left while the first frame is prepared', async () => {

@@ -652,3 +652,14 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   kept for now, and revisited once the tablet's moving-ride frame check has been read. The owner
   approved the two sentences the rider sees, *"Loading the realistic world…"* and *"Start in the
   simple world"*, the same day.
+- **2026-12-15** — **Leaving the loading screen aborts the world's download.** *Proposed; for the
+  owner to accept.* This is the change the 2026-12-14 entry's sentence *"files of the world already
+  asked for still finish downloading … aborting them is #4375"* pointed to, made on
+  [#4375](https://github.com/openzigs/onyourleft/issues/4375). A rider who leaves the loading screen
+  after the world's files were asked for now aborts every request of that load still in flight,
+  unless another ride is waiting on the same load. An aborted load swaps nothing in and releases
+  what it had loaded, even if every file had arrived. The next realistic ride starts a fresh load and
+  is not shown D-7's notice. *"Start in the simple world"* still does not abort: that load runs on,
+  and its world is kept for the next ride of the visit. The download of the renderer itself (the
+  `three` chunk) still cannot be aborted. No sentence the rider sees changes, and nothing else in
+  this ADR's decisions changes.
