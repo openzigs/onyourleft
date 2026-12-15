@@ -53,8 +53,7 @@ const SHIPPED: PresetLoaders = import.meta.glob('./data/*.json', { import: 'defa
  * The preset offered first, and marked as the suggested first ride, to a
  * rider with no route of their own: the Central Park loop (D-10.3, the
  * owner's ruling of 2026-12-13). Its file is `data/central-park.json`
- * (#4343); until it ships, the first preset of the first group is offered
- * first in its place.
+ * (#4343).
  */
 export const SUGGESTED_FIRST_PRESET = 'central-park';
 
