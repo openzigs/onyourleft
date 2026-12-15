@@ -2468,6 +2468,10 @@ export function createRideController(options: RideControllerOptions): RideContro
    * By device rather than by client, as {@link lastAcknowledgedTarget} is, so
    * a trainer paired again, or reconnected, is still known. Recorded on the
    * ATTEMPT because a write that timed out may still be on the machine.
+   * Forgotten when control is taken from this app (`permission-lost`): what
+   * the machine holds after that is another app's, and an ease chosen from
+   * this app's last write could raise it, so the release sends its Stop alone
+   * until this app writes again.
    */
   const lastSetpoint = new Map<DeviceId, LastSetpoint>();
   /**
@@ -3753,6 +3757,12 @@ export function createRideController(options: RideControllerOptions): RideContro
         entry.release.push(
           connection.control.onControlLost((reason) => {
             controlLost = reason;
+            // Another app, or the machine, took control: whatever it writes
+            // from here is not what this app last wrote, so a release eases
+            // by nothing until this app writes again (@see lastSetpoint).
+            if (reason === 'permission-lost') {
+              lastSetpoint.delete(id);
+            }
             // ⚠️ The workout pauses and keeps everything, which is #14's
             // "a disconnect preserves rather than loses the session". It is
             // NOT ended: control lost is a thing a rider takes back, and a

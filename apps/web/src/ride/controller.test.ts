@@ -2387,6 +2387,25 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     expect(remembered.at(-1)).toBe(FLOOR);
   });
 
+  it('after another app took control, this app’s last write is not trusted: the Stop alone', async () => {
+    // What the machine holds once another app has had it is that app's; a
+    // floor chosen from this app's 200 W could be a raise over it.
+    const rig = await controlled();
+    await rig.controller.setTargetPower(watts(200));
+    rig.permissionLost();
+    await flushMicrotasks(20);
+    await rig.controller.requestTrainerControl();
+    expect(rig.controller.getSnapshot().trainer.hasControl).toBe(true);
+    const before = rig.written.length;
+
+    rig.controller.armStop();
+    await rig.controller.confirmStop();
+    await flushMicrotasks(20);
+
+    expect(rig.written.slice(before)).toStrictEqual([[STOP_OR_PAUSE, 0x01]]);
+    rig.controller.dispose();
+  });
+
   it('a ride that wrote the trainer nothing ends with the Stop alone', async () => {
     const rig = await controlled();
     const before = rig.written.length;
