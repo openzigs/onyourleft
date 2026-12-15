@@ -72,12 +72,12 @@ import type {
   BuildingFeature,
   BuildingFields,
   CorridorFrame,
+  DecodedPathFeature,
   DecodedStreetFeature,
   DecodedTile,
   DecodeOptions,
   DecodeRefusal,
   LandUseFeature,
-  PathFeature,
   PitchSport,
   PlaceFeature,
   RailFeature,
@@ -163,7 +163,12 @@ export function decodeTile(
   if (bytes.length > limits.maxBytes) {
     return { reason: 'too-large', bytes: bytes.length, limit: limits.maxBytes };
   }
-  const state: DecodeState = { scratch: new Int32Array(256), layer: null, tileVertices: 0 };
+  const state: DecodeState = {
+    scratch: new Int32Array(256),
+    layer: null,
+    tileVertices: 0,
+    footwayGrades: options.footwayGrades === true,
+  };
   try {
     return decodeChecked(bytes, tile, origin, limits, state, options.streetNames === true);
   } catch (error) {
@@ -194,6 +199,8 @@ interface DecodeState {
   /** The read layer being decoded, for a `malformed` refusal. Only ever a {@link ReadLayer}. */
   layer: ReadLayer | null;
   tileVertices: number;
+  /** #4343: whether each footway carries its grade (`DecodeOptions.footwayGrades`). */
+  readonly footwayGrades: boolean;
 }
 
 /** A read layer, framed: where its parts are, before any feature is decoded. */
@@ -306,7 +313,7 @@ function decodeChecked(
   // 4. Decode. Every count the walk meets has already been admitted.
   const landUse: LandUseFeature[] = [];
   const buildings: BuildingFeature[] = [];
-  const paths: PathFeature[] = [];
+  const paths: DecodedPathFeature[] = [];
   const streets: DecodedStreetFeature[] = [];
   const places: PlaceFeature[] = [];
   const waterLines: WaterLineFeature[] = [];
@@ -565,7 +572,7 @@ class Projector {
 interface Sinks {
   readonly landUse: LandUseFeature[];
   readonly buildings: BuildingFeature[];
-  readonly paths: PathFeature[];
+  readonly paths: DecodedPathFeature[];
   readonly streets: DecodedStreetFeature[];
   readonly places: PlaceFeature[];
   readonly waterLines: WaterLineFeature[];
@@ -710,8 +717,14 @@ function decodeFeature(
         counts.roadValuesDefaulted += attributes.roadDefaulted;
       }
       for (const line of parts as Float32Array[]) {
-        if (road === 'paths') sinks.paths.push({ kind: kind as string, kindDetail, line });
-        else if (road === 'rails') {
+        if (road === 'paths') {
+          sinks.paths.push({
+            kind: kind as string,
+            kindDetail,
+            ...(state.footwayGrades ? { grade: gradeOf(attributes) } : {}),
+            line,
+          });
+        } else if (road === 'rails') {
           sinks.rails.push({
             kindDetail: kindDetail as RailFeature['kindDetail'],
             grade: gradeOf(attributes),

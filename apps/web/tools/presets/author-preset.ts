@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 /**
- * `pnpm --filter @onyourleft/web presets:author -- --id <id> --name "<Name>" --group flat-or-rolling|climb --start <lat>,<lon> --end <lat>,<lon> [--via <lat>,<lon>]… [--loop] [--segment <id>:<Name>:<startMetres>:<endMetres>]…`
- * `pnpm --filter @onyourleft/web presets:author -- --redraw src/game/presets/data/<id>.json`
+ * `pnpm --filter @onyourleft/web presets:author -- --id <id> --name "<Name>" --group flat-or-rolling|climb --start <lat>,<lon> --end <lat>,<lon> [--via <lat>,<lon>]… [--loop] [--pedestrian] [--segment <id>:<Name>:<startMetres>:<endMetres>]…`
+ * `pnpm --filter @onyourleft/web presets:author -- --redraw src/game/presets/data/<id>.json [--pedestrian]`
  *
  * Draws one built-in preset route — #4335, ADR 0112 D-7 — and writes it to
  * `src/game/presets/data/<id>.json`. **Run by a developer, by hand, never in
@@ -20,6 +20,10 @@
  *    a dearer weight than a primary road, so a leg keeps to one only where a
  *    stop puts it). Motorways, other slip roads, service roads and alleys
  *    are still left out: a service road is mostly a driveway or a car park.
+ *    With `--pedestrian` (#4343) a pedestrian way is ridden too, at a quiet
+ *    street's weight, with its bridges ramped as a street's: for a road the
+ *    map files as one, such as Central Park's drives, which are closed to
+ *    cars. Pass it again with `--redraw`; the file does not record it.
  * 2. **The line.** `line.ts` §`drawLine`: the start, each `--via` in order,
  *    the end (or, with `--loop`, back to the start), each leg the cheapest
  *    path along the streets. A stop is how an author keeps a leg on the
@@ -151,6 +155,8 @@ interface Arguments {
   readonly segments: readonly PresetSegment[];
   readonly archive: string;
   readonly out: string;
+  /** The streets read: {@link PRESET_READING}, with pedestrian ways when `--pedestrian`. */
+  readonly reading: StreetReading;
 }
 
 const DATA = join(dirname(fileURLToPath(import.meta.url)), '../../src/game/presets/data');
@@ -165,6 +171,9 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
       arg === flag && argv[at + 1] !== undefined ? [argv[at + 1] as string] : [],
     );
   const archive = value('--archive') ?? PUBLISHED_BASEMAP_URL;
+  const reading = argv.includes('--pedestrian')
+    ? { ...PRESET_READING, pedestrian: true }
+    : PRESET_READING;
   const redraw = value('--redraw');
   if (redraw !== undefined) {
     const file = parsePresetFile(JSON.parse(await readFile(redraw, 'utf8')));
@@ -178,6 +187,7 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
       segments: file.segments,
       archive,
       out: redraw,
+      reading,
     };
   }
   const id = value('--id');
@@ -199,6 +209,7 @@ async function parseArguments(argv: readonly string[]): Promise<Arguments> {
     segments: every('--segment').map(segmentArgument),
     archive,
     out: join(DATA, `${id}.json`),
+    reading,
   };
 }
 
@@ -267,7 +278,7 @@ export async function main(argv: readonly string[], io: AuthorIo = NETWORK): Pro
     args.archive,
     frame,
     tilesRound(args.stops, MARGIN_METRES),
-    PRESET_READING,
+    args.reading,
   );
   const drawn = drawPreset(read.streets, frame, args.stops, args.loop);
   io.print(`line: ${drawn.lengthMetres.toFixed(0)} m through ${String(args.stops.length)} stops\n`);

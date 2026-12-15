@@ -21,13 +21,8 @@ import {
 } from '@onyourleft/domain';
 import { createSimulator, ftmsTrainer } from '@onyourleft/sensors/simulator';
 import { activityId, lapId, recordingSessionId } from '@onyourleft/store';
-import {
-  ATHLETE_A,
-  createStoreHarness,
-  seedAthletes,
-  type StoreHarness,
-} from '@onyourleft/store/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { ATHLETE_A } from '@onyourleft/store/testing';
+import { afterEach, describe, expect, it } from 'vitest';
 
 import { stubAnalysis } from '../analysis/testing';
 import { matchHash } from '../shell/routes';
@@ -46,18 +41,11 @@ import { simulatedOpenTrainer } from './simulated-trainer-testing';
 
 const THRESHOLD = 250;
 
-let harness: StoreHarness;
 let mounted: Mounted | undefined;
 
-beforeEach(async () => {
-  harness = createStoreHarness();
-  await seedAthletes(harness);
-});
-
-afterEach(async () => {
+afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
-  await harness.destroy();
 });
 
 function template(id: string): WorkoutTemplate {
@@ -84,17 +72,16 @@ async function riding(
   });
   const controller = createRideController({
     transport,
+    // #4386: nothing here reads the recording back — the screen is the
+    // subject, and the ride's save has its own stub below. A real store paid
+    // for every second of a ramp ridden to its end in fake-indexeddb writes:
+    // ~1 s here, over 5 s on a loaded CI runner.
     store: {
-      putRecordingSession: async (record) =>
-        harness.write(async (store) => store.putRecordingSession(record)),
-      appendRecordingChunk: async (chunk) =>
-        harness.write(async (store) => store.appendRecordingChunk(chunk)),
-      readRecordingSessions: async (owner) =>
-        harness.write(async (store) => store.readRecordingSessions(owner)),
-      recoverRecording: async (owner, recording) =>
-        harness.write(async (store) => store.recoverRecording(owner, recording)),
-      deleteRecordingSession: async (owner, recording) =>
-        harness.write(async (store) => store.deleteRecordingSession(owner, recording)),
+      putRecordingSession: async (record) => Promise.resolve(record.id),
+      appendRecordingChunk: async () => Promise.resolve(0),
+      readRecordingSessions: async () => Promise.resolve({ sessions: [], unreadable: [] }),
+      recoverRecording: async () => Promise.resolve(undefined),
+      deleteRecordingSession: async () => Promise.resolve(false),
     },
     athleteId: ATHLETE_A,
     newSessionId: () => recordingSessionId('protocol'),

@@ -66,11 +66,17 @@
  *
  * {@link streetRibbon}: a strip of the class's width (`cross-streets.ts`
  * §`SIDE_ROAD_WIDTHS`; a service road **3.5 m**, a minor street **5.5 m**)
- * along the stations, each row standing on the drawn ground
- * (`landform.ts` §`terrainHeightAt`, with the ride's land mask, so on mapped
- * built-up land it stands on #1547's levelled ground) and lifted above it by
- * {@link nearbyStreetLift} — more the farther it is from the road, since the
- * depth buffer's precision falls with distance. A row on water
+ * along the stations, each row standing on the drawn ground and lifted above
+ * it by {@link nearbyStreetLift} — more the farther it is from the road, since
+ * the depth buffer's precision falls with distance. ⚠️ Since #4349 that is
+ * the ground THE FRAME DRAWS, read off its mesh every frame
+ * ({@link layOnDrawnGround}); it is built at `landform.ts`
+ * §`terrainHeightAt` beside the nearest stretch of the route
+ * ({@link routeGround}, with the ride's land mask, so on mapped built-up land
+ * #1547's levelled ground), which on a route passing the same fields twice
+ * may be the other pass, tens of metres off; a vertex with no drawn ground
+ * under it carries the drawn ground on from its nearest one that has, or
+ * from the ground's nearest edge (#4355's review). A row on water
  * (`waterways.ts` §`inWater`) or beyond the last column of drawn ground breaks
  * the strip. No give-way line, no fade: it is a street in its own right, not
  * a stub.
@@ -119,12 +125,21 @@ import {
   TARMAC,
   widthClassOf,
   type SideRoad,
+  type SideRoadLaying,
   type SideRoadMesh,
   type WidthClass,
 } from './cross-streets';
 import { FootprintGrid, insideRing } from './footprint-grid';
 import { NO_LAND_CLASS, type LandClassMask } from './land-class';
-import { ROAD_CLEARANCE_METRES, TERRAIN_COLUMN_OFFSETS, terrainHeightAt } from './landform';
+import {
+  groundEdgeHeightNear,
+  groundHeightReader,
+  groundHeightsUnder,
+  ROAD_CLEARANCE_METRES,
+  TERRAIN_COLUMN_OFFSETS,
+  terrainHeightAt,
+  type TerrainMesh,
+} from './landform';
 import {
   distanceToDrawnRoad,
   nearestOnDrawnRoad,
@@ -224,6 +239,17 @@ export const NEARBY_STREET_LIFT_METRES = 0.05;
 
 /** How much higher it stands for every metre farther from the road: **0.5 mm**, 0.25 m at the fog. */
 export const NEARBY_STREET_LIFT_PER_METRE = 0.0005;
+
+/**
+ * How far the drawn ground under a vertex of a side street laid on it may
+ * move from the ground it was laid on, in metres, before the vertex is laid
+ * again: **0.025** — #4349. Half {@link NEARBY_STREET_LIFT_METRES}, the least
+ * lift, so a street always stands at least 2.5 cm over the ground the frame
+ * draws and never under it. The ground's rows slide with the rider, so on
+ * relief this is passed in most frames: the vertex is rewritten in place
+ * (`SideRoadMesh.revision`), never the street built again. @see layOnDrawnGround
+ */
+export const NEARBY_STREET_GROUND_HOLD_METRES = NEARBY_STREET_LIFT_METRES / 2;
 
 /** How far above the ground a nearby street `metres` from the drawn road stands. @see the header */
 export function nearbyStreetLift(metres: number): number {
@@ -909,13 +935,20 @@ export function onNearbyStreet(
 // --- The ribbon: shared with the open world (#2903) -------------------------
 
 /**
+ * How high to stand a vertex near one station, lift included — and, #4349,
+ * the `lift` itself where the ground can say it: what lets a ribbon be laid
+ * again on the ground a frame draws ({@link layOnDrawnGround}).
+ */
+export type StreetHeight = ((x: number, z: number) => number) & { readonly lift?: number };
+
+/**
  * The ground a street stands on, as the ribbon asks it — #2903 shares it.
  * `about(x, z)` answers for one station: how high to stand a vertex near it,
  * lift included, or `undefined` where no ground is drawn there (off the drawn
  * ground, on water), which breaks the ribbon.
  */
 export interface StreetGround {
-  about(x: number, z: number): ((x: number, z: number) => number) | undefined;
+  about(x: number, z: number): StreetHeight | undefined;
 }
 
 /** A street drawn: its triangles and its centreline segments, as a `SideRoad` carries them. */
@@ -925,6 +958,11 @@ export interface StreetRibbon {
   readonly segments: Float32Array;
   /** Each drawn segment's half-width. */
   readonly halfWidths: Float32Array;
+  /**
+   * #4349: each vertex's lift over the ground, where its ground said it
+   * (`StreetHeight.lift`), else `undefined`: what {@link laidOn} lays it with.
+   */
+  readonly lifts: Float32Array | undefined;
 }
 
 /**
@@ -941,6 +979,8 @@ export function streetRibbon(line: Float32Array, half: number, ground: StreetGro
   const indices: number[] = [];
   const segments: number[] = [];
   const halfWidths: number[] = [];
+  const lifts: number[] = [];
+  let lifted = true;
   const count = Math.floor(line.length / 2);
   /** The vertex index of each station's left edge, or −1 where it has no ground. */
   let previous = -1;
@@ -968,6 +1008,8 @@ export function streetRibbon(line: Float32Array, half: number, ground: StreetGro
     const rz = z + az * half;
     const left = positions.length / 3;
     positions.push(lx, height(lx, lz), lz, rx, height(rx, rz), rz);
+    if (height.lift === undefined) lifted = false;
+    lifts.push(height.lift ?? 0, height.lift ?? 0);
     colours.push(...TARMAC, ...TARMAC);
     across.push(-half, half);
     if (previous >= 0) {
@@ -986,6 +1028,7 @@ export function streetRibbon(line: Float32Array, half: number, ground: StreetGro
     },
     segments: Float32Array.from(segments),
     halfWidths: Float32Array.from(halfWidths),
+    lifts: lifted ? Float32Array.from(lifts) : undefined,
   };
 }
 
@@ -995,14 +1038,22 @@ export function streetRibbon(line: Float32Array, half: number, ground: StreetGro
 const FIRST_REACH_METRES = 32;
 
 /**
- * The drawn ground about a route ride's streets: `landform.ts`
- * §`terrainHeightAt` beside the stretch of drawn road each station is
- * nearest, with the ride's `land`, lifted by {@link nearbyStreetLift}; none on
- * water or past the last column of drawn ground. A vertex beside a station is
- * read in the frame of the road at that station's nearest point. Each search
- * for the nearest stretch reaches only as far as the last station's distance
- * and the step since, which is exact: a point moved `d` is at most `d` nearer
- * or farther from anything.
+ * The ground about a route ride's streets: `landform.ts` §`terrainHeightAt`
+ * beside the stretch of drawn road each station is nearest, with the ride's
+ * `land`, lifted by {@link nearbyStreetLift} (its `StreetHeight.lift`); none
+ * on water or past the last column of drawn ground. A vertex beside a station
+ * is read in the frame of the road at that station's nearest point. Each
+ * search for the nearest stretch reaches only as far as the last station's
+ * distance and the step since, which is exact: a point moved `d` is at most
+ * `d` nearer or farther from anything.
+ *
+ * ⚠️ **Not the ground the frame draws — #4349.** The nearest stretch is of
+ * the WHOLE route, and may be another pass of it the frame does not draw — a
+ * hairpin's other leg, a road ridden past the same fields twice — tens of
+ * metres above or below the ground drawn there. So it decides where a street
+ * is drawn and how high it is lifted, and the height a street is first BUILT
+ * at; every frame then lays it on its own ground ({@link layOnDrawnGround}),
+ * and what stands on a street reads {@link drawnStreetGround}.
  */
 export function routeGround(
   profile: RouteProfile,
@@ -1039,7 +1090,7 @@ export function routeGround(
       if (frame === undefined) return undefined;
       const { along, lateral } = near;
       const lift = nearbyStreetLift(near.distance);
-      return (vx, vz) => {
+      const height = (vx: number, vz: number): number => {
         const ox = vx - x;
         const oz = vz - z;
         // The road's forward direction is its normal turned back a quarter (`terrain.ts`).
@@ -1047,6 +1098,7 @@ export function routeGround(
         const aside = ox * frame.normalX + oz * frame.normalZ;
         return terrainHeightAt(profile, origin, seed, along + ahead, lateral + aside, land) + lift;
       };
+      return Object.assign(height, { lift });
     },
   };
 }
@@ -1076,6 +1128,186 @@ export function deckGround(profile: RouteProfile, origin: CorridorOrigin): Stree
       const level =
         elevationAt(profile, near.along) - origin.elevation + nearbyStreetLift(near.distance);
       return () => level;
+    },
+  };
+}
+
+/**
+ * #4349: what lays `ribbon` on each frame's ground ({@link layOnDrawnGround}):
+ * its vertices' lifts, and no ground yet. Nothing for a ribbon whose ground
+ * named no lift — a deck's ({@link deckGround}), which keeps its own level.
+ */
+export function laidOn(ribbon: StreetRibbon): { readonly laid?: SideRoadLaying } {
+  if (ribbon.lifts === undefined) return {};
+  const ground = new Float64Array(ribbon.lifts.length).fill(Number.NaN);
+  return { laid: { lifts: ribbon.lifts, ground } };
+}
+
+/** Every laid vertex's `x, z`, and the ground under it: kept between frames, grown as needed. */
+let layingPoints = new Float64Array(0);
+let layingHeights = new Float64Array(0);
+
+/**
+ * Lays every side street of `roads` that is laid on the ground (its
+ * `SideRoad.laid`) on `ground`, this frame's ground mesh — #4349: each vertex
+ * at its lift over the highest triangle the frame draws under it
+ * (`landform.ts` §`groundHeightsUnder`, one pass for every vertex), and not
+ * {@link routeGround}'s height beside the nearest stretch of the whole route,
+ * which on a route that passes the same fields twice was up to 270 m off the
+ * ground the frame draws there.
+ *
+ * A vertex is rewritten only once the ground under it is more than
+ * {@link NEARBY_STREET_GROUND_HOLD_METRES} from the ground it was last laid
+ * on, so a street stands between its lift less the hold and its lift and the
+ * hold over the drawn ground — never under it. Rewritten IN PLACE, the mesh's
+ * `revision` raised, so the side roads' belt rewrites its positions and
+ * merges nothing again.
+ *
+ * ⚠️ **A vertex with no ground under it this frame** — over the carriageway,
+ * past the ground's ends, beyond its last column — never keeps the height it
+ * was built at, which is {@link routeGround}'s and may be another pass's
+ * (#4355's review: a 240 m step where a street crossed the ground's far end).
+ * It takes the ground of the nearest vertex of the street that has ground
+ * under it, along it or across ({@link carryAlong}); on a street with no
+ * ground under any vertex, the height of the ground's edge nearest its first
+ * and its last row (`landform.ts` §`groundEdgeHeightNear`), carried straight
+ * between them. Either way it is laid at its own lift over that, with the
+ * same hold. ⚠️ Not the built shape shifted onto the drawn ground: a street
+ * built across the line where the nearest stretch changes pass carries that
+ * pass's step (90 m and more on the doubled-back descent) in its shape. Past
+ * the ground's ends a street is level, where nothing is drawn under it.
+ *
+ * Decks, a junction's stubs and the track carry no `laid`, and are not touched.
+ */
+export function layOnDrawnGround(roads: readonly SideRoad[], ground: TerrainMesh): void {
+  let count = 0;
+  for (const road of roads) count += road.laid?.lifts.length ?? 0;
+  if (count === 0) return;
+  if (layingHeights.length < count) {
+    layingPoints = new Float64Array(count * 2);
+    layingHeights = new Float64Array(count);
+  }
+  let at = 0;
+  for (const road of roads) {
+    if (road.laid === undefined) continue;
+    const positions = road.mesh.positions;
+    for (let vertex = 0; vertex < road.laid.lifts.length; vertex += 1) {
+      layingPoints[at * 2] = positions[vertex * 3] as number;
+      layingPoints[at * 2 + 1] = positions[vertex * 3 + 2] as number;
+      at += 1;
+    }
+  }
+  groundHeightsUnder(ground, layingPoints.subarray(0, count * 2), layingHeights.subarray(0, count));
+  at = 0;
+  for (const road of roads) {
+    const laid = road.laid;
+    if (laid === undefined) continue;
+    const positions = road.mesh.positions;
+    const vertices = laid.lifts.length;
+    const heights = layingHeights.subarray(at, at + vertices);
+    at += vertices;
+    if (!carryAlong(heights)) offTheGround(heights, positions, ground);
+    let moved = false;
+    for (let vertex = 0; vertex < vertices; vertex += 1) {
+      const under = heights[vertex] as number;
+      // Only a mesh with no rows leaves a street nothing to stand on.
+      if (Number.isNaN(under)) continue;
+      // A vertex never laid has `NaN` here, which no difference is within.
+      if (Math.abs(under - (laid.ground[vertex] as number)) <= NEARBY_STREET_GROUND_HOLD_METRES) {
+        continue;
+      }
+      positions[vertex * 3 + 1] = under + (laid.lifts[vertex] as number);
+      laid.ground[vertex] = under;
+      moved = true;
+    }
+    if (moved) road.mesh.revision = (road.mesh.revision ?? 0) + 1;
+  }
+}
+
+/**
+ * Fills each `NaN` of `heights` — one street's, a vertex at a time, in the
+ * order {@link streetRibbon} lays them, a row's left edge then its right —
+ * with the value of the nearest vertex in that order that has one: the other
+ * edge of its row, or the rows on along the street. The nearer ahead where
+ * two are as near. False, and nothing filled, where no vertex has any.
+ * @see layOnDrawnGround
+ */
+function carryAlong(heights: Float64Array): boolean {
+  let previous = -1;
+  for (let vertex = 0; vertex < heights.length; vertex += 1) {
+    if (Number.isNaN(heights[vertex])) continue;
+    for (let gap = previous + 1; gap < vertex; gap += 1) {
+      const from = previous < 0 || vertex - gap <= gap - previous ? vertex : previous;
+      heights[gap] = heights[from] as number;
+    }
+    previous = vertex;
+  }
+  if (previous < 0) return false;
+  for (let gap = previous + 1; gap < heights.length; gap += 1) {
+    heights[gap] = heights[previous] as number;
+  }
+  return true;
+}
+
+/**
+ * `heights` for a street with no ground under any of its vertices this frame:
+ * the height of the ground's edge nearest its first row, and nearest its
+ * last, carried straight between them, a row at a time. @see layOnDrawnGround
+ */
+function offTheGround(heights: Float64Array, positions: Float32Array, ground: TerrainMesh): void {
+  const rows = Math.floor(heights.length / 2);
+  if (rows === 0) return;
+  const edgeAt = (vertex: number): number =>
+    groundEdgeHeightNear(
+      ground,
+      positions[vertex * 3] as number,
+      positions[vertex * 3 + 2] as number,
+    );
+  const first = edgeAt(0);
+  const last = edgeAt((rows - 1) * 2);
+  for (let row = 0; row < rows; row += 1) {
+    const height = rows === 1 ? first : first + ((last - first) * row) / (rows - 1);
+    heights[row * 2] = height;
+    heights[row * 2 + 1] = height;
+  }
+}
+
+/**
+ * `base` stood on `drawn`, this frame's ground mesh — #4349: how high what
+ * stands ON a side street stands (a parked car at its kerb, a crossing car, a
+ * street's painted name), so it is on the street as {@link layOnDrawnGround}
+ * lays it: the drawn ground under each point and the lift `base` names. Where
+ * `base` has no ground (water, past the last column) there is none; where it
+ * names no lift, `base`'s own height. Where the frame draws no ground under a
+ * point (the carriageway, past the ground's ends) — #4355's review — the
+ * height of the drawn ground's nearest edge (`landform.ts`
+ * §`groundEdgeHeightNear`) and the lift, as a street laid there carries the
+ * ground on: within a few metres of the street there, and never the height
+ * beside another pass of the route.
+ */
+export function drawnStreetGround(base: StreetGround, drawn: TerrainMesh): StreetGround {
+  // #4355's review: read only once asked — the street names' view is kept for
+  // most frames and asks nothing — and one reader a mesh (`groundHeightReader`).
+  let reader: ((x: number, z: number) => number) | undefined;
+  const under = (x: number, z: number): number => {
+    reader ??= groundHeightReader(drawn);
+    return reader(x, z);
+  };
+  return {
+    about(x, z) {
+      const height = base.about(x, z);
+      const lift = height?.lift;
+      if (height === undefined || lift === undefined) return height;
+      const laid = (vx: number, vz: number): number => {
+        const top = under(vx, vz);
+        if (!Number.isNaN(top)) return top + lift;
+        // #4355's review: off the drawn ground, its nearest edge, as a street
+        // laid there carries the ground's height on — never `base`'s, which
+        // may be another pass's.
+        const edge = groundEdgeHeightNear(drawn, vx, vz);
+        return Number.isNaN(edge) ? height(vx, vz) : edge + lift;
+      };
+      return Object.assign(laid, { lift });
     },
   };
 }
@@ -1119,7 +1351,8 @@ function sideRoadOf(
     mesh: ribbon.mesh,
     segments: ribbon.segments,
     halfWidths: ribbon.halfWidths,
-    ...(piece.deck === true ? { deck: true as const } : {}),
+    // #4349: a deck keeps its own level; a street on the ground is laid on each frame's.
+    ...(piece.deck === true ? { deck: true as const } : laidOn(ribbon)),
   };
   byPiece.set(piece, road);
   return road;

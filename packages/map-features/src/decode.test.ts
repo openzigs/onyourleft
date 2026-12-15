@@ -12,6 +12,8 @@ import {
   buildingFieldControlTile,
   buildingFieldsTile,
   buildingPartTile,
+  EARTH,
+  encodeTile,
   DROPPED_PLACE_FIXTURES,
   FIXTURE_EXTENT,
   FIXTURE_FRAME,
@@ -24,6 +26,7 @@ import {
   KEPT_PLACE,
   LIMIT_NAMES,
   lakeTile,
+  line,
   millionLineToTile,
   NAMED_FIXTURES,
   PLACE_FIXTURE_POINTS,
@@ -274,6 +277,44 @@ describe('decodeTile on the named fixtures', () => {
       expect(Math.abs((got[i] as [number, number])[0] - point.x)).toBeLessThan(0.01);
       expect(Math.abs((got[i] as [number, number])[1] - point.z)).toBeLessThan(0.01);
     });
+  });
+
+  it('footways — #4343: asked, each carries its grade as a street does; unasked, none', () => {
+    const grades: readonly Readonly<Record<string, boolean>>[] = [
+      { is_bridge: true },
+      { is_tunnel: true },
+      {},
+      { is_bridge: false },
+    ];
+    const bytes = encodeTile([
+      EARTH,
+      {
+        name: 'roads',
+        features: grades.map((grade, index) => ({
+          type: 2,
+          tags: { kind: 'path', kind_detail: 'pedestrian', ...grade },
+          geometry: line([
+            [
+              [100, 300 + 300 * index],
+              [4000, 300 + 300 * index],
+            ],
+          ]),
+        })),
+      },
+    ]);
+    const tile = decodeTile(bytes, FIXTURE_TILE, FIXTURE_FRAME, DEFAULT_DECODE_LIMITS, {
+      footwayGrades: true,
+    });
+    if ('reason' in tile) throw new Error(`refused: ${tile.reason}`);
+    expect(tile.paths.map((path) => path.grade)).toStrictEqual([
+      'bridge',
+      'tunnel',
+      'ground',
+      'ground',
+    ]);
+    // Unasked, a footway carries no grade: a ride's corridor reads only #1551's fields.
+    for (const path of decoded(bytes).paths)
+      expect(Object.keys(path).sort()).toStrictEqual(['kind', 'kindDetail', 'line']);
   });
 
   it('pitches — #2688: a pitch keeps its sport where it is one the world draws, and nothing else does', () => {

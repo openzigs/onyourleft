@@ -84,8 +84,10 @@ async function pump(count: number): Promise<void> {
   }
 }
 
+// #4362: a world that loads, because a ride whose world did not is a
+// stylised ride from its press, and plans no wrap.
 const renderer: GameRenderer = {
-  loadRealisticWorld: () => Promise.reject(new Error('no realistic world was chosen')),
+  loadRealisticWorld: () => Promise.resolve({ loaded: true }),
   create: () => ({
     hasContext: true,
     prepare: () => Promise.resolve(),
