@@ -1509,11 +1509,13 @@ export const REALISTIC_FIELD_LIFE_TRIANGLES = 11_880;
  * none on a frame that carries no piece.
  *
  * ⚠️ **Accounted against {@link REALISTIC_WOODED_DRAW_CALLS} (35), which is
- * not raised.** A piece stands only on a MAPPED meadow, grassland or farmland,
- * so neither of the views that ceiling is held at — the gate's wooded valley
- * and the owner's page at `at=2550`, both procedural, no corridor — builds
- * the belt, and each makes the calls it made; nor does the frozen village
- * frame ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
+ * not raised.** A piece stands only where a corridor was read — on a MAPPED
+ * meadow, grassland or farmland, or since #4366 on the open ground the
+ * corridor's land mask reads — so neither of the views that ceiling is held
+ * at — the gate's wooded valley and the owner's page at `at=2550`, both
+ * procedural, no corridor — builds the belt, and each makes the calls it
+ * made; nor does the frozen village frame
+ * ({@link REALISTIC_VILLAGE_DRAW_CALLS}). On mapped countryside the call
  * is one more than the same frame with the realistic page's `-field-life`
  * lever, and a field has none of a town's parked cars or a park's pieces.
  * ⚠️ **It may have moving cars, though** (#3283): a free ride or a workout on

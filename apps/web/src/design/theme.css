@@ -7081,6 +7081,32 @@ select.oyl-input {
 }
 
 /*
+ * THE REALISTIC WORLD'S LOADING SCREEN — #4362, the owner's ruling of
+ * 2026-12-14: a realistic ride shows no world, and starts nothing, until the
+ * realistic world is ready (`game/realistic-start.ts`). Fixed over the whole
+ * viewport, in the HUD's own surface and ink, so the stage's first frame is
+ * not seen through it and nothing under it can be tapped. The stage is a
+ * stacking context of its own, so `z-index: 3` is above every layer in it
+ * (the HUD's highest is 1) — and below the camera indicator's 30, which
+ * nothing this product draws may cover (`camera/indicator-style.test.ts`).
+ * The bar is the accent `progress` rule's.
+ */
+.oyl-game__loading {
+  align-items: center;
+  background: var(--oyl-color-hud-surface);
+  color: var(--oyl-color-hud-ink);
+  display: flex;
+  flex-direction: column;
+  gap: var(--oyl-space-md);
+  inset: 0;
+  justify-content: center;
+  padding: var(--oyl-space-md);
+  position: fixed;
+  text-align: center;
+  z-index: 3;
+}
+
+/*
  * One marker: the HUD's own surface and ink, as a name is, with a border and
  * an arrow in the colour of whom it points to — set per marker as
  * `--oyl-off-screen-colour` from `off-screen-marker.ts` §`OFF_SCREEN_COLOURS`,

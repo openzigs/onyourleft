@@ -18,12 +18,13 @@
 import { describe, expect, it } from 'vitest';
 
 import { metres } from '@onyourleft/domain';
-import type { LandUseFeature } from '@onyourleft/map-features';
+import type { BuildingFeature, LandUseFeature } from '@onyourleft/map-features';
 
 import {
   FIELD_ANIMALS_MAX,
   FIELD_ANIMALS_NEAR_MAX,
   FIELD_BALES_MAX,
+  FIELD_LIFE_BUILDING_CLEAR_METRES,
   FIELD_LIFE_CELL_METRES,
   FIELD_LIFE_EDGE_METRES,
   FIELD_LIFE_NEAR_METRES,
@@ -32,8 +33,22 @@ import {
   type FieldLife,
 } from './field-life';
 import { fieldAnimalPlace } from './field-life-motion';
-import { besideRoad, landBeside, ringBeside, streetBeside } from './footprint-fixtures-testing';
-import { kindAt, landClassMask } from './land-class';
+import {
+  STREET_SUBURB_FROM,
+  STREET_SUBURB_TO,
+  UNZONED_SUBURB_FROM,
+  UNZONED_SUBURB_ONE_SIDED,
+  besideRoad,
+  buildingBeside,
+  farmRoadFixture,
+  landBeside,
+  rectangleBeside,
+  ringBeside,
+  streetBeside,
+  streetSuburbFixture,
+  unzonedSuburbFixture,
+} from './footprint-fixtures-testing';
+import { kindAt, landClassMask, type LandClassMask } from './land-class';
 import { standingOnGround } from './landform';
 import type { SceneFrame } from './port';
 import { distanceToDrawnRoad } from './road-grid';
@@ -105,14 +120,28 @@ const FIELDS = corridorOf([
 ]);
 const FIELDS_LAND = landClassMask(FIELDS);
 
-/** The same road through a town and a wood: no meadow, grassland or farmland. */
+/**
+ * The same road through a town and a wood: no meadow, grassland or farmland,
+ * and no open ground either side within any frame's reach (#4366).
+ */
 const NO_FIELDS = corridorOf(
   [
-    landBeside(PROFILE, ORIGIN, 'landuse', 'residential', 900, 1_700, 8, 220),
-    landBeside(PROFILE, ORIGIN, 'landuse', 'wood', 900, 1_700, -8, -220),
+    landBeside(PROFILE, ORIGIN, 'landuse', 'residential', 500, 2_100, 8, 300),
+    landBeside(PROFILE, ORIGIN, 'landuse', 'wood', 500, 2_100, -8, -300),
   ],
   false,
 );
+
+/** Each corridor's mask, built once. */
+const MASKS = new WeakMap<WorldCorridor, LandClassMask>([[FIELDS, FIELDS_LAND]]);
+function maskOf(corridor: WorldCorridor): LandClassMask {
+  let mask = MASKS.get(corridor);
+  if (mask === undefined) {
+    mask = landClassMask(corridor);
+    MASKS.set(corridor, mask);
+  }
+  return mask;
+}
 
 /** A frame of a ride `distance` in, over `corridor`, saying whatever `more` says. */
 function frameAt(
@@ -129,7 +158,7 @@ function frameAt(
       ? {}
       : {
           worldCorridor: corridor,
-          landClass: corridor === FIELDS ? FIELDS_LAND : landClassMask(corridor),
+          landClass: maskOf(corridor),
         }),
     ...more,
   });
@@ -140,9 +169,13 @@ function frameAt(
  * cells at a time: a frame plans 200 m round the road ahead, so no field is
  * passed unasked.
  */
-function piecesAlong(corridor: WorldCorridor = FIELDS): readonly FieldLife[] {
+function piecesAlong(
+  corridor: WorldCorridor = FIELDS,
+  from = 900,
+  to = 2_700,
+): readonly FieldLife[] {
   const seen = new Map<string, FieldLife>();
-  for (let distance = 900; distance <= 2_700; distance += 3 * FIELD_LIFE_CELL_METRES) {
+  for (let distance = from; distance <= to; distance += 3 * FIELD_LIFE_CELL_METRES) {
     for (const piece of frameAt(distance, corridor).fieldLife?.pieces ?? []) {
       seen.set(`${piece.kind},${String(piece.x)},${String(piece.z)}`, piece);
     }
@@ -151,8 +184,39 @@ function piecesAlong(corridor: WorldCorridor = FIELDS): readonly FieldLife[] {
 }
 
 const ALONG = piecesAlong();
-const ANIMALS = ALONG.filter((piece) => piece.kind !== 'bale');
 const BALES = ALONG.filter((piece) => piece.kind === 'bale');
+
+/**
+ * Whether `inside` holds at `(x, z)` and at the four points
+ * {@link FIELD_LIFE_EDGE_METRES} from it along each axis.
+ */
+function wellInside(inside: (x: number, z: number) => boolean, x: number, z: number): boolean {
+  return [
+    [0, 0],
+    [FIELD_LIFE_EDGE_METRES, 0],
+    [-FIELD_LIFE_EDGE_METRES, 0],
+    [0, FIELD_LIFE_EDGE_METRES],
+    [0, -FIELD_LIFE_EDGE_METRES],
+  ].every(([dx, dz]) => inside(x + (dx as number), z + (dz as number)));
+}
+
+/** Whether `corridor`'s mask reads `other` at `(x, z)`: open ground no land use maps (#4366). */
+function openGround(corridor: WorldCorridor): (x: number, z: number) => boolean {
+  const mask = maskOf(corridor);
+  return (x, z) => mask.classAt(x, z) === 'other';
+}
+
+/**
+ * The animals of the mapped fields: those inside the meadow's or the
+ * farmland's polygon. Since #4366 the rest graze the open ground round them.
+ */
+const ANIMALS = ALONG.filter(
+  (piece) =>
+    piece.kind !== 'bale' &&
+    (kindAt(FIELDS, piece.x, piece.z) === 'meadow' ||
+      kindAt(FIELDS, piece.x, piece.z) === 'farmland'),
+);
+const ON_OPEN_GROUND = ALONG.filter((piece) => piece.kind !== 'bale' && !ANIMALS.includes(piece));
 
 /** Where `along` the road and `lateral` across it is, in the corridor's metres. */
 function at(along: number, lateral = 0): { readonly x: number; readonly z: number } {
@@ -160,13 +224,41 @@ function at(along: number, lateral = 0): { readonly x: number; readonly z: numbe
   return { x, z };
 }
 
+/** How far `point` is from the segment from `a` to `b`, metres. */
+function offSegment(
+  point: { readonly x: number; readonly z: number },
+  a: { readonly x: number; readonly z: number },
+  b: { readonly x: number; readonly z: number },
+): number {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const length = dx * dx + dz * dz;
+  const t =
+    length === 0
+      ? 0
+      : Math.min(1, Math.max(0, ((point.x - a.x) * dx + (point.z - a.z) * dz) / length));
+  return Math.hypot(point.x - (a.x + dx * t), point.z - (a.z + dz * t));
+}
+
 /** Whether `(x, z)` is inside the meadow's mapped polygon, by its own ring. */
 function insideMeadow(x: number, z: number): boolean {
   return kindAt(corridorOf([MEADOW], false), x, z) === 'meadow';
 }
 
+/** Whether `(x, z)` is inside the farmland's mapped polygon, by its own ring. */
+function insideFarmland(x: number, z: number): boolean {
+  return kindAt(corridorOf([FIELDS.landUse[2] as LandUseFeature], false), x, z) === 'farmland';
+}
+
 describe('#3286 field life, read back off the frame', () => {
-  it('grazes cows and sheep inside the meadow polygon only, and none near the road', () => {
+  it('grazes cows and sheep well inside the mapped fields, or on open ground round them, and none near the road', () => {
+    // Every animal the fixture carries is one or the other, each well inside it.
+    for (const animal of ON_OPEN_GROUND) {
+      expect(wellInside(openGround(FIELDS), animal.x, animal.z)).toBe(true);
+      expect(distanceToDrawnRoad(PROFILE, ORIGIN, animal.x, animal.z, 500)).toBeGreaterThanOrEqual(
+        FIELD_LIFE_ROAD_CLEAR_METRES,
+      );
+    }
     // Non-vacuity: a field of herds, both animals, in every pose.
     expect(ANIMALS.length).toBeGreaterThan(20);
     expect(new Set(ANIMALS.map((piece) => piece.kind))).toStrictEqual(new Set(['cow', 'sheep']));
@@ -175,18 +267,12 @@ describe('#3286 field life, read back off the frame', () => {
       new Set(['grazing', 'head-up']),
     );
     for (const animal of ANIMALS) {
-      expect(insideMeadow(animal.x, animal.z), `${String(animal.x)}, ${String(animal.z)}`).toBe(
-        true,
-      );
       // Inside the field's boundary, never on its edge's hedge.
-      for (const [dx, dz] of [
-        [FIELD_LIFE_EDGE_METRES, 0],
-        [-FIELD_LIFE_EDGE_METRES, 0],
-        [0, FIELD_LIFE_EDGE_METRES],
-        [0, -FIELD_LIFE_EDGE_METRES],
-      ] as const) {
-        expect(insideMeadow(animal.x + dx, animal.z + dz)).toBe(true);
-      }
+      const field = insideMeadow(animal.x, animal.z) ? insideMeadow : insideFarmland;
+      expect(
+        wellInside(field, animal.x, animal.z),
+        `${String(animal.x)}, ${String(animal.z)}`,
+      ).toBe(true);
       expect(distanceToDrawnRoad(PROFILE, ORIGIN, animal.x, animal.z, 500)).toBeGreaterThanOrEqual(
         FIELD_LIFE_ROAD_CLEAR_METRES,
       );
@@ -204,9 +290,10 @@ describe('#3286 field life, read back off the frame', () => {
   it('keeps them out of the wood mapped in the meadow and off the track across it', () => {
     const wood = corridorOf([MEADOW, FIELDS.landUse[1] as LandUseFeature], false);
     const track = at(TRACK_ALONG).z;
-    for (const animal of ANIMALS) {
-      expect(kindAt(wood, animal.x, animal.z)).toBe('meadow');
-      expect(Math.abs(animal.z - track)).toBeGreaterThanOrEqual(FIELD_LIFE_STREET_CLEAR_METRES);
+    const [from, to] = [at(TRACK_ALONG, 20), at(TRACK_ALONG, 200)];
+    for (const animal of [...ANIMALS, ...ON_OPEN_GROUND]) {
+      expect(kindAt(wood, animal.x, animal.z)).not.toBe('wood');
+      expect(offSegment(animal, from, to)).toBeGreaterThanOrEqual(FIELD_LIFE_STREET_CLEAR_METRES);
     }
     // Non-vacuity: the meadow round the wood and the track has herds in it.
     expect(ANIMALS.some((animal) => Math.abs(animal.z - track) < 40)).toBe(true);
@@ -217,20 +304,19 @@ describe('#3286 field life, read back off the frame', () => {
     expect(ANIMALS.some((animal) => animal.z > woodFrom - 30 && animal.z < woodTo + 30)).toBe(true);
   });
 
-  it('lays the bales on the farmland, and stands no animal there', () => {
+  it('lays the bales on the farmland, and since #4366 grazes herds there too', () => {
     expect(BALES.length).toBeGreaterThan(4);
-    const arable = corridorOf([FIELDS.landUse[2] as LandUseFeature], false);
     for (const bale of BALES) {
       expect(bale.pose).toBe('lying');
-      expect(kindAt(arable, bale.x, bale.z)).toBe('farmland');
+      expect(wellInside(insideFarmland, bale.x, bale.z)).toBe(true);
       expect(distanceToDrawnRoad(PROFILE, ORIGIN, bale.x, bale.z, 500)).toBeGreaterThanOrEqual(
         FIELD_LIFE_ROAD_CLEAR_METRES,
       );
     }
-    for (const animal of ANIMALS) expect(kindAt(arable, animal.x, animal.z)).toBeUndefined();
+    expect(ANIMALS.some((animal) => insideFarmland(animal.x, animal.z))).toBe(true);
   });
 
-  it('yields none on a corridor with no meadow, grassland or farmland, and none with no corridor', () => {
+  it('yields none on a corridor of a town and a wood, and none with no corridor', () => {
     for (const distance of [1_000, 1_200, 1_400, 1_600]) {
       expect(frameAt(distance, NO_FIELDS).fieldLife?.pieces).toHaveLength(0);
     }
@@ -372,6 +458,102 @@ describe('#4388 what a frame hands the view to move its animals by', () => {
     // The control: the animal the frame itself placed keeps its stride and its rise.
     expect(granted?.stride).toBe(animal.stride);
     expect(granted?.rise).toBe(animal.rise);
+  });
+});
+
+describe('#4366 herds on a corridor with no land use, read back off the frame', () => {
+  /** A farmstead beside the farm road: a house and its barns, 60 m to 110 m out at 1 300 m. */
+  const FARMSTEAD = [
+    rectangleBeside(1_300, 60, 12, 10),
+    rectangleBeside(1_330, 75, 24, 14),
+    rectangleBeside(1_300, 100, 18, 12),
+  ].map((ring) => buildingBeside(PROFILE, ORIGIN, [ring], 6));
+  const FARM_ROAD: WorldCorridor = {
+    ...farmRoadFixture().corridor,
+    buildings: FARMSTEAD,
+  };
+  const RURAL = piecesAlong(FARM_ROAD);
+  const RURAL_LAND = maskOf(FARM_ROAD);
+
+  /** How far `(x, z)` is from the box of the nearest of `buildings`. */
+  const offBuildings = (buildings: readonly BuildingFeature[], x: number, z: number): number =>
+    Math.min(
+      ...buildings.map(({ rings }) => {
+        const ring = rings[0] as Float32Array;
+        const xs = ring.filter((_, index) => index % 2 === 0);
+        const zs = ring.filter((_, index) => index % 2 === 1);
+        const ox = Math.max(Math.min(...xs) - x, 0, x - Math.max(...xs));
+        const oz = Math.max(Math.min(...zs) - z, 0, z - Math.max(...zs));
+        return Math.hypot(ox, oz);
+      }),
+    );
+
+  it('grazes herds on the open ground the mask reads there, and lays no bale', () => {
+    expect(FARM_ROAD.landUse).toHaveLength(0);
+    expect(RURAL.length).toBeGreaterThan(20);
+    expect(new Set(RURAL.map((piece) => piece.kind))).toStrictEqual(new Set(['cow', 'sheep']));
+  });
+
+  it('stands no member on a road, a verge, a mapped street, water, a wood or a building', () => {
+    const open = (x: number, z: number): boolean => RURAL_LAND.classAt(x, z) === 'other';
+    for (const animal of RURAL) {
+      expect(wellInside(open, animal.x, animal.z)).toBe(true);
+      expect(distanceToDrawnRoad(PROFILE, ORIGIN, animal.x, animal.z, 500)).toBeGreaterThanOrEqual(
+        FIELD_LIFE_ROAD_CLEAR_METRES,
+      );
+      for (const street of FARM_ROAD.streets) {
+        const line = street.line;
+        for (let at = 0; at + 3 < line.length; at += 2) {
+          expect(
+            offSegment(
+              animal,
+              { x: line[at] as number, z: line[at + 1] as number },
+              { x: line[at + 2] as number, z: line[at + 3] as number },
+            ),
+          ).toBeGreaterThanOrEqual(FIELD_LIFE_STREET_CLEAR_METRES);
+        }
+      }
+      expect(offBuildings(FARMSTEAD, animal.x, animal.z)).toBeGreaterThanOrEqual(
+        FIELD_LIFE_BUILDING_CLEAR_METRES,
+      );
+    }
+    // Non-vacuity: a farmstead's few footprints leave its fields grazed.
+    expect(RURAL.some((animal) => offBuildings(FARMSTEAD, animal.x, animal.z) < 60)).toBe(true);
+  });
+
+  it('grazes none in a gridded suburb with no land use, which the mask infers built-up', () => {
+    const { corridor } = streetSuburbFixture();
+    const pieces = piecesAlong(corridor, 800, 2_700);
+    const [from, to] = [at(STREET_SUBURB_FROM).z, at(STREET_SUBURB_TO).z];
+    for (const piece of pieces) expect(piece.z < from || piece.z > to).toBe(true);
+    // Non-vacuity: the open ground past the suburb's ends is grazed.
+    expect(pieces.length).toBeGreaterThan(0);
+  });
+
+  it('grazes none in a gridded suburb under a polygon of a kind the mask reads as `other`', () => {
+    // A `stadium` either side: the mask reads `other` in it and infers no
+    // built-up land under it (`land-class.ts` §`CODE_MAPPED_OTHER`).
+    const { corridor } = streetSuburbFixture('residential', 'ground', (profile, origin) => [
+      landBeside(profile, origin, 'landuse', 'stadium', 900, 2_540, 8, 400),
+      landBeside(profile, origin, 'landuse', 'stadium', 900, 2_540, -8, -400),
+    ]);
+    expect(maskOf(corridor).classAt(at(1_400, 120).x, at(1_400, 120).z)).toBe('other');
+    const pieces = piecesAlong(corridor, 800, 2_700);
+    const [from, to] = [at(STREET_SUBURB_FROM).z, at(STREET_SUBURB_TO).z];
+    for (const piece of pieces) expect(piece.z < from || piece.z > to).toBe(true);
+    // Non-vacuity: the open ground past the suburb's ends is grazed.
+    expect(pieces.length).toBeGreaterThan(0);
+  });
+
+  it('grazes none in a suburb mapped as footprints alone, which the mask reads as `other`', () => {
+    const { corridor } = unzonedSuburbFixture();
+    // The ground between and behind the houses is open to the mask (#2655).
+    expect(maskOf(corridor).classAt(at(1_400, 120).x, at(1_400, 120).z)).toBe('other');
+    const pieces = piecesAlong(corridor, 800, 2_700);
+    const [from, to] = [at(UNZONED_SUBURB_FROM).z, at(UNZONED_SUBURB_ONE_SIDED).z];
+    for (const piece of pieces) expect(piece.z < from || piece.z > to).toBe(true);
+    // Non-vacuity: the fields across the road from its one-sided end, and past it, are grazed.
+    expect(pieces.length).toBeGreaterThan(0);
   });
 });
 

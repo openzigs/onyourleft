@@ -229,6 +229,7 @@ import {
   type Object3D,
   SkinnedMesh,
   Skeleton,
+  type Sphere,
   type Texture,
 } from 'three';
 // ⚠️ **Both of these ship inside `three@0.185.1` itself** — MIT, zero runtime
@@ -12788,6 +12789,23 @@ function pavementGeometry(
 }
 
 /**
+ * Whether every point of `positions` (`x, y, z` a point) lies within `sphere`
+ * — #4355's review: a null sphere holds nothing.
+ */
+function withinSphere(sphere: Sphere | null, positions: Float32Array): boolean {
+  if (sphere === null) return false;
+  const { center, radius } = sphere;
+  const most = radius * radius;
+  for (let at = 0; at + 2 < positions.length; at += 3) {
+    const dx = (positions[at] as number) - center.x;
+    const dy = (positions[at + 1] as number) - center.y;
+    const dz = (positions[at + 2] as number) - center.z;
+    if (dx * dx + dy * dy + dz * dz > most) return false;
+  }
+  return true;
+}
+
+/**
  * Every cross street in view — #1565 (`cross-streets.ts`): the side roads a
  * short way off the route at each junction, and their give-way lines — and
  * since #2699 each overpass's road (`overpasses.ts`), its deck's top and its
@@ -12804,12 +12822,17 @@ function pavementGeometry(
  *
  * Rebuilt only when the SET of side roads changes, as {@link PavementBelt}
  * is: `cross-streets.ts` hands every frame the same objects for the same
- * junctions.
+ * junctions. #4349: a side street laid on the frame's ground has its
+ * positions rewritten in place when the ground under it moves
+ * (`nearby-streets.ts` §`layOnDrawnGround`), its mesh's `revision` raised;
+ * the belt then copies those positions alone into its buffer.
  */
 export class SideRoadBelt {
   readonly #mesh: Mesh;
   /** The side roads the mesh holds, in the order it holds them. */
   #held: readonly SideRoad[] = [];
+  /** Each held side road's mesh `revision` as the buffers carry it (#4349). */
+  #revisions: number[] = [];
   /** Whether the browser gate has turned the side roads off — its control. */
   #switchedOn = true;
 
@@ -12842,11 +12865,45 @@ export class SideRoadBelt {
     const drawn = this.#switchedOn ? roads : NO_SIDE_ROADS;
     if (!sameSideRoads(drawn, this.#held)) {
       this.#held = drawn;
+      this.#revisions = drawn.map((road) => road.mesh.revision ?? 0);
       const geometry = sideRoadGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4349: the same side roads, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = drawn.length > 0;
+  }
+
+  /**
+   * Copies the positions of each of `drawn` whose mesh's revision moved into
+   * the mesh's buffer — #4355's review: and uploads those ranges alone, and
+   * recomputes the bounding sphere only when a rewritten vertex has left it.
+   * A sphere that is too big only culls less, so one that still holds every
+   * vertex is left as it is.
+   */
+  #rewriteHeights(drawn: readonly SideRoad[]): void {
+    const geometry = this.#mesh.geometry;
+    let attribute: BufferAttribute | undefined;
+    let outside = false;
+    let at = 0;
+    drawn.forEach((road, index) => {
+      const revision = road.mesh.revision ?? 0;
+      const positions = road.mesh.positions;
+      if (revision !== this.#revisions[index]) {
+        attribute ??= geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(positions, at);
+        attribute.addUpdateRange(at, positions.length);
+        this.#revisions[index] = revision;
+        outside ||= !withinSphere(geometry.boundingSphere, positions);
+      }
+      at += positions.length;
+    });
+    if (attribute !== undefined) {
+      attribute.needsUpdate = true;
+      if (outside) geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {
@@ -13082,6 +13139,8 @@ export class FootwayBelt {
   readonly #material: Material;
   /** The pieces the mesh holds, in the order it holds them. */
   #held: readonly FootwayPiece[] = [];
+  /** Each held piece's `revision` as the mesh's buffers carry it (#4333). */
+  #revisions: number[] = [];
   #shown = true;
 
   constructor() {
@@ -13120,11 +13179,61 @@ export class FootwayBelt {
     const drawn = this.#shown ? pieces : NO_FOOTWAYS;
     if (!(drawn.length === this.#held.length && drawn.every((p, i) => p === this.#held[i]))) {
       this.#held = drawn;
+      this.#revisions = drawn.map((piece) => piece.revision);
       const geometry = footwayGeometry(drawn);
       this.#mesh.geometry.dispose();
       this.#mesh.geometry = geometry;
+    } else {
+      // #4333: the same pieces, some laid again on the ground as it now is: only their heights go up.
+      this.#rewriteHeights(drawn);
     }
     this.#mesh.visible = this.#shown && drawn.length > 0;
+  }
+
+  /**
+   * Copies the positions of each of `drawn` whose revision moved into the
+   * mesh's buffer, and uploads only those runs of it (one range for each run
+   * of neighbouring rewritten pieces), not the whole buffer.
+   */
+  #rewriteHeights(drawn: readonly FootwayPiece[]): void {
+    let attribute: BufferAttribute | undefined;
+    let at = 0;
+    let runFrom = -1;
+    const closeRun = (end: number): void => {
+      if (runFrom >= 0) attribute?.addUpdateRange(runFrom, end - runFrom);
+      runFrom = -1;
+    };
+    drawn.forEach((piece, index) => {
+      const length = piece.positions.length;
+      if (piece.revision !== this.#revisions[index]) {
+        attribute ??= this.#mesh.geometry.getAttribute('position') as BufferAttribute;
+        (attribute.array as Float32Array).set(piece.positions, at);
+        this.#revisions[index] = piece.revision;
+        if (runFrom < 0) runFrom = at;
+      } else {
+        closeRun(at);
+      }
+      at += length;
+    });
+    closeRun(at);
+    if (attribute !== undefined) {
+      // three.js clears the ranges once it uploads them. A belt not drawn for
+      // a while (culled) is not uploaded, so its ranges would pile up frame
+      // after frame: past one a piece, they become the one range that covers them.
+      const ranges = attribute.updateRanges;
+      if (ranges.length > drawn.length) {
+        let start = Infinity;
+        let end = 0;
+        for (const range of ranges) {
+          start = Math.min(start, range.start);
+          end = Math.max(end, range.start + range.count);
+        }
+        attribute.clearUpdateRanges();
+        attribute.addUpdateRange(start, end - start);
+      }
+      attribute.needsUpdate = true;
+      this.#mesh.geometry.computeBoundingSphere();
+    }
   }
 
   dispose(): void {

@@ -19,9 +19,10 @@
 
 import { describe, expect, it } from 'vitest';
 
-import type { LandUseFeature, StreetFeature } from '@onyourleft/map-features';
+import type { BuildingFeature, LandUseFeature, StreetFeature } from '@onyourleft/map-features';
 
 import {
+  FIELD_LIFE_BUILDING_CLEAR_METRES,
   FIELD_LIFE_EDGE_METRES,
   FIELD_LIFE_ROAD_CLEAR_METRES,
   FIELD_LIFE_SPACING_METRES,
@@ -72,11 +73,20 @@ const TRACKS: readonly StreetFeature[] = Array.from({ length: LENGTH / 100 }, (_
   line: Float32Array.from([0, 50 + at * 100, 300, 50 + at * 100]),
 })) as unknown as readonly StreetFeature[];
 
+/** A land mask of `classAt`, no built-up land anywhere near. */
+const landOf = (classAt: FieldLifeSite['land']['classAt']): FieldLifeSite['land'] => ({
+  classAt,
+  builtUpDistances: (_points, count, into) => {
+    into.fill(Number.POSITIVE_INFINITY, 0, count);
+  },
+});
+
 /** A narrow meadow by a straight road at `x = 0`, tracks across it, seeded `seed`. */
 const siteOf = (seed: number): FieldLifeSite => ({
   seed,
   landUse: [rectangle('meadow', NEAR_EDGE, FAR_EDGE, 0, LENGTH)],
-  land: { classAt: () => 'farmland' },
+  land: landOf(() => 'farmland'),
+  buildings: [],
   streets: TRACKS,
   paths: [],
   road: (x) => Math.abs(x),
@@ -471,7 +481,7 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
     const animals = SEEDS.flatMap((seed) =>
       animalsOf({
         ...siteOf(seed),
-        land: { classAt: (_, z) => (wooded(z) ? 'wood' : 'farmland') },
+        land: landOf((_, z) => (wooded(z) ? 'wood' : 'farmland')),
       }),
     );
     expect(animals.length).toBeGreaterThan(15);
@@ -485,6 +495,131 @@ describe('#4388 the clearance: an animal never leaves where it may stand', () =>
       }
     }
     expect(inTheWood).toBe(0);
+  });
+
+  /** Every place each of `animals` stands in ten minutes, every half second. */
+  function* placesOf(
+    animals: readonly FieldLife[],
+  ): Generator<{ readonly x: number; readonly z: number }> {
+    for (const each of animals) {
+      for (let at = 0; at < 600; at += 0.5)
+        yield fieldAnimalPlace(each, fieldAnimalMotion(at, each));
+    }
+  }
+
+  it('keeps a stepping animal clear of a mapped building, as its place is — #4366', () => {
+    // A 3 m shed in the middle of the meadow every 40 m.
+    const sheds = Array.from({ length: LENGTH / 40 }, (_, at) => ({ x: 30, z: 20 + at * 40 }));
+    const buildings = sheds.map(
+      ({ x, z }) =>
+        ({
+          layer: 'buildings',
+          kind: 'building',
+          rings: [Float32Array.from([x, z, x + 3, z, x + 3, z + 3, x, z + 3])],
+          heightMetres: null,
+          minHeightMetres: null,
+        }) as unknown as BuildingFeature,
+    );
+    const animals = SEEDS.flatMap((seed) => animalsOf({ ...siteOf(seed), buildings }));
+    expect(animals.filter((each) => (each.stride ?? 0) > 0).length).toBeGreaterThan(20);
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const { x, z } of placesOf(animals)) {
+      // The sheds are 40 m apart: the one nearest along the road is the nearest.
+      const shed = 20 + Math.round((z - 21.5) / 40) * 40;
+      nearest = Math.min(
+        nearest,
+        Math.hypot(Math.max(30 - x, 0, x - 33), Math.max(shed - z, 0, z - shed - 3)),
+      );
+    }
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_BUILDING_CLEAR_METRES);
+    // The rule and not luck: some animal comes within a stride of the clearance.
+    expect(nearest).toBeLessThan(FIELD_LIFE_BUILDING_CLEAR_METRES + 0.25);
+  });
+
+  it('keeps a stepping animal clear of the bales of its own field — #4366', () => {
+    // Farmland is grazed and baled both, so herds and bales share the field.
+    const pieces = SEEDS.flatMap((seed) => {
+      const site: FieldLifeSite = {
+        ...siteOf(seed),
+        landUse: [rectangle('farmland', NEAR_EDGE, FAR_EDGE, 0, LENGTH)],
+      };
+      const seen = new Map<string, FieldLife>();
+      for (let z = 0; z <= LENGTH; z += 50) {
+        for (const piece of fieldLifeAt(site, 0, z, 0, z - 40).pieces) {
+          seen.set(`${String(piece.x)},${String(piece.z)}`, piece);
+        }
+      }
+      const all = [...seen.values()];
+      return [
+        {
+          animals: all.filter((piece) => piece.kind !== 'bale'),
+          bales: all.filter((piece) => piece.kind === 'bale'),
+        },
+      ];
+    });
+    let nearest = Number.POSITIVE_INFINITY;
+    let striding = 0;
+    for (const { animals, bales } of pieces) {
+      striding += animals.filter((each) => (each.stride ?? 0) > 0).length;
+      expect(bales.length).toBeGreaterThan(0);
+      for (const { x, z } of placesOf(animals)) {
+        for (const bale of bales) {
+          if (Math.abs(bale.z - z) < 5)
+            nearest = Math.min(nearest, Math.hypot(bale.x - x, bale.z - z));
+        }
+      }
+    }
+    expect(striding).toBeGreaterThan(20);
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_SPACING_METRES);
+    expect(nearest).toBeLessThan(FIELD_LIFE_SPACING_METRES + 1);
+  });
+
+  it('keeps a stepping animal on the open ground it was placed on where no field is mapped — #4366', () => {
+    // No land use at all: open ground from the road's clearance out, with a
+    // 10 m belt of woodland across it every 40 m (wider than the edge's
+    // margin, which is asked at four points and would step over a thin one).
+    const wooded = (z: number): boolean => ((z % 40) + 40) % 40 < 10;
+    const animals = SEEDS.flatMap((seed) =>
+      animalsOf({
+        ...siteOf(seed),
+        landUse: [],
+        land: landOf((x, z) => (x < NEAR_EDGE || x > FAR_EDGE || wooded(z) ? 'wood' : 'other')),
+      }),
+    );
+    expect(animals.filter((each) => (each.stride ?? 0) > 0).length).toBeGreaterThan(10);
+    /** How far `z` is from the nearest strip. */
+    const fromWood = (z: number): number => {
+      const into = ((z % 40) + 40) % 40;
+      return into < 10 ? 0 : Math.min(into - 10, 40 - into);
+    };
+    let nearest = Number.POSITIVE_INFINITY;
+    for (const { x, z } of placesOf(animals)) {
+      nearest = Math.min(nearest, fromWood(z), x - NEAR_EDGE, FAR_EDGE - x);
+    }
+    expect(nearest).toBeGreaterThanOrEqual(FIELD_LIFE_EDGE_METRES);
+    expect(nearest).toBeLessThan(FIELD_LIFE_EDGE_METRES + 0.25);
+  });
+
+  it('keeps a stepping animal off a mapped polygon beside the open ground it grazes — #4366', () => {
+    // Open ground everywhere by the mask, with a 4 m mapped plot across it
+    // every 12 m that the mask does not show: only the map refuses.
+    const plotted = (z: number): boolean => z >= 0 && z < LENGTH && z % 12 < 4;
+    const animals = SEEDS.flatMap((seed) =>
+      animalsOf({
+        ...siteOf(seed),
+        landUse: Array.from({ length: LENGTH / 12 }, (_, at) =>
+          rectangle('allotments', NEAR_EDGE, FAR_EDGE, at * 12, at * 12 + 4),
+        ),
+        land: landOf((x) => (x < NEAR_EDGE || x > FAR_EDGE ? 'wood' : 'other')),
+      }),
+    );
+    expect(animals.length).toBeGreaterThan(15);
+    expect(
+      animals.filter((each) => each.stride === 0 && plotted(strideEnd(each).z)).length,
+    ).toBeGreaterThan(0);
+    let onAPlot = 0;
+    for (const { z } of placesOf(animals)) if (plotted(z)) onAPlot += 1;
+    expect(onAPlot).toBe(0);
   });
 
   it('stands every animal, at every moment of ten minutes, where the placement rules let one stand', () => {

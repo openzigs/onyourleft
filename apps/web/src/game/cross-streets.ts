@@ -276,10 +276,37 @@ export interface Junction {
  * it reads the main road's.
  */
 export interface SideRoadMesh {
+  /**
+   * ⚠️ `readonly` holds the array, not what is in it: a side street laid on
+   * the ground (`SideRoad.laid`) has its heights rewritten IN PLACE every
+   * frame the ground under it moves (`nearby-streets.ts` §`layOnDrawnGround`,
+   * #4349), and {@link SideRoadMesh.revision} says when. Read a laid
+   * street's heights in the frame they were laid for, and copy them to keep.
+   */
   readonly positions: Float32Array;
   readonly colours: Float32Array;
   readonly across: Float32Array;
   readonly indices: Uint32Array;
+  /**
+   * #4349: how many times `positions` was rewritten in place to follow the
+   * frame's ground (`nearby-streets.ts` §`layOnDrawnGround`); absent on a
+   * mesh that never is. The same mesh with a new revision keeps its colours,
+   * `across` and indices, so `three-renderer.ts` §`SideRoadBelt` rewrites its
+   * positions alone and merges nothing again. Not `readonly`: it is raised
+   * in place.
+   */
+  revision?: number;
+}
+
+/**
+ * #4349: a side street laid on the ground the frame draws — each vertex of its
+ * mesh its own `lifts` over the drawn ground under it, read again every frame
+ * (`nearby-streets.ts` §`layOnDrawnGround`). `ground` is the drawn ground each
+ * vertex was last laid on, `NaN` until one is drawn under it.
+ */
+export interface SideRoadLaying {
+  readonly lifts: Float32Array;
+  readonly ground: Float64Array;
 }
 
 /** A junction in view and its mesh: what a frame carries (`SceneFrame.sideRoads`). */
@@ -296,6 +323,14 @@ export interface SideRoad {
    * `mapped-spans.ts` §`sideDeckParts` stands a parapet along each edge.
    */
   readonly deck?: true;
+  /**
+   * #4349: a side street on the ground — a nearby street, a way out of an
+   * open-world junction — whose heights are read off the frame's ground and
+   * not beside the nearest stretch of the route, which may be a pass the
+   * frame does not draw. Absent on a junction's stub, a deck and the track,
+   * which keep the heights they were built at.
+   */
+  readonly laid?: SideRoadLaying;
 }
 
 // --- Mapped junctions ----------------------------------------------------

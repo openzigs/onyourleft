@@ -515,6 +515,8 @@ export function HudCore(props: HudCoreProps): JSX.Element {
         ...(game ? ['oyl-hud--delivery-game'] : []),
       ].join(' ')}
       aria-label="Ride metrics"
+      // #4362's review: under the realistic world's loading screen. @see HudPanelProps.inert
+      inert={props.inert === true}
       // #2600: whether the ride controls are faded out (`theme.css` §"#2600").
       data-oyl-controls={chrome === undefined ? undefined : hidden ? 'hidden' : 'shown'}
       // Drawn again after a fade, so they fade back in: never on a ride's first

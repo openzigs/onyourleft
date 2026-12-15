@@ -282,6 +282,7 @@ describe('the frame’s rails and posts — #3284', () => {
       positions: Float32Array.from([pathAt.x, 0, pathAt.z]),
       colours: new Float32Array(3),
       indices: new Uint32Array(),
+      revision: 0,
     };
     const scene = {
       profile,
