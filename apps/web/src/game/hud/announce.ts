@@ -24,6 +24,7 @@
  * |---|---|---|---|---|
  * | 1 | the trainer is not doing what the ride says | event | safety | **yes** — #394 |
  * | 2 | a workout fault | event | safety | **yes** — #394 |
+ * | 2′ | a workout has the trainer: the Ride screen's safety notice, once as a workout starts | event (#3837) | Owner decision D4 | **yes** — #3837 |
  * | 3 | the workout block, as it changes | event (#394) | safety | **yes** — #394 |
  * | 4 | the next workout block, ahead of it | event (#398) | safety | no |
  * | 5 | a climb or a descent ahead | event (#399) | attested | no |
@@ -310,6 +311,11 @@
  * fact on the ride going through a switch that is off by default would have
  * made it silent for exactly the rider who cannot see the line.
  *
+ * #3837's `workout-control`, for #394's reason: the Ride screen's notice that
+ * a workout is setting the trainer's resistance is a safety sentence on the
+ * screen, so its one announcement does not wait for a setting that is off by
+ * default.
+ *
  * **Not announceable in this cut**, each for #395's reason: cadence and heart
  * rate (inferred only — nothing attested asks for them), the pacer and ghost
  * gaps (inferred; and when they are added the word describes the PACER, #255),
@@ -345,6 +351,7 @@ export const OFF_TARGET_SECONDS = 5;
 export type AnnouncementEvent =
   | { readonly kind: 'trainer-lost'; readonly text: string }
   | { readonly kind: 'workout-fault'; readonly text: string }
+  | { readonly kind: 'workout-control'; readonly text: string }
   | { readonly kind: 'interval-now'; readonly text: string }
   | { readonly kind: 'interval-ahead'; readonly text: string }
   | { readonly kind: 'climb-ahead'; readonly text: string }
@@ -387,6 +394,10 @@ export type AnnouncementKind =
 export const PRIORITY: readonly AnnouncementKind[] = [
   'trainer-lost',
   'workout-fault',
+  // #3837, Owner decision D4: a workout has the trainer, said once as it
+  // starts. Rank 2′: below what the trainer and the workout are doing wrong,
+  // above the block, which is never said on a workout's first render anyway.
+  'workout-control',
   'interval-now',
   'interval-ahead',
   'climb-ahead',
@@ -466,6 +477,9 @@ export const PRIORITY: readonly AnnouncementKind[] = [
 export const ALWAYS_SPOKEN: readonly AnnouncementKind[] = [
   'trainer-lost',
   'workout-fault',
+  // #3837: who sets the resistance under the rider is a safety sentence, so a
+  // setting that is off by default must not silence it. Rank 2′.
+  'workout-control',
   'interval-now',
   'side-camera-lost',
   // #782: the room gone is a status, for the side camera's reason. @see the module note, rank 5a′

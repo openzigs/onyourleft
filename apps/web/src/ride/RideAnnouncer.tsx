@@ -32,6 +32,7 @@
  * | the next block, `lead` seconds before it | `interval-ahead` | #398's sentence |
  * | the side camera's link, when it goes (#551) | `side-camera-lost` | `side-camera.ts` §`SIDE_CAMERA_LOST_SENTENCE` |
  * | `RideSnapshot.keepAliveFailed`, when it appears (#647) | `screen-off-risk` | `controller.ts` §`RIDE_MAY_STOP_SPOKEN` |
+ * | a workout starting: loaded, and not finished (#3837) | `workout-control` | `workout/workout-control-text.ts` §`WORKOUT_CONTROL_SPOKEN`, the words the Ride screen's notice shows |
  * | `TrainerSnapshot.ergHeld`, per press, announcements ON only (#655) | `erg-held` | "Held: …", `TrainerPanel` §`heldSentence` |
  * | `RideWorkoutSnapshot.hold`, when its sentence changes, announcements ON only, at most once a minute (#1240) | `hold-changed` | "Heart-rate hold: …", `workout/hold-text.ts` |
  * | `RideWorkoutSnapshot.replan.waiting`, once for each accepted re-plan, announcements ON only, never above threshold power (#1244) | `plan-changed` | "Plan change: …", `workout/replan-text.ts` |
@@ -113,6 +114,7 @@ import {
 
 import { planChangeAnnouncement, planDiscardedAnnouncement } from '../workout/replan-text';
 import { carryOnSentence } from '../workout/carry-on-text';
+import { WORKOUT_CONTROL_SPOKEN } from '../workout/workout-control-text';
 
 import { RIDE_MAY_STOP_SPOKEN, type RideWorkoutSnapshot, type TrainerSnapshot } from './controller';
 import { upcomingBlock } from './lookahead';
@@ -225,6 +227,12 @@ interface Seen {
   readonly sideCamera: SideControlState | undefined;
   readonly keepAliveFailed: boolean;
   /**
+   * #3837: a workout is loaded and not finished, so the Ride screen's safety
+   * notice stands. Said once, as it becomes true; a screen that mounts with
+   * a workout already running does not say it again (#394's rule).
+   */
+  readonly workoutRuns: boolean;
+  /**
    * #655: which *Set* the rescue last held, by its press number — a second
    * press of the same target is a new number — and what answers it.
    */
@@ -251,6 +259,7 @@ function seenIn(
     testOver: workout?.test?.over,
     sideCamera,
     keepAliveFailed,
+    workoutRuns: workout !== undefined && workout.status !== 'finished',
     heldPress: trainer.ergHeld?.press,
     heldText:
       trainer.ergHeld === undefined
@@ -332,6 +341,11 @@ function changes(before: Seen, now: Seen): AnnouncementEvent[] {
   // the screen for that — and not again until it has cleared and come back.
   if (now.keepAliveFailed && !before.keepAliveFailed) {
     events.push(SCREEN_OFF_RISK);
+  }
+  // #3837: a workout has the trainer — once, as it starts, never on every
+  // render and never again until a workout starts again.
+  if (now.workoutRuns && !before.workoutRuns) {
+    events.push({ kind: 'workout-control', text: WORKOUT_CONTROL_SPOKEN });
   }
   return events;
 }
@@ -515,6 +529,7 @@ export function RideAnnouncer({
     manualEased,
     nowRiding,
     testOver,
+    workoutRuns,
     heldPress,
     heldText,
   } = seenIn(trainer, workout, sideCamera, keepAliveFailed);
@@ -532,6 +547,7 @@ export function RideAnnouncer({
       testOver,
       sideCamera,
       keepAliveFailed,
+      workoutRuns,
       heldPress,
       heldText,
     });
@@ -588,6 +604,7 @@ export function RideAnnouncer({
       testOver,
       sideCamera,
       keepAliveFailed,
+      workoutRuns,
       heldPress,
       heldText,
     };
@@ -696,6 +713,7 @@ export function RideAnnouncer({
     testOver,
     sideCamera,
     keepAliveFailed,
+    workoutRuns,
     heldPress,
     heldText,
     preference,

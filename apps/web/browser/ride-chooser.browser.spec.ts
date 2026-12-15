@@ -571,3 +571,66 @@ test.describe('a workout loaded on the idle Ride screen: one Start — D4, #3836
     });
   }
 });
+
+/**
+ * Owner decision D4, #3837 — the Ride screen while a workout runs
+ * (`rideview.html?workout=running`), at the tablet in the shell: the
+ * workout's card, *Pause*, *Stop* and the safety notice are all on the screen
+ * with no scrolling, each wholly above the fold and nothing drawn over it. And
+ * what D4 puts away is not there: *Lap*, *Zoom* and the Sensors group.
+ *
+ * The control is the page with no workout (`rideview.html`, a recording
+ * with every reading), where *Lap*, *Zoom* and Sensors are drawn and the
+ * notice is not — so the first half measures the workout's screen and not a
+ * page that draws none of them.
+ */
+test.describe('the Ride screen while a workout runs — D4, #3837', () => {
+  const tablet: Viewport = {
+    name: 'tablet in the shell 1280×800, insets 36/32',
+    width: 1280,
+    height: 800,
+    insets: PIXEL_TABLET_LANDSCAPE_INSETS,
+  };
+
+  test(`the workout card, Pause, Stop and the safety notice with no scrolling — ${tablet.name}`, async ({
+    page,
+  }, testInfo) => {
+    await openRideView(page, tablet, '?workout=running', false);
+    const fold = await foldOf(page, tablet);
+    const top = (await resolvedInsets(page)).top;
+    const items = {
+      'the workout card': page.locator('[data-oyl-workout-now]'),
+      Pause: page.getByRole('button', { name: 'Pause', exact: true }),
+      Stop: page.getByRole('button', { name: 'Stop', exact: true }),
+      'the safety notice': page.locator('.oyl-status:has([data-oyl-workout-control])'),
+    } as const;
+    for (const [what, locator] of Object.entries(items)) {
+      await expect(locator, what).toHaveCount(1);
+      await expect(locator, what).toBeVisible();
+      const box = await locator.boundingBox();
+      if (box === null) throw new Error(`${what} has no box`);
+      const note = `${what} ends ${(fold - box.y - box.height).toFixed(1)} px above the fold`;
+      testInfo.annotations.push({ type: 'margin to the fold', description: note });
+      console.log(`#3837 — ${note}`);
+      expect(box.y, note).toBeGreaterThanOrEqual(top);
+      expect(box.y + box.height, note).toBeLessThanOrEqual(fold);
+    }
+    expect(await page.evaluate(() => window.scrollY)).toBe(0);
+    expect(await onTop(items.Pause)).toBe(true);
+    expect(await onTop(items.Stop)).toBe(true);
+    // Put away while the workout runs.
+    await expect(page.getByRole('button', { name: 'Lap', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Zoom', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Sensors' })).toHaveCount(0);
+  });
+
+  test(`the control: a ride with no workout has Lap, Zoom and Sensors and no notice — ${tablet.name}`, async ({
+    page,
+  }) => {
+    await openRideView(page, tablet, '', false);
+    await expect(page.getByRole('button', { name: 'Lap', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'Zoom', exact: true })).toHaveCount(1);
+    await expect(page.getByRole('heading', { name: 'Sensors' })).toHaveCount(1);
+    await expect(page.locator('[data-oyl-workout-control]')).toHaveCount(0);
+  });
+});
