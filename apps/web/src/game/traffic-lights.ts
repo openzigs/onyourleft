@@ -139,9 +139,20 @@ export const TRAFFIC_LIGHT_FOOTING_METRES = 0.3;
 /**
  * The pole's cast base: **0.11 m** in radius to **0.38 m** above the ground,
  * then drawn in to the shaft by **0.5 m**. Narrower across than the housing,
- * so it adds nothing to {@link TRAFFIC_LIGHT_FOOTPRINT}'s width.
+ * so it adds nothing to {@link TRAFFIC_LIGHT_FOOTPRINT}'s width; behind the
+ * pole it stands {@link TRAFFIC_LIGHT_MODEL_OVERHANG}'s `back` outside it.
  */
 export const TRAFFIC_LIGHT_BASE = { radius: 0.11, shoulder: 0.38, neck: 0.5 } as const;
+
+/** How tall the pole's pointed cap is, the last of it under the light's top: **0.04 m**. */
+export const TRAFFIC_LIGHT_CAP_METRES = 0.04;
+
+/**
+ * The two brackets that hold the head off the pole: each a square arm
+ * **0.03 m** from its middle to a side, **0.1 m** in from the housing's top
+ * and from its foot.
+ */
+export const TRAFFIC_LIGHT_BRACKET = { half: 0.03, inset: 0.1 } as const;
 
 /**
  * The signal head: **0.34 m** wide and **0.9 m** tall, three sections of
@@ -168,6 +179,13 @@ export const TRAFFIC_LIGHT_HEAD_DEPTHS = { standoff: 0.04, housing: 0.12, visor:
  */
 export const TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES = 0.07;
 
+/**
+ * A visor's cut: bent **0.02 m** clear of its lens's rim, at its full length
+ * (`TRAFFIC_LIGHT_HEAD_DEPTHS.visor`) over the lens's top, and cut away to
+ * **0.45** of that at and below the lens's middle.
+ */
+export const TRAFFIC_LIGHT_VISOR = { clearance: 0.02, least: 0.45 } as const;
+
 /** How high the head's top stands above the ground: **3.25 m**, the backplate's top and the pole's. */
 export const TRAFFIC_LIGHT_TOP_METRES = 3.25;
 
@@ -179,12 +197,38 @@ export const TRAFFIC_LIGHT_LAMP_METRES = 0.22;
  * the housing's width across and its depth in front of the pole, the pole's
  * behind. What the footprint rules hold off the road, the side roads and the
  * driveways.
+ *
+ * ⚠️ **The housing's and the shaft's, not the whole model's.** Two parts
+ * stand outside it, by no more than {@link TRAFFIC_LIGHT_MODEL_OVERHANG}:
+ * the backplate across, and the base behind the pole. It is not widened for
+ * them, so that no light moves or is dropped for the model.
  */
 export const TRAFFIC_LIGHT_FOOTPRINT: Footprint = {
   x: TRAFFIC_LIGHT_HEAD.width / 2,
   back: -TRAFFIC_LIGHT_POLE_METRES / 2,
   front: TRAFFIC_LIGHT_POLE_METRES / 2 + TRAFFIC_LIGHT_HEAD.depth,
 };
+
+/**
+ * How far the drawn model may stand outside {@link TRAFFIC_LIGHT_FOOTPRINT}:
+ * **0.07 m** across, the backplate's border
+ * ({@link TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES}); **0.05 m** behind the
+ * pole, the base's flare ({@link TRAFFIC_LIGHT_BASE}); and **nothing** in
+ * front, where the visors' tips are the footprint's own front.
+ *
+ * Each is less than every margin a footprint rule keeps: the 0.1 m
+ * {@link TRAFFIC_LIGHT_ROAD_CLEAR_METRES} leaves between the footprint and a
+ * kerb, and the 0.5 m `cross-streets.ts` §`SIDE_ROAD_STRUCTURE_MARGIN_METRES`
+ * the side-road and driveway rules use. So no part of a kept light is on a
+ * carriageway, a side road or a driveway. `traffic-lights-belt.test.ts`
+ * holds every vertex of the model to it, and it to those margins: a part
+ * modelled wider is a red test, not a light over a kerb.
+ *
+ * @test-facing held by `traffic-lights-belt.test.ts`, which measures the
+ * model the renderer builds against it; the product builds the model from
+ * the kit's dimensions above and does not read this limit
+ */
+export const TRAFFIC_LIGHT_MODEL_OVERHANG = { across: 0.07, back: 0.05, front: 0 } as const;
 
 /* ============================================================================
  * What a light is

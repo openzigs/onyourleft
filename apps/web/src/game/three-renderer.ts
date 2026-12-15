@@ -611,12 +611,15 @@ import {
 import {
   TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
   TRAFFIC_LIGHT_BASE,
+  TRAFFIC_LIGHT_BRACKET,
+  TRAFFIC_LIGHT_CAP_METRES,
   TRAFFIC_LIGHT_FOOTING_METRES,
   TRAFFIC_LIGHT_HEAD,
   TRAFFIC_LIGHT_HEAD_DEPTHS,
   TRAFFIC_LIGHT_LAMP_METRES,
   TRAFFIC_LIGHT_POLE_METRES,
   TRAFFIC_LIGHT_TOP_METRES,
+  TRAFFIC_LIGHT_VISOR,
   TRAFFIC_LIGHTS_PER_FRAME,
   type SignalPost,
 } from './traffic-lights';
@@ -12797,7 +12800,7 @@ export function signalPostGeometry(): BufferGeometry {
   const shaft = TRAFFIC_LIGHT_POLE_METRES / 2;
   const top = TRAFFIC_LIGHT_TOP_METRES;
   const base = TRAFFIC_LIGHT_BASE;
-  const capFrom = top - 0.04;
+  const capFrom = top - TRAFFIC_LIGHT_CAP_METRES;
   // The pole: its cast base from the footing, the base's neck, the shaft, and the cap.
   tube(base.radius, -TRAFFIC_LIGHT_FOOTING_METRES, base.radius, base.shoulder);
   tube(base.radius, base.shoulder, shaft, base.neck);
@@ -12815,8 +12818,8 @@ export function signalPostGeometry(): BufferGeometry {
   const face = back + depths.housing;
 
   // The brackets: an arm from the pole to the housing's back near its top and its foot.
-  const arm = 0.03;
-  for (const y of [headTop - 0.1, headFoot + 0.1]) {
+  const arm = TRAFFIC_LIGHT_BRACKET.half;
+  for (const y of [headTop - TRAFFIC_LIGHT_BRACKET.inset, headFoot + TRAFFIC_LIGHT_BRACKET.inset]) {
     box([-arm, y - arm, 0], [arm, y + arm, back], TRAFFIC_LIGHT_COLOURS.pole, [
       '+x',
       '-x',
@@ -12863,7 +12866,7 @@ export function signalPostGeometry(): BufferGeometry {
   // red at the top, green at the foot.
   const lens = TRAFFIC_LIGHT_LAMP_METRES / 2;
   const proud = face + 0.004;
-  const hood = lens + 0.02;
+  const hood = lens + TRAFFIC_LIGHT_VISOR.clearance;
   const section = head.height / 3;
   const lamps = [
     { rim: TRAFFIC_LIGHT_COLOURS.red, core: TRAFFIC_LIGHT_COLOURS.red, lit: false },
@@ -12892,7 +12895,10 @@ export function signalPostGeometry(): BufferGeometry {
     const sweepFrom = -Math.PI / 6;
     const sweep = (Math.PI * 4) / 3;
     const reach = (angle: number): number =>
-      face + depths.visor * (0.45 + 0.55 * Math.max(0, Math.sin(angle)));
+      face +
+      depths.visor *
+        (TRAFFIC_LIGHT_VISOR.least +
+          (1 - TRAFFIC_LIGHT_VISOR.least) * Math.max(0, Math.sin(angle)));
     const out = (angle: number): Point => [Math.cos(angle), Math.sin(angle), 0];
     const inward = (angle: number): Point => [-Math.cos(angle), -Math.sin(angle), 0];
     const on = (angle: number, z: number): Point => [

@@ -18,18 +18,23 @@ import {
   SignalPostBelt,
   signalPostGeometry,
 } from './three-renderer';
+import { SIDE_ROAD_STRUCTURE_MARGIN_METRES } from './cross-streets';
 import { ROAD_WIDTH_METRES } from './terrain';
 import {
   TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
   TRAFFIC_LIGHT_BASE,
+  TRAFFIC_LIGHT_BRACKET,
+  TRAFFIC_LIGHT_CAP_METRES,
   TRAFFIC_LIGHT_FOOTING_METRES,
   TRAFFIC_LIGHT_FOOTPRINT,
   TRAFFIC_LIGHT_HEAD,
   TRAFFIC_LIGHT_HEAD_DEPTHS,
   TRAFFIC_LIGHT_LAMP_METRES,
+  TRAFFIC_LIGHT_MODEL_OVERHANG,
   TRAFFIC_LIGHT_POLE_METRES,
   TRAFFIC_LIGHT_ROAD_CLEAR_METRES,
   TRAFFIC_LIGHT_TOP_METRES,
+  TRAFFIC_LIGHT_VISOR,
   TRAFFIC_LIGHTS_PER_FRAME,
   type SignalPost,
 } from './traffic-lights';
@@ -164,7 +169,7 @@ describe('one light’s geometry — #4365', () => {
 
   it('hoods each lens with a visor, drawn inside and out, that stays inside the footprint', () => {
     // A visor is everything in front of the lenses' plane.
-    const hood = TRAFFIC_LIGHT_LAMP_METRES / 2 + 0.02;
+    const hood = TRAFFIC_LIGHT_LAMP_METRES / 2 + TRAFFIC_LIGHT_VISOR.clearance;
     const tips: number[] = [];
     for (let at = 0; at < count; at += 1) if (positions.getZ(at) > face + 0.01) tips.push(at);
     const outside = tips.filter((at) => paintOf(at) === paint(TRAFFIC_LIGHT_COLOURS.housing));
@@ -194,6 +199,88 @@ describe('one light’s geometry — #4365', () => {
         TRAFFIC_LIGHT_HEAD_DEPTHS.housing +
         TRAFFIC_LIGHT_HEAD_DEPTHS.visor,
     ).toBeCloseTo(TRAFFIC_LIGHT_HEAD.depth, 9);
+  });
+
+  it('faces each visor’s outside away from its lens and its inside toward it, cut away to its shortest at the lens’s middle', () => {
+    const hood = TRAFFIC_LIGHT_LAMP_METRES / 2 + TRAFFIC_LIGHT_VISOR.clearance;
+    const inside = paint(TRAFFIC_LIGHT_COLOURS.visorInside);
+    const outside = paint(TRAFFIC_LIGHT_COLOURS.housing);
+    let inward = 0;
+    let outward = 0;
+    let shortest = Number.POSITIVE_INFINITY;
+    for (let first = 0; first < count; first += 3) {
+      const corners = [first, first + 1, first + 2];
+      // A visor's triangle is one that reaches in front of the lenses' plane.
+      if (!corners.some((at) => positions.getZ(at) > face + 0.01)) continue;
+      for (const at of corners) {
+        const [x, y, z] = point(at);
+        // Its own lens's axis runs through the middle of its section of the head.
+        const index = Math.floor((headTop - y) / section + 1e-9);
+        const middle = headTop - section * (Math.min(2, Math.max(0, index)) + 0.5);
+        // How far the normal points away from that axis, a unit at most.
+        const away = (normals.getX(at) * x + normals.getY(at) * (y - middle)) / hood;
+        expect(normals.getZ(at)).toBe(0);
+        if (paintOf(at) === inside) {
+          expect(away).toBeCloseTo(-1, 5);
+          inward += 1;
+        } else {
+          expect(paintOf(at)).toBe(outside);
+          expect(away).toBeCloseTo(1, 5);
+          outward += 1;
+        }
+        if (z > face + 0.01) shortest = Math.min(shortest, z - face);
+      }
+    }
+    // Three visors of six strips, two triangles a side.
+    expect(inward).toBe(3 * 6 * 2 * 3);
+    expect(outward).toBe(inward);
+    expect(shortest).toBeCloseTo(TRAFFIC_LIGHT_HEAD_DEPTHS.visor * TRAFFIC_LIGHT_VISOR.least, 6);
+  });
+
+  it('holds every part of the model to the footprint, give or take its stated overhang', () => {
+    const { across, back, front } = TRAFFIC_LIGHT_MODEL_OVERHANG;
+    let widest = 0;
+    let rearmost = 0;
+    let foremost = 0;
+    for (let at = 0; at < count; at += 1) {
+      const [x, , z] = point(at);
+      widest = Math.max(widest, Math.abs(x));
+      rearmost = Math.min(rearmost, z);
+      foremost = Math.max(foremost, z);
+    }
+    // The model reaches each limit and passes none: the backplate across, the
+    // base behind the pole, the visors' tips in front.
+    expect(widest).toBeCloseTo(TRAFFIC_LIGHT_FOOTPRINT.x + across, 6);
+    expect(rearmost).toBeCloseTo(TRAFFIC_LIGHT_FOOTPRINT.back - back, 6);
+    expect(foremost).toBeCloseTo(TRAFFIC_LIGHT_FOOTPRINT.front + front, 6);
+    // And each overhang is inside every margin a footprint rule keeps.
+    for (const overhang of [across, back, front]) {
+      expect(overhang).toBeLessThan(TRAFFIC_LIGHT_ROAD_CLEAR_METRES - ROAD_WIDTH_METRES / 2);
+      expect(overhang).toBeLessThan(SIDE_ROAD_STRUCTURE_MARGIN_METRES);
+    }
+  });
+
+  it('holds the head off the pole on two brackets, each its inset from an end of the housing', () => {
+    const pole = painted(TRAFFIC_LIGHT_COLOURS.pole);
+    const back = TRAFFIC_LIGHT_POLE_METRES / 2 + TRAFFIC_LIGHT_HEAD_DEPTHS.standoff;
+    const headFoot = headTop - TRAFFIC_LIGHT_HEAD.height;
+    // A bracket's corners are the pole-coloured ones at the housing's back.
+    const heights = new Set<string>();
+    for (const at of pole) {
+      const [x, y, z] = point(at);
+      if (Math.abs(z - back) > 1e-6) continue;
+      expect(Math.abs(x)).toBeCloseTo(TRAFFIC_LIGHT_BRACKET.half, 6);
+      heights.add(y.toFixed(4));
+    }
+    const { half, inset } = TRAFFIC_LIGHT_BRACKET;
+    expect([...heights].sort()).toEqual(
+      [
+        headFoot + inset - half,
+        headFoot + inset + half,
+        headTop - inset - half,
+        headTop - inset + half,
+      ].map((y) => y.toFixed(4)),
+    );
   });
 
   it('stands the head on a backplate with a yellow border that stays behind the kerb', () => {
@@ -252,7 +339,10 @@ describe('one light’s geometry — #4365', () => {
     expect(ring(-TRAFFIC_LIGHT_FOOTING_METRES)).toEqual({ radii: [base], sides: 8 });
     expect(ring(TRAFFIC_LIGHT_BASE.shoulder)).toEqual({ radii: [base], sides: 8 });
     expect(ring(TRAFFIC_LIGHT_BASE.neck)).toEqual({ radii: [shaft], sides: 8 });
-    expect(ring(TRAFFIC_LIGHT_TOP_METRES - 0.04)).toEqual({ radii: [shaft], sides: 8 });
+    expect(ring(TRAFFIC_LIGHT_TOP_METRES - TRAFFIC_LIGHT_CAP_METRES)).toEqual({
+      radii: [shaft],
+      sides: 8,
+    });
     // Capped at a point, at the light's top.
     expect(ring(TRAFFIC_LIGHT_TOP_METRES).radii).toEqual(['0.0000']);
     expect(TRAFFIC_LIGHT_BASE.radius).toBeGreaterThan(TRAFFIC_LIGHT_POLE_METRES / 2);
