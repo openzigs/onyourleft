@@ -19,6 +19,7 @@
  * | `seconds` | how long a measurement window is | default 30 |
  * | `soak` | minutes to keep riding, one sample a minute | default 0 |
  * | `at` | hold the rider still this far along the route, for a screenshot | metres |
+ * | `clock` | #4388: the second of the ride's clock a held frame is drawn at, which is the moment the field animals are held at (`field-life-motion.ts`), for stills of one frame at several moments. REFUSED without `at`: a ridden page's clock runs | seconds, at least 0; default 0 |
  * | `panel` | the on-screen controls | `1` (default), `0` for a clean screenshot |
  * | `layers` | layers switched OFF, for their share of the GPU (#616) | `-sky`, `-surfaces`, `-vegetation`, `-impostors`, `-structures`, `-water`, `-riders`, `-grounding`, comma-separated; default none |
  * | `levers` | #619's levers switched OFF, for a before/after pair at one rung — since #622 its air and since #1274 its crag, for a by-eye pair, since #1294 the generated firs, for both (#1283's own lever, the generated trees, went with the scanned broadleaves in #1293), since #1523 the ground blend and the road wear, for a cost pair, #1523's bounds on both, for a before/after pair, since #1534 the villages' cleared ground, for both, since #1523 the firs' depth pre-pass, for a before/after pair, since #1541 the people, for both, since #1542 the countryside's planting, field boundaries, ground clutter, broken roadside hedge and small stones, for both, since #1622 the holiday decorations, for any `date` without its holiday, since #1659 the mapped windows' reveals, for both, since #1658 the mapped walls' overhang shadows, for both, since #1634 the urban class (an untagged footprint's storeys), for both, since #1660 the split roofs of L-, T- and U-shaped houses, for both, since #1782 the mapped houses' US archetypes, for both, since #1785 the archetypes' roof variants, for both, since #1786 the archetypes' dormers, for both, since #1784 the archetypes' porches and eaves, for both, since #1783 the commercial and multi-family archetypes, for both, since #1790 the mapped roof shapes, roof directions and storeys, for both, since #1791 the mapped building type, for both, since #2021 the mapped places of worship's steeples, for both, since #1794 the mapped churches' naves and spires, for both, since #1795 the mapped town halls and schools, for both, since #2023 the untagged footprints' inferred garages and sheds, for both, since #2024 their inferred barns and pole buildings, for both, since #2026 their inferred shops, for both, since #2975 the map's shops, cafés and fuel stations, for both, since #1792 the mapped colours and materials, for both, since #1793 the mapped houses' start years, for both, since #1661 the mapped facades' weathering, for both, since #1663 the mapped facades' lintels, quoins and string courses, for both, since #1626 the mapped doors' winter wreath, for a cost pair, since #1662 the rooms behind mapped glass, for both, since #1665 the village lots' weathering and rooms, for both, since #545 the trees' fade near the camera, for a by-eye pair, since #1274 the roadside models (the lamp posts and the gantries' barriers), for a by-eye pair, since the owner's ruling of 2026-11-05 on #1274 a village's litter and the chain-link fence, for a by-eye pair, since #2685 the golf courses' and cemeteries' ground and what stands on it, for a by-eye pair, since #2972 the mapped footways and zebras, for both, since #2973 the mapped streets off the route, for both, since #3251 the house models' style by setting, for both, and since #3278 the parked cars on the mapped driveways, aprons and side streets, for both, since #3283 the pacer, for a by-eye pair of the moving cars, and since #3286 the cows, sheep and bales on the mapped meadows and farmland, for both | `-foliage-order`, `-texture-bias`, `-air`, `-crag`, `-generated-trees`, `-generated-conifers`, `-ground-blend`, `-road-wear`, `-surface-bounds`, `-settlement-clearing`, `-fir-prepass`, `-people`, `-land-planting`, `-land-boundaries`, `-ground-clutter`, `-hedge-breaks`, `-small-stones`, `-decorations`, `-window-reveals`, `-overhang-shadows`, `-urban-class`, `-split-roofs`, `-house-archetypes`, `-roof-variants`, `-dormer-variants`, `-archetype-porches`, `-commercial-archetypes`, `-mapped-roof-shape`, `-building-type`, `-steeples`, `-landmark-churches`, `-landmark-civic`, `-inferred-outbuildings`, `-inferred-barns`, `-inferred-commercial`, `-map-pois`, `-mapped-paint`, `-start-year`, `-weathering`, `-facade-trims`, `-facade-wreath`, `-window-rooms`, `-lot-realism`, `-near-tree-fade`, `-roadside-models`, `-litter`, `-chain-link`, `-park-dressing`, `-footways`, `-nearby-streets`, `-house-styles`, `-pacer`, `-parked-cars`, `-field-life`, comma-separated; default none |
@@ -644,6 +645,8 @@ export interface RealisticPageConfig {
   readonly seconds: number;
   readonly soakMinutes: number;
   readonly at: number | undefined;
+  /** #4388: the ride's clock on a held frame, seconds; `undefined` is nought. Only with {@link at}. */
+  readonly clock: number | undefined;
   readonly panel: boolean;
   /** The layers switched off, in {@link LAYERS}' order, each at most once — #616. */
   readonly layersOff: readonly Layer[];
@@ -753,6 +756,7 @@ export const DEFAULT_CONFIG: RealisticPageConfig = {
   seconds: 30,
   soakMinutes: 0,
   at: undefined,
+  clock: undefined,
   panel: true,
   layersOff: [],
   leversOff: [],
@@ -776,6 +780,7 @@ const KNOWN = new Set([
   'seconds',
   'soak',
   'at',
+  'clock',
   'panel',
   'layers',
   'levers',
@@ -1244,6 +1249,7 @@ export function parseConfig(search: string): RealisticPageConfig {
     seconds: atLeast('seconds', DEFAULT_CONFIG.seconds, 1),
     soakMinutes: atLeast('soak', 0, 0),
     at: params.has('at') ? atLeast('at', 0, 0) : undefined,
+    clock: params.has('clock') ? clockFrom(params, atLeast('clock', 0, 0)) : undefined,
     panel: oneOf('panel', ['1', '0'] as const, '1') === '1',
     layersOff: layersFrom(params.get('layers')),
     leversOff: leversFrom(params.get('levers')),
@@ -1318,6 +1324,14 @@ export const CITY_FAR_MOST = 4 * MAPPED_BUILDING_MAX;
  * city-centre run, there is no far box to take, so either would measure
  * today's world under a candidate's name.
  */
+/** `?clock=` — #4388: a held frame's moment, so refused on a page that is not held. */
+function clockFrom(params: URLSearchParams, clock: number): number {
+  if (!params.has('at')) {
+    throw new Error('realistic: clock is the moment a held frame is drawn at; name at');
+  }
+  return clock;
+}
+
 function cityFarFrom(params: URLSearchParams): number {
   const value = params.get('cityfar') ?? '';
   const cap = Number(value);
@@ -1460,6 +1474,7 @@ export function configQuery(config: RealisticPageConfig): string {
   if (config.seconds !== DEFAULT_CONFIG.seconds) params.set('seconds', String(config.seconds));
   if (config.soakMinutes !== 0) params.set('soak', String(config.soakMinutes));
   if (config.at !== undefined) params.set('at', String(config.at));
+  if (config.clock !== undefined) params.set('clock', String(config.clock));
   if (!config.panel) params.set('panel', '0');
   if (config.layersOff.length > 0) {
     params.set('layers', config.layersOff.map((layer) => `-${layer}`).join(','));

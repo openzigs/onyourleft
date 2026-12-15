@@ -69,6 +69,13 @@ not.
 5. Shaded smooth and exported: one node a shape, each one primitive, with its
    corners' colour as COLOR_0 and its normals, no material, no texture
    coordinates, no picture.
+6. Since #4388 an animal can be MOVED by the view (`field-life-motion.ts`):
+   each corner's PART (PART_IDS: the body, the neck, the head, each ear, the
+   tail, each leg) is COLOR_0's fourth channel, the part's number over
+   PART_STEPS, which no drawing reads; and each near, head-up shape's node
+   carries `extras.rig`, the points and the angle its parts turn about and by,
+   in the shape's own exported frame (x to its left, y up, z to its nose).
+   No shape moved: the positions, the normals and the colours are #4387's.
 
 The far level is the same animal with fewer sides to each ring and the
 smaller parts (the ears, the tail, the udder) left off, so it is a tenth of
@@ -110,6 +117,27 @@ SIDES = {
 # the head turns back up by half as much as the neck goes down.
 MUZZLE_CLEAR = 0.03
 HEAD_SHARE = -0.5
+
+# Step 6: the part each corner belongs to, as `field-life-motion.ts` section
+# FIELD_ANIMAL_PARTS numbers them. A mirrored part's first copy (flip +1) is
+# the animal's LEFT one. The udder moves with the body. A part's number is
+# written as number / PART_STEPS in the colour's fourth channel, which the
+# exporter stores as a 16-bit fraction: 65535 / 15 is whole, so it reads back
+# exactly.
+PART_IDS = {
+    ("body", 1.0): 0,
+    ("udder", 1.0): 0,
+    ("neck", 1.0): 1,
+    ("head", 1.0): 2,
+    ("ear", 1.0): 3,
+    ("ear", -1.0): 4,
+    ("tail", 1.0): 5,
+    ("front-leg", 1.0): 6,
+    ("front-leg", -1.0): 7,
+    ("hind-leg", 1.0): 8,
+    ("hind-leg", -1.0): 9,
+}
+PART_STEPS = 15
 
 # Step 2: the cow's patches. A value noise on a lattice of PATCH_CELL metres,
 # seeded by PATCH_SEED, black where it is above PATCH_CUT.
@@ -528,7 +556,7 @@ def loft(spec, sides, flip_x, level):
 
 
 def animal_faces(kind, coat, level):
-    """Every triangle of an animal in its rest pose: (corners, each corner's colour, chain)."""
+    """Every triangle of an animal in its rest pose: (corners, each corner's colour, chain, part)."""
     model = ANIMALS[kind]
     colouring = COLOURING[kind]
     out = []
@@ -545,7 +573,7 @@ def animal_faces(kind, coat, level):
                 colour = colouring(
                     coat, each["name"], (-quad.y, quad.x, quad.z), (-centre.y, centre.x, centre.z), along, level
                 )
-                out.append((list(co), [colour] * 3, each["chain"]))
+                out.append((list(co), [colour] * 3, each["chain"], PART_IDS[(each["name"], flip)]))
     return out
 
 
@@ -561,15 +589,15 @@ def turned(model, faces, angle):
     head = Matrix.Translation(poll_after) @ Matrix.Rotation(angle * HEAD_SHARE, 4, "X") @ Matrix.Translation(-poll_after) @ neck
     moves = {"neck": neck, "head": head}
     return [
-        ([moves[chain] @ c for c in corners] if chain else corners, colours, chain)
-        for corners, colours, chain in faces
+        ([moves[chain] @ c for c in corners] if chain else corners, colours, chain, part_)
+        for corners, colours, chain, part_ in faces
     ]
 
 
 def grazing_angle(model, faces):
     """Step 3's bisection: the least turn that brings the muzzle to MUZZLE_CLEAR above the grass."""
     def lowest(angle):
-        return min(c.z for corners, _, chain in turned(model, faces, angle) if chain == "head" for c in corners)
+        return min(c.z for corners, _, chain, _ in turned(model, faces, angle) if chain == "head" for c in corners)
 
     low, high = 0.0, math.radians(120)
     if lowest(high) > MUZZLE_CLEAR:
@@ -584,17 +612,17 @@ def grazing_angle(model, faces):
 
 
 def length_of(faces):
-    ys = [c.y for corners, _, _ in faces for c in corners]
+    ys = [c.y for corners, _, _, _ in faces for c in corners]
     return max(ys) - min(ys)
 
 
 def build_mesh(name, faces):
-    """Triangles into one smooth-shaded mesh, a colour a corner. A corner shared by two parts is not welded."""
+    """Triangles into one smooth-shaded mesh, a colour a corner and its part in the colour's fourth channel. A corner shared by two parts is not welded."""
     mesh = bpy.data.meshes.new(name)
     built = bmesh.new()
     index = {}
     colours = []
-    for corners, shades, chain in faces:
+    for corners, shades, chain, part_ in faces:
         verts = []
         for c in corners:
             key = (id(chain), round(c.x, 6), round(c.y, 6), round(c.z, 6))
@@ -607,22 +635,22 @@ def build_mesh(name, faces):
             built.faces.new(verts)
         except ValueError:
             continue
-        colours.append(shades)
+        colours.append((shades, part_ / PART_STEPS))
     built.to_mesh(mesh)
     built.free()
     obj = bpy.data.objects.new(name, mesh)
     bpy.context.collection.objects.link(obj)
     attribute = mesh.color_attributes.new("colour", "FLOAT_COLOR", "CORNER")
-    for polygon, shades in zip(mesh.polygons, colours):
+    for polygon, (shades, fourth) in zip(mesh.polygons, colours):
         for loop, (r, g, b) in zip(polygon.loop_indices, shades):
-            attribute.data[loop].color = (r, g, b, 1.0)
+            attribute.data[loop].color = (r, g, b, fourth)
         polygon.use_smooth = True
     mesh.color_attributes.active_color = attribute
     return obj
 
 
 def stand(obj, scale):
-    """Step 4: scaled evenly by `scale`, the footprint centred and the hooves on z = 0."""
+    """Step 4: scaled evenly by `scale`, the footprint centred and the hooves on z = 0. Returns the shift it took off before the scale."""
     co = [v.co.copy() for v in obj.data.vertices]
     low = Vector((min(c.x for c in co), min(c.y for c in co), min(c.z for c in co)))
     high = Vector((max(c.x for c in co), max(c.y for c in co), max(c.z for c in co)))
@@ -630,6 +658,40 @@ def stand(obj, scale):
     for vertex in obj.data.vertices:
         vertex.co = (vertex.co - shift) * scale
     obj.data.update()
+    return shift
+
+
+def rig_of(kind, rest, shift, scale):
+    """Step 6: where a near, head-up animal's parts turn, in the frame its
+    shape is exported in (x to its left, y up, z to its nose), and the turn
+    that brings its muzzle to the grass."""
+    model = ANIMALS[kind]
+
+    def exported(s, x, z):
+        at = (to_world(s, x, z) - shift) * scale
+        return [round(at.x, 6), round(at.z, 6), round(-at.y, 6)]
+
+    def top(name, flip):
+        spec = next(each for each in model["parts"] if each["name"] == name)
+        first = spec["points"][0]
+        if spec["side"] == "x":
+            return exported(first[1], first[0] * flip, first[2])
+        across = STANCE[kind][name] * flip if spec["side"] == "leg" else 0.0
+        return exported(first[0], across, first[1])
+
+    return {
+        "neckRoot": exported(model["neck_root"][0], 0.0, model["neck_root"][1]),
+        "poll": exported(model["poll"][0], 0.0, model["poll"][1]),
+        "grazeRadians": round(grazing_angle(model, rest), 6),
+        "headShare": HEAD_SHARE,
+        "earLeft": top("ear", 1.0),
+        "earRight": top("ear", -1.0),
+        "tail": top("tail", 1.0),
+        "frontLeft": top("front-leg", 1.0),
+        "frontRight": top("front-leg", -1.0),
+        "hindLeft": top("hind-leg", 1.0),
+        "hindRight": top("hind-leg", -1.0),
+    }
 
 
 def triangles(obj):
@@ -654,7 +716,9 @@ def animal(name, kind, how, coat, length, level, most):
     else:
         raise SystemExit(f"no pose {how}")
     obj = build_mesh(name, faces)
-    stand(obj, scale)
+    shift = stand(obj, scale)
+    if how == "head-up" and level == "near":
+        obj["rig"] = rig_of(kind, rest, shift, scale)
     if triangles(obj) > most:
         raise SystemExit(f"{name}: {triangles(obj)} triangles, more than {most}")
     return obj
@@ -740,7 +804,7 @@ bpy.ops.export_scene.gltf(
     export_normals=True,
     export_animations=False,
     export_skins=False,
-    export_extras=False,
+    export_extras=True,
     export_yup=True,
 )
 report = {
