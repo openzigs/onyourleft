@@ -610,6 +610,21 @@ import {
   type RoadSign,
 } from './road-signs';
 import {
+  TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES,
+  TRAFFIC_LIGHT_BASE,
+  TRAFFIC_LIGHT_BRACKET,
+  TRAFFIC_LIGHT_CAP_METRES,
+  TRAFFIC_LIGHT_FOOTING_METRES,
+  TRAFFIC_LIGHT_HEAD,
+  TRAFFIC_LIGHT_HEAD_DEPTHS,
+  TRAFFIC_LIGHT_LAMP_METRES,
+  TRAFFIC_LIGHT_POLE_METRES,
+  TRAFFIC_LIGHT_TOP_METRES,
+  TRAFFIC_LIGHT_VISOR,
+  TRAFFIC_LIGHTS_PER_FRAME,
+  type SignalPost,
+} from './traffic-lights';
+import {
   BENCH_SEAT_TOP_METRES,
   FURNITURE_DRAW_METRES,
   FURNITURE_KINDS,
@@ -12695,6 +12710,420 @@ export class RoadSignBelt {
     this.#mesh.instanceMatrix.needsUpdate = count > 0;
     this.#plates.needsUpdate = count > 0;
     this.#numerals.needsUpdate = count > 0;
+    this.#mesh.visible = count > 0;
+  }
+
+  dispose(): void {
+    this.#mesh.geometry.dispose();
+    (this.#mesh.material as Material).dispose();
+    this.#mesh.dispose();
+  }
+}
+
+/**
+ * The traffic lights' colours — #4365, sRGB as written: a galvanised pole, a
+ * dark housing and visors, a black backplate with its yellow reflective
+ * border, the red and amber lenses dark, and the green lens lit, brighter at
+ * its middle. **A fixed look**: no phase ever changes, so nothing a rider
+ * sees suggests stopping (the owner, 2026-12-14: *"I don't want the riders
+ * to obey them"*).
+ */
+export const TRAFFIC_LIGHT_COLOURS = {
+  pole: 0x8b9195,
+  housing: 0x1d2023,
+  visorInside: 0x0b0c0d,
+  backplate: 0x101113,
+  border: 0xe8b90f,
+  red: 0x3a0f0c,
+  amber: 0x3d2c0a,
+  green: 0x00a650,
+  greenCore: 0x14e884,
+} as const;
+
+/** How many sides the pole and its base have: **8**. */
+const SIGNAL_POLE_SIDES = 8;
+/** How many sides a lens has: **12**, round at a kerb's distance. */
+const SIGNAL_LENS_SIDES = 12;
+/** How many strips a visor is bent from: **6**, over the lens's top and sides. */
+const SIGNAL_VISOR_STRIPS = 6;
+
+/**
+ * One traffic light's geometry — #4365, built in code, no file: a signal as
+ * it stands on a US street corner. An eight-sided pole on a cast base, set
+ * into the ground and capped; two brackets holding a three-section head off
+ * its face; a backplate behind the head with a yellow reflective border; and
+ * on the housing's face three round lenses, red over amber over green, each
+ * under a cut-away visor. The green lens is lit
+ * ({@link DECORATION_GLOW_ATTRIBUTE} 1, so the lighting never darkens it);
+ * the red and amber are dark glass. Its `+z` is the way the lenses face.
+ *
+ * **208 triangles**: 56 for the pole (16 the shaft, 32 the base, 8 the cap),
+ * 16 for the brackets, 18 for the backplate, 10 for the housing, 36 for the
+ * lenses and 72 for the visors, which are drawn inside and out. Every
+ * triangle is wound to face the way its normals point.
+ */
+export function signalPostGeometry(): BufferGeometry {
+  type Point = readonly [number, number, number];
+  const positions: number[] = [];
+  const normals: number[] = [];
+  const colours: number[] = [];
+  const glow: number[] = [];
+  const paint = new Color();
+  /** A triangle, turned if need be so that its face is the side its normals point to. */
+  const triangle = (
+    corners: readonly [Point, Point, Point],
+    facing: readonly [Point, Point, Point],
+    colour: readonly [number, number, number],
+    lit: boolean,
+  ): void => {
+    const [a, b, c] = corners;
+    const wound: Point = [
+      (b[1] - a[1]) * (c[2] - a[2]) - (b[2] - a[2]) * (c[1] - a[1]),
+      (b[2] - a[2]) * (c[0] - a[0]) - (b[0] - a[0]) * (c[2] - a[2]),
+      (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]),
+    ];
+    const mean = [0, 1, 2].map((axis) => facing[0][axis]! + facing[1][axis]! + facing[2][axis]!);
+    const agrees = wound[0] * mean[0]! + wound[1] * mean[1]! + wound[2] * mean[2]! >= 0;
+    for (const index of agrees ? [0, 1, 2] : [0, 2, 1]) {
+      positions.push(...corners[index]!);
+      normals.push(...facing[index]!);
+      paint.set(colour[index]!);
+      colours.push(paint.r, paint.g, paint.b);
+      glow.push(lit ? 1 : 0);
+    }
+  };
+  /** A four-cornered face, its corners in order round it, flat (`facing` one normal) or smooth (one a corner). */
+  const quad = (
+    corners: readonly [Point, Point, Point, Point],
+    facing: Point | readonly [Point, Point, Point, Point],
+    colour: number,
+  ): void => {
+    const at = (index: number): Point =>
+      typeof facing[0] === 'number' ? (facing as Point) : (facing as readonly Point[])[index]!;
+    triangle(
+      [corners[0], corners[1], corners[2]],
+      [at(0), at(1), at(2)],
+      [colour, colour, colour],
+      false,
+    );
+    triangle(
+      [corners[0], corners[2], corners[3]],
+      [at(0), at(2), at(3)],
+      [colour, colour, colour],
+      false,
+    );
+  };
+  /** The named faces of a box. */
+  const box = (
+    [x0, y0, z0]: Point,
+    [x1, y1, z1]: Point,
+    colour: number,
+    faces: readonly ('+x' | '-x' | '+y' | '-y' | '+z' | '-z')[],
+  ): void => {
+    for (const face of faces) {
+      if (face === '+z') {
+        quad(
+          [
+            [x0, y0, z1],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x0, y1, z1],
+          ],
+          [0, 0, 1],
+          colour,
+        );
+      } else if (face === '-z') {
+        quad(
+          [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y1, z0],
+            [x0, y1, z0],
+          ],
+          [0, 0, -1],
+          colour,
+        );
+      } else if (face === '+x') {
+        quad(
+          [
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x1, y1, z1],
+            [x1, y1, z0],
+          ],
+          [1, 0, 0],
+          colour,
+        );
+      } else if (face === '-x') {
+        quad(
+          [
+            [x0, y0, z0],
+            [x0, y0, z1],
+            [x0, y1, z1],
+            [x0, y1, z0],
+          ],
+          [-1, 0, 0],
+          colour,
+        );
+      } else if (face === '+y') {
+        quad(
+          [
+            [x0, y1, z0],
+            [x1, y1, z0],
+            [x1, y1, z1],
+            [x0, y1, z1],
+          ],
+          [0, 1, 0],
+          colour,
+        );
+      } else {
+        quad(
+          [
+            [x0, y0, z0],
+            [x1, y0, z0],
+            [x1, y0, z1],
+            [x0, y0, z1],
+          ],
+          [0, -1, 0],
+          colour,
+        );
+      }
+    }
+  };
+  /** A round, smooth-shaded length of the pole about the `y` axis, from one radius and height to another. */
+  const tube = (lowRadius: number, low: number, highRadius: number, high: number): void => {
+    const lean = (lowRadius - highRadius) / (high - low);
+    const scale = 1 / Math.hypot(1, lean);
+    const out = (angle: number): Point => [
+      Math.cos(angle) * scale,
+      lean * scale,
+      Math.sin(angle) * scale,
+    ];
+    const on = (radius: number, y: number, angle: number): Point => [
+      Math.cos(angle) * radius,
+      y,
+      Math.sin(angle) * radius,
+    ];
+    for (let side = 0; side < SIGNAL_POLE_SIDES; side += 1) {
+      const from = (side / SIGNAL_POLE_SIDES) * Math.PI * 2;
+      const to = ((side + 1) / SIGNAL_POLE_SIDES) * Math.PI * 2;
+      if (highRadius === 0) {
+        // A cap: the sides meet at a point.
+        triangle(
+          [on(lowRadius, low, from), on(lowRadius, low, to), [0, high, 0]],
+          [out(from), out(to), out((from + to) / 2)],
+          [TRAFFIC_LIGHT_COLOURS.pole, TRAFFIC_LIGHT_COLOURS.pole, TRAFFIC_LIGHT_COLOURS.pole],
+          false,
+        );
+      } else {
+        quad(
+          [
+            on(lowRadius, low, from),
+            on(lowRadius, low, to),
+            on(highRadius, high, to),
+            on(highRadius, high, from),
+          ],
+          [out(from), out(to), out(to), out(from)],
+          TRAFFIC_LIGHT_COLOURS.pole,
+        );
+      }
+    }
+  };
+
+  const shaft = TRAFFIC_LIGHT_POLE_METRES / 2;
+  const top = TRAFFIC_LIGHT_TOP_METRES;
+  const base = TRAFFIC_LIGHT_BASE;
+  const capFrom = top - TRAFFIC_LIGHT_CAP_METRES;
+  // The pole: its cast base from the footing, the base's neck, the shaft, and the cap.
+  tube(base.radius, -TRAFFIC_LIGHT_FOOTING_METRES, base.radius, base.shoulder);
+  tube(base.radius, base.shoulder, shaft, base.neck);
+  tube(shaft, base.neck, shaft, capFrom);
+  tube(shaft, capFrom, 0, top);
+
+  const head = TRAFFIC_LIGHT_HEAD;
+  const depths = TRAFFIC_LIGHT_HEAD_DEPTHS;
+  const border = TRAFFIC_LIGHT_BACKPLATE_BORDER_METRES;
+  const half = head.width / 2;
+  // The housing hangs inside the backplate, whose top is the light's top.
+  const headTop = top - border;
+  const headFoot = headTop - head.height;
+  const back = shaft + depths.standoff;
+  const face = back + depths.housing;
+
+  // The brackets: an arm from the pole to the housing's back near its top and its foot.
+  const arm = TRAFFIC_LIGHT_BRACKET.half;
+  for (const y of [headTop - TRAFFIC_LIGHT_BRACKET.inset, headFoot + TRAFFIC_LIGHT_BRACKET.inset]) {
+    box([-arm, y - arm, 0], [arm, y + arm, back], TRAFFIC_LIGHT_COLOURS.pole, [
+      '+x',
+      '-x',
+      '+y',
+      '-y',
+    ]);
+  }
+
+  // The backplate, at the housing's back: its black inner band and its yellow
+  // reflective border on the front, each four mitred strips, and a plain back.
+  const frame = (inner: number, outer: number, colour: number): void => {
+    const corner = (grow: number): readonly [Point, Point, Point, Point] => [
+      [-half - grow, headFoot - grow, back],
+      [half + grow, headFoot - grow, back],
+      [half + grow, headTop + grow, back],
+      [-half - grow, headTop + grow, back],
+    ];
+    const near = corner(inner);
+    const far = corner(outer);
+    for (let side = 0; side < 4; side += 1) {
+      const next = (side + 1) % 4;
+      quad([near[side]!, near[next]!, far[next]!, far[side]!], [0, 0, 1], colour);
+    }
+  };
+  frame(0, border / 2, TRAFFIC_LIGHT_COLOURS.backplate);
+  frame(border / 2, border, TRAFFIC_LIGHT_COLOURS.border);
+  box(
+    [-half - border, headFoot - border, back],
+    [half + border, headTop + border, back],
+    TRAFFIC_LIGHT_COLOURS.backplate,
+    ['-z'],
+  );
+
+  // The housing: every face but its back, which the backplate covers.
+  box([-half, headFoot, back], [half, headTop, face], TRAFFIC_LIGHT_COLOURS.housing, [
+    '+z',
+    '+x',
+    '-x',
+    '+y',
+    '-y',
+  ]);
+
+  // The lenses, a hair proud of the housing's face, and a visor over each:
+  // red at the top, green at the foot.
+  const lens = TRAFFIC_LIGHT_LAMP_METRES / 2;
+  const proud = face + 0.004;
+  const hood = lens + TRAFFIC_LIGHT_VISOR.clearance;
+  const section = head.height / 3;
+  const lamps = [
+    { rim: TRAFFIC_LIGHT_COLOURS.red, core: TRAFFIC_LIGHT_COLOURS.red, lit: false },
+    { rim: TRAFFIC_LIGHT_COLOURS.amber, core: TRAFFIC_LIGHT_COLOURS.amber, lit: false },
+    { rim: TRAFFIC_LIGHT_COLOURS.green, core: TRAFFIC_LIGHT_COLOURS.greenCore, lit: true },
+  ] as const;
+  const forward: Point = [0, 0, 1];
+  lamps.forEach(({ rim, core, lit }, index) => {
+    const y = headTop - section * (index + 0.5);
+    for (let side = 0; side < SIGNAL_LENS_SIDES; side += 1) {
+      const from = (side / SIGNAL_LENS_SIDES) * Math.PI * 2;
+      const to = ((side + 1) / SIGNAL_LENS_SIDES) * Math.PI * 2;
+      triangle(
+        [
+          [0, y, proud],
+          [Math.cos(from) * lens, y + Math.sin(from) * lens, proud],
+          [Math.cos(to) * lens, y + Math.sin(to) * lens, proud],
+        ],
+        [forward, forward, forward],
+        [core, rim, rim],
+        lit,
+      );
+    }
+    // The visor: bent over the lens from below one side to below the other,
+    // longest over the top and cut away toward its ends; drawn outside and in.
+    const sweepFrom = -Math.PI / 6;
+    const sweep = (Math.PI * 4) / 3;
+    const reach = (angle: number): number =>
+      face +
+      depths.visor *
+        (TRAFFIC_LIGHT_VISOR.least +
+          (1 - TRAFFIC_LIGHT_VISOR.least) * Math.max(0, Math.sin(angle)));
+    const out = (angle: number): Point => [Math.cos(angle), Math.sin(angle), 0];
+    const inward = (angle: number): Point => [-Math.cos(angle), -Math.sin(angle), 0];
+    const on = (angle: number, z: number): Point => [
+      Math.cos(angle) * hood,
+      y + Math.sin(angle) * hood,
+      z,
+    ];
+    for (let strip = 0; strip < SIGNAL_VISOR_STRIPS; strip += 1) {
+      const from = sweepFrom + (strip / SIGNAL_VISOR_STRIPS) * sweep;
+      const to = sweepFrom + ((strip + 1) / SIGNAL_VISOR_STRIPS) * sweep;
+      const corners = [
+        on(from, face),
+        on(to, face),
+        on(to, reach(to)),
+        on(from, reach(from)),
+      ] as const;
+      quad(corners, [out(from), out(to), out(to), out(from)], TRAFFIC_LIGHT_COLOURS.housing);
+      quad(
+        corners,
+        [inward(from), inward(to), inward(to), inward(from)],
+        TRAFFIC_LIGHT_COLOURS.visorInside,
+      );
+    }
+  });
+  const geometry = new BufferGeometry();
+  geometry.setAttribute('position', new BufferAttribute(Float32Array.from(positions), 3));
+  geometry.setAttribute('normal', new BufferAttribute(Float32Array.from(normals), 3));
+  geometry.setAttribute('color', new BufferAttribute(Float32Array.from(colours), 3));
+  geometry.setAttribute(DECORATION_GLOW_ATTRIBUTE, new BufferAttribute(Float32Array.from(glow), 1));
+  geometry.computeBoundingSphere();
+  return geometry;
+}
+
+/**
+ * The traffic lights in reach — #4365 (`traffic-lights.ts`): every light one
+ * instance of {@link signalPostGeometry}, in **one draw call** however many
+ * there are, and none at all where a frame carries no light: the mesh is
+ * hidden when its count is nought, which is every frame of a ride past no
+ * mapped signal.
+ *
+ * ⚠️ **The realistic world's alone, and an optional belt**: the view hands it
+ * the frame's lights only on a rung whose `scenery.signalPosts` is on
+ * (`quality.ts` §`SCENERY_STOPS_AT`), and none otherwise. Built in code: no
+ * texture and no file, the paint in its vertex colours and the green lamp's
+ * glow in {@link DECORATION_GLOW_ATTRIBUTE}, the decorations' own material
+ * rule. Nothing here changes from frame to frame but where the lights stand:
+ * the lamps are lit as they were built.
+ */
+export class SignalPostBelt {
+  readonly #mesh: InstancedMesh;
+  readonly #matrix = new Matrix4();
+
+  constructor() {
+    const material = withAtmosphere(
+      withDecorationGlow(
+        constructed(
+          new MeshStandardMaterial({
+            color: 0xffffff,
+            roughness: 0.6,
+            metalness: 0,
+            vertexColors: true,
+          }),
+        ),
+      ),
+    );
+    this.#mesh = new InstancedMesh(signalPostGeometry(), material, TRAFFIC_LIGHTS_PER_FRAME);
+    this.#mesh.instanceMatrix.setUsage(DynamicDrawUsage);
+    this.#mesh.count = 0;
+    this.#mesh.frustumCulled = false;
+    this.#mesh.visible = false;
+  }
+
+  addTo(scene: Scene): void {
+    scene.add(this.#mesh);
+  }
+
+  /** The mesh. For the jsdom suite and the browser gate's counts. */
+  get mesh(): InstancedMesh {
+    return this.#mesh;
+  }
+
+  /** This frame's lights, at most {@link TRAFFIC_LIGHTS_PER_FRAME}; none, or `undefined`, hides the mesh. */
+  update(lights: readonly SignalPost[] | undefined): void {
+    let count = 0;
+    for (const light of lights ?? []) {
+      if (count >= TRAFFIC_LIGHTS_PER_FRAME) break;
+      this.#matrix.makeRotationY(light.rotation).setPosition(light.x, light.y, light.z);
+      this.#mesh.setMatrixAt(count, this.#matrix);
+      count += 1;
+    }
+    this.#mesh.count = count;
+    this.#mesh.instanceMatrix.needsUpdate = count > 0;
     this.#mesh.visible = count > 0;
   }
 
@@ -31195,6 +31624,19 @@ export function roadSignMeshOf(view: GameView): InstancedMesh | undefined {
 }
 
 /**
+ * The traffic lights' mesh — #4365 (`traffic-lights.ts`) — or `undefined`
+ * before a realistic frame has carried a light, or where the view draws no
+ * world in three.
+ *
+ * @test-facing read by `realistic-textures.test.ts` §"the traffic lights",
+ * which drives the view a frame at a time, on two rungs, and reads back what
+ * it drew; the view draws the belt itself in `render`
+ */
+export function signalPostMeshOf(view: GameView): InstancedMesh | undefined {
+  return view instanceof ThreeGameView ? view.signalPostMesh : undefined;
+}
+
+/**
  * The realistic world's footway mesh — #2972 (`footway-surfaces.ts`) — or
  * `undefined` for a view with no realistic world.
  *
@@ -31834,6 +32276,8 @@ class ThreeGameView implements GameView {
   #parkedCars: ParkedCarBelt | undefined;
   /** #3286: the cows, sheep and bales' belt, built on the first realistic frame that carries one. */
   #fieldLife: FieldLifeBelt | undefined;
+  /** #4365: the traffic lights' belt, built on the first realistic frame that carries a light. */
+  #signalPosts: SignalPostBelt | undefined;
   /** #3052: the open world's street names, once a frame has carried one. */
   #streetNames: StreetNameBelt | undefined;
   /**
@@ -32087,6 +32531,13 @@ class ThreeGameView implements GameView {
         ? frame.fieldLife
         : undefined,
     );
+    // #4365: and the traffic lights at the mapped signals, on a rung that
+    // draws them — scenery, the realistic world's alone.
+    this.#updateSignalPosts(
+      this.#drawing === 'realistic' && this.#quality.scenery.signalPosts
+        ? frame.signalPosts
+        : undefined,
+    );
     this.#horizon.update(
       frame.terrain.horizon,
       frame.world,
@@ -32266,6 +32717,23 @@ class ThreeGameView implements GameView {
       this.#parkedCars.addTo(this.#scene);
     }
     this.#parkedCars?.update(view, moving);
+  }
+
+  /**
+   * The traffic lights in reach — #4365: the belt built on the first
+   * realistic frame that carries a light, and hidden on every frame with none.
+   */
+  #updateSignalPosts(lights: readonly SignalPost[] | undefined): void {
+    if (this.#signalPosts === undefined && (lights?.length ?? 0) > 0) {
+      this.#signalPosts = new SignalPostBelt();
+      this.#signalPosts.addTo(this.#scene);
+    }
+    this.#signalPosts?.update(lights);
+  }
+
+  /** @see signalPostMeshOf */
+  get signalPostMesh(): InstancedMesh | undefined {
+    return this.#signalPosts?.mesh;
   }
 
   /** @see fieldLifeStatsOf */
@@ -33260,6 +33728,7 @@ class ThreeGameView implements GameView {
     this.#parkDressing?.dispose();
     this.#parkedCars?.dispose();
     this.#fieldLife?.dispose();
+    this.#signalPosts?.dispose();
     this.#streetNames?.dispose();
     this.#sideRoads.dispose();
     this.#lighting.dispose();

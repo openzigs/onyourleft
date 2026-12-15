@@ -230,6 +230,7 @@ import {
 import { laidAlongTheGround } from './park-fields';
 import { distanceToDrawnRoad, nearestOnDrawnRoad } from './road-grid';
 import { nearestSigns, roadSignsAt, signsClearOf } from './road-signs';
+import { nearestTrafficLights, trafficLightsAt, trafficLightsClearOf } from './traffic-lights';
 import { roadsideInView } from './roadside-safety';
 import { routeOf, sceneryAnchor } from './scenery-anchor';
 import {
@@ -1274,6 +1275,32 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     streets,
     scenery: items,
   });
+  // #3279: the road signs placed from the route along this frame's road,
+  // off its side roads, its driveways and its village pavements.
+  const signs = nearestSigns(
+    signsClearOf(
+      roadSignsAt(
+        input.profile,
+        input.origin,
+        seed,
+        (corridor.centre[0] as CorridorPoint).along,
+        (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+        input.landClass ?? NO_LAND_CLASS,
+      ),
+      sideRoads,
+      SCENERY_CLEARANCE,
+      streets,
+      input.mappedBuildings,
+    ),
+    riderDistance,
+  );
+  // #2099: and only where this frame's ground is drawn. The scenery is
+  // placed from the route and the ground's reach is the frame's, which a
+  // sharp bend tapers in before and after it. @see standingOnGround
+  // #2761: and no building whose ground falls away under it further than its walls reach.
+  // #3319's review: and a city's street tree left on its pavement's top.
+  // Worked out here for #4369's review: the lights stand clear of what is drawn.
+  const scatter = standingOnGround(items, ground, groundedFootprintOf, onItsPavement);
   return {
     // #1549: the ride's mapped buildings, and where the rider is among them.
     ...(input.mappedBuildings === undefined
@@ -1320,33 +1347,46 @@ export function sceneFrame(given: SceneInput): SceneFrame {
     ...(input.worldCorridor === undefined || input.fieldLifeOff === true
       ? {}
       : { fieldLife: fieldLife(input, input.worldCorridor, seed, riderDistance, ground) }),
-    // #2099: and only where this frame's ground is drawn. The scenery is
-    // placed from the route and the ground's reach is the frame's, which a
-    // sharp bend tapers in before and after it. @see standingOnGround
-    // #2761: and no building whose ground falls away under it further than its walls reach.
-    // #3319's review: and a city's street tree left on its pavement's top.
-    scatter: standingOnGround(items, ground, groundedFootprintOf, onItsPavement),
+    // #2099, #2761, #3319's review: the scenery stood on this frame's ground, above.
+    scatter,
     // #966: the billboards in view, out of the structures' budget.
     billboards,
-    // #3279: the road signs placed from the route along this frame's road,
-    // off its side roads, its driveways and its village pavements.
-    signs: nearestSigns(
-      signsClearOf(
-        roadSignsAt(
-          input.profile,
-          input.origin,
-          seed,
-          (corridor.centre[0] as CorridorPoint).along,
-          (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
-          input.landClass ?? NO_LAND_CLASS,
-        ),
-        sideRoads,
-        SCENERY_CLEARANCE,
-        streets,
-        input.mappedBuildings,
-      ),
-      riderDistance,
-    ),
+    // #3279: the road signs, worked out above for the lights to stand clear of.
+    signs,
+    // #4365: the traffic lights where the map has signals near the route,
+    // along this frame's road, off its side roads, its driveways and what
+    // else stands beside it — scenery, which nothing but the drawing reads.
+    ...(input.worldCorridor === undefined
+      ? {}
+      : {
+          signalPosts: nearestTrafficLights(
+            trafficLightsClearOf(
+              trafficLightsAt(
+                input.profile,
+                input.origin,
+                seed,
+                input.worldCorridor,
+                (corridor.centre[0] as CorridorPoint).along,
+                (corridor.centre[corridor.centre.length - 1] as CorridorPoint).along,
+                input.landClass ?? NO_LAND_CLASS,
+              ),
+              sideRoads,
+              SCENERY_CLEARANCE,
+              input.mappedBuildings,
+              // #4369's review: and none inside anything else this frame stands beside the road.
+              {
+                signs,
+                streets,
+                markerPosts: roadside.posts,
+                guardRails: roadside.rails,
+                parkedCars: parked?.cars,
+                scatter,
+              },
+              riderDistance,
+            ),
+            riderDistance,
+          ),
+        }),
     sideRoads,
     streets,
     // #3052: an open-world ride's street names, on their streets' surfaces.

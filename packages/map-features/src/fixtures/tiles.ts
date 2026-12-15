@@ -1046,7 +1046,122 @@ export function poisTile(): Uint8Array {
   ]);
 }
 
-/** The twelve named fixtures, for the walks that run over all of them. */
+/**
+ * The value every point of {@link signalsTile} carries under `name`,
+ * `kind_detail` and `wikidata` (#4365), so a decoder that looked any of them
+ * up would carry it into its result.
+ */
+export const SIGNAL_SENTINEL = 'zz_sentinel_signal';
+
+/**
+ * The `pois` points of {@link signalsTile}, in tile pixels (#4365): a kind, a
+ * geometry, and whether the decoder keeps it as a signal. Made up; nothing
+ * here is a real junction.
+ */
+export const SIGNAL_FIXTURE_POINTS: readonly {
+  readonly name: string;
+  readonly kind: string;
+  readonly type: 1 | 3;
+  readonly geometry: number[];
+  /** The kept point in tile pixels, or `undefined` where none is kept. */
+  readonly kept: readonly [number, number] | undefined;
+}[] = [
+  {
+    name: 'a signal in the tile',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([[1000, 1200]]),
+    kept: [1000, 1200],
+  },
+  {
+    name: 'a second, at another junction',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([[3000, 2600]]),
+    kept: [3000, 2600],
+  },
+  {
+    name: 'one on the tile’s own west and north edges: its own',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([[0, 0]]),
+    kept: [0, 0],
+  },
+  {
+    name: 'one in the buffer past the east edge: the next tile’s',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([[4096 + 40, 1500]]),
+    kept: undefined,
+  },
+  {
+    name: 'one in the buffer north of the tile: the next tile’s',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([[2000, -30]]),
+    kept: undefined,
+  },
+  {
+    name: 'a stop sign: not kept',
+    kind: 'stop',
+    type: 1,
+    geometry: points([[1200, 1200]]),
+    kept: undefined,
+  },
+  {
+    name: 'a crossing: not kept',
+    kind: 'crossing',
+    type: 1,
+    geometry: points([[1100, 1250]]),
+    kept: undefined,
+  },
+  {
+    name: 'signals as a multipoint: no one point is the signal',
+    kind: 'traffic_signals',
+    type: 1,
+    geometry: points([
+      [1500, 1500],
+      [1520, 1520],
+    ]),
+    kept: undefined,
+  },
+  {
+    name: 'signals as a polygon: not a point',
+    kind: 'traffic_signals',
+    type: 3,
+    geometry: polygon([outerRing(rectangle(2200, 2200, 2240, 2240))]),
+    kept: undefined,
+  },
+];
+
+/**
+ * #4365: {@link SIGNAL_FIXTURE_POINTS} as a `pois` layer, every point also
+ * carrying {@link SIGNAL_SENTINEL} as its name, `kind_detail` and `wikidata`,
+ * the `pmap:*` fields and an id, none of which the decoder may read.
+ */
+export function signalsTile(): Uint8Array {
+  return encodeTile([
+    EARTH,
+    {
+      name: 'pois',
+      features: SIGNAL_FIXTURE_POINTS.map((signal, index) => ({
+        id: POISON.id + index,
+        type: signal.type,
+        tags: {
+          ...poisonTags,
+          name: SIGNAL_SENTINEL,
+          kind_detail: SIGNAL_SENTINEL,
+          wikidata: SIGNAL_SENTINEL,
+          min_zoom: 16,
+          kind: signal.kind,
+        },
+        geometry: signal.geometry,
+      })),
+    },
+  ]);
+}
+
+/** The thirteen named fixtures, for the walks that run over all of them. */
 export const NAMED_FIXTURES: Readonly<Record<string, () => Uint8Array>> = {
   pitches: pitchesTile,
   residentialBlock: residentialBlockTile,
@@ -1060,4 +1175,5 @@ export const NAMED_FIXTURES: Readonly<Record<string, () => Uint8Array>> = {
   waterLines: waterLinesTile,
   roadFields: roadFieldsTile,
   pois: poisTile,
+  signals: signalsTile,
 };

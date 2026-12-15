@@ -44,7 +44,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { RideController } from './controller';
 import { CARRY_ON_NOTICE_SECONDS, RECONNECT_BACKOFF_SECONDS } from './controller';
-import { CARRY_ON_RAMP_SECONDS } from '../workout/session';
+import { CARRY_ON_RAMP_SECONDS, RELEASE_INCOMPLETE } from '../workout/session';
 import {
   createRememberedSensors,
   transportSeed,
@@ -675,6 +675,109 @@ describe('#2669 — a workout carries on once its trainer is back and the rider 
 
     expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
     expect(app.controller.getSnapshot().workout?.carryOn).toBe('pedal');
+    app.controller.dispose();
+  });
+});
+
+// #4297, the Maintainer decision of 2026-12-12: a ride ended while its
+// trainer was away owes it a Stop, sent when the trainer comes back.
+describe('#4297 — a ride ended while its trainer is away sends its Stop when it is back', () => {
+  /**
+   * Pair, take control, start the ride with a target on the machine, then
+   * drop the link with every connect refused and end the ride. Returns the
+   * write count at the drop and a way to let the trainer back.
+   */
+  async function rideEndedWhileAway(
+    app: ReturnType<typeof openApp>,
+  ): Promise<{ readonly before: number; readonly comeBack: () => void }> {
+    await pairTrainer(app);
+    await app.controller.requestTrainerControl();
+    await app.controller.setTargetPower(watts(250));
+    await settle();
+    await app.controller.start();
+    await app.advance(1);
+    const before = app.plugin.writes.length;
+    const connect = app.plugin.connect.bind(app.plugin);
+    app.plugin.connect = async () => Promise.reject(new Error('Connection timeout.'));
+
+    app.plugin.dropLink();
+    await settle();
+    app.controller.armStop();
+    await app.controller.confirmStop();
+    await settle();
+    // Nothing could be sent, and the rider is told the machine may still hold it.
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toBe(RELEASE_INCOMPLETE);
+    return {
+      before,
+      comeBack: () => {
+        app.plugin.connect = connect;
+      },
+    };
+  }
+
+  /** Tick through the longest backoff, so the next try has run. */
+  async function waitForTheNextTry(app: ReturnType<typeof openApp>): Promise<void> {
+    for (const step of RECONNECT_BACKOFF_SECONDS) {
+      await app.advance(step);
+    }
+    expect(app.controller.getSnapshot().sensors[0]?.state).toBe('connected');
+  }
+
+  it('asks for control once and sends the Stop as the trainer reconnects', async () => {
+    const app = openApp(deviceStorage(), { chooses: KICKR });
+    const { before, comeBack } = await rideEndedWhileAway(app);
+
+    comeBack();
+    await waitForTheNextTry(app);
+
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x00, 0x08]);
+    expect(app.controller.getSnapshot().trainer).toMatchObject({
+      hasControl: true,
+      lost: undefined,
+      releaseFault: undefined,
+    });
+    // Paid once: the ticks after ask nothing more.
+    for (let tick = 0; tick < 3; tick += 1) {
+      await app.advance(1);
+    }
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([0x00, 0x08]);
+    app.controller.dispose();
+  });
+
+  it('owes nothing once the rider takes control back: the next return is asked for nothing', async () => {
+    // The trainer's second Request Control, the debt's own, is refused: the
+    // Stop stays owed. The rider's, the third, is granted.
+    const app = openApp(deviceStorage(), { chooses: KICKR }, undefined, 2);
+    const { comeBack } = await rideEndedWhileAway(app);
+    comeBack();
+    await waitForTheNextTry(app);
+    expect(app.controller.getSnapshot().trainer.releaseFault).toContain(RELEASE_INCOMPLETE);
+
+    await app.controller.requestTrainerControl();
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(true);
+
+    // The link goes again and comes back: nothing is owed to it any more.
+    const before = app.plugin.writes.length;
+    app.plugin.dropLink();
+    await settle();
+    await waitForTheNextTry(app);
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(false);
+    app.controller.dispose();
+  });
+
+  it('asks the trainer for nothing when the next ride has started before it is back', async () => {
+    const app = openApp(deviceStorage(), { chooses: KICKR });
+    const { before, comeBack } = await rideEndedWhileAway(app);
+    expect(await app.controller.startNewRide()).toBe(true);
+    await app.controller.start();
+
+    comeBack();
+    await waitForTheNextTry(app);
+
+    expect(controlPointOpcodes(app.plugin, before)).toEqual([]);
+    expect(app.controller.getSnapshot().trainer.hasControl).toBe(false);
     app.controller.dispose();
   });
 });

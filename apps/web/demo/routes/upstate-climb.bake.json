@@ -4,9 +4,9 @@
     "source": "a 3 km section of the owner's own ride, exported from Strava, ends far from any home",
     "confirmed": "2026-10-25"
   },
-  "sha256": "cade59fcefd976e86809bf68928ebf8cd3097552f425a54f97b2ebfa28271dcb",
+  "sha256": "9a0d7b5d81e2251cc587c1712fa52d1a92029f6ed7b561ea90739695d2575adf",
   "archiveUrl": "https://tiles.openzigs.com/basemap-us-oyl-20261031.pmtiles",
   "archiveIdentity": "\"d31ad8c706ecfaaec69ab8fdee191ada-164\"",
   "gpxSha256": "1c5b7ed9c4835b1b37da99f5bf8c97bac24213d59c97c4a8f6373105a5edc837",
-  "readerVersion": 10
+  "readerVersion": 11
 }
