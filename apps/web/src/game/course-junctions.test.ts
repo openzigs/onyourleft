@@ -327,8 +327,21 @@ describe('a course ride’s turn at a mapped junction is drawn as roads meeting 
     // West and north: neither the way in nor the way taken.
     expect(ways.some((way) => way.x * corner.east.x + way.z * corner.east.z < -0.99)).toBe(true);
     expect(ways.some((way) => way.x * corner.south.x + way.z * corner.south.z < -0.99)).toBe(true);
-    // The same array every call.
-    expect(courseJunctionsTurned(corridor, profile, corner.origin, 0, 3_000)).toBe(found);
+    // The same array every call, though the ride builds its origin afresh each frame.
+    expect(courseJunctionsTurned(corridor, profile, corridorOrigin(profile), 0, 3_000)).toBe(found);
+    expect(courseJunctionsTurned(corridor, profile, corridorOrigin(profile), 0, 3_000)).toBe(found);
+  });
+});
+
+describe('the surface is the same object frame to frame — #4364', () => {
+  it('hands the renderer the same junction surface on two consecutive frames', () => {
+    const corner = cornerOf(plannerCornerRoute(90, 'right'));
+    const corridor = corridorOf(junctionStreets(corner, true), corner.origin);
+    const profile = plannerCornerRoute(90, 'right');
+    const first = surfacesIn(frameAt(profile, CORNER - 20, corridor));
+    const second = surfacesIn(frameAt(profile, CORNER - 20, corridor));
+    expect(first).toHaveLength(1);
+    expect(second[0]).toBe(first[0]);
   });
 });
 

@@ -244,6 +244,11 @@ const found = new WeakMap<
   { profile: RouteProfile; origin: CorridorOrigin; junctions: readonly TurnedJunction[] }
 >();
 
+/** The same frame by value: a course profile's origin is built afresh on every ride frame. */
+function sameOrigin(a: CorridorOrigin, b: CorridorOrigin): boolean {
+  return a.latitude === b.latitude && a.longitude === b.longitude && a.elevation === b.elevation;
+}
+
 /** Every junction the route turns through on its first lap, in route order — the module note. */
 function firstLap(
   corridor: WorldCorridor,
@@ -251,7 +256,7 @@ function firstLap(
   origin: CorridorOrigin,
 ): readonly TurnedJunction[] {
   const cached = found.get(corridor);
-  if (cached?.profile === profile && cached.origin === origin) return cached.junctions;
+  if (cached?.profile === profile && sameOrigin(cached.origin, origin)) return cached.junctions;
   const turned: { readonly distance: number; readonly junction: TurnedJunction }[] = [];
   for (const node of nodesNearRoad(corridor, profile, origin)) {
     if (node.at.length < 2) continue;
