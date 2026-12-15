@@ -2363,6 +2363,30 @@ describe('every way a ride or a trainer mode ends leaves the trainer easy to ped
     rig.controller.dispose();
   });
 
+  it('leaving the ride with a hand-set target remembers the floor it eased to', async () => {
+    // The device memory is what a reload reads back (#1305). `dispose` empties
+    // the sensor map before its ease is answered, so the device is found when
+    // the ease is written, not when its answer lands.
+    const remembered: number[] = [];
+    const rig = await controlled({
+      trainerTargets: {
+        remember: (_id, target) => {
+          remembered.push(target);
+        },
+        recall: () => undefined,
+        forget: () => undefined,
+      },
+    });
+    await rig.controller.setTargetPower(watts(200));
+    expect(remembered.at(-1)).toBe(200);
+
+    rig.controller.dispose();
+    await flushMicrotasks(20);
+
+    expect(rig.targetOnTheTrainer()).toBe(FLOOR);
+    expect(remembered.at(-1)).toBe(FLOOR);
+  });
+
   it('a ride that wrote the trainer nothing ends with the Stop alone', async () => {
     const rig = await controlled();
     const before = rig.written.length;

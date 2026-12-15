@@ -2006,11 +2006,10 @@ type ReleaseEase =
 
 /**
  * What this app last asked a trainer to hold, by device — @see lastSetpoint
- * in `createRideController`. `target` is `undefined` for a workout's step-down,
- * whose session knows the machine holds more than its floor.
+ * in `createRideController`: an ERG target at or above the machine's floor, or
+ * a gradient.
  */
-type LastSetpoint =
-  { readonly kind: 'erg'; readonly target: Watts | undefined } | { readonly kind: 'gradient' };
+type LastSetpoint = { readonly kind: 'erg' } | { readonly kind: 'gradient' };
 
 /** One sensor's next try at its link — #2669. @see SensorEntry.retry */
 interface ReconnectTry {
@@ -2428,8 +2427,10 @@ export function createRideController(options: RideControllerOptions): RideContro
       // empties the sensor map before its release's ease is answered, and
       // the floor it wrote must still be what the device memory holds.
       const id = deviceOf(client);
-      if (id !== undefined) {
-        lastSetpoint.set(id, { kind: 'erg', target });
+      // A target under the floor is refused by the client before the wire,
+      // so it is not one the machine can be holding.
+      if (id !== undefined && target >= floor) {
+        lastSetpoint.set(id, { kind: 'erg' });
       }
       return client.setTargetPower(target, procedure).then((acknowledged) => {
         if (id !== undefined) {
@@ -3057,9 +3058,7 @@ export function createRideController(options: RideControllerOptions): RideContro
       return undefined;
     }
     const last: LastSetpoint | undefined =
-      stepDown === undefined
-        ? lastSetpoint.get(entry.device.identity.id)
-        : { kind: 'erg', target: undefined };
+      stepDown === undefined ? lastSetpoint.get(entry.device.identity.id) : { kind: 'erg' };
     if (last === undefined) {
       return undefined;
     }
@@ -3077,9 +3076,8 @@ export function createRideController(options: RideControllerOptions): RideContro
       }
       return !connection.canSimulate && floor <= FLOOR_EASE_CEILING ? floorEase(false) : undefined;
     }
-    if (last.target !== undefined && floor > last.target) {
-      return undefined;
-    }
+    // At or below every ERG target the machine can have taken: it refuses one
+    // under its own floor, and this app records none (@see gatedTargets).
     if (floor <= FLOOR_EASE_CEILING) {
       return floorEase(flatAllowed);
     }
