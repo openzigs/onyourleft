@@ -69,9 +69,11 @@ const ID_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 
 /**
  * A preset's or a segment's name: the road's name in common use (D-9.2), so
- * letters, digits, spaces and a road's punctuation ("Tunnel of Trees, M-119").
+ * letters, digits, spaces and a road's punctuation ("Tunnel of Trees, M-119"),
+ * and since #4336 the brackets round which way up it goes ("Mount Diablo
+ * (South Gate)").
  */
-const NAME_PATTERN = /^[\p{Lu}0-9][\p{L}0-9 ,.'’-]{1,59}$/u;
+const NAME_PATTERN = /^[\p{Lu}0-9][\p{L}0-9 ,.'’()-]{1,59}$/u;
 
 /** One point: latitude and longitude in degrees, height in metres. */
 export type PresetPoint = readonly [latitude: number, longitude: number, height: number];

@@ -63,6 +63,9 @@ describe('parsePresetFile — #4335', () => {
   it('takes a road’s real name, its punctuation included (D-9.2)', () => {
     const named = parsePresetFile({ ...fixtureClimbFile(), name: 'Tunnel of Trees, M-119' });
     expect(named.name).toBe('Tunnel of Trees, M-119');
+    // #4336: and the brackets round the side a climb goes up.
+    const side = parsePresetFile({ ...fixtureClimbFile(), name: 'Mount Diablo (South Gate)' });
+    expect(side.name).toBe('Mount Diablo (South Gate)');
   });
 
   it('refuses a file with no licence block', () => {
