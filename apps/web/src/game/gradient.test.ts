@@ -466,10 +466,11 @@ describe('a gradient session drives a trainer from a route', () => {
     });
   });
 
-  it('counts what a slow machine cost, rather than queueing it', async () => {
-    // A trainer that never answers. The writer keeps at most one in flight and
-    // one waiting, so a rider whose machine stalls does not accumulate a
-    // backlog of hills they have already ridden past.
+  it('queues nothing behind a machine that does not answer', async () => {
+    // A trainer that never answers. Since 2026-12-15 nothing is offered while
+    // a write is unanswered, so nothing waits and nothing is coalesced: a
+    // rider whose machine stalls accumulates no backlog of hills they have
+    // already ridden past, and no write carries a walk it waited for.
     const written: SimulationParameters[] = [];
     const control: GradientTrainer = {
       setSimulationParameters: async (parameters) => {
@@ -484,7 +485,8 @@ describe('a gradient session drives a trainer from a route', () => {
       await drain();
     }
     expect(written).toHaveLength(1);
-    expect(session.state().coalesced).toBeGreaterThan(0);
+    expect(session.state().coalesced).toBe(0);
+    expect(session.state().writes).toBe(1);
   });
 });
 
@@ -983,5 +985,133 @@ describe('past a point-to-point route’s end, the trainer eases to flat — #33
     expect(writes.length).toBeGreaterThan(0);
     expect(writes.at(-1)?.grade).toBeCloseTo(gradeAt(profile, end), 0);
     expect(writes.at(-1)?.grade).toBeGreaterThan(2);
+  });
+});
+
+describe('a slow or failing control point is walked from the grade on the wire — 2026-12-15 review', () => {
+  /** 20 % for 2 km: ten whole steps from flat. */
+  function wall(): RouteProfile {
+    const points: RoutePoint[] = [];
+    for (let index = 0; index <= 200; index += 1) {
+      points.push({
+        position: geographicPosition(
+          degreesLatitude(51.5 + (index * 10) / 111_320),
+          degreesLongitude(-0.12),
+        ),
+        elevation: altitudeMetres(index * 2),
+      });
+    }
+    return routeProfile(points);
+  }
+
+  /** What happened on the fake control point, in order. */
+  type Event =
+    | { readonly kind: 'write'; readonly grade: number; readonly unanswered: number }
+    | { readonly kind: 'confirmed'; readonly grade: number }
+    | { readonly kind: 'failed'; readonly grade: number };
+
+  /**
+   * A control point that answers each write `plan(index)` milliseconds after
+   * it is made, confirming it or failing it — on fake timers, so a five
+   * second hang costs no time.
+   */
+  function lateMachine(
+    plan: (index: number) => { readonly afterMs: number; readonly fail?: boolean },
+  ) {
+    const events: Event[] = [];
+    let unanswered = 0;
+    let writes = 0;
+    const control: GradientTrainer = {
+      setSimulationParameters: (parameters) => {
+        const grade = Number(parameters.grade);
+        const { afterMs, fail = false } = plan(writes);
+        writes += 1;
+        events.push({ kind: 'write', grade, unanswered });
+        unanswered += 1;
+        return new Promise<void>((resolve, reject) => {
+          setTimeout(() => {
+            unanswered -= 1;
+            events.push({ kind: fail ? 'failed' : 'confirmed', grade });
+            if (fail) reject(new Error('the write timed out'));
+            else resolve();
+          }, afterMs);
+        });
+      },
+      letGo: async () => Promise.resolve({ kind: 'stopped' as const }),
+    };
+    return { control, events };
+  }
+
+  /** Ride `seconds` held on the wall, sampled four times a second. */
+  async function ride(control: GradientTrainer, until: number): Promise<void> {
+    vi.useFakeTimers();
+    try {
+      const session = createGradientSession({ profile: wall(), control });
+      for (let quarter = 0; quarter <= until * 4; quarter += 1) {
+        session.sample(seconds(quarter / 4), 1_000);
+        await vi.advanceTimersByTimeAsync(250);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  /**
+   * Every write is made with nothing unanswered, and is at most one step from
+   * the grade the machine last confirmed (flat before any): the walk is from
+   * the wire, whatever the machine did with the writes before it.
+   */
+  function expectWalkedFromTheWire(events: readonly Event[]): number[] {
+    let confirmed = 0;
+    const grades: number[] = [];
+    for (const event of events) {
+      if (event.kind === 'confirmed') confirmed = event.grade;
+      if (event.kind !== 'write') continue;
+      grades.push(event.grade);
+      expect(event.unanswered, `the write of ${String(event.grade)} %`).toBe(0);
+      expect(
+        Math.abs(event.grade - confirmed),
+        `${String(event.grade)} % after ${String(confirmed)} % confirmed`,
+      ).toBeLessThanOrEqual(MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND + 1e-9);
+    }
+    return grades;
+  }
+
+  it('steps a machine that answers in 2 s one step a write', async () => {
+    const machine = lateMachine(() => ({ afterMs: 2_000 }));
+    await ride(machine.control, 16);
+    const grades = expectWalkedFromTheWire(machine.events);
+    // It climbed, one step at a time.
+    expect(grades.at(-1)).toBeGreaterThan(6);
+  });
+
+  it('steps a machine that answers in 4 s one step a write', async () => {
+    const machine = lateMachine(() => ({ afterMs: 4_000 }));
+    await ride(machine.control, 20);
+    const grades = expectWalkedFromTheWire(machine.events);
+    expect(grades.at(-1)).toBeGreaterThan(6);
+  });
+
+  it('walks on from the last grade confirmed when a write hangs 5 s and fails', async () => {
+    // 2 % and 4 % confirmed at once; 6 % hangs five seconds and fails.
+    const machine = lateMachine((index) =>
+      index === 2 ? { afterMs: 5_000, fail: true } : { afterMs: 10 },
+    );
+    await ride(machine.control, 14);
+    const grades = expectWalkedFromTheWire(machine.events);
+    // Non-vacuity: the hang and the failure happened, and the ride went on up.
+    expect(machine.events.some((event) => event.kind === 'failed')).toBe(true);
+    expect(grades.slice(0, 4)).toEqual([2, 4, 6, 6]);
+    expect(grades.at(-1)).toBeGreaterThan(8);
+  });
+
+  it('walks from flat again when the first write hangs 3 s and fails', async () => {
+    const machine = lateMachine((index) =>
+      index === 0 ? { afterMs: 3_000, fail: true } : { afterMs: 10 },
+    );
+    await ride(machine.control, 10);
+    const grades = expectWalkedFromTheWire(machine.events);
+    expect(machine.events.some((event) => event.kind === 'failed')).toBe(true);
+    expect(grades.slice(0, 3)).toEqual([2, 2, 4]);
   });
 });

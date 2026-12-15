@@ -346,12 +346,17 @@ Appended under [ADR 0013](0013-adr-amendments.md). Nothing above this line has b
   client's `MAX_PLAUSIBLE_GRADE_PERCENT` with it). 40 % bounded what a course file can claim; 25 %
   bounds what a rider is put under: few paved streets pass it, and the smart trainers this program
   drives are rated to simulate about 16 to 25 % at most. (2) D-1 said nothing here changes what a
-  route ride's trainer is sent; now **every** grade written to a trainer, in a route ride, an
-  open-world ride and a room alike, is at most **2 % a second** from the last write
-  (`MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`), with the time since that write capped at one
-  write interval, and the first write of a ride walks from flat. One function applies it,
+  route ride's trainer is sent; now **every** grade a ride writes to a trainer, in a route ride, an
+  open-world ride and a room alike, is walked from the grade on the wire: at most
+  **2 % a second** (`MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`) times the time since the last
+  write, that time capped at one write interval, so at most one 2 % step from the grade the machine
+  last answered, or after a refused write the grade it last confirmed. Nothing is written while a
+  write is unanswered, so a machine that answers late or not at all is never sent a step it
+  waited for. The first write of a ride walks from flat. One function applies the step,
   `limitGradeChange`: the driver uses it for ordinary riding, and `apps/web/src/game/gradient.ts`
-  §`send` puts every write it makes through it, so a path that does not walk is walked anyway. 2 %
+  §`send` puts every write it makes through it, so a path that does not walk is walked anyway. A
+  workout's free stretch, which writes a flat road on leaving ERG, is outside this walk and inside
+  the ceiling; the protocol client bounds the ceiling and not the rate, having no clock. 2 %
   a second sits above what `route/profile.ts`'s 100 m slope window lets a real road do at a real
   speed (a 10 % ramp at 50 km/h is about 1.4 % a second), so it smooths a step in a file's heights
   and leaves a real road as it was. D-6.4's walk at 1 % a second for a U-turn, a dead end, a late

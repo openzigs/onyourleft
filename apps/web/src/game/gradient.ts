@@ -29,7 +29,7 @@
  * truth for how steep a hill a rider may be given. ⚠️ What this file does add
  * (2026-12-15) is that it **applies** that one implementation, the domain's
  * `limitGradeChange`, to every write it makes and not only the driver's: the
- * corrections, the ease past the end and a fault's re-offer all leave through
+ * corrections and the ease past the end all leave through
  * one function, `send`, so no path here reaches the trainer unwalked.
  *
  * ## Three things this owns that neither package can
@@ -197,7 +197,10 @@ export interface GradientSessionState {
    * setpoints and that is the writer working correctly. It is here for the
    * reason `WorkoutSessionState.cadenceRetained` is there — it is the only
    * place the coalescing is observable at all, and a bound nothing can see is a
-   * guard nobody is keeping.
+   * guard nobody is keeping. ⚠️ **Since 2026-12-15 it stays 0**: nothing is
+   * offered while a write is unanswered (`sample`), so nothing waits to be
+   * coalesced, and a non-zero count would mean a write went out walked from a
+   * grade that was not on the wire.
    */
   readonly coalesced: number;
   /** The last write that could not be made, in words a rider can act on. */
@@ -308,8 +311,6 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
    * walks on from here rather than from nothing.
    */
   let acknowledged: number | undefined;
-  /** Every offer made, so the writer's waiting slot can be told apart. */
-  let offers = 0;
 
   // Writes are one at a time (the writer keeps one in flight), so the last to
   // resolve is the newest the trainer holds.
@@ -329,11 +330,13 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
   /**
    * **The one place a grade leaves this session for the trainer**
    * (2026-12-15). Every write — the driver's, a correction's walk, the ease
-   * past a route's end, a fault's re-offer — is handed here, and here it is
+   * past a route's end — is handed here, and here it is
    * walked from the grade last handed to the writer by the domain's
    * `limitGradeChange`: at most `MAX_SIMULATED_GRADE_CHANGE_PERCENT_PER_SECOND`
    * from it, and never past `MAX_SIMULATED_GRADE_PERCENT`. With nothing handed
-   * yet it walks from `walkFrom`, or flat.
+   * yet it walks from `walkFrom`, or flat. `sample` offers nothing while a
+   * write is unanswered, so the grade last handed to the writer is the grade
+   * on the wire, and after a refusal it is put back to the one last confirmed.
    *
    * The paths above it already walk, so on today's tree it cuts nothing; it is
    * here so that a path that forgets to walk is walked anyway. ⚠️ **A cut
@@ -350,7 +353,6 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
     const grade = limitGradeChange(from.grade, wanted, at - from.at);
     if (grade !== wanted) owed = true;
     sent = { grade, at };
-    offers += 1;
     writer.offer({ grade: gradePercent(grade) });
     return grade;
   };
@@ -391,13 +393,9 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       } else {
         const at = sent?.at ?? Number.NEGATIVE_INFINITY;
         sent = { grade: acknowledged, at };
-        // A write already waiting behind the refused one was walked from the
-        // REFUSED grade, so it may be a step and more from the trainer's. While
-        // a correction is owed it is replaced with the confirmed grade itself:
-        // the trainer is asked for nothing it does not already hold, and the
-        // walk resumes from there on the next sample.
-        const waiting = offers > writer.attempted() + writer.coalesced();
-        if (owed && waiting) send(acknowledged, at);
+        // Nothing waits behind the refused write to be walked from it: since
+        // 2026-12-15 nothing is offered while a write is on the wire
+        // (`sample`), so the next write is walked from the grade confirmed.
       }
       changed();
     },
@@ -486,6 +484,18 @@ export function createGradientSession(options: GradientSessionOptions): Gradient
       // the trainer is on the road's own grade again — which is usually AFTER
       // the correction: the rider is moved before the road under them turns.
       if (bounded) owed = true;
+      // ⚠️ **Nothing is offered while a write is on the wire** (2026-12-15's
+      // review). Every write walks from the grade last handed to the writer,
+      // and that is the grade on the wire only while nothing waits behind it.
+      // Offered into a busy writer, a write would wait, be coalesced onto, and
+      // go out when the machine answered carrying every second of walk it had
+      // waited — 8 % in one write to a machine that answers in four seconds,
+      // and after a write that hung and failed, a step up and straight back
+      // down. So a sample while a write is unanswered does nothing at all: the
+      // driver keeps its rate limit and deadband, a correction stays owed, and
+      // once the machine has answered the next sample steps one step from the
+      // grade it answered (or, after a refusal, the one it last confirmed).
+      if (writer.busy()) return;
       // #3345: past a point-to-point route's end, eased to flat.
       const past = pastTheEnd(distance);
       if (past !== undefined) {

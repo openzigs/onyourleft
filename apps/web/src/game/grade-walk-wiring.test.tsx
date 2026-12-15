@@ -16,7 +16,10 @@
  * This rides the real `GameView` over such a route and reads each grade off
  * the bytes a fake Fitness Machine Control Point was written, through the real
  * protocol client — the path a real trainer is driven by — so a write that
- * skipped the walk anywhere between the driver and the wire is red here.
+ * skipped the walk anywhere between the driver and the wire is red here. The
+ * machine here answers at once; one that answers late, hangs or fails is
+ * `gradient.test.ts` §"a slow or failing control point", which holds each
+ * write to one step from the grade the machine last confirmed.
  * What the rider sees is the route's own grade: only the trainer write is
  * walked, which the last case holds.
  */
