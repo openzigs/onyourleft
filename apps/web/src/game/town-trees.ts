@@ -43,6 +43,15 @@
  *   {@link GARDEN_TREE_SEPARATION_METRES} of another house's garden tree
  *   that outranks it by a hash (§`outranked`), whichever stretch of road
  *   that house is planted for.
+ * - **Garden shrubs** (#4385, {@link gardenTreesOf} too): at
+ *   {@link GARDEN_SHRUB_SPOTS}, either side of the front door and either side
+ *   toward the back, each kept by a hashed {@link GARDEN_SHRUB_SHARE} and
+ *   refused by the garden trees' rules — and within
+ *   {@link GARDEN_SHRUB_SEPARATION_METRES} of any house's garden tree spot or
+ *   of another house's shrub that outranks it (§`shrubOutranked`). A garden
+ *   bush, a laurel or a thorn, at a hashed scale in {@link GARDEN_SHRUB_SCALE}.
+ *   The owner's ride of 2026-12-14 found residential streets bare: a house had
+ *   less than one tree on the average and no shrub at all.
  *
  * Both are only on mapped `built-up` land, where nothing else grows, and
  * never in water (`waterways.ts` §`inWater`). Both are broadleaves of shapes
@@ -168,6 +177,26 @@ export const GARDEN_TREE_SEPARATION_METRES = 5;
 /** A garden tree's scale, of its kind's fitted size: **0.85**. */
 export const GARDEN_TREE_SCALE = 0.85;
 
+/**
+ * #4385: where round a house a garden shrub may stand, radians from the way
+ * its front door faces: either side of the front, nearer the door than
+ * {@link GARDEN_SPOTS}' front trees, and either side toward the back, between
+ * them and the back garden's.
+ */
+export const GARDEN_SHRUB_SPOTS: readonly number[] = [0.45, -0.45, 1.95, -1.95];
+
+/** #4385: the share of {@link GARDEN_SHRUB_SPOTS} planted: **0.5**, before anything refuses one. */
+export const GARDEN_SHRUB_SHARE = 0.5;
+
+/** #4385: how much further than {@link GARDEN_WALL_METRES} a garden shrub may stand, metres: **1.5**. */
+export const GARDEN_SHRUB_SPREAD_METRES = 1.5;
+
+/** #4385: how near a garden tree's spot, or another shrub's, a garden shrub may stand, metres: **3**. */
+export const GARDEN_SHRUB_SEPARATION_METRES = 3;
+
+/** #4385: a garden shrub's scale, of its kind's fitted size: **0.75** to **1.05**, hashed. */
+export const GARDEN_SHRUB_SCALE = [0.75, 1.05] as const;
+
 /** The seeds of this file's hashes, each its own. */
 const VERGE_SEED = 0x3578_7e26;
 const GARDEN_SEED = 0x3578_6a2d;
@@ -185,6 +214,8 @@ interface Built {
   readonly chunks: Map<number, readonly ScatterItem[]>;
   /** Each house's garden spots, by its plan's index. @see spotsOf */
   readonly spots: Map<number, readonly Spot[]>;
+  /** #4385: each house's garden shrub spots, by its plan's index. @see shrubSpotsOf */
+  readonly shrubSpots: Map<number, readonly Spot[]>;
   /**
    * The last span's first and last chunk and whether it was a whole lap,
    * which say which chunks it reached, and the array a frame was handed for
@@ -238,6 +269,7 @@ export function townTreesAt(
       urban,
       chunks: new Map(),
       spots: new Map(),
+      shrubSpots: new Map(),
       lastFirst: -1,
       lastLast: -1,
       lastWhole: false,
@@ -361,6 +393,8 @@ interface Spot {
   readonly z: number;
   /** Which of two spots nearer each other than the separation is planted: the lower. */
   readonly rank: number;
+  /** #4385: where in its range a shrub's scale is, 0 to 1. A tree's is fixed. */
+  readonly scale: number;
 }
 
 /**
@@ -408,8 +442,51 @@ function gardenTreesOf(
       const y = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
       trees.push(plantedTree(spot.x, y, spot.z, GARDEN_TREE_SCALE, 'garden', GARDEN_SEED));
     }
+    // #4385: and its shrubs, clear of every garden tree's spot.
+    for (const spot of shrubSpotsOf(profile, entry, index)) {
+      if (shrubOutranked(profile, entry, index, spot)) continue;
+      const near = nearestOnDrawnRoad(profile, origin, spot.x, spot.z, GARDEN_REACH_METRES * 2);
+      if (near === undefined || inWater(ways, profile, near.along, near.lateral)) continue;
+      const y = terrainHeightAt(profile, origin, seed, near.along, near.lateral, land);
+      const scale =
+        GARDEN_SHRUB_SCALE[0] + spot.scale * (GARDEN_SHRUB_SCALE[1] - GARDEN_SHRUB_SCALE[0]);
+      trees.push(plantedTree(spot.x, y, spot.z, scale, 'garden', GARDEN_SEED, 'shrub'));
+    }
   }
   return trees;
+}
+
+/**
+ * #4385: whether a garden shrub's spot gives way — to any house's garden tree
+ * spot within {@link GARDEN_SHRUB_SEPARATION_METRES}, its own house's
+ * included, or to another house's shrub spot as near that ranks lower — so
+ * that of two too near each other the same one is planted whichever chunk is
+ * built first, and a shrub never stands in a tree's crown.
+ */
+function shrubOutranked(profile: RouteProfile, entry: Built, own: number, spot: Spot): boolean {
+  let beaten = false;
+  const reach = GARDEN_SHRUB_SEPARATION_METRES + GARDEN_WALL_METRES + GARDEN_WALL_SPREAD_METRES + 1;
+  const near = (other: Spot): boolean =>
+    Math.hypot(other.x - spot.x, other.z - spot.z) < GARDEN_SHRUB_SEPARATION_METRES;
+  const visit = (index: number): void => {
+    if (beaten) return;
+    for (const tree of spotsOf(profile, entry, index)) {
+      if (near(tree)) {
+        beaten = true;
+        return;
+      }
+    }
+    if (index === own) return;
+    for (const other of shrubSpotsOf(profile, entry, index)) {
+      if (near(other) && (other.rank < spot.rank || (other.rank === spot.rank && index < own))) {
+        beaten = true;
+        return;
+      }
+    }
+  };
+  visit(own);
+  plansNear(entry.buildings, spot.x, spot.z, reach, visit);
+  return beaten;
 }
 
 /**
@@ -445,6 +522,54 @@ function outranked(profile: RouteProfile, entry: Built, own: number, spot: Spot)
 function spotsOf(profile: RouteProfile, entry: Built, index: number): readonly Spot[] {
   const known = entry.spots.get(index);
   if (known !== undefined) return known;
+  const spots = spotsAround(
+    profile,
+    entry,
+    index,
+    GARDEN_SPOTS,
+    0,
+    GARDEN_TREE_SHARE,
+    GARDEN_WALL_SPREAD_METRES,
+  );
+  entry.spots.set(index, spots);
+  return spots;
+}
+
+/**
+ * #4385: the spots round the plan at `index` a garden shrub may stand on, by
+ * {@link spotsOf}'s rules, at {@link GARDEN_SHRUB_SPOTS}. Built once a plan,
+ * and kept.
+ */
+function shrubSpotsOf(profile: RouteProfile, entry: Built, index: number): readonly Spot[] {
+  const known = entry.shrubSpots.get(index);
+  if (known !== undefined) return known;
+  const spots = spotsAround(
+    profile,
+    entry,
+    index,
+    GARDEN_SHRUB_SPOTS,
+    GARDEN_SPOTS.length,
+    GARDEN_SHRUB_SHARE,
+    GARDEN_SHRUB_SPREAD_METRES,
+  );
+  entry.shrubSpots.set(index, spots);
+  return spots;
+}
+
+/**
+ * The spots at `turns` round the plan at `index`, the first hashed as spot
+ * `first`: {@link spotsOf}'s rules, each `spread` beyond
+ * {@link GARDEN_WALL_METRES} at most.
+ */
+function spotsAround(
+  profile: RouteProfile,
+  entry: Built,
+  index: number,
+  turns: readonly number[],
+  first: number,
+  share: number,
+  spread: number,
+): Spot[] {
   const { origin, seed, land, buildings } = entry;
   const plan = buildings.plans[index];
   const front = plan?.frontStep;
@@ -452,16 +577,17 @@ function spotsOf(profile: RouteProfile, entry: Built, index: number): readonly S
   if (plan !== undefined && front !== undefined) {
     const radius = buildings.radii[index] ?? 0;
     const clear = KERB_LATERAL_METRES + STREET_TREE_ROAD_METRES;
-    GARDEN_SPOTS.forEach((turn, at) => {
+    turns.forEach((turn, place) => {
+      const at = first + place;
       const key = mixInto(
         mixInto(mixInto(GARDEN_SEED, seed), Math.round(plan.centroid.x * 16)),
         mixInto(Math.round(plan.centroid.z * 16), at),
       );
-      if (uniformFrom(key, 0) >= GARDEN_TREE_SHARE) return;
+      if (uniformFrom(key, 0) >= share) return;
       const heading = front.yaw + turn + (uniformFrom(key, 1) - 0.5) * 0.4;
       const dx = Math.sin(heading);
       const dz = Math.cos(heading);
-      const wall = GARDEN_WALL_METRES + uniformFrom(key, 2) * GARDEN_WALL_SPREAD_METRES;
+      const wall = GARDEN_WALL_METRES + uniformFrom(key, 2) * spread;
       // Out from the centroid until the walls are `wall` behind it.
       const most = radius + wall + WALK_OUT_STEP_METRES;
       let out = 0;
@@ -479,9 +605,8 @@ function spotsOf(profile: RouteProfile, entry: Built, index: number): readonly S
       if (land.classAt(x, z) !== 'built-up') return;
       if (onMappedGround(buildings, x, z)) return;
       if (distanceToDrawnRoad(profile, origin, x, z, clear) < clear) return;
-      spots.push({ x, z, rank: uniformFrom(key, 3) });
+      spots.push({ x, z, rank: uniformFrom(key, 3), scale: uniformFrom(key, 4) });
     });
   }
-  entry.spots.set(index, spots);
   return spots;
 }

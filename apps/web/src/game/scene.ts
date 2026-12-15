@@ -196,6 +196,7 @@ import { standsOnPavement, streetTreesAt } from './street-trees';
 import { townTreesAt } from './town-trees';
 import { streetNamesInView, type RouteLabelRoad, type StreetNameLabel } from './street-names';
 import { BILLBOARD_FOOTPRINT } from './logo-board';
+import { lotGardensOf } from './lot-gardens';
 import {
   NO_PEOPLE,
   PEOPLE_FAR_METRES,
@@ -2648,7 +2649,13 @@ function scenery(
   // The owner's ruling of 2026-12-02 on PR #3578: a mapped town's trees are
   // cleared off every side road the frame draws, the ways out among them —
   // they stand along the route's road and know nothing of a way's mouth.
-  const town = plantedClear(townTrees, sideRoads);
+  // #4385: and the gardens round a mapped town's procedural lots, which no
+  // mapped house's garden reaches, planted and cleared as its trees are.
+  const lotGardens = lotGardensOf(built, input.profile, input.origin, seed, land);
+  const town = plantedClear(
+    lotGardens.length === 0 ? townTrees : [...townTrees, ...lotGardens],
+    sideRoads,
+  );
   const street = plantedClear(streetTrees, streetTreeRoads);
   const candidates = town.length === 0 ? street : street.length === 0 ? town : [...street, ...town];
   const naturalAt = (most: number): readonly ScatterItem[] =>
