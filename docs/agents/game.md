@@ -2538,16 +2538,24 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         within it at an apex; the cyclists are never moved.
                         Only on a route ride with map data, at a rung that
                         draws people, and never in a lap race, a room, a
-                        Delivery round, beside the pacer or a ghost, or on an
-                        open-world ride (#2916). Drawn by §`ParkedCarBelt` in
+                        Delivery round, beside a ghost, or on an open-world
+                        ride (#2916). #4363: beside the pacer and in a group
+                        ride too — a crossing car is placed by the LEAD rider,
+                        and an oncoming car is hidden before it meets anybody
+                        in its way (`scene.ts` §`outOfTheWay`, latched while in
+                        reach). What a ride remembers between frames — the
+                        cars hidden, what placed each crossing under way
+                        (§`crossingCarsHeld`) — is the caller's
+                        `SceneInput.movingCarMemory`, one a ride in `GameView`,
+                        never module state. Drawn by §`ParkedCarBelt` in
                         its one call, ≤ `MOVING_CARS_MAX` (3), each with its
                         wheels and in a parked car's place, so the belt's worst
                         frame is #3278's; pose by `deliveryCarPose`, baked on
                         the CPU, only the moving cars' range re-uploaded a
                         frame (`realistic-budget.ts`
                         §`REALISTIC_MOVING_CAR_TRIANGLES`). `SceneFrame.movingCars`,
-                        said by `SceneInput.movingCars` (`GameView`: a free ride
-                        or a workout).
+                        said by `SceneInput.movingCars` (`GameView`: a free ride,
+                        a workout, the pacer, a group ride — `groupRide`).
     src/game/footprint-buildings.ts
                         each mapped footprint planned as a building (#1540):
                         P-9's placement rules, in order and counted as
@@ -3186,9 +3194,11 @@ From the layout tree of CLAUDE.md §2, under `apps/web/`:
                         `scenery-cyclists.test.ts` holds who may import it and
                         `scenery-cyclists-trainer.test.tsx` the trainer's
                         writes on and off. Placed only when `GameView` says
-                        `sceneryCyclists` (a free ride or a workout) AND the
-                        rung draws people, never beside a pacer, ghost, room,
-                        race or Delivery round. Drawn as instances: the
+                        `sceneryCyclists` (a free ride, a workout or the pacer;
+                        a group ride, `groupRide`, only the oncoming ones) AND
+                        the rung draws people, never beside a ghost, room, race
+                        or Delivery round; clear of every drawn rider (#4363).
+                        Drawn as instances: the
                         people's FIRST body (the rider's own build, so the
                         rider's skeleton fits it) seated by
                         `RealisticRiderBelt` §`ridingPose` and baked into

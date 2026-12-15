@@ -5,8 +5,9 @@
  * where they meet the rider, how many a ride has, which side of the road they
  * are on and that they never pass through the rider — measured from where each
  * is DRAWN against the drawn road, not from the lane they were given — and
- * that a frame of a lap race, a room, a Delivery round, the pacer or a ghost
- * carries none. What the renderer then draws from a frame is
+ * that a frame of a lap race, a room, a Delivery round or a ghost carries
+ * none — and, #4363, that one beside the pacer carries every kind, clear of
+ * it, and a group ride's only those coming the other way. What the renderer then draws from a frame is
  * `game.browser.spec.ts` §"#2722"; that the trainer is written the same with
  * them on and off is `scenery-cyclists-trainer.test.tsx`.
  */
@@ -333,13 +334,14 @@ describe('scenery cyclists in a ride’s frames — #2722', () => {
     expect(off).not.toHaveProperty('cyclists');
   });
 
-  it('puts none on the road in a race, a room, a round, beside the pacer or a ghost, or below the people’s rung', () => {
+  it('puts none on the road in a race, a room, a round, beside a ghost, or below the people’s rung', () => {
     const where = seen.slice(0, 50).map(({ rider }) => rider.along);
     const modes: readonly (readonly [string, Partial<SceneInput>])[] = [
       ['a lap race', { raceBots: [] }],
+      // #4363: a lap race draws bots and steers the rider as a group ride does.
+      ['a lap race steering the rider', { raceBots: [], steeredLateral: 0 }],
       ['a room', { remoteRiders: [] }],
       ['a Delivery round', { steeredLateral: 0 }],
-      ['the pacer', { botDistance: 10 }],
       ['a ghost', { ghost: buildGhostTrack({ elapsedSeconds: [0, 10], distanceMetres: [0, 50] }) }],
       ['a rung with no people', { people: 0 }],
       ['a ride that did not ask', { sceneryCyclists: undefined }],
@@ -449,5 +451,63 @@ describe('no scenery cyclist wears the house kit — #2722', () => {
       }
     }
     expect(near).toEqual([]);
+  });
+});
+
+describe('scenery cyclists beside the pacer and in a group ride — #4363', () => {
+  /** The pacer on the rider's wheel, level enough to be moved toward the centre. */
+  const PACER_GAP = 3;
+  const besidePacer = (along: number): ReturnType<typeof placedAt> =>
+    placedAt(freeRide(ROUTE, along, { botDistance: along + PACER_GAP }));
+  const frames = Array.from({ length: 6_000 }, (_, index) => besidePacer(index * 2));
+
+  it('puts every kind on the road beside the pacer', () => {
+    const kinds = new Set(frames.flatMap((frame) => frame.cyclists.map((each) => each.kind)));
+    expect(kinds).toEqual(new Set(['oncoming', 'slower', 'faster']));
+  });
+
+  it('never draws one through the pacer, read off where each is drawn', () => {
+    let level = 0;
+    for (const frame of frames) {
+      const pacer = frame.markers[1];
+      if (pacer?.marker.kind !== 'bot') throw new Error('no pacer');
+      for (const cyclist of frame.cyclists) {
+        if (Math.abs(pacer.along - cyclist.along) >= BICYCLE_LENGTH_METRES) continue;
+        level += 1;
+        expect(
+          Math.abs(
+            acrossTheRoad(ROUTE, cyclist.along, cyclist) -
+              acrossTheRoad(ROUTE, pacer.along, pacer.marker),
+          ),
+        ).toBeGreaterThan(CLEAR_METRES - 0.1);
+      }
+    }
+    // Not vacuous: the pacer came level with cyclists.
+    expect(level).toBeGreaterThan(5);
+  });
+
+  it('puts only those coming the other way on the road in a group ride, and none for a lap race', () => {
+    const group = (along: number, groupRide: boolean): ReturnType<typeof placedAt> =>
+      placedAt(
+        freeRide(ROUTE, along, {
+          groupRide,
+          steeredLateral: 0,
+          raceBots: [6, 4, 2, -2, -4].map((gap) => ({
+            distanceMetres: along + gap,
+            speedMetresPerSecond: 8,
+            lateralMetres: 0,
+            laidOut: true,
+          })),
+        }),
+      );
+    const where = Array.from({ length: 3_000 }, (_, index) => index * 4);
+    const drawn = where.flatMap((along) => group(along, true).cyclists);
+    expect(drawn.length).toBeGreaterThan(0);
+    expect(new Set(drawn.map((each) => each.kind))).toEqual(new Set(['oncoming']));
+    // The control: the same places on a free ride carry the other kinds too.
+    const free = where.flatMap((along) => placedAt(freeRide(ROUTE, along)).cyclists);
+    expect(free.some((each) => each.kind !== 'oncoming')).toBe(true);
+    // A lap race draws its bots and steers its rider alike, and asks for none.
+    expect(where.flatMap((along) => group(along, false).cyclists)).toEqual([]);
   });
 });
