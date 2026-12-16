@@ -492,6 +492,39 @@ describe('a light stands clear of what else is beside the road — #4369’s rev
     );
   });
 
+  describe('on a road at 45°, a fence turned by its rotation — #4379', () => {
+    // Every case above runs along an axis, where a footprint turned one way
+    // and the other are the same shape. Here the road heads along (sin, cos)
+    // of 45°, and a fence's 8 m runs along (sin, cos) of its own rotation, as
+    // `settlements.ts` stands its pieces: square to this road is a rotation
+    // of 135°, along it 45°. Turned the wrong way, each fence lies where the
+    // other does.
+    const DIAGONAL: SignalPost = { ...LIGHT, rotation: Math.PI / 4 };
+    /** Square to the road, to its right: `metres` out along (sin, cos) of 135°. */
+    const out = (metres: number) => ({ x: metres * Math.SQRT1_2, z: -metres * Math.SQRT1_2 });
+    const fence = (metres: number, rotation: number): StandingBesideTheRoad =>
+      ({
+        scatter: [{ ...out(metres), y: 0, rotation, kind: 'fence', scale: 1, variant: 0 }],
+      }) as unknown as StandingBesideTheRoad;
+    const SQUARE = (3 * Math.PI) / 4;
+    const ALONG = Math.PI / 4;
+    const kept = (beside: StandingBesideTheRoad): boolean =>
+      trafficLightsClearOf([DIAGONAL], [], UNCACHED_SIDE_ROAD_CLEARANCE, undefined, beside)
+        .length === 1;
+
+    it('drops the light at the end of a fence square to the road, and keeps it a step away', () => {
+      // Its middle 4.5 m out: its end 0.5 m from the pole, then 1.2 m.
+      expect(kept(fence(4.5, SQUARE))).toBe(false);
+      expect(kept(fence(5.2, SQUARE))).toBe(true);
+    });
+
+    it('keeps the light beside a fence along the road, and drops it a step closer', () => {
+      // Its line 2 m from the pole, 1.9 m from its face; then 0.9 m.
+      expect(kept(fence(2, ALONG))).toBe(true);
+      expect(kept(fence(1, ALONG))).toBe(false);
+    });
+  });
+
   it('holds the pole a metre from anything', () => {
     expect(TRAFFIC_LIGHT_STANDING_GAP_METRES).toBe(1);
   });
