@@ -98,7 +98,8 @@ export interface SyncPortDependencies extends SealingDependencies {
    * covers comes off the instance on the next sync. What it came to is not
    * the sync's: a sweep that fails is tried again on the next one. Since
    * #4470 it runs AFTER the sync has reported ({@link SyncOutcome}'s `swept`),
-   * one sweep at a time.
+   * one sweep at a time; since #4472 also after a sync the instance refused,
+   * where that is safe ({@link SyncOutcome}).
    */
   readonly afterSync?: () => Promise<ZoneSweep | undefined>;
 }
@@ -124,7 +125,18 @@ export type SyncOutcome =
        */
       readonly swept?: Promise<ZoneSweep | undefined>;
     }
-  | { readonly kind: 'refused'; readonly text: string };
+  | {
+      readonly kind: 'refused';
+      readonly text: string;
+      /**
+       * #4472: the zone sweep, run after a sync the instance answered and
+       * refused, where that is safe: the session is held and signed in, and
+       * the sweep's reads and withdrawals each stand alone. Absent when the
+       * instance did not answer, no longer accepts the sign-in, or the sync
+       * failed on this device.
+       */
+      readonly swept?: Promise<ZoneSweep | undefined>;
+    };
 
 export type AdmitOutcome =
   { readonly kind: 'admitted' } | { readonly kind: 'refused'; readonly text: string };
@@ -263,6 +275,12 @@ export function createSyncPort(dependencies: SyncPortDependencies): SyncPort {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] };
         if (error.code === 'unauthenticated') {
           return { kind: 'refused', text: SYNC_REFUSAL_TEXT['signed-out'] };
+        }
+        // #4472: the instance answered, and this device is still signed in to
+        // it, so what a zone now covers is still taken off.
+        const { afterSync } = dependencies;
+        if (afterSync !== undefined) {
+          return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other, swept: sweepAfter(afterSync) };
         }
       }
       return { kind: 'refused', text: SYNC_REFUSAL_TEXT.other };

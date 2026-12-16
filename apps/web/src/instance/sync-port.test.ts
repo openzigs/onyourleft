@@ -302,6 +302,66 @@ describe('what runs after a sync (#4283)', () => {
     });
   });
 
+  it('sweeps after a sync the instance answered and refused, and not after one it did not answer (#4472)', async () => {
+    const w = await world();
+    const net = wire(w);
+    const done = { withdrawnSegments: 0, withdrawnRides: 0, failed: 2 };
+    let swept = 0;
+    let refusing = true;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'rate_limited' } }, { status: 429 }),
+    );
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(done);
+      },
+    );
+    await importRides(on.harness, ['paused-laps.fit']);
+    refusing = false;
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    const refused = await on.sync.sync();
+    expect(refused).toMatchObject({ kind: 'refused', text: SYNC_REFUSAL_TEXT.other });
+    expect(refused.swept === undefined ? 'no sweep' : await refused.swept).toEqual(done);
+    expect(swept).toBe(1);
+
+    // Not answered at all: there is no instance to sweep against, and no sweep.
+    refusing = false;
+    net.resetCount();
+    net.drop.add(1);
+    const unanswered = await on.sync.sync();
+    expect(unanswered).toEqual({ kind: 'refused', text: SYNC_REFUSAL_TEXT['no-answer'] });
+    expect(swept).toBe(1);
+  });
+
+  it('does not sweep after a sync the instance refused for the sign-in (#4472)', async () => {
+    const w = await world();
+    let swept = 0;
+    const answered = w.answeringAs('/v1/sync/manifest', () =>
+      Response.json({ error: { code: 'unauthenticated' } }, { status: 401 }),
+    );
+    let refusing = false;
+    const net = wire(w);
+    const on = await device(
+      async (url, init) => (refusing ? answered(new Request(url, init)) : net.send(url, init)),
+      LOADED_LOCALLY,
+      () => {
+        swept += 1;
+        return Promise.resolve(undefined);
+      },
+    );
+    await on.instance.connect(testing.TEST_ORIGIN, 'Anna', (await w.instanceKeys.show()).card);
+    refusing = true;
+    expect(await on.sync.sync()).toEqual({
+      kind: 'refused',
+      text: SYNC_REFUSAL_TEXT['signed-out'],
+    });
+    expect(swept).toBe(0);
+  });
+
   it('has nothing to wait for with no sweep to run', async () => {
     const w = await world();
     const net = wire(w);
