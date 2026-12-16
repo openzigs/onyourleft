@@ -139,6 +139,14 @@ const PERIOD_LABELS: Readonly<Record<BoardPeriod, string>> = {
 const UNLISTED_SENTENCE =
   'Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.';
 
+/**
+ * #4473: the same, after the sentences of a withdrawal that took nothing off
+ * for another reason (refused, not synced, held): nothing was withdrawn from
+ * any ride, so it does not say so.
+ */
+const UNLISTED_EITHER_SENTENCE =
+  'Your instance’s list of the efforts you shared could not be read either, so any efforts there are still shared. Try again later.';
+
 /** #4473: rides listed beyond what one withdrawal takes off, in a sentence. */
 function remainingSentence(remaining: number): string {
   return `${String(remaining)} more ${remaining === 1 ? 'ride has' : 'rides have'} efforts you shared on this segment, not withdrawn this time: withdraw again to take ${remaining === 1 ? 'it' : 'them'} off.`;
@@ -173,7 +181,9 @@ export function shareSentence(outcome: ShareOutcome, verb: 'Shared' | 'Withdrew'
   if (outcome.remaining !== undefined && outcome.remaining > 0) {
     parts.push(remainingSentence(outcome.remaining));
   }
-  if (outcome.unlisted === true) parts.push(UNLISTED_SENTENCE);
+  if (outcome.unlisted === true) {
+    parts.push(outcome.rides === 0 ? UNLISTED_EITHER_SENTENCE : UNLISTED_SENTENCE);
+  }
   // #3983: what to do about a ride the hosted sign-up held, after what happened.
   if (outcome.unconfirmed === true) parts.push(ACCOUNT_UNCONFIRMED_TEXT);
   return parts.join(' ');

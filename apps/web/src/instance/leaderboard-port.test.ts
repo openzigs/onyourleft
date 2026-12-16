@@ -782,7 +782,9 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     const outcome = await flaky.withdraw(segment, [effortOn(segment, ride, 95)]);
     expect(outcome).toEqual({ rides: 1, notSynced: 0, failed: 0, unlisted: true });
     expect(shareSentence(outcome, 'Withdrew')).not.toContain('did not take');
-    expect(shareSentence(outcome, 'Withdrew')).toContain('could not be read');
+    expect(shareSentence(outcome, 'Withdrew')).toBe(
+      'Withdrew efforts from 1 ride. Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+    );
     expect(shareTone(outcome)).toBe('warning');
     expect(JSON.parse(heldRecord(bea)!)).toMatchObject({
       segments: { [segment.id]: { shared: true } },
@@ -815,7 +817,7 @@ describe('withdrawing by the rider’s own list of shared efforts (#4473)', () =
     const outcome = await offline.withdraw(segment, [effortOn(segment, ride, 95)]);
     expect(outcome).toEqual({ rides: 0, notSynced: 0, failed: 1, unlisted: true });
     expect(shareSentence(outcome, 'Withdrew')).toBe(
-      'Withdrew efforts from 0 rides. Your instance did not take 1 ride; nothing about it changed there. Your instance’s list of the efforts you shared could not be read, so efforts were withdrawn only from the rides this device knows about. Any others are still shared. Try again later.',
+      'Withdrew efforts from 0 rides. Your instance did not take 1 ride; nothing about it changed there. Your instance’s list of the efforts you shared could not be read either, so any efforts there are still shared. Try again later.',
     );
     // A ride not synced, or one held for an unconfirmed address, is said too.
     const unlisted = { rides: 0, failed: 0, unlisted: true } as const;
