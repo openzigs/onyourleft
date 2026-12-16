@@ -1065,6 +1065,7 @@ export function WorkoutPanel({
               point === undefined ? undefined : startingPointSentence(point.kind, point.watts)
             }
             test={isTest}
+            withReplans={withReplans && !fromStartingPoint}
             onStart={() => {
               ride(record, replanChoice);
             }}
@@ -1371,6 +1372,7 @@ function ReadyCard({
   line,
   startingPoint,
   test,
+  withReplans,
   onStart,
   later,
 }: {
@@ -1380,6 +1382,12 @@ function ReadyCard({
   readonly startingPoint: string | undefined;
   /** A threshold test, which carries its caution. */
   readonly test: boolean;
+  /**
+   * #1329: the switch is on and this press starts with re-plans, so the button
+   * says so, as every *Ride* does. ⚠️ Draft wording for the owner. The
+   * workout's name is the card's own line, which describes the button.
+   */
+  readonly withReplans: boolean;
   readonly onStart: () => void;
   /** *Skip warm-up* and *Start later in it*, where the workout offers them. */
   readonly later: JSX.Element;
@@ -1416,7 +1424,7 @@ function ReadyCard({
           describedBy={describedBy}
           onClick={onStart}
         >
-          {START}
+          {withReplans ? RIDE_WITH_REPLANS : START}
         </Button>
       </RideDock>
       {later}
