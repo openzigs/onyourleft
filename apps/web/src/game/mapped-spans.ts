@@ -315,7 +315,7 @@ export function riddenSpanParts(
   });
   const parts: BridgePart[] = [];
   /** Each stretch of parapet to build, with how far its middle is from the rider. */
-  const pieces: { from: number; to: number; gap: number }[] = [];
+  const pieces: { from: number; to: number; gap: number; before?: number; after?: number }[] = [];
   for (const span of spans) {
     if (span.to < first || span.from > last) continue;
     if (span.grade === 'tunnel') {
@@ -344,7 +344,14 @@ export function riddenSpanParts(
       }
       for (const each of open) {
         if (each.to - each.from < 1) continue;
-        pieces.push({ ...each, gap: Math.abs((each.from + each.to) / 2 - riderDistance) });
+        pieces.push({
+          ...each,
+          gap: Math.abs((each.from + each.to) / 2 - riderDistance),
+          // The span's next piece each way, where this one runs up to it: its
+          // parapet meets that one's round a bend (`waterways.ts` §`deckPieces`).
+          ...(piece > 0 && each.from === from ? { before: step } : {}),
+          ...(piece + 1 < count && each.to === to ? { after: step } : {}),
+        });
       }
     }
   }
@@ -355,6 +362,7 @@ export function riddenSpanParts(
     deckPieces(profile, origin, corridor, piece.from, piece.to, parts, {
       pieceMetres: piece.to - piece.from,
       slab: false,
+      neighbours: piece,
     });
   }
   return parts.length > room ? parts.slice(0, room) : parts;
