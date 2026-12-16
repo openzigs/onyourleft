@@ -23,6 +23,7 @@ import type { BuildingFeature, LandUseFeature } from '@onyourleft/map-features';
 import {
   FIELD_ANIMALS_MAX,
   FIELD_ANIMALS_NEAR_MAX,
+  FIELD_LIFE_AHEAD_METRES,
   FIELD_BALES_MAX,
   FIELD_LIFE_BUILDING_CLEAR_METRES,
   FIELD_LIFE_CELL_METRES,
@@ -55,7 +56,7 @@ import { distanceToDrawnRoad } from './road-grid';
 import { northRoute } from './route-fixtures-testing';
 import { sceneFrame, withStrideRise, type SceneInput } from './scene';
 import { atStartLine } from './simulation';
-import { corridorOrigin } from './terrain';
+import { corridorOrigin, drawnRoadPosition } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
 const PROFILE = northRoute(3_000, () => 10);
@@ -436,7 +437,7 @@ describe('#4388 what a frame hands the view to move its animals by', () => {
     expect(beats.size).toBeGreaterThan(20);
   });
 
-  it('grants no stride that would end where the frame draws no ground', () => {
+  it('draws no animal whose stride would end where the frame draws no ground (#4413: not even standing)', () => {
     const frame = frameAt(1_700);
     const mesh = frame.terrain.mesh;
     const drawn = (x: number, z: number): boolean =>
@@ -453,11 +454,63 @@ describe('#4388 what a frame hands the view to move its animals by', () => {
     const onTheEdge = { ...animal, x: edge, heading: Math.PI / 2, stride: 1 };
     expect(drawn(onTheEdge.x, onTheEdge.z)).toBe(true);
     expect(drawn(onTheEdge.x + 1, onTheEdge.z)).toBe(false);
-    const [refused, granted] = withStrideRise([onTheEdge, animal], mesh);
-    expect(refused?.stride).toBe(0);
+    const kept = withStrideRise([onTheEdge, animal], mesh);
+    // #4413: not kept with its stride dropped, which a re-plan on other ground could grant back.
+    expect(kept).toHaveLength(1);
     // The control: the animal the frame itself placed keeps its stride and its rise.
+    const [granted] = kept;
+    expect(granted?.beat).toBe(animal.beat);
     expect(granted?.stride).toBe(animal.stride);
     expect(granted?.rise).toBe(animal.rise);
+  });
+});
+
+/**
+ * How far a stepped-out animal may move at a re-plan, metres: **0.15** — the
+ * drawn ground under it moves a few centimetres between two frames' meshes
+ * (`terrain.ts` lays its rows from the rider's place), and a quarter of a
+ * sheep's 0.6 m stride is far less than a stride granted or dropped moves it.
+ */
+const REPLAN_MOVES_AT_MOST_METRES = 0.15;
+
+describe('#4413 a re-plan does not move a stepped-out animal', () => {
+  it('keeps each animal’s stride across every re-plan, its far end where the ground under it moved', () => {
+    const cellOf = (distance: number): string => {
+      const about = drawnRoadPosition(PROFILE, ORIGIN, distance + FIELD_LIFE_AHEAD_METRES);
+      return `${String(Math.floor(about.x / FIELD_LIFE_CELL_METRES))},${String(Math.floor(about.z / FIELD_LIFE_CELL_METRES))}`;
+    };
+    /** Where an animal stands at the far end of its step, as `field-life-motion.ts` moves it. */
+    const farEnd = (animal: FieldLife): { x: number; y: number; z: number } =>
+      fieldAnimalPlace(animal, { ahead: animal.stride ?? 0, rise: animal.rise ?? 0, turn: 0 });
+    let replans = 0;
+    let stepped = 0;
+    let worst = 0;
+    for (let distance = 901; distance <= 2_700; distance += 1) {
+      if (cellOf(distance) === cellOf(distance - 1)) continue;
+      // The last frame of one plan and the first of the next.
+      const before = frameAt(distance - 1).fieldLife;
+      const after = frameAt(distance).fieldLife;
+      expect(after).not.toBe(before);
+      replans += 1;
+      const was = new Map(
+        (before?.pieces ?? [])
+          .filter((piece) => piece.kind !== 'bale')
+          .map((piece) => [piece.beat, piece]),
+      );
+      for (const animal of after?.pieces ?? []) {
+        const earlier = animal.kind === 'bale' ? undefined : was.get(animal.beat);
+        if (earlier === undefined) continue;
+        expect(animal.stride, 'its stride, granted or not, on both plans').toBe(earlier.stride);
+        if ((animal.stride ?? 0) <= 0) continue;
+        stepped += 1;
+        const [a, b] = [farEnd(earlier), farEnd(animal)];
+        worst = Math.max(worst, Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z));
+      }
+    }
+    expect(worst).toBeLessThan(REPLAN_MOVES_AT_MOST_METRES);
+    // Non-vacuity: every cell along the fields re-planned, under many animals mid-stride.
+    expect(replans).toBeGreaterThan(100);
+    expect(stepped).toBeGreaterThan(1_000);
   });
 });
 

@@ -1816,9 +1816,22 @@ function fieldLife(
  * Each animal's stride stood on the frame's ground too — #4388: the drawn
  * ground at the end of its stride (`field-life.ts` §`FieldLife.stride`), as
  * {@link FieldLife.rise} above the ground under it, so an animal that steps
- * on a slope keeps its hooves on it. An animal whose stride ends where this
- * frame draws no ground steps nowhere. Exported for
- * `field-life-scene.test.ts`, which asks it of a stride off the mesh's edge.
+ * on a slope keeps its hooves on it. Exported for `field-life-scene.test.ts`,
+ * which asks it of a stride off the mesh's edge.
+ *
+ * ⚠️ **An animal whose stride ends where this frame draws no ground is not
+ * drawn at all — #4413**, as one whose middle stands on none is not
+ * (`landform.ts` §`standingOnGround`). It used to be kept with its stride
+ * dropped, and that made the stride depend on which frame planned it: the
+ * drawn ground moves with the rider, so a re-plan at the next cell
+ * (`fieldLife`) could drop the stride of an animal the last plan let step,
+ * and one standing at the far end of its step jumped back a whole stride.
+ * Now a drawn animal's stride is always the one `field-life.ts` granted, a
+ * function of the map and its hash alone, and a re-plan moves it only as far
+ * as the drawn ground under it moves: the same as any animal standing still.
+ * What it costs is an animal at the very edge of the drawn ground, facing
+ * off it, gone a step sooner than its middle would take it: behind the rider
+ * as the ground behind them is let go, or on the far edge of the world.
  */
 export function withStrideRise(
   pieces: readonly FieldLife[],
@@ -1839,10 +1852,10 @@ export function withStrideRise(
   );
   if (ends.length === 0) return pieces;
   const stoodEnds = new Map(standingOnGround(ends, ground).map((end) => [end.of, end.y]));
-  return pieces.map((piece) => {
-    if ((piece.stride ?? 0) <= 0) return piece;
+  return pieces.flatMap((piece) => {
+    if ((piece.stride ?? 0) <= 0) return [piece];
     const end = stoodEnds.get(piece);
-    return end === undefined ? { ...piece, stride: 0 } : { ...piece, rise: end - piece.y };
+    return end === undefined ? [] : [{ ...piece, rise: end - piece.y }];
   });
 }
 
