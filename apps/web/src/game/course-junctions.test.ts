@@ -32,7 +32,7 @@ import type { StreetFeature } from '@onyourleft/map-features';
 import { COURSE_JUNCTION_MATCH_METRES, courseJunctionsTurned } from './course-junctions';
 import { linearColour, SIDE_ROAD_WIDTHS, type SideRoad } from './cross-streets';
 import type { SceneFrame } from './port';
-import { nearestOnDrawnRoad } from './road-grid';
+import { nearestOnDrawnRoad, passesOnDrawnRoad } from './road-grid';
 import {
   FIXTURE_LATITUDE,
   jitteredJunctionRoute,
@@ -436,5 +436,106 @@ describe('a course lapping a loop — #4364', () => {
     const frame = frameAt(loop, total + 480, corridor);
     expect(surfaceAt(frame, corner.node), 'the second lap’s surface').toBeDefined();
     expect(paintNear(frame, corner.node, 6)).toBe(0);
+  });
+});
+
+/**
+ * {@link plannerCornerRoute}'s right turn ridden there and back — #4414: the
+ * return is the outbound's own points in reverse, as a planner's out-and-back
+ * is the same streets twice, so the route turns through the corner's junction
+ * on both passes: in from the south and out east, then in from the east and
+ * out south.
+ */
+function outAndBackCorner(): RouteProfile {
+  const metresPerDegreeLongitude = 111_320 * Math.cos((FIXTURE_LATITUDE * Math.PI) / 180);
+  const out: RoutePoint[] = [];
+  for (let along = 0; along <= 3_000 + 1e-9; along += 25) {
+    const past = Math.max(0, along - CORNER);
+    out.push({
+      position: geographicPosition(
+        degreesLatitude(FIXTURE_LATITUDE + Math.min(along, CORNER) / 111_320),
+        degreesLongitude(-0.12 + past / metresPerDegreeLongitude),
+      ),
+      elevation: altitudeMetres(0),
+    });
+  }
+  return routeProfile([...out, ...out.slice(0, -1).reverse()], { loop: false });
+}
+
+describe('a junction turned through twice is drawn on both passes — #4414', () => {
+  const profile = outAndBackCorner();
+  const total = profile.totalDistance as number;
+  /** Where the return pass turns through the corner, metres along. */
+  const RETURN = total - CORNER;
+  const corner = cornerOf(profile);
+  const corridor = corridorOf(junctionStreets(corner, false), corner.origin);
+
+  it('draws the junction surface on the way out and on the way back, each with its own ways', () => {
+    // Not vacuous: both passes come through the node on the one drawn road.
+    expect(RETURN - CORNER).toBeGreaterThan(2 * 400);
+    const outbound = surfaceAt(frameAt(profile, CORNER - 20, corridor), corner.node);
+    const inbound = surfaceAt(frameAt(profile, RETURN - 20, corridor), corner.node);
+    expect(outbound, 'the way out’s surface').toBeDefined();
+    expect(inbound, 'the way back’s surface').toBeDefined();
+    expect(inbound).not.toBe(outbound);
+    // Each pass: its way in and its way taken at the road's width, the T's west arm at a minor street's.
+    const widths = [ROAD_HALF, ROAD_HALF, SIDE_ROAD_WIDTHS.minor / 2];
+    expect(armHalves(outbound as SideRoad)).toEqual(widths);
+    expect(armHalves(inbound as SideRoad)).toEqual(widths);
+  });
+
+  it('hands the scene one junction a pass, each taking its own way out', () => {
+    const found = courseJunctionsTurned(corridor, profile, corner.origin, 0, total);
+    expect(found).toHaveLength(2);
+    const [out, back] = found as [(typeof found)[number], (typeof found)[number]];
+    expect(Math.abs(out.junction - CORNER)).toBeLessThan(5);
+    expect(Math.abs(back.junction - RETURN)).toBeLessThan(5);
+    const taken = (junction: (typeof found)[number]): Point => {
+      const there = localGroundPosition(corner.origin, junction.taken.toward);
+      return { x: (there.x - corner.node.x) / 15, z: (there.z - corner.node.z) / 15 };
+    };
+    // Out east on the way out; out south, back the way the ride came, on the way back.
+    expect(taken(out).x).toBeCloseTo(corner.east.x, 2);
+    expect(taken(out).z).toBeCloseTo(corner.east.z, 2);
+    expect(taken(back).x).toBeCloseTo(corner.south.x, 2);
+    expect(taken(back).z).toBeCloseTo(corner.south.z, 2);
+  });
+});
+
+describe('every pass of the drawn road near a point — #4414', () => {
+  it('answers each pass of an out-and-back, in route order', () => {
+    const profile = outAndBackCorner();
+    const corner = cornerOf(profile);
+    const passes = passesOnDrawnRoad(profile, corner.origin, corner.node.x, corner.node.z, 12);
+    expect(passes).toHaveLength(2);
+    expect(Math.abs((passes[0]?.along ?? 0) - CORNER)).toBeLessThan(5);
+    expect(Math.abs((passes[1]?.along ?? 0) - (profile.totalDistance - CORNER))).toBeLessThan(5);
+    // Each pass's answer is where that pass is nearest, the cut corner a few metres off the
+    // node on each; the nearer of the two is the one nearestOnDrawnRoad gives.
+    const nearest = nearestOnDrawnRoad(profile, corner.origin, corner.node.x, corner.node.z, 12);
+    for (const pass of passes) expect(pass.distance).toBeCloseTo(nearest?.distance ?? -1, 1);
+    expect(Math.min(...passes.map((pass) => pass.distance))).toBe(nearest?.distance);
+  });
+
+  it('answers a road passing once as nearestOnDrawnRoad does, and none out of reach', () => {
+    const profile = plannerCornerRoute(90, 'right');
+    const corner = cornerOf(profile);
+    const at = { x: corner.node.x + 3, z: corner.node.z - 4 };
+    expect(passesOnDrawnRoad(profile, corner.origin, at.x, at.z, 12)).toEqual([
+      nearestOnDrawnRoad(profile, corner.origin, at.x, at.z, 12),
+    ]);
+    expect(
+      passesOnDrawnRoad(profile, corner.origin, corner.node.x + 500, corner.node.z, 12),
+    ).toEqual([]);
+  });
+
+  it('counts a loop’s line, where its last segment runs on into its first, as one pass', () => {
+    const loop = squareLoop(500);
+    const origin = corridorOrigin(loop);
+    const start = localGroundPosition(origin, positionAt(loop, 0));
+    const passes = passesOnDrawnRoad(loop, origin, start.x, start.z, 12);
+    expect(passes).toHaveLength(1);
+    // The drawn road cuts the square's corner a few metres inside it.
+    expect(passes[0]?.distance).toBeLessThan(6);
   });
 });

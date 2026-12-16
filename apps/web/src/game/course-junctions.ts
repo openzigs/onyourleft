@@ -21,7 +21,7 @@
  * `cross-streets.ts` §`meetsAtGrade` keeps:
  *
  * - **a node** is a street vertex within {@link COURSE_JUNCTION_MATCH_METRES}
- *   of the drawn road (`road-grid.ts` §`nearestOnDrawnRoad`) from which three
+ *   of the drawn road (`road-grid.ts` §`passesOnDrawnRoad`) from which three
  *   or more streets leave. Vertices within {@link NODE_SAME_METRES} are one
  *   node, as two tiles' copies of a street's node are; and a way leaving in
  *   the same direction as another, within `cross-streets.ts`
@@ -42,9 +42,10 @@
  * within `cross-streets.ts` §`JUNCTION_MERGE_METRES` of each other along the
  * route are one junction, the nearer the route's.
  *
- * ⚠️ **One turn per node**: a node is matched to the route where the route
- * passes nearest it, so a route that turns through the same junction twice
- * (out and back) has it drawn on the nearer pass only.
+ * **Every pass through a node** (#4414): a node is matched to the route on
+ * each pass of the drawn road within reach of it, not only the nearest, so a
+ * route that turns through the same junction twice — out and back — has it
+ * drawn on both passes, each with its own way in and way out.
  *
  * ⚠️ **Location data** (ADR 0004 D): nothing here formats a message, and it
  * reads no street name.
@@ -67,7 +68,7 @@ import {
   type JunctionWay,
   type TurnedJunction,
 } from './junction-surface';
-import { nearestOnDrawnRoad, roadNeighbourhood } from './road-grid';
+import { passesOnDrawnRoad, roadNeighbourhood } from './road-grid';
 import { geographicOfGround, localGroundPosition, type CorridorOrigin } from './terrain';
 import type { WorldCorridor } from './world-data/corridor';
 
@@ -260,34 +261,31 @@ function firstLap(
   const turned: { readonly distance: number; readonly junction: TurnedJunction }[] = [];
   for (const node of nodesNearRoad(corridor, profile, origin)) {
     if (node.at.length < 2) continue;
-    const onRoad = nearestOnDrawnRoad(
-      profile,
-      origin,
-      node.x,
-      node.z,
-      COURSE_JUNCTION_MATCH_METRES,
-    );
-    if (onRoad === undefined) continue;
+    const passes = passesOnDrawnRoad(profile, origin, node.x, node.z, COURSE_JUNCTION_MATCH_METRES);
+    if (passes.length === 0) continue;
     const ways = waysFrom(node);
     if (ways.length < 3) continue;
-    const back = wayRidden(profile, origin, node, onRoad.along - ROUTE_READ_METRES, ways);
-    const on = wayRidden(profile, origin, node, onRoad.along + ROUTE_READ_METRES, ways);
-    if (back === undefined || on === undefined || back === on) continue;
-    // From straight on: the way in turned back on itself against the way out.
-    if (180 - degreesBetween(back, on) < TURNED_JUNCTION_DEGREES) continue;
     const wayOf = (way: Way): JunctionWay => ({
       toward: geographicOfGround(origin, way.towardX, way.towardZ),
       width: way.width,
     });
-    turned.push({
-      distance: onRoad.distance,
-      junction: {
-        junction: onRoad.along,
-        position: geographicOfGround(origin, node.x, node.z),
-        taken: wayOf(on),
-        ways: ways.filter((way) => way !== back && way !== on).map(wayOf),
-      },
-    });
+    // #4414: each pass turns, or rides through, on its own ways.
+    for (const onRoad of passes) {
+      const back = wayRidden(profile, origin, node, onRoad.along - ROUTE_READ_METRES, ways);
+      const on = wayRidden(profile, origin, node, onRoad.along + ROUTE_READ_METRES, ways);
+      if (back === undefined || on === undefined || back === on) continue;
+      // From straight on: the way in turned back on itself against the way out.
+      if (180 - degreesBetween(back, on) < TURNED_JUNCTION_DEGREES) continue;
+      turned.push({
+        distance: onRoad.distance,
+        junction: {
+          junction: onRoad.along,
+          position: geographicOfGround(origin, node.x, node.z),
+          taken: wayOf(on),
+          ways: ways.filter((way) => way !== back && way !== on).map(wayOf),
+        },
+      });
+    }
   }
   turned.sort((a, b) => a.junction.junction - b.junction.junction);
   const junctions: TurnedJunction[] = [];
